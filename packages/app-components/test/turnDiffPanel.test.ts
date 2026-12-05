@@ -1,11 +1,20 @@
 // @vitest-environment jsdom
-import { createApp, h, ref, nextTick, type App } from 'vue';
+import { createApp, h, ref, nextTick, KeepAlive, type App } from 'vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { FetchTurnFileContentKey } from '@moonshot-ai/app-client/contracts';
 import { buildWholeFileDiffLines, type WholeFileDiffUnavailable } from '@moonshot-ai/app-core/client';
 import type { TurnDiffResult } from '../src/chat/turnDiff.worker';
+
 import TurnDiffPanel from '../src/chat/TurnDiffPanel.vue';
+function keptPanelFor(visible: boolean, change: { path: string; added: number; removed: number }) {
+  return visible ? h(TurnDiffPanel, { key: 'diff-1', change, daemonTurnId: 23, sessionId: 'session-1' }) : null;
+}
+
+function resumedContentFor(phase: 'start' | 'end'): string {
+  return phase === 'start' ? '' : 'resumed\n';
+}
+
 
 class TestWorker {
   static instances: TestWorker[] = [];
@@ -13,7 +22,7 @@ class TestWorker {
   onmessage: ((event: { data: TurnDiffResult }) => void) | null = null;
   onerror: ((event: { message: string }) => void) | null = null;
   onmessageerror: (() => void) | null = null;
-  terminate = vi.fn();
+  terminate = vi.fn<() => void>();
   input: { before: string; after: string } | undefined;
   constructor() { TestWorker.instances.push(this); }
   postMessage(input: { before: string; after: string }) {
@@ -141,12 +150,16 @@ function mountPendingPanel() {
 
 it.each(['file', 'session', 'turn'] as const)('terminates pending work and ignores stale results on a %s change', async (kind) => {
   const state = mountPendingPanel();
-  await vi.waitFor(() => expect(TestWorker.instances).toHaveLength(1));
+  await vi.waitFor(() => {
+    expect(TestWorker.instances).toHaveLength(1);
+  });
   const oldWorker = TestWorker.instances[0]!;
   if (kind === 'file') state.change.value = { path: 'second.txt', added: 1, removed: 0 };
   if (kind === 'session') state.sessionId.value = 'session-2';
   if (kind === 'turn') state.turnId.value = 24;
-  await vi.waitFor(() => expect(TestWorker.instances).toHaveLength(2));
+  await vi.waitFor(() => {
+    expect(TestWorker.instances).toHaveLength(2);
+  });
   expect(oldWorker.terminate).toHaveBeenCalled();
   oldWorker.complete();
   await nextTick();
@@ -158,16 +171,64 @@ it.each(['file', 'session', 'turn'] as const)('terminates pending work and ignor
 
 it('terminates pending computation when the panel unmounts', async () => {
   mountPendingPanel();
-  await vi.waitFor(() => expect(TestWorker.instances).toHaveLength(1));
+  await vi.waitFor(() => {
+    expect(TestWorker.instances).toHaveLength(1);
+  });
   app!.unmount();
   app = undefined;
   expect(TestWorker.instances[0]!.terminate).toHaveBeenCalled();
 });
 
+it('cancels pending work when deactivated inside KeepAlive and resumes on activation', async () => {
+  TestWorker.automatic = false;
+  const visible = ref(true);
+  const change = { path: 'file.txt', added: 1, removed: 0 };
+  const fetchContent = vi.fn(async (_turnId: number, _path: string, phase: 'start' | 'end') => {
+    await Promise.resolve();
+    return { version: 1, content: resumedContentFor(phase) };
+  });
+  host = document.createElement('div');
+  document.body.append(host);
+  app = createApp({
+    render: () => h(KeepAlive, { max: 2 }, [
+      keptPanelFor(visible.value, change),
+    ]),
+  });
+  app.use(createKimiI18n({ locale: 'en' }));
+  app.provide(FetchTurnFileContentKey, fetchContent);
+  app.mount(host);
+
+  await vi.waitFor(() => {
+    expect(TestWorker.instances).toHaveLength(1);
+  });
+  visible.value = false;
+  await nextTick();
+  expect(TestWorker.instances[0]!.terminate).toHaveBeenCalled();
+
+  visible.value = true;
+  await nextTick();
+  await vi.waitFor(() => {
+    expect(TestWorker.instances).toHaveLength(2);
+  });
+  TestWorker.instances[1]!.complete();
+  await vi.waitFor(() => {
+    expect(host!.querySelector('.row-add .hl-text')?.textContent).toBe('resumed');
+  });
+
+  visible.value = false;
+  await nextTick();
+  visible.value = true;
+  await nextTick();
+  expect(TestWorker.instances).toHaveLength(2);
+  expect(fetchContent).toHaveBeenCalledTimes(4);
+});
+
 it('clears loading when the next turn has no snapshot identity', async () => {
   const { turnId } = mountPendingPanel();
   vi.spyOn(console, 'warn').mockImplementation(() => {});
-  await vi.waitFor(() => expect(TestWorker.instances).toHaveLength(1));
+  await vi.waitFor(() => {
+    expect(TestWorker.instances).toHaveLength(1);
+  });
   turnId.value = undefined;
   await nextTick();
   expect(TestWorker.instances[0]!.terminate).toHaveBeenCalled();
@@ -177,7 +238,9 @@ it('clears loading when the next turn has no snapshot identity', async () => {
 it.each(['error', 'messageerror'] as const)('logs a worker %s and leaves the loading state', async (kind) => {
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   mountPendingPanel();
-  await vi.waitFor(() => expect(TestWorker.instances).toHaveLength(1));
+  await vi.waitFor(() => {
+    expect(TestWorker.instances).toHaveLength(1);
+  });
   const worker = TestWorker.instances[0]!;
   if (kind === 'error') worker.onerror?.({ message: 'Worker failed to load' });
   else worker.onmessageerror?.();
@@ -213,7 +276,9 @@ it('does not start a worker for a snapshot request superseded before it complete
 
 it('keeps the loading indicator visible until the worker responds', async () => {
   mountPendingPanel();
-  await vi.waitFor(() => expect(TestWorker.instances).toHaveLength(1));
+  await vi.waitFor(() => {
+    expect(TestWorker.instances).toHaveLength(1);
+  });
   expect(host!.textContent).toContain('Loading this turn’s changes…');
   expect(host!.querySelector('.hl-row')).toBeNull();
   TestWorker.instances[0]!.complete();

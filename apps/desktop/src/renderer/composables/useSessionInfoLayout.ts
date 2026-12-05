@@ -1,5 +1,6 @@
 import { computed, onScopeDispose, ref, watch, type Ref } from 'vue';
 import { loadSessionInfoPanelEnabled, saveSessionInfoPanelEnabled } from '@moonshot-ai/app-core/lib';
+import { useContextSwitchFrame } from '@moonshot-ai/app-client/composables';
 
 export const SESSION_INFO_SIDEBAR_WIDTH = 280;
 export const SESSION_INFO_MIN_CONVERSATION_WIDTH = 680;
@@ -36,6 +37,7 @@ export function useSessionInfoLayout(input: {
   const enabled = ref(loadSessionInfoPanelEnabled());
   const rightPanelCollapsed = ref(false);
   const floatingExpanded = ref(false);
+  const switching = useContextSwitchFrame(input.activeSessionId);
   const hostWidth = ref(0);
   const unobstructedWidth = ref(0);
   let observer: ResizeObserver | null = null;
@@ -105,5 +107,5 @@ export function useSessionInfoLayout(input: {
     floatingExpanded.value = !floatingExpanded.value;
   }
 
-  return { enabled, hostWidth, mode, visible, toggle };
+  return { enabled, hostWidth, mode, visible, switching, toggle };
 }

@@ -182,7 +182,8 @@ const activeBinding = computed(() => {
     tab.type === 'turn-diff' && tab.payload !== undefined
       ? `${tab.id}:${(tab.payload as TurnDiffTabPayload).turnId}:${(tab.payload as TurnDiffTabPayload).change.path}`
       : tab.id;
-  return { tabId: tab.id, key, component, props: bindings, cached: tab.type === 'agent' };
+  const cache = tab.type === 'agent' || tab.type === 'turn-diff' ? tab.type : null;
+  return { tabId: tab.id, key, component, props: bindings, cache };
 });
 
 const termBindings = computed(() =>
@@ -533,7 +534,16 @@ watch(
         <KeepAlive :max="6">
           <component
             :is="activeBinding.component"
-            v-if="activeBinding?.cached"
+            v-if="activeBinding?.cache === 'agent'"
+            :key="activeBinding.key"
+            ref="activePanelRef"
+            v-bind="activeBinding.props"
+          />
+        </KeepAlive>
+        <KeepAlive :max="2">
+          <component
+            :is="activeBinding.component"
+            v-if="activeBinding?.cache === 'turn-diff'"
             :key="activeBinding.key"
             ref="activePanelRef"
             v-bind="activeBinding.props"
@@ -541,7 +551,7 @@ watch(
         </KeepAlive>
         <component
           :is="activeBinding.component"
-          v-if="activeBinding && !activeBinding.cached"
+          v-if="activeBinding && activeBinding.cache === null"
           :key="activeBinding.key"
           ref="activePanelRef"
           v-bind="activeBinding.props"

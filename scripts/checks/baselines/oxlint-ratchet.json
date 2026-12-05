@@ -4654,7 +4654,7 @@
     "packages/app-components/test/slashMenuPointer.test.ts": 2,
     "packages/app-components/test/tableSelectionContextMenu.test.ts": 1,
     "packages/app-components/test/transcriptList.test.ts": 1,
-    "packages/app-components/test/turnDiffPanel.test.ts": 16,
+    "packages/app-components/test/turnDiffPanel.test.ts": 10,
     "packages/app-components/test/useAnchoredMenu.test.ts": 2,
     "packages/app-components/test/useSessionDrag.test.ts": 1,
     "packages/app-components/test/useTurnFileStats.test.ts": 7,
