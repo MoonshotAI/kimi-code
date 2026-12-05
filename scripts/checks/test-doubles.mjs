@@ -62,18 +62,6 @@ const isListed = (listed, file) => [...listed.keys()].some((prefix) => file.star
 
 export const LEGACY_DOUBLES = [
   {
-    id: 'engine-mock-response',
-    instead: 'build the agent with testkitAgentFixtures() from the agent-core-v2 harness and script replies with model.script(...)',
-    applies: () => true,
-    count: (text) => occurrences(text, /\bmockNext(?:Provider)?Response\(/g),
-  },
-  {
-    id: 'engine-mock-provider',
-    instead: 'build the agent with testkitAgentFixtures() and script replies with model.script(...); a reply chosen from the request becomes a testkit step function. A unit test of the loop core that only needs a requester uses testkitRequester(model) from the harness',
-    applies: () => true,
-    count: (text) => occurrences(text, /(?<![\w.$])(?:createMockProvider|withMockProvider|fetchBackedProvider|createScriptedGenerate)\(/g),
-  },
-  {
     id: 'desktop-stub-model',
     instead: 'write the journey in tests/e2e (see tests/e2e/AGENTS.md); apps/desktop/e2e only changes to migrate or delete journeys',
     applies: (file) => file.startsWith('apps/desktop/'),

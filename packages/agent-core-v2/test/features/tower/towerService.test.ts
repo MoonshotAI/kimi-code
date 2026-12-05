@@ -84,6 +84,7 @@ import {
   appService,
   createTestAgent,
   testkitAgentFixtures,
+  useTestkitModel,
   type TestAgentContext,
 } from '../../harness';
 import {
@@ -3045,6 +3046,7 @@ describe('AgentTowerService', () => {
   });
 
   describe('inbox wake', () => {
+    const model = useTestkitModel();
     let loop: StubLoop;
 
     beforeEach(() => {
@@ -3695,14 +3697,14 @@ describe('AgentTowerService', () => {
     });
 
     it('keeps a materialized wake when tower mode exits', async () => {
-      const realCtx = createTestAgent(appService(IFlagService, stubFlag((id) => id === TOWER_FLAG_ID)));
+      const realCtx = createTestAgent({ model: model() }, appService(IFlagService, stubFlag((id) => id === TOWER_FLAG_ID)));
       const realTower = realCtx.get(IAgentTowerService);
       await realTower.enter();
       await realCtx.restorePersisted();
       const realLoop = realCtx.get(IAgentLoopService);
       const wakeTurns = () => realCtx.allEvents.filter((entry) => entry.type === '[wire]' && entry.event === 'turn.prompt');
       try {
-        realCtx.mockNextResponse({ type: 'text', text: 'wake done' });
+        model().script(say('wake done'));
         realCtx.get(ISessionEventBus).publish(new TowerInboxSent({ from: 'w1', to: 'tower', subject: 'need wider scope' }));
         await vi.waitFor(() => {
           expect(realLoop.history().filter((message) =>
@@ -3712,7 +3714,7 @@ describe('AgentTowerService', () => {
         await realLoop.settled();
         const materialized = [...realLoop.history()];
         expect(wakeTurns()).toHaveLength(1);
-        expect(realCtx.llmCalls[0]!.tools.map((tool) => tool.name)).toContain('TowerExec');
+        expect(model().request(0).view.tools.map((tool) => tool.name)).toContain('TowerExec');
 
         await realTower.exit();
         await realLoop.settled();
@@ -3891,7 +3893,7 @@ describe('AgentTowerService', () => {
     });
 
     it('re-arms the inbox wake after the interrupting user turn ends', async () => {
-      const realCtx = createTestAgent(appService(IFlagService, stubFlag((id) => id === TOWER_FLAG_ID)));
+      const realCtx = createTestAgent({ model: model() }, appService(IFlagService, stubFlag((id) => id === TOWER_FLAG_ID)));
       const realTower = realCtx.get(IAgentTowerService);
       await realTower.enter();
       await realCtx.restorePersisted();
@@ -3919,8 +3921,7 @@ describe('AgentTowerService', () => {
           file: '.tower/comms/inbox/rearm.md',
         }));
         await vi.waitFor(() => expect(realLoop.snapshot().hasPendingRequests).toBe(true));
-        realCtx.mockNextResponse({ type: 'text', text: 'user done' });
-        realCtx.mockNextResponse({ type: 'text', text: 'rearmed done' });
+        model().script(say('user done'), say('rearmed done'));
         quiescence?.dispose();
         await started;
         const cancel = vi.spyOn(realLoop, 'cancel');
