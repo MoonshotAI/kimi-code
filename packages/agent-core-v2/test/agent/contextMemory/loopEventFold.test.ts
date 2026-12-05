@@ -7,6 +7,44 @@ import {
 } from '#/agent/contextMemory/loopEventFold';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 
+function toolCallEvent(id: string, callIndex?: number): LoopRecordedEvent {
+  return {
+    type: 'tool.call',
+    stepUuid: 's1',
+    toolCallId: id,
+    name: 'Bash',
+    args: { command: id },
+    ...(callIndex === undefined ? {} : { callIndex }),
+  };
+}
+
+function toolResultEvent(id: string): LoopRecordedEvent {
+  return { type: 'tool.result', toolCallId: id, result: { output: `${id} output` } };
+}
+
+function foldStep(events: readonly LoopRecordedEvent[]): readonly ContextMessage[] {
+  const all: LoopRecordedEvent[] = [{ type: 'step.begin', uuid: 's1' }, ...events, { type: 'step.end', uuid: 's1' }];
+  let next: readonly ContextMessage[] = [];
+  for (const event of all) next = foldLoopEvent(next, event);
+  return next;
+}
+
+function assistantOf(messages: readonly ContextMessage[]) {
+  const assistant = messages[0];
+  if (assistant?.role !== 'assistant') throw new Error('expected assistant message');
+  return assistant;
+}
+
+function callIdsOf(events: readonly LoopRecordedEvent[]): readonly string[] {
+  return assistantOf(foldStep(events)).toolCalls.map((call) => call.id);
+}
+
+function resultIdsOf(events: readonly LoopRecordedEvent[]): readonly (string | undefined)[] {
+  return foldStep(events)
+    .filter((message) => message.role === 'tool')
+    .map((message) => (message.role === 'tool' ? message.toolCallId : undefined));
+}
+
 describe('loop-event fold parity', () => {
   function appendAll(
     state: readonly ContextMessage[],
@@ -181,6 +219,18 @@ describe('loop-event fold parity', () => {
     ]);
   });
 
+  it('puts the tool calls of a step back in the order the model sent them, whatever order they were recorded in', () => {
+    expect(callIdsOf([toolCallEvent('b', 1), toolCallEvent('c', 2), toolCallEvent('a', 0)])).toEqual(['a', 'b', 'c']);
+    expect(callIdsOf([toolCallEvent('b'), toolCallEvent('c'), toolCallEvent('a')])).toEqual(['b', 'c', 'a']);
+  });
+
+  it('puts the tool results of a step in the order of its calls, and closes a call without a result in its place', () => {
+    expect(
+      resultIdsOf([toolCallEvent('b', 1), toolResultEvent('b'), toolCallEvent('a', 0), toolCallEvent('c', 2), toolResultEvent('a')]),
+    ).toEqual(['a', 'b', 'c']);
+    expect(resultIdsOf([toolCallEvent('b'), toolResultEvent('b'), toolCallEvent('a'), toolResultEvent('a')])).toEqual(['b', 'a']);
+  });
+
   it('rebuilds tool call arguments byte-for-byte from argsRaw', () => {
     const raw = '{ "q":  "moon", "limit": 1e3, "big": 9007199254740993, "esc": "\\u0041", "q": "dup" }';
     const folded = foldAll([], [
@@ -196,8 +246,7 @@ describe('loop-event fold parity', () => {
       { type: 'tool.result', toolCallId: 'c1', result: { output: 'ok' } },
       { type: 'step.end', uuid: 's1' },
     ]);
-    const assistant = folded[0];
-    if (assistant?.role !== 'assistant') throw new Error('expected assistant message');
+    const assistant = assistantOf(folded);
     expect(assistant.toolCalls[0]?.arguments).toBe(raw);
   });
 
@@ -215,8 +264,7 @@ describe('loop-event fold parity', () => {
       { type: 'tool.call', stepUuid: 's1', toolCallId: 'c2', name: 'Bash', args: '', argsRaw: '' },
       { type: 'step.end', uuid: 's1' },
     ]);
-    const assistant = folded[0];
-    if (assistant?.role !== 'assistant') throw new Error('expected assistant message');
+    const assistant = assistantOf(folded);
     expect(assistant.toolCalls.map((call) => call.arguments)).toEqual(['{"command": "ls"', '']);
   });
 
@@ -227,8 +275,7 @@ describe('loop-event fold parity', () => {
       { type: 'tool.call', stepUuid: 's1', toolCallId: 'c2', name: 'Bash' },
       { type: 'step.end', uuid: 's1' },
     ]);
-    const assistant = folded[0];
-    if (assistant?.role !== 'assistant') throw new Error('expected assistant message');
+    const assistant = assistantOf(folded);
     expect(assistant.toolCalls.map((call) => call.arguments)).toEqual(['{"q":"moon"}', null]);
   });
 

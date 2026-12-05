@@ -174,13 +174,11 @@ export function projectContext(
         content: [...openMessage.message.content, part],
       };
     },
-    appendOpenToolCall: (call) => {
-      if (openMessage === undefined) return;
-      openMessage.message = {
-        ...openMessage.message,
-        toolCalls: [...openMessage.message.toolCalls, call],
-      };
-    },
+    insertOpenToolCall: (call, _display, position) => {
+      if (openMessage === undefined || openMessage.message.role !== 'assistant') return;
+      const toolCalls = [...openMessage.message.toolCalls];
+      toolCalls.splice(position ?? toolCalls.length, 0, call);
+      openMessage.message = { ...openMessage.message, toolCalls };    },
     dropOpenAssistant: () => {
       if (openMessage === undefined) return;
       removeModelMessage(openMessage);

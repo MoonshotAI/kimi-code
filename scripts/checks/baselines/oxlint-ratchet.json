@@ -2405,7 +2405,6 @@
     "packages/agent-core-v2/test/agent/agentsMdReminder/agentsMdReminder.test.ts": 2,
     "packages/agent-core-v2/test/agent/checkpoint/checkpointService.test.ts": 5,
     "packages/agent-core-v2/test/agent/contextMemory/contextMemoryService.test.ts": 2,
-    "packages/agent-core-v2/test/agent/contextMemory/loopEventFold.test.ts": 3,
     "packages/agent-core-v2/test/agent/contextProjector/projector-tool-exchanges.test.ts": 10,
     "packages/agent-core-v2/test/agent/fullCompaction/fullCompaction.test.ts": 107,
     "packages/agent-core-v2/test/agent/knowledge/knowledgeInjection.test.ts": 11,
