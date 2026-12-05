@@ -2286,6 +2286,47 @@ describe('projects.json migration and patch', () => {
     }
   });
 
+  it('applies every update when several clients update the catalog at once', async () => {
+    const ids = Array.from({ length: 12 }, (_, index) => `wd_${String(index)}`);
+    await writeProjects({
+      schema_version: 2,
+      projects: Object.fromEntries(
+        ids.map((id) => [
+          id,
+          {
+            root: `/${id}`,
+            name: id,
+            kind: 'implicit',
+            additional_dirs: [],
+            created_at: '2026-01-01T00:00:00.000Z',
+            last_opened_at: '2026-01-01T00:00:00.000Z',
+          },
+        ]),
+      ),
+      deleted_project_ids: [],
+    });
+    const clients = [createPersistence(), createPersistence(), createPersistence()];
+    try {
+      await Promise.all(clients.map((client) => client.load()));
+      await Promise.all(
+        ids.map((id, index) =>
+          clients[index % clients.length]!.update((catalog) => ({
+            ...catalog,
+            workspaces: catalog.workspaces.map((workspace) =>
+              workspace.id === id ? { ...workspace, name: `renamed-${id}` } : workspace,
+            ),
+          })),
+        ),
+      );
+      const saved = await readProjects();
+      expect(Object.fromEntries(ids.map((id) => [id, saved.projects[id]?.name]))).toEqual(
+        Object.fromEntries(ids.map((id) => [id, `renamed-${id}`])),
+      );
+    } finally {
+      for (const client of clients) client.dispose();
+    }
+  });
+
   it('reads schema_version 1 and upgrades on the next patch', async () => {
     const id = encodeWorkDirKey(homeDir);
     await writeProjects({
