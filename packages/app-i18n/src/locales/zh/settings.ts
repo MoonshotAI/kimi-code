@@ -81,9 +81,9 @@ export default {
   },
   lab: {
     betaGroup: 'Beta 功能',
-    betaGroupHint: '即将推出，欢迎尝鲜',
+    betaGroupHint: '即将推出的新功能，可能不稳定',
     experimentalGroup: '实验性功能',
-    experimentalGroupHint: 'Agent 体验与形态探索，尚未定型，建议了解后按需开启',
+    experimentalGroupHint: 'Agent 体验与形态探索，尚未定型，可能不稳定',
     enableAll: '全部',
     enableAllBeta: '开启全部 Beta 功能',
     enableAllBetaConfirmTitle: '开启全部 Beta 功能',

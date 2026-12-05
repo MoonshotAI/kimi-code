@@ -1,5 +1,6 @@
-# Another Playwright e2e spec from the suite this fork does not carry (#5640).
-tests/e2e/scenarios/cache/tool-results-keep-the-prefix-across-a-restart-and-a-reload.spec.ts
+# Another Playwright e2e surface from the suite this fork does not carry (#5443).
+tests/e2e/surfaces/renderer.ts
+ults-keep-the-prefix-across-a-restart-and-a-reload.spec.ts
 sts/e2e/scenarios/turn/background-task-reply-reaches-acp-editor.spec.ts
 tests/e2e/self-test/stop.spec.ts
 tests/e2e/self-test/wait-for-usage-updates.spec.ts
