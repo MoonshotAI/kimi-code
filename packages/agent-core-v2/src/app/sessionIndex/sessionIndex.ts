@@ -71,6 +71,7 @@ export interface ISessionIndexMirror {
   readonly _serviceBrand: undefined;
 
   record(summary: SessionSummary): void;
+  generationPublished(): void;
   pending(): readonly SessionSummary[];
   evict(id: string): Promise<void>;
   drain(): Promise<void>;

@@ -827,6 +827,30 @@ describe('FileSessionIndex (read model)', () => {
     expect(page.items.map((s) => s.id)).toEqual(['older']);
   });
 
+  it.each([
+    { waitingOn: 'no generation is published yet', staleSchemaVersion: undefined },
+    { waitingOn: 'the published generation has an older schema', staleSchemaVersion: SESSION_INDEX_SCHEMA_VERSION - 1 },
+  ])('writes summaries queued while $waitingOn once prepare publishes a generation', async ({ staleSchemaVersion }) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    try {
+      await seedSession('a', { title: 'on disk', createdAt: 1, updatedAt: 2 });
+      const store = build();
+      if (staleSchemaVersion !== undefined) {
+        await queryStore.setCheckpoint(SESSION_INDEX_MANIFEST, { seq: 4, schemaVersion: staleSchemaVersion });
+      }
+      mirror.record(summary('a', { title: 'queued', updatedAt: 10 }));
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(mirror.pending().map((s) => s.id)).toEqual(['a']);
+
+      expect((await store.prepare()).state).toBe('ready');
+      await vi.advanceTimersByTimeAsync(100);
+      expect(mirror.pending()).toEqual([]);
+      expect(await queryStore.get(SESSION_COLLECTION, 'a')).toMatchObject({ title: 'queued', updatedAt: 10 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('prepare skips stray files and state-less directories instead of failing the projection', async () => {
     await seedSession('active', { title: 'hello', createdAt: 1, updatedAt: 2 });
     await fsp.writeFile(join(sessionsDir, 'workspace.json'), '{}');
