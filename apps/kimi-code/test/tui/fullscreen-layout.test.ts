@@ -165,6 +165,7 @@ function editorReplacementHost(state: ReturnType<typeof createTUIState>): SlashC
     ),
     disposeEditorReplacement() {},
     modelMigration: { retry: () => {} },
+    tuiModePrompt: { retry: () => {} },
     mountEditorReplacement(panel: Component & Focusable) {
       KimiTUI.prototype.mountEditorReplacement.call(host, panel);
     },

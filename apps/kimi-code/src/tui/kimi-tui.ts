@@ -163,6 +163,7 @@ import { type ActiveExclusiveMode, type ReviewCycleMode } from './controllers/ed
 import { EditorKeyboardController } from './controllers/editor-keyboard';
 import { MessageDispatchController } from './controllers/message-dispatch';
 import { ModelMigrationController } from './controllers/model-migration';
+import { TuiModePromptController } from './controllers/tui-mode-prompt';
 import {
   hasResumableTranscriptContent,
   ProgramResumeController,
@@ -562,6 +563,7 @@ export class KimiTUI {
   readonly surveyController: SurveyController;
   readonly editorKeyboard: EditorKeyboardController;
   readonly modelMigration: ModelMigrationController;
+  readonly tuiModePrompt: TuiModePromptController;
   readonly promptPredictionController: PromptPredictionController;
   readonly worktreeCreation: WorktreeCreationController;
   readonly worktreePanel: WorktreePanelController;
@@ -757,6 +759,7 @@ export class KimiTUI {
       ...startupInput.surveyDeps,
     });
     this.modelMigration = new ModelMigrationController(this);
+    this.tuiModePrompt = new TuiModePromptController(this);
     this.promptPredictionController = new PromptPredictionController(this);
     this.worktreeCreation = new WorktreeCreationController(this);
     this.worktreePanel = new WorktreePanelController(this);
@@ -1355,6 +1358,7 @@ export class KimiTUI {
     void this.showConfigWarningsIfAny();
     if (this.state.startupState === 'picker') {
       await this.bootstrapFromPicker();
+      void this.tuiModePrompt.run();
       this.startSuperAgent();
       void this.backgroundRefreshPromise?.then(() => {
         this.modelMigration.request();
@@ -1406,6 +1410,7 @@ export class KimiTUI {
         enter: (location) => this.startSessionAt(location),
       });
     }
+    void this.tuiModePrompt.run();
   }
 
   private async locateStartupSession(): Promise<void> {
@@ -3634,7 +3639,10 @@ export class KimiTUI {
     const wasRunning = this.state.externalEditorRunning;
     this.state.externalEditorRunning = running;
     if (wasRunning && !running) this.programResume.republish();
-    if (!running) this.modelMigration.retry();
+    if (!running) {
+      this.modelMigration.retry();
+      this.tuiModePrompt.retry();
+    }
   }
 
   setTasksBrowser(value: TUIState['tasksBrowser']): void {
@@ -3771,6 +3779,7 @@ export class KimiTUI {
     if (sessionTitleChanged) this.programStatus.refresh();
     if (additionalDirsChanged) this.setupAutocomplete();
     this.modelMigration.retry();
+    this.tuiModePrompt.retry();
     this.state.ui.requestRender();
   }
 
@@ -4699,6 +4708,7 @@ export class KimiTUI {
       this.newSessionPromise = this.assembleNewSession(inherited).finally(() => {
         this.newSessionPromise = null;
         this.modelMigration.retry();
+        this.tuiModePrompt.retry();
       });
       return await this.newSessionPromise;
     } finally {
@@ -5754,6 +5764,7 @@ export class KimiTUI {
   restoreEditor(): void {
     this.dialogController.restoreEditor();
     this.modelMigration.retry();
+    this.tuiModePrompt.retry();
   }
 
   restoreInputText(text: string, inlineSkillActivations?: readonly InlineSkillActivation[]): void {

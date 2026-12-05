@@ -193,7 +193,7 @@ kimi
 | `KIMI_CODE_TEST_SCOPE_GUARD` | 从仓库根跑全量测试时，是否注入一条“先跑覆盖本次改动的测试”的提醒。默认启用；设为假值后不再注入 | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off` |
 | `KIMI_CODE_PERMISSION_MODE_REMINDER` | 是否向模型上下文注入自动权限模式提醒；设为 `0` 后不再注入 | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off` |
 | `KIMI_GUARDIAN` | 启用 guardian 安全审查：由独立模型在审批前审查工具执行。默认关闭，不设置时行为不变 | `1` 开启 |
-| `KIMI_CODE_TUI_FULL_SCREEN` | 启用实验性的 fullscreen 界面：可滚动 transcript、鼠标选择、可点击链接、Ctrl-Shift-F 搜索 | `1` 开启；其他值保持常规内联界面 |
+| `KIMI_CODE_TUI_FULL_SCREEN` | 在当前进程中覆盖 `tui.toml` 的 `tui_mode` | 真值（`1`/`true`/`yes`/`on`）为 `fullscreen`，假值（`0`/`false`/`no`/`off`）为 `regular` |
 | `KIMI_CODE_EXPERIMENTAL_GIT_MEMORY` | 启用实验性 Git Memory，将本地 git 历史提炼为结构化事实并注入 Agent 上下文。本变量按进程生效，不跨窗口；在全局 `config.toml` 中设置 `[experimental] git_memory = true` 可持久化并跨窗口使用；`KIMI_CODE_EXPERIMENTAL_FLAG=1` 也可启用。仅在 git 仓库目录内可用，不可用时给出一次性警告 | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off` |
 | `KIMI_CODE_EXPERIMENTAL_ASSOCIATIVE_MEMORY` | 启用实验性关联记忆：你写入的内容会被编码为原子单元，系统学习它们之间的关联，并在每轮把相关记忆注入上下文。仅对当前进程生效；持久配置等价于在全局 `config.toml` 中设置 `[experimental] associative_memory = true`；`KIMI_CODE_EXPERIMENTAL_FLAG=1` 也能启用它。通过 `MemoryGraph` 工具读写 | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off` |
 | `KIMI_CODE_ASSOCIATIVE_MEMORY_EMBEDDINGS_URL` | 用于为关联记忆补充稠密向量的 OpenAI 兼容 embeddings 端点地址。需要下面的 API key；不设置时记忆只使用本地词项向量 | 端点地址，例如 `https://api.example.com/v1` |

@@ -1752,8 +1752,19 @@ export default {
         title: 'TUI mode',
         regular: 'Regular',
         regularDesc: "Render into the terminal's native scrollback.",
-        fullscreen: 'Fullscreen (experimental)',
+        fullscreen: 'Fullscreen',
         fullscreenDesc: 'Alternate screen with in-app scrolling, selection, and transcript search.',
+      },
+      tuiModePrompt: {
+        title: 'Fullscreen mode is here',
+        notice:
+          'Kimi Code CLI now officially supports fullscreen mode. Switch to get mouse support and a tidier transcript.',
+        switch: 'Switch to fullscreen',
+        keep: 'Keep regular mode',
+        keepDesc: 'Change it anytime in /settings → TUI mode',
+        noticeTitle: 'Kimi Code now starts in fullscreen by default.',
+        noticeDetail:
+          "To keep the conversation in your terminal's scrollback, choose Regular in /settings → TUI mode.",
       },
       toolCallDensitySelector: {
         title: 'Tool call density',

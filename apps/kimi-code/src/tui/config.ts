@@ -96,9 +96,7 @@ export function resolveTuiMode(
   if (envOverride !== undefined) {
     return { mode: envOverride ? 'fullscreen' : 'regular', config, overriddenByEnv: true };
   }
-  const preferred: TuiMode =
-    configuredMode ??
-    (parseBooleanEnvValue(env['KIMI_CODE_EXPERIMENTAL_FLAG']) === true ? 'fullscreen' : 'regular');
+  const preferred: TuiMode = configuredMode ?? 'fullscreen';
   if (preferred === 'fullscreen') {
     const fallback = detectTuiModeFallback(env, probeTmuxControlMode);
     if (fallback !== undefined) {
@@ -577,8 +575,8 @@ export function renderTuiConfig(config: TuiConfig): string {
   }
   const tuiModeLine =
     config.tuiMode === undefined
-      ? '# tui_mode = "regular" # "regular" | "fullscreen" ("fullscreen" is experimental)'
-      : `tui_mode = "${config.tuiMode}" # "regular" | "fullscreen" ("fullscreen" is experimental)`;
+      ? '# tui_mode = "fullscreen" # "fullscreen" | "regular"'
+      : `tui_mode = "${config.tuiMode}" # "fullscreen" | "regular"`;
   const wheelScrollLinesComment = t('tui.configFile.wheelScrollLinesComment');
   const wheelScrollLinesLine =
     config.wheelScrollLines === undefined

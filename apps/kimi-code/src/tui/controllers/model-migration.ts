@@ -25,6 +25,7 @@ import {
   performModelSwitch,
 } from '../utils/model-switch';
 import { sanitizeShellOutput } from '../utils/shell-output';
+import { canShowStartupPrompt } from '#/tui/utils/startup';
 
 interface ModelMigration {
   readonly fromAlias: string;
@@ -86,21 +87,6 @@ function findModelMigration(
   };
 }
 
-function canShowModelMigrationPrompt(host: SlashCommandHost): boolean {
-  return (
-    host.state.activeDialog === null &&
-    !host.state.editorReplacementMounted &&
-    !host.sessionReplacementInFlight &&
-    !host.state.appState.isCompacting &&
-    !host.state.appState.isReplaying &&
-    host.state.appState.streamingPhase === 'idle' &&
-    !host.state.externalEditorRunning &&
-    host.state.queuedMessages.length === 0 &&
-    !host.state.queuedMessageDispatchPending &&
-    host.state.editor.getText().length === 0
-  );
-}
-
 export class ModelMigrationController {
   private pending = false;
   private scheduled = false;
@@ -150,7 +136,7 @@ export class ModelMigrationController {
               this.retired = undefined;
               showRetiredDefaultNotice(this.host, retired);
             }
-            if (!canShowModelMigrationPrompt(this.host)) return;
+            if (!canShowStartupPrompt(this.host)) return;
             this.pending = false;
             void maybeShowModelMigrationPrompt(this.host, acknowledged, () => {
               this.request();
@@ -171,7 +157,7 @@ export async function maybeShowModelMigrationPrompt(
   onDisplaced?: () => void,
 ): Promise<void> {
   const migration = findModelMigration(host, acknowledged);
-  if (migration === undefined || !canShowModelMigrationPrompt(host)) return;
+  if (migration === undefined || !canShowStartupPrompt(host)) return;
 
   await new Promise<void>((resolve) => {
     let settled = false;

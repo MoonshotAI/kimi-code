@@ -1686,8 +1686,17 @@ export default {
         title: 'TUI 模式',
         regular: '常规',
         regularDesc: '渲染到终端原生回滚缓冲区。',
-        fullscreen: '全屏（实验性）',
+        fullscreen: '全屏',
         fullscreenDesc: '备用屏幕，支持应用内滚动、选择和会话记录搜索。',
+      },
+      tuiModePrompt: {
+        title: '全屏模式已就绪',
+        notice: 'Kimi Code CLI 现已正式支持全屏模式。切换后可获得鼠标支持和更整洁的对话记录。',
+        switch: '切换到全屏',
+        keep: '保留常规模式',
+        keepDesc: '随时可在 /settings → TUI 模式中修改',
+        noticeTitle: 'Kimi Code 现在默认以全屏模式启动。',
+        noticeDetail: '若希望对话保留在终端回滚缓冲区中，请在 /settings → TUI 模式中选择“常规”。',
       },
       toolCallDensitySelector: {
         title: '工具调用密度',
