@@ -354,10 +354,13 @@ function slashed(path: string): string {
   return path.replaceAll('\\', '/');
 }
 
+export function workspacePaths(target: string, workspace: string): readonly string[] {
+  return [workspace, realpathSync.native(workspace)].map((root) => slashed(join(root, target)));
+}
+
 export function namesFile(shown: string, target: string, workspace: string): boolean {
   if (shown === target || shown.endsWith(` ${target}`)) return true;
-  const roots = [workspace, realpathSync.native(workspace)];
-  return roots.some((root) => slashed(shown).endsWith(slashed(join(root, target))));
+  return workspacePaths(target, workspace).some((path) => slashed(shown).endsWith(path));
 }
 
 export interface ApproveOptions {

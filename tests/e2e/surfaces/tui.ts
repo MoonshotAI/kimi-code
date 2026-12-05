@@ -55,6 +55,7 @@ import {
 } from '../support/verbs';
 import { productEnv } from './environment';
 import { mayRead, pinnedProvesSent, rowsSince, squash } from './tui-evidence';
+import { showsPath } from './tui-mention';
 import { offlineStubs } from './offline';
 import { loadNodePty } from './terminal-process';
 
@@ -486,16 +487,6 @@ interface MentionChoice {
   readonly label: string;
   readonly path: string;
   readonly selected: boolean;
-}
-
-function showsPath(shown: string, path: string): boolean {
-  const full = `/${path}`;
-  if (shown === path) return true;
-  const named = full.lastIndexOf('/') + 2;
-  for (let end = full.length; end >= named; end -= 1) {
-    if (shown.endsWith(full.slice(0, end))) return true;
-  }
-  return false;
 }
 
 function mentionChoices(screen: Screen): readonly MentionChoice[] {
@@ -1610,7 +1601,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
       );
     }
     const name = path.slice(path.lastIndexOf('/') + 1);
-    const names = (choice: MentionChoice): boolean => choice.label === name && showsPath(choice.path, path);
+    const names = (choice: MentionChoice): boolean => choice.label === name && showsPath(choice.path, path, this.workspace);
     for (const key of `@${name}`) this.write(key);
     const offered = await this.wait(`the @ menu to offer ${JSON.stringify(path)}`, (current) => {
       if (composerText(current) !== `@${name}`) return undefined;
