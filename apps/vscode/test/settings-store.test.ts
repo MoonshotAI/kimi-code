@@ -745,6 +745,17 @@ describe('Webview workspace switching and account profile refresh', () => {
     ],
   };
 
+  function buildDisabledBetaProfile(): AccountProfileSnapshot {
+    return {
+      ...ACTIVE_ACME_PROFILE,
+      workspaces: ACTIVE_ACME_PROFILE.workspaces.map((ws) =>
+        ws.key === 'business:biz_beta'
+          ? { ...ws, status: 'STATUS_DISABLED', disabled: true, switchable: false }
+          : ws,
+      ),
+    };
+  }
+
   it('applies refreshed defaultThinking and defaultThinkingEffort when falling back after a workspace switch', () => {
     useSettingsStore.setState({
       currentModel: 'removed-enterprise-model',
@@ -817,19 +828,12 @@ describe('Webview workspace switching and account profile refresh', () => {
   });
 
   it('refreshes the account profile after switchingWorkspaceKey clears when switchWorkspace returns a non-revoked error', async () => {
-    const disabledBetaProfile: AccountProfileSnapshot = {
-      ...ACTIVE_ACME_PROFILE,
-      workspaces: ACTIVE_ACME_PROFILE.workspaces.map((ws) =>
-        ws.key === 'business:biz_beta'
-          ? { ...ws, status: 'STATUS_DISABLED', disabled: true, switchable: false }
-          : ws,
-      ),
-    };
+    const disabledBetaProfile = buildDisabledBetaProfile();
     useSettingsStore.getState().setIsLoggedIn(true);
     useSettingsStore.getState().setAccountProfile(ACTIVE_ACME_PROFILE);
 
     let switchingKeyAtRefreshStart: string | null | undefined;
-    boundary.getAccountProfile.mockImplementationOnce(async () => {
+    boundary.getAccountProfile.mockImplementationOnce(() => {
       switchingKeyAtRefreshStart = useSettingsStore.getState().switchingWorkspaceKey;
       return { kind: 'ok', profile: disabledBetaProfile };
     });

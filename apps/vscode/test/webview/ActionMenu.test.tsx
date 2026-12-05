@@ -10,15 +10,19 @@ import type {
   SwitchWorkspaceResponse,
 } from 'shared/types';
 
+import { ActionMenu } from '@/components/ActionMenu';
+import { BusinessMembershipRevokedDialog } from '@/components/BusinessMembershipRevokedDialog';
+import { DEFAULT_EXTENSION_CONFIG, useSettingsStore } from '@/stores/settings.store';
+
 const bridgeMock = {
-  openSettings: jest.fn(async () => ({ ok: true })),
-  reloadWebview: jest.fn(async () => ({ ok: true })),
-  showLogs: jest.fn(async () => ({ ok: true })),
-  login: jest.fn(async () => ({ success: true })),
-  logout: jest.fn(async () => ({ success: true })),
+  openSettings: jest.fn(() => ({ ok: true })),
+  reloadWebview: jest.fn(() => ({ ok: true })),
+  showLogs: jest.fn(() => ({ ok: true })),
+  login: jest.fn(() => ({ success: true })),
+  logout: jest.fn(() => ({ success: true })),
   getAccountProfile: jest.fn<() => Promise<AccountProfileResponse>>(),
   switchWorkspace: jest.fn<() => Promise<SwitchWorkspaceResponse>>(),
-  saveConfig: jest.fn(async () => ({ ok: true })),
+  saveConfig: jest.fn(() => ({ ok: true })),
 };
 
 const toastMock = {
@@ -40,11 +44,14 @@ void mock.module('@/components/ui/sonner', () => ({
   toast: toastMock,
 }));
 
-import { ActionMenu } from '@/components/ActionMenu';
-import { BusinessMembershipRevokedDialog } from '@/components/BusinessMembershipRevokedDialog';
-import { DEFAULT_EXTENSION_CONFIG, useSettingsStore } from '@/stores/settings.store';
 
 const { act, fireEvent, render, screen, waitFor } = await import('@testing-library/react');
+
+function workspaceButton(label: string): HTMLButtonElement {
+  const button = screen.getByText(label).closest('button');
+  if (!button) throw new Error(`Missing ${label} workspace button`);
+  return button;
+}
 
 const PERSONAL_PROFILE: AccountProfileSnapshot = {
   nickname: 'Alex Chen',
@@ -116,7 +123,9 @@ describe('ActionMenu and BusinessMembershipRevokedDialog', () => {
     render(<ActionMenu />);
     fireEvent.click(screen.getByRole('button', { name: 'Settings and account' }));
 
-    await waitFor(() => expect(screen.getByText('Working Directory')).toBeTruthy());
+    await waitFor(() => {
+      expect(screen.getByText('Working Directory')).toBeTruthy();
+    });
     expect(screen.queryByText('Workspace')).toBeNull();
     expect(screen.queryByTestId('account-identity-row')).toBeNull();
     expect(screen.getByText('Sign out')).toBeTruthy();
@@ -143,15 +152,17 @@ describe('ActionMenu and BusinessMembershipRevokedDialog', () => {
     render(<ActionMenu />);
     fireEvent.click(screen.getByRole('button', { name: 'Settings and account' }));
 
-    await waitFor(() => expect(screen.getByText('Workspace')).toBeTruthy());
+    await waitFor(() => {
+      expect(screen.getByText('Workspace')).toBeTruthy();
+    });
     expect(screen.getByText('Personal workspace')).toBeTruthy();
     expect(screen.getByText('Business workspace')).toBeTruthy();
     expect(screen.getByTestId('account-identity-row').textContent).toContain('Go');
 
-    const acmeBtn = screen.getByText('Acme AI').closest('button');
-    if (!acmeBtn) throw new Error('Missing Acme AI workspace button');
+    const acmeBtn = workspaceButton('Acme AI');
     await act(async () => {
       fireEvent.click(acmeBtn);
+      await Promise.resolve();
     });
 
     expect(bridgeMock.switchWorkspace).toHaveBeenCalledWith(
