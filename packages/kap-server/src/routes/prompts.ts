@@ -213,9 +213,7 @@ export function registerPromptsRoutes(app: PromptRouteHost, core: Scope): void {
         if (held !== undefined) attempt.enqueued();
         const response =
           held ??
-          (await runPromptSubmission(core, session_id, req.body, attempt.id, directSteer, () => {
-            attempt.enqueued();
-          }, clientKind));
+          (await runPromptSubmission(core, session_id, req.body, attempt.id, directSteer, attempt, clientKind));
         attempt.succeed(response);
         reply.send(okEnvelope(response, req.id));
       } catch (error) {
@@ -354,9 +352,25 @@ const promptActions: ActionTable<'abort', PromptActionExtra> = {
 
 async function abortPromptAction(ctx: PromptActionCtx): Promise<void> {
   const { core, resolved, session_id, req, reply, id } = ctx;
-  if (!(await withdrawHeldPrompt(core, session_id, id))) resolved.prompt.cancel({ promptId: id });
+  const handoff = pendingPromptHandoff(session_id, id);
+  try {
+    await withdrawOrCancelPrompt(core, resolved, session_id, id);
+  } catch (error) {
+    if (handoff === undefined || !(error instanceof Error2 && error.code === ErrorCodes.PROMPT_NOT_FOUND)) throw error;
+    await handoff;
+    await withdrawOrCancelPrompt(core, await resolvePrompt(core, session_id), session_id, id);
+  }
   requestLog(req)?.info({ session_id, prompt_id: id }, 'prompt aborted');
   reply.send(okEnvelope({ aborted: true }, req.id));
+}
+
+async function withdrawOrCancelPrompt(
+  core: Scope,
+  resolved: Awaited<ReturnType<typeof resolvePrompt>>,
+  sessionId: string,
+  promptId: string,
+): Promise<void> {
+  if (!(await withdrawHeldPrompt(core, sessionId, promptId))) resolved.prompt.cancel({ promptId });
 }
 
 function projectPromptList(loop: IAgentLoopService) {
@@ -408,7 +422,7 @@ export async function runPromptSubmission(
   submission: PromptSubmission,
   promptId: string,
   directSteer: boolean,
-  onEnqueued: () => void = () => {},
+  handoff?: PromptHandoff,
   clientKind?: ClientKind,
 ): Promise<unknown> {
   const skills = await skillsForCheckout(core, session_id, submission.skills);
@@ -511,7 +525,7 @@ export async function runPromptSubmission(
         const settlement = watchPromptSettlements(resolved.events);
         let result: PromptWithSkillsResult;
         try {
-          result = await resolved.skill.promptWithSkills({
+          const launching = resolved.skill.promptWithSkills({
             input: parts,
             promptId: promptId,
             clientMetadata,
@@ -519,11 +533,13 @@ export async function runPromptSubmission(
             attachments: promptAttachments,
             steerIfActive: directSteer || undefined,
           });
+          handoff?.admitted();
+          result = await launching;
         } catch (error) {
           settlement.dispose();
           throw error;
         }
-        onEnqueued();
+        handoff?.enqueued();
         enqueued = true;
         settlement.settle(result.prompt_id, () => preparedMedia?.discard());
         return {
@@ -556,7 +572,7 @@ export async function runPromptSubmission(
       const { id } = directSteer && status.state === 'running'
         ? resolved.prompt.sendNow(entry)
         : resolved.prompt.submit(entry);
-      onEnqueued();
+      handoff?.enqueued();
       enqueued = true;
       if (
         (directSteer && status.state === 'running') ||
@@ -578,10 +594,14 @@ export async function runPromptSubmission(
   return reloadOnStale(core.accessor, session_id, submitOnce);
 }
 
-export interface PromptAttempt {
+export interface PromptHandoff {
+  admitted(): void;
+  enqueued(): void;
+}
+
+export interface PromptAttempt extends PromptHandoff {
   readonly id: string;
   readonly earlier?: Promise<unknown>;
-  enqueued(): void;
   succeed(response: unknown): void;
   fail(error: unknown): void;
 }
@@ -589,14 +609,16 @@ export interface PromptAttempt {
 interface PromptAttemptRecord {
   readonly fingerprint: string;
   readonly response: Promise<unknown>;
+  readonly handoff: Promise<void>;
   settled: boolean;
+  handedOver: boolean;
 }
 
 const PROMPT_ATTEMPTS_PER_SESSION = 256;
 const promptAttempts = new Map<string, Map<string, PromptAttemptRecord>>();
 
 export function beginPromptAttempt(sessionId: string, promptId: string | undefined, request: unknown): PromptAttempt {
-  if (promptId === undefined) return { id: newMessageId(), enqueued: () => {}, succeed: () => {}, fail: () => {} };
+  if (promptId === undefined) return { id: newMessageId(), admitted: () => {}, enqueued: () => {}, succeed: () => {}, fail: () => {} };
   if (promptId.length === 0) throw new Error2(ErrorCodes.REQUEST_INVALID, 'prompt_id must not be empty');
   let attempts = promptAttempts.get(sessionId);
   if (attempts === undefined) {
@@ -609,7 +631,7 @@ export function beginPromptAttempt(sessionId: string, promptId: string | undefin
     if (earlier.fingerprint !== fingerprint) {
       throw new Error2(ErrorCodes.PROMPT_ID_CONFLICT, `prompt_id '${promptId}' is already used by a different request`);
     }
-    return { id: promptId, earlier: earlier.response, enqueued: () => {}, succeed: () => {}, fail: () => {} };
+    return { id: promptId, earlier: earlier.response, admitted: () => {}, enqueued: () => {}, succeed: () => {}, fail: () => {} };
   }
   let resolve!: (response: unknown) => void;
   let reject!: (error: unknown) => void;
@@ -617,9 +639,18 @@ export function beginPromptAttempt(sessionId: string, promptId: string | undefin
     resolve = settleOk;
     reject = settleError;
   });
-  const record: PromptAttemptRecord = { fingerprint, response, settled: false };
+  let handOver!: () => void;
+  const handoff = new Promise<void>((done) => {
+    handOver = done;
+  });
+  const record: PromptAttemptRecord = { fingerprint, response, handoff, settled: false, handedOver: false };
+  const markHandedOver = (): void => {
+    record.handedOver = true;
+    handOver();
+  };
   const settle = (): void => {
     record.settled = true;
+    markHandedOver();
   };
   response.then(settle, settle);
   attempts.set(promptId, record);
@@ -630,8 +661,10 @@ export function beginPromptAttempt(sessionId: string, promptId: string | undefin
   let enqueued = false;
   return {
     id: promptId,
+    admitted: markHandedOver,
     enqueued: () => {
       enqueued = true;
+      markHandedOver();
     },
     succeed: resolve,
     fail: (error) => {
@@ -642,6 +675,11 @@ export function beginPromptAttempt(sessionId: string, promptId: string | undefin
       reject(error);
     },
   };
+}
+
+function pendingPromptHandoff(sessionId: string, promptId: string): Promise<void> | undefined {
+  const record = promptAttempts.get(sessionId)?.get(promptId);
+  return record === undefined || record.handedOver ? undefined : record.handoff;
 }
 
 function canonicalJson(value: unknown): string {

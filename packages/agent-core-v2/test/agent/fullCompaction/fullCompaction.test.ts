@@ -4071,7 +4071,7 @@ function hookPayloadLoggerCommand(logPath: string): string {
     '});',
   ].join('');
   writeFileSync(scriptPath, script);
-  return `${process.execPath} ${scriptPath}`;
+  return `${JSON.stringify(process.execPath)} ${JSON.stringify(scriptPath)}`;
 }
 
 function readHookPayloads(logPath: string): Array<Record<string, unknown>> {

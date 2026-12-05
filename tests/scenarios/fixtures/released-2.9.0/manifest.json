@@ -1,0 +1,20 @@
+{
+  "writer": "@moonshot-ai/kimi-code@2.9.0",
+  "integrity": "sha512-E4S0jzSagEeaTvPXrE7VBgiZcKxo0XkXhry2hrfZVZFZ34BX0z9MFXNjGFwk0jPsENobfPzCrKhdyyvv/4lUEw==",
+  "sessionId": "session_6d78be33-adff-4901-b26b-d913fc4b27eb",
+  "recipe": "rich",
+  "files": {
+    "projects.json": "87039f1606d6ac6077439b4afd513f914ce34a0684c593c92892dfad746b534e",
+    "session_index.jsonl": "6a904d3f2f223ec412bba1de0b51030329534f85b5eba8f6ae6772c47862f62e",
+    "sessions/wd_old-workspace_84a2606d8ff5/session_6d78be33-adff-4901-b26b-d913fc4b27eb/agents/agent-0/wire.jsonl": "a949381fdd4e30674dffa371a9c0c8d4d97642049b1f615561d2d3dcead5d1ac",
+    "sessions/wd_old-workspace_84a2606d8ff5/session_6d78be33-adff-4901-b26b-d913fc4b27eb/agents/main/file-history/e39538e7f27a7bf579cd9b85a103c0f0b86b60b788534295538d0301a9c5dce6@v2": "5d093942741aaf4bf8b3f9fdf08188517b59220cc38d8e65cd67ae56564ebf05",
+    "sessions/wd_old-workspace_84a2606d8ff5/session_6d78be33-adff-4901-b26b-d913fc4b27eb/agents/main/tasks/agent-22lf7bhu/output.log": "9fb25076b2e997fc0a47dbe0461ea2738846b311e69a59994a57491a7087b5f8",
+    "sessions/wd_old-workspace_84a2606d8ff5/session_6d78be33-adff-4901-b26b-d913fc4b27eb/agents/main/tasks/bash-cnt6siis/output.log": "268e33b0b6d79b04c799b5cc0cd31ed51e1dab6e4e0767c25408ad449941f725",
+    "sessions/wd_old-workspace_84a2606d8ff5/session_6d78be33-adff-4901-b26b-d913fc4b27eb/agents/main/wire.jsonl": "a067444b997c38e5280e4143b32cca9496406b67ee825ed064272a34502fbffb",
+    "sessions/wd_old-workspace_84a2606d8ff5/session_6d78be33-adff-4901-b26b-d913fc4b27eb/notify/state.json": "5acf3ff77b4420677b5923071f303facaba7a9273a346284a667a275df325146",
+    "sessions/wd_old-workspace_84a2606d8ff5/session_6d78be33-adff-4901-b26b-d913fc4b27eb/state.json": "a4c95d4d65b9b04d0673e166831328985c41c564411c7b0800eee8be5e76b8a6",
+    "expected/first-sent.json": "694b1ad870a8ed98b8fbde44c8144c049e9856df0e9a8888d3d69dac2ce2b7a1",
+    "expected/last-sent.json": "694b1ad870a8ed98b8fbde44c8144c049e9856df0e9a8888d3d69dac2ce2b7a1",
+    "expected/turns.json": "c8d9932e0d7ff1bfe3deb6e58102c9541db6a942a5c2ac73be7a1bb84652f25d"
+  }
+}
