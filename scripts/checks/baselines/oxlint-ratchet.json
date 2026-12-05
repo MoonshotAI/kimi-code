@@ -4093,7 +4093,7 @@
     "apps/kimi-code/src/tui/utils/status-line-command.ts": 1,
     "apps/kimi-code/src/utils/clipboard/clipboard-common.ts": 4,
     "apps/kimi-code/src/utils/render-clock.ts": 2,
-    "apps/kimi-code/test/cli/acp.test.ts": 6,
+    "apps/kimi-code/test/cli/acp.test.ts": 1,
     "apps/kimi-code/test/cli/confirm.test.ts": 4,
     "apps/kimi-code/test/cli/headless-exit.test.ts": 5,
     "apps/kimi-code/test/cli/login.test.ts": 7,

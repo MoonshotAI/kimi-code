@@ -312,10 +312,14 @@ describe('TranscriptList', () => {
     expect(selectionListeners).toBe(1);
   });
 
-  it('coalesces transcript sync requests from one item replacement', async () => {
+  function requireController() {
     const controller = scroll.host.controller.value;
     if (!controller) throw new Error('missing scroll controller');
-    const sync = vi.spyOn(controller, 'sync');
+    return controller;
+  }
+
+  it('coalesces transcript sync requests from one item replacement', async () => {
+    const sync = vi.spyOn(requireController(), 'sync');
     props.items = keys('b', 0, 60);
     await settle();
     expect(sync).toHaveBeenCalledTimes(1);
