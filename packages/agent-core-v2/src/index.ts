@@ -614,7 +614,7 @@ export * from '#/app/auth/feedback';
 import '#/app/auth/feedbackService';
 export * from '#/app/region/region';
 export * from '#/app/region/regionService';
-export * from '#/app/auth/configSection';
+export * from '#/features/web/config/configSection';
 export * from '#/features/web/app/webSearch/webSearch';
 export * from '#/features/web/app/webSearch/webSearchService';
 export * from '#/features/web/app/webSearch/providers/moonshot-web-search';

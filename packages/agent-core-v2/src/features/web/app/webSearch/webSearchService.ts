@@ -19,7 +19,7 @@ import type { ResolvedModelAuthMaterial } from '#/features/providerCatalog/catal
 import { type ProviderConfig } from '#/features/providerCatalog/catalog/provider/provider';
 import { isOAuthCatalogVendor } from '#/features/providerCatalog/catalog/provider/provider-definition';
 
-import { SERVICES_SECTION, type ServicesConfig } from '#/app/auth/configSection';
+import { SERVICES_SECTION, type ServicesConfig } from '#/features/web/config/configSection';
 import { MoonshotWebSearchProvider } from './providers/moonshot-web-search';
 import type { WebSearchProvider } from '#/features/web/tools/web-search/web-search';
 import { IWebSearchProviderService } from './webSearch';

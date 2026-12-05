@@ -332,7 +332,7 @@
   "typescript/no-deprecated": {
     "apps/desktop/src/renderer/screenshot/editor.ts": 16,
     "packages/agent-core-v2/src/agent/tools/os/bash/bash.ts": 1,
-    "packages/agent-core-v2/src/app/auth/configSection.ts": 1,
+    "packages/agent-core-v2/src/features/web/config/configSection.ts": 1,
     "packages/agent-core-v2/src/app/auth/oauthProtocol.ts": 4,
     "packages/agent-core-v2/src/app/git/git.ts": 1,
     "packages/agent-core-v2/src/features/providerCatalog/config/configSection.ts": 5,

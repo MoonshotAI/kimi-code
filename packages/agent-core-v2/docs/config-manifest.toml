@@ -32,7 +32,7 @@
 #   providers                src/features/providerCatalog/config/configSection.ts
 #   read                     src/agent/tools/os/read/configSection.ts
 #   secondaryModel           src/session/subagent/configSection.ts
-#   services                 src/app/auth/configSection.ts
+#   services                 src/features/web/config/configSection.ts
 #   subagent                 src/session/subagent/configSection.ts
 #   swarm                    src/features/swarm/configSection.ts
 #   task                     src/agent/task/configSection.ts
@@ -42,8 +42,8 @@
 #   updateChannel            src/app/update/configSection.ts
 #   watch                    src/app/watch/configSection.ts
 #   workspace                src/project/projectTrust/configSection.ts
-#   (overlay) servicesCredentialEnvOverlay  src/app/auth/configSection.ts
 #   (overlay) kimiModelEnvOverlay  src/features/providerCatalog/config/envOverlay.ts
+#   (overlay) servicesCredentialEnvOverlay  src/features/web/config/configSection.ts
 
 # ##########################################################################
 # background
@@ -407,7 +407,7 @@ merge_all_available_skills = true
 
 # ##########################################################################
 # services
-#   owner: src/app/auth/configSection.ts
+#   owner: src/features/web/config/configSection.ts
 #   scope: core
 #   hooks: custom fromToml · custom toToml · stripEnv
 #   env:

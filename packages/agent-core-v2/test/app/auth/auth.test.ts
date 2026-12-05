@@ -25,7 +25,7 @@ import {
   servicesToToml,
   ServicesConfigSchema,
   type ServicesConfig,
-} from '#/app/auth/configSection';
+} from '#/features/web/config/configSection';
 import { IWebSearchProviderService } from '#/features/web/app/webSearch/webSearch';
 import { WebSearchProviderService } from '#/features/web/app/webSearch/webSearchService';
 import { IAuthLegacyService } from '#/app/authLegacy/authLegacy';

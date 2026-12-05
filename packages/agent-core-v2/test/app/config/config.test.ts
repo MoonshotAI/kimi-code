@@ -108,7 +108,7 @@ import {
   WEB_SEARCH_API_KEY_ENV,
   WEB_SEARCH_BASE_URL_ENV,
   type ServicesConfig,
-} from '#/app/auth/configSection';
+} from '#/features/web/config/configSection';
 import {
   MCP_SECTION,
   MCP_STARTUP_TIMEOUT_ENV,

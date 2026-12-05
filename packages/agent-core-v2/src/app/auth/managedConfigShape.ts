@@ -11,7 +11,7 @@ import {
 import type { ModelRecord } from '#/features/providerCatalog/catalog/model/model';
 import type { ProviderConfig } from '#/features/providerCatalog/catalog/provider/provider';
 
-import { SERVICES_SECTION } from './configSection';
+import { SERVICES_SECTION } from '#/features/web/config/configSection';
 
 export const MANAGED_CONFIG_SECTIONS = [
   DEFAULT_MODEL_SECTION,
