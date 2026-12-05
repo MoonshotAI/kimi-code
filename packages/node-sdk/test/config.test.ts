@@ -1,14 +1,15 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { configToTomlData, parseConfigString } from '#/config/index';
+import { configToTomlData, parseConfigString, writeConfigFile } from '#/config/index';
 import { KimiConfigSchema } from '#/config/schema';
 import { createKimiConfigRpc } from '#/index';
 import { KIMI_CONFIG_DOMAINS, resolvedConfigToKimiConfig } from '#/v2/config-mapper';
 
 const toPosix = (p: string): string => p.replaceAll('\\', '/');
+
 
 const tempDirs: string[] = [];
 
@@ -246,6 +247,44 @@ base_url = "https://api.example.test/v1"
     expect(config.providers['acme']?.displayName).toBe('Acme Gateway');
     const providers = configToTomlData(config)['providers'] as Record<string, Record<string, unknown>>;
     expect(providers['acme']?.['display_name']).toBe('Acme Gateway');
+  });
+
+  it('preserves comments and table order in writeConfigFile when updating config', async () => {
+    const dir = await makeTempDir();
+    const filePath = join(dir, 'config.toml');
+    const seed = [
+      'default_model = "acme/old"',
+      '',
+      '[providers.acme]',
+      'type = "openai"',
+      'base_url = "https://api.example.test/v1"',
+      'api_key = "YOUR_API_KEY"',
+      '',
+      '[secondary_model]',
+      'default_model = "acme/new"',
+      '',
+      '# example-hook: managed Kimi hook - do not edit',
+      '[[hooks]]',
+      'event = "Stop"',
+      'command = "example-hook run"',
+      '',
+    ].join('\n');
+    await writeFile(filePath, seed, 'utf-8');
+    const config = parseConfigString(seed);
+    config.defaultModel = 'acme/new';
+    config.models = {
+      'acme/new': { provider: 'acme', model: 'new', maxContextSize: 262144 },
+    };
+
+    await writeConfigFile(filePath, config);
+
+    const written = await readFile(filePath, 'utf-8');
+    expect(written.startsWith('default_model = "acme/new"\n\n[providers.acme]\n')).toBe(true);
+    expect(
+      written.endsWith(
+        '\n# example-hook: managed Kimi hook - do not edit\n[[hooks]]\nevent = "Stop"\ncommand = "example-hook run"\n[models."acme/new"]\nprovider = "acme"\nmodel = "new"\nmax_context_size = 262144\n',
+      ),
+    ).toBe(true);
   });
 });
 

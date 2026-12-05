@@ -102,6 +102,7 @@
     "smol-toml": "catalog:",
     "socks": "^2.8.9",
     "tar": "^7.5.13",
+    "toml-eslint-parser": "^1.0.3",
     "ulid": "catalog:",
     "undici": "^8.5.0",
     "xstate": "^5.32.5",

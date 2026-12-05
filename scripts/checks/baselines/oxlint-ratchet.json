@@ -5349,7 +5349,7 @@
     "packages/agent-core-v2/src/app/bashParser/bashParserService.ts": 4,
     "packages/agent-core-v2/src/app/capability/entries/kimiCu.ts": 2,
     "packages/agent-core-v2/src/app/capability/entries/kimiWebbridge.ts": 2,
-    "packages/agent-core-v2/src/app/config/tomlWriteback.ts": 19,
+    "packages/agent-core-v2/src/app/config/tomlWriteback.ts": 5,
     "packages/agent-core-v2/src/app/event/eventBusService.ts": 3,
     "packages/agent-core-v2/src/app/file/fileServiceImpl.ts": 5,
     "packages/agent-core-v2/src/app/git/gitParsers.ts": 1,
