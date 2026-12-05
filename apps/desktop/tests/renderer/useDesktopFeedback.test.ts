@@ -69,6 +69,9 @@ describe('feedback account ownership', () => {
       await feedback.chooseRating(reply, 'down');
       await feedback.submitDetails(reply, details);
     }
+    await vi.waitFor(() => {
+      expect(api.uploadFeedbackSession).toHaveBeenCalledTimes(2);
+    });
     const [firstUpload, secondUpload] = api.uploadFeedbackSession.mock.calls.map(call => call[2] as AbortSignal);
     const profileCalls = hostUserId.mock.calls.length;
     hosts.value = { first: { status: 'signedIn' }, second: { status: 'signedIn' } };

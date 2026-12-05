@@ -13,7 +13,6 @@ import {
   type FeedbackAttachmentUploadEvent,
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
-import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/provider-catalog/providerCatalogService';
 import {
   uploadArchive,
   UploadPartHttpError,

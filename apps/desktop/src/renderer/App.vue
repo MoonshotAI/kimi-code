@@ -481,13 +481,7 @@ onMounted(() => {
           cancelPendingFeedbackMenu = null;
           if (anyOverlayOpen.value) return;
           track('action_invoked', { action: 'open-feedback', source: 'menu' });
-          if (!desktopFeedback.requireLogin()) return;
-          desktopFeedback.closePopover();
-          const hasConversation = mainView.value === 'chat' && client.turns.value.some((turn) => turn.role === 'user');
-          feedbackTarget.value = {
-            source: 'menu',
-            sessionId: hasConversation ? activeSessionId.value || undefined : undefined,
-          };
+          openGlobalFeedback('menu');
         };
         if (initialized.value) {
           openFromMenu();
@@ -1601,17 +1595,17 @@ const desktopFeedback = useDesktopFeedback({
   openHostLogin: (hostId) => hostsStore().openLogin(hostId),
 });
 provide(DesktopFeedbackKey, desktopFeedback);
-watch(desktopFeedback.accountEpoch, () => { globalFeedbackTarget.value = null; }, { flush: 'sync' });
+watch(desktopFeedback.accountEpoch, () => { feedbackTarget.value = null; }, { flush: 'sync' });
 
 function openGlobalFeedback(source: GlobalFeedbackTarget['source']): void {
-  if (globalFeedbackTarget.value !== null) return;
+  if (feedbackTarget.value !== null) return;
   if (!desktopFeedback.requireLogin()) {
     track('global_feedback_dialog', { action: 'blocked', source, host_kind: 'none' });
     return;
   }
   desktopFeedback.closePopover(undefined, 'opened_dialog');
   const hasConversation = mainView.value === 'chat' && client.turns.value.some((turn) => turn.role === 'user');
-  globalFeedbackTarget.value = {
+  feedbackTarget.value = {
     source,
     sessionId: hasConversation ? activeSessionId.value ?? undefined : undefined,
   };
@@ -2698,7 +2692,7 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
       openSettingsTab('general');
       break;
     case '/feedback':
-      feedbackTarget.value = { source: 'command', sessionId: client.activeSessionId.value || undefined };
+      openGlobalFeedback('command');
       break;
     case '/login':
       openLogin();

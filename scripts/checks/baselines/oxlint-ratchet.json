@@ -8190,7 +8190,6 @@
     "apps/desktop/src/renderer/lib/browserUiCommandQueue.ts": 2,
     "apps/desktop/src/renderer/screenshot/ScreenshotOverlay.vue": 1,
     "apps/desktop/src/renderer/web-stubs/remoteControlQr.ts": 1,
-    "apps/desktop/src/shared/track-events.ts": 10,
     "apps/kimi-code/src/cli/headless-exit.ts": 1,
     "apps/kimi-code/src/cli/main.ts": 1,
     "apps/kimi-code/src/cli/msys2-prompt.ts": 1,
@@ -8909,7 +8908,6 @@
   "unicorn/prefer-top-level-await": {
     "apps/desktop/e2e/focus-watch/steal-control.cjs": 1,
     "apps/desktop/src/main/app/index.ts": 3,
-    "apps/desktop/src/shared/track-events.ts": 10,
     "apps/desktop/tests/main/fixtures/local-file-probe.cjs": 1,
     "apps/desktop/tests/main/fixtures/screenshot-frame-decode.cjs": 1,
     "apps/desktop/tests/main/fixtures/screenshot-macos-overlay.cjs": 1,

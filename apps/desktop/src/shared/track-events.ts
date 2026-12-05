@@ -1,3 +1,4 @@
+/* oxlint-disable unicorn/no-useless-undefined, unicorn/prefer-top-level-await -- zod's .catch(undefined) is a schema combinator, not a top-level promise chain, and it is load-bearing: an invalid optional field falls back to undefined. */
 
 import { z } from 'zod';
 

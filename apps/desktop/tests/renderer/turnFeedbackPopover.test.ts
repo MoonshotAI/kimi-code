@@ -60,6 +60,8 @@ function createFeedbackStub(overrides: Partial<Record<string, unknown>> = {}) {
     state: vi.fn(() => undefined),
     isPopoverOpen: vi.fn(() => false),
     closePopover: vi.fn(),
+    consumePopoverClose: vi.fn<() => { reason: 'unmounted' }>(() => ({ reason: 'unmounted' as const })),
+    hostKind: vi.fn<() => 'local'>(() => 'local' as const),
     peekForm: vi.fn(() => undefined),
     prefetchForm: vi.fn(),
     loadForm: vi.fn(async () => multiRowForm),
