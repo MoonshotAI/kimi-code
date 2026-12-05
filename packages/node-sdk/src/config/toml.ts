@@ -366,6 +366,8 @@ export function transformTomlData(data: Record<string, unknown>): Record<string,
       result[targetKey] = transformRecord(value, transformPlainObject);
     } else if (targetKey === 'subagent' && isPlainObject(value)) {
       result[targetKey] = transformPlainObject(value);
+    } else if (targetKey === 'secondaryModel' && isRecord(value)) {
+      result[targetKey] = transformPlainObject(value);
     } else if (targetKey === 'promptOptimizer' && isRecord(value)) {
       result[targetKey] = transformPlainObject(value);
     } else if (targetKey === 'advisor' && isRecord(value)) {

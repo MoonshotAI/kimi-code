@@ -261,7 +261,7 @@ base_url = "https://api.example.test/v1"
       'api_key = "YOUR_API_KEY"',
       '',
       '[secondary_model]',
-      'default_model = "acme/new"',
+      'default_model = "acme/old"',
       '',
       '# example-hook: managed Kimi hook - do not edit',
       '[[hooks]]',
@@ -280,6 +280,7 @@ base_url = "https://api.example.test/v1"
 
     const written = await readFile(filePath, 'utf-8');
     expect(written.startsWith('default_model = "acme/new"\n\n[providers.acme]\n')).toBe(true);
+    expect(written).toContain('[secondary_model]\ndefault_model = "acme/old"\n');
     expect(
       written.endsWith(
         '\n# example-hook: managed Kimi hook - do not edit\n[[hooks]]\nevent = "Stop"\ncommand = "example-hook run"\n[models."acme/new"]\nprovider = "acme"\nmodel = "new"\nmax_context_size = 262144\n',

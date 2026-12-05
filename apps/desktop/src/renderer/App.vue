@@ -1601,6 +1601,21 @@ const desktopFeedback = useDesktopFeedback({
   openHostLogin: (hostId) => hostsStore().openLogin(hostId),
 });
 provide(DesktopFeedbackKey, desktopFeedback);
+watch(desktopFeedback.accountEpoch, () => { globalFeedbackTarget.value = null; }, { flush: 'sync' });
+
+function openGlobalFeedback(source: GlobalFeedbackTarget['source']): void {
+  if (globalFeedbackTarget.value !== null) return;
+  if (!desktopFeedback.requireLogin()) {
+    track('global_feedback_dialog', { action: 'blocked', source, host_kind: 'none' });
+    return;
+  }
+  desktopFeedback.closePopover(undefined, 'opened_dialog');
+  const hasConversation = mainView.value === 'chat' && client.turns.value.some((turn) => turn.role === 'user');
+  globalFeedbackTarget.value = {
+    source,
+    sessionId: hasConversation ? activeSessionId.value ?? undefined : undefined,
+  };
+}
 const anyOverlayOpen = computed<boolean>(
   () =>
     interruptiveOverlayOpen.value ||
@@ -1620,8 +1635,7 @@ usePanelExpandedEscape({
   anyOverlayOpen,
   composerPopupOpen: () => conversationPaneRef.value?.composerPopupOpen() === true,
   panel,
-});
-watch([activeSessionId, mainView, signedIn, anyOverlayOpen], () => {
+});watch([activeSessionId, mainView, signedIn, anyOverlayOpen], () => {
   if (!signedIn.value) return;
   desktopFeedback.closePopover(undefined, anyOverlayOpen.value ? 'opened_dialog' : mainView.value !== 'chat' ? 'left_chat' : 'switched_session');
 });
@@ -3112,7 +3126,7 @@ function openPr(url: string): void {
         @generate-title="(id, done) => void regenerateSessionTitle(id).then(done)"
         @delete-workspace="confirmDeleteWorkspace($event)"
         @open-settings="openSettingsFromButton"
-        @login="openLogin"
+        @open-feedback="openGlobalFeedback('user_menu')"        @login="openLogin"
         @collapse="runShortcutAction('toggleSidebar', 'button')"
       />
       <ResizeHandle

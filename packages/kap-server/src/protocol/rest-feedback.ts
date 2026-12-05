@@ -9,7 +9,7 @@ const client = z.enum(['desktop', 'web']);
 export const createFeedbackSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('global'),
-    source: z.enum(['sidebar', 'command', 'menu']),
+    source: z.enum(['user_menu', 'sidebar', 'command', 'menu']),
     category: z.enum(['bug', 'suggestion', 'other']),
     content,
     session_id: identifier.optional(),
