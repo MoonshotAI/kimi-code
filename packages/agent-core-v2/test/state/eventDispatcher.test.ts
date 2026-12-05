@@ -62,6 +62,10 @@ function stubWireJournal(journal: WireRecord[]): IWireService {
       for (const record of journal) yield record;
     },
     readRestoreChains: async () => ({ restorable: [...journal], journal: [...journal] }),
+    readTaskRestore: () => {
+      const tasks = journal.filter((record) => record.type.startsWith('task.'));
+      return Promise.resolve({ restorable: tasks, journal: tasks });
+    },
     readHumanChain: () => [],
     read: async function* () {
       for (const record of journal) yield record;

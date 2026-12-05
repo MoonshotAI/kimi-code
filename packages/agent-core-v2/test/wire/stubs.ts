@@ -187,6 +187,7 @@ export function stubAgentWire(flush: () => Promise<void> = async () => {}): Agen
     readJournal: async function* () {},
     readRestorable: async function* () {},
     readRestoreChains: async () => ({ restorable: [], journal: [] }),
+    readTaskRestore: () => Promise.resolve({ restorable: [], journal: [] }),
     readHumanChain: () => [],
     readLoopChain: () => [],
     readHumanJournal: () => [],

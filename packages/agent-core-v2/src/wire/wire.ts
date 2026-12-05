@@ -7,6 +7,11 @@ import type { RecordDehydrator, WireRecord } from './record';
 export { ForkLineError, type ForkLineFailure } from './tree';
 import type { WireLine } from './tree';
 
+export interface WireTaskRestore {
+  readonly restorable: readonly WireRecord[];
+  readonly journal: readonly WireRecord[];
+}
+
 export interface WireRestoreChains {
   readonly restorable: readonly WireRecord[];
   readonly journal: readonly WireRecord[];
@@ -21,6 +26,7 @@ export interface IWireService extends IAgentJournal {
   readJournal(): AsyncIterable<WireRecord>;
   readRestorable(): AsyncIterable<WireRecord>;
   readRestoreChains(): Promise<WireRestoreChains>;
+  readTaskRestore(): Promise<WireTaskRestore>;
   readHumanChain(): readonly WireLine[];
   readLoopChain(): readonly WireLine[];
   readHumanJournal(): readonly WireLine[];

@@ -13,7 +13,7 @@ export async function restoreTaskCompletions(options: {
   readonly pending?: readonly Message[];
   readonly isLive?: (taskId: string) => boolean;
 }): Promise<readonly UserMessage[]> {
-  const { journal, restorable } = await options.wire.readRestoreChains();
+  const { journal, restorable } = await options.wire.readTaskRestore();
   void journal;
   const delivered = new Set<string>();
   const recordDelivery = (origin: PromptOrigin | undefined): void => {
@@ -22,9 +22,9 @@ export async function restoreTaskCompletions(options: {
   for (const entry of [...options.messages, ...options.pending ?? []]) {
     recordDelivery(contextFromHistoryEntry(entry).origin);
   }
-  for (const record of journal) {
-    if (record['agentId'] !== undefined && record['agentId'] !== options.agentId) continue;
+  for (const { record } of options.wire.readHumanJournal()) {
     if (record.type !== 'context.append_message') continue;
+    if (record['agentId'] !== undefined && record['agentId'] !== options.agentId) continue;
     recordDelivery((record['message'] as ContextMessage | undefined)?.origin);
   }
   for (const record of restorable) {

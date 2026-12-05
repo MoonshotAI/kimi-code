@@ -386,7 +386,7 @@ export class AgentTaskService extends Disposable implements IAgentTaskService {
   }
 
   private async restoreTaskHistoryFromWireJournal(): Promise<void> {
-    const chains = await this.wire.readRestoreChains();
+    const chains = await this.wire.readTaskRestore();
     for (const record of chains.journal) {
       if (record.type !== 'task.started' && record.type !== 'task.terminated') continue;
       if (record['agentId'] !== this.scopeContext.agentId) continue;
