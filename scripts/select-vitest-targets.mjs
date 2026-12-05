@@ -27,7 +27,6 @@ export const NO_VITEST = [
   /^\.changeset\//,
   /^\.github\//,
   /^\.husky\//,
-  /^KIMI CODE LOGO\//,
   /^release-notes\//,
   /^scripts\//,
   /^skills\//,

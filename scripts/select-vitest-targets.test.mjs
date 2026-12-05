@@ -59,8 +59,8 @@ await test('runs every test for a file outside the packages that is not known to
 });
 
 await test('runs nothing for files that no vitest test reads', () => {
-  const selection = select(['.changeset/a.md', '.github/workflows/e2e.yml', 'scripts/release.mjs', 'AGENTS.md', 'tests/protected.yaml', 'skills/use-kimi-code/SKILL.md', 'release-notes/2.0.0/en.md']);
-  assert.deepEqual(selection, { mode: 'none', targets: [], reason: '7 changed file(s)' });
+  const selection = select(['.changeset/a.md', '.github/workflows/e2e.yml', 'scripts/release.mjs', 'scripts/icon-tools/brand/Original Logo.svg', 'AGENTS.md', 'tests/protected.yaml', 'skills/use-kimi-code/SKILL.md', 'release-notes/2.0.0/en.md']);
+  assert.deepEqual(selection, { mode: 'none', targets: [], reason: '8 changed file(s)' });
 });
 
 await test('runs nothing for a package without dependents and without tests', () => {
