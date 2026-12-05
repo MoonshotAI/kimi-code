@@ -522,7 +522,7 @@ describe('server-v2 session worktrees', () => {
     const { sessionId, during } = await duringWorktreeSwitch(
       async () => (await createWorktreeSession(workspaceId)).id,
       (id) => post<{ held?: boolean }>(`/sessions/${id}/skills/held-skill:activate`, {
-        path: join(skillDir, 'SKILL.md'),
+        path: slashPathOf(join(skillDir, 'SKILL.md')),
       }),
     );
     expect(await during).toMatchObject({ code: 0, data: { held: true } });
@@ -547,7 +547,7 @@ describe('server-v2 session worktrees', () => {
     gitOutput(root, 'add', '.');
     gitOutput(root, 'commit', '-q', '-m', 'add a repository skill');
     const ready = await settledWorktree(workspaceId);
-    const path = join(skillDir, 'SKILL.md');
+    const path = slashPathOf(join(skillDir, 'SKILL.md'));
 
     const activated = await post(`/sessions/${ready.id}/skills/late-skill:activate`, { path });
     const prompted = await post(`/sessions/${ready.id}/prompts`, {

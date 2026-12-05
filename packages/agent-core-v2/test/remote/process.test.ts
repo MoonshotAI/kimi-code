@@ -298,7 +298,7 @@ describe('stdin write chain recovery', () => {
         });
       });
       await writeSent;
-      await connection.call('fs/getMetadata', { path: '/tmp' });
+      await connection.call('fs/getMetadata', { path: tmpdir() });
       await vi.advanceTimersByTimeAsync(1_000);
       expect(firstSettled).toBe(false);
       expect(connection.closed).toBe(false);

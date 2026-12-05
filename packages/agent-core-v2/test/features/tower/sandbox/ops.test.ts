@@ -1361,7 +1361,7 @@ describe('tower status', () => {
       expect(refused.output).toContain('mid-turn');
     }
     const kept = await run(ix.createInstance(TowerTeardownOp), { force: true });
-    expect(kept.output).toContain(`kept .tower/worktrees/${mission.worktree} (live agent: w1)`);
+    expect(kept.output).toContain(`kept ${join('.tower', 'worktrees', mission.worktree)} (live agent: w1)`);
 
     for (const status of ['success', 'failed', 'aborted'] as const) {
       liveAgentTaskStatuses.set('agent-w1', status);
@@ -1379,7 +1379,7 @@ describe('tower status', () => {
     expect(merged.output).toContain(`merged ${mission.branch}`);
 
     const tornDown = await run(ix.createInstance(TowerTeardownOp), {});
-    expect(tornDown.output).toContain(`removed .tower/worktrees/${mission.worktree}`);
+    expect(tornDown.output).toContain(`removed ${join('.tower', 'worktrees', mission.worktree)}`);
   });
 
   it('computes independent mission gates with bounded parallelism and stable mission order', async () => {

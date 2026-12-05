@@ -4665,7 +4665,7 @@ describe('addWorktree branch ownership', () => {
     expect(await branchExists(repo, mission!.branch)).toBe(false);
   });
 
-  it('kills a stuck git worktree add child when the caller signal aborts', async () => {
+  it.skipIf(process.platform === 'win32')('kills a stuck git worktree add child when the caller signal aborts', async () => {
     const [mission] = await store.plan([{ title: 'feature x', scope: ['src/x/**'] }]);
     const state = await store.load();
     const realGit = (await execFileAsync('which', ['git'])).stdout.trim();

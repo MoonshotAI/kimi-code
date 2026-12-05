@@ -295,7 +295,7 @@ describe('TestProcess', () => {
     }
   }, 20_000);
 
-  it('reaps the process group of a child that already exited while a grandchild still holds its output', async () => {
+  it.skipIf(process.platform === 'win32')('reaps the process group of a child that already exited while a grandchild still holds its output', async () => {
     const home = await createTestHome('testkit-process');
     try {
       const child = await startScript(home, [
