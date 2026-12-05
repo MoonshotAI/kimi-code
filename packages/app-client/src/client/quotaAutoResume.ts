@@ -134,7 +134,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
   const withLock = host.withLock ?? withSchedulerLock;
   let pending: PendingResume | undefined;
   let running: PendingResume | undefined;
-  let unverifiedConsumption: PendingResume | undefined;
+  const unverifiedConsumptions = new Set<PendingResume>();
   let unsettledDispatch: PendingResume | undefined;
   const checkingSessions = new Map<string, number>();
   let checkSeq = 0;
@@ -415,10 +415,15 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     return writeStoredReservation(task, { clearDispatch: true });
   }
 
+  function retainedConsumptionTasks(): PendingResume[] {
+    return unsettledDispatch === undefined
+      ? [...unverifiedConsumptions]
+      : [...unverifiedConsumptions, unsettledDispatch];
+  }
+
   function keepsUnverifiedReservation(record: QuotaAutoResumePendingRecord, currentNow: number): boolean {
-    return [unverifiedConsumption, unsettledDispatch].some(
+    return retainedConsumptionTasks().some(
       (retained) =>
-        retained !== undefined &&
         !isExpired(retained, currentNow) &&
         isSameReservation(record, retained.sessionId, retained.failedTurnId),
     );
@@ -587,8 +592,8 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
   }
 
   function unverifiedConsumptionBlocks(resetAtMs: number | null, currentNow: number): boolean {
-    return [unverifiedConsumption, unsettledDispatch].some((task) => {
-      if (task === undefined || isExpired(task, currentNow)) return false;
+    return retainedConsumptionTasks().some((task) => {
+      if (isExpired(task, currentNow)) return false;
       if (resetAtMs === null) return task.resetAtMs === null;
       return task.resetAtMs !== null && Math.abs(task.resetAtMs - resetAtMs) <= SAME_WINDOW_TOLERANCE_MS;
     });
@@ -606,10 +611,11 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
   function recordConsumedWindow(resetAtMs: number): boolean {
     const next = [...consumedWindows(now()), resetAtMs];
     safeSetJson(STORAGE_KEYS.quotaAutoResumeConsumed, next);
-    if (!readSharedConsumedResetAtMs(now()).some((ms) => Math.abs(ms - resetAtMs) <= SAME_WINDOW_TOLERANCE_MS)) {
+    const verified = readSharedConsumedResetAtMs(now());
+    if (!verified.some((ms) => Math.abs(ms - resetAtMs) <= SAME_WINDOW_TOLERANCE_MS)) {
       return false;
     }
-    consumedResetAtMs = next;
+    consumedResetAtMs = [...new Set([...verified, resetAtMs])];
     return true;
   }
 
@@ -659,18 +665,26 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     );
   }
 
-  function settleConsumption(task: PendingResume): void {
-    if (task.consumptionSettled && unverifiedConsumption !== task) return;
-    task.consumptionSettled = true;
-    if (persistConsumption(task)) {
-      if (unverifiedConsumption === task) {
-        unverifiedConsumption = undefined;
-        maybeStopWatchdog();
+  function finishVerifiedConsumption(task: PendingResume): void {
+    if (unverifiedConsumptions.delete(task)) maybeStopWatchdog();
+  }
+
+  function flushConsumption(task: PendingResume): void {
+    if (!unverifiedConsumptions.has(task)) return;
+    void withLock(async () => {
+      if (!unverifiedConsumptions.has(task)) return;
+      if (isExpired(task, now()) || persistConsumption(task)) {
+        finishVerifiedConsumption(task);
       }
-      return;
-    }
-    unverifiedConsumption = task;
+    }).catch(() => {});
+  }
+
+  function settleConsumption(task: PendingResume): void {
+    task.consumptionSettled = true;
+    if (unverifiedConsumptions.has(task)) return;
+    unverifiedConsumptions.add(task);
     startWatchdog();
+    flushConsumption(task);
   }
 
   function isExpired(task: PendingResume, atMs: number): boolean {
@@ -706,7 +720,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     if (
       pending === undefined &&
       running === undefined &&
-      unverifiedConsumption === undefined &&
+      unverifiedConsumptions.size === 0 &&
       unsettledDispatch === undefined
     ) {
       stopWatchdog();
@@ -770,6 +784,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     if (unsettledDispatch !== undefined || host.cleanupResume === undefined) return;
     const record = readActiveReservation();
     if (record === null || record.consumedAt !== undefined || record.dispatchedAt === undefined) return;
+    if (keepsUnverifiedReservation(record, now())) return;
     if (
       (running !== undefined && isSameReservation(record, running.sessionId, running.failedTurnId)) ||
       (pending !== undefined && isSameReservation(record, pending.sessionId, pending.failedTurnId))
@@ -1294,10 +1309,11 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
 
   function checkOverdue(): void {
     const currentNow = now();
-    if (unverifiedConsumption !== undefined) {
-      if (isExpired(unverifiedConsumption, currentNow) || persistConsumption(unverifiedConsumption)) {
-        unverifiedConsumption = undefined;
-        maybeStopWatchdog();
+    for (const task of unverifiedConsumptions) {
+      if (isExpired(task, currentNow)) {
+        finishVerifiedConsumption(task);
+      } else {
+        flushConsumption(task);
       }
     }
     const cleanup = unsettledDispatch;
@@ -1433,6 +1449,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     if (task === undefined) return;
     if (running === task) running = undefined;
     if (unsettledDispatch === task) {
+      if (task.cleaningUp) return;
       unsettledDispatch = undefined;
       task.dueAtMs = null;
       clearTaskTimer(task);
