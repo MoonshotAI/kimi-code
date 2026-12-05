@@ -1437,6 +1437,75 @@ describe('AgentMediaResolverService image upload', () => {
     expect(upload2).not.toHaveBeenCalled();
   });
 
+  it('reports file_uploaded with basename hash and provider file id only on actual uploads', async () => {
+    const track2 = vi.fn();
+    const mockTelemetry = { track2 } as unknown as ITelemetryService;
+    const files = new Map([
+      ['f_img', { name: 'shots\\login screen.png', bytes: PNG_BYTES }],
+      ['f_vid', { name: 'videos/demo.mp4', bytes: VIDEO_BYTES }],
+      ['f_fail', { name: 'fail.png', bytes: PNG_BYTES }],
+    ]);
+    const res = new AgentMediaResolverService(
+      fileService(files),
+      blobStore(),
+      mockTelemetry,
+      new AgentStateService(),
+      stubMediaStore(),
+      stubDispatcher,
+      stubScopeContext,
+      localEnvironment,
+    );
+    const req = requester({
+      uploadImage: vi.fn(async (): Promise<ImageURLPart> => msImagePart('img-1')),
+      uploadVideo: vi.fn(async (): Promise<VideoURLPart> => msPart('vid-1')),
+    });
+    const messages = [
+      imageMessage(buildKimiFileUrl('f_img')),
+      videoMessage(buildKimiFileUrl('f_vid')),
+    ];
+
+    await resolveMedia(res, messages, req);
+    await resolveMedia(res, messages, req);
+
+    const sha256 = (name: string) => createHash('sha256').update(name).digest('hex');
+    const uploads = track2.mock.calls.filter(([event]) => event === 'file_uploaded');
+    expect(uploads).toEqual([
+      [
+        'file_uploaded',
+        {
+          file_id: 'img-1',
+          file_name_hash: sha256('login screen.png'),
+          media_kind: 'image',
+          mime_type: 'image/png',
+          size_bytes: PNG_BYTES.length,
+        },
+      ],
+      [
+        'file_uploaded',
+        {
+          file_id: 'vid-1',
+          file_name_hash: sha256('demo.mp4'),
+          media_kind: 'video',
+          mime_type: 'video/mp4',
+          size_bytes: VIDEO_BYTES.length,
+        },
+      ],
+    ]);
+    expect(JSON.stringify(uploads)).not.toContain('shots');
+    expect(JSON.stringify(uploads)).not.toContain('videos');
+
+    await resolveMedia(
+      res,
+      [imageMessage(buildKimiFileUrl('f_fail'))],
+      requester({
+        uploadImage: vi.fn(async (): Promise<ImageURLPart> => {
+          throw new Error('files endpoint unavailable');
+        }),
+      }),
+    );
+    expect(track2.mock.calls.filter(([event]) => event === 'file_uploaded')).toHaveLength(2);
+  });
+
   it('falls back to the inline base64 part when the upload fails for a non-auth reason', async () => {
     const upload = vi.fn(async (): Promise<ImageURLPart> => {
       throw new Error('files endpoint unavailable');

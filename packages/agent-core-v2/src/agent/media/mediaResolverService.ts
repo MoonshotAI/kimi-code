@@ -587,6 +587,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
       const llmFileId = mediaFileIdOf(uploaded) ?? msFileIdFromUrl(mediaUrlOf(uploaded));
       if (llmFileId !== undefined) {
         await this.writeCachedUpload(upload.coords.scope, upload.coords.cacheKey, llmFileId);
+        this.trackFileUploaded(llmFileId, 'image', source.filename, mimeType, source.bytes.length);
       }
       return this.trackUploadedMedia(upload.coords, uploaded);
     } catch (error) {
@@ -759,7 +760,10 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
         };
       }
       const llmFileId = mediaFileIdOf(uploaded) ?? msFileIdFromUrl(mediaUrlOf(uploaded));
-      if (llmFileId !== undefined) await this.writeCachedUpload(coords.scope, coords.cacheKey, llmFileId);
+      if (llmFileId !== undefined) {
+        await this.writeCachedUpload(coords.scope, coords.cacheKey, llmFileId);
+        this.trackFileUploaded(llmFileId, 'video', filename, mimeType, bytes.length);
+      }
       return { part: this.trackUploadedMedia(coords, uploaded), memoize: true };
     } catch (error) {
       if (signal?.aborted) throw error;
@@ -799,6 +803,23 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
       if (canonical === undefined) throw new Error(`media ${ref.fileId} is unavailable`);
       return { bytes: Buffer.from(canonical.data), filename: canonical.name };
     }
+  }
+
+  private trackFileUploaded(
+    fileId: string,
+    mediaKind: 'image' | 'video',
+    filename: string,
+    mimeType: string,
+    sizeBytes: number,
+  ): void {
+    const basename = filename.split(/[\\/]/).at(-1) || filename;
+    this.telemetry.track2('file_uploaded', {
+      file_id: fileId,
+      file_name_hash: createHash('sha256').update(basename).digest('hex'),
+      media_kind: mediaKind,
+      mime_type: mimeType,
+      size_bytes: sizeBytes,
+    });
   }
 
   private async readCachedUpload(scope: string, cacheKey: string): Promise<string | undefined> {
