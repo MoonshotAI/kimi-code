@@ -1,17 +1,25 @@
-# The fork keeps processLiveness under src/_base/utils instead of upstream's
-# persistence/backends/node-fs layout (#5505); the dedicated upstream unit test
-# needs vitest's importOriginal mocking and it.runIf, which this fork's
-# agent-core-v2 runner does not provide, and the behaviour is covered by the
-# install-lock, sessionLockService, sessionPresenceService and remote-control
-# lock suites.
-packages/agent-core-v2/src/persistence/backends/node-fs/processLiveness.ts
-packages/agent-core-v2/test/_base/utils/processLiveness.test.ts
- fork's scenario suite does not carry upstream's prompt-cache scenario
-# (#5333).
-tests/scenarios/prompt-cache.test.ts
-# The OSC 7577 helper is inlined in this fork's program-resume tests (#5571).
-apps/kimi-code/test/helpers/osc7577.ts
-ld.mjs
+# Files upstream carries that this fork deliberately does not.
+#
+# `upstream-drift` reports two things that are not listed here: a file this
+# branch dropped since the merge base, and a file upstream added after the fork
+# point that this branch never carried. The first is an error; the second is a
+# warning until it is triaged. One path per line; `#` starts a comment. Add an
+# entry only after confirming the omission was deliberate.
+
+# pnpm / Node toolchain retired in favour of Bun
+.npmrc
+.nvmrc
+pnpm-lock.yaml
+pnpm-workspace.yaml
+
+# Renamed to DEVELOP.md
+AGENTS.md
+CLAUDE.md
+
+# Node SEA build chain retired; Bun compiles the release binary now
+apps/kimi-code/scripts/native/02-sea-blob.mjs
+apps/kimi-code/scripts/native/03-inject.mjs
+apps/kimi-code/scripts/native/build.mjs
 
 # Superseded by the global __kimi_getNativePackageRoot resolver in
 # apps/kimi-code/src/native/native-assets.ts
@@ -217,3 +225,35 @@ tests/e2e/surfaces/tui.ts
 packages/agent-core-v2/test/program/programMcpSets.test.ts
 # The fork's check toolchain does not carry upstream's fixed-waits baseline.
 scripts/checks/baselines/fixed-waits.json
+# The fork lint baseline is oxlint-ratchet.json; upstream test-doubles baseline
+# belongs to a check this fork does not carry (#5538, #5254, #5202, #5240,
+# #5272, #5422, #5385).
+scripts/checks/baselines/test-doubles.json
+# Upstream Playwright e2e suite is not carried (see the entry above); these
+# specs belong to it (#5403, #5333).
+tests/e2e/scenarios/approval/approval-shows-what-will-run.spec.ts
+tests/e2e/scenarios/turn/steered-message-ends-a-wait-for-a-background-command.spec.ts
+tests/e2e/self-test/expect-tool.spec.ts
+# The fork scenario suite does not carry upstream prompt-cache scenario (#5333).
+tests/scenarios/prompt-cache.test.ts
+# The OSC 7577 helper is inlined in this fork program-resume tests (#5571).
+apps/kimi-code/test/helpers/osc7577.ts
+# More of the same Playwright e2e suite (#5547, #5525, #5447).
+tests/e2e/surfaces/acp.ts
+tests/e2e/support/steps.ts
+tests/e2e/scenarios/turn/stop-running-command.spec.ts
+tests/e2e/scenarios/turn/background-task-reply-reaches-acp-editor.spec.ts
+tests/e2e/self-test/stop.spec.ts
+tests/e2e/self-test/wait-for-usage-updates.spec.ts
+# Another spec from the Playwright e2e suite (#5640).
+tests/e2e/scenarios/cache/tool-results-keep-the-prefix-across-a-restart-and-a-reload.spec.ts
+# Another Playwright e2e surface (#5443).
+tests/e2e/surfaces/renderer.ts
+# The fork keeps processLiveness under src/_base/utils instead of upstream
+# persistence/backends/node-fs layout (#5505); the dedicated upstream unit test
+# needs vitest importOriginal mocking and it.runIf, which this fork
+# agent-core-v2 runner does not provide, and the behaviour is covered by the
+# install-lock, sessionLockService, sessionPresenceService and remote-control
+# lock suites.
+packages/agent-core-v2/src/persistence/backends/node-fs/processLiveness.ts
+packages/agent-core-v2/test/_base/utils/processLiveness.test.ts
