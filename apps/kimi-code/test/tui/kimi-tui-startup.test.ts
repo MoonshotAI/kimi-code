@@ -18,6 +18,7 @@ import {
 import { fetchOpenPlatformModels } from '@moonshot-ai/kimi-code-oauth';
 import type { MigrationPlan } from '@moonshot-ai/migration-legacy';
 import type { Component, Focusable, ProgramStatus } from '@moonshot-ai/pi-tui';
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { useKimiServices } from '@moonshot-ai/testkit/vitest';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
@@ -321,7 +322,7 @@ function makeHarness(session = makeSession(), overrides: Record<string, unknown>
 
 function existingDir(name: string): string {
   const base = mkdtempSync(join(tmpdir(), 'kimi-tui-resume-'));
-  onTestFinished(() => rmSync(base, { recursive: true, force: true }));
+  onTestFinished(() => removeDirectory(base));
   const dir = join(base, name);
   mkdirSync(dir, { recursive: true });
   return dir;
@@ -5015,9 +5016,7 @@ describe('KimiTUI resume location and sessions tabs', () => {
 
   function tempDir(prefix: string): string {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
-    onTestFinished(() => {
-      rmSync(dir, { recursive: true, force: true });
-    });
+    onTestFinished(() => removeDirectory(dir));
     return dir;
   }
 
@@ -5262,9 +5261,7 @@ describe('KimiTUI work location', () => {
 
   function tempDir(prefix: string): string {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
-    onTestFinished(() => {
-      rmSync(dir, { recursive: true, force: true });
-    });
+    onTestFinished(() => removeDirectory(dir));
     return dir;
   }
 
