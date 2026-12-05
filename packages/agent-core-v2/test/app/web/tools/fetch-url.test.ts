@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, mock } from 'bun:test';
+import { beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 import { lookup } from 'node:dns/promises';
 
 import type { FetchLike } from '#/_base/utils/fetchLike';
@@ -48,7 +48,7 @@ function abortError(): Error {
 }
 
 describe('FetchURLTool abort signal', () => {
-  it('forwards ctx.signal to the fetcher', async () => {
+  it('passes a live deadline signal to the fetcher', async () => {
     const controller = new AbortController();
     const fetch = mock<UrlFetcher['fetch']>().mockResolvedValue({
       content: 'hello',
@@ -64,21 +64,88 @@ describe('FetchURLTool abort signal', () => {
     expect(fetch).toHaveBeenCalledTimes(1);
     const [, options] = fetch.mock.calls[0]!;
     expect(options?.toolCallId).toBe('call_fetch');
-    expect(options?.signal).toBe(controller.signal);
+    expect(options?.signal).not.toBe(controller.signal);
+    expect(options?.signal?.aborted).toBe(false);
   });
 
   it('re-throws when the signal aborts mid-fetch', async () => {
     const controller = new AbortController();
-    const fetch = mock<UrlFetcher['fetch']>().mockImplementation(async () => {
-      controller.abort(new Error('Aborted by the user'));
-      throw abortError();
+    let fetchSignal: AbortSignal | undefined;
+    const fetch = mock<UrlFetcher['fetch']>().mockImplementation((_url, options) => {
+      fetchSignal = options?.signal;
+      return new Promise<UrlFetchResult>((_resolve, reject) => {
+        options?.signal?.addEventListener('abort', () => reject(abortError()), { once: true });
+      });
     });
     const tool = new FetchURLTool({
       _serviceBrand: undefined,
       getUrlFetcher: () => ({ fetch }),
     });
 
-    await expect(execute(tool, 'https://example.com', controller.signal)).rejects.toThrow();
+    const pending = execute(tool, 'https://example.com', controller.signal);
+    controller.abort(new Error('Aborted by the user'));
+    const rejection = await pending.then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(rejection).toBeInstanceOf(Error);
+    expect(fetchSignal?.aborted).toBe(true);
+  });
+
+  it('rejects with the user cancellation when the fetcher never settles', async () => {
+    const controller = new AbortController();
+    const reason = new Error('Aborted by the user');
+    let fetchSignal: AbortSignal | undefined;
+    const fetch = mock<UrlFetcher['fetch']>().mockImplementation((_url, options) => {
+      fetchSignal = options?.signal;
+      return new Promise<UrlFetchResult>(() => {});
+    });
+    const tool = new FetchURLTool({
+      _serviceBrand: undefined,
+      getUrlFetcher: () => ({ fetch }),
+    });
+    const pending = execute(tool, 'https://example.com', controller.signal);
+    controller.abort(reason);
+    const rejection = await pending.then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(rejection).toBe(reason);
+    expect(fetchSignal?.aborted).toBe(true);
+  });
+
+  it('returns a timeout error after 30 seconds when the fetcher never settles', async () => {
+    jest.useFakeTimers();
+    try {
+      const controller = new AbortController();
+      let fetchSignal: AbortSignal | undefined;
+      const fetch = mock<UrlFetcher['fetch']>().mockImplementation((_url, options) => {
+        fetchSignal = options?.signal;
+        return new Promise<UrlFetchResult>(() => {});
+      });
+      const tool = new FetchURLTool({
+        _serviceBrand: undefined,
+        getUrlFetcher: () => ({ fetch }),
+      });
+      let settled = false;
+      const pending = execute(tool, 'https://example.com', controller.signal).then((result) => {
+        settled = true;
+        return result;
+      });
+
+      jest.advanceTimersByTime(29_999);
+      expect(settled).toBe(false);
+      expect(fetchSignal?.aborted).toBe(false);
+
+      jest.advanceTimersByTime(1);
+      const result = await pending;
+      expect(settled).toBe(true);
+      expect(result.isError).toBe(true);
+      expect(result.output).toContain('timed out after 30 seconds');
+      expect(fetchSignal?.aborted).toBe(true);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('returns a normal error result when fetch fails without abort', async () => {

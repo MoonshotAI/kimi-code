@@ -1,3 +1,4 @@
+import { abortable, createDeadlineAbortSignal } from '#/_base/utils/abort';
 import { isProxyConfigured } from '#/_base/utils/proxy';
 import { registerAgentToolService } from '#/agent/toolRegistry/toolContribution';
 import { HttpFetchError } from '#/app/web/tools/fetch-url-types';
@@ -16,6 +17,8 @@ import {
 
 import { FetchURLInputSchema, IFetchURLTool, type FetchURLInput } from './fetch-url';
 import DESCRIPTION from './fetch-url.md?raw';
+
+const DEFAULT_TIMEOUT_MS = 30_000;
 
 export class FetchURLTool implements IFetchURLTool {
   declare readonly _serviceBrand: undefined;
@@ -43,16 +46,20 @@ export class FetchURLTool implements IFetchURLTool {
     args: FetchURLInput,
     { toolCallId, signal }: ExecutableToolContext,
   ): Promise<ExecutableToolResult> {
+    const deadline = createDeadlineAbortSignal(signal, DEFAULT_TIMEOUT_MS);
     try {
-      const { content, kind } = await this.webFetch
-        .getUrlFetcher()
-        .fetch(args.url, {
-          toolCallId,
-          signal,
-          query: args.query,
-          maxChars: args.maxChars,
-          bypassCache: args.bypassCache,
-        });
+      const { content, kind } = await abortable(
+        this.webFetch
+          .getUrlFetcher()
+          .fetch(args.url, {
+            toolCallId,
+            signal: deadline.signal,
+            query: args.query,
+            maxChars: args.maxChars,
+            bypassCache: args.bypassCache,
+          }),
+        deadline.signal,
+      );
 
       if (!content) {
         return {
@@ -71,6 +78,12 @@ export class FetchURLTool implements IFetchURLTool {
       builder.write(`${note} ${citeReminder}\n\n${content}`);
       return builder.ok();
     } catch (error) {
+      if (deadline.timedOut()) {
+        return {
+          isError: true,
+          output: `Failed to fetch URL: request timed out after ${String(DEFAULT_TIMEOUT_MS / 1000)} seconds. ${args.url}`,
+        };
+      }
       if (signal.aborted) throw error;
       const msg = error instanceof Error ? error.message : String(error);
       if (error instanceof HttpFetchError) {
@@ -87,6 +100,8 @@ export class FetchURLTool implements IFetchURLTool {
         isError: true,
         output: `Failed to fetch URL due to network error: ${args.url}. ${msg}${causeText}${proxyHint}`,
       };
+    } finally {
+      deadline.clear();
     }
   }
 }

@@ -2,7 +2,8 @@ import { Readability } from '@mozilla/readability';
 import { parseHTML as rawParseHTML } from 'linkedom';
 
 import type { FetchLike } from '#/_base/utils/fetchLike';
-import { fetch as undiciFetch } from '#/_base/utils/undici-npm';
+import { isProxyConfigured } from '#/_base/utils/proxy';
+import { fetch as undiciFetch, type Dispatcher } from '#/_base/utils/undici-npm';
 import { Error2, ErrorCodes } from '#/errors';
 import { IHostTimers, type IHostTimerHandle } from '#/os/interface/hostTimers';
 
@@ -18,6 +19,7 @@ import {
   type UrlFetchResult,
   type UrlFetcher,
 } from '../tools/fetch-url-types';
+import { createFetchUrlDispatcher } from './fetch-url-dispatcher';
 import { extractPdfText } from './pdf-extract';
 
 type ReadabilityDocument = ConstructorParameters<typeof Readability>[0];
@@ -66,6 +68,7 @@ export class LocalFetchURLProvider implements UrlFetcher {
   private readonly fetchImpl: FetchLike;
   private readonly maxBytes: number;
   private readonly maxOutputChars: number;
+  private readonly dispatcher?: Dispatcher;
   private readonly timeoutMs: number;
   private readonly timers: IHostTimers;
   private readonly cache: WebCache | undefined;
@@ -76,6 +79,9 @@ export class LocalFetchURLProvider implements UrlFetcher {
     this.fetchImpl = options.fetchImpl ?? (undiciFetch as unknown as FetchLike);
     this.maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
     this.maxOutputChars = options.maxOutputChars ?? DEFAULT_MAX_OUTPUT_CHARS;
+    if (options.fetchImpl === undefined && !isProxyConfigured(process.env)) {
+      this.dispatcher = createFetchUrlDispatcher();
+    }
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.timers = options.timers ?? SYSTEM_HOST_TIMERS;
     this.cache = options.cache;
@@ -283,12 +289,14 @@ export class LocalFetchURLProvider implements UrlFetcher {
     try {
       const hopSignal =
         signal !== undefined ? AbortSignal.any([controller.signal, signal]) : controller.signal;
-      return await this.fetchImpl(url, {
+      const init = {
         method: 'GET',
         headers: { 'User-Agent': this.userAgent },
         signal: hopSignal,
         redirect: 'manual',
-      } as RequestInit);
+        ...(this.dispatcher ? { dispatcher: this.dispatcher } : {}),
+      };
+      return await this.fetchImpl(url, init as unknown as RequestInit);
     } catch (error) {
       if (controller.signal.aborted && signal?.aborted !== true) {
         throw fetchTimeoutError(url, this.timeoutMs);

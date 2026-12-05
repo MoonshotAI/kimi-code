@@ -1,9 +1,24 @@
 import * as undiciNpm from 'undici/index.js';
 
-const { Agent, EnvHttpProxyAgent, ProxyAgent, buildConnector, fetch, setGlobalDispatcher } =
-  undiciNpm;
+const {
+  Agent,
+  EnvHttpProxyAgent,
+  ProxyAgent,
+  buildConnector,
+  errors,
+  fetch,
+  setGlobalDispatcher,
+} = undiciNpm;
 
-export { Agent, EnvHttpProxyAgent, ProxyAgent, buildConnector, fetch, setGlobalDispatcher };
+export {
+  Agent,
+  EnvHttpProxyAgent,
+  ProxyAgent,
+  buildConnector,
+  errors,
+  fetch,
+  setGlobalDispatcher,
+};
 
 export type Agent = InstanceType<typeof Agent>;
 
