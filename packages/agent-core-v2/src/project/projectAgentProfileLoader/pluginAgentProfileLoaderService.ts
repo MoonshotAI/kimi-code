@@ -33,10 +33,12 @@ export class PluginAgentProfileLoaderService
   ) {
     super(log, registry);
     this._register(
-      this.plugins.onDidReload(() => {
-        void this.reload().catch((error) => {
-          this.log.warn(`agent profile loader "plugin" reload failed: ${String(error)}`);
-        });
+      this.plugins.onDidReload((event) => {
+        event.waitUntil(
+          this.reload().catch((error) => {
+            this.log.warn(`agent profile loader "plugin" reload failed: ${String(error)}`);
+          }),
+        );
       }),
     );
     this.start();
