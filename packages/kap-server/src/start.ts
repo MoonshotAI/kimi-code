@@ -178,6 +178,11 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
       `Refusing to bind ${host} (${exposureClass}) without TLS; terminate TLS at a reverse proxy or pass --insecure-no-tls.`,
     );
   }
+  const hostCheck = createHostCheck({
+    boundHost: host,
+    extra: [...parseAllowedHosts(process.env), ...(opts.allowedHosts ?? [])],
+    disable: opts.disableHostCheck ?? isHostCheckDisabled(),
+  });
   if (opts.webAssetsDir !== undefined) {
     await assertWebAssets(opts.webAssetsDir);
   }
@@ -369,11 +374,6 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   app.setValidatorCompiler(() => () => true);
   app.setSerializerCompiler(() => (data) => JSON.stringify(data));
   installErrorHandler(app);
-  const hostCheck = createHostCheck({
-    boundHost: host,
-    extra: [...parseAllowedHosts(process.env), ...(opts.allowedHosts ?? [])],
-    disable: opts.disableHostCheck ?? isHostCheckDisabled(),
-  });
   const allowedOrigins = opts.corsOrigins ?? parseCorsOrigins();
   app.addHook('onRequest', hostCheck.onRequest);
   app.addHook('onRequest', createOriginHook({ allowedOrigins }));

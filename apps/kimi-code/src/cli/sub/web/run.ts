@@ -28,6 +28,7 @@ import { createKimiCodeHostIdentity } from '../../host-identity';
 import { getHostPackageRoot, getVersion } from '../../version';
 import {
   accessUrlLines,
+  allowedHostUrls,
   browserOpenOrigin,
   buildOpenableUrl,
   isLoopbackHost,
@@ -189,7 +190,16 @@ function createEphemeralAuthTokenService(secret: string): IAuthTokenService {
   };
 }
 
-export function formatJsonBootLine(origin: string, token: string): string {
+interface JsonBootOptions {
+  host?: string;
+  allowedHosts?: readonly string[];
+}
+
+export function formatJsonBootLine(
+  origin: string,
+  token: string,
+  opts: JsonBootOptions = {},
+): string {
   const trimmed = origin.replace(/\/+$/, '');
   const schemeIdx = trimmed.indexOf('://');
   const scheme = schemeIdx >= 0 ? trimmed.slice(0, schemeIdx) : 'http';
@@ -209,11 +219,14 @@ export function formatJsonBootLine(origin: string, token: string): string {
   const url = new URL(normalizedOrigin);
   const wsProtocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
   const wsUrl = `${wsProtocol}//${url.host}/api/v1/ws`;
+  const port = portSuffix === '' ? (url.protocol === 'https:' ? 443 : 80) : Number(portSuffix.slice(1));
+  const allowedUrls = allowedHostUrls(opts.host ?? rawHost, port, opts.allowedHosts, [], token);
   return `${JSON.stringify({
     origin: normalizedOrigin,
     ws_url: wsUrl,
     token,
     kimi_agent_protocol_version: KIMI_AGENT_PROTOCOL_VERSION,
+    ...(allowedUrls.length > 0 ? { allowed_urls: allowedUrls } : {}),
   })}\n`;
 }
 
@@ -259,7 +272,12 @@ export async function handleWebCommand(
     onReady: async (origin, controls) => {
       if (parsed.socketPath !== undefined) return;
       if (jsonMode) {
-        deps.stdout.write(formatJsonBootLine(origin, ephemeralToken!));
+        deps.stdout.write(
+          formatJsonBootLine(origin, ephemeralToken!, {
+            host: parsed.host,
+            allowedHosts: parsed.allowedHosts,
+          }),
+        );
         return;
       }
       const token = parsed.dangerousBypassAuth ? undefined : deps.resolveToken?.();
@@ -307,6 +325,13 @@ export async function handleWebCommand(
             deviceName: remoteControl.deviceName,
             qrCode: qrCode.terminal,
             pngPath: qrCode.pngPath,
+            allowedUrls: allowedHostUrls(
+              parsed.host,
+              Number(origin.slice(origin.lastIndexOf(':') + 1)),
+              parsed.allowedHosts,
+              [],
+              token,
+            ),
           }),
         );
         outputReady = true;
@@ -320,8 +345,20 @@ export async function handleWebCommand(
               token,
               networkAddresses: deps.networkAddresses,
               dangerousBypassAuth: parsed.dangerousBypassAuth,
+              allowedHosts: parsed.allowedHosts,
             })
-          : formatReadyLine(origin, token, parsed.dangerousBypassAuth),
+          : formatReadyLine(
+              origin,
+              token,
+              parsed.dangerousBypassAuth,
+              allowedHostUrls(
+                parsed.host,
+                Number(origin.slice(origin.lastIndexOf(':') + 1)),
+                parsed.allowedHosts,
+                [],
+                token,
+              ),
+            ),
       );
       if (opts.open === true) {
         const openOrigin = browserOpenOrigin(origin);
@@ -338,11 +375,13 @@ function formatReadyLine(
   origin: string,
   token: string | undefined,
   dangerousBypassAuth = false,
+  allowedUrls: readonly string[] = [],
 ): string {
   const notice = dangerousBypassAuth
     ? `${formatDangerNoticeLines().join('\n')}\n`
     : '';
-  return `${notice}Kimi server: ${buildOpenableUrl(origin, token)}\n`;
+  const allowedLines = allowedUrls.map((url) => `Allowed:     ${url}\n`).join('');
+  return `${notice}Kimi server: ${buildOpenableUrl(origin, token)}\n${allowedLines}`;
 }
 
 function formatDangerNoticeLines(): string[] {
@@ -491,6 +530,7 @@ interface FormatReadyBannerOptions {
   token?: string;
   networkAddresses?: NetworkAddress[];
   dangerousBypassAuth?: boolean;
+  allowedHosts?: readonly string[];
 }
 
 export function formatReadyBanner(
@@ -527,6 +567,7 @@ export function formatReadyBanner(
     port,
     opts.token,
     opts.networkAddresses,
+    opts.allowedHosts,
   )) {
     lines.push(`  ${label(text)}${urlWithDimToken(href)}`);
   }

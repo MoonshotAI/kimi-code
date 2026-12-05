@@ -222,9 +222,9 @@ Multiple instances can share one home directory: each registers itself under `~/
 | `--dangerous-bypass-auth` | Disable bearer-token auth on all REST and WebSocket routes so the web UI connects without a token; only for trusted networks or behind an authenticating proxy |
 | `--web-title <title>` | Custom browser tab title for the web UI; defaults to the workspace directory name |
 | `--no-open` | Do not open the browser once the server is ready |
-| `--json` | Machine-readable startup mode: skips opening the browser, mints an in-memory bearer token for this process, prints a single JSON line containing `origin`, `ws_url`, `token`, and `kimi_agent_protocol_version` on `stdout` once ready, and routes logs to `stderr` |
+| `--json` | Machine-readable startup mode: skips opening the browser, mints an in-memory bearer token for this process, prints a single JSON line containing `origin`, `ws_url`, `token`, and `kimi_agent_protocol_version` (plus optional `allowed_urls` carrying `#token=` when concrete `--allowed-host` / `KIMI_CODE_ALLOWED_HOSTS` entries add extra navigable URLs on the bound port) on `stdout` once ready, and routes logs to `stderr` |
 
-`kimi web` binds to local loopback only by default and prints the bearer token in the startup banner; the web UI authenticates automatically via the `#token=` URL fragment.
+`kimi web` binds to local loopback only by default and prints the bearer token in the startup banner; the web UI authenticates automatically via the `#token=` URL fragment, removes it from the address bar on first load, and caches it for 7 days. Concrete `--allowed-host` entries also appear as `Allowed:` rows with the same `#token=` fragment (`--dangerous-bypass-auth` omits it); do not share these URLs with others.
 
 ::: danger
 `--dangerous-bypass-auth` disables authentication entirely. Anyone who can reach the port gets full access to your sessions, filesystem, and shell. Only use it on a trusted network or behind your own authenticating reverse proxy, and stop the server with `Ctrl+C` when you are done.

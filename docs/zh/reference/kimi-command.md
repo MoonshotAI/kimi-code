@@ -222,9 +222,9 @@ kimi web --port 58628    # 指定绑定端口
 | `--dangerous-bypass-auth` | 关闭所有 REST 与 WebSocket 路由的 bearer token 鉴权，使 web UI 无需 token 即可连接；仅用于可信网络或自有鉴权代理之后 |
 | `--web-title <title>` | 自定义 web UI 的浏览器标签页标题；默认为工作区目录名 |
 | `--no-open` | 就绪后不自动打开浏览器 |
-| `--json` | 以机器可读模式启动：不自动打开浏览器，为当前进程生成一次性内存 token，就绪后向 `stdout` 输出单行 JSON，其中包含 `origin`、`ws_url`、`token`、`kimi_agent_protocol_version`；日志输出到 `stderr` |
+| `--json` | 以机器可读模式启动：不自动打开浏览器，为当前进程生成一次性内存 token，就绪后向 `stdout` 输出单行 JSON，其中包含 `origin`、`ws_url`、`token`、`kimi_agent_protocol_version`（当具体的 `--allowed-host` / `KIMI_CODE_ALLOWED_HOSTS` 条目在绑定端口上产生额外可访问 URL 时还包含可选的 `allowed_urls`，各项均携带 `#token=`）；日志输出到 `stderr` |
 
-`kimi web` 默认只绑定本机 loopback 地址，并在启动横幅中打印 bearer token；web UI 通过 URL 的 `#token=` 片段自动完成鉴权。
+`kimi web` 默认只绑定本机 loopback 地址，并在启动横幅中打印 bearer token；web UI 通过 URL 的 `#token=` 片段自动完成鉴权，首次读取后会从地址栏抹除该片段并缓存 7 天。具体的 `--allowed-host` 条目也会以 `Allowed:` 行展示并携带同样的 `#token=` 片段（`--dangerous-bypass-auth` 时不带），请勿将这些地址转发给无关人员。
 
 ::: danger 警告
 `--dangerous-bypass-auth` 会彻底关闭鉴权。任何能访问该端口的人都能完全控制你的会话、文件系统和 shell。请仅在可信网络或自有鉴权反向代理之后使用，用完后按 `Ctrl+C` 停止服务。

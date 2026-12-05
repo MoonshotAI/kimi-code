@@ -1,10 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import type {
-  IAuthTokenService,
-  ServerLogLevel,
-} from '@moonshot-ai/kap-server';
+import { assertValidAllowedHost } from '@moonshot-ai/kap-server';
+import type { IAuthTokenService, ServerLogLevel } from '@moonshot-ai/kap-server';
 
 export const LOCAL_SERVER_HOST = '127.0.0.1';
 export const DEFAULT_LAN_HOST = '0.0.0.0';
@@ -58,7 +56,11 @@ export interface ServerCliOptions {
   managedBy?: string;
 }
 
-export function parseServerOptions(opts: ServerCliOptions): ParsedServerOptions {
+export function parseServerOptions(
+  opts: ServerCliOptions,
+  env: NodeJS.ProcessEnv = process.env,
+): ParsedServerOptions {
+  const envAllowedHosts = env['KIMI_CODE_ALLOWED_HOSTS'];
   return {
     host: parseHost(opts.host),
     port: parsePort(opts.port, '--port', DEFAULT_SERVER_PORT),
@@ -67,7 +69,10 @@ export function parseServerOptions(opts: ServerCliOptions): ParsedServerOptions 
     insecureNoTls: opts.insecureNoTls !== false,
     allowRemoteShutdown: opts.allowRemoteShutdown === true,
     dangerousBypassAuth: opts.dangerousBypassAuth === true,
-    allowedHosts: parseAllowedHostArgs(opts.allowedHost),
+    allowedHosts: [
+      ...parseAllowedHostArgs(envAllowedHosts === undefined ? undefined : [envAllowedHosts]),
+      ...parseAllowedHostArgs(opts.allowedHost),
+    ],
     webTitle: opts.webTitle,
     socketPath: opts.socket,
     managedBy: opts.managedBy,
@@ -76,10 +81,14 @@ export function parseServerOptions(opts: ServerCliOptions): ParsedServerOptions 
 
 export function parseAllowedHostArgs(raw: readonly string[] | undefined): string[] {
   if (raw === undefined) return [];
-  return raw
+  const entries = raw
     .flatMap((entry) => entry.split(','))
     .map((entry) => entry.trim())
     .filter((entry) => entry.length > 0);
+  for (const entry of entries) {
+    assertValidAllowedHost(entry);
+  }
+  return entries;
 }
 
 function parseHost(raw: string | boolean | undefined): string {

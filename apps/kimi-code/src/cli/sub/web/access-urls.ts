@@ -1,3 +1,11 @@
+import {
+  canonicalHostname,
+  isLimitedBroadcastIP,
+  isLinkLocalIPv6,
+  isMulticastIP,
+  isUnspecifiedIP,
+} from '@moonshot-ai/kap-server';
+
 import { formatHostForUrl, listNetworkAddresses, type NetworkAddress } from './networks';
 
 export function buildOpenableUrl(bareOrigin: string, token: string | undefined): string {
@@ -17,7 +25,7 @@ export interface AccessUrlLine {
 }
 
 function isWildcard(host: string): boolean {
-  return host === '' || host === '0.0.0.0' || host === '::';
+  return host === '' || isUnspecifiedIP(host);
 }
 
 export function browserOpenOrigin(origin: string): string {
@@ -36,27 +44,111 @@ function hostOrigin(host: string, port: number): string {
   return `http://${formatHostForUrl(host, family)}:${port}`;
 }
 
+function canonicalizeHost(host: string): string {
+  const normalized = canonicalHostname(host);
+  if (!normalized.includes(':')) return normalized;
+  try {
+    return new URL(`http://[${normalized}]`).hostname.slice(1, -1);
+  } catch {
+    return normalized;
+  }
+}
+
+function allowedHostOrigin(host: string, port: number): string | undefined {
+  const formatted = formatHostForUrl(host, host.includes(':') ? 'IPv6' : 'IPv4');
+  const origin = `http://${formatted}:${port}`;
+  try {
+    const parsed = new URL(origin);
+    if (
+      parsed.username !== '' ||
+      parsed.password !== '' ||
+      parsed.hostname !== formatted ||
+      parsed.port !== (port === 80 ? '' : String(port)) ||
+      parsed.pathname !== '/' ||
+      parsed.search !== '' ||
+      parsed.hash !== ''
+    ) {
+      return undefined;
+    }
+    return origin;
+  } catch {
+    return undefined;
+  }
+}
+
+export function allowedHostUrls(
+  host: string,
+  port: number,
+  allowedHosts: readonly string[] | undefined,
+  networkAddresses?: NetworkAddress[],
+  token?: string,
+): string[] {
+  if (allowedHosts === undefined || allowedHosts.length === 0) return [];
+  const seen = new Set<string>();
+  let hasLoopback = false;
+  const mark = (value: string): void => {
+    if (isLoopbackHost(value)) hasLoopback = true;
+    seen.add(value);
+  };
+  if (isWildcard(host)) {
+    mark('localhost');
+    for (const addr of networkAddresses ?? listNetworkAddresses()) {
+      mark(canonicalizeHost(addr.address));
+    }
+  } else {
+    mark(canonicalizeHost(host));
+  }
+
+  const urls: string[] = [];
+  for (const entry of allowedHosts) {
+    if (entry.startsWith('.')) continue;
+    const canonical = canonicalizeHost(entry);
+    if (
+      canonical === '' ||
+      canonical.endsWith('.') ||
+      canonical.includes('*') ||
+      canonical.split('.').some((label) => label.length === 0) ||
+      isWildcard(canonical) ||
+      isLinkLocalIPv6(canonical) ||
+      isMulticastIP(canonical) ||
+      isLimitedBroadcastIP(canonical)
+    ) {
+      continue;
+    }
+    if (isLoopbackHost(canonical) ? hasLoopback : seen.has(canonical)) continue;
+    const origin = allowedHostOrigin(canonical, port);
+    if (origin === undefined) continue;
+    mark(canonical);
+    urls.push(buildOpenableUrl(origin, token));
+  }
+  return urls;
+}
+
 export function accessUrlLines(
   host: string,
   port: number,
   token: string | undefined,
   networkAddresses?: NetworkAddress[],
+  allowedHosts?: readonly string[],
 ): AccessUrlLine[] {
+  const lines: AccessUrlLine[] = [];
+  let addrs = networkAddresses;
   if (isWildcard(host)) {
-    const lines: AccessUrlLine[] = [
-      { label: 'Local:    ', url: buildOpenableUrl(`http://localhost:${port}`, token) },
-    ];
-    const addrs = networkAddresses ?? listNetworkAddresses();
+    lines.push({ label: 'Local:    ', url: buildOpenableUrl(`http://localhost:${port}`, token) });
+    addrs ??= listNetworkAddresses();
     for (const addr of addrs) {
       lines.push({
         label: 'Network:  ',
         url: buildOpenableUrl(`http://${formatHostForUrl(addr.address, addr.family)}:${port}`, token),
       });
     }
-    return lines;
+  } else if (isLoopbackHost(host)) {
+    lines.push({ label: 'Local:    ', url: buildOpenableUrl(hostOrigin(host, port), token) });
+  } else {
+    lines.push({ label: 'URL:      ', url: buildOpenableUrl(hostOrigin(host, port), token) });
   }
-  if (isLoopbackHost(host)) {
-    return [{ label: 'Local:    ', url: buildOpenableUrl(hostOrigin(host, port), token) }];
+  for (const url of allowedHostUrls(host, port, allowedHosts, addrs, token)) {
+    lines.push({ label: 'Allowed:  ', url });
   }
-  return [{ label: 'URL:      ', url: buildOpenableUrl(hostOrigin(host, port), token) }];
+  return lines;
 }
