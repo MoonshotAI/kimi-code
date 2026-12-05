@@ -6,7 +6,7 @@ import { KIMI_CODE_PROVIDER_NAME } from '@moonshot-ai/kimi-code-oauth';
 import { createKimiServices, type KimiServices } from '@moonshot-ai/testkit/services';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { FeedbackService } from '#/app/auth/feedbackService';
+import { FeedbackService } from '#/features/feedback/feedbackService';
 import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import type { IConfigService } from '#/app/config/config';
 import type { IOAuthService } from '#/features/auth/auth';

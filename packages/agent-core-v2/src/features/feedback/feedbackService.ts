@@ -15,8 +15,6 @@ import {
   resolveKimiCodeRuntimeAuth,
   type SubmitFeedbackBody,
 } from '@moonshot-ai/kimi-code-oauth';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
 import { IOAuthService } from '#/features/auth/auth';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
@@ -42,13 +40,13 @@ import {
   type FeedbackSubmitInput,
   type FeedbackSubmitResult,
 } from './feedback';
-import { createFeedbackArchivePath, type FeedbackArchive } from './feedback/archive';
+import { createFeedbackArchivePath, type FeedbackArchive } from './archive';
 import {
   packageCodebase,
   scanCodebase,
   type FeedbackCodebaseScanResult,
-} from './feedback/codebase/index';
-import { uploadArchive, type FeedbackUploadUrlApi } from './feedback/upload';
+} from './codebase/index';
+import { uploadArchive, type FeedbackUploadUrlApi } from './upload';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 export const CODEBASE_ARCHIVE_FILENAME = 'repo.zip';
@@ -429,11 +427,3 @@ async function archiveFromExportedSession(zipPath: string): Promise<FeedbackArch
     fileCount: 1,
   };
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  IFeedbackService,
-  FeedbackService,
-  ScopeActivation.OnScopeCreated,
-  'auth',
-);
