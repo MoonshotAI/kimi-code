@@ -19,6 +19,7 @@
 | `undo-puts-the-prompt-back` | 撤销把提示退回输入框，下一次请求不带被撤销的回合 | #5530 | 契约：被撤销的回复不进下一次请求。撤销不回滚文件是现状，产品加了回滚就改。缓存断点声明的规矩见 `tests/e2e/AGENTS.md`。ACP 排除是协议如此 |
 | `undo-a-blocked-prompt-and-resubmit` | 提示被 `UserPromptSubmit` hook 拦截后撤销该提示：不报 `session.busy`，提示退回输入框，原样重发正常完成 | #5831（守 #5241 / #5518） | 契约：被拦截回合可以撤销；拦截提醒属于该被拦截回合，随撤销一起移除。ACP 排除是协议无撤销；TUI 排除是驱动缺口：`turnOver()` 认不出无模型回复的 hook 拦截回合 |
 | `recalls-earlier-prompts-after-restart` | 上键按从新到旧调回之前的提示，重启后也能 | #5530 | 契约：顺序从新到旧。只在 Desktop、Web 上跑：TUI 的历史里记着重启用的 `/exit`（现状），由驱动自测覆盖；ACP 的输入归编辑器 |
+| `recalls-the-prompt-that-started-the-conversation` | 新对话的第一条提示也进输入历史，回复之后在空输入框里按上键能调回它 | 修 bug #5600（Desktop、Web 上新对话的第一条提示在会话建立之前发出，没有记进输入历史） | 契约。ACP 排除：输入框和输入历史归编辑器 |
 | `reopening-with-an-unfinished-background-task-waits-for-the-user` | 重开一个后台子 agent 还在跑的会话时，产品不自己调模型；用户再发消息时，模型只收到一次「任务已停止」的通知 | 修 bug #5583（会话关闭时后台子 agent 没停干净）；守 #4949（恢复时擅自调模型，花用户的钱）、#4836（通知重复） | 契约：用户发消息前不发请求；通知恰好一次；不出现 `[object Object]` |
 
 ## 不在这里
