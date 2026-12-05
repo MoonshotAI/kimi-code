@@ -4,7 +4,6 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-
 import { closeSessionById, IOAuthService, ISessionExportService, MAIN_AGENT_ID, sessionDirOf } from '@moonshot-ai/agent-core-v2';
 import { FileTokenStorage, OAuthUnauthorizedError, resolveKimiCodeOAuthRef, resolveKimiTokenStorageName } from '@moonshot-ai/kimi-code-oauth';
 import { deferred, until } from '@moonshot-ai/testkit/fixtures';
@@ -85,6 +84,9 @@ oauth = { storage = "file", key = "${ref.key}", oauth_host = "${oauthHost}" }
     for (const cleanup of cleanups.reverse()) await cleanup();
   }
 });
+
+
+
 
 function withRequestId(id: string, step: ReplyStep): ReplyStep {
   return { ...step, headers: { 'x-request-id': id } };
@@ -420,8 +422,7 @@ default_model = "alternate"
       remoteGateway.close(() => resolve());
     }));
     const address = remoteGateway.address();
-    if (address === null || typeof address === 'string') throw new Error('No remote feedback gateway port.');
-    const remoteHome = await mkdtemp(join(home, 'remote-'));
+    if (address === null || typeof address === 'string') throw new Error('No remote feedback gateway port.');    const remoteHome = await mkdtemp(join(home, 'remote-'));
     cleanups.push(() => rm(remoteHome, { recursive: true, force: true }));
     const remoteToken = 'test-remote-feedback-access-token';
     const oauth: IOAuthService = {
@@ -467,7 +468,7 @@ default_model = "alternate"
   }
 
   it('attaches a remote-only session to the global feedback created on this host', async () => {
-    const { remote, remoteHome, forward, forwarded, remoteFeedbackRequests } = await connectRemoteFeedbackHost();
+    const { remote, remoteHome, forwarded, remoteFeedbackRequests } = await connectRemoteFeedbackHost();
     const connect = server.hostBridges.connect.bind(server.hostBridges);
     const connectSpy: string[] = [];
     server.hostBridges.connect = async (id: string) => {
@@ -562,8 +563,7 @@ default_model = "alternate"
     await expect(response).rejects.toMatchObject({ name: 'AbortError' });
     await stopped;
     expect(uploads.size).toBe(previousUploads);
-    expect(remoteFeedbackRequests).toEqual([]);
-  });
+    expect(remoteFeedbackRequests).toEqual([]);  });
 
   it('rates the selected historical turn, updates that rating, and uploads a session without diagnostics', async () => {
     const { data: session } = await request<{ id: string }>('POST', '/sessions', { metadata: { cwd: home } });

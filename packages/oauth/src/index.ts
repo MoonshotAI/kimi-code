@@ -182,10 +182,17 @@ export type {
 export { fetchChatTitle, kimiCodeToolsUrl } from './managed-tools';
 export type { FetchChatTitleError, FetchChatTitleOk, FetchChatTitleResult } from './managed-tools';
 
-export { fetchSubmitFeedback, fetchUpdateFeedback, kimiCodeFeedbackUrl } from './managed-feedback';
+export {
+  FEEDBACK_PRESIGN_TIMEOUT_MS,
+  FEEDBACK_REQUEST_TIMEOUT_MS,
+  feedbackActionUrl,
+  fetchSubmitFeedback,
+  fetchUpdateFeedback,
+  kimiCodeFeedbackUrl,
+} from './managed-feedback';
 export type {
-  FeedbackRequestOptions,
-  FetchSubmitFeedbackError,
+  FeedbackAction,
+  FeedbackRequestOptions,  FetchSubmitFeedbackError,
   FetchSubmitFeedbackOk,
   FetchSubmitFeedbackResult,
   SubmitFeedbackBody,
@@ -193,6 +200,7 @@ export type {
 } from './managed-feedback';
 
 export {
+  FEEDBACK_COMPLETE_TIMEOUT_MS,
   fetchCompleteFeedbackUpload,
   fetchCreateFeedbackUploadUrl,
   kimiCodeFeedbackUploadCompleteUrl,

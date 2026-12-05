@@ -10,8 +10,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('electron', () => ({ nativeTheme: { shouldUseDarkColors: false } }));
 vi.mock('../../../src/main/home', () => ({ resolveKimiHome: () => '/tmp/kimi-test' }));
 vi.mock('../../../src/main/app/identity', () => ({
-  resolveDesktopHostIdentity: () => ({ deviceId: 'device-1' }),
-}));
+  resolveDesktopHostIdentity: () => ({ deviceId: 'device-1' }),}));
 vi.mock('../../../src/main/app/ui-state', () => ({
   shouldReportFirstLaunch: () => false,
   markFirstLaunchReported: vi.fn(),
@@ -39,8 +38,7 @@ beforeEach(() => {
   mocks.startBrowserHostBridge.mockResolvedValue({
     url: 'http://127.0.0.1:1',
     token: 'host-token',
-    close: vi.fn(async () => undefined),
-  });
+    close: vi.fn(async () => undefined),  });
 });
 
 describe('startDesktopServer', () => {
@@ -53,8 +51,7 @@ describe('startDesktopServer', () => {
       close,
     });
     mocks.startDesktopSystemMetrics.mockImplementationOnce(() => {
-      throw new Error('metrics failed');
-    });
+      throw new Error('metrics failed');    });
 
     await expect(startDesktopServer({})).rejects.toThrow('metrics failed');
     expect(close).toHaveBeenCalledOnce();

@@ -15,12 +15,13 @@ import { ulid } from 'ulid';
 
 import { okEnvelope } from '../envelope';
 import type { MetaExperimentalFeature, MetaFeature } from '../protocol/rest-meta';
+import type { ConversationService } from '../services/conversation/conversationService';
+import type { FeedbackProxyResolver } from '../services/feedback/feedbackService';
 import type { IGuiStoreService } from '../services/guiStore/guiStore';
 import type { TranscriptService } from '../services/transcript/transcriptService';
 import { registerDebugRoutes } from '../transport/registerDebugRoutes';
 import { type IConnectionRegistry } from '../transport/ws/connectionRegistry';
-import { type SessionEventBroadcaster } from '../transport/ws/v1/sessionEventBroadcaster';
-import { registerAuthRoute } from './auth';
+import { type SessionEventBroadcaster } from '../transport/ws/v1/sessionEventBroadcaster';import { registerAuthRoute } from './auth';
 import { registerCapabilitiesRoutes } from './capabilities';
 import { registerClientConfigsRoutes } from './clientConfigs';
 import { registerConfigRoutes } from './config';
@@ -64,7 +65,6 @@ import { registerSuperAgentRoutes, resolveSuperAgentService } from './superagent
 import { registerToolsRoutes } from './tools';
 import { registerTranscriptRoutes } from './transcript';
 import { registerConversationRoutes } from './conversation';
-import type { ConversationService } from '../services/conversation/conversationService';
 import { registerWorkspaceFsRoutes } from './workspaceFs';
 import { registerWorkspacesRoutes } from './workspaces';
 
@@ -101,6 +101,7 @@ export interface RegisterApiV1RoutesOptions {
   readonly dangerousBypassAuth?: boolean;
   readonly managedHost?: boolean;
   readonly webTitle?: string;
+  readonly feedbackProxy?: FeedbackProxyResolver;
 }
 
 export async function registerApiV1Routes(
@@ -275,9 +276,9 @@ export async function registerApiV1Routes(
           hostIdentity: opts.hostIdentity,
           conversations: opts.conversations,
           hostBridges: opts.hosts,
+          feedbackProxy: opts.feedbackProxy,
         },
-      );
-      registerSessionMediaRoutes(
+      );      registerSessionMediaRoutes(
         apiV1 as unknown as Parameters<typeof registerSessionMediaRoutes>[0],
         core,
       );

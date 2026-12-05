@@ -104,7 +104,7 @@ import {
   shutdownServerTelemetry,
 } from './services/telemetry';
 import { TranscriptService } from './services/transcript/transcriptService';
-import { HostBridgeManager, hostSnapshots } from './services/hosts/hostBridgeManager';
+import type { FeedbackProxyResolver } from './services/feedback/feedbackService';import { HostBridgeManager, hostSnapshots } from './services/hosts/hostBridgeManager';
 import {
   matchHostProxyPath,
   proxyHostWebSocket,
@@ -155,7 +155,7 @@ export interface ServerStartOptions {
   readonly managedIdleExitMs?: number;
   readonly superagentWs?: { readonly intervalMs?: number };
   readonly remoteControlTimings?: RemoteControlTimings;
-}
+  readonly feedbackProxy?: FeedbackProxyResolver;}
 
 export interface RunningServer {
   readonly app: FastifyInstance;
@@ -742,7 +742,6 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   });
 
   registerHostProxyRoutes(app, hostBridges);
-
   app.get('/asyncapi.json', async (_req, reply) => {
     return reply
       .type('application/json')

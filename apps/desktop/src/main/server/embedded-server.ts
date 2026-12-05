@@ -8,8 +8,8 @@ import { startBrowserHostBridge, type BrowserHostBridgeHandle } from '../browser
 import { launchChannel, launchId } from '../diagnostics/log';
 import { getRuntimeLocale } from '../diagnostics/track';
 import { startDesktopSystemMetrics, stopDesktopSystemMetrics } from '../diagnostics/system-metrics';
+import { createDesktopFeedbackProxyResolver } from './feedback-proxy';
 import { startDesktopBackendProcess, type DesktopBackendProcessHandle } from './backend-process';
-
 export interface DesktopServerHandle {
   readonly origin: string;
   readonly port: number;
@@ -24,9 +24,9 @@ export interface StartDesktopServerOptions {
 }
 
 export async function startDesktopServer(opts: StartDesktopServerOptions): Promise<DesktopServerHandle> {
+  const feedbackProxy = createDesktopFeedbackProxyResolver();
   let bridge: BrowserHostBridgeHandle | undefined;
-  let backend: DesktopBackendProcessHandle | undefined;
-  try {
+  let backend: DesktopBackendProcessHandle | undefined;  try {
     bridge = await startBrowserHostBridge();
     const identity = resolveDesktopHostIdentity(resolveKimiHome());
     const firstLaunch = shouldReportFirstLaunch();
@@ -44,7 +44,7 @@ export async function startDesktopServer(opts: StartDesktopServerOptions): Promi
         locale: getRuntimeLocale(),
         firstLaunch,
       },
-    });
+      ...(feedbackProxy === undefined ? {} : { feedbackProxy }),    });
     startDesktopSystemMetrics();
     const started = backend;
     return {

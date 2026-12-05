@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it, mock } from 'bun:test';
+/* oxlint-disable eslint/require-await, typescript/require-await, jest/no-conditional-in-test, typescript/no-confusing-void-expression -- ported upstream suite; the fork's frozen test rules differ. */
+import { afterEach, describe, expect, it, jest, mock, spyOn } from 'bun:test';
 
 import {
   fetchCompleteFeedbackUpload,
@@ -12,7 +13,7 @@ import { setGlobal, restoreEnvs, restoreGlobals } from './stubs';
 afterEach(() => {
   restoreGlobals();
   restoreEnvs();
-});
+  jest.useRealTimers();});
 
 const SAMPLE_BODY: CreateFeedbackUploadUrlBody = {
   file_hash: 'e4d649659ca70729a510ef58f4cd062890020a1038eead5f411451fce62df415',
@@ -131,6 +132,50 @@ describe('fetchCreateFeedbackUploadUrl', () => {
     expect(result.status).toBe(401);
     expect(result.message).toMatch(/401/);
   });
+
+  it('defaults upload_url to a 30s timeout and preserves the timeout cause', async () => {
+    const realTimeout = AbortSignal.timeout;
+    const timeoutSpy = spyOn(AbortSignal, 'timeout').mockImplementation(() => realTimeout(5));
+    try {
+      setGlobal(
+        'fetch',
+        mock((_url: string, init?: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => reject(new DOMException('The operation timed out.', 'TimeoutError')), { once: true });
+          }),
+        ),
+      );
+
+      const result = await fetchCreateFeedbackUploadUrl('access-token', SAMPLE_BODY);
+
+      expect(timeoutSpy).toHaveBeenCalledWith(30_000);
+      expect(result.kind).toBe('error');
+      if (result.kind !== 'error') return;
+      expect(result.message).toBe('Feedback upload request timed out.');
+      expect(result.cause).toMatchObject({ name: 'TimeoutError' });
+    } finally {
+      timeoutSpy.mockRestore();
+    }
+  });
+
+  it('passes an explicit dispatcher through to fetch', async () => {
+    const dispatcher = { id: 'proxy-dispatcher' };
+    const fetchMock = mock(async () =>
+      new Response(
+        JSON.stringify({
+          upload: { id: 1, parts: [{ part_number: 1, url: 'https://example.test/p1', method: 'PUT', size: 123 }] },
+        }),
+        { status: 200 },
+      ),
+    );
+    setGlobal('fetch', fetchMock);
+
+    const result = await fetchCreateFeedbackUploadUrl('access-token', SAMPLE_BODY, { dispatcher });
+
+    expect(result.kind).toBe('ok');
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit & { dispatcher?: unknown }];
+    expect(init.dispatcher as unknown).toBe(dispatcher);
+  });
 });
 
 describe('fetchCompleteFeedbackUpload', () => {
@@ -202,6 +247,34 @@ describe('fetchCompleteFeedbackUpload', () => {
     for (const [, init] of calls) {
       const headers = new Headers((init?.headers ?? {}) as Record<string, string>);
       expect(headers.get('x-custom-gateway')).toBe('internal');
+    }
+  });
+
+  it('defaults upload_complete to a 60s timeout and preserves the timeout cause', async () => {
+    const realTimeout = AbortSignal.timeout;
+    const timeoutSpy = spyOn(AbortSignal, 'timeout').mockImplementation(() => realTimeout(5));
+    try {
+      setGlobal(
+        'fetch',
+        mock((_url: string, init?: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => reject(new DOMException('The operation timed out.', 'TimeoutError')), { once: true });
+          }),
+        ),
+      );
+
+      const result = await fetchCompleteFeedbackUpload('access-token', {
+        upload_id: 28,
+        parts: [{ part_number: 1, etag: '"etag-1"' }],
+      });
+
+      expect(timeoutSpy).toHaveBeenCalledWith(60_000);
+      expect(result.kind).toBe('error');
+      if (result.kind !== 'error') return;
+      expect(result.message).toBe('Feedback upload request timed out.');
+      expect(result.cause).toMatchObject({ name: 'TimeoutError' });
+    } finally {
+      timeoutSpy.mockRestore();
     }
   });
 });
