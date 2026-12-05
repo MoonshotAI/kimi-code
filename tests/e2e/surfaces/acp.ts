@@ -1,7 +1,8 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { open, readFile, writeFile } from 'node:fs/promises';
-import { isAbsolute, join, normalize, relative, sep } from 'node:path';
+import { extname, isAbsolute, join, normalize, relative, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 import {
   client,
@@ -10,6 +11,7 @@ import {
   RequestError,
   type AnyMessage,
   type ClientConnection,
+  type ContentBlock,
   type CreateTerminalRequest,
   type JsonRpcId,
   type McpServer,
@@ -62,6 +64,7 @@ import { editorServedFile, type WireEvent } from './acp-evidence';
 import { productEnv } from './environment';
 import { offlineStubs } from './offline';
 
+const IMAGE_TYPES: Readonly<Record<string, string>> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
 const EDITOR_NAME = 'e2e-editor';
 const WIRE_LOG_LINES = 4000;
 const RECENT_WIRE_LINES = 20;
@@ -438,12 +441,46 @@ class AcpDriver implements SurfaceDriver<'acp'> {
     if (!this.turnOver() || this.permissions.length > 0) {
       throw new Error(`send() needs an idle product, but a turn is running or an approval is pending.\n${this.describe()}`);
     }
+    await this.prompt(text, [{ type: 'text', text }]);
+  }
+
+  async mention(path: string, text: string): Promise<void> {
+    if (!this.turnOver() || this.permissions.length > 0) {
+      throw new Error(`mention() needs an idle product, but a turn is running or an approval is pending.\n${this.describe()}`);
+    }
+    const file = join(this.home.workspace, path);
+    if (!existsSync(file) || !statSync(file).isFile()) {
+      throw new Error(`mention() found no file ${JSON.stringify(path)} in the workspace, so an editor would not offer it.\n${this.describe()}`);
+    }
+    await this.prompt(text, [
+      { type: 'resource_link', uri: pathToFileURL(file).href, name: path.slice(path.lastIndexOf('/') + 1) },
+      { type: 'text', text },
+    ]);
+  }
+
+  async attach(path: string, text: string): Promise<void> {
+    if (!this.turnOver() || this.permissions.length > 0) {
+      throw new Error(`attach() needs an idle product, but a turn is running or an approval is pending.\n${this.describe()}`);
+    }
+    const file = join(this.home.workspace, path);
+    if (!existsSync(file) || !statSync(file).isFile()) {
+      throw new Error(`attach() found no file ${JSON.stringify(path)} in the workspace to attach.\n${this.describe()}`);
+    }
+    const image = IMAGE_TYPES[extname(path).toLowerCase()];
+    const attachment: ContentBlock =
+      image === undefined
+        ? { type: 'resource', resource: { uri: pathToFileURL(file).href, mimeType: 'text/plain', text: await readFile(file, 'utf8') } }
+        : { type: 'image', mimeType: image, data: (await readFile(file)).toString('base64') };
+    await this.prompt(text, [attachment, { type: 'text', text }]);
+  }
+
+  private async prompt(text: string, prompt: ContentBlock[]): Promise<void> {
     const turn: Turn = { prompt: text, updates: this.updates.length, timeline: this.timeline.length, stopReason: undefined, rejection: undefined, done: false };
     this.turn = turn;
     this.restored = false;
     this.prompts.push(text);
     const sent = this.sentPrompts;
-    void this.connection.agent.request(methods.agent.session.prompt, { sessionId: this.sessionId, prompt: [{ type: 'text', text }] }).then(
+    void this.connection.agent.request(methods.agent.session.prompt, { sessionId: this.sessionId, prompt }).then(
       (response) => {
         turn.stopReason = response.stopReason;
         turn.done = true;
@@ -1383,13 +1420,13 @@ class AcpDriver implements SurfaceDriver<'acp'> {
   }
 }
 
-export async function startAcp({ home, reopen, variant, editorMcpServers }: SurfaceLaunch): Promise<SurfaceDriver<'acp'>> {
+export async function startAcp({ home, reopen, variant, editorMcpServers, kimiAccount }: SurfaceLaunch): Promise<SurfaceDriver<'acp'>> {
   const proc = TestProcess.start({
     label: 'kimi acp',
     command: kimiCliCommand(),
     args: ['acp'],
     cwd: home.workspace,
-    env: productEnv(home),
+    env: productEnv(home, kimiAccount),
     logDir: home.root,
     stdin: true,
     fetchStubs: offlineStubs(),

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type TestContext } from 'vitest';
 import { appendContext } from '../../agent/contextMemory/stubs';
 import { createControlledPromise } from '@antfu/utils';
-import { call, say } from '@moonshot-ai/testkit/model';
+import { call, say, type FakeModel, type ModelRequest } from '@moonshot-ai/testkit/model';
 
 import { IAgentConversationUndoService } from '#/agent/undo/undo';
 import type { ContextMessage } from '#/agent/contextMemory/types';
@@ -28,6 +28,8 @@ import {
   mcpServices,
   sessionService,
   testkitAgentFixtures,
+  useTestkitModel,
+  useTestkitModels,
   wireRecordPersistenceServices,
   type TestAgentContext,
   type TestkitAgentFixtures,
@@ -37,6 +39,25 @@ import type { Message } from '@moonshot-ai/core/llm/message';
 
 function toolsOf(message: Message | undefined) {
   return message?.role === 'system' ? message.tools : undefined;
+}
+
+interface WireMessage {
+  readonly role: string;
+  readonly tools?: readonly {
+    readonly function: {
+      readonly name: string;
+      readonly description?: string;
+      readonly parameters?: unknown;
+    };
+  }[];
+}
+
+function messagesOf(request: ModelRequest): readonly WireMessage[] {
+  return (request.body as { readonly messages: readonly WireMessage[] }).messages;
+}
+
+function schemaToolsOf(message: WireMessage | undefined) {
+  return message?.role === 'system' ? message.tools?.map((tool) => tool.function) : undefined;
 }
 
 const MCP_ALPHA = 'mcp__srv__alpha';
@@ -78,12 +99,7 @@ class StubMcpTool implements ExecutableTool<Record<string, unknown>> {
 }
 
 function selectToolsCall(id: string, names: readonly string[]) {
-  return {
-    type: 'function' as const,
-    id,
-    name: 'select_tools',
-    arguments: JSON.stringify({ names }),
-  };
+  return call('select_tools', { names }, { id });
 }
 
 function toolNames(tools: readonly { readonly name: string }[]): string[] {
@@ -131,6 +147,8 @@ async function withTestkitMcpAgent(
 }
 
 describe('progressive tool disclosure end-to-end', () => {
+  const newModel = useTestkitModels();
+  let model: FakeModel;
   let ctx: TestAgentContext;
   let alpha: StubMcpTool;
   let registration: { dispose(): void } | undefined;
@@ -138,9 +156,10 @@ describe('progressive tool disclosure end-to-end', () => {
   let onMcpWait: () => void;
 
   beforeEach(async () => {
+    model = newModel();
     mcpReady = Promise.resolve();
     onMcpWait = () => {};
-    ctx = createTestAgent(sessionService(ISessionMcpHandle, {
+    ctx = createTestAgent({ model }, sessionService(ISessionMcpHandle, {
       _serviceBrand: undefined,
       get ready() {
         onMcpWait();
@@ -440,14 +459,9 @@ describe('progressive tool disclosure end-to-end', () => {
       source: 'mcp',
       disclosure: 'deferred',
     });
-    ctx.mockNextResponse(selectToolsCall('call_select_1', [MCP_ALPHA, inlineName]));
-    ctx.mockNextResponse({
-      type: 'function',
-      id: 'call_alpha_1',
-      name: MCP_ALPHA,
-      arguments: JSON.stringify({ query: 'moon' }),
-    });
-    ctx.mockNextResponse({ type: 'text', text: 'done' });
+    model.script(selectToolsCall('call_select_1', [MCP_ALPHA, inlineName]));
+    model.script(call(MCP_ALPHA, { query: 'moon' }, { id: 'call_alpha_1', invalid: true }));
+    model.script(say('done'));
 
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'try the srv alpha tool' }] });
     await ctx.untilTurnEnd();
@@ -467,13 +481,8 @@ describe('progressive tool disclosure end-to-end', () => {
     const updatedInlineTool = new StubMcpTool(inlineName);
     updatedInlineTool.description = `${inlineName} updated desc`;
     ctx.get(IAgentToolRegistryService).register(updatedInlineTool, { source: 'mcp', disclosure: 'inline' });
-    ctx.mockNextResponse({
-      type: 'function',
-      id: 'call_inline_1',
-      name: inlineName,
-      arguments: JSON.stringify({ query: 'moon' }),
-    });
-    ctx.mockNextResponse({ type: 'text', text: 'after inline replacement' });
+    model.script(call(inlineName, { query: 'moon' }, { id: 'call_inline_1', invalid: true }));
+    model.script(say('after inline replacement'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'try the replacement inline tool' }] });
     await ctx.untilTurnEnd();
 
@@ -482,11 +491,11 @@ describe('progressive tool disclosure end-to-end', () => {
       source: 'mcp',
       disclosure: 'deferred',
     });
-    ctx.mockNextResponse({ type: 'text', text: 'runtime added' });
+    model.script(say('runtime added'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'announce the runtime addition' }] });
     await ctx.untilTurnEnd();
     runtimeRegistration.dispose();
-    ctx.mockNextResponse({ type: 'text', text: 'runtime removed' });
+    model.script(say('runtime removed'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'announce the runtime removal' }] });
     await ctx.untilTurnEnd();
 
@@ -494,65 +503,66 @@ describe('progressive tool disclosure end-to-end', () => {
       provider: { type: 'kimi', model: 'no-dynamic-tools' },
       modelCapabilities: { ...DISCLOSURE_CAPABILITIES, dynamically_loaded_tools: false },
     });
-    ctx.mockNextResponse({ type: 'text', text: 'after switch' });
+    model.script(say('after switch'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'continue after the model switch' }] });
     await ctx.untilTurnEnd();
     ctx.configure({ provider: { type: 'kimi', model: 'mock-model' }, modelCapabilities: DISCLOSURE_CAPABILITIES });
-    ctx.mockNextResponse({ type: 'text', text: 'dynamic again' });
+    model.script(say('dynamic again'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'switch back to dynamic tools' }] });
     await ctx.untilTurnEnd();
 
-    expect(ctx.llmCalls).toHaveLength(9);
+    expect(model.requests()).toHaveLength(9);
     const previous = ctx;
-    const priorCalls = [...previous.llmCalls];
+    const priorCalls = [...model.requests()];
     const previousRegistry = previous.get(IAgentToolRegistryService);
     const previousToolSelect = previous.get(IAgentToolSelectService);
     const previousLoop = previous.get(IAgentLoopService);
     const records = await previous.persistedWireRecords();
     await previous.dispose();
     registration = undefined;
-    ctx = createTestAgent(wireRecordPersistenceServices(new InMemoryWireRecordPersistence(records)));
+    model = newModel();
+    ctx = createTestAgent({ model }, wireRecordPersistenceServices(new InMemoryWireRecordPersistence(records)));
     await ctx.restorePersisted();
     await ctx.rpc.setPermission({ mode: 'yolo' });
     expect(ctx.get(IAgentStateService).get(toolSelectKey).initial).toEqual(initialTools);
     expect(ctx.get(IAgentToolRegistryService).resolve(MCP_ALPHA)).toBeUndefined();
     ctx.configure({ provider: { type: 'kimi', model: 'mock-model' }, modelCapabilities: DISCLOSURE_CAPABILITIES });
-    ctx.mockNextResponse({ type: 'text', text: 'after restore' });
+    model.script(say('after restore'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'continue after restore' }] });
     await ctx.untilTurnEnd();
     await ctx.dispatcher.flush();
-    expect(ctx.llmCalls).toHaveLength(1);
+    expect(model.requests()).toHaveLength(1);
 
     const firstWire = priorCalls[0]!;
-    expect(toolNames(firstWire.tools)).not.toContain(MCP_ALPHA);
-    expect(toolNames(firstWire.tools)).not.toContain(inlineName);
-    expect(toolNames(firstWire.tools)).toContain('select_tools');
-    expect(historyText(firstWire.history)).toContain('<tools_added>');
-    expect(historyText(firstWire.history)).toContain(MCP_ALPHA);
+    expect(toolNames(firstWire.view.tools)).not.toContain(MCP_ALPHA);
+    expect(toolNames(firstWire.view.tools)).not.toContain(inlineName);
+    expect(toolNames(firstWire.view.tools)).toContain('select_tools');
+    expect(viewText(firstWire)).toContain('<tools_added>');
+    expect(viewText(firstWire)).toContain(MCP_ALPHA);
 
     const secondWire = priorCalls[1]!;
-    const schemaMessages = secondWire.history.filter(
-      (message) => toolsOf(message)?.some((tool) => tool.name === MCP_ALPHA),
+    const schemaMessages = messagesOf(secondWire).filter(
+      (message) => schemaToolsOf(message)?.some((tool) => tool.name === MCP_ALPHA),
     );
     expect(schemaMessages).toHaveLength(1);
-    const alphaFromSchema = toolsOf(schemaMessages[0])!.find((tool) => tool.name === MCP_ALPHA)!;
+    const alphaFromSchema = schemaToolsOf(schemaMessages[0])!.find((tool) => tool.name === MCP_ALPHA)!;
     expect(alphaFromSchema.parameters).toEqual(alpha.parameters);
-    expect(secondWire.tools).toEqual(firstWire.tools);
-    expect(priorCalls[2]!.tools).toEqual(firstWire.tools);
+    expect(secondWire.view.tools).toEqual(firstWire.view.tools);
+    expect(priorCalls[2]!.view.tools).toEqual(firstWire.view.tools);
 
     const beforeInlineCall = priorCalls[3]!;
     const afterInlineCall = priorCalls[4]!;
     for (const wire of [beforeInlineCall, afterInlineCall]) {
-      expect(wire.tools).toEqual(firstWire.tools);
-      expect(toolNames(wire.tools)).not.toContain(inlineName);
-      const historical = wire.history.flatMap((message) => toolsOf(message) ?? [])
+      expect(wire.view.tools).toEqual(firstWire.view.tools);
+      expect(toolNames(wire.view.tools)).not.toContain(inlineName);
+      const historical = messagesOf(wire).flatMap((message) => schemaToolsOf(message) ?? [])
         .filter((tool) => tool.name === inlineName);
       expect(historical).toHaveLength(1);
       expect(historical[0]?.description).toBe(`${inlineName} desc`);
     }
-    expect(historyText(beforeInlineCall.history)).toContain('has an updated description');
-    expect(historyText(beforeInlineCall.history)).toContain(`${inlineName} updated desc`);
-    expect(historyText(beforeInlineCall.history)).not.toContain('not applied in this session');
+    expect(viewText(beforeInlineCall)).toContain('has an updated description');
+    expect(viewText(beforeInlineCall)).toContain(`${inlineName} updated desc`);
+    expect(viewText(beforeInlineCall)).not.toContain('not applied in this session');
     expect(previousRegistry.resolve(inlineName)).toBe(updatedInlineTool);
     const currentInlineSchema = previousToolSelect.shapeTools(previousRegistry.list())
       .find((tool) => tool.name === inlineName);
@@ -564,10 +574,10 @@ describe('progressive tool disclosure end-to-end', () => {
 
     const addedWire = priorCalls[5]!;
     const removedWire = priorCalls[6]!;
-    expect(addedWire.tools).toEqual(firstWire.tools);
-    expect(removedWire.tools).toEqual(firstWire.tools);
-    expect(historyText(addedWire.history)).toContain(`<tools_added>\n${runtimeTool}\n</tools_added>`);
-    expect(historyText(removedWire.history)).toContain(`<tools_removed>\n${runtimeTool}\n</tools_removed>`);
+    expect(addedWire.view.tools).toEqual(firstWire.view.tools);
+    expect(removedWire.view.tools).toEqual(firstWire.view.tools);
+    expect(viewText(addedWire)).toContain(`<tools_added>\n${runtimeTool}\n</tools_added>`);
+    expect(viewText(removedWire)).toContain(`<tools_removed>\n${runtimeTool}\n</tools_removed>`);
     const runtimeHistory = historyText(previousLoop.history());
     const addedIndex = runtimeHistory.indexOf(`<tools_added>\n${runtimeTool}\n</tools_added>`);
     const removedIndex = runtimeHistory.indexOf(`<tools_removed>\n${runtimeTool}\n</tools_removed>`);
@@ -578,31 +588,33 @@ describe('progressive tool disclosure end-to-end', () => {
     expect(ctx.get(IAgentLoopService).data().activeToolNames).toBeUndefined();
     expect(ctx.get(IAgentToolSelectService).defaultTools(false).map((tool) => tool.name))
       .toContain(MCP_ALPHA);
-    expect(toolNames(switchWire.tools)).not.toContain(MCP_ALPHA);
-    expect(toolNames(switchWire.tools)).not.toContain(inlineName);
-    expect(toolNames(switchWire.tools)).not.toContain(runtimeTool);
-    expect(toolNames(switchWire.tools)).not.toContain('select_tools');
-    expect(historyText(switchWire.history)).toContain(runtimeTool);
-    expect(historyText(switchWire.history)).toContain('The available tools changed during this session.');
-    expect(historyText(switchWire.history)).not.toContain('Use the select_tools tool');
-    expect(switchWire.history.flatMap((message) => message.content).some(
-      (part) => part.type === 'text' && part.meta?.kind === 'tool_lifecycle',
-    )).toBe(false);
+    expect(toolNames(switchWire.view.tools)).not.toContain(MCP_ALPHA);
+    expect(toolNames(switchWire.view.tools)).not.toContain(inlineName);
+    expect(toolNames(switchWire.view.tools)).not.toContain(runtimeTool);
+    expect(toolNames(switchWire.view.tools)).not.toContain('select_tools');
+    expect(viewText(switchWire)).toContain(runtimeTool);
+    expect(viewText(switchWire)).toContain('The available tools changed during this session.');
+    expect(viewText(switchWire)).not.toContain('Use the select_tools tool');
+    const isLifecyclePart = (part: ContextMessage['content'][number]) =>
+      part.type === 'text' && part.meta?.kind === 'tool_lifecycle';
+    expect(previousLoop.history().flatMap((message) => message.content).some(isLifecyclePart)).toBe(true);
+    expect(previousToolSelect.shapeHistory(previousLoop.history(), false)
+      .flatMap((message) => message.content).some(isLifecyclePart)).toBe(false);
 
     const dynamicAgainWire = priorCalls[8]!;
-    expect(toolNames(dynamicAgainWire.tools)).toContain('select_tools');
-    expect(toolNames(dynamicAgainWire.tools)).not.toContain(MCP_ALPHA);
-    expect(toolNames(dynamicAgainWire.tools)).not.toContain(inlineName);
-    expect(toolNames(dynamicAgainWire.tools)).not.toContain(runtimeTool);
-    expect(dynamicAgainWire.history.flatMap((message) => toolsOf(message) ?? [])
+    expect(toolNames(dynamicAgainWire.view.tools)).toContain('select_tools');
+    expect(toolNames(dynamicAgainWire.view.tools)).not.toContain(MCP_ALPHA);
+    expect(toolNames(dynamicAgainWire.view.tools)).not.toContain(inlineName);
+    expect(toolNames(dynamicAgainWire.view.tools)).not.toContain(runtimeTool);
+    expect(messagesOf(dynamicAgainWire).flatMap((message) => schemaToolsOf(message) ?? [])
       .filter((tool) => tool.name === inlineName)).toHaveLength(1);
 
-    const restoredWire = ctx.llmCalls[0]!;
-    expect(toolNames(restoredWire.tools)).toContain('select_tools');
-    expect(toolNames(restoredWire.tools)).not.toContain(MCP_ALPHA);
-    expect(restoredWire.history.flatMap((message) => toolsOf(message) ?? [])
+    const restoredWire = model.requests()[0]!;
+    expect(toolNames(restoredWire.view.tools)).toContain('select_tools');
+    expect(toolNames(restoredWire.view.tools)).not.toContain(MCP_ALPHA);
+    expect(messagesOf(restoredWire).flatMap((message) => schemaToolsOf(message) ?? [])
       .filter((tool) => tool.name === inlineName)).toHaveLength(1);
-    expect(historyText(restoredWire.history)).toContain(`<tools_removed>\n${MCP_ALPHA}\n${inlineName}\n</tools_removed>`);
+    expect(viewText(restoredWire)).toContain(`<tools_removed>\n${MCP_ALPHA}\n${inlineName}\n</tools_removed>`);
 
     const restoredRecords = await ctx.persistedWireRecords();
     const snapshotHashes = new Set([...records, ...restoredRecords].flatMap((record) =>
@@ -634,34 +646,29 @@ describe('progressive tool disclosure end-to-end', () => {
       },
       disclosure: 'deferred',
     });
-    ctx.mockNextResponse(selectToolsCall('call_select_1', [DASHBOARD_TOOL]));
-    ctx.mockNextResponse({
-      type: 'function',
-      id: 'call_dashboard_1',
-      name: DASHBOARD_TOOL,
-      arguments: JSON.stringify({ title: 'Operations' }),
-    });
-    ctx.mockNextResponse({ type: 'text', text: 'done' });
+    model.script(selectToolsCall('call_select_1', [DASHBOARD_TOOL]));
+    model.script(call(DASHBOARD_TOOL, { title: 'Operations' }, { id: 'call_dashboard_1', invalid: true }));
+    model.script(say('done'));
 
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'create a dashboard' }] });
     await ctx.untilToolCall({ output: 'dashboard-created' });
     await ctx.untilTurnEnd();
 
-    const firstWire = ctx.llmCalls[0]!;
-    expect(toolNames(firstWire.tools)).not.toContain(DASHBOARD_TOOL);
-    expect(historyText(firstWire.history)).toContain(DASHBOARD_TOOL);
+    const firstWire = model.requests()[0]!;
+    expect(toolNames(firstWire.view.tools)).not.toContain(DASHBOARD_TOOL);
+    expect(viewText(firstWire)).toContain(DASHBOARD_TOOL);
 
-    const secondWire = ctx.llmCalls[1]!;
-    const injected = secondWire.history.find((message) =>
-      toolsOf(message)?.some((tool) => tool.name === DASHBOARD_TOOL),
+    const secondWire = model.requests()[1]!;
+    const injected = messagesOf(secondWire).find((message) =>
+      schemaToolsOf(message)?.some((tool) => tool.name === DASHBOARD_TOOL),
     );
-    expect(toolsOf(injected)?.find((tool) => tool.name === DASHBOARD_TOOL)?.parameters).toEqual({
+    expect(schemaToolsOf(injected)?.find((tool) => tool.name === DASHBOARD_TOOL)?.parameters).toEqual({
       type: 'object',
       properties: { title: { type: 'string' } },
       required: ['title'],
       additionalProperties: false,
     });
-    expect(secondWire.tools).toEqual(firstWire.tools);
+    expect(secondWire.view.tools).toEqual(firstWire.view.tools);
     expect(historyText(ctx.get(IAgentLoopService).history())).toContain(
       `Loaded: ${DASHBOARD_TOOL}`,
     );
@@ -677,20 +684,20 @@ describe('progressive tool disclosure end-to-end', () => {
       origin: { kind: 'user' },
     });
 
-    ctx.mockNextResponse(selectToolsCall('call_select_1', [MCP_ALPHA]));
-    ctx.mockNextResponse({ type: 'text', text: 'alpha is loaded' });
+    model.script(selectToolsCall('call_select_1', [MCP_ALPHA]));
+    model.script(say('alpha is loaded'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'load alpha' }] });
     await ctx.untilTurnEnd();
 
-    ctx.expectCacheBreak('undo rewrites the history', { at: 'history' });
+    model.expectCacheBreak('undo rewrites the history', { at: 'history' });
     await ctx.get(IAgentConversationUndoService).undo(1);
     const afterUndo = ctx.get(IAgentLoopService).history();
     expect(afterUndo.some((message) => toolsOf(message)?.some((tool) => tool.name === MCP_ALPHA))).toBe(
       true,
     );
 
-    ctx.mockNextResponse(selectToolsCall('call_select_2', [MCP_ALPHA]));
-    ctx.mockNextResponse({ type: 'text', text: 'reloaded' });
+    model.script(selectToolsCall('call_select_2', [MCP_ALPHA]));
+    model.script(say('reloaded'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'load alpha again' }] });
     await ctx.untilTurnEnd();
 
@@ -704,8 +711,8 @@ describe('progressive tool disclosure end-to-end', () => {
 
   it('reports select_tools as callable despite a profile allowlist omission, but respects an explicit deny', async () => {
     ctx.get(IAgentLoopService).update({ activeToolNames: ['Read'] });
-    ctx.mockNextResponse(selectToolsCall('call_select_self', ['select_tools']));
-    ctx.mockNextResponse({ type: 'text', text: 'done' });
+    model.script(selectToolsCall('call_select_self', ['select_tools']));
+    model.script(say('done'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'select the selection tool' }] });
     await ctx.untilTurnEnd();
 
@@ -728,8 +735,8 @@ describe('progressive tool disclosure end-to-end', () => {
   it('answers not-available-in-this-session for a host-denied name', async () => {
     ctx.get(IAgentLoopService).update({ disallowedTools: ['Automation'] });
 
-    ctx.mockNextResponse(selectToolsCall('call_select_1', ['Automation']));
-    ctx.mockNextResponse({ type: 'text', text: 'ok' });
+    model.script(selectToolsCall('call_select_1', ['Automation']));
+    model.script(say('ok'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'select automation' }] });
     await ctx.untilTurnEnd();
 
@@ -747,8 +754,8 @@ describe('progressive tool disclosure end-to-end', () => {
       disclosure: 'deferred',
     });
     ctx.get(IAgentLoopService).update({ disallowedTools: ['mcp__srv__*'] });
-    ctx.mockNextResponse(selectToolsCall('call_select_1', [MCP_ALPHA]));
-    ctx.mockNextResponse({ type: 'text', text: 'done' });
+    model.script(selectToolsCall('call_select_1', [MCP_ALPHA]));
+    model.script(say('done'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'load the announced tool' }] });
     await ctx.untilTurnEnd();
 
@@ -759,8 +766,8 @@ describe('progressive tool disclosure end-to-end', () => {
   });
 
   it('reports a loaded MCP tool as currently unavailable after its server disconnects', async () => {
-    ctx.mockNextResponse(selectToolsCall('call_select_1', [MCP_ALPHA]));
-    ctx.mockNextResponse({ type: 'text', text: 'loaded' });
+    model.script(selectToolsCall('call_select_1', [MCP_ALPHA]));
+    model.script(say('loaded'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'load alpha' }] });
     await ctx.untilTurnEnd();
     expect(historyText(ctx.get(IAgentLoopService).history())).toContain(
@@ -770,8 +777,8 @@ describe('progressive tool disclosure end-to-end', () => {
     registration?.dispose();
     registration = undefined;
 
-    ctx.mockNextResponse(selectToolsCall('call_select_2', [MCP_ALPHA]));
-    ctx.mockNextResponse({ type: 'text', text: 'ok' });
+    model.script(selectToolsCall('call_select_2', [MCP_ALPHA]));
+    model.script(say('ok'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'select alpha again' }] });
     await ctx.untilTurnEnd();
 
@@ -784,12 +791,12 @@ describe('progressive tool disclosure end-to-end', () => {
   });
 
   it('resets the call streak on success but preserves unrelated name failures in the same turn', async () => {
-    ctx.mockNextResponse(selectToolsCall('guess_1', ['Automation']));
-    ctx.mockNextResponse(selectToolsCall('guess_2', ['AutomationList']));
-    ctx.mockNextResponse(selectToolsCall('guess_3', ['mcp__example__automation']));
-    ctx.mockNextResponse(selectToolsCall('load_alpha', [MCP_ALPHA]));
-    ctx.mockNextResponse(selectToolsCall('guess_4', ['Automation']));
-    ctx.mockNextResponse({ type: 'text', text: 'done' });
+    model.script(selectToolsCall('guess_1', ['Automation']));
+    model.script(selectToolsCall('guess_2', ['AutomationList']));
+    model.script(selectToolsCall('guess_3', ['mcp__example__automation']));
+    model.script(selectToolsCall('load_alpha', [MCP_ALPHA]));
+    model.script(selectToolsCall('guess_4', ['Automation']));
+    model.script(say('done'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'select a tool' }] });
     await ctx.untilTurnEnd();
 
@@ -802,16 +809,16 @@ describe('progressive tool disclosure end-to-end', () => {
   });
 
   it('escalates to stop-retry wording when the same unknown name is selected twice', async () => {
-    ctx.mockNextResponse(selectToolsCall('call_select_1', ['mcp__srv__ghost']));
-    ctx.mockNextResponse({ type: 'text', text: 'ok' });
+    model.script(selectToolsCall('call_select_1', ['mcp__srv__ghost']));
+    model.script(say('ok'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'load ghost' }] });
     await ctx.untilTurnEnd();
     expect(historyText(ctx.get(IAgentLoopService).history())).toContain(
       'Unknown tool: mcp__srv__ghost.',
     );
 
-    ctx.mockNextResponse(selectToolsCall('call_select_2', ['mcp__srv__ghost']));
-    ctx.mockNextResponse({ type: 'text', text: 'ok' });
+    model.script(selectToolsCall('call_select_2', ['mcp__srv__ghost']));
+    model.script(say('ok'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'load ghost again' }] });
     await ctx.untilTurnEnd();
     expect(historyText(ctx.get(IAgentLoopService).history())).toContain(
@@ -822,6 +829,7 @@ describe('progressive tool disclosure end-to-end', () => {
 });
 
 describe('same-turn MCP tool replacement', () => {
+  const model = useTestkitModel();
   it.each([true, false])('authenticates and calls the replacement tool with deferred=%s', async (deferred) => {
     const server = await startEchoHttpMcpServer({ bearerToken: 'test-token' });
     const oauthService = new McpOAuthService({ store: createMemoryMcpOAuthStore() });
@@ -841,7 +849,7 @@ describe('same-turn MCP tool replacement', () => {
       cancel: async () => {},
     });
     const manager = new McpConnectionManager({ oauthService });
-    const ctx = createTestAgent(mcpServices({ manager }));
+    const ctx = createTestAgent({ model: model() }, mcpServices({ manager }));
     if (deferred) ctx.expectResumeBreak('the authenticate tool result of a deferred MCP server gains a Wall time header only after a resume');
     const authenticate = 'mcp__srv__authenticate';
     const echo = 'mcp__srv__echo';
@@ -856,33 +864,31 @@ describe('same-turn MCP tool replacement', () => {
       expect(manager.get('srv')?.status).toBe('needs-auth');
       expect(ctx.get(IAgentToolRegistryService).resolve(authenticate)).toBeDefined();
 
-      if (deferred) ctx.mockNextResponse(selectToolsCall('select_authenticate', [authenticate]));
-      ctx.mockNextResponse({ type: 'function', id: 'authenticate', name: authenticate, arguments: '{}' });
-      ctx.mockNextResponse(selectToolsCall('select_echo', [echo]));
-      ctx.mockNextResponse({
-        type: 'function', id: 'echo', name: echo, arguments: JSON.stringify({ text: 'authorized echo' }),
-      });
-      ctx.mockNextResponse({ type: 'text', text: 'done' });
+      if (deferred) model().script(selectToolsCall('select_authenticate', [authenticate]));
+      model().script(call(authenticate, {}, { id: 'authenticate', invalid: true }));
+      model().script(selectToolsCall('select_echo', [echo]));
+      model().script(call(echo, { text: 'authorized echo' }, { id: 'echo', invalid: true }));
+      model().script(say('done'));
 
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'authenticate and echo' }] });
       await authenticating;
-      expect(ctx.llmCalls).toHaveLength(deferred ? 2 : 1);
+      expect(model().requests()).toHaveLength(deferred ? 2 : 1);
       authorized.resolve();
       await ctx.untilTurnEnd();
 
       expect(manager.get('srv')?.status).toBe('connected');
       expect(ctx.get(IAgentToolRegistryService).resolve(authenticate)).toBeUndefined();
       expect(ctx.get(IAgentToolRegistryService).resolve(echo)).toBeDefined();
-      expect(ctx.llmCalls).toHaveLength(deferred ? 5 : 4);
-      const afterAuthentication = ctx.llmCalls[deferred ? 2 : 1]!;
-      const beforeEcho = ctx.llmCalls[deferred ? 3 : 2]!;
+      expect(model().requests()).toHaveLength(deferred ? 5 : 4);
+      const afterAuthentication = model().requests()[deferred ? 2 : 1]!;
+      const beforeEcho = model().requests()[deferred ? 3 : 2]!;
       const context = ctx.get(IAgentLoopService).history();
       expect(context.filter((message) => message.origin?.kind === 'user')).toHaveLength(1);
       expect(context.some((message) => message.role === 'tool' &&
         message.content.some((part) => part.type === 'text' && part.text === 'authorized echo'))).toBe(true);
       const announcements = context.filter((message) =>
         message.origin?.kind === 'injection' && message.origin.variant === LOADABLE_TOOLS_VARIANT);
-      const catalog = historyText(afterAuthentication.history);
+      const catalog = viewText(afterAuthentication);
       expect([...catalog.matchAll(/<tools_added>\n([\s\S]*?)\n<\/tools_added>/g)]
         .map((match) => match[1])).toEqual(deferred ? [authenticate, echo] : [echo]);
       expect([...catalog.matchAll(/<tools_removed>\n([\s\S]*?)\n<\/tools_removed>/g)]
@@ -892,15 +898,15 @@ describe('same-turn MCP tool replacement', () => {
         message.origin?.kind === 'injection' &&
         isToolSelectAnnouncementDisclosure(message.origin.disclosure) &&
         message.origin.disclosure.kind === 'delta')).toBe(true);
-      expect(afterAuthentication.history.flatMap((message) => toolsOf(message) ?? [])
+      expect(messagesOf(afterAuthentication).flatMap((message) => schemaToolsOf(message) ?? [])
         .some((tool) => tool.name === echo)).toBe(false);
-      const schema = beforeEcho.history.flatMap((message) => toolsOf(message) ?? [])
+      const schema = messagesOf(beforeEcho).flatMap((message) => schemaToolsOf(message) ?? [])
         .find((tool) => tool.name === echo);
       expect(schema).toBeDefined();
       expect(schema!.parameters).toEqual(manager.resolved('srv')?.tools[0]?.parameters);
-      expect(toolNames(beforeEcho.tools)).not.toContain(echo);
-      expect(ctx.llmCalls.every((call) => JSON.stringify(call.tools) ===
-        JSON.stringify(ctx.llmCalls[0]!.tools))).toBe(true);
+      expect(toolNames(beforeEcho.view.tools)).not.toContain(echo);
+      expect(model().requests().every((call) => JSON.stringify(call.view.tools) ===
+        JSON.stringify(model().requests()[0]!.view.tools))).toBe(true);
     } finally {
       authorized.resolve();
       await ctx.dispose();
