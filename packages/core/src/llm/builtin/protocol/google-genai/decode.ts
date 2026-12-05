@@ -58,8 +58,47 @@ function normalizeFinishReason(raw: unknown): FinishInfo {
   return { finishReason, rawFinishReason: rawString };
 }
 
-function extractChunkParts(response: Record<string, unknown>): StreamedMessagePart[] {
-  const parts: StreamedMessagePart[] = [];
+interface PendingFunctionCall {
+  readonly id: string;
+  rawId: string | undefined;
+  readonly name: string;
+  readonly partIndex: number;
+  args: Record<string, unknown>;
+  rawArgs: unknown;
+  hasRawArgs: boolean;
+  extras: { thought_signature_b64: string } | undefined;
+}
+
+type ExtractedChunkItem =
+  | { readonly kind: 'delta'; readonly delta: StreamedMessagePart }
+  | { readonly kind: 'function_call'; readonly call: PendingFunctionCall }
+  | {
+      readonly kind: 'function_call_continuation';
+      readonly partIndex: number;
+      readonly rawId: string | undefined;
+      readonly args: Record<string, unknown> | undefined;
+      readonly rawArgs: unknown;
+      readonly hasRawArgs: boolean;
+      readonly extras: { thought_signature_b64: string } | undefined;
+    };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function toToolCall(pending: PendingFunctionCall): ToolCall {
+  return {
+    type: 'function',
+    id: pending.id,
+    rawId: pending.rawId,
+    name: pending.name,
+    arguments: pending.hasRawArgs ? JSON.stringify(pending.rawArgs) : JSON.stringify(pending.args),
+    extras: pending.extras,
+  };
+}
+
+function extractChunkItems(response: Record<string, unknown>): ExtractedChunkItem[] {
+  const items: ExtractedChunkItem[] = [];
 
   const candidates = response['candidates'] as unknown[] | undefined;
   for (const candidate of candidates ?? []) {
@@ -68,37 +107,61 @@ function extractChunkParts(response: Record<string, unknown>): StreamedMessagePa
     const contentParts = content?.['parts'] as unknown[] | undefined;
     if (!contentParts) continue;
 
-    for (const part of contentParts) {
-      const p = part as Record<string, unknown>;
+    for (let partIndex = 0; partIndex < contentParts.length; partIndex += 1) {
+      const p = contentParts[partIndex] as Record<string, unknown>;
       const thoughtSignature = p['thoughtSignature'] ?? p['thought_signature'];
-      const signature = typeof thoughtSignature === 'string' && thoughtSignature.length > 0
-        ? { thought_signature_b64: thoughtSignature }
-        : undefined;
+      const signature =
+        typeof thoughtSignature === 'string' && thoughtSignature.length > 0
+          ? { thought_signature_b64: thoughtSignature }
+          : undefined;
       if (p['thought'] === true && typeof p['text'] === 'string') {
-        parts.push({ type: 'think', think: p['text'], encrypted: signature?.thought_signature_b64 });
+        items.push({
+          kind: 'delta',
+          delta: { type: 'think', think: p['text'], encrypted: signature?.thought_signature_b64 },
+        });
       } else if (typeof p['text'] === 'string') {
-        parts.push({ type: 'text', text: p['text'], meta: signature });
+        items.push({ kind: 'delta', delta: { type: 'text', text: p['text'], meta: signature } });
       } else if (p['functionCall'] || p['function_call']) {
         const fc = (p['functionCall'] ?? p['function_call']) as Record<string, unknown>;
-        const name = fc['name'] as string;
-        if (!name) continue;
+        const name = typeof fc['name'] === 'string' ? fc['name'] : '';
         const rawId = typeof fc['id'] === 'string' && fc['id'].length > 0 ? fc['id'] : undefined;
+        const rawArgsValue = fc['args'];
+        const hasObjectArgs = isRecord(rawArgsValue);
+        const hasNonObjectArgs = rawArgsValue !== undefined && !hasObjectArgs;
+        if (!name) {
+          if (hasObjectArgs || hasNonObjectArgs || rawId !== undefined || signature !== undefined) {
+            items.push({
+              kind: 'function_call_continuation',
+              partIndex,
+              rawId,
+              args: hasObjectArgs ? rawArgsValue : undefined,
+              rawArgs: hasNonObjectArgs ? rawArgsValue : undefined,
+              hasRawArgs: hasNonObjectArgs,
+              extras: signature,
+            });
+          }
+          continue;
+        }
         const id_ = rawId ?? randomUUID();
         const toolCallId = `${name}_${id_}_${randomUUID().replaceAll('-', '').slice(0, 8)}`;
-        const toolCall: ToolCall = {
-          type: 'function',
-          id: toolCallId,
-          rawId,
-          name,
-          arguments: fc['args'] ? JSON.stringify(fc['args']) : '{}',
-          extras: signature,
-        };
-        parts.push(toolCall);
+        items.push({
+          kind: 'function_call',
+          call: {
+            id: toolCallId,
+            rawId,
+            name,
+            partIndex,
+            args: hasObjectArgs ? { ...rawArgsValue } : {},
+            rawArgs: hasNonObjectArgs ? rawArgsValue : undefined,
+            hasRawArgs: hasNonObjectArgs,
+            extras: signature,
+          },
+        });
       }
     }
   }
 
-  return parts;
+  return items;
 }
 
 export function replay(response: unknown): unknown[] {
@@ -106,6 +169,36 @@ export function replay(response: unknown): unknown[] {
 }
 
 export function createDecoder(sink: DecodeSink): Decoder {
+  let pendingToolCalls: PendingFunctionCall[] = [];
+
+  const flushPendingToolCalls = (): void => {
+    if (pendingToolCalls.length === 0) return;
+    const toFlush = pendingToolCalls;
+    pendingToolCalls = [];
+    for (const pending of toFlush) {
+      sink.onDelta(toToolCall(pending));
+      sink.onToolCallEnd();
+    }
+  };
+
+  const findPendingForContinuation = (
+    rawId: string | undefined,
+    partIndex: number,
+  ): PendingFunctionCall | undefined => {
+    if (pendingToolCalls.length === 0) return undefined;
+    if (rawId !== undefined) {
+      const byId = pendingToolCalls.find((call) => call.rawId === rawId);
+      if (byId !== undefined) return byId;
+      const byIndexWithoutId = pendingToolCalls.find(
+        (call) => call.partIndex === partIndex && call.rawId === undefined,
+      );
+      if (byIndexWithoutId !== undefined) return byIndexWithoutId;
+      return pendingToolCalls.find((call) => call.rawId === undefined);
+    }
+    const byIndex = pendingToolCalls.find((call) => call.partIndex === partIndex);
+    return byIndex ?? pendingToolCalls.at(-1);
+  };
+
   const push = (chunk: unknown): void => {
     const response = chunk as Record<string, unknown>;
     if (response === null || typeof response !== 'object') {
@@ -120,17 +213,41 @@ export function createDecoder(sink: DecodeSink): Decoder {
     if (usage !== undefined) {
       sink.onUsage(usage);
     }
-    for (const part of extractChunkParts(response)) {
-      sink.onDelta(part);
-      if (part.type === 'function') {
-        sink.onToolCallEnd();
+    for (const item of extractChunkItems(response)) {
+      if (item.kind === 'function_call_continuation') {
+        const target = findPendingForContinuation(item.rawId, item.partIndex);
+        if (target !== undefined) {
+          if (item.rawId !== undefined && target.rawId === undefined) {
+            target.rawId = item.rawId;
+          }
+          if (item.hasRawArgs) {
+            target.rawArgs = item.rawArgs;
+            target.hasRawArgs = true;
+          } else if (item.args !== undefined) {
+            target.args = { ...target.args, ...item.args };
+          }
+          if (item.extras !== undefined && target.extras === undefined) {
+            target.extras = item.extras;
+          }
+        }
+        continue;
+      }
+      if (item.kind === 'function_call') {
+        pendingToolCalls.push(item.call);
+      } else {
+        flushPendingToolCalls();
+        sink.onDelta(item.delta);
       }
     }
     if (rawFinish !== undefined && rawFinish !== null) {
-      sink.onFinish(normalizeFinishReason(rawFinish));
+      const finish = normalizeFinishReason(rawFinish);
+      if (finish !== NO_FINISH) {
+        flushPendingToolCalls();
+      }
+      sink.onFinish(finish);
     }
   };
-  return { push, end: () => {} };
+  return { push, end: flushPendingToolCalls };
 }
 
 function parseUsage(response: Record<string, unknown>): Partial<TokenUsage> | undefined {
