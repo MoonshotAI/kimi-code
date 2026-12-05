@@ -8,12 +8,13 @@ import {
   readFile,
   readdir,
   realpath,
-  rename,
   rm,
   stat,
   writeFile,
 } from 'node:fs/promises';
 import { basename, dirname, join, posix, relative, resolve } from 'node:path';
+
+import { replaceFile } from '@moonshot-ai/core/utils/fs';
 
 import picomatch from 'picomatch';
 
@@ -251,9 +252,6 @@ const FINDING_TYPES: readonly TowerFindingType[] = ['bug', 'improve', 'vuln', 'i
 const PREPARED_OPERATION_TIMEOUT_MS = 60_000;
 const MISSIONS_INDEX_CLOSED_PREVIEW = 5;
 const PREPARED_OPERATION_MAX_BACKOFF_MS = 100;
-const WINDOWS_STATE_REPLACE_RETRY_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
-const WINDOWS_STATE_REPLACE_ATTEMPTS = 8;
-const WINDOWS_STATE_REPLACE_BACKOFF_MS = 10;
 
 interface TowerStateSnapshot {
   readonly raw: string;
@@ -971,20 +969,7 @@ export class TowerStore {
     const tmp = `${file}.tmp-${String(process.pid)}-${randomUUID()}`;
     try {
       await writeFile(tmp, `${JSON.stringify(state, null, 2)}\n`, 'utf8');
-      for (let attempt = 1; ; attempt += 1) {
-        try {
-          await rename(tmp, file);
-          break;
-        } catch (error) {
-          const code = (error as NodeJS.ErrnoException).code;
-          const transient =
-            process.platform === 'win32' && code !== undefined && WINDOWS_STATE_REPLACE_RETRY_CODES.has(code);
-          if (!transient || attempt >= WINDOWS_STATE_REPLACE_ATTEMPTS) throw error;
-          await new Promise((resolve) => {
-            setTimeout(resolve, WINDOWS_STATE_REPLACE_BACKOFF_MS * 2 ** (attempt - 1));
-          });
-        }
-      }
+      await replaceFile(tmp, file);
     } catch (error) {
       await rm(tmp, { force: true });
       throw error;

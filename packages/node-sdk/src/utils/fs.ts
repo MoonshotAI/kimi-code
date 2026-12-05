@@ -1,7 +1,9 @@
 import { randomBytes } from 'node:crypto';
 import { closeSync, fsyncSync, openSync } from 'node:fs';
 import * as nodeFs from 'node:fs';
-import { open, rename, unlink } from 'node:fs/promises';
+import { open, unlink } from 'node:fs/promises';
+
+import { replaceFile } from '@moonshot-ai/core/utils/fs';
 
 export async function syncDir(dirPath: string): Promise<void> {
   if (process.platform === 'win32') return;
@@ -51,15 +53,7 @@ export async function atomicWrite(
     } finally {
       await fh.close();
     }
-    if (process.platform === 'win32') {
-      try {
-        await unlink(filePath);
-      } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        if (code !== 'ENOENT') throw error;
-      }
-    }
-    await rename(tmpPath, filePath);
+    await replaceFile(tmpPath, filePath);
     renamed = true;
   } finally {
     if (!renamed) {

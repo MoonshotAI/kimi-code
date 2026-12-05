@@ -1,6 +1,7 @@
-import { mkdtemp, mkdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, open, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 
+import { until } from '@moonshot-ai/testkit/fixtures';
 import { join } from 'pathe';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -8,6 +9,7 @@ import { FileStorageService } from '#/store/backend/node';
 
 const isWin = process.platform === 'win32';
 const encoder = new TextEncoder();
+const decoder = new TextDecoder();
 
 describe('FileStorageService — file permissions', () => {
   let dir: string;
@@ -123,6 +125,48 @@ describe('FileStorageService — writeStream', () => {
 
     expect(await svc.read('scope', 'k.bin')).toBeUndefined();
     expect(await svc.list('scope')).toEqual([]);
+  });
+});
+
+describe('FileStorageService — replacing a value someone is reading', () => {
+  let dir: string;
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'fss-replace-'));
+  });
+
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it.skipIf(!isWin)('keeps the old value while the replace waits for a reader that holds it open', async () => {
+    const svc = new FileStorageService(dir);
+    await svc.write('scope', 'state.json', encoder.encode('old'));
+    const reader = await open(join(dir, 'scope', 'state.json'), 'r');
+    let writing: Promise<void> | undefined;
+    try {
+      writing = svc.write('scope', 'state.json', encoder.encode('new'));
+      await until('the replacement waiting behind the reader', async () =>
+        (await readdir(join(dir, 'scope'))).some((name) => name.startsWith('state.json.tmp.')),
+      );
+      expect(decoder.decode(await svc.read('scope', 'state.json'))).toBe('old');
+    } finally {
+      await reader.close();
+    }
+    await writing;
+    expect(decoder.decode(await svc.read('scope', 'state.json'))).toBe('new');
+  });
+
+  it.skipIf(!isWin)('still replaces a value whose reader never lets go', async () => {
+    const svc = new FileStorageService(dir);
+    await svc.write('scope', 'state.json', encoder.encode('old'));
+    const reader = await open(join(dir, 'scope', 'state.json'), 'r');
+    try {
+      await svc.write('scope', 'state.json', encoder.encode('new'));
+    } finally {
+      await reader.close();
+    }
+    expect(decoder.decode(await svc.read('scope', 'state.json'))).toBe('new');
   });
 });
 
