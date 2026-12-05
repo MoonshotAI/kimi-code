@@ -158,6 +158,13 @@ export function toolDefinitionSchemaSignature(
   return JSON.stringify([tool.name, tool.description, canonicalToolValue(parameters)]);
 }
 
+export function toolDefinitionParametersSignature(
+  tool: Pick<ToolDefinition, 'parameters'>,
+): string {
+  const parameters = tool.parameters ?? { type: 'object', properties: {} };
+  return JSON.stringify(canonicalToolValue(parameters));
+}
+
 const versionSignatures = new WeakMap<object, string>();
 
 export function toolDefinitionVersionSignature(tool: ToolInfo): string {

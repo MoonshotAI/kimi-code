@@ -278,7 +278,9 @@ describe('progressive tool disclosure end-to-end', () => {
         ),
       ).toEqual([]);
     }
-    expect(historyText(ctx.llmCalls[3]!.history)).toContain('not applied in this session');
+    expect(historyText(ctx.llmCalls[3]!.history)).toContain('has an updated description');
+    expect(historyText(ctx.llmCalls[3]!.history)).toContain(`${inlineName} updated desc`);
+    expect(historyText(ctx.llmCalls[3]!.history)).not.toContain('not applied in this session');
     expect(ctx.get(IAgentToolRegistryService).resolve(inlineName)).toBe(inlineTool);
     expect(
       ctx.get(IAgentContextMemoryService).get().filter(
