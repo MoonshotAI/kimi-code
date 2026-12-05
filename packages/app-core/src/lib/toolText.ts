@@ -378,6 +378,10 @@ export function toolSummary(t: Translator, name: string, arg: string, full = fal
         if (start !== undefined) return c(`${path}:${start}`);
         return c(path);
       }
+      case 'readmediafile': {
+        const path = filePath(d);
+        return path ? c(path) : fallback();
+      }
       case 'write': {
         const path = filePath(d);
         return path ? c(`${path}  ${t('tools.chip.created')}`) : fallback();

@@ -43,9 +43,6 @@ function openMediaPreview(e: MouseEvent): void {
 
 <template>
   <div v-if="media" class="media-tool" :class="{ mob: mobile }">
-    <Tooltip :text="media.path || mediaTitle">
-      <div class="media-title">{{ mediaTitle }}</div>
-    </Tooltip>
     <Tooltip v-if="media.kind === 'image'" :text="media.path || mediaTitle">
       <button
         type="button"
@@ -95,13 +92,6 @@ function openMediaPreview(e: MouseEvent): void {
   flex-direction: column;
   gap: 6px;
   max-width: 320px;
-}
-.media-title {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .media-image-button {
   padding: 0;

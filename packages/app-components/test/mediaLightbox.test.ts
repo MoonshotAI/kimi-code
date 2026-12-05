@@ -11,9 +11,10 @@ const preview = vi.hoisted(() => ({
 
 vi.mock('@moonshot-ai/app-client/lib', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  openImagePreview: (options: { images: unknown; index: unknown; onImageContextMenu: (pos: { x: number; y: number }) => void }) => {
+  openImagePreview: (options: { images: unknown; index: unknown; onOpen?: () => void; onImageContextMenu: (pos: { x: number; y: number }) => void }) => {
     preview.open({ images: options.images, index: options.index });
     preview.contextMenu = options.onImageContextMenu;
+    options.onOpen?.();
     return { close: () => {}, currentIndex: () => 0, currentSrc: () => null };
   },
 }));
@@ -47,14 +48,24 @@ afterEach(() => {
   resetClientApi();
 });
 
-function open(props: { media: ToolMedia; images?: ToolMedia[] }, hostActions = false): void {
+function open(
+  props: { media: ToolMedia; images?: ToolMedia[] },
+  hostActions = false,
+  reveal: (path: string) => Promise<boolean> = async () => true,
+): void {
   app = createApp({ render: () => h(MediaLightbox, props) });
   app.use(createKimiI18n({ locale: 'en' }));
   if (hostActions) {
-    app.provide(RevealInFolderKey, async () => true);
+    app.provide(RevealInFolderKey, reveal);
     app.provide(OpenWithDefaultAppKey, async () => true);
   }
   app.mount(host);
+}
+
+function toolbarButton(label: string): HTMLButtonElement | undefined {
+  return [...document.querySelectorAll<HTMLButtonElement>('.media-lightbox-toolbar button')].find(
+    (button) => button.getAttribute('aria-label') === label,
+  );
 }
 
 const shotA: ToolMedia = { kind: 'image', url: 'https://media.example/a.png', fileId: 'file-a', sessionId: 'session' };
@@ -82,6 +93,25 @@ it.each([
   const items = document.querySelector('.media-preview-menu')?.textContent ?? '';
   expect(items.includes('Reveal in folder')).toBe(visible);
   expect(items.includes('Open with default app')).toBe(visible);
+});
+
+it.each([
+  { location: 'local', local: true, actions: ['Copy image', 'Save as…', 'Reveal in folder', 'Open with default app', 'Close (Esc)'] },
+  { location: 'remote', local: false, actions: ['Copy image', 'Save as…', 'Close (Esc)'] },
+])('shows the picture actions in a toolbar in a $location project', async ({ local, actions }) => {
+  workspaceLocation.local.value = local;
+  open({ media: { ...shotA, path: '/srv/app/a.png' } }, true);
+  await nextTick();
+  const labels = [...document.querySelectorAll('.media-lightbox-toolbar button')].map((button) => button.getAttribute('aria-label'));
+  expect(labels).toEqual(actions);
+});
+
+it('reveals the picture file from the toolbar', async () => {
+  const reveal = vi.fn(async (_path: string) => true);
+  open({ media: { ...shotA, path: '/srv/app/a.png' } }, true, reveal);
+  await nextTick();
+  toolbarButton('Reveal in folder')!.click();
+  await vi.waitFor(() => expect(reveal).toHaveBeenCalledExactlyOnceWith('/srv/app/a.png'));
 });
 
 it('keeps the context menu open on scroll and closes it on resize', async () => {

@@ -762,7 +762,7 @@
     "packages/agent-core-v2/src/remote/server/fsHandler.ts": 1,
     "packages/agent-core-v2/src/state/eventDispatcherService.ts": 4,
     "packages/agent-core-v2/src/state/state.ts": 6,
-    "packages/app-components/src/chat/tool-calls/toolRegistry.ts": 21,
+    "packages/app-components/src/chat/tool-calls/toolRegistry.ts": 20,
     "packages/app-core/src/client/toolCalls.ts": 1,
     "packages/core/src/llm/endpoint.ts": 2,
     "packages/session-import/src/rollout.ts": 2
@@ -1075,7 +1075,7 @@
     "apps/desktop/tests/renderer/browser-address-bar.test.ts": 15,
     "apps/desktop/tests/renderer/browser-overlay-capability.test.ts": 2,
     "apps/desktop/tests/renderer/browser-tab-visibility.test.ts": 2,
-    "apps/desktop/tests/renderer/chat-turn-rendering.test.ts": 12,
+    "apps/desktop/tests/renderer/chat-turn-rendering.test.ts": 11,
     "apps/desktop/tests/renderer/keymap.test.ts": 3,
     "apps/desktop/tests/renderer/screenshot-geometry.test.ts": 4,
     "apps/desktop/tests/renderer/session-header-menu-context.test.ts": 2,

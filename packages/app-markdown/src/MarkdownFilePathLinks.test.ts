@@ -2,7 +2,7 @@
 import { createApp, h, nextTick, shallowRef, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { OpenSessionLinkKey, ResolveImageKey, type ResolveOpenSessionLink } from '@moonshot-ai/app-core/contracts';
+import { OpenMarkdownImageKey, OpenSessionLinkKey, ResolveImageKey, type OpenMarkdownImagePayload, type ResolveOpenSessionLink } from '@moonshot-ai/app-core/contracts';
 import Markdown from './Markdown.vue';
 
 vi.mock('markstream-vue', async (importOriginal) => ({
@@ -281,6 +281,27 @@ describe('Markdown file path links with resolveFilePath', () => {
       expect(second).toHaveBeenCalledWith('resources/x.svg');
     });
     expect(first).toHaveBeenCalledTimes(1);
+  });
+
+  it('hands the source path of a local image to the image opener', async () => {
+    const open = vi.fn<(payload: OpenMarkdownImagePayload) => void>();
+    const text = '![cat](images/My%20Cat.png)\n\n![web](https://example.com/web.png)';
+    app = createApp({ render: () => h(Markdown, { text, resolveImage: async () => 'data:image/png;base64,iVBORw0KGgo=' }) });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.provide(OpenMarkdownImageKey, open);
+    app.mount(host);
+    await vi.waitFor(async () => {
+      await nextTick();
+      expect(host.querySelector('img[src^="data:"]')).not.toBeNull();
+    });
+    const images = [...host.querySelectorAll('img')];
+    for (const img of images) img.dispatchEvent(new Event('load'));
+    await nextTick();
+    for (const img of images) img.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(open.mock.calls.map(([payload]) => [payload.src.slice(0, 22), payload.path])).toEqual([
+      ['data:image/png;base64,', 'images/My Cat.png'],
+      ['https://example.com/we', undefined],
+    ]);
   });
 
   it('decodes URL-encoded image sources before resolving', async () => {

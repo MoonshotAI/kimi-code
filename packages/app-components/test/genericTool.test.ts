@@ -115,6 +115,11 @@ describe('MCP authorization card', () => {
 
 describe('GenericTool computer use row', () => {
   const tool = { name: 'mcp__kimi-cu__get_app_state', arg: '{"mode":"image","app":"com.google.Chrome"}' };
+  const attachmentNotes = [
+    'Attachment reference: "kimi-file://f_mcp_1"',
+    'Session-relative attachment: "media/f_mcp_1.png"',
+    'MIME: "image/png"; size: 4 bytes. Pass the attachment reference to Read or ReadMediaFile in the current session.',
+  ];
 
   it.each([
     ['en', 'Screenshot app'],
@@ -230,6 +235,53 @@ describe('GenericTool computer use row', () => {
     mount({ name: 'mcp__other__click', arg: '{"x":1}' }, 'en');
     expect(host.querySelector('.tl-name')?.textContent).toBe('mcp__other__click');
     expect(host.querySelector('.tl-dim')?.textContent).toBe('{"x":1}');
+  });
+
+  it('keeps the computer use row for a returned screenshot and shows it when expanded', async () => {
+    mount({ ...tool, media: { kind: 'image', url: 'data:image/png;base64,AAAA' } }, 'en');
+    expect(host.querySelector('.tl-name')?.textContent).toBe('Screenshot app');
+    expect(host.querySelector('img')).toBeNull();
+    host.querySelector<HTMLElement>('[aria-expanded="false"]')?.click();
+    await nextTick();
+    expect(host.querySelector('.gt-media img')).not.toBeNull();
+    expect(host.querySelector('.media-title')).toBeNull();
+    expect(host.textContent).not.toContain('mcp__');
+  });
+
+  it('lets an image-only MCP result expand to just the image', async () => {
+    mount(
+      {
+        name: 'mcp__other__snap',
+        arg: '',
+        output: attachmentNotes,
+        resultText: '',
+        media: { kind: 'image', url: 'data:image/png;base64,AAAA' },
+      },
+      'en',
+    );
+    host.querySelector<HTMLElement>('[aria-expanded="false"]')?.click();
+    await nextTick();
+    expect(host.querySelector('.gt-media img')).not.toBeNull();
+    expect(host.textContent).not.toContain('No output');
+    expect(host.textContent).not.toContain('kimi-file://');
+  });
+
+  it('shows the text of a media result without the attachment notes meant for the model', async () => {
+    const text = 'Window "Settings" (1200x760), section General.';
+    mount(
+      {
+        ...tool,
+        output: [text, ...attachmentNotes],
+        resultText: text,
+        media: { kind: 'image', url: 'data:image/png;base64,AAAA' },
+      },
+      'en',
+    );
+    host.querySelector<HTMLElement>('[aria-expanded="false"]')?.click();
+    await nextTick();
+    expect(host.querySelector('.gt-media img')).not.toBeNull();
+    expect(host.textContent).toContain(text);
+    expect(host.textContent).not.toContain('kimi-file://');
   });
 });
 

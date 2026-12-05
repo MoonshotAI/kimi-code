@@ -161,6 +161,7 @@ export interface OpenMarkdownImagePayload {
   src: string;
   alt?: string;
   originImg?: HTMLImageElement | null;
+  path?: string;
 }
 
 export type OpenMarkdownImage = (payload: OpenMarkdownImagePayload) => void;
