@@ -189,18 +189,45 @@ describe('acp-server initialize handshake', () => {
         const response = await readOneMessage(toClient);
         const authMethods = (response.result as { authMethods?: unknown[] })?.authMethods;
         expect(Array.isArray(authMethods)).toBe(true);
-        const method = authMethods?.[0] as {
+        expect(authMethods).toHaveLength(3);
+        const methods = authMethods as Array<{
+          id: string;
           type: string;
           args: string[];
           env: Record<string, string>;
           _meta?: { 'terminal-auth'?: { command: string; args: string[]; env: Record<string, string> } };
-        };
-        expect(method.type).toBe('terminal');
-        expect(method.args).toEqual(['--login']);
-        expect(method.env).toEqual({ KIMI_CODE_HOME: '/tmp/sandbox' });
-        expect(method._meta?.['terminal-auth']).toMatchObject({
+        }>;
+        expect(methods[0]).toMatchObject({
+          id: 'login',
+          type: 'terminal',
+          args: ['--login'],
+          env: { KIMI_CODE_HOME: '/tmp/sandbox' },
+        });
+        expect(methods[0]?._meta?.['terminal-auth']).toMatchObject({
           command: '/opt/kimi/bin/kimi',
           args: ['login'],
+          env: { KIMI_CODE_HOME: '/tmp/sandbox' },
+        });
+        expect(methods[1]).toMatchObject({
+          id: 'login-mainland-cn',
+          type: 'terminal',
+          args: ['--login', '--region', 'mainland-cn'],
+          env: { KIMI_CODE_HOME: '/tmp/sandbox' },
+        });
+        expect(methods[1]?._meta?.['terminal-auth']).toMatchObject({
+          command: '/opt/kimi/bin/kimi',
+          args: ['login', '--region', 'mainland-cn'],
+          env: { KIMI_CODE_HOME: '/tmp/sandbox' },
+        });
+        expect(methods[2]).toMatchObject({
+          id: 'login-global',
+          type: 'terminal',
+          args: ['--login', '--region', 'global'],
+          env: { KIMI_CODE_HOME: '/tmp/sandbox' },
+        });
+        expect(methods[2]?._meta?.['terminal-auth']).toMatchObject({
+          command: '/opt/kimi/bin/kimi',
+          args: ['login', '--region', 'global'],
           env: { KIMI_CODE_HOME: '/tmp/sandbox' },
         });
 
@@ -213,4 +240,24 @@ describe('acp-server initialize handshake', () => {
     },
     30_000,
   );
+
+  it('accepts all advertised terminal auth method IDs in authenticate and rejects unknown ones', async () => {
+    const { AcpServer } = await import('../src/server');
+    const calls: string[] = [];
+    const fakeServer = Object.create(AcpServer.prototype) as {
+      ensureAuthed: () => Promise<void>;
+      authenticate: (params: { methodId: string }) => Promise<unknown>;
+    };
+    fakeServer.ensureAuthed = async () => {
+      calls.push('authed');
+    };
+
+    for (const methodId of ['login', 'login-mainland-cn', 'login-global']) {
+      await fakeServer.authenticate({ methodId });
+    }
+    expect(calls).toHaveLength(3);
+    await expect(fakeServer.authenticate({ methodId: 'unknown-region' })).rejects.toThrow(
+      /Unknown auth method/,
+    );
+  });
 });
