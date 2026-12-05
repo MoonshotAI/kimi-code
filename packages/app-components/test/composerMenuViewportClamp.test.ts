@@ -270,8 +270,12 @@ async function mountComposerWithNativeMenu(): Promise<{
   app.mount(host);
   await nextTick();
   return {
-    dispatchModelAction: (action) => dispatchModelAction(action),
-    closeMenu: (reason?: string) => closeMenu(reason),
+    dispatchModelAction: (action) => {
+      dispatchModelAction(action);
+    },
+    closeMenu: (reason?: string) => {
+      closeMenu(reason);
+    },
   };
 }
 
@@ -490,7 +494,9 @@ describe('Composer recent model menu', () => {
     nativeMenu.closeMenu('dismiss');
     await nextTick();
 
-    await vi.waitFor(() => expect(clientState.selectModel).toHaveBeenCalledWith('gpt-6-astra'));
+    await vi.waitFor(() => {
+      expect(clientState.selectModel).toHaveBeenCalledWith('gpt-6-astra');
+    });
     expect(clientState.setThinking).toHaveBeenCalledWith('low');
   });
 
@@ -532,13 +538,17 @@ describe('Composer recent model menu', () => {
 
     nativeMenu.dispatchModelAction({ type: 'select-model', modelId: 'gpt-6-astra' });
 
-    await vi.waitFor(() => expect(modelPill.classList.contains('icon-only')).toBe(true));
+    await vi.waitFor(() => {
+      expect(modelPill.classList.contains('icon-only')).toBe(true);
+    });
     expect(modelPill.getAttribute('aria-label')).toBe('GPT-6 Astra · High');
     expect(clientState.selectModel).not.toHaveBeenCalled();
 
     nativeMenu.closeMenu('escape');
 
-    await vi.waitFor(() => expect(modelPill.getAttribute('aria-label')).toBe('GPT-6.1 Sol · Max'));
+    await vi.waitFor(() => {
+      expect(modelPill.getAttribute('aria-label')).toBe('GPT-6.1 Sol · Max');
+    });
     expect(clientState.selectModel).not.toHaveBeenCalled();
   });
 
