@@ -10,6 +10,9 @@
         "context": {
           "$ref": "#/components/messages/context"
         },
+        "cron": {
+          "$ref": "#/components/messages/cron"
+        },
         "goal": {
           "$ref": "#/components/messages/goal"
         },
@@ -219,6 +222,95 @@
         },
         "summary": "Context window usage of one subscribed agent, sent when a connection starts receiving that agent and then at most a few times per second while it changes; only the latest value matters.",
         "title": "Context"
+      },
+      "cron": {
+        "contentType": "application/json",
+        "name": "cron",
+        "payload": {
+          "properties": {
+            "agent_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "event_created_at": {
+              "type": "string"
+            },
+            "jobs": {
+              "items": {
+                "properties": {
+                  "created_at": {
+                    "type": "string"
+                  },
+                  "cron": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "last_fired_at": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "next_fire_at": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "prompt": {
+                    "type": "string"
+                  },
+                  "recurring": {
+                    "type": "boolean"
+                  },
+                  "stale": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "id",
+                  "cron",
+                  "prompt",
+                  "recurring",
+                  "created_at",
+                  "last_fired_at",
+                  "next_fire_at",
+                  "stale"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "session_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": {
+              "const": "cron",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "session_id",
+            "agent_id",
+            "event_created_at",
+            "jobs"
+          ],
+          "type": "object"
+        },
+        "summary": "Scheduled cron jobs of the main agent, sent when a connection starts receiving it and on every add, delete, or cursor advance; it replaces the client list.",
+        "title": "Cron"
       },
       "goal": {
         "contentType": "application/json",
@@ -6426,6 +6518,9 @@
         },
         {
           "$ref": "#/components/messages/todo"
+        },
+        {
+          "$ref": "#/components/messages/cron"
         },
         {
           "$ref": "#/components/messages/turns"

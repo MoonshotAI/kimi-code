@@ -2,13 +2,7 @@
 # Review contract changes here first; the JSON files keep details this summary leaves out, such as descriptions.
 # "shape <hash>" names a schema used in many places; its fields are listed once at the end.
 DELETE /api/v1/files/{file_id} param path:file_id: string minLength=1
-DELETE /api/v1/files/{file_id} response 200.code: enum 0
-DELETE /api/v1/files/{file_id} response 200.data.deleted: enum true
-DELETE /api/v1/files/{file_id} response 200.data: object closed
-DELETE /api/v1/files/{file_id} response 200.details: any optional
-DELETE /api/v1/files/{file_id} response 200.msg: string
-DELETE /api/v1/files/{file_id} response 200.request_id: string
-DELETE /api/v1/files/{file_id} response 200: object closed
+DELETE /api/v1/files/{file_id} response 200: shape 66b4a738
 DELETE /api/v1/files/{file_id}: operation
 DELETE /api/v1/hosts/{id} param path:id: string
 DELETE /api/v1/hosts/{id} response 200: shape 9526339b
@@ -51,15 +45,25 @@ DELETE /api/v1/remote-control/devices/{id} response 200<code=0>: shape 9526339b
 DELETE /api/v1/remote-control/devices/{id} response 200<code=40001>: shape a642160a
 DELETE /api/v1/remote-control/devices/{id} response 200<code=50001>: shape c8fef53e
 DELETE /api/v1/remote-control/devices/{id}: operation
+DELETE /api/v1/sessions/{session_id}/cron/{job_id} param path:job_id: string pattern="^(?:[0-9a-f]{8}|[0-9A-HJKMNP-TV-Z]{26})$"
+DELETE /api/v1/sessions/{session_id}/cron/{job_id} param path:session_id: string minLength=1
+DELETE /api/v1/sessions/{session_id}/cron/{job_id} response 200: oneOf
+DELETE /api/v1/sessions/{session_id}/cron/{job_id} response 200<code=0>: shape 66b4a738
+DELETE /api/v1/sessions/{session_id}/cron/{job_id} response 200<code=40001>: shape d4845858
+DELETE /api/v1/sessions/{session_id}/cron/{job_id} response 200<code=40401>: shape 2bda561c
+DELETE /api/v1/sessions/{session_id}/cron/{job_id} response 200<code=40424>.code: enum 40424
+DELETE /api/v1/sessions/{session_id}/cron/{job_id} response 200<code=40424>.data: enum null nullable
+DELETE /api/v1/sessions/{session_id}/cron/{job_id} response 200<code=40424>.details: any optional
+DELETE /api/v1/sessions/{session_id}/cron/{job_id} response 200<code=40424>.msg: string
+DELETE /api/v1/sessions/{session_id}/cron/{job_id} response 200<code=40424>.request_id: string
+DELETE /api/v1/sessions/{session_id}/cron/{job_id} response 200<code=40424>: object closed
+DELETE /api/v1/sessions/{session_id}/cron/{job_id} response 200<code=40930>: shape 9d70335c
+DELETE /api/v1/sessions/{session_id}/cron/{job_id} response 200<code=40931>: shape 212b52bd
+DELETE /api/v1/sessions/{session_id}/cron/{job_id} response 200<code=40932>: shape e9b3b59d
+DELETE /api/v1/sessions/{session_id}/cron/{job_id}: operation
 DELETE /api/v1/workspaces/{workspace_id} param path:workspace_id: string pattern="^wd_[a-z0-9._-]+_[0-9a-f]{12}$|^wm_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 DELETE /api/v1/workspaces/{workspace_id} response 200: oneOf
-DELETE /api/v1/workspaces/{workspace_id} response 200<code=0>.code: enum 0
-DELETE /api/v1/workspaces/{workspace_id} response 200<code=0>.data.deleted: enum true
-DELETE /api/v1/workspaces/{workspace_id} response 200<code=0>.data: object closed
-DELETE /api/v1/workspaces/{workspace_id} response 200<code=0>.details: any optional
-DELETE /api/v1/workspaces/{workspace_id} response 200<code=0>.msg: string
-DELETE /api/v1/workspaces/{workspace_id} response 200<code=0>.request_id: string
-DELETE /api/v1/workspaces/{workspace_id} response 200<code=0>: object closed
+DELETE /api/v1/workspaces/{workspace_id} response 200<code=0>: shape 66b4a738
 DELETE /api/v1/workspaces/{workspace_id} response 200<code=40001>: shape d4845858
 DELETE /api/v1/workspaces/{workspace_id} response 200<code=40410>: shape 3fb7704d
 DELETE /api/v1/workspaces/{workspace_id}: operation
@@ -1194,6 +1198,27 @@ GET /api/v1/sessions/{session_id}/context/summary response 200<code=40930>: shap
 GET /api/v1/sessions/{session_id}/context/summary response 200<code=40931>: shape 212b52bd
 GET /api/v1/sessions/{session_id}/context/summary response 200<code=40932>: shape e9b3b59d
 GET /api/v1/sessions/{session_id}/context/summary: operation
+GET /api/v1/sessions/{session_id}/cron param path:session_id: string minLength=1
+GET /api/v1/sessions/{session_id}/cron response 200: oneOf
+GET /api/v1/sessions/{session_id}/cron response 200<code=0>.code: enum 0
+GET /api/v1/sessions/{session_id}/cron response 200<code=0>.data.jobs: array
+GET /api/v1/sessions/{session_id}/cron response 200<code=0>.data.jobs[].created_at: any
+GET /api/v1/sessions/{session_id}/cron response 200<code=0>.data.jobs[].cron: string
+GET /api/v1/sessions/{session_id}/cron response 200<code=0>.data.jobs[].id: string
+GET /api/v1/sessions/{session_id}/cron response 200<code=0>.data.jobs[].last_fired_at: any nullable
+GET /api/v1/sessions/{session_id}/cron response 200<code=0>.data.jobs[].next_fire_at: any nullable
+GET /api/v1/sessions/{session_id}/cron response 200<code=0>.data.jobs[].prompt: string
+GET /api/v1/sessions/{session_id}/cron response 200<code=0>.data.jobs[].recurring: boolean
+GET /api/v1/sessions/{session_id}/cron response 200<code=0>.data.jobs[].stale: boolean
+GET /api/v1/sessions/{session_id}/cron response 200<code=0>.data.jobs[]: object closed
+GET /api/v1/sessions/{session_id}/cron response 200<code=0>.data: object closed
+GET /api/v1/sessions/{session_id}/cron response 200<code=0>.details: any optional
+GET /api/v1/sessions/{session_id}/cron response 200<code=0>.msg: string
+GET /api/v1/sessions/{session_id}/cron response 200<code=0>.request_id: string
+GET /api/v1/sessions/{session_id}/cron response 200<code=0>: object closed
+GET /api/v1/sessions/{session_id}/cron response 200<code=40401>: shape 2bda561c
+GET /api/v1/sessions/{session_id}/cron response 200<code=40930>: shape 9d70335c
+GET /api/v1/sessions/{session_id}/cron: operation
 GET /api/v1/sessions/{session_id}/environment param path:session_id: string minLength=1
 GET /api/v1/sessions/{session_id}/environment response 200: oneOf
 GET /api/v1/sessions/{session_id}/environment response 200<code=0>.code: enum 0
@@ -4214,6 +4239,25 @@ ws server message context.max_context_tokens: integer maximum=9007199254740991 e
 ws server message context.session_id: string minLength=1
 ws server message context.type: const "context"
 ws server message context: object
+ws server message cron.agent_id: string minLength=1
+ws server message cron.event_created_at: string
+ws server message cron.jobs: array
+ws server message cron.jobs[].created_at: string
+ws server message cron.jobs[].cron: string
+ws server message cron.jobs[].id: string
+ws server message cron.jobs[].last_fired_at: anyOf
+ws server message cron.jobs[].last_fired_at<#0>: string
+ws server message cron.jobs[].last_fired_at<#1>: null
+ws server message cron.jobs[].next_fire_at: anyOf
+ws server message cron.jobs[].next_fire_at<#0>: string
+ws server message cron.jobs[].next_fire_at<#1>: null
+ws server message cron.jobs[].prompt: string
+ws server message cron.jobs[].recurring: boolean
+ws server message cron.jobs[].stale: boolean
+ws server message cron.jobs[]: object
+ws server message cron.session_id: string minLength=1
+ws server message cron.type: const "cron"
+ws server message cron: object
 ws server message goal.agent_id: string minLength=1
 ws server message goal.event_created_at: string
 ws server message goal.goal.completion_criterion: string optional
@@ -5278,6 +5322,12 @@ shape 647cc887.data: enum null nullable
 shape 647cc887.details: any optional
 shape 647cc887.msg: string
 shape 647cc887.request_id: string
+shape 66b4a738.code: enum 0
+shape 66b4a738.data.deleted: enum true
+shape 66b4a738.data: object closed
+shape 66b4a738.details: any optional
+shape 66b4a738.msg: string
+shape 66b4a738.request_id: string
 shape 6c14572c.code: enum 40408
 shape 6c14572c.data: enum null nullable
 shape 6c14572c.details: any optional

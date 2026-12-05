@@ -23,6 +23,7 @@ export {
 export { shallowEqualArray, shallowEqualRecord } from './daemon/sliceEquality';
 export { buildRestUrl, buildWsUrl } from './config';
 export {
+  CRON_JOB_NOT_FOUND_CODE,
   DaemonApiError,
   DaemonNetworkError,
   FileTooLargeError,

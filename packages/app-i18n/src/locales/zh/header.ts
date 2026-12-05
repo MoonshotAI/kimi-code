@@ -39,4 +39,16 @@ export default {
   sessionInfoOpenedTabs: '已打开标签页',
   sessionInfoAvailableTabs: '可打开',
   sessionInfoMore: '查看更多（{count}）',
+  sessionInfoCron: {
+    title: '定时任务',
+    empty: '暂无定时任务',
+    loading: '加载中…',
+    loadFailed: '定时任务加载失败',
+    deleteLabel: '删除',
+    deleteConfirmHint: '确认删除',
+    neverRun: '尚未触发',
+    nextRun: '下次触发',
+    lastRun: '上次触发',
+    expires: '将于 {time} 过期',
+  },
 };

@@ -176,6 +176,7 @@ export {
 } from './composables/useSessionDrag';
 export { default as WorkspaceMenu } from './sidebar/WorkspaceMenu.vue';
 export { default as SessionListPanel } from './sidebar/SessionListPanel.vue';
+export { default as SessionCronSection } from './panel/SessionCronSection.vue';
 export { default as WorkspaceDirectory } from './sidebar/WorkspaceDirectory.vue';
 export { default as WorkspaceHoverCard } from './sidebar/WorkspaceHoverCard.vue';
 export { useWorkspaceHoverCard } from './sidebar/useWorkspaceHoverCard';

@@ -10,6 +10,7 @@ describe('createFakeKimiWebApi', () => {
     await expect(api.listWorkspaces()).resolves.toEqual([]);
     await expect(api.getWorkspaceTrust('wd_1')).resolves.toEqual({ trusted: true });
     await expect(api.getSessionWarnings('s_1')).resolves.toEqual([]);
+    await expect(api.listCronJobs('s_1')).resolves.toEqual([]);
     await expect(api.listSessions()).resolves.toEqual({ items: [], hasMore: false, nextPageToken: null, total: 0 });
     await expect(api.getAuth()).resolves.toEqual({ modelsReady: false, providersCount: 0, managedProvider: null });
     expect(api.connectEvents({}).health()).toEqual({ connected: true, open: true, stale: false });
