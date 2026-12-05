@@ -2,7 +2,7 @@
   description = "Kimi Code CLI";
 
   inputs = {
-    # Pinned to the 25.11 release channel to keep Node.js >= 24.15 available
+    # Pinned to the 25.11 release channel to keep Node.js >= 24.16 available
     # for the test suites and tooling that run alongside the packaging steps.
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.11";
   };
@@ -28,7 +28,7 @@
           })
         );
 
-      minNodeVersion = "24.15.0";
+      minNodeVersion = "24.16.0";
 
       # Hardcode to Node.js 24.x; fail the evaluation if the pinned nixpkgs
       # does not offer a new enough 24.x.

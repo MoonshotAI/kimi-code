@@ -282,3 +282,8 @@ packages/agent-core-v2/test/session/workspaceContext/workspaceRoots.test.ts
 # activeMode/switchTo/leave service and covers it in modeMutex.test.ts, so upstream's
 # beforePlanEnter/beforeSwarmEnter/beforeTowerEnter integration suite does not apply.
 packages/agent-core-v2/test/agent/modeMutex/modeMutex.integration.test.ts
+# Upstream #5792 Node.js 24.16 floor: the guard and its test protect upstream's Node
+# SEA build, which this fork does not have (its native artifacts are built with Bun),
+# so only the version floors in flake.nix, the macOS packaging script and the docs move.
+apps/kimi-code/scripts/native/node-version.mjs
+apps/kimi-code/test/scripts/native/node-version.test.ts
