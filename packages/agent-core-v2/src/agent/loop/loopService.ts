@@ -255,7 +255,12 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       (anomalies) => this.observer.reportProjectionRepairs(anomalies),
       (messages) => this.microCompaction.compact(messages),
     );
-    this.requestMetadata = new RequestMetadataTracker(scopeContext, dispatcher, attribution);
+    this.requestMetadata = new RequestMetadataTracker(
+      scopeContext,
+      dispatcher,
+      this.bootstrap.args.nonInteractive === true ? 'non_interactive' : 'interactive',
+      attribution,
+    );
     this.registerLoopPolicies(this.operationPolicyRegistry);
     this._register(this.config.onDidSectionChange(({ domain }) => {
       if (REQUEST_CONFIG_SECTIONS.has(domain)) this.syncRequester();

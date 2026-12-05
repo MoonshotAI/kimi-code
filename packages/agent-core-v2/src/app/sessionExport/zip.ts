@@ -8,8 +8,12 @@ import { ZipFile, type ReadStreamOptions } from 'yazl';
 
 import { ErrorCodes, Error2 } from '#/errors';
 
-import { openZipSource, type ZipSource, type ZipSourceIdentity } from './file-source';
-import type { ExportSessionManifest } from './sessionExport';
+import {
+  openZipSource,
+  type ExportLockRetryOptions,
+  type ZipSource,
+  type ZipSourceIdentity,
+} from './file-source';import type { ExportSessionManifest } from './sessionExport';
 
 export async function collectFilesRecursive(
   root: string,
@@ -50,6 +54,7 @@ export async function writeExportZip(args: {
   readonly sessionFiles: readonly SessionZipEntry[];
   readonly extraEntries?: readonly ExtraZipEntry[];
   readonly signal?: AbortSignal;
+  readonly lockRetry?: ExportLockRetryOptions;
 }): Promise<readonly string[]> {
   const unusedSources = new Set<ZipSource>([
     ...args.sessionFiles.flatMap((entry) => (typeof entry === 'string' ? [] : [entry.source])),
@@ -169,7 +174,7 @@ export async function writeExportZip(args: {
       const sourcePath = sessionEntryPath(entry);
       const target = relative(args.sessionDir, sourcePath).split(/[\\/]/).join('/');
       if (typeof entry === 'string') {
-        addLazySource(target, {}, () => openZipSource(entry, args.signal));
+        addLazySource(target, {}, () => openZipSource(entry, args.signal, args.lockRetry));
       } else {
         addLazySource(
           target,
