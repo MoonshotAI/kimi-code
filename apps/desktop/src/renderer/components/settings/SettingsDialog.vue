@@ -36,7 +36,7 @@ import BrowserSettingsTab from '../browser/BrowserSettingsTab.vue';
 import { copyTextToClipboard, hasDesktopBridge, isLinuxDesktop, isMacosDesktop, isRcLocation, prefersNativeTitleBar, providerDisplayName } from '@moonshot-ai/app-core/lib';
 import { useSessionMentions, useSidebarTabs } from '@moonshot-ai/app-core';
 import { configStore, hostsStore, workspacesStore, modelsStore } from '@moonshot-ai/app-client/stores';
-import { useActivityRunFolding, useExternalSessionSync, usePasteImageAutoMention, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '@moonshot-ai/app-client';
+import { useActivityRunFolding, useExternalSessionSync, useInlineSlashTrigger, usePasteImageAutoMention, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '@moonshot-ai/app-client';
 import { useVibrancy } from '../../composables/useVibrancy';
 import { usePreventSystemSleep } from '../../composables/usePreventSystemSleep';
 import { useTerminalScreenReader } from '../../composables/useTerminalScreenReader';
@@ -72,6 +72,7 @@ const { sessionMentions } = useSessionMentions();
 const { turnFolding, setTurnFolding } = useTurnFolding();
 const { activityRunFolding, setActivityRunFolding } = useActivityRunFolding();
 const { pasteImageAutoMention, setPasteImageAutoMention } = usePasteImageAutoMention();
+const { inlineSlashTrigger, setInlineSlashTrigger } = useInlineSlashTrigger();
 const { runningSendMode, setRunningSendMode } = useRunningSendMode();
 const { externalSessionSyncEnabled, setExternalSessionSyncEnabled } = useExternalSessionSync();
 const { terminalScreenReader, setTerminalScreenReader } = useTerminalScreenReader();
@@ -1539,7 +1540,13 @@ defineExpose({ confirmDiscard });
                 :model-value="externalSessionSyncEnabled"
                 :label="t('settings.syncTuiSession')"
                 @update:model-value="setExternalSessionSyncEnabled"
-              />
+                {{ t('settings.inlineSlashTrigger') }}
+                <span class="hint">{{ t('settings.inlineSlashTriggerHint') }}</span>
+              </span>
+              <Switch
+                :model-value="inlineSlashTrigger"
+                :label="t('settings.inlineSlashTrigger')"
+                @update:model-value="setInlineSlashTrigger"              />
             </div>
             </div>
           </section>

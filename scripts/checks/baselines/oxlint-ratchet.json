@@ -21,7 +21,6 @@
     "packages/app-client/test/startSessionAndActivateSkill.test.ts": 1,
     "packages/app-components/src/AppToasts.vue": 1,
     "packages/app-components/src/FilePreview.vue": 1,
-    "packages/app-components/src/composer/Composer.vue": 1,
     "packages/app-composer/src/transcript/mentionTooltip.ts": 2,
     "packages/app-markdown/src/Markdown.vue": 1,
     "packages/app-markdown/src/lib/codePreview.ts": 1
@@ -5485,7 +5484,7 @@
     "packages/app-components/src/chat/turnFilePathIndex.ts": 2,
     "packages/app-components/src/chat/useTurnFileStats.ts": 1,
     "packages/app-components/src/chatTurnRendering.ts": 6,
-    "packages/app-components/src/composer/Composer.vue": 8,
+    "packages/app-components/src/composer/Composer.vue": 7,
     "packages/app-components/src/dialogs/SearchSessionsDialog.vue": 2,
     "packages/app-components/src/dialogs/WorkspaceEditDialog.vue": 1,
     "packages/app-components/src/lib/fileStaleness.ts": 1,

@@ -26,6 +26,7 @@ export * from './useConversations';
 export * from './useSelectionQuoteBubble';
 export * from './useTurnFolding';
 export * from './usePasteImageAutoMention';
+export * from './useInlineSlashTrigger';
 export * from './useRunningSendMode';
 export * from './useExternalSessionSync';
 export * from './useActivityRunFolding';

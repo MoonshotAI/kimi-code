@@ -7,7 +7,7 @@ import { showWorkspaceSwitchFailureToast } from '../../lib/workspaceSwitchToast'
 import type { ColorScheme, FontScale } from '@moonshot-ai/app-client/client';
 import { toast, useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { effortSwitchStore } from '@moonshot-ai/app-client/stores';
-import { useActivityRunFolding, useConfirmDialog, useExternalSessionSync, usePasteImageAutoMention, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '@moonshot-ai/app-client/composables';
+import { useActivityRunFolding, useConfirmDialog, useExternalSessionSync, useInlineSlashTrigger, usePasteImageAutoMention, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '@moonshot-ai/app-client/composables';
 import { track } from '../../lib/track';
 import {
   commitLevel,
@@ -33,7 +33,7 @@ const { turnFolding, setTurnFolding } = useTurnFolding();
 const { activityRunFolding, setActivityRunFolding } = useActivityRunFolding();
 const { pasteImageAutoMention, setPasteImageAutoMention } = usePasteImageAutoMention();
 const { externalSessionSyncEnabled, setExternalSessionSyncEnabled } = useExternalSessionSync();
-const { runningSendMode, setRunningSendMode } = useRunningSendMode();
+const { inlineSlashTrigger, setInlineSlashTrigger } = useInlineSlashTrigger();const { runningSendMode, setRunningSendMode } = useRunningSendMode();
 
 function onRunningSendModeChange(mode: RunningSendMode): void {
   setRunningSendMode(mode);
@@ -525,6 +525,13 @@ function toggleAutoSessionTitle(): void {
           <span class="srow-sub">{{ t('settings.syncTuiSessionHint') }}</span>
         </span>
         <span class="toggle" :class="{ on: externalSessionSyncEnabled }" aria-hidden="true" />
+      </button>
+      <button type="button" class="srow" role="switch" :aria-checked="inlineSlashTrigger" @click="setInlineSlashTrigger(!inlineSlashTrigger)">
+        <span class="srow-main">
+          <span class="srow-label">{{ t('settings.inlineSlashTrigger') }}</span>
+          <span class="srow-sub">{{ t('settings.inlineSlashTriggerHint') }}</span>
+        </span>
+        <Switch :model-value="inlineSlashTrigger" size="lg" decorative />
       </button>
       <button type="button" class="srow" role="switch" :aria-checked="turnFolding" @click="setTurnFolding(!turnFolding)">
         <span class="srow-main">
