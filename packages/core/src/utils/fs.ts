@@ -25,8 +25,8 @@ export function syncDirSync(dirPath: string): void {
 }
 
 const WINDOWS_REPLACE_RETRY_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
-const WINDOWS_REPLACE_ATTEMPTS = 8;
-const WINDOWS_REPLACE_BACKOFF_MS = 10;
+const WINDOWS_REPLACE_ATTEMPTS = 100;
+const WINDOWS_REPLACE_RETRY_INTERVAL_MS = 10;
 
 export async function replaceFile(source: string, target: string): Promise<void> {
   for (let attempt = 1; ; attempt += 1) {
@@ -34,12 +34,20 @@ export async function replaceFile(source: string, target: string): Promise<void>
       await rename(source, target);
       return;
     } catch (error) {
-      if (!isTransientWindowsReplaceError(error)) throw error;
-      if (attempt === WINDOWS_REPLACE_ATTEMPTS) break;
+      if (!isTransientWindowsReplaceError(error) || attempt === WINDOWS_REPLACE_ATTEMPTS) throw error;
     }
     await new Promise<void>((resolve) => {
-      setTimeout(resolve, WINDOWS_REPLACE_BACKOFF_MS * 2 ** (attempt - 1));
+      setTimeout(resolve, WINDOWS_REPLACE_RETRY_INTERVAL_MS);
     });
+  }
+}
+
+export async function forceReplaceFile(source: string, target: string): Promise<void> {
+  try {
+    await replaceFile(source, target);
+    return;
+  } catch (error) {
+    if (!isTransientWindowsReplaceError(error)) throw error;
   }
   try {
     await unlink(target);
@@ -68,7 +76,7 @@ export async function writeFileAtomicDurable(
     } finally {
       await fh.close();
     }
-    await replaceFile(tmpPath, filePath);
+    await forceReplaceFile(tmpPath, filePath);
     renamed = true;
     await syncDir(dirname(filePath));
   } finally {
@@ -115,7 +123,7 @@ export async function atomicWrite(
       await fh.close();
     }
     signal?.throwIfAborted();
-    await replaceFile(tmpPath, filePath);
+    await forceReplaceFile(tmpPath, filePath);
     renamed = true;
   } finally {
     if (!renamed) {
@@ -160,7 +168,7 @@ export async function atomicWriteStream(
       await fh.close();
     }
     signal?.throwIfAborted();
-    await replaceFile(tmpPath, filePath);
+    await forceReplaceFile(tmpPath, filePath);
     renamed = true;
   } finally {
     signal?.removeEventListener('abort', onAbort);

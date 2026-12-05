@@ -3,7 +3,7 @@ import { closeSync, fsyncSync, openSync } from 'node:fs';
 import * as nodeFs from 'node:fs';
 import { open, unlink } from 'node:fs/promises';
 
-import { replaceFile } from '@moonshot-ai/core/utils/fs';
+import { forceReplaceFile } from '@moonshot-ai/core/utils/fs';
 
 export async function syncDir(dirPath: string): Promise<void> {
   if (process.platform === 'win32') return;
@@ -53,7 +53,7 @@ export async function atomicWrite(
     } finally {
       await fh.close();
     }
-    await replaceFile(tmpPath, filePath);
+    await forceReplaceFile(tmpPath, filePath);
     renamed = true;
   } finally {
     if (!renamed) {

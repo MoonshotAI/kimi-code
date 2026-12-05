@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { atomicWrite, replaceFile } from '#/utils/fs';
+import { atomicWrite, forceReplaceFile, replaceFile } from '#/utils/fs';
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
@@ -68,20 +68,20 @@ describe('replaceFile', () => {
     vi.useRealTimers();
   });
 
-  it('removes and replaces the target once a reader keeps blocking the replace on Windows', async () => {
+  it('gives up on a reader that keeps blocking the replace on Windows and leaves the target in place', async () => {
     onPlatform('win32');
     vi.useFakeTimers();
-    for (let attempt = 0; attempt < 8; attempt += 1) vi.mocked(rename).mockRejectedValueOnce(failure('EACCES'));
-    vi.mocked(rename).mockResolvedValueOnce(undefined);
-    vi.mocked(unlink).mockResolvedValueOnce(undefined);
+    vi.mocked(rename).mockRejectedValue(failure('EACCES'));
+    onTestFinished(() => {
+      vi.mocked(rename).mockReset();
+    });
 
-    const replacing = replaceFile('state.json.tmp', 'state.json');
+    const replacing = expect(replaceFile('state.json.tmp', 'state.json')).rejects.toMatchObject({ code: 'EACCES' });
     await vi.runAllTimersAsync();
     await replacing;
 
-    expect(vi.mocked(rename)).toHaveBeenCalledTimes(9);
-    expect(vi.mocked(unlink)).toHaveBeenCalledExactlyOnceWith('state.json');
-    expect(vi.mocked(unlink).mock.invocationCallOrder[0]).toBeGreaterThan(vi.mocked(rename).mock.invocationCallOrder[7]!);
+    expect(vi.mocked(rename)).toHaveBeenCalledTimes(100);
+    expect(vi.mocked(unlink)).not.toHaveBeenCalled();
   });
 
   it('reports a replace that fails for another reason at once', async () => {
@@ -101,6 +101,38 @@ describe('replaceFile', () => {
     await expect(replaceFile('state.json.tmp', 'state.json')).rejects.toMatchObject({ code: 'EPERM' });
 
     expect(vi.mocked(rename)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(unlink)).not.toHaveBeenCalled();
+  });
+});
+
+describe('forceReplaceFile', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('removes and replaces the target only once a reader has blocked every retry on Windows', async () => {
+    onPlatform('win32');
+    vi.useFakeTimers();
+    vi.mocked(rename).mockRejectedValue(failure('EACCES'));
+    vi.mocked(unlink).mockImplementationOnce(async () => {
+      vi.mocked(rename).mockReset();
+      vi.mocked(rename).mockResolvedValueOnce(undefined);
+    });
+
+    const replacing = forceReplaceFile('state.json.tmp', 'state.json');
+    await vi.runAllTimersAsync();
+    await replacing;
+
+    expect(vi.mocked(unlink)).toHaveBeenCalledExactlyOnceWith('state.json');
+    expect(vi.mocked(rename)).toHaveBeenCalledExactlyOnceWith('state.json.tmp', 'state.json');
+  });
+
+  it('reports a replace that fails for another reason without removing the target', async () => {
+    onPlatform('win32');
+    vi.mocked(rename).mockRejectedValueOnce(failure('EXDEV'));
+
+    await expect(forceReplaceFile('state.json.tmp', 'state.json')).rejects.toMatchObject({ code: 'EXDEV' });
+
     expect(vi.mocked(unlink)).not.toHaveBeenCalled();
   });
 });
