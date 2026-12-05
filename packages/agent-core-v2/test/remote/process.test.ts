@@ -315,7 +315,7 @@ describe('stdin write chain recovery', () => {
       expect(secondError).toBeNull();
     } finally {
       vi.useRealTimers();
-      if (!connection.closed) await proc.kill('SIGKILL');
+      if (!connection.closed && proc.exitCode === null) await proc.kill('SIGKILL');
       connection.close();
       await loopback.host.done;
     }
