@@ -1,9 +1,11 @@
-# The fork's lint baseline is oxlint-ratchet.json; upstream's test-doubles
-# baseline belongs to a check this fork does not carry (#5538, #5254, #5202,
-# #5240, #5272, #5422, #5385).
-scripts/checks/baselines/test-doubles.json
-# Upstream's Playwright e2e suite is not carried (see the entry above); these
-# specs belong to it (#5403, #5333).
+# More of the same Playwright e2e suite (#5547, #5525, #5447).
+tests/e2e/surfaces/acp.ts
+tests/e2e/support/steps.ts
+tests/e2e/scenarios/turn/stop-running-command.spec.ts
+tests/e2e/scenarios/turn/background-task-reply-reaches-acp-editor.spec.ts
+tests/e2e/self-test/stop.spec.ts
+tests/e2e/self-test/wait-for-usage-updates.spec.ts
+403, #5333).
 tests/e2e/scenarios/approval/approval-shows-what-will-run.spec.ts
 tests/e2e/scenarios/turn/steered-message-ends-a-wait-for-a-background-command.spec.ts
 tests/e2e/self-test/expect-tool.spec.ts
