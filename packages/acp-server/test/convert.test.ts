@@ -10,6 +10,7 @@ import {
   acpBlocksToContentParts,
   acpMcpServersToConfigRecord,
   compressPromptImageParts,
+  toolResultToAcpContent,
 } from '../src/convert';
 import { solidPng, solidPngBase64 } from './_helpers/png';
 
@@ -152,5 +153,80 @@ describe('compressPromptImageParts', () => {
     expect(files).toHaveLength(1);
     expect(caption.text).toContain(files[0]!);
     expect(await readFile(join(originalsDir, files[0]!))).toEqual(original);
+  });
+});
+
+describe('toolResultToAcpContent', () => {
+  it('renders content-part text arrays as ACP text blocks instead of JSON strings', () => {
+    const content = toolResultToAcpContent({
+      type: 'tool.result',
+      origin: 'loop',
+      turnId: 1,
+      toolCallId: 'c1',
+      output: [{ type: 'text', text: 'tool failed: boom' }],
+      isError: true,
+    });
+    expect(content).toEqual([
+      { type: 'content', content: { type: 'text', text: 'tool failed: boom' } },
+    ]);
+  });
+
+  it('renders base64 image parts as native ACP image blocks and other parts as [type] placeholders', () => {
+    const pngBase64 = solidPngBase64(4, 4);
+    const content = toolResultToAcpContent({
+      type: 'tool.result',
+      origin: 'loop',
+      turnId: 1,
+      toolCallId: 'c2',
+      output: [
+        { type: 'text', text: 'Screenshot captured' },
+        { type: 'image_url', imageUrl: { url: `data:IMAGE/PNG;charset=utf-8;base64,${pngBase64}` } },
+        { type: 'image_url', imageUrl: { url: 'https://example.com/pic.png' } },
+        { type: 'audio_url', audioUrl: { url: 'data:audio/wav;base64,AA==' } },
+        { type: 'text', text: '' },
+      ],
+      isError: false,
+    });
+    expect(content).toEqual([
+      { type: 'content', content: { type: 'text', text: 'Screenshot captured' } },
+      { type: 'content', content: { type: 'image', mimeType: 'image/png', data: pngBase64 } },
+      { type: 'content', content: { type: 'text', text: '[image_url]' } },
+      { type: 'content', content: { type: 'text', text: '[audio_url]' } },
+    ]);
+  });
+
+  it('returns empty content for an empty array and keeps JSON serialization for plain arrays', () => {
+    expect(
+      toolResultToAcpContent({
+        type: 'tool.result',
+        origin: 'loop',
+        turnId: 1,
+        toolCallId: 'c3',
+        output: [],
+        isError: false,
+      }),
+    ).toEqual([]);
+
+    expect(
+      toolResultToAcpContent({
+        type: 'tool.result',
+        origin: 'loop',
+        turnId: 1,
+        toolCallId: 'c4',
+        output: [1, 2, 3],
+        isError: false,
+      }),
+    ).toEqual([{ type: 'content', content: { type: 'text', text: '[1,2,3]' } }]);
+
+    expect(
+      toolResultToAcpContent({
+        type: 'tool.result',
+        origin: 'loop',
+        turnId: 1,
+        toolCallId: 'c5',
+        output: [{ type: 'result', value: 'ok' }],
+        isError: false,
+      }),
+    ).toEqual([{ type: 'content', content: { type: 'text', text: '[{"type":"result","value":"ok"}]' } }]);
   });
 });

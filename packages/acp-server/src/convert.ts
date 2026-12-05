@@ -235,10 +235,70 @@ function composePlanContent(
   return block.plan;
 }
 
+function hasUrlObject(value: unknown): value is { readonly url: string } {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) && typeof (value as { url?: unknown }).url === 'string';
+}
+
+function isContentPartLike(value: unknown): value is { readonly type: string; readonly [key: string]: unknown } {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  switch (record['type']) {
+    case 'text':
+      return typeof record['text'] === 'string';
+    case 'think':
+      return typeof record['think'] === 'string';
+    case 'image_url':
+      return hasUrlObject(record['imageUrl'] ?? record['image_url']);
+    case 'audio_url':
+      return hasUrlObject(record['audioUrl'] ?? record['audio_url']);
+    case 'video_url':
+      return hasUrlObject(record['videoUrl'] ?? record['video_url']);
+    default:
+      return false;
+  }
+}
+
+function contentPartToAcpBlock(part: { readonly type: string; readonly [key: string]: unknown }): ToolCallContent | null {
+  if (part.type === 'text') {
+    const text = typeof part['text'] === 'string' ? part['text'] : '';
+    if (text.length === 0) return null;
+    return { type: 'content', content: { type: 'text', text } };
+  }
+  if (part.type === 'image_url') {
+    const imageUrl = part['imageUrl'] ?? part['image_url'];
+    const parsed = hasUrlObject(imageUrl) ? parseImageDataUrl(imageUrl.url) : null;
+    if (parsed !== null) {
+      return {
+        type: 'content',
+        content: {
+          type: 'image',
+          mimeType: parsed.mimeType.toLowerCase(),
+          data: parsed.base64,
+        },
+      };
+    }
+    return { type: 'content', content: { type: 'text', text: '[image_url]' } };
+  }
+  return { type: 'content', content: { type: 'text', text: `[${part.type}]` } };
+}
+
 export function toolResultToAcpContent(event: ToolResultEvent): ToolCallContent[] {
   const out = event.output;
-  if (Array.isArray(out) && out.some(isHideOutputMarker)) {
-    return [];
+  if (Array.isArray(out)) {
+    if (out.some(isHideOutputMarker)) {
+      return [];
+    }
+    if (out.length === 0) {
+      return [];
+    }
+    if (out.every(isContentPartLike)) {
+      const blocks: ToolCallContent[] = [];
+      for (const part of out) {
+        const block = contentPartToAcpBlock(part);
+        if (block !== null) blocks.push(block);
+      }
+      return blocks;
+    }
   }
   if (out === undefined || out === null) return [];
   if (typeof out === 'string') {
