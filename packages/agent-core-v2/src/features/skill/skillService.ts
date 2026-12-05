@@ -8,7 +8,7 @@ import type {
   PromptOrigin,
   SkillActivationOrigin,
 } from '#/agent/contextMemory/types';
-import { IAgentLoopService, type PromptLaunchResult, type Turn } from '#/agent/loop/loop';
+import { IAgentLoopService, type PromptLaunchResult } from '#/agent/loop/loop';
 import { TurnCancel } from '#/agent/loop/turnOps';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IEventService } from '#/app/event/event';
@@ -46,7 +46,7 @@ export interface ModelToolSkillContext {
 
 export interface IAgentSkillService {
   readonly _serviceBrand: undefined;
-  activate(input: SkillActivationInput): Promise<PromptLaunchResult>;
+  activate(input: SkillActivationInput): Promise<PromptLaunchResult | undefined>;
   promptWithSkills(input: PromptWithSkillsInput): Promise<PromptWithSkillsResult>;
   recordModelToolActivation(origin: SkillActivationOrigin, queryDepth?: number): void;
   modelToolContext(): ModelToolSkillContext;
@@ -82,72 +82,73 @@ export class AgentSkillService extends Disposable implements IAgentSkillService 
     }));
   }
 
-  async activate(input: SkillActivationInput): Promise<PromptLaunchResult> {
-    const catalog = this.catalog;
-    await catalog.ready;
-    const skill = catalog.catalog.getSkill(input.name, input.path);
-    if (skill === undefined) {
-      throw new Error2(ErrorCodes.SKILL_NOT_FOUND, `Skill "${input.name}" was not found`);
-    }
-    if (!isUserActivatableSkillType(skill.metadata.type)) {
-      throw new Error2(
-        ErrorCodes.SKILL_TYPE_UNSUPPORTED,
-        `Skill "${skill.name}" cannot be activated by the user`,
-      );
-    }
-
-    const skillArgs = input.args ?? '';
-    const skillContent = this.renderSkillPrompt(skill, skillArgs);
-    const content: ContentPart[] = [
-      {
-        type: 'text',
-        text: renderUserSlashSkillPrompt({
-          skillName: skill.name,
-          skillArgs,
-          skillContent,
-          skillSource: skill.source,
-          skillDir: skill.dir,
-        }),
-      },
-      ...(input.content ?? []),
-    ];
-
-    const origin: SkillActivationOrigin = {
-      kind: 'skill_activation',
-      activationId: randomUUID(),
-      skillName: skill.name,
-      trigger: 'user-slash',
-      skillType: skill.metadata.type,
-      skillPath: skill.path,
-      skillSource: skill.source,
-      skillArgs: input.args,
-      attachments: input.attachments,
-      clientMetadata: input.clientMetadata,
-    };
-    const turn = await this.recordActivation(origin, content, input.promptId);
-    if (turn?.id !== undefined) this.rememberModelToolParent(origin, turn.id);
-    if (turn === undefined) {
-      throw new Error2(
-        ErrorCodes.TURN_AGENT_BUSY,
-        'Cannot activate skill while another turn is active',
-      );
-    }
-    await turn.ready.catch(() => undefined);
-    if (turn.id === undefined) {
-      throw new Error2(ErrorCodes.INTERNAL, 'Skill activation turn ended before it started');
-    }
-    if (this.scopeContext.agentContext.agentId === MAIN_AGENT_ID) {
-      await applyPromptMetadataUpdate(
+  async activate(input: SkillActivationInput): Promise<PromptLaunchResult | undefined> {
+    const admission = this.loop.beginPromptAdmission(input.promptId);
+    try {
+      await this.catalog.ready;
+      const skill = this.userActivatableSkill(input);
+      const skillArgs = input.args ?? '';
+      const skillContent = this.renderSkillPrompt(skill, skillArgs);
+      const content: ContentPart[] = [
         {
-          metadata: this.metadata,
-          eventService: this.eventService,
-          sessionId: this.sessionContext.sessionId,
-          clientKind: visibilityClientKind(this.bootstrap.clientKind),
+          type: 'text',
+          text: renderUserSlashSkillPrompt({
+            skillName: skill.name,
+            skillArgs,
+            skillContent,
+            skillSource: skill.source,
+            skillDir: skill.dir,
+          }),
         },
-        promptMetadataTextFromSkill(input),
-      );
+        ...(input.content ?? []),
+      ];
+
+      const origin: SkillActivationOrigin = {
+        kind: 'skill_activation',
+        activationId: randomUUID(),
+        skillName: skill.name,
+        trigger: 'user-slash',
+        skillType: skill.metadata.type,
+        skillPath: skill.path,
+        skillSource: skill.source,
+        skillArgs: input.args,
+        attachments: input.attachments,
+        clientMetadata: input.clientMetadata,
+      };
+      if (admission.cancellation !== undefined) return undefined;
+      await this.recordActivation(origin);
+      const submission = { role: 'user' as const, content, attributes: { promptId: input.promptId, origin } };
+      const { id } = this.loop.snapshot().state === 'running' ? this.loop.sendNow(submission) : this.loop.submit(submission);
+      admission.dispose();
+      if (admission.cancellation !== undefined) this.loop.cancel({ promptId: id }, admission.cancellation);
+      const turn = await this.loop.waitPrompt(id, 'launched');
+      if (turn?.id !== undefined) this.rememberModelToolParent(origin, turn.id);
+      if (turn === undefined) {
+        if (this.loop.promptSnapshot(id)?.state === 'cancelled') return undefined;
+        throw new Error2(
+          ErrorCodes.TURN_AGENT_BUSY,
+          'Cannot activate skill while another turn is active',
+        );
+      }
+      await turn.ready.catch(() => undefined);
+      if (turn.id === undefined) {
+        throw new Error2(ErrorCodes.INTERNAL, 'Skill activation turn ended before it started');
+      }
+      if (this.scopeContext.agentContext.agentId === MAIN_AGENT_ID) {
+        await applyPromptMetadataUpdate(
+          {
+            metadata: this.metadata,
+            eventService: this.eventService,
+            sessionId: this.sessionContext.sessionId,
+            clientKind: visibilityClientKind(this.bootstrap.clientKind),
+          },
+          promptMetadataTextFromSkill(input),
+        );
+      }
+      return { turn_id: turn.id };
+    } finally {
+      admission.dispose();
     }
-    return { turn_id: turn.id };
   }
 
   async promptWithSkills(input: PromptWithSkillsInput): Promise<PromptWithSkillsResult> {
@@ -276,18 +277,7 @@ export class AgentSkillService extends Disposable implements IAgentSkillService 
     readonly part: ContentPart;
     readonly entry: BundledSkillActivation;
   } {
-    const catalog = this.catalog;
-    const skill = catalog.catalog.getSkill(input.name, input.path);
-    if (skill === undefined) {
-      throw new Error2(ErrorCodes.SKILL_NOT_FOUND, `Skill "${input.name}" was not found`);
-    }
-    if (!isUserActivatableSkillType(skill.metadata.type)) {
-      throw new Error2(
-        ErrorCodes.SKILL_TYPE_UNSUPPORTED,
-        `Skill "${skill.name}" cannot be activated by the user`,
-      );
-    }
-
+    const skill = this.userActivatableSkill(input);
     const skillArgs = input.args ?? '';
     const skillContent = this.renderSkillPrompt(skill, skillArgs);
     const activationId = randomUUID();
@@ -324,11 +314,21 @@ export class AgentSkillService extends Disposable implements IAgentSkillService 
     };
   }
 
-  private async recordActivation(
-    origin: SkillActivationOrigin,
-    input?: readonly ContentPart[],
-    promptId?: string,
-  ): Promise<Turn | undefined> {
+  private userActivatableSkill(input: PromptSkillActivation): SkillDefinition {
+    const skill = this.catalog.catalog.getSkill(input.name, input.path);
+    if (skill === undefined) {
+      throw new Error2(ErrorCodes.SKILL_NOT_FOUND, `Skill "${input.name}" was not found`);
+    }
+    if (!isUserActivatableSkillType(skill.metadata.type)) {
+      throw new Error2(
+        ErrorCodes.SKILL_TYPE_UNSUPPORTED,
+        `Skill "${skill.name}" cannot be activated by the user`,
+      );
+    }
+    return skill;
+  }
+
+  private async recordActivation(origin: SkillActivationOrigin): Promise<void> {
     await this.dispatcher.dispatch(
       new SkillActivated({
         agentId: this.scopeContext.agentContext.agentId,
@@ -341,17 +341,6 @@ export class AgentSkillService extends Disposable implements IAgentSkillService 
       }),
     );
     this.publishActivation(origin);
-
-    if (input === undefined) return undefined;
-    const status = this.loop.snapshot();
-    const running = status.state === 'running';
-    const submission = {
-      role: 'user' as const,
-      content: [...input],
-      attributes: { promptId, origin },
-    };
-    const { id } = running ? this.loop.sendNow(submission) : this.loop.submit(submission);
-    return this.loop.waitPrompt(id, 'launched');
   }
 
   private renderSkillPrompt(skill: SkillDefinition, rawArgs: string): string {

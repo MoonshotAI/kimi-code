@@ -88,7 +88,7 @@ import {
 } from '#/session/agentLifecycle/agentLifecycle';
 import { ensureMainAgent } from '#/session/agentLifecycle/mainAgent';
 import { labelsFromAgentMeta } from '#/session/agentLifecycle/subagentMetadata';
-import { ISessionContext, sessionContextSeed } from '#/session/sessionContext/sessionContext';
+import { ISessionContext, makeSessionContext, sessionContextSeed } from '#/session/sessionContext/sessionContext';
 import { SyncDescriptor } from '#/_base/di/descriptors';
 import {
   ISessionEphemeralMcpServers,
@@ -797,7 +797,6 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     const workspaceId = this.workspaceId;
     const sessionScope = sessionScopeOf(this.handlerScope, opts.sessionId);
     const sessionDir = sessionDirOf(this.bootstrap.homeDir, this.handlerScope, opts.sessionId);
-    const metaScope = sessionScope;
     const dirs = workdir.dirs;
     try {
       await Promise.all([this.config.ready, this.models.ready, this.providers.ready]);
@@ -808,17 +807,14 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       workdir.dispose();
       throw error;
     }
-    const ctx: ISessionContext = {
-      _serviceBrand: undefined,
+    const ctx = makeSessionContext({
       sessionId: opts.sessionId,
       workspaceId,
       sessionDir,
-      metaScope,
+      sessionScope,
       cwd: environment?.environmentId === LOCAL_ENVIRONMENT_ID ? environment.cwd : opts.workDir,
       clientKind: opts.clientKind,
-      scope: (subKey?: string): string =>
-        subKey === undefined || subKey === '' ? sessionScope : `${sessionScope}/${subKey}`,
-    };
+    });
     const telemetryBinding = bindTelemetryScope(this.telemetry, {
       session_id: opts.sessionId,
     });

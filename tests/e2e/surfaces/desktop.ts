@@ -204,7 +204,7 @@ class DesktopDriver extends PageDriver {
   }
 }
 
-export async function startDesktop({ home, reopen }: SurfaceLaunch): Promise<SurfaceDriver<'desktop'>> {
+export async function startDesktop({ home, reopen, kimiAccount }: SurfaceLaunch): Promise<SurfaceDriver<'desktop'>> {
   const desktop = repoPath('apps', 'desktop');
   for (const built of [join(desktop, 'out', 'main.cjs'), join(desktop, 'desktop-dist', 'index.html')]) {
     if (!existsSync(built)) throw new Error(`${built} does not exist; build the Desktop app first with "pnpm --filter kimi-code-app run build".`);
@@ -218,7 +218,7 @@ export async function startDesktop({ home, reopen }: SurfaceLaunch): Promise<Sur
     args: ['-r', fileURLToPath(NETWORK_GUARD_PRELOAD), desktop, `--user-data-dir=${join(home.root, 'user-data')}`, '--lang=en-US', ...workspace, OFFLINE_NAMES],
     cwd: home.workspace,
     env: {
-      ...productEnv(home, {
+      ...productEnv(home, kimiAccount, {
         ...windowsHome,
         ELECTRON_RUN_AS_NODE: undefined,
         LANG: 'en_US.UTF-8',

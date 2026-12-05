@@ -253,6 +253,9 @@ export function registerSkillsRoutes(app: SkillsRouteHost, core: Scope): void {
           held ??
           (await runSkillActivation(core, session_id, parsed.id, req.body, attempt.id, {
             requestId: req.id,
+            onAdmitted: () => {
+              attempt.admitted();
+            },
             onEnqueued: () => {
               attempt.enqueued();
             },
@@ -281,7 +284,12 @@ export async function runSkillActivation(
   skillId: string,
   request: ActivateSkillRequest,
   promptId: string,
-  context: { readonly requestId: string; readonly onEnqueued?: () => void; readonly onActivated?: () => void },
+  context: {
+    readonly requestId: string;
+    readonly onAdmitted?: () => void;
+    readonly onEnqueued?: () => void;
+    readonly onActivated?: () => void;
+  },
 ): Promise<unknown> {
   const [skill] = (await skillsForCheckout(core, session_id, [{ name: skillId, path: request.path }])) ?? [];
   const body: ActivateSkillRequest = skill?.path === request.path ? request : { ...request, path: skill?.path };
@@ -356,7 +364,7 @@ export async function runSkillActivation(
         preparedMedia !== undefined && preparedMedia.attachments.length > 0
           ? preparedMedia.attachments
           : undefined;
-      await mainAgent.accessor.get(IAgentSkillService).activate({
+      const activation = mainAgent.accessor.get(IAgentSkillService).activate({
         name: skillId,
         path: body.path,
         args: body.args,
@@ -365,6 +373,8 @@ export async function runSkillActivation(
         content: attachmentParts,
         attachments: promptAttachments,
       });
+      context.onAdmitted?.();
+      await activation;
       context.onEnqueued?.();
       await preparedMedia?.discard();
       preparedMedia = undefined;

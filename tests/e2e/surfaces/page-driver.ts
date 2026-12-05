@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import type { BrowserContext, Page } from '@playwright/test';
 
-import type { ApprovalExpectation, ApproveOptions, Diagnostic, Frame, PermissionMode, PlanModeState, ReopenState, SessionBadge, SurfaceDriver, TaskExpectation, ToolExpectation } from '../support/verbs';
+import type { ApprovalExpectation, ApproveOptions, CustomProvider, Diagnostic, FeedbackOptions, Frame, GoalAction, GoalState, PermissionMode, PlanModeState, ReopenState, SessionBadge, SurfaceDriver, TaskExpectation, ToolExpectation } from '../support/verbs';
 import { RendererSurface, type MenuPage } from './renderer';
 
 export const WELCOME_DIALOG = 'Welcome to Kimi Code';
@@ -253,6 +253,14 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().useSkill(name);
   }
 
+  mention(path: string, text: string): Promise<void> {
+    return this.window().mention(path, text);
+  }
+
+  attach(path: string, text: string): Promise<void> {
+    return this.window().attach(path, text);
+  }
+
   setPlanMode(state: PlanModeState): Promise<void> {
     return this.window().setPlanMode(state);
   }
@@ -261,8 +269,68 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().btw(question, reply);
   }
 
+  startGoal(objective: string): Promise<void> {
+    return this.window().startGoal(objective);
+  }
+
+  controlGoal(action: GoalAction): Promise<void> {
+    return this.window().controlGoal(action);
+  }
+
+  expectGoal(state: GoalState): Promise<void> {
+    return this.window().expectGoal(state);
+  }
+
+  addProvider(provider: CustomProvider): Promise<void> {
+    return this.window().addProvider(provider);
+  }
+
+  deleteProvider(name: string): Promise<void> {
+    return this.window().deleteProvider(name);
+  }
+
+  sendWithoutModel(text: string): Promise<void> {
+    return this.window().sendWithoutModel(text);
+  }
+
   idle(): Promise<boolean> {
     return this.window().idle();
+  }
+
+  protected sendUnanswered(text: string): Promise<void> {
+    return this.window().sendWithoutServer(text);
+  }
+
+  protected submitFeedback(text: string, options: FeedbackOptions): Promise<void> {
+    return this.window().sendFeedback(text, options);
+  }
+
+  protected async signInThroughTab(): Promise<void> {
+    const opened = this.context.waitForEvent('page', { timeout: TIMEOUTS.wait }).then(
+      (tab) => tab,
+      (cause: unknown) => (cause instanceof Error ? cause : new Error(String(cause))),
+    );
+    await this.window().startSignIn();
+    const tab = await opened;
+    if (tab instanceof Error) {
+      throw new Error(`signIn() chose to sign in, but the product opened no browser tab for the sign-in page: ${tab.message}\n${await this.window().describe()}`, { cause: tab });
+    }
+    await this.window().finishSignIn();
+    await tab.close();
+  }
+
+  protected watchReconnect(): () => boolean {
+    const page = this.page;
+    if (page === undefined) throw new Error(`The ${this.name} page is not ready.`);
+    let answered = false;
+    const listen = (socket: { on(event: 'framereceived', handler: () => void): unknown }): void => {
+      socket.on('framereceived', () => {
+        answered = true;
+        page.off('websocket', listen);
+      });
+    };
+    page.on('websocket', listen);
+    return () => answered;
   }
 
   protected resizeWindow(viewport: { readonly width: number; readonly height: number }): Promise<void> {
@@ -290,6 +358,9 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     await page.getByRole('combobox', { name: 'Message input' }).waitFor({ state: 'visible', timeout: TIMEOUTS.server });
     if (page.url() !== before) throw new Error(`reloadPage() came back at ${page.url()} instead of ${before}.\n${await this.window().describe()}`);
     await this.window().awaitConversation(size);
+    if (await page.getByRole('dialog', { name: WELCOME_DIALOG }).isVisible()) {
+      throw new Error(`The welcome dialog came back after reloadPage(); a returning user should not be onboarded again.\n${await this.window().describe()}`);
+    }
   }
 
   protected async startTrace(): Promise<void> {
