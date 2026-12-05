@@ -12,6 +12,7 @@ export interface NativeBrowserBridge {
   browserGetSessions: () => Promise<BrowserPanelSession[]>;
   browserSaveSessions: (sessions: BrowserPanelSession[]) => Promise<void>;
   browserSuspend: (browserId: BrowserId) => void;
+  peekBrowserState: (browserId: BrowserId) => Promise<BrowserState>;
   getBrowserState: (browserId: BrowserId) => Promise<BrowserState>;
   browserNavigate: (browserId: BrowserId, address: string) => Promise<BrowserState>;
   browserBack: (browserId: BrowserId) => Promise<BrowserState>;
@@ -74,7 +75,8 @@ function bridgeCandidate(): Partial<NativeBrowserBridge> | undefined {
 export function getNativeBrowserBridge(): NativeBrowserBridge | null {
   const bridge = bridgeCandidate();
   if (
-    typeof bridge?.getBrowserState !== 'function' ||
+    typeof bridge?.peekBrowserState !== 'function' ||
+    typeof bridge.getBrowserState !== 'function' ||
     typeof bridge.browserNavigate !== 'function' ||
     typeof bridge.browserBack !== 'function' ||
     typeof bridge.browserForward !== 'function' ||

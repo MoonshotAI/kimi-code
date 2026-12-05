@@ -300,7 +300,6 @@
     "packages/agent-core-v2/src/human/provider-catalog/catalog.ts": 1
   },
   "promise/no-callback-in-promise": {
-    "apps/desktop/src/renderer/components/browser/PanelBrowserTab.vue": 1,
     "apps/desktop/tests/main/browser/browser-view.test.ts": 1,
     "packages/agent-core-v2/src/os/backends/remote/remoteProcess.ts": 2
   },

@@ -13,6 +13,7 @@ function setBridge(bridge: Record<string, unknown> | undefined): void {
 
 function completeBridge(): Record<string, unknown> {
   return {
+    peekBrowserState: vi.fn(),
     getBrowserState: vi.fn(),
     browserNavigate: vi.fn(),
     browserBack: vi.fn(),
@@ -63,7 +64,7 @@ afterEach(() => {
 });
 
 describe('native Browser bridge capability', () => {
-  it.each(['browserSetOccluded', 'browserSetFocusEmulation', 'browserOpenDownload', 'browserGetDownloads', 'browserRemoveDownload', 'browserWatchDownloads', 'onBrowserDownloads'])('requires %s before exposing the bridge', method => {
+  it.each(['peekBrowserState', 'browserSetOccluded', 'browserSetFocusEmulation', 'browserOpenDownload', 'browserGetDownloads', 'browserRemoveDownload', 'browserWatchDownloads', 'onBrowserDownloads'])('requires %s before exposing the bridge', method => {
     setBridge({ ...completeBridge(), [method]: undefined });
     expect(getNativeBrowserBridge()).toBeNull();
   });

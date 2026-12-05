@@ -69,6 +69,7 @@ export const IPC = {
   browserGetSessions: 'kimi:browser-get-sessions',
   browserSaveSessions: 'kimi:browser-save-sessions',
   browserSuspend: 'kimi:browser-suspend',
+  browserPeekState: 'kimi:browser-peek-state',
   browserGetState: 'kimi:browser-get-state',
   browserClone: 'kimi:browser-clone',
   browserTabCommand: 'kimi:browser-tab-command',
