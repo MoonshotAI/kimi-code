@@ -32,4 +32,5 @@ overrides:
   "shiki@^4.3.0": "4.3.1"
 
 patchedDependencies:
+  chokidar@4.0.3: patches/chokidar@4.0.3.patch
   markstream-vue@2.0.19: patches/markstream-vue@2.0.19.patch
