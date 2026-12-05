@@ -64,14 +64,20 @@ const MAX_RECONNECT_DELAY_MS = 30_000;
 const KILL_GRACE_MS = 2_000;
 export const SSH_BOOTSTRAP_MAX_BYTES = 1024 * 1024;
 export const SSH_STDERR_TAIL_CHARS = 64 * 1024;
-const RETRYABLE: ReadonlySet<HostConnectFailure> = new Set([
-  'connection_refused',
-  'host_unreachable',
-  'connect_timeout',
-  'remote_busy',
-  'remote_start_failed',
-  'unknown',
-]);
+const RECOVER_PROBE_TIMEOUT_MS = 3_000;
+const FAILURE_RECOVERY: Readonly<Record<HostConnectFailure, 'backoff' | 'wake' | 'manual'>> = {
+  host_not_found: 'backoff',
+  connection_refused: 'backoff',
+  host_unreachable: 'backoff',
+  connect_timeout: 'backoff',
+  remote_busy: 'backoff',
+  remote_start_failed: 'backoff',
+  unknown: 'backoff',
+  authentication_failed: 'wake',
+  host_key_changed: 'manual',
+  executor_not_found: 'manual',
+  executor_outdated: 'manual',
+};
 const ENSURE_DAEMON_FAILURES: Readonly<Record<string, HostConnectFailure>> = {
   version_mismatch_busy: 'remote_busy',
   lock_timeout: 'remote_start_failed',
@@ -274,10 +280,10 @@ export class SshKapBridge {
   private remoteVersionValue: string | undefined;
   private sessionValue: ActiveHostSession | undefined;
   private connecting: Promise<HostSession> | undefined;
+  private probing: Promise<void> | undefined;
   private readonly children = new Set<ChildProcess>();
   private disposed = false;
-  private reconnecting = false;
-  private reconnectGeneration = 0;
+  private reconnectAbort: AbortController | undefined;
   private readonly sshProgram: string;
   private readonly env: NodeJS.ProcessEnv;
 
@@ -324,6 +330,44 @@ export class SshKapBridge {
     void this.connect().catch(() => {});
   }
 
+  recover(): void {
+    if (this.disposed || this.connecting !== undefined) return;
+    const active = this.sessionValue;
+    if (active !== undefined) {
+      this.probing ??= this.probeActiveSession(active);
+      return;
+    }
+    if (this.statusValue === 'ready') return;
+    if (this.failureValue !== undefined && FAILURE_RECOVERY[this.failureValue] === 'manual') return;
+    this.cancelReconnect();
+    this.start();
+  }
+
+  private async probeActiveSession(active: ActiveHostSession): Promise<void> {
+    try {
+      await active.session.request({
+        method: 'GET',
+        path: '/api/v1/healthz',
+        headers: {},
+        timeoutMs: RECOVER_PROBE_TIMEOUT_MS,
+      });
+    } catch {
+      if (this.disposed || this.sessionValue !== active) return;
+      this.sessionValue = undefined;
+      active.session.close(new Error('host health check failed'));
+      active.child.kill();
+      this.update('connecting', this.failureValue, this.errorValue);
+      this.start();
+    } finally {
+      this.probing = undefined;
+    }
+  }
+
+  private cancelReconnect(): void {
+    this.reconnectAbort?.abort();
+    this.reconnectAbort = undefined;
+  }
+
   private establishOnce(): Promise<HostSession> {
     this.connecting ??= this.establish().finally(() => {
       this.connecting = undefined;
@@ -333,7 +377,7 @@ export class SshKapBridge {
 
   dispose(): void {
     this.disposed = true;
-    this.reconnectGeneration += 1;
+    this.cancelReconnect();
     const active = this.sessionValue;
     this.sessionValue = undefined;
     active?.session.close(new Error('host bridge disposed'));
@@ -373,8 +417,7 @@ export class SshKapBridge {
         throw new HostConnectError('unknown', 'host bridge disposed');
       }
       this.sessionValue = active;
-      this.reconnectGeneration += 1;
-      this.reconnecting = false;
+      this.cancelReconnect();
       this.update('ready');
       return active.session;
     } catch (error) {
@@ -386,7 +429,7 @@ export class SshKapBridge {
         this.remoteVersionValue = error.remoteVersion;
       }
       this.update('disconnected', failure, message);
-      if (RETRYABLE.has(failure)) void this.reconnect();
+      if (FAILURE_RECOVERY[failure] === 'backoff') void this.reconnect();
       throw error instanceof HostConnectError ? error : new HostConnectError(failure, message);
     }
   }
@@ -511,26 +554,26 @@ export class SshKapBridge {
   }
 
   private async reconnect(): Promise<void> {
-    if (this.reconnecting || this.disposed) return;
-    this.reconnecting = true;
-    const generation = this.reconnectGeneration;
+    if (this.reconnectAbort !== undefined || this.disposed) return;
+    const controller = new AbortController();
+    this.reconnectAbort = controller;
     try {
       for (
         let delay = 1000;
-        !this.disposed && generation === this.reconnectGeneration;
+        !this.disposed && !controller.signal.aborted;
         delay = Math.min(delay * 2, MAX_RECONNECT_DELAY_MS)
       ) {
-        await sleep(delay);
-        if (this.disposed || generation !== this.reconnectGeneration || this.sessionValue !== undefined) return;
+        await sleep(delay, undefined, { signal: controller.signal }).catch(() => {});
+        if (this.disposed || controller.signal.aborted || this.sessionValue !== undefined) return;
         try {
           await this.establishOnce();
           return;
         } catch (error) {
-          if (error instanceof HostConnectError && !RETRYABLE.has(error.failure)) return;
+          if (error instanceof HostConnectError && FAILURE_RECOVERY[error.failure] !== 'backoff') return;
         }
       }
     } finally {
-      if (generation === this.reconnectGeneration) this.reconnecting = false;
+      if (this.reconnectAbort === controller) this.reconnectAbort = undefined;
     }
   }
 
