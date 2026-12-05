@@ -93,6 +93,23 @@ describe('sessionActions undo', () => {
     );
   });
 
+  it('emits onUndoInitiated before the undo request starts', async () => {
+    const events: string[] = [];
+    apiMock.undoSession.mockImplementationOnce(async () => {
+      events.push('undo');
+      return {};
+    });
+    const actions = createSessionActions({
+      ...deps,
+      onUndoInitiated: (sid: string) => {
+        events.push(`initiated:${sid}`);
+      },
+    });
+
+    await expect(actions.undo('t_2')).resolves.toEqual({ text: 'last prompt' });
+    expect(events).toEqual(['initiated:s1', 'undo']);
+  });
+
   it('returns null and reports when the undo fails', async () => {
     apiMock.undoSession.mockRejectedValueOnce(new Error('boom'));
 

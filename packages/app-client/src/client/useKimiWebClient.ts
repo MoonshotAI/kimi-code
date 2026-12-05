@@ -1104,14 +1104,6 @@ function restoreQuotaResumeIdentityPin(
 
 async function canAutoResumeSession(sessionId: string, failedTurnId: string, promptId: string): Promise<boolean> {
   if (sessionBusyForAutoResume(sessionId)) return false;
-  const session = rawState.sessions.find((s) => s.id === sessionId);
-  if (session === undefined) return false;
-  const trust = await ensureWorkspaceTrust(workspacesStore().workspaceIdForSession(session), {
-    background: true,
-    refresh: true,
-  });
-  if (trust.status === 'error') throw new Error(trust.error.message);
-  if (trust.status !== 'success' || !trust.trusted) return false;
   return (await readQuotaResumeRemoteSnapshot(sessionId, failedTurnId, promptId)) !== null;
 }
 
@@ -1149,15 +1141,22 @@ async function readQuotaResumeRemoteSnapshot(
   const pin = quotaResumeIdentityPins.get(quotaResumePinKey(sessionId, failedTurnId));
   if (pin === undefined) return null;
   const api = getDeviceApi(hostId);
-  const [pinnedResult, currentResult, profileResult, turnsResult] = await Promise.allSettled([
+  const [pinnedResult, currentResult, trustResult, profileResult, turnsResult] = await Promise.allSettled([
     pin,
     fetchQuotaResumeIdentity(hostId),
+    workspacesStore().ensureWorkspaceTrust(workspacesStore().workspaceIdForSession(listed), {
+      background: true,
+      refresh: true,
+    }),
     api.getSessionProfile(sessionId, { background: true }),
     api.getAgentTurns(sessionId, MAIN_AGENT_ID, { pageSize: QUOTA_RESUME_CONFIRM_PAGE_SIZE }),
   ]);
   if (sessionBusyForAutoResume(sessionId)) return null;
   if (pinnedResult.status === 'rejected') throw pinnedResult.reason;
   if (currentResult.status === 'rejected') throw currentResult.reason;
+  if (trustResult.status === 'rejected') throw trustResult.reason;
+  if (trustResult.value.status === 'error') throw new Error(trustResult.value.error.message);
+  if (trustResult.value.status !== 'success' || !trustResult.value.trusted) return null;
   if (chatHostId(sessionId) !== hostId) return null;
   const pinnedIdentity = pinnedResult.value;
   const current = currentResult.value;
@@ -3952,6 +3951,7 @@ const sessionActions = createSessionActions({
   isCompactionRunning: (sessionId) =>
     promptStore().isCompactFlushHeld(sessionId) || isMainCompactingOrStarting(sessionId),
   flushQueue: promptPipeline.flushQueueHead,
+  onUndoInitiated: (sessionId) => quotaAutoResumeController.cancelSession(sessionId),
 });
 
 const workspaceBoot = createWorkspaceBoot(rawState, {

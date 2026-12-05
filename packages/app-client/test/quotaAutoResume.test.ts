@@ -1402,6 +1402,7 @@ async function bootClient(opts: {
     abortPrompt,
     cancelSession,
     compactSession: vi.fn(async () => {}),
+    undoSession: vi.fn(async () => ({})),
     connectEvents: vi.fn((next: KimiEventHandlers) => {
       handlers = next;
       return connection;
@@ -2852,6 +2853,74 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     expect(h.submitPrompt).not.toHaveBeenCalled();
     expect(h.workspacesStore.trustByWorkspaceId.ws1).toBe(false);
     expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+  });
+
+  it('revalidates workspace trust during the final remote snapshot stability loop', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({
+      enabled: true,
+      managedAuth: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    await flushAsync();
+    h.startLiveTurn('s1', 't-trust-loop');
+    h.failLiveTurn('s1', 't-trust-loop');
+    await flushAsync();
+
+    h.workspacesStore.trustByWorkspaceId = { ws1: true };
+    let fireTrustReads = 0;
+    vi.mocked(h.api.getWorkspaceTrust!).mockImplementation(async () => {
+      fireTrustReads += 1;
+      return { trusted: fireTrustReads <= 2 };
+    });
+    const baseGetAgentTurns = h.getAgentTurns.getMockImplementation()!;
+    let historyLookups = 0;
+    h.getAgentTurns.mockImplementation(async (sid: string) => {
+      historyLookups += 1;
+      return baseGetAgentTurns(sid);
+    });
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    await flushAsync();
+
+    expect(historyLookups).toBeGreaterThanOrEqual(3);
+    expect(fireTrustReads).toBeGreaterThanOrEqual(3);
+    expect(h.submitPrompt).not.toHaveBeenCalled();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+  });
+
+  it('disarms a pending auto-resume synchronously when undo starts', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({
+      enabled: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    await flushAsync();
+    h.startLiveTurn('s1', 't-undo-race', 'msg_undorace000000000000000001');
+    h.failLiveTurn('s1', 't-undo-race');
+    await flushAsync();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).not.toBeNull();
+
+    let releaseUndo!: () => void;
+    const undoStarted = new Promise<void>((resolve) => {
+      vi.mocked(h.api.undoSession!).mockImplementationOnce(async () => {
+        resolve();
+        await new Promise<void>((unblock) => {
+          releaseUndo = unblock;
+        });
+        return {};
+      });
+    });
+    const undoPromise = h.client.undo('t-undo-race');
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+    await undoStarted;
+    releaseUndo();
+    await expect(undoPromise).resolves.toEqual({ text: 'prompt' });
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    await flushAsync();
+    expect(h.api.undoSession).toHaveBeenCalledWith('s1', 't-undo-race');
+    expect(h.submitPrompt).not.toHaveBeenCalled();
   });
 
   it('waits for in-flight permission profile writes to settle before auto-resuming', async () => {
@@ -6849,6 +6918,95 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
     releaseCleanupA();
     await flushAsync();
     expect(storedPending()).toMatchObject({ promptId: promptB, dispatchedAt: expect.any(String) });
+
+    const cleanupC = vi.fn(async () => false);
+    const tabC = createQuotaAutoResume({
+      enabled: () => false,
+      isManagedKimiSession: () => true,
+      getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      checkSessionReady: async () => true,
+      submitResume: async () => true,
+      cleanupResume: cleanupC,
+      withLock,
+      random: () => 0,
+    });
+    tabC.restore();
+    await flushAsync();
+    expect(cleanupC).toHaveBeenCalledWith('s1', { turnId: 't1', resetAt, promptId: promptB });
+    expect(storedPending()).toBeNull();
+    tabB.clearAll();
+    vi.clearAllTimers();
+  });
+
+  it('keeps a rotated dispatch marker when an older unsettled cleanup confirms prompt A launched', async () => {
+    const resetAt = new Date(BASE_MS + 60_000).toISOString();
+    const promptA = stablePromptId('kimi-quota-auto-resume:s1:t1');
+    let lockChain: Promise<unknown> = Promise.resolve();
+    const withLock = <T>(fn: () => Promise<T>): Promise<T> => {
+      const next = lockChain.then(fn, fn);
+      lockChain = next.catch(() => {});
+      return next;
+    };
+    const submitResume = vi.fn(
+      async (_sid: string, _input: { promptId: string }, options?: { onBeforeSubmit?: () => void }) => {
+        options?.onBeforeSubmit?.();
+        throw new Error('submit response lost');
+      },
+    );
+    const cleanupB = vi.fn(async () => false);
+    const tabB = createQuotaAutoResume({
+      enabled: () => true,
+      isManagedKimiSession: () => true,
+      getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      checkSessionReady: async () => true,
+      confirmSessionResumed: async () => false,
+      submitResume,
+      cleanupResume: cleanupB,
+      withLock,
+      random: () => 0,
+    });
+    tabB.handleTurnFailed('s1', 't1', QUOTA_403);
+    await vi.advanceTimersByTimeAsync(60_000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    await flushAsync();
+    expect(storedPending()).toMatchObject({ promptId: promptA, dispatchedAt: expect.any(String) });
+
+    let releaseCleanupA!: () => void;
+    let startedA!: () => void;
+    const cleanupAPending = new Promise<void>((resolve) => {
+      startedA = resolve;
+    });
+    const cleanupA = vi.fn(async () => {
+      startedA();
+      await new Promise<void>((resolve) => {
+        releaseCleanupA = resolve;
+      });
+      return true;
+    });
+    const tabA = createQuotaAutoResume({
+      enabled: () => false,
+      isManagedKimiSession: () => true,
+      getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      checkSessionReady: async () => true,
+      submitResume: async () => true,
+      cleanupResume: cleanupA,
+      withLock,
+      random: () => 0,
+    });
+    tabA.restore();
+    await cleanupAPending;
+
+    await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_RETRY_DELAYS_MS[0]!);
+    await flushAsync();
+    expect(cleanupB).toHaveBeenCalledWith('s1', { turnId: 't1', resetAt, promptId: promptA });
+    expect(submitResume).toHaveBeenCalledTimes(2);
+    const promptB = submitResume.mock.calls[1]![1].promptId;
+    expect(promptB).not.toBe(promptA);
+    expect(storedPending()).toMatchObject({ promptId: promptB, dispatchedAt: expect.any(String) });
+
+    releaseCleanupA();
+    await flushAsync();
+    expect(storedPending()).toMatchObject({ promptId: promptB, dispatchedAt: expect.any(String) });
+    expect(JSON.parse(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed) ?? '[]')).toHaveLength(1);
 
     const cleanupC = vi.fn(async () => false);
     const tabC = createQuotaAutoResume({
