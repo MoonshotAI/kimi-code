@@ -423,12 +423,17 @@ export class WorktreeInventory {
     return bytes === undefined ? '-' : Buffer.from(bytes).toString('base64');
   }
 
+  private async headStamp(path: string): Promise<string> {
+    const [meta, pointer] = await Promise.all([this.statStamp(path), this.pointerStamp(path)]);
+    return `${meta}:${pointer}`;
+  }
+
   private async worktreeEntryStamp(worktreesDir: string, name: string): Promise<string> {
     const dir = join(worktreesDir, name);
     const [self, gitdir, head, locked] = await Promise.all([
       this.statStamp(dir),
       this.pointerStamp(join(dir, 'gitdir')),
-      this.statStamp(join(dir, 'HEAD')),
+      this.headStamp(join(dir, 'HEAD')),
       this.statStamp(join(dir, 'locked')),
     ]);
     return [self, gitdir, head, locked].join(':');
@@ -534,10 +539,10 @@ export class WorktreeInventory {
     const nearest = await findNearestGitMarker(this.fs, root).catch(() => undefined);
     const [marker, head, nearestHead, pointerDir, pointerHead] = await Promise.all([
       this.worktreeMarkerStamp(root),
-      this.statStamp(join(root, '.git', 'HEAD')),
-      nearest !== undefined ? this.statStamp(join(nearest.dotGitPath, 'HEAD')) : Promise.resolve('-'),
+      this.headStamp(join(root, '.git', 'HEAD')),
+      nearest !== undefined ? this.headStamp(join(nearest.dotGitPath, 'HEAD')) : Promise.resolve('-'),
       nearest?.kind === 'pointer' ? this.statStamp(nearest.gitDir) : Promise.resolve('-'),
-      nearest?.kind === 'pointer' ? this.statStamp(join(nearest.gitDir, 'HEAD')) : Promise.resolve('-'),
+      nearest?.kind === 'pointer' ? this.headStamp(join(nearest.gitDir, 'HEAD')) : Promise.resolve('-'),
     ]);
     return [marker, head, nearestHead, pointerDir, pointerHead].join(':');
   }

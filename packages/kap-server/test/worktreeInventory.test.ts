@@ -5332,4 +5332,53 @@ describe('server-v2 worktree inventory', () => {
     expect(callsFor(kept)).toBe(1);
     expect(internals.repoListings.has(first)).toBe(false);
   });
+
+  it('fingerprints linked HEAD contents when branch switches preserve metadata stamps', async () => {
+    const root = await createRepo('coarse-head-main');
+    const linked = join(fixture.scratch, 'coarse-head-linked');
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'alpha', linked);
+    gitOutput(root, 'branch', 'bravo');
+    const workspace = await post<{ id: string }>('/workspaces', { root: linked });
+    expect(workspace.code).toBe(0);
+
+    const headPath = join(root, '.git', 'worktrees', 'coarse-head-linked', 'HEAD');
+    const hostFs = fixture.server.core.accessor.get(IHostFileSystem);
+    const originalLstat = hostFs.lstat.bind(hostFs);
+    const lstatSpy = vi.spyOn(hostFs, 'lstat').mockImplementation(async (path) => {
+      const info = await originalLstat(path);
+      return resolve(path) === headPath ? { ...info, ino: 0, mtimeMs: 0 } : info;
+    });
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const listSpy = vi.spyOn(service, 'list');
+    const realNow = Date.now.bind(Date);
+    let offset = 550_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(() => {
+      clock.mockRestore();
+      listSpy.mockRestore();
+      lstatSpy.mockRestore();
+    });
+    const calls = () => listSpy.mock.calls.filter(([cwd]) => cwd === linked).length;
+    const branchOf = async () => (await listedAt(linked))?.branch;
+
+    expect(await branchOf()).toBe('alpha');
+    expect(calls()).toBe(1);
+
+    offset = 550_500;
+    expect(await branchOf()).toBe('alpha');
+    expect(calls()).toBe(1);
+
+    await writeFile(headPath, 'ref: refs/heads/bravo\n');
+    expect(await branchOf()).toBe('bravo');
+    expect(calls()).toBe(2);
+
+    offset = 552_000;
+    await writeFile(headPath, 'ref: refs/heads/alpha\n');
+    expect(await branchOf()).toBe('alpha');
+    expect(calls()).toBe(3);
+
+    offset = 554_000;
+    expect(await branchOf()).toBe('alpha');
+    expect(calls()).toBe(3);
+  });
 });
