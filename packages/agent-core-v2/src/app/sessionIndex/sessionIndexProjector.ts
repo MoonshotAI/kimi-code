@@ -22,6 +22,7 @@ import {
   mapBounded,
   readSessionSummary,
   SessionScanCache,
+  statSessionStateFile,
   summaryEquals,
 } from './sessionIndexSource';
 
@@ -156,7 +157,7 @@ export class SessionIndexProjector {
   }
 
   async project(generation: number): Promise<ProjectionResult> {
-    const { queryStore, log } = this.deps;
+    const { queryStore, log, docs, storage, sessionsScope } = this.deps;
     const epoch = queryStore.storeEpoch();
     const scan = this.sharedScan();
     try {
@@ -175,9 +176,17 @@ export class SessionIndexProjector {
       }
 
       const liveIds = new Set(summaries.map((summary) => summary.id));
-      const staleKeys = (await queryStore.listKeys(SESSION_COLLECTION)).filter(
+      const unscanned = (await queryStore.listKeys(SESSION_COLLECTION)).filter(
         (key) => !liveIds.has(key),
       );
+      const unscannedSummaries = await queryStore.getMany<SessionSummary>(SESSION_COLLECTION, unscanned);
+      const staleKeys = await mapBounded(unscanned, SCAN_CONCURRENCY, async (key) => {
+        const workspaceId = unscannedSummaries.get(key)?.workspaceId;
+        if (workspaceId === undefined) return key;
+        if ((await statSessionStateFile(storage, sessionsScope, workspaceId, key)) === undefined) return key;
+        const summary = await readSessionSummary(docs, sessionsScope, workspaceId, key);
+        return summary === undefined ? key : undefined;
+      });
       for (let start = 0; start < staleKeys.length; start += PROJECTION_BATCH_SIZE) {
         const removals: WriteOp[] = staleKeys
           .slice(start, start + PROJECTION_BATCH_SIZE)
