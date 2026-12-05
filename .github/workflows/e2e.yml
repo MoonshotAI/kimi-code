@@ -267,6 +267,8 @@ jobs:
     name: Desktop (optional, ${{ matrix.shard }}/4)
     needs: build
     runs-on: ubuntu-latest
+    env:
+      E2E_DESKTOP_SOFTWARE_RENDERING: '1'
     timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify) && 40 || 20 }}
     strategy:
       fail-fast: false
