@@ -98,6 +98,13 @@ jobs:
           Get-ChildItem $dumps | Format-Table Name,Length
           Remove-Item "$dumps\*" -Force -ErrorAction SilentlyContinue
           exit 0
+      - name: DIAG rmSync repro
+        run: |
+          node scripts/diag/rmsync-repro.mjs
+          Invoke-WebRequest https://nodejs.org/dist/v24.23.0/node-v24.23.0-win-x64.zip -OutFile "$env:RUNNER_TEMP\node24.zip"
+          Expand-Archive "$env:RUNNER_TEMP\node24.zip" -DestinationPath "$env:RUNNER_TEMP\node24" -Force
+          node scripts/diag/rmsync-repro.mjs "$env:RUNNER_TEMP\node24\node-v24.23.0-win-x64\node.exe"
+          exit 0
       # 用默认的 pwsh 跑，不用 Git Bash：Git Bash 会把 GNU tar 等工具排到 PATH 最前面，和用户的 Windows 环境不一样。
       - name: Run tests
         env:
