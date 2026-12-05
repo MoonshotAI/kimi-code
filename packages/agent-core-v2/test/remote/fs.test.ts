@@ -282,7 +282,7 @@ describe('fs protocol semantics', () => {
       for (let start = 0; start < total; start += 1000) {
         await Promise.all(
           Array.from({ length: Math.min(1000, total - start) }, (_, index) =>
-            writeFile(join(dir, `entry-${String(start + index).padStart(6, '0')}`), ''),
+            mkdir(join(dir, `entry-${String(start + index).padStart(6, '0')}`)),
           ),
         );
       }
