@@ -291,3 +291,5 @@ apps/kimi-code/test/scripts/native/node-version.test.ts
 # directory stops at 1.5.0, so there is no 1.6.0 dialog to feed.
 release-notes/1.6.0/changelog.en.md
 release-notes/1.6.0/changelog.zh.md
+# Upstream #5617 Playwright e2e spec from the suite this fork does not carry.
+tests/e2e/scenarios/errors/failed-turn-stays-failed-after-restart.spec.ts
