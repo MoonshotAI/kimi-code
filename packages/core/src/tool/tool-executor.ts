@@ -7,6 +7,7 @@ import { clock } from '#/utils/clock';
 import { log, type LogContext } from '#/utils/log';
 import { now } from '#/utils/now';
 import {
+  applyToolArgAliases,
   formatToolArgumentsIssue,
   invalidToolArgsMessage,
   parseToolCallArguments,
@@ -345,7 +346,7 @@ class CallControl<TContext> {
           parsed.error,
         ));
       }
-      this.setArgs(parsed.data);
+      this.setArgs(applyToolArgAliases(tool?.argAliases, parsed.data));
       if (tool === undefined) {
         throw new ToolStop(rejected('resolve', `Tool "${this.call.name}" not found`, undefined, 'resolve'));
       }

@@ -218,6 +218,7 @@ function notUtf8DecodableFileOutput(path: string): string {
 export class ReadTool implements IReadTool {
   declare readonly _serviceBrand: undefined;
   readonly name = READ_TOOL_NAME;
+  readonly argAliases: Readonly<Record<string, string>> = { offset: 'line_offset', limit: 'n_lines' };
   get description(): string {
     const limits = resolveReadLimits(this.config);
     if (this.mediaMerged()) return mergedReadDescription(limits);
