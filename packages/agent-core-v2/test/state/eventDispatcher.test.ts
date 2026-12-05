@@ -657,6 +657,63 @@ describe('EventDispatcherService', () => {
     }
   });
 
+  it('skips records from other agents during scoped restore without reporting them as malformed', async () => {
+    const errors: unknown[] = [];
+    setUnexpectedErrorHandler((error) => errors.push(error));
+    try {
+      const isolated = disposables.add(new TestInstantiationService());
+      isolated.set(IEventBus, new SyncDescriptor(EventBusService));
+      isolated.set(IAgentBlobService, noopBlob);
+      isolated.set(
+        IWireService,
+        stubWireJournal([
+          new TurnPrompt({
+            agentId: 'subagent-1',
+            input: [{ type: 'text', text: 'from subagent' }],
+            origin: { kind: 'user' },
+          }).serialize(),
+          { type: 'context.undo', agentId: 'main', count: 0.5, time: 2 },
+          { type: 'context.undo', agentId: 42, count: 1, time: 3 },
+        ]),
+      );
+      isolated.set(IAgentScopeContext, makeAgentScopeContext({ agentId: 'main', agentScope: 'agents/main' }));
+      isolated.set(IAgentStateService, new AgentStateService());
+      isolated.set(IEventDispatcher, new SyncDescriptor(EventDispatcherService));
+      const scoped = isolated.get(IEventDispatcher);
+      let state: CheckpointedState = { items: [] };
+      scoped.attach({
+        id: 'runtime.test.scoped-restore',
+        events: [TurnPrompt],
+        undoable: false,
+        transition: (draft, event) => {
+          const part = (event as TurnPrompt).input[0];
+          if (part?.type === 'text') draft.items.push(part.text);
+        },
+        getState: () => state,
+        commit: (next) => {
+          state = next;
+        },
+      });
+
+      await scoped.restore();
+
+      expect(state.items).toEqual([]);
+      expect(errors).toHaveLength(2);
+      expect(errors[0]).toMatchObject({
+        code: 'wire.unknown_record',
+        message: "Malformed wire record type 'context.undo' skipped during restore",
+        details: { type: 'context.undo', index: 1 },
+      });
+      expect(errors[1]).toMatchObject({
+        code: 'wire.unknown_record',
+        message: "Malformed wire record type 'context.undo' skipped during restore",
+        details: { type: 'context.undo', index: 2 },
+      });
+    } finally {
+      resetUnexpectedErrorHandler();
+    }
+  });
+
   it('serializes durable events to the flat record shape and parses them back with record time', async () => {
     const event = new CounterAdd({ by: 7 });
     expect(event.serialize()).toEqual({
