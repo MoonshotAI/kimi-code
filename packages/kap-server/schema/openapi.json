@@ -457,6 +457,38 @@
         ],
         "type": "object"
       },
+      "ErrorCronJobNotFound": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              40424
+            ],
+            "type": "number"
+          },
+          "data": {
+            "enum": [
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
       "ErrorEnvironmentNotFound": {
         "additionalProperties": false,
         "properties": {
@@ -16162,6 +16194,181 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorSessionNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWireVersionTooLow"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionOccupied"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionStale"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "sessions"
+        ]
+      }
+    },
+    "/api/v1/sessions/{session_id}/cron": {
+      "get": {
+        "description": "Scheduled cron jobs of the session main agent",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "jobs": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "created_at": {},
+                                  "cron": {
+                                    "type": "string"
+                                  },
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "last_fired_at": {
+                                    "nullable": true
+                                  },
+                                  "next_fire_at": {
+                                    "nullable": true
+                                  },
+                                  "prompt": {
+                                    "type": "string"
+                                  },
+                                  "recurring": {
+                                    "type": "boolean"
+                                  },
+                                  "stale": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "cron",
+                                  "prompt",
+                                  "recurring",
+                                  "created_at",
+                                  "last_fired_at",
+                                  "next_fire_at",
+                                  "stale"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "jobs"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWireVersionTooLow"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "sessions"
+        ]
+      }
+    },
+    "/api/v1/sessions/{session_id}/cron/{job_id}": {
+      "delete": {
+        "description": "Delete a scheduled cron job of the session",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "pattern": "^(?:[0-9a-f]{8}|[0-9A-HJKMNP-TV-Z]{26})$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/DeleteWorkspacesResponseOk"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailedWithDetails"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorCronJobNotFound"
                     },
                     {
                       "$ref": "#/components/schemas/ErrorWireVersionTooLow"

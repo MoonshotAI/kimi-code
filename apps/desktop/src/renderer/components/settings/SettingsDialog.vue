@@ -34,7 +34,7 @@ import { track } from '../../lib/track';
 import DockIconPicker from './DockIconPicker.vue';
 import BrowserSettingsTab from '../browser/BrowserSettingsTab.vue';
 import { copyTextToClipboard, hasDesktopBridge, isLinuxDesktop, isMacosDesktop, isRcLocation, prefersNativeTitleBar, providerDisplayName } from '@moonshot-ai/app-core/lib';
-import { useContextInspector, useSessionMentions, useSidebarTabs } from '@moonshot-ai/app-core/composables';
+import { useContextInspector, useSessionCronPanel, useSessionMentions, useSidebarTabs } from '@moonshot-ai/app-core/composables';
 import { configStore, hostsStore, workspacesStore, modelsStore } from '@moonshot-ai/app-client/stores';
 import { useActivityRunFolding, useInlineSlashTrigger, usePasteImageAutoMention, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '@moonshot-ai/app-client';
 import { useVibrancy } from '../../composables/useVibrancy';
@@ -82,6 +82,7 @@ function onRunningSendModeChange(mode: RunningSendMode): void {
 }
 
 const { sessionMentions } = useSessionMentions();
+const { sessionCronPanel } = useSessionCronPanel();
 const desktopBridge = hasDesktopBridge();
 
 const betaMasterState = computed(() => configStore().experimentalBeta);
@@ -160,6 +161,15 @@ const sidebarTabsLockedByEnv = computed(
 );
 const sidebarTabsLocked = computed(() => sidebarTabsLockedByEnv.value || labProfilePending.value);
 
+const cronPanelFeature = computed(() => findExperimentalFeature('session_cron_panel'));
+const cronPanelToggleEnabled = computed(
+  () => cronPanelFeature.value?.enabled ?? sessionCronPanel.value,
+);
+const cronPanelLockedByEnv = computed(
+  () => cronPanelFeature.value?.source === 'env',
+);
+const cronPanelLocked = computed(() => cronPanelLockedByEnv.value || labProfilePending.value);
+
 const towerFeature = computed(() => findExperimentalFeature('tower'));
 const towerToggleEnabled = computed(
   () => towerFeature.value?.enabled ?? configStore().experimentalFlags['tower'] === true,
@@ -224,6 +234,12 @@ async function onSessionMentionsChange(on: boolean): Promise<void> {
 async function onSidebarTabsChange(on: boolean): Promise<void> {
   if (await configStore().setExperimentalFlag('sidebar_multi_tab', on)) {
     track('settings_changed', { key: 'sidebar-multi-tab', value: on ? 'on' : 'off', source_panel: 'settings' });
+  }
+}
+
+async function onSessionCronPanelChange(on: boolean): Promise<void> {
+  if (await configStore().setExperimentalFlag('session_cron_panel', on)) {
+    track('settings_changed', { key: 'session-cron-panel', value: on ? 'on' : 'off', source_panel: 'settings' });
   }
 }
 
@@ -1645,6 +1661,21 @@ defineExpose({ confirmDiscard });
                 :disabled="sidebarTabsLocked"
                 :label="t('settings.sidebarTabs')"
                 @update:model-value="onSidebarTabsChange"
+              />
+            </div>
+            <div class="row">
+              <span class="rlabel">
+                {{ t('settings.lab.sessionCronPanel') }}
+                <span class="hint">{{ t('settings.lab.sessionCronPanelHint') }}</span>
+                <span v-if="cronPanelLockedByEnv && cronPanelFeature" class="hint">
+                  {{ t('settings.lab.lockedByEnv', { env: cronPanelFeature.env }) }}
+                </span>
+              </span>
+              <Switch
+                :model-value="cronPanelToggleEnabled"
+                :disabled="cronPanelLocked"
+                :label="t('settings.lab.sessionCronPanel')"
+                @update:model-value="onSessionCronPanelChange"
               />
             </div>
             <div class="row">

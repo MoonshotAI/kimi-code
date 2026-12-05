@@ -73,3 +73,15 @@ export function humanizeCronSchedule(t: Translator, cron: string, recurring = tr
 
   return undefined;
 }
+
+export function formatCronShortTime(locale: string, value: string): string {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return value;
+  return new Intl.DateTimeFormat(locale, {
+    month: 'numeric',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).format(date);
+}

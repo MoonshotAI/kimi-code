@@ -146,6 +146,8 @@ curl -sf "${ORIGIN}/api/v1/sessions/${SID}/agents/main/turns?page_size=5" \
 
 `profile_revision` orders the agent's settings (`model`, `missing_model`, `thinking`, `permission_mode`, `plan_mode`, `swarm_mode`, `tower_mode`) across the HTTP response and the WebSocket frames, which can arrive in either order. Within one server process it increases whenever those settings change and stays the same otherwise. Apply settings from a state only when its `profile_revision` is not lower than the one already applied; take `status`, `compacting`, and the `*_available` flags from the latest state. Revisions are not persisted, so a restarted server whose clock was set back can issue lower values: when the WebSocket connection closes, forget the revisions already applied, and take the state that follows the next `subscribe` as the new baseline. Older servers omit `profile_revision`; apply their states in arrival order.
 
+Alongside `context`, `goal`, and `todo` frames, subscribing to the main agent also sends a `cron` frame (`{ jobs }`) with its scheduled tasks on subscribe and whenever tasks are added, deleted, or update their fire cursor; each frame replaces the client's task list. Subscribing resumes a dormant session and starts its cron runtime; to inspect or delete a dormant session's scheduled tasks without resuming it, use `GET /api/v1/sessions/{session_id}/cron` and `DELETE /api/v1/sessions/{session_id}/cron/{job_id}` instead.
+
 | Method & Path | Gate | Summary |
 | --- | --- | --- |
 | `GET /api/v1/healthz` / `GET /api/v1/meta` | `baseline` | Liveness probe (`{ ok: true }`) and server metadata / `product` / `capabilities` / `home_dir` (the Kimi Code data directory) |
@@ -168,6 +170,7 @@ curl -sf "${ORIGIN}/api/v1/sessions/${SID}/agents/main/turns?page_size=5" \
 | `POST /api/v1/sessions/{session_id}/steer` & `/prompts:steer` & `/prompts/{prompt_id}:abort` | `baseline` | Steer mid-turn, promote queued prompts to steers, or abort a prompt |
 | `GET /api/v1/sessions/{session_id}/interactions` | `interactions_list` | List pending `approval` and `question` interactions (`{ items }`) |
 | `POST /api/v1/sessions/{session_id}/interactions/{interaction_id}` | `baseline` | Answer a pending `approval` or `question` interaction |
+| `GET /api/v1/sessions/{session_id}/cron` & `DELETE /api/v1/sessions/{session_id}/cron/{job_id}` | `baseline` | List or delete the main agent's scheduled tasks without resuming a dormant session (`40401` missing session, `40424` missing job, `40930`–`40932` wire/lease conflicts) |
 | `GET /api/v1/sessions/{session_id}/skills` & `POST .../skills/{name}:activate` | `baseline` | List or invoke session skills |
 | `GET /api/v1/sessions/{session_id}/file-history/changes` & `/content` | `baseline` | Inspect per-turn file diffs and snapshots |
 | `POST /api/v1/files` & `GET` / `DELETE /api/v1/files/{file_id}` | `file_upload` | Upload, download, or delete prompt attachments |

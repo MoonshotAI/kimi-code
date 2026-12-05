@@ -4,6 +4,7 @@ import type {
   AppCapabilityStatus,
   AppCatalogProvider,
   AppConfig,
+  AppCronJob,
   AppEvent,
   AppHost,
   AppAgentState,
@@ -58,6 +59,7 @@ import type {
   WireCapabilityStatus,
   WireCatalogProvider,
   WireAgentState,
+  WireCronJob,
   WireMcpAuthBeginResult,
   WireMcpAuthStatus,
   WireMcpServerLocator,
@@ -689,6 +691,19 @@ export function toAppGoal(snapshot: unknown): AppGoal | null {
       remainingWallClockMs: recordNullableNumber(budget, 'remainingWallClockMs') ?? recordNullableNumber(budget, 'remaining_wall_clock_ms'),
       overBudget: budget['overBudget'] === true || budget['over_budget'] === true,
     },
+  };
+}
+
+export function toAppCronJob(wire: WireCronJob): AppCronJob {
+  return {
+    id: wire.id,
+    cron: wire.cron,
+    prompt: wire.prompt,
+    recurring: wire.recurring,
+    createdAt: wire.created_at,
+    lastFiredAt: wire.last_fired_at,
+    nextFireAt: wire.next_fire_at,
+    stale: wire.stale,
   };
 }
 

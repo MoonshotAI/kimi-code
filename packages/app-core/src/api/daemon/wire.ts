@@ -548,7 +548,23 @@ export interface WireTodoFrame extends WireAgentFrameBase {
   items: { title: string; status: 'pending' | 'in_progress' | 'done' }[];
 }
 
-export type WireAgentFeedFrame = WireAgentStateFrame | WireContextFrame | WireGoalFrame | WireTodoFrame;
+export interface WireCronJob {
+  id: string;
+  cron: string;
+  prompt: string;
+  recurring: boolean;
+  created_at: string;
+  last_fired_at: string | null;
+  next_fire_at: string | null;
+  stale: boolean;
+}
+
+export interface WireCronFrame extends WireAgentFrameBase {
+  type: 'cron';
+  jobs: WireCronJob[];
+}
+
+export type WireAgentFeedFrame = WireAgentStateFrame | WireContextFrame | WireGoalFrame | WireTodoFrame | WireCronFrame;
 
 export type WireFsKind = 'file' | 'directory' | 'symlink';
 

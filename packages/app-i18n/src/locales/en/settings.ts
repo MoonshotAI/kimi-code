@@ -103,6 +103,8 @@ export default {
     tower: 'Tower multi-agent mode',
     towerHint: 'Coordinate multiple agents on a shared objective with /tower. Takes effect after restarting Kimi Code.',
     towerPendingRestart: 'Restart Kimi Code to apply changes.',
+    sessionCronPanel: 'Session scheduled tasks',
+    sessionCronPanelHint: 'View and delete scheduled tasks for the current session in the session sidebar',
   },
   plugins: {
     localOnlyHint: 'Plugins and MCP servers apply to projects on this machine only. Projects on SSH hosts use what is set up on each host',

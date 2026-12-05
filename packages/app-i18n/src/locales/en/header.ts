@@ -39,4 +39,16 @@ export default {
   sessionInfoOpenedTabs: 'Open tabs',
   sessionInfoAvailableTabs: 'Available to open',
   sessionInfoMore: 'View more ({count})',
+  sessionInfoCron: {
+    title: 'Scheduled tasks',
+    empty: 'No scheduled tasks',
+    loading: 'Loading…',
+    loadFailed: 'Couldn’t load scheduled tasks',
+    deleteLabel: 'Delete',
+    deleteConfirmHint: 'Delete task',
+    neverRun: 'Not run yet',
+    nextRun: 'Next run',
+    lastRun: 'Last run',
+    expires: 'Expires {time}',
+  },
 };
