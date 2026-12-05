@@ -79,6 +79,7 @@ import { IProjectGitService } from '#/project/projectGit/projectGit';
 import { type FsDownloadResolved, type FsPathResolved, IProjectFsService } from './fs';
 import {
   ensureFdPath,
+  FdArgumentsRejectedError,
   suggestWithFd,
   suggestWithFdEvents,
   type FdResolution,
@@ -884,6 +885,7 @@ export class WorkspaceFsService implements IProjectFsService {
           });
         } catch (error) {
           if (signal.aborted) throw error;
+          if (error instanceof FdArgumentsRejectedError) this.fdResolution = null;
         } finally {
           lease.dispose();
         }
@@ -961,6 +963,7 @@ export class WorkspaceFsService implements IProjectFsService {
           return;
         } catch (error) {
           if (signal.aborted) throw error;
+          if (error instanceof FdArgumentsRejectedError) this.fdResolution = null;
         } finally {
           lease.dispose();
         }
