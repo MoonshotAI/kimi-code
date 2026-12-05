@@ -940,13 +940,21 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
   function retryOrGiveUp(task: PendingResume, error: unknown): void {
     if (running === task) running = undefined;
     const currentNow = now();
-    const delay = QUOTA_AUTO_RESUME_RETRY_DELAYS_MS[task.retryAttempt];
-    if (delay === undefined || isExpired(task, currentNow) || isExpired(task, currentNow + delay)) {
+    const backoff = QUOTA_AUTO_RESUME_RETRY_DELAYS_MS[task.retryAttempt];
+    if (backoff === undefined || isExpired(task, currentNow)) {
       task.cancelled = true;
       releaseStoredReservation(task);
       host.onGiveUp?.(task.sessionId, error);
       return;
     }
+    const remainingMs = expiryDeadlineMs(task) - currentNow;
+    if (remainingMs <= 1) {
+      task.cancelled = true;
+      releaseStoredReservation(task);
+      host.onGiveUp?.(task.sessionId, error);
+      return;
+    }
+    const delay = Math.min(backoff, remainingMs > 1_000 ? remainingMs - 1_000 : remainingMs - 1);
     task.retryAttempt += 1;
     pending = task;
     startWatchdog();

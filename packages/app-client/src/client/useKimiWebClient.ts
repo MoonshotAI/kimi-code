@@ -990,11 +990,41 @@ function quotaResumePinKey(sessionId: string, failedTurnId: string): string {
   return `${sessionId}:${failedTurnId}`;
 }
 
+function localQuotaResumeModelAtTurnStart(sessionId: string): string | undefined {
+  const agent = agentStatesStore().stateOf(sessionId, MAIN_AGENT_ID);
+  const fromAgent = agent?.missingModel ?? agent?.model;
+  if (fromAgent !== undefined && fromAgent !== '') return fromAgent;
+  const listedModel = rawState.sessions.find((s) => s.id === sessionId)?.model;
+  return listedModel === '' ? undefined : listedModel;
+}
+
+async function fetchQuotaResumeTurnStartPin(
+  sessionId: string,
+  hostId: string | undefined,
+  localStartModel: string | undefined,
+): Promise<QuotaResumeIdentity | null> {
+  const [identity, serverStartModel] = await Promise.all([
+    fetchQuotaResumeIdentity(hostId),
+    getDeviceApi(hostId)
+      .getSessionProfile(sessionId, { background: true })
+      .then(({ agent }) => agent.missingModel ?? agent.model ?? '')
+      .catch((): undefined => undefined),
+  ]);
+  if (identity.kind !== 'ok') return identity;
+  if (serverStartModel !== undefined && localStartModel !== undefined && serverStartModel !== localStartModel) {
+    return null;
+  }
+  const model = serverStartModel ?? localStartModel;
+  if (model === undefined) return null;
+  return { ...identity, model };
+}
+
 function pinQuotaResumeIdentity(sessionId: string, failedTurnId: string): void {
   const hostId = chatHostId(sessionId);
   const key = quotaResumePinKey(sessionId, failedTurnId);
+  const localStartModel = localQuotaResumeModelAtTurnStart(sessionId);
   quotaResumeIdentityPins.delete(key);
-  quotaResumeIdentityPins.set(key, fetchQuotaResumeIdentity(hostId));
+  quotaResumeIdentityPins.set(key, fetchQuotaResumeTurnStartPin(sessionId, hostId, localStartModel));
   if (quotaResumeIdentityPins.size > QUOTA_RESUME_PIN_LIMIT) {
     for (const pinnedKey of quotaResumeIdentityPins.keys()) {
       if (pinnedKey === activeQuotaResumePinKey || admittingQuotaResumePinKeys.has(pinnedKey)) continue;
@@ -1048,23 +1078,24 @@ async function captureQuotaResumeIdentityKey(
   const key = quotaResumePinKey(sessionId, failedTurnId);
   const pin = quotaResumeIdentityPins.get(key);
   const pinned = pin === undefined ? null : await pin;
-  if (pinned === null || pinned === undefined || pinned.kind !== 'ok') return undefined;
+  if (pinned === null || pinned === undefined || pinned.kind !== 'ok' || pinned.model === undefined) {
+    return undefined;
+  }
   const api = getDeviceApi(chatHostId(sessionId));
-  let model: string | undefined;
-  for (let attempt = 0; attempt < 2 && model === undefined; attempt += 1) {
+  let failureModel: string | undefined;
+  for (let attempt = 0; attempt < 2 && failureModel === undefined; attempt += 1) {
     try {
       const { agent } = await api.getSessionProfile(sessionId, { background: true });
-      model = agent.missingModel ?? agent.model ?? '';
+      failureModel = agent.missingModel ?? agent.model ?? '';
     } catch {
-      model = undefined;
+      failureModel = undefined;
     }
   }
-  if (model === undefined) {
+  if (failureModel === undefined || failureModel !== pinned.model) {
     quotaResumeIdentityPins.delete(key);
     return undefined;
   }
-  quotaResumeIdentityPins.set(key, Promise.resolve({ ...pinned, model }));
-  return JSON.stringify([pinned.userId, pinned.workspaceKey, model]);
+  return JSON.stringify([pinned.userId, pinned.workspaceKey, pinned.model]);
 }
 
 function restoreQuotaResumeIdentityPin(
@@ -1335,7 +1366,8 @@ async function submitQuotaAutoResume(
       (chatHostId(sessionId) === undefined && authStore().switchingWorkspaceKey !== null);
     if (profilePending()) continue;
     const second = await readQuotaResumeRemoteSnapshot(sessionId, input.turnId, input.promptId);
-    if (second === null || !isSameQuotaResumeSnapshot(first, second) || !stillSubmittable()) return false;
+    if (second === null || !stillSubmittable()) return false;
+    if (!isSameQuotaResumeSnapshot(first, second)) continue;
     if (!profilePending()) {
       finalChecksPassed = true;
       break;
