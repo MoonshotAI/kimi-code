@@ -78,6 +78,7 @@ export class StreamingUIController {
   private pendingThinkingFlush = false;
   private readonly clock: RenderClock;
   readonly pendingToolCallFlushIds = new Set<string>();
+  readonly backgroundNotificationTurnIds = new Set<string>();
 
   // ---------------------------------------------------------------------------
   // Streaming runtime state (private — accessed via semantic methods below)

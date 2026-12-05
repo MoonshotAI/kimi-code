@@ -13,6 +13,7 @@ import { TurnTimeline } from '#/tui/utils/turn-timeline';
 function makeStreamingUIStub() {
   return {
     timeline: new TurnTimeline(),
+    backgroundNotificationTurnIds: new Set<string>(),
     getToolComponent: jest.fn(() => undefined),
     getActiveToolCall: jest.fn(() => undefined),
     onToolCallStart: jest.fn(),
@@ -397,6 +398,26 @@ describe('SessionEventHandler — task-notification turn anchoring', () => {
 
     expect(host.moveTranscriptEntryToEnd).toHaveBeenCalledWith(appendedEntries(host)[0]);
     expect(appendedEntries(host)).toHaveLength(1);
+  });
+
+  it('records task notification turnIds while leaving user turns countable', () => {
+    const host = makeHost();
+    const handler = new SessionEventHandler(host);
+
+    handler.handleEvent(taskNotificationTurnEvent('task-p2', 'completed'), jest.fn());
+    handler.handleEvent(
+      {
+        sessionId: 's1',
+        agentId: 'main',
+        type: 'turn.started',
+        turnId: 3,
+        origin: { kind: 'user' },
+      } as unknown as Event,
+      jest.fn(),
+    );
+
+    expect(host.streamingUI.backgroundNotificationTurnIds.has('2')).toBe(true);
+    expect(host.streamingUI.backgroundNotificationTurnIds.has('3')).toBe(false);
   });
 
   it('mounts a terminal card at the notification turn start when the agent left none', () => {

@@ -527,6 +527,7 @@ export class SessionEventHandler {
       this.host.noteSessionTurnStarted();
     }
     if (event.origin?.kind === 'task') {
+      this.host.streamingUI.backgroundNotificationTurnIds.add(String(event.turnId));
       this.anchorTaskNotificationTurn(event.origin.taskId, event.origin.status);
     }
     this.clearAgentSwarmProgress();

@@ -257,7 +257,8 @@ tests/e2e/surfaces/renderer.ts
 # lock suites.
 packages/agent-core-v2/src/persistence/backends/node-fs/processLiveness.ts
 packages/agent-core-v2/test/_base/utils/processLiveness.test.ts
-# More Playwright e2e specs from the suite this fork does not carry (#5707, #5586).
+# More Playwright e2e specs from the suite this fork does not carry (#5707, #5586, #5808).
 tests/e2e/scenarios/layout/narrow-window-keeps-steer-tip-aligned.spec.ts
 tests/e2e/scenarios/turn/steer-tip-aligns-with-composer-under-work-pills.spec.ts
 tests/e2e/scenarios/config/stop-hook-continuation-reaches-acp-editor.spec.ts
+tests/e2e/scenarios/turn/background-notifications-do-not-trim-the-earlier-turn.spec.ts
