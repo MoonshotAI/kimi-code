@@ -16,7 +16,7 @@ import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices } from '#/_base/di/test';
@@ -708,86 +708,18 @@ describe('WorktreeService', () => {
       expect(branches(repo)).toEqual(['main']);
     });
 
-    it.skipIf(isWindows)('probe: a cancelled create leaves no registration across cancel timings', async () => {
+    it.skipIf(isWindows)('leaves no registration behind when git cannot remove the half-written worktree', async () => {
       const hook = join(repo, '.git', 'hooks', 'post-checkout');
-      writeFileSync(hook, '#!/bin/sh\nsleep 30\n');
+      writeFileSync(hook, '#!/bin/sh\nrm -f .git\nexit 1\n');
       chmodSync(hook, 0o755);
-      type GitCall = (args: readonly string[], cwd: string, options?: unknown) => Promise<{ exitCode: number; stdout: string; stderr: string }>;
-      const proto = WorktreeService.prototype as unknown as { git: GitCall };
-      const original = proto.git;
-      const calls: string[] = [];
-      let abortedAt = 0;
-      const since = (): string => `${String(abortedAt === 0 ? -1 : Date.now() - abortedAt)}ms`;
-      const spy = vi.spyOn(proto, 'git').mockImplementation(async function (this: unknown, args, cwd, options) {
-        const tracked = args[0] === 'update-ref' || (args[0] === 'worktree' && args[1] !== 'list');
-        if (tracked) calls.push(`start@${since()} ${args.join(' ')}`);
-        try {
-          const result = await original.call(this, args, cwd, options);
-          if (tracked) calls.push(`end@${since()} ${args.slice(0, 2).join(' ')} -> ${String(result.exitCode)} ${result.stderr.trim().slice(0, 300)}`);
-          return result;
-        } catch (error) {
-          if (tracked) calls.push(`throw@${since()} ${args.slice(0, 2).join(' ')} -> ${error instanceof Error ? error.message : String(error)}`);
-          throw error;
-        }
-      });
-      const delays = [0, 0, 0, 0, 1, 1, 2, 3, 5, 8, 12, 20, 30, 50, 80, 120, 200];
-      const problems: string[] = [];
-      try {
-        for (let round = 0; round < 3; round++) {
-          for (const [index, delay] of delays.entries()) {
-            const name = `cancelled-${String(round)}-${String(index)}`;
-            calls.length = 0;
-            abortedAt = 0;
-            const controller = new AbortController();
-            let aborted = false;
-            const outputs: string[] = [];
-            const outcome = await service
-              .create(
-                { cwd: repo, name, branch: `${name}-branch` },
-                {
-                  signal: controller.signal,
-                  onEvent: (event) => {
-                    if (event.type !== 'output') return;
-                    outputs.push(`${since()} ${event.text.trim().slice(0, 120)}`);
-                    if (aborted) return;
-                    aborted = true;
-                    setTimeout(() => {
-                      abortedAt = Date.now();
-                      controller.abort();
-                    }, delay);
-                  },
-                },
-              )
-              .then(
-                () => 'created',
-                (error: unknown) => (error instanceof Error2 ? error.code : `non-Error2: ${String(error)}`),
-              );
-            const path = join(kimiDir(), name);
-            const listed = git(repo, 'worktree', 'list', '--porcelain');
-            const leftover = listed.split('\n').some((line) => line === `worktree ${path}`);
-            const branchLeft = branches(repo).includes(`${name}-branch`);
-            if (outcome !== 'worktree.cancelled' || leftover || existsSync(path) || branchLeft) {
-              const adminDir = join(repo, '.git', 'worktrees', name);
-              const admin = existsSync(adminDir)
-                ? readdirSync(adminDir).map((file) => {
-                    const full = join(adminDir, file);
-                    const stat = statSync(full);
-                    if (!stat.isFile()) return `${file}/`;
-                    return file === 'index' ? `index (${String(stat.size)} bytes)` : `${file}=${JSON.stringify(readFileSync(full, 'utf8').slice(0, 200))}`;
-                  })
-                : ['<no admin dir>'];
-              const retry = spawnSync('git', ['worktree', 'remove', '--force', '--force', path], { cwd: repo, encoding: 'utf8' });
-              problems.push(JSON.stringify({ delay, outcome, leftover, pathExists: existsSync(path), branchLeft, outputs, calls: [...calls], listed, admin, retry: `${String(retry.status)} ${retry.stderr.trim()}` }, null, 1));
-              git(repo, 'worktree', 'prune');
-            }
-          }
-        }
-      } finally {
-        spy.mockRestore();
-      }
-      console.log(`probe: ${String(problems.length)} problem(s) over ${String(delays.length * 3)} cancels, ${git(repo, '--version')}`);
-      expect(problems).toEqual([]);
-    }, 120_000);
+
+      const error = await failure(create({ name: 'broken', branch: 'broken-branch' }));
+
+      expect(error.code).toBe('worktree.git_failed');
+      expect(existsSync(join(kimiDir(), 'broken'))).toBe(false);
+      expect(registeredPaths(repo)).toEqual([realRepo]);
+      expect(branches(repo)).toEqual(['main']);
+    });
 
     it('honors a cancel that lands after git worktree add finished', async () => {
       const controller = new AbortController();
