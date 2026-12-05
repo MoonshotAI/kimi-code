@@ -209,9 +209,16 @@ packages/kap-server/test/search/searchService.test.ts
 # packages/agent-core-v2/test/agent/loop/toolAdapter.test.ts.
 packages/agent-core-v2/test/agent/loop/machineTools.test.ts
 # Upstream's Playwright e2e suite is not carried; equivalent coverage lives in
-# the package-level scenario and e2e tests.
+# the package-level scenario and e2e tests. Its workflow and the suite files
+# upstream #5750 touched belong to the same omission.
 tests/e2e/scenarios/cache/catalog.yaml
 tests/e2e/scenarios/files/file-tool-cards-survive-restart.spec.ts
+tests/e2e/AGENTS.md
+tests/e2e/playwright.config.ts
+tests/e2e/support/run-summary.ts
+tests/e2e/support/verbs.ts
+tests/e2e/surfaces/tui.ts
+.github/workflows/e2e.yml
 # Upstream's ProgramMcpSets suite was reorganized into this fork's
 # programMcp.test.ts / projectMcp.test.ts during the 2.7 port; the source
 # arbitration itself is carried in session/mcp/mcpSource.ts.
