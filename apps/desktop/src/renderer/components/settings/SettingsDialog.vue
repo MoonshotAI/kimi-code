@@ -1540,13 +1540,18 @@ defineExpose({ confirmDiscard });
                 :model-value="externalSessionSyncEnabled"
                 :label="t('settings.syncTuiSession')"
                 @update:model-value="setExternalSessionSyncEnabled"
+              />
+            </div>
+            <div class="row">
+              <span class="rlabel">
                 {{ t('settings.inlineSlashTrigger') }}
                 <span class="hint">{{ t('settings.inlineSlashTriggerHint') }}</span>
               </span>
               <Switch
                 :model-value="inlineSlashTrigger"
                 :label="t('settings.inlineSlashTrigger')"
-                @update:model-value="setInlineSlashTrigger"              />
+                @update:model-value="setInlineSlashTrigger"
+              />
             </div>
             </div>
           </section>

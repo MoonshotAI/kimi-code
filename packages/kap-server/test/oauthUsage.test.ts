@@ -348,7 +348,7 @@ describe('server-v2 /api/v1/oauth/workspaces and /switch', () => {
   }
 
   it('lists personal and business workspaces in snake_case wire format', async () => {
-    const listManagedWorkspaces = mock(() => ({
+    const listManagedWorkspaces = mock(async () => ({
       kind: 'ok' as const,
       workspaces: [
         {
