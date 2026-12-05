@@ -112,6 +112,18 @@ const TURN_AGENT_BUSY_CODE = 'turn.agent_busy';
 const SESSION_OCCUPIED_CODE = 'session.occupied';
 const SESSION_STALE_CODE = 'session.stale';
 
+const AGENT_STARTED_ORIGIN_KINDS: ReadonlySet<string> = new Set([
+  'task',
+  'cron_job',
+  'cron_missed',
+  'system_trigger',
+]);
+
+function isAgentStartedOrigin(origin: unknown): boolean {
+  if (typeof origin !== 'object' || origin === null || !('kind' in origin)) return false;
+  return typeof origin.kind === 'string' && AGENT_STARTED_ORIGIN_KINDS.has(origin.kind);
+}
+
 /**
  * Map a prompt-launch rejection (from `agent.prompt` / `agent.activateSkill`)
  * to the JSON-RPC error the client sees.
@@ -242,7 +254,7 @@ export class AcpSession {
    * driver: its events are streamed, a new editor prompt is rejected as busy
    * while it runs, and its end clears this id instead of settling a driver.
    */
-  private taskNotificationTurnId: number | undefined;
+  private agentStartedTurnId: number | undefined;
   /**
    * Abort markers of prompts still in their pre-turn image-compression phase
    * (no turn launched yet, so `agent.cancel` has nothing to cancel).
@@ -355,8 +367,7 @@ export class AcpSession {
         if (mode !== undefined && mode !== this.currentModeId) void this.publishMode(mode);
       }),
       events.on('turn.started', ({ turnId, origin }) => {
-        if (typeof origin !== 'object' || origin === null) return;
-        if ('kind' in origin && origin.kind === 'task') this.taskNotificationTurnId = turnId;
+        if (isAgentStartedOrigin(origin)) this.agentStartedTurnId = turnId;
       }),
       events.on('assistant.delta', (event) => {
         this.dispatchTurnEvent(event.turnId, () => {
@@ -734,7 +745,7 @@ export class AcpSession {
    * rather than queue behind it.
    */
   private assertNoActiveTurn(): void {
-    if (this.taskNotificationTurnId !== undefined) {
+    if (this.agentStartedTurnId !== undefined) {
       throw RequestError.invalidRequest(
         { code: TURN_AGENT_BUSY_CODE },
         'another turn is already in progress',
@@ -828,7 +839,7 @@ export class AcpSession {
    * turn or the driver has settled.
    */
   private dispatchTurnEvent(turnId: number, dispatch: () => void): void {
-    if (this.taskNotificationTurnId === turnId) {
+    if (this.agentStartedTurnId === turnId) {
       dispatch();
       return;
     }
@@ -1149,8 +1160,8 @@ export class AcpSession {
   private onTurnEnded(event: AgentEventPayloads['turn.ended']): void {
     this.terminalsAwaitingCall.length = 0;
     this.forgetTurnToolCalls(event.turnId);
-    if (event.turnId === this.taskNotificationTurnId) {
-      this.taskNotificationTurnId = undefined;
+    if (event.turnId === this.agentStartedTurnId) {
+      this.agentStartedTurnId = undefined;
       void this.emitUsageUpdate();
       return;
     }
@@ -1244,7 +1255,7 @@ export class AcpSession {
     driver.cancelRequested = true;
     const turnId = driver.turnId;
     if (turnId === undefined) {
-      if (this.taskNotificationTurnId !== undefined) return;
+      if (this.agentStartedTurnId !== undefined) return;
       void this.agent.cancel().catch((error) => {
         log.warn('acp: cancel (unaddressed) failed', {
           sessionId: this.sessionId,

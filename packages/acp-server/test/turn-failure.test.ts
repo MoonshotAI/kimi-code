@@ -11,7 +11,7 @@ import {
   type HomeFixtures,
   type ModelFixtures,
 } from '@moonshot-ai/testkit/bun';
-import { writeKimiConfig } from '@moonshot-ai/testkit/fixtures';
+import { mergeKimiConfig, writeKimiConfig, type KimiConfig } from '@moonshot-ai/testkit/fixtures';
 import { agent, fakeModelConfig, finishWith, held, httpError, read, say } from '@moonshot-ai/testkit/model';
 
 import { AcpSession } from '../src/session';
@@ -43,11 +43,14 @@ function test(name: string, run: (fixtures: Fixtures) => Promise<void>, timeout 
 
 async function inAcpSession(
   fixtures: Fixtures,
-  loopControl: Readonly<Record<string, number>>,
+  config: KimiConfig,
   run: (client: TestClient, sessionId: string) => Promise<void>,
 ): Promise<void> {
   await fixtures.model.listen();
-  await writeKimiConfig(fixtures.testHome.dataDir, { ...fakeModelConfig(fixtures.model), loopControl });
+  await writeKimiConfig(
+    fixtures.testHome.dataDir,
+    mergeKimiConfig(fakeModelConfig(fixtures.model), config),
+  );
   const client = await createTestClient({ homeDir: fixtures.testHome.dataDir });
   try {
     await client.send('initialize', { protocolVersion: 1, clientCapabilities: {} });
@@ -115,7 +118,7 @@ describe('how session/prompt answers a turn that ended', () => {
     const notes = join(testHome.workspace, 'notes.txt');
     await writeFile(notes, 'Step one.\n');
     model.script(read(notes));
-    await inAcpSession({ model, testHome }, { max_steps_per_turn: 1 }, async (client, sessionId) => {
+    await inAcpSession({ model, testHome }, { loopControl: { max_steps_per_turn: 1 } }, async (client, sessionId) => {
       expect(await promptAnswer(client, sessionId, 'Keep going.')).toMatchObject({
         error: {
           code: -32603,
@@ -214,6 +217,38 @@ test('streams a background task notification between editor prompts', async ({ m
   });
 });
 
+test('streams the turn a blocking Stop hook continues between editor prompts', async ({ model, testHome }) => {
+  const answer = 'The parser reads tokens.';
+  const continued = 'I touched no files.';
+  const reason = 'Also list the files you touched.';
+  const decision = JSON.stringify({
+    hookSpecificOutput: { permissionDecision: 'deny', permissionDecisionReason: reason },
+  });
+  const stopHook = `bun -e "console.log(JSON.stringify(${decision.replaceAll('"', "'")}))"`;
+  model.script(say(answer), say(continued));
+
+  await inAcpSession({ model, testHome }, { hooks: [{ event: 'Stop', command: stopHook }] }, async (client, sessionId) => {
+    const usageUpdates = () =>
+      client
+        .sessionUpdates()
+        .map(({ params }) => params as SessionNotification)
+        .filter((params) => params.sessionId === sessionId)
+        .filter((params) => params.update.sessionUpdate === 'usage_update');
+
+    expect(await promptAnswer(client, sessionId, 'Describe the parser.')).toEqual({
+      result: { stopReason: 'end_turn' },
+    });
+    await poll(() => {
+      expect(usageUpdates()).toHaveLength(2);
+    });
+    expect(agentText(client, sessionId)).toBe(answer + continued);
+    expect(model.requests('main')).toHaveLength(2);
+    expect(model.requests('main')[1]?.texts('user').join('\n')).toContain(reason);
+    // The Stop hook child still holds the fixture directory when the test ends on Windows.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  });
+});
+
 describe('a turn that fails after the editor asked to cancel it', () => {
   interface Launched {
     readonly turn_id: number;
@@ -233,7 +268,7 @@ describe('a turn that fails after the editor asked to cancel it', () => {
     const session = Object.create(AcpSession.prototype) as AcpSession;
     const internals = session as unknown as {
       driver?: { turnId?: number };
-      taskNotificationTurnId?: number;
+      agentStartedTurnId?: number;
       onTurnEnded(event: unknown): void;
     };
     Object.assign(session as unknown as Record<string, unknown>, {
@@ -263,7 +298,7 @@ describe('a turn that fails after the editor asked to cancel it', () => {
       cancels,
       promptSent: () => launch !== undefined,
       startTaskNotification: (turnId) => {
-        internals.taskNotificationTurnId = turnId;
+        internals.agentStartedTurnId = turnId;
       },
       launch: (launched) => {
         if (launch === undefined) throw new Error('the session has not launched a turn yet');
