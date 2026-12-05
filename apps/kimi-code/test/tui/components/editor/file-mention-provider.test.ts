@@ -624,6 +624,21 @@ describe('FileMentionProvider', () => {
     );
   });
 
+  it('describes filesystem fallback @ mentions by the path they insert: relative in cwd, absolute in additionalDirs', async () => {
+    mkdirSync(join(workDir, 'src'), { recursive: true });
+    writeFileSync(join(workDir, 'src', 'beta.ts'), 'export {};');
+    const extraDir = createExtraDir();
+    writeFileSync(join(extraDir, 'beta-extra.ts'), 'export {};');
+    const provider = new FileMentionProvider([], workDir, NO_FD, [extraDir]);
+
+    const result = await provider.getSuggestions(['@beta'], 0, 5, { signal: ctrl() });
+
+    expect(result).not.toBeNull();
+    const described = result!.items.map((item) => [item.label, item.description]);
+    expect(described).toContainEqual(['beta.ts', 'src/beta.ts']);
+    expect(described).toContainEqual(['beta-extra.ts', join(extraDir, 'beta-extra.ts').replaceAll('\\', '/')]);
+  });
+
   it('deduplicates cwd and additionalDir candidates by absolute path', async () => {
     const extraDir = join(workDir, 'extra');
     mkdirSync(join(extraDir, 'src'), { recursive: true });
@@ -633,9 +648,7 @@ describe('FileMentionProvider', () => {
     const result = await provider.getSuggestions(['@overlap'], 0, 8, { signal: ctrl() });
 
     expect(result).not.toBeNull();
-    const overlapItems = result!.items.filter(
-      (item) => item.description === join(extraDir, 'src', 'Overlap.ts').replaceAll('\\', '/'),
-    );
+    const overlapItems = result!.items.filter((item) => item.label === 'Overlap.ts');
     expect(overlapItems).toHaveLength(1);
     expect(overlapItems[0]?.value).toBe('@extra/src/Overlap.ts');
   });
