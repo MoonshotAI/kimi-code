@@ -4,6 +4,8 @@ export interface NativeWindowInspection {
   exStyle: number;
   topClass: string;
   style: number;
+  window?: { x: number; y: number; width: number; height: number };
+  monitor?: { x: number; y: number; width: number; height: number };
 }
 
 export function parseNativeWindowInspection(stdout: string): NativeWindowInspection {

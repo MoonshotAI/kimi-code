@@ -3183,7 +3183,7 @@
     "apps/desktop/src/main/browser/browser-user-agent-sync.ts": 3,
     "apps/desktop/src/main/browser/browser-view.ts": 6,
     "apps/desktop/src/main/release/updater.ts": 5,
-    "apps/desktop/src/main/screenshot/controller.ts": 3,
+    "apps/desktop/src/main/screenshot/controller.ts": 2,
     "apps/desktop/src/main/screenshot/screenshot-output.ts": 1,
     "apps/desktop/src/main/server/backend-process.ts": 1,
     "apps/desktop/src/main/shell/shortcuts.ts": 1,
