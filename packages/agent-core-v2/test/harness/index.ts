@@ -15,6 +15,7 @@ export {
   InMemoryWireRecordPersistence,
   logServices,
   mcpServices,
+  MOCK_PROVIDER,
   modelProviderOptionServices,
   modelProviderServices,
   permissionModeServices,

@@ -258,6 +258,7 @@ import {
   reportResumeCheck,
   resumeBreak,
   RESUME_CHECK_PROMPT,
+  RESUMED_AGENT_COMPACTED,
   SentRequestLog,
   tailDifference,
   turnEndOf,
@@ -275,7 +276,7 @@ import { IProviderCatalogService, ProviderCatalogService } from '#/provider-cata
 
 const TEST_HOME_DIR = '/nonexistent';
 
-const MOCK_PROVIDER = {
+export const MOCK_PROVIDER = {
   type: 'kimi',
   apiKey: 'test-key',
   baseUrl: 'https://api.example.test/v1',
@@ -2206,7 +2207,7 @@ export class AgentTestContext {
     try {
       await resumed.restorePersisted();
       const liveTools = this.agent.accessor.get(IAgentToolRegistryService);
-      const resumedTools = resumed.agent.accessor.get(IAgentToolRegistryService);
+      const resumedTools = resumed.get(IAgentToolRegistryService);
       for (const [name, { tool, options }] of this.testTools) {
         if (liveTools.resolve(name) === tool && resumedTools.resolve(name) === undefined) resumedTools.register(tool, options);
       }
@@ -2246,7 +2247,7 @@ export class AgentTestContext {
       outcome = 'compared';
       if (live !== undefined && resumed !== undefined) {
         const found = await resumeBreak(baseline, live, resumed);
-        if (found !== undefined) breaks.push(found);
+        if (found !== undefined) breaks.push(twin.resumedCompactedAlone ? `${found} ${RESUMED_AGENT_COMPACTED}` : found);
         if (reportingResumeChecks()) tail = await tailDifference(live, resumed);
       } else if (live !== resumed) {
         breaks.push(`After the same prompt, the ${live === undefined ? 'live' : 'resumed'} agent sent no main request and the other one did.`);
@@ -2267,13 +2268,15 @@ export class AgentTestContext {
     if (breaks.length > 0) throw new Error([...breaks, RESUME_CHECK_HELP].join('\n'));
   }
 
-  private async sendTwinPrompts(): Promise<{ readonly live: SentRequest | undefined; readonly resumed: SentRequest | undefined; readonly liveEnded: string } | undefined> {
+  private async sendTwinPrompts(): Promise<{ readonly live: SentRequest | undefined; readonly resumed: SentRequest | undefined; readonly liveEnded: string; readonly resumedCompactedAlone: boolean } | undefined> {
     const liveFrom = this.requestLog.sent.length;
     this.requestLog.redirect(parkedEndpoint);
     const model = createTwinModel();
     const store = this.agent.accessor.get(IAppendLogStore);
     const deadline = new TwinDeadline();
     let resumed: AgentTestContext | undefined;
+    const compacted = new Set<AgentTestContext>();
+    const watching: { dispose(): void }[] = [];
     vi.useFakeTimers({ toFake: ['Date'], now: Date.now() });
     try {
       try {
@@ -2284,6 +2287,7 @@ export class AgentTestContext {
       if (this.liveAgentBusy()) return undefined;
       await deadline.within('the resumed agent to settle after the restore', resumed.context.settled());
       const resumedFrom = resumed.requestLog.sent.length;
+      for (const agent of [this, resumed]) watching.push(agent.get(IAgentFullCompactionService).onDidFinishCompaction(() => compacted.add(agent)));
       this.requestLog.redirect(model);
       if (store instanceof PersistenceAppendLogStore) store.divert([]);
       this.telemetryMuted = true;
@@ -2294,8 +2298,9 @@ export class AgentTestContext {
       await this.drainWirePersistence();
       const resumedLoop = resumed.context;
       await deadline.within("the resumed agent's turn to end", resumed.rpc.prompt({ input: [{ type: 'text', text: RESUME_CHECK_PROMPT }] }).then(() => resumedLoop.settled()));
-      return { live: this.requestLog.firstMainFrom(liveFrom), resumed: resumed.requestLog.firstMainFrom(resumedFrom), liveEnded: turnEndOf(liveEnded) };
+      return { live: this.requestLog.firstMainFrom(liveFrom), resumed: resumed.requestLog.firstMainFrom(resumedFrom), liveEnded: turnEndOf(liveEnded), resumedCompactedAlone: compacted.has(resumed) && !compacted.has(this) };
     } finally {
+      for (const watch of watching) watch.dispose();
       deadline.clear();
       this.requestLog.redirect(parkedEndpoint);
       vi.useRealTimers();
