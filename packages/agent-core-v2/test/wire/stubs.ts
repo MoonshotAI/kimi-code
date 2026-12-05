@@ -2,7 +2,9 @@ import { SyncDescriptor } from '#/_base/di/descriptors';
 import { toDisposable } from '#/_base/di/lifecycle';
 import type { ServiceRegistration, TestInstantiationService } from '#/_base/di/test';
 import { Event } from '#/_base/event';
-import { ILogService } from '#/_base/log/log';
+import { ILogService, noopLogService } from '#/_base/log/log';
+import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
+import { stubManagedPolicyService } from '../app/managedPolicy/stubs';
 import { IAgentBlobService } from '#/agent/blob/agentBlobService';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';
@@ -66,17 +68,7 @@ const noopEventBus: IEventBus = {
   subscribe: () => toDisposable(() => {}),
 };
 
-export const noopLogger: ILogService = {
-  _serviceBrand: undefined,
-  level: 'off',
-  error: () => {},
-  warn: () => {},
-  info: () => {},
-  debug: () => {},
-  child: () => noopLogger,
-  setLevel: () => {},
-  flush: async () => {},
-};
+export { noopLogService as noopLogger } from '#/_base/log/log';
 
 export function testWireScope(scope: string, journal: string): string {
   return `${scope}/${journal}`;
@@ -106,14 +98,14 @@ export function registerTestAgentWire(
   ix.set(IAppendLogStore, dependencies.log ?? noopLog);
   ix.set(IAgentBlobService, dependencies.blob ?? noopBlob);
   ix.set(IEventBus, dependencies.eventBus ?? noopEventBus);
-  if (dependencies.storage !== undefined) {
-    ix.stub(IFileSystemStorageService, dependencies.storage);
-  }
-  if (dependencies.logger !== undefined) {
-    ix.stub(ILogService, dependencies.logger);
-  }
-  if (dependencies.telemetry !== undefined) {
-    ix.stub(ITelemetryService, dependencies.telemetry);
+  ix.stub(
+    IFileSystemStorageService,
+    dependencies.storage ?? ix.get(IFileSystemStorageService) ?? new InMemoryStorageService(),
+  );
+  ix.stub(ILogService, dependencies.logger ?? ix.get(ILogService) ?? noopLogService);
+  ix.stub(ITelemetryService, dependencies.telemetry ?? ix.get(ITelemetryService) ?? noopTelemetryService);
+  if (ix.get(IManagedPolicyService) === undefined) {
+    ix.stub(IManagedPolicyService, stubManagedPolicyService());
   }
   const previousContext = ix.set(ISessionContext, stubSessionContext());
   if (previousContext !== undefined) {
@@ -126,6 +118,9 @@ export function registerTestAgentWire(
   ix.set(IWireService, new SyncDescriptor(WireService));
   const eventBus = ix.get(IEventBus);
   if (typeof (eventBus as Partial<ISessionEventBus>).activateAgent === 'function') {
+    if (ix.get(ISessionEventBus) === undefined) {
+      ix.stub(ISessionEventBus, eventBus as ISessionEventBus);
+    }
     (eventBus as ISessionEventBus).activateAgent(agentScope.agentContext);
   }
   return ix.get(IWireService);
@@ -141,8 +136,9 @@ export function registerTestAgentWireServices(
   registration.defineInstance(IAgentBlobService, noopBlob);
   registration.defineInstance(IEventBus, noopEventBus);
   registration.defineInstance(IFileSystemStorageService, new InMemoryStorageService());
-  registration.defineInstance(ILogService, noopLogger);
+  registration.defineInstance(ILogService, noopLogService);
   registration.defineInstance(ITelemetryService, noopTelemetryService);
+  registration.defineInstance(IManagedPolicyService, stubManagedPolicyService());
   registration.defineInstance(ISessionContext, stubSessionContext());
   registration.defineInstance(ISessionLockService, new InMemorySessionLockService());
   registration.defineInstance(IAgentStateService, new AgentStateService());

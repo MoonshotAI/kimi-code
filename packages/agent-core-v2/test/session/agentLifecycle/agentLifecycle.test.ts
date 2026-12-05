@@ -245,6 +245,7 @@ describe('AgentLifecycleService', () => {
     disposables = new DisposableStore();
     ix = disposables.add(new TestInstantiationService());
     ix.stub(IManagedPolicyService, stubManagedPolicyService());
+    ix.stub(IKosongConfigService, { _serviceBrand: undefined, ready: Promise.resolve() });
     ix.set(ISessionStateService, new SessionStateService());
     ix.set(IAgentStateService, new AgentStateService());
     ix.stub(IAgentEnvironmentOverlay, {

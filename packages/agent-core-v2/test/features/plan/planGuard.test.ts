@@ -30,6 +30,9 @@ import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
+import { BlobStoreService } from '#/persistence/backends/node-fs/blobStoreService';
+import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
+import { IBlobStore } from '#/persistence/interface/blobStore';
 import { ToolAccesses } from '#/tool/toolContract';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 
@@ -222,6 +225,7 @@ describe('AgentPlanService plan-guard listener', () => {
         reg.defineInstance(IAgentPermissionModeService, stubPermissionModeService(() => mode));
         reg.defineInstance(ITelemetryService, recordingTelemetry(records));
         reg.defineInstance(IAgentStateService, new AgentStateService());
+        reg.defineInstance(IBlobStore, new BlobStoreService(new InMemoryStorageService()));
         reg.define(IAgentPlanService, AgentPlanService);
       },
     });

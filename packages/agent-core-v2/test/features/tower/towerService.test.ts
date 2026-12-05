@@ -38,6 +38,10 @@ import {
   towerEnterFailureMessage,
   type TowerEnterFailure,
 } from '#/features/tower/tower';
+import { ITowerRateLimitService } from '#/features/tower/towerRateLimit';
+import { TowerRateLimitService } from '#/features/tower/towerRateLimitService';
+import { ISessionSubagentService } from '#/session/subagent/subagent';
+import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
 import { _setTowerFeatureAssembledForTests, TOWER_TOOL_CONTRIBUTIONS } from '#/features/tower/towerFeature';
 import {
   AgentTowerService,
@@ -77,6 +81,7 @@ import { ToolAccesses } from '#/tool/toolContract';
 import { AGENT_WIRE_RECORD_KEY, type WireRecord } from '#/wire/record';
 
 import { stubToolExecutorEvents, type ToolExecutorEventStubs } from '../../agent/toolExecutor/stubs';
+import { StubConfigService } from '../../stubs';
 import { executeTool } from '../../tools/fixtures/execute-tool';
 import { stubFlag } from '../../app/flag/stubs';
 import { stubLog } from '../../_base/log/stubs';
@@ -125,6 +130,39 @@ function registerTowerToolServices(target: TestInstantiationService): void {
     target.set(tool.id, new SyncDescriptor(tool.ctor));
   }
   target.set(IAgentToolRegistryService, new SyncDescriptor(AgentToolRegistryService));
+  if (target.get(IConfigService) === undefined) {
+    target.stub(IConfigService, new StubConfigService());
+  }
+  if (target.get(IBashParserService) === undefined) {
+    target.set(IBashParserService, new SyncDescriptor(BashParserService));
+  }
+  if (target.get(ITowerRateLimitService) === undefined) {
+    target.set(ITowerRateLimitService, new SyncDescriptor(TowerRateLimitService));
+  }
+  if (target.get(IAgentLifecycleService) === undefined) {
+    target.stub(IAgentLifecycleService, {});
+  }
+  if (target.get(ISessionSubagentService) === undefined) {
+    target.stub(ISessionSubagentService, {});
+  }
+  if (target.get(IProviderCatalogService) === undefined) {
+    target.stub(IProviderCatalogService, {});
+  }
+  if (target.get(IFeatureManager) === undefined) {
+    target.stub(IFeatureManager, {
+      onDidChangeUnits: () => ({ dispose: () => {} }),
+    });
+  }
+  if (target.get(IAgentToolPolicyService) === undefined) {
+    target.stub(IAgentToolPolicyService, {
+      isToolActive: () => true,
+    });
+  }
+  if (target.get(ISessionManager) === undefined) {
+    target.stub(ISessionManager, {
+      get: () => undefined,
+    });
+  }
 }
 
 function registeredTowerToolNames(target: TestInstantiationService): string[] {

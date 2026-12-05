@@ -17,6 +17,7 @@ import {
   type GlobalMcpServerConfig,
 } from '#/app/mcpConfig/configStore';
 import { locateCheckout } from '#/app/git/workTree';
+import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { IPluginService } from '#/app/plugin/plugin';
 import type { PluginMcpServerEntry } from '#/app/plugin/types';
 import { IMcpRegistryService, mcpServerConfigsEqual } from '#/app/mcpRegistry/mcpRegistry';
@@ -39,6 +40,7 @@ import {
 } from '#/project/projectTrust/projectTrustStore';
 
 import { linkedWorktree, mainCheckout } from '../git/checkoutLayouts';
+import { stubManagedPolicyService } from '../managedPolicy/stubs';
 
 function stdioServer(name: string, command = 'npx'): GlobalMcpServerConfig {
   return { name, transport: 'stdio', command };
@@ -83,6 +85,7 @@ describe('McpRegistryService', () => {
     workspaceTrustEnabled = true;
     const ix = createServices(disposables, {
       additionalServices: (reg) => {
+        reg.defineInstance(IManagedPolicyService, stubManagedPolicyService());
         reg.defineInstance(IFileSystemStorageService, new InMemoryStorageService());
         reg.definePartialInstance(IBootstrapService, {
           homeDir: home,

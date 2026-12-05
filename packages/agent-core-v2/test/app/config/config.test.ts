@@ -31,6 +31,8 @@ import {
   type RegisterSectionOptions,
 } from '#/app/config/config';
 import { ConfigRegistry, ConfigService } from '#/app/config/configService';
+import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
+import { stubManagedPolicyService } from '../managedPolicy/stubs';
 import { ConfigSectionContribution } from '#/app/config/configSectionContributions';
 import { CRON_SECTION, DEFAULT_CRON_CONFIG, type CronConfig } from '#/features/cron/configSection';
 import {
@@ -491,6 +493,7 @@ describe('ConfigService env overlay (live)', () => {
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
     ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.stub(IManagedPolicyService, stubManagedPolicyService());
     ix.set(IConfigService, new SyncDescriptor(ConfigService));
     const config = ix.get(IConfigService);
     await config.ready;
@@ -513,6 +516,7 @@ describe('ConfigService env overlay (live)', () => {
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
     ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.stub(IManagedPolicyService, stubManagedPolicyService());
     ix.set(IConfigService, new SyncDescriptor(ConfigService));
     const config = ix.get(IConfigService);
     await config.ready;
@@ -548,6 +552,7 @@ describe('ConfigService env overlay (live)', () => {
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
     ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.stub(IManagedPolicyService, stubManagedPolicyService());
     ix.set(IConfigService, new SyncDescriptor(ConfigService));
     const config = ix.get(IConfigService);
     await config.ready;
@@ -580,6 +585,7 @@ describe('ConfigService env overlay (live)', () => {
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
     ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.stub(IManagedPolicyService, stubManagedPolicyService());
     ix.set(IConfigService, new SyncDescriptor(ConfigService));
     const config = ix.get(IConfigService);
     await config.ready;
@@ -605,6 +611,7 @@ describe('ConfigService env overlay (live)', () => {
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
     ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.stub(IManagedPolicyService, stubManagedPolicyService());
     ix.set(IConfigService, new SyncDescriptor(ConfigService));
     const config = ix.get(IConfigService);
     await config.ready;
@@ -630,6 +637,7 @@ describe('ConfigService env overlay (live)', () => {
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
     ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.stub(IManagedPolicyService, stubManagedPolicyService());
     ix.set(IConfigService, new SyncDescriptor(ConfigService));
     const config = ix.get(IConfigService);
     await config.ready;
@@ -651,6 +659,7 @@ describe('ConfigService env overlay (live)', () => {
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
     ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.stub(IManagedPolicyService, stubManagedPolicyService());
     ix.set(IConfigService, new SyncDescriptor(ConfigService));
     const config = ix.get(IConfigService);
     await config.ready;
@@ -672,6 +681,7 @@ describe('ConfigService env overlay (live)', () => {
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
     ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.stub(IManagedPolicyService, stubManagedPolicyService());
     ix.set(IConfigService, new SyncDescriptor(ConfigService));
     const config = ix.get(IConfigService);
     await config.ready;
@@ -698,6 +708,7 @@ describe('ConfigService env overlay (live)', () => {
     ix.stub(IOAuthService, { status: vi.fn() } as unknown as IOAuthService);
     ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.stub(IManagedPolicyService, stubManagedPolicyService());
     ix.set(IConfigService, new SyncDescriptor(ConfigService));
     ix.set(IAuthLegacyService, new SyncDescriptor(AuthLegacyService));
 
@@ -725,6 +736,7 @@ describe('services config section env bindings', () => {
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
     ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.stub(IManagedPolicyService, stubManagedPolicyService());
     ix.set(IConfigService, new SyncDescriptor(ConfigService));
     return { config: ix.get(IConfigService), disposables };
   }
@@ -928,6 +940,7 @@ describe('image config section', () => {
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
     ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.stub(IManagedPolicyService, stubManagedPolicyService());
     ix.set(IConfigService, new SyncDescriptor(ConfigService));
     const config = ix.get(IConfigService);
     await config.ready;
@@ -966,6 +979,7 @@ describe('image config section', () => {
     ix.stub(IFileSystemStorageService, storage);
     ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.stub(IManagedPolicyService, stubManagedPolicyService());
     ix.set(IConfigService, new SyncDescriptor(ConfigService));
     const config = ix.get(IConfigService);
     await config.ready;
@@ -1011,6 +1025,7 @@ describe('tokenCounting config section', () => {
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
     ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.stub(IManagedPolicyService, stubManagedPolicyService());
     ix.set(IConfigService, new SyncDescriptor(ConfigService));
     const config = ix.get(IConfigService);
     await config.ready;
@@ -1066,6 +1081,7 @@ describe('loopControl config section', () => {
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
     ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.stub(IManagedPolicyService, stubManagedPolicyService());
     ix.set(IConfigService, new SyncDescriptor(ConfigService));
     const config = ix.get(IConfigService);
     await config.ready;
@@ -1107,6 +1123,7 @@ describe('loopControl config section', () => {
     ix.stub(IFileSystemStorageService, storage);
     ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.stub(IManagedPolicyService, stubManagedPolicyService());
     ix.set(IConfigService, new SyncDescriptor(ConfigService));
     const config = ix.get(IConfigService);
     await config.ready;
@@ -1143,6 +1160,7 @@ describe('loopControl config section', () => {
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
     ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.stub(IManagedPolicyService, stubManagedPolicyService());
     ix.set(IConfigService, new SyncDescriptor(ConfigService));
     const config = ix.get(IConfigService);
     await config.ready;
@@ -1165,6 +1183,7 @@ describe('loopControl config section', () => {
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
     ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.stub(IManagedPolicyService, stubManagedPolicyService());
     ix.set(IConfigService, new SyncDescriptor(ConfigService));
     const config = ix.get(IConfigService);
     await config.ready;
@@ -1194,6 +1213,7 @@ describe('loopControl config section', () => {
     ix.stub(IFileSystemStorageService, storage);
     ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.stub(IManagedPolicyService, stubManagedPolicyService());
     ix.set(IConfigService, new SyncDescriptor(ConfigService));
     const config = ix.get(IConfigService);
     await config.ready;
@@ -1233,6 +1253,7 @@ describe('loopControl config section', () => {
     ix.stub(IFileSystemStorageService, storage);
     ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.stub(IManagedPolicyService, stubManagedPolicyService());
     ix.set(IConfigService, new SyncDescriptor(ConfigService));
     const config = ix.get(IConfigService);
     await config.ready;
@@ -1270,6 +1291,7 @@ describe('loopControl config section', () => {
     ix.stub(IFileSystemStorageService, storage);
     ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.stub(IManagedPolicyService, stubManagedPolicyService());
     ix.set(IConfigService, new SyncDescriptor(ConfigService));
     const config = ix.get(IConfigService);
     await config.ready;
@@ -1302,6 +1324,7 @@ describe('loopControl config section', () => {
     ix.stub(IFileSystemStorageService, storage);
     ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.stub(IManagedPolicyService, stubManagedPolicyService());
     ix.set(IConfigService, new SyncDescriptor(ConfigService));
     const config = ix.get(IConfigService);
     await config.ready;
@@ -1331,6 +1354,7 @@ describe('config deprecations', () => {
     ix.stub(IFileSystemStorageService, storage);
     ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.stub(IManagedPolicyService, stubManagedPolicyService());
     ix.set(IConfigService, new SyncDescriptor(ConfigService));
     const config = ix.get(IConfigService);
     await config.ready;
@@ -1490,6 +1514,7 @@ describe('config deprecations', () => {
     ix.stub(IFileSystemStorageService, storage);
     ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.stub(IManagedPolicyService, stubManagedPolicyService());
     ix.set(IConfigService, new SyncDescriptor(ConfigService));
     const config = ix.get(IConfigService);
     const emissions: Array<readonly unknown[]> = [];
@@ -1533,6 +1558,7 @@ describe('malformed models config entries', () => {
     ix.stub(IFileSystemStorageService, storage);
     ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.stub(IManagedPolicyService, stubManagedPolicyService());
     ix.set(IConfigService, new SyncDescriptor(ConfigService));
     const config = ix.get(IConfigService);
     await config.ready;
@@ -1625,6 +1651,7 @@ describe('invalid config section warnings', () => {
     ix.stub(IFileSystemStorageService, storage);
     ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.stub(IManagedPolicyService, stubManagedPolicyService());
     ix.set(IConfigService, new SyncDescriptor(ConfigService));
     const config = ix.get(IConfigService);
     await config.ready;
@@ -1714,6 +1741,7 @@ describe('permission config section', () => {
     ix.stub(IFileSystemStorageService, storage);
     ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.stub(IManagedPolicyService, stubManagedPolicyService());
     ix.set(IConfigService, new SyncDescriptor(ConfigService));
     const config = ix.get(IConfigService);
     await config.ready;
@@ -1794,6 +1822,7 @@ describe('task config section', () => {
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
     ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.stub(IManagedPolicyService, stubManagedPolicyService());
     ix.set(IConfigService, new SyncDescriptor(ConfigService));
     const config = ix.get(IConfigService);
     await config.ready;
@@ -1828,6 +1857,7 @@ describe('task config section', () => {
     ix.stub(IFileSystemStorageService, storage);
     ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.stub(IManagedPolicyService, stubManagedPolicyService());
     ix.set(IConfigService, new SyncDescriptor(ConfigService));
     const config = ix.get(IConfigService);
     await config.ready;
@@ -1929,6 +1959,7 @@ describe('task config section', () => {
     ix.stub(IFileSystemStorageService, storage);
     ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.stub(IManagedPolicyService, stubManagedPolicyService());
     ix.set(IConfigService, new SyncDescriptor(ConfigService));
     const config = ix.get(IConfigService);
     await config.ready;
@@ -2076,6 +2107,7 @@ describe('applyPrintModeConfigDefaults', () => {
     ix.stub(IFileSystemStorageService, storage);
     ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.stub(IManagedPolicyService, stubManagedPolicyService());
     ix.set(IConfigService, new SyncDescriptor(ConfigService));
     const config = ix.get(IConfigService);
     await config.ready;
@@ -2247,6 +2279,7 @@ describe('swarm config section', () => {
     ix.stub(IFileSystemStorageService, storage);
     ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.stub(IManagedPolicyService, stubManagedPolicyService());
     ix.set(IConfigService, new SyncDescriptor(ConfigService));
     const config = ix.get(IConfigService);
     await config.ready;
@@ -2332,6 +2365,7 @@ describe('subagent config section', () => {
     ix.stub(IFileSystemStorageService, storage);
     ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.stub(IManagedPolicyService, stubManagedPolicyService());
     ix.set(IConfigService, new SyncDescriptor(ConfigService));
     const config = ix.get(IConfigService);
     await config.ready;
@@ -2681,6 +2715,7 @@ describe('mcp config section', () => {
     ix.stub(IFileSystemStorageService, storage);
     ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.stub(IManagedPolicyService, stubManagedPolicyService());
     ix.set(IConfigService, new SyncDescriptor(ConfigService));
     const config = ix.get(IConfigService);
     await config.ready;
@@ -2822,6 +2857,7 @@ describe('get() freshness for overlay-written domains', () => {
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
     ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.stub(IManagedPolicyService, stubManagedPolicyService());
     ix.set(IConfigService, new SyncDescriptor(ConfigService));
     const config = ix.get(IConfigService);
     await config.ready;
@@ -2860,6 +2896,7 @@ describe('nested env bindings', () => {
     ix.stub(IFileSystemStorageService, storage);
     ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.stub(IManagedPolicyService, stubManagedPolicyService());
     ix.set(IConfigService, new SyncDescriptor(ConfigService));
     const config = ix.get(IConfigService);
     await config.ready;
@@ -2950,6 +2987,7 @@ describe('config section collection fold (D12)', () => {
     ix.stub(IFileSystemStorageService, storage);
     ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.stub(IManagedPolicyService, stubManagedPolicyService());
     ix.set(IConfigService, new SyncDescriptor(ConfigService));
     return { disposables, ix, storage };
   }
@@ -3095,6 +3133,7 @@ describe('ConfigService replaceSections', () => {
     ix.stub(IFileSystemStorageService, storage);
     ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.stub(IManagedPolicyService, stubManagedPolicyService());
     ix.set(IConfigService, new SyncDescriptor(ConfigService));
     const config = ix.get(IConfigService);
     await config.ready;
@@ -3399,6 +3438,7 @@ describe('ConfigService persistence guards', () => {
     ix.stub(IFileSystemStorageService, storage);
     ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.stub(IManagedPolicyService, stubManagedPolicyService());
     ix.set(IConfigService, new SyncDescriptor(ConfigService));
     const config = ix.get(IConfigService);
     await config.ready;

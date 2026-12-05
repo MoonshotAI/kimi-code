@@ -49,6 +49,8 @@ import { IAtomicTomlDocumentStore } from '#/persistence/interface/atomicDocument
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 
 import { stubFlag } from '../../app/flag/stubs';
+import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
+import { stubManagedPolicyService } from '../../app/managedPolicy/stubs';
 import { stubBootstrap } from '../../app/bootstrap/stubs';
 import { stubLog } from '../../_base/log/stubs';
 
@@ -169,6 +171,7 @@ describe('TowerFeature — config-sourced flag assembly', () => {
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
     ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.stub(IManagedPolicyService, stubManagedPolicyService());
     ix.set(IConfigService, new SyncDescriptor(ConfigService));
     ix.set(IFlagRegistry, new SyncDescriptor(FlagRegistryService));
     ix.set(IFlagService, new SyncDescriptor(FlagService));
@@ -235,6 +238,7 @@ describe('tower flag — resolution', () => {
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
     ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.stub(IManagedPolicyService, stubManagedPolicyService());
     ix.set(IConfigService, new SyncDescriptor(ConfigService));
     ix.set(IFlagRegistry, new SyncDescriptor(FlagRegistryService));
     ix.set(IFlagService, new SyncDescriptor(FlagService));

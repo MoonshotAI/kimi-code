@@ -40,6 +40,8 @@ import {
   ToolResultEvent,
 } from '#/agent/toolExecutor/toolExecutorEvents';
 import { AgentToolExecutorService } from '#/agent/toolExecutor/toolExecutorService';
+import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
+import { stubManagedPolicyService } from '../../app/managedPolicy/stubs';
 import {
   legacyDidExecuteContext,
   runLegacyStarting,
@@ -1741,6 +1743,7 @@ describe('truncation pipeline', () => {
     truncationContainer.stub(ILogService, stubLog());
     truncationContainer.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
     truncationContainer.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
+    truncationContainer.stub(IManagedPolicyService, stubManagedPolicyService());
     truncationContainer.set(IConfigService, new SyncDescriptor(ConfigService));
     readConfig = truncationContainer.get(IConfigService);
     await readConfig.ready;
