@@ -1677,6 +1677,7 @@ function mainCompacting(sessionId: string): boolean {
 
 function observeMainCompaction(sessionId: string): void {
   if (!mainCompacting(sessionId)) return;
+  if (!autoResumeSubmitStates.has(sessionId)) quotaAutoResumeController.cancelSession(sessionId);
   failedCompactionSettled.delete(sessionId);
   failedCompactionErrorDue.delete(sessionId);
   promptStore().noteCompactionStarted(sessionId);
@@ -2840,8 +2841,13 @@ function settleMainTurnEnd(entry: ConversationEntry, turn: ConversationTurn): vo
     const pinKey = quotaResumePinKey(sessionId, turn.turn_id);
     const authInvalidated = invalidatedQuotaResumePinKeys.delete(pinKey);
     const provableIdentity = !authInvalidated && quotaResumeIdentityPins.has(pinKey);
+    const compactionPending =
+      promptStore().hasQueuedCompact(sessionId) ||
+      promptStore().isCompactFlushHeld(sessionId) ||
+      isMainCompactingOrStarting(sessionId);
     const admittedForCheck =
       provableIdentity &&
+      !compactionPending &&
       quotaAutoResumeController.handleTurnFailed(sessionId, turn.turn_id, turn.error, turn.ended_at);
     if (!admittedForCheck && pinKey !== activeQuotaResumePinKey) {
       quotaResumeIdentityPins.delete(pinKey);
@@ -3931,6 +3937,7 @@ const promptPipeline = usePromptPipeline(rawState, {
   promptIdToAbort: mainPromptIdToAbort,
   lastAgentTurnId: (sessionId) => mainTurnsOf(sessionId).findLast((turn) => turn.kind === 'agent')?.turn_id,
   onPromptInitiated: (sessionId) => quotaAutoResumeController.cancelSession(sessionId),
+  onCompactInitiated: (sessionId) => quotaAutoResumeController.cancelSession(sessionId),
   selectSession: sessionSelection.selectSession,
   upsertSessionSorted,
 });

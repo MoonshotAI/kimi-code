@@ -386,10 +386,12 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
       stored !== null &&
       isSameReservation(stored, task.sessionId, task.failedTurnId) &&
       (stored.consumedAt !== undefined ||
-        (stored.promptId === task.promptId &&
-          (dispatchedAt !== undefined
-            ? stored.dispatchedAt !== undefined
-            : !clearExistingDispatch || stored.dispatchedAt === undefined)))
+        (stored.promptId === record.promptId &&
+          stored.resetAt === record.resetAt &&
+          stored.recoveredAt === record.recoveredAt &&
+          stored.updatedAt === record.updatedAt &&
+          stored.failedAt === record.failedAt &&
+          stored.dispatchedAt === record.dispatchedAt))
     );
   }
 
@@ -397,6 +399,23 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     const stored = parseStoredReservation(safeGetString(STORAGE_KEYS.quotaAutoResumePending));
     if (stored !== null && isSameReservation(stored, task.sessionId, task.failedTurnId)) {
       return writeStoredReservation(task);
+    }
+    return false;
+  }
+
+  function persistRefreshedSchedule(task: PendingResume): boolean {
+    if (!task.hasStoredReservation || refreshStoredReservation(task)) return true;
+    const stored = parseStoredReservation(safeGetString(STORAGE_KEYS.quotaAutoResumePending));
+    const superseded =
+      stored === null ||
+      !isSameReservation(stored, task.sessionId, task.failedTurnId) ||
+      stored.consumedAt !== undefined ||
+      (stored.promptId !== undefined && stored.promptId !== task.promptId) ||
+      (stored.dispatchedAt !== undefined && task.dispatchedAtMs === undefined);
+    dropPending(task, { release: false });
+    if (!superseded) {
+      releaseStoredReservation(task);
+      host.onGiveUp?.(task.sessionId, new Error('Failed to persist quota auto-resume schedule'));
     }
     return false;
   }
@@ -930,7 +949,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     task.pollAttempt += 1;
     task.dueAtMs = null;
     task.pollDueAtMs = now() + delay;
-    refreshStoredReservation(task);
+    if (!persistRefreshedSchedule(task)) return;
     clearTaskTimer(task);
     task.timer = setTimeout(() => {
       task.timer = undefined;
@@ -943,7 +962,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     task.resetAtMs = resetAtMs;
     task.dueAtMs = dueAtMs;
     task.pollDueAtMs = null;
-    refreshStoredReservation(task);
+    if (!persistRefreshedSchedule(task)) return;
     clearTaskTimer(task);
     task.timer = setTimeout(() => {
       task.timer = undefined;

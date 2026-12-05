@@ -3141,6 +3141,51 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
   });
 
+  it('does not arm auto-resume when /compact was queued while the failing turn was still running', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({
+      enabled: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    await flushAsync();
+    h.startLiveTurn('s1', 't-compact-queued', 'msg_compactqueued000000000001');
+    expect(h.client.compact('shorter')).toBe('queued');
+    expect(h.promptStore.hasQueuedCompact('s1')).toBe(true);
+
+    h.failLiveTurn('s1', 't-compact-queued');
+    await flushAsync();
+    expect(h.api.compactSession).toHaveBeenCalledWith('s1', 'shorter');
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    await flushAsync();
+    expect(h.submitPrompt).not.toHaveBeenCalled();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+  });
+
+  it('disarms an armed auto-resume when a queued compaction flushes later', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({
+      enabled: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    h.startLiveTurn('s1', 't-compact-flush', 'msg_compactflush000000000001');
+    h.failLiveTurn('s1', 't-compact-flush');
+    await flushAsync();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).not.toBeNull();
+
+    h.promptStore.enqueueCompactForSession('s1', 'focus');
+    h.setAgentStatus('s1', 'idle');
+    await flushAsync();
+    expect(h.api.compactSession).toHaveBeenCalledWith('s1', 'focus');
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    await flushAsync();
+    expect(h.submitPrompt).not.toHaveBeenCalled();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+  });
+
   it('waits for in-flight permission profile writes to settle before auto-resuming', async () => {
     const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
     const h = await bootClient({ enabled: true, usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }) });
@@ -7502,6 +7547,52 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
     expect(controller.hasPending()).toBe(false);
     expect(submitResume).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('surfaces schedule persistence failures when storage rejects the larger reset or recovery update', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    for (const blockedField of ['"resetAt":"2026', '"recoveredAt"']) {
+      stubStorage();
+      vi.clearAllTimers();
+      vi.setSystemTime(BASE_MS);
+      const backing = new Map<string, string>();
+      vi.stubGlobal('localStorage', {
+        getItem: (key: string) => backing.get(key) ?? null,
+        setItem: (key: string, value: string) => {
+          if (key === STORAGE_KEYS.quotaAutoResumePending && value.includes(blockedField)) {
+            throw new DOMException('full', 'QuotaExceededError');
+          }
+          backing.set(key, value);
+        },
+        removeItem: (key: string) => void backing.delete(key),
+      });
+      const onGiveUp = vi.fn();
+      const submitResume = vi.fn(async () => true);
+      const controller = createQuotaAutoResume({
+        enabled: () => true,
+        isManagedKimiSession: () => true,
+        getUsage: async () =>
+          blockedField === '"recoveredAt"'
+            ? quotaOk({ limit5h: { usedRatio: 0.2, resetAt } })
+            : quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+        checkSessionReady: async () => true,
+        submitResume,
+        onGiveUp,
+        random: () => 0,
+      });
+
+      controller.handleTurnFailed('s1', 't1', QUOTA_403);
+      await flushAsync();
+      expect(onGiveUp).toHaveBeenCalledTimes(1);
+      expect(onGiveUp).toHaveBeenCalledWith('s1', expect.any(Error));
+      expect(controller.hasPending()).toBe(false);
+      expect(backing.has(STORAGE_KEYS.quotaAutoResumePending)).toBe(false);
+      expect(vi.getTimerCount()).toBe(0);
+
+      await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+      expect(submitResume).not.toHaveBeenCalled();
+      expect(onGiveUp).toHaveBeenCalledTimes(1);
+    }
   });
 
   it('reports admission storage failures via onGiveUp while keeping contention silent', async () => {

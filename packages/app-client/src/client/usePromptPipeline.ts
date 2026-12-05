@@ -84,6 +84,7 @@ export interface PromptPipelineDeps {
   promptIdToAbort?: (sessionId: string) => string | undefined;
   lastAgentTurnId?: (sessionId: string) => string | undefined;
   onPromptInitiated?: (sessionId: string) => void;
+  onCompactInitiated?: (sessionId: string) => void;
   selectSession: (
     sessionId: string,
     opts?: {
@@ -996,6 +997,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
 
   function flushCompactHead(sid: string, item: QueuedPrompt): void {
     if (promptStore().isCompactFlushHeld(sid) || isCompacting?.(sid) === true) return;
+    deps.onCompactInitiated?.(sid);
     const autoCompactedAt = promptStore().autoCompactedAt(sid);
     if (item.enqueuedAt !== undefined && autoCompactedAt !== undefined && autoCompactedAt >= item.enqueuedAt) {
       promptStore().dropQueueHead(sid);
