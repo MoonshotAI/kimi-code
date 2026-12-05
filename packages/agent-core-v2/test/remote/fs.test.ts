@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { FileEditService } from '#/app/edit/fileEditService';
+import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 import { HostFsError } from '#/os/interface/hostFsErrors';
 
 import { RemoteExecConnection } from '#/remote/client/connection';
@@ -277,15 +278,19 @@ describe('fs protocol semantics', () => {
   it('reports capped directory listings on the wire and rejects them through the filesystem interface', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'remote-exec-readdir-cap-'));
     const smallDir = await mkdtemp(join(tmpdir(), 'remote-exec-readdir-small-'));
+    const overLimit = Array.from({ length: FS_READ_DIRECTORY_MAX_ENTRIES + 1 }, (_, index) => ({
+      name: `entry-${String(index).padStart(6, '0')}`,
+      isFile: false,
+      isDirectory: true,
+      isSymbolicLink: false,
+    }));
+    const hostReaddir = HostFileSystem.prototype.readdir;
+    const readdir = vi
+      .spyOn(HostFileSystem.prototype, 'readdir')
+      .mockImplementation(function (this: HostFileSystem, path: string) {
+        return path === dir ? Promise.resolve(overLimit) : hostReaddir.call(this, path);
+      });
     try {
-      const total = FS_READ_DIRECTORY_MAX_ENTRIES + 1;
-      for (let start = 0; start < total; start += 1000) {
-        await Promise.all(
-          Array.from({ length: Math.min(1000, total - start) }, (_, index) =>
-            mkdir(join(dir, `entry-${String(start + index).padStart(6, '0')}`)),
-          ),
-        );
-      }
       await writeFile(join(smallDir, 'a'), '');
       const loopback = createInProcessLoopback();
       const raw = new RawClient(loopback);
@@ -331,10 +336,11 @@ describe('fs protocol semantics', () => {
         await adapterLoopback.host.done;
       }
     } finally {
+      readdir.mockRestore();
       await rm(dir, { recursive: true, force: true });
       await rm(smallDir, { recursive: true, force: true });
     }
-  }, 60_000);
+  });
 });
 
 describe('requireAbsolutePath', () => {
