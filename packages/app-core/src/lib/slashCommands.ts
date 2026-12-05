@@ -3,6 +3,8 @@ import Fuse, { type FuseResultMatch, type IFuseOptions } from 'fuse.js';
 import { pinyin } from 'pinyin-pro';
 import { replaceWithSourceMap, sourceOffsetAfter, sourceOffsetAt, trimSpans, type SourceMappedText } from './sourceMappedText';
 
+export type SkillSourceKind = 'project' | 'global' | 'builtin' | 'plugin';
+
 export interface SlashCommand {
   name: string;
   desc: string;
@@ -11,7 +13,7 @@ export interface SlashCommand {
   pluginId?: string;
   commandName?: string;
   skillPath?: string;
-  sourceKind?: 'global' | 'builtin' | 'plugin';
+  sourceKind?: SkillSourceKind;
   workspaceLabel?: string;
   acceptsInput?: boolean;
   argHint?: string;
@@ -208,7 +210,8 @@ export function skillRefMatches(skill: SkillRef, ref: SkillRef): boolean {
     (ref.path === undefined || skill.path === ref.path);
 }
 
-export function skillSourceKind(source?: string): 'global' | 'builtin' | 'plugin' | undefined {
+export function skillSourceKind(source?: string): SkillSourceKind | undefined {
+  if (source === 'project') return 'project';
   if (source === 'builtin') return 'builtin';
   if (source === 'plugin') return 'plugin';
   if (source === 'user' || source === 'extra') return 'global';
@@ -222,6 +225,26 @@ export function skillDirectoryName(workspaceDir?: string): string | undefined {
   const index = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
   const name = index === -1 ? trimmed : trimmed.slice(index + 1);
   return name.length === 0 ? workspaceDir : name;
+}
+
+export function hasMultipleSkillWorkspaces(skills: ReadonlyArray<{ workspaceDir?: string }>): boolean {
+  const seen = new Set<string>();
+  for (const skill of skills) {
+    if (skill.workspaceDir === undefined || skill.workspaceDir.length === 0) continue;
+    seen.add(skill.workspaceDir.replace(/[\\/]+$/, ''));
+    if (seen.size > 1) return true;
+  }
+  return false;
+}
+
+export function formatSkillSourceLabel(
+  sourceKind: SkillSourceKind | undefined,
+  workspaceLabel: string | undefined,
+  t: (key: string) => string,
+): string | undefined {
+  if (sourceKind === undefined) return undefined;
+  const label = t(`mention.${sourceKind}`);
+  return workspaceLabel === undefined ? label : `${label} · ${workspaceLabel}`;
 }
 
 export function skillCommandArgs(cmd: string, skillName: string, restoreText?: string): string | undefined {
@@ -259,13 +282,14 @@ export function buildSlashItems(
     sourceKind: 'plugin',
     acceptsInput: true,
   }));
+  const multiWorkspace = hasMultipleSkillWorkspaces(skills);
   const skillItems: SlashCommand[] = skills.map((s) => ({
     name: s.source === 'builtin' ? `/${s.name}` : `/${SKILL_COMMAND_PREFIX}${s.name}`,
     desc: s.description,
     isSkill: true,
     skillPath: s.path,
     sourceKind: skillSourceKind(s.source),
-    workspaceLabel: skillDirectoryName(s.workspaceDir),
+    workspaceLabel: multiWorkspace ? skillDirectoryName(s.workspaceDir) : undefined,
     acceptsInput: true,
   }));
   return [...builtins, ...pluginItems, ...skillItems];

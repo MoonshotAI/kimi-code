@@ -3,6 +3,7 @@ export default {
   searchingFor: '正在搜索“{query}”…',
   noMatch: '无匹配',
   skills: '技能',
+  project: '项目',
   global: '全局',
   builtin: '内置',
   plugin: '插件',

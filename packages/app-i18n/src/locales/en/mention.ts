@@ -3,6 +3,7 @@ export default {
   searchingFor: 'Searching for “{query}”…',
   noMatch: 'No matches',
   skills: 'Skills',
+  project: 'Project',
   global: 'Global',
   builtin: 'Built-in',
   plugin: 'Plugin',

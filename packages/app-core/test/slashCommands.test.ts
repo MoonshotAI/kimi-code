@@ -1,8 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { analyzeLeadingSlashCommand, buildSlashItems, filterCommandMatches, filterCommands, matchRanges, matchSlashItem, normalizeSlashAlias, SKILL_COMMAND_PREFIX, SLASH_COMMAND_ALIASES, skillCommandArgs, skillDirectoryName, skillIdentity, skillRefMatches, skillSourceKind, stripSkillPrefix, type SlashCommand } from '../src/lib/slashCommands';
+import { analyzeLeadingSlashCommand, buildSlashItems, filterCommandMatches, filterCommands, formatSkillSourceLabel, hasMultipleSkillWorkspaces, matchRanges, matchSlashItem, normalizeSlashAlias, SKILL_COMMAND_PREFIX, SLASH_COMMAND_ALIASES, skillCommandArgs, skillDirectoryName, skillIdentity, skillRefMatches, skillSourceKind, stripSkillPrefix, type SlashCommand } from '../src/lib/slashCommands';
 import { replaceWithSourceMap } from '../src/lib/sourceMappedText';
 
 const passThrough = (item: SlashCommand): string => item.desc;
+
+const SKILL_SOURCE_LABELS: Record<string, string> = {
+  'mention.project': '项目',
+  'mention.global': '全局',
+  'mention.builtin': '内置',
+  'mention.plugin': '插件',
+};
+
+function skillSourceLabelT(key: string): string {
+  return SKILL_SOURCE_LABELS[key] ?? key;
+}
 
 const zhItems: SlashCommand[] = [
   { name: '/new', desc: '创建新会话' },
@@ -371,12 +382,12 @@ describe('same-name skill variants', () => {
 });
 
 describe('skill source labels', () => {
-  it('classifies global, plugin and built-in sources without changing project defaults', () => {
+  it('classifies project, global, plugin and built-in sources', () => {
+    expect(skillSourceKind('project')).toBe('project');
     expect(skillSourceKind('user')).toBe('global');
     expect(skillSourceKind('extra')).toBe('global');
     expect(skillSourceKind('plugin')).toBe('plugin');
     expect(skillSourceKind('builtin')).toBe('builtin');
-    expect(skillSourceKind('project')).toBeUndefined();
     expect(skillSourceKind(undefined)).toBeUndefined();
 
     const items = buildSlashItems([
@@ -385,7 +396,23 @@ describe('skill source labels', () => {
       { name: 'plugin-skill', description: 'Plugin', source: 'plugin' },
       { name: 'project-skill', description: 'Project', source: 'project' },
     ]).filter((item) => item.isSkill);
-    expect(items.map((item) => item.sourceKind)).toEqual(['global', 'builtin', 'plugin', undefined]);
+    expect(items.map((item) => item.sourceKind)).toEqual(['global', 'builtin', 'plugin', 'project']);
+  });
+
+  it('formats localized source labels and only appends the workspace folder when present', () => {
+    const t = skillSourceLabelT;
+    expect(formatSkillSourceLabel('project', undefined, t)).toBe('项目');
+    expect(formatSkillSourceLabel('project', 'workspace', t)).toBe('项目 · workspace');
+    expect(formatSkillSourceLabel('global', undefined, t)).toBe('全局');
+    expect(formatSkillSourceLabel('builtin', undefined, t)).toBe('内置');
+    expect(formatSkillSourceLabel('plugin', undefined, t)).toBe('插件');
+    expect(formatSkillSourceLabel(undefined, 'workspace', t)).toBeUndefined();
+  });
+
+  it('detects multiple skill workspaces across trailing and Windows separators', () => {
+    expect(hasMultipleSkillWorkspaces([{ workspaceDir: '/work/A/' }, { workspaceDir: '/work/A' }])).toBe(false);
+    expect(hasMultipleSkillWorkspaces([{ workspaceDir: '/work/A' }, { workspaceDir: 'C:\\work\\B\\' }])).toBe(true);
+    expect(hasMultipleSkillWorkspaces([{}, { workspaceDir: '' }, { workspaceDir: '/work/A' }])).toBe(false);
   });
 });
 

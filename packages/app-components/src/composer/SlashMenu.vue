@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { matchRanges, stripSkillPrefix, type SlashCommand, type SlashMatchRanges } from '@moonshot-ai/app-core/lib';
+import { formatSkillSourceLabel, matchRanges, stripSkillPrefix, type SlashCommand, type SlashMatchRanges } from '@moonshot-ai/app-core/lib';
 import { mentionIconSvg } from '@moonshot-ai/app-composer/features/mention';
 import ComposerMenuHints from './ComposerMenuHints.vue';
 import ComposerMenuSectionLabel from './ComposerMenuSectionLabel.vue';
@@ -60,7 +60,7 @@ const segmented = computed(() =>
       namePieces: pieces(label, shiftRanges(ranges.name, item.name.length - label.length)),
       desc,
       descPieces: pieces(desc, ranges.desc),
-      dir: item.workspaceLabel ?? (item.sourceKind === undefined ? undefined : t(`mention.${item.sourceKind}`)),
+      dir: formatSkillSourceLabel(item.sourceKind, item.workspaceLabel, t),
       showCommandsHeader: item.isSkill !== true && i === 0,
       showSkillsHeader: item.isSkill === true && (i === 0 || props.items[i - 1]?.isSkill !== true),
     };
