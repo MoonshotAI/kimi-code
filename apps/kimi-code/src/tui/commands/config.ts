@@ -181,7 +181,7 @@ async function applyPlanMode(
 ): Promise<void> {
   try {
     await session.setPlanMode(enabled);
-    host.setAppState({ planMode: enabled });
+    host.setAppState(enabled ? { planMode: true, towerMode: false } : { planMode: false });
     if (enabled) {
       const plan = await session.getPlan().catch(() => null);
       host.showNotice(

@@ -105,6 +105,17 @@ async function setTowerMode(
       );
       return false;
     }
+    if (enabled) {
+      host.setAppState({
+        towerMode: true,
+        planMode: status?.planMode === true,
+        swarmMode: status?.swarmMode === true,
+      });
+      if (status?.swarmMode !== true) host.state.swarmModeEntry = undefined;
+    } else {
+      host.setAppState({ towerMode: false });
+    }
+    return true;
   } catch (error) {
     const message = formatErrorMessage(error);
     host.showError(
@@ -114,8 +125,6 @@ async function setTowerMode(
     );
     return false;
   }
-  host.setAppState({ towerMode: enabled });
-  return true;
 }
 
 async function requireSessionEnsured(host: SlashCommandHost): Promise<Session | undefined> {

@@ -278,3 +278,7 @@ packages/agent-core-v2/test/session/workspaceContext/workspaceRoots.test.ts
 # layout and runs no jscpd duplicate scan, so upstream's ignore-list update has
 # no file to land in.
 .jscpd.json
+# Upstream #5481 mode mutex: the fork enforces the same exclusion through its own
+# activeMode/switchTo/leave service and covers it in modeMutex.test.ts, so upstream's
+# beforePlanEnter/beforeSwarmEnter/beforeTowerEnter integration suite does not apply.
+packages/agent-core-v2/test/agent/modeMutex/modeMutex.integration.test.ts

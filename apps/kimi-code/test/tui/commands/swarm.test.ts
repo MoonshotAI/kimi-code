@@ -25,6 +25,7 @@ function makeHost(
     hasSession?: boolean;
     permissionMode?: 'manual' | 'auto' | 'yolo';
     swarmMode?: boolean;
+    towerMode?: boolean;
     /** The engine refuses the switch, so status never reflects the request. */
     engineRefuses?: boolean;
   } = {},
@@ -44,6 +45,7 @@ function makeHost(
         model: overrides.model ?? 'kimi-model',
         permissionMode: overrides.permissionMode ?? 'auto',
         swarmMode: overrides.swarmMode ?? false,
+        towerMode: overrides.towerMode ?? false,
       },
       theme: currentTheme,
       transcriptContainer: { addChild: mock() },
@@ -113,13 +115,22 @@ describe('handleSwarmCommand', () => {
     expect(host.sendNormalUserInput).toHaveBeenCalledWith('Ship feature X');
   });
 
+  it('clears tower state when swarm mode turns on', async () => {
+    const { host } = makeHost({ permissionMode: 'auto', towerMode: true });
+
+    await handleSwarmCommand(host, 'on');
+
+    expect(host.state.appState.swarmMode).toBe(true);
+    expect(host.state.appState.towerMode).toBe(false);
+  });
+
   it('turns swarm mode on without sending a prompt', async () => {
     const { host, session } = makeHost({ model: '' });
 
     await handleSwarmCommand(host, 'on');
 
     expect(session.setSwarmMode).toHaveBeenCalledWith(true, 'manual');
-    expect(host.setAppState).toHaveBeenCalledWith({ swarmMode: true });
+    expect(host.setAppState).toHaveBeenCalledWith({ swarmMode: true, towerMode: false });
     expect(host.state.swarmModeEntry).toBe('manual');
     expectSwarmMarker(host, 'Swarm activated');
     expect(host.showStatus).not.toHaveBeenCalled();
@@ -149,7 +160,7 @@ describe('handleSwarmCommand', () => {
     expect(session.setPermission).toHaveBeenCalledWith('auto');
     expect(session.setSwarmMode).toHaveBeenCalledTimes(1);
     expect(host.setAppState).toHaveBeenCalledWith({ permissionMode: 'auto' });
-    expect(host.setAppState).toHaveBeenCalledWith({ swarmMode: true });
+    expect(host.setAppState).toHaveBeenCalledWith({ swarmMode: true, towerMode: false });
     expect(host.state.swarmModeEntry).toBe('manual');
     expectSwarmMarker(host, 'Swarm activated');
     expect(host.sendNormalUserInput).not.toHaveBeenCalled();
@@ -161,7 +172,7 @@ describe('handleSwarmCommand', () => {
     await handleSwarmCommand(host, '');
 
     expect(session.setSwarmMode).toHaveBeenCalledWith(true, 'manual');
-    expect(host.setAppState).toHaveBeenCalledWith({ swarmMode: true });
+    expect(host.setAppState).toHaveBeenCalledWith({ swarmMode: true, towerMode: false });
     expect(host.state.swarmModeEntry).toBe('manual');
     expectSwarmMarker(host, 'Swarm activated');
     expect(host.showError).not.toHaveBeenCalled();
@@ -175,7 +186,7 @@ describe('handleSwarmCommand', () => {
     await handleSwarmCommand(host, 'on');
 
     expect(session.setSwarmMode).not.toHaveBeenCalled();
-    expect(host.setAppState).not.toHaveBeenCalledWith({ swarmMode: true });
+    expect(host.setAppState).not.toHaveBeenCalledWith({ swarmMode: true, towerMode: false });
     expect(markerAddChild(host)).not.toHaveBeenCalled();
     expect(host.showStatus).toHaveBeenCalledWith('Swarm mode is already on.');
     expect(host.sendNormalUserInput).not.toHaveBeenCalled();
@@ -249,7 +260,7 @@ describe('handleSwarmCommand', () => {
     expect(session.setSwarmMode).toHaveBeenCalledWith(true, 'task');
     expect(session.setSwarmMode).toHaveBeenCalledTimes(1);
     expect(host.setAppState).not.toHaveBeenCalledWith({ permissionMode: 'auto' });
-    expect(host.setAppState).toHaveBeenCalledWith({ swarmMode: true });
+    expect(host.setAppState).toHaveBeenCalledWith({ swarmMode: true, towerMode: false });
     expect(host.showNotice).not.toHaveBeenCalledWith('Permission mode: Never Ask');
     expect(host.showStatus).not.toHaveBeenCalledWith(permissionModeDescription('auto'), 'warning');
     expect(host.state.swarmModeEntry).toBe('task');
@@ -307,7 +318,7 @@ describe('handleSwarmCommand', () => {
     expect(session.setSwarmMode).toHaveBeenCalledWith(true, 'task');
     expect(session.setSwarmMode).toHaveBeenCalledTimes(1);
     expect(host.setAppState).toHaveBeenCalledWith({ permissionMode: 'yolo' });
-    expect(host.setAppState).toHaveBeenCalledWith({ swarmMode: true });
+    expect(host.setAppState).toHaveBeenCalledWith({ swarmMode: true, towerMode: false });
     expect(host.showNotice).toHaveBeenCalledWith('Permission mode: Ask When Needed');
     expect(host.showStatus).toHaveBeenCalledWith(permissionModeDescription('yolo'), 'warning');
     expect(host.state.swarmModeEntry).toBe('task');
