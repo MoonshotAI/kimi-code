@@ -16,7 +16,13 @@ import type { Message, ToolDescription as Tool } from '@moonshot-ai/core/llm/mes
 import type { LlmRequest, ThinkingEffort } from '@moonshot-ai/core/llm/request';
 import type { LlmRecoveryRecord } from '@moonshot-ai/core/llm/policy/recovery';
 import { llmErrorRequestId, type LlmOutcome, type LlmRunEvent, type LlmTiming } from '@moonshot-ai/core/llm/response';
-import { emptyUsage, grandTotal, inputTotal, type TokenUsage } from '@moonshot-ai/core/llm/usage';
+import {
+  emptyUsage,
+  grandTotal,
+  inputTotal,
+  isCacheReported,
+  type TokenUsage,
+} from '@moonshot-ai/core/llm/usage';
 import {
   APIStatusError,
   classifyApiError,
@@ -532,10 +538,11 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
   private trackCacheBreak(curr: MeasuredRequest, messages: readonly Message[]): void {
     const prev = this.states.get(llmRequesterLastMeasuredRequestKey);
     if (prev === undefined || prev.contextRevision !== curr.contextRevision) return;
+    if (!isCacheReported(prev.usage) || !isCacheReported(curr.usage)) return;
     const prevRead = prev.usage.inputCacheRead;
     const currRead = curr.usage.inputCacheRead;
     const prevTotal = grandTotal(prev.usage);
-    if (prevRead === undefined || currRead === undefined || prevTotal === undefined) return;
+    if (prevRead === undefined || currRead === undefined) return;
     const readDrop = prevRead - currRead;
     const reusableDrop = prevTotal - currRead;
     const readBreak = currRead < prevRead * CACHE_BREAK_DROP_RATIO && readDrop > CACHE_BREAK_MIN_DROP_TOKENS;

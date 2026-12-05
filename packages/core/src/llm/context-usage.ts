@@ -100,7 +100,7 @@ export function resolveRequestEstimatorProfile(request: LlmRequest): EstimatorPr
   return resolveEstimatorProfile(request.model.spec.name, request.protocol.name);
 }
 
-export function calculateContextTokens(usage: TokenUsage): number | undefined {
+export function calculateContextTokens(usage: TokenUsage): number {
   return grandTotal(usage);
 }
 
