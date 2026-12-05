@@ -33,6 +33,9 @@ function makeConnection(
     bindFsCapabilities: () => {},
     bindTerminalCapability: () => {},
     notifyTerminalCreated: () => {},
+    unattachedTerminals: () => [],
+    releaseTerminal: () => {},
+    retireTerminal: () => {},
     onTerminalCreated: () => () => {},
   };
 }

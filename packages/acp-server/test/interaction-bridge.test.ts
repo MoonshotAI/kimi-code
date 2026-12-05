@@ -22,16 +22,16 @@ interface FakeSession {
 }
 
 function makeFakeSession(): FakeSession {
-  let listener: ((pending: readonly Interaction[]) => void) | undefined;
+  const listeners = new Set<(pending: readonly Interaction[]) => void>();
   let pending: readonly Interaction[] = [];
   const responses: Array<{ id: string; response: unknown }> = [];
   const handle = {
     events: {
       on: (_event: string, l: (payload: readonly Interaction[]) => void) => {
-        listener = l;
+        listeners.add(l);
         return {
           dispose: () => {
-            listener = undefined;
+            listeners.delete(l);
           },
         };
       },
@@ -51,7 +51,9 @@ function makeFakeSession(): FakeSession {
     setPending: (p) => {
       pending = p;
     },
-    fire: () => listener?.(pending),
+    fire: () => {
+      for (const listener of [...listeners]) listener(pending);
+    },
   };
 }
 
@@ -61,7 +63,7 @@ interface FakeConn {
 }
 
 function makeFakeConn(
-  handler: (params: Record<string, unknown>) => RequestPermissionResponse,
+  handler: (params: Record<string, unknown>) => RequestPermissionResponse | Promise<RequestPermissionResponse>,
 ): FakeConn {
   const calls: Array<Record<string, unknown>> = [];
   const conn = {
@@ -241,6 +243,44 @@ describe('AcpInteractionBridge', () => {
 
     expect(calls).toHaveLength(1);
     bridge.dispose();
+  });
+
+  it('does not re-dispatch a pending approval already dispatched by the replaced bridge', async () => {
+    const session = makeFakeSession();
+    let resolvePermission!: (response: RequestPermissionResponse) => void;
+    const { conn, calls } = makeFakeConn(
+      () =>
+        new Promise<RequestPermissionResponse>((resolve) => {
+          resolvePermission = resolve;
+        }),
+    );
+    session.setPending([approvalInteraction]);
+    const first = new AcpInteractionBridge(conn, session.handle, SESSION_ID);
+    await flush();
+    expect(calls).toHaveLength(1);
+
+    const second = new AcpInteractionBridge(
+      conn,
+      session.handle,
+      SESSION_ID,
+      false,
+      (dispatch) => {
+        dispatch();
+      },
+      first.dispatchedIds,
+    );
+    first.handoffTo(second);
+    first.dispose();
+    session.fire();
+    await flush();
+    expect(calls).toHaveLength(1);
+
+    resolvePermission({ outcome: { outcome: 'selected', optionId: 'approve_once' } });
+    await flush();
+    expect(session.responses).toEqual([
+      { id: 'approval-1', response: { decision: 'approved', selectedLabel: 'Approve once' } },
+    ]);
+    second.dispose();
   });
 
   it('settles an approval exactly once when the client answers after cancellation', async () => {

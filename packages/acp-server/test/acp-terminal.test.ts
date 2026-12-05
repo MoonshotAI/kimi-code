@@ -4,7 +4,7 @@ import { fakeEnvironment } from '../../agent-core-v2/test/environment/stubs';
 import { makeSessionContext } from '../../agent-core-v2/src/session/sessionContext/sessionContext';
 import type { EnvironmentLease, IHostProcess, IHostProcessService } from '@moonshot-ai/agent-core-v2';
 
-import type { IAcpConnection, IAcpTerminalHandle } from '../src/acp-fs/acpConnection';
+import type { AcpTerminalCreatedEvent, IAcpConnection, IAcpTerminalHandle } from '../src/acp-fs/acpConnection';
 import { AcpEnvironmentOverlay } from '../src/acp-terminal/acpTerminalRunner';
 
 function makeConnection(
@@ -21,6 +21,9 @@ function makeConnection(
     bindFsCapabilities: () => {},
     bindTerminalCapability: () => {},
     notifyTerminalCreated: () => {},
+    unattachedTerminals: () => [],
+    releaseTerminal: () => {},
+    retireTerminal: () => {},
     onTerminalCreated: () => () => {},
   };
 }
@@ -69,6 +72,27 @@ describe('AcpEnvironmentOverlay', () => {
     expect(decorated.environment.identity.environmentId).toBe('local');
     await decorated.environment.process!.spawn('/bin/bash', ['-c', 'echo hi'], { env: { ...bashEnv } });
     expect(created).toBe(1);
+  });
+
+  it('expires exited terminals of the same session before creating a new Bash terminal', async () => {
+    const released: string[] = [];
+    const retained: AcpTerminalCreatedEvent[] = [
+      { sessionId: 's1', shellCommand: 'echo hi', terminalId: 'stale-exited', exited: true },
+      { sessionId: 's1', shellCommand: 'sleep 10', terminalId: 'still-running' },
+      { sessionId: 's2', shellCommand: 'echo hi', terminalId: 'other-session-exited', exited: true },
+    ];
+    const connection = {
+      ...makeConnection({ createTerminal: makeTerminalHandle }),
+      unattachedTerminals: (sessionId: string) => retained.filter((item) => item.sessionId === sessionId),
+      releaseTerminal: (terminalId: string) => {
+        released.push(terminalId);
+      },
+    };
+    const local = { _serviceBrand: undefined, spawn: async () => ({}) as IHostProcess };
+    const decorated = new AcpEnvironmentOverlay(session, connection).decorate(lease('local', local));
+
+    await decorated.environment.process!.spawn('/bin/bash', ['-c', 'echo hi'], { env: { ...bashEnv } });
+    expect(released).toEqual(['stale-exited']);
   });
 
   it('delegates non-Bash spawns to the original process service', async () => {

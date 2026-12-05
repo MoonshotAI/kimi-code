@@ -1,6 +1,10 @@
 import {
   createDecorator,
+  IAgentLifecycleService,
+  IAgentLoopService,
+  ISessionManager,
   LifecycleScope,
+  MAIN_AGENT_ID,
   registerScopedService,
   ScopeActivation,
   type ServiceIdentifier,
@@ -44,6 +48,8 @@ export interface AcpTerminalCreatedEvent {
   readonly sessionId: string;
   readonly shellCommand: string;
   readonly terminalId: string;
+  readonly turnId?: number;
+  readonly exited?: boolean;
 }
 
 export type AcpTerminalCreatedListener = (event: AcpTerminalCreatedEvent) => void;
@@ -59,11 +65,17 @@ export interface IAcpConnection {
   bindTerminalCapability(terminal: boolean | undefined): void;
   readonly terminalEnabled: boolean;
   notifyTerminalCreated(event: AcpTerminalCreatedEvent): void;
+  activeTurnId?(sessionId: string): number | undefined;
+  unattachedTerminals(sessionId: string): readonly AcpTerminalCreatedEvent[];
+  releaseTerminal(terminalId: string): void;
+  retireTerminal(terminalId: string): void;
   onTerminalCreated(listener: AcpTerminalCreatedListener): () => void;
 }
 
 export const IAcpConnection: ServiceIdentifier<IAcpConnection> =
   createDecorator<IAcpConnection>('acpConnection');
+
+const MAX_UNATTACHED_TERMINALS = 64;
 
 export class AcpConnection implements IAcpConnection {
   declare readonly _serviceBrand: undefined;
@@ -73,6 +85,9 @@ export class AcpConnection implements IAcpConnection {
   private _fsWriteTextFile = false;
   private _terminalEnabled = false;
   private readonly terminalCreatedListeners = new Set<AcpTerminalCreatedListener>();
+  private readonly unattached = new Map<string, AcpTerminalCreatedEvent>();
+
+  constructor(@ISessionManager private readonly sessionManager: ISessionManager) {}
 
   bind(client: IAcpFsClient & IAcpTerminalClient): void {
     this.client = client;
@@ -113,10 +128,46 @@ export class AcpConnection implements IAcpConnection {
   }
 
   notifyTerminalCreated(event: AcpTerminalCreatedEvent): void {
+    if (this.unattached.size >= MAX_UNATTACHED_TERMINALS && !this.unattached.has(event.terminalId)) {
+      const oldest = this.unattached.keys().next().value;
+      if (oldest !== undefined) this.unattached.delete(oldest);
+    }
+    this.unattached.set(event.terminalId, event);
     for (const listener of this.terminalCreatedListeners) {
       try {
         listener(event);
       } catch {}
+    }
+  }
+
+  activeTurnId(sessionId: string): number | undefined {
+    return this.sessionManager
+      .get(sessionId)
+      ?.accessor.get(IAgentLifecycleService)
+      .handleOf(MAIN_AGENT_ID)
+      ?.accessor.get(IAgentLoopService)
+      .snapshot().activeTurnId;
+  }
+
+  unattachedTerminals(sessionId: string): readonly AcpTerminalCreatedEvent[] {
+    const running: AcpTerminalCreatedEvent[] = [];
+    const exited: AcpTerminalCreatedEvent[] = [];
+    for (const event of this.unattached.values()) {
+      if (event.sessionId !== sessionId) continue;
+      if (event.exited === true) exited.unshift(event);
+      else running.push(event);
+    }
+    return [...running, ...exited];
+  }
+
+  releaseTerminal(terminalId: string): void {
+    this.unattached.delete(terminalId);
+  }
+
+  retireTerminal(terminalId: string): void {
+    const existing = this.unattached.get(terminalId);
+    if (existing !== undefined && existing.exited !== true) {
+      this.unattached.set(terminalId, { ...existing, exited: true });
     }
   }
 

@@ -213,10 +213,14 @@ export class AgentTurnProjection {
     const current = active?.current;
     const retry = active?.retry;
     const step = current?.number ?? active?.gatedSteps;
+    const turnId = loop?.state.turn?.id ?? active?.id;
     return {
       state: loop?.state.status === 'running' || active !== undefined ? 'running' : 'idle',
-      activeTurnId: loop?.state.turn?.id ?? active?.id,
+      activeTurnId: turnId,
       activePromptId: this.options.prompts.activePrompt()?.id,
+      pendingPromptId: turnId === undefined || active !== undefined
+        ? undefined
+        : (this.options.prompts.pending(turnId)?.entry ?? this.options.prompts.entryForTurn(turnId))?.attributes?.promptId,
       queue,
       notificationCount,
       paused,
@@ -231,7 +235,9 @@ export class AgentTurnProjection {
             ending: active.controller.signal.aborted,
             endingReason: active.controller.signal.aborted ? 'aborted' : undefined,
             retry,
-            activeToolCalls: (loop?.state.calls ?? []).map((call) => ({ toolCallId: call.toolCall.id, name: call.toolCall.name })),
+            activeToolCalls: (loop?.state.calls ?? [])
+              .filter((call) => !call.detached && call.turnId === active.id)
+              .map((call) => ({ toolCallId: call.toolCall.id, name: call.toolCall.name })),
             usage: current?.usage,
             timing: current?.timing,
             providerFinishReason: current?.providerFinishReason,
