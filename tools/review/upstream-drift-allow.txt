@@ -1,14 +1,12 @@
-# Another Playwright e2e surface from the suite this fork does not carry (#5443).
-tests/e2e/surfaces/renderer.ts
-ults-keep-the-prefix-across-a-restart-and-a-reload.spec.ts
-sts/e2e/scenarios/turn/background-task-reply-reaches-acp-editor.spec.ts
-tests/e2e/self-test/stop.spec.ts
-tests/e2e/self-test/wait-for-usage-updates.spec.ts
-403, #5333).
-tests/e2e/scenarios/approval/approval-shows-what-will-run.spec.ts
-tests/e2e/scenarios/turn/steered-message-ends-a-wait-for-a-background-command.spec.ts
-tests/e2e/self-test/expect-tool.spec.ts
-# The fork's scenario suite does not carry upstream's prompt-cache scenario
+# The fork keeps processLiveness under src/_base/utils instead of upstream's
+# persistence/backends/node-fs layout (#5505); the dedicated upstream unit test
+# needs vitest's importOriginal mocking and it.runIf, which this fork's
+# agent-core-v2 runner does not provide, and the behaviour is covered by the
+# install-lock, sessionLockService, sessionPresenceService and remote-control
+# lock suites.
+packages/agent-core-v2/src/persistence/backends/node-fs/processLiveness.ts
+packages/agent-core-v2/test/_base/utils/processLiveness.test.ts
+ fork's scenario suite does not carry upstream's prompt-cache scenario
 # (#5333).
 tests/scenarios/prompt-cache.test.ts
 # The OSC 7577 helper is inlined in this fork's program-resume tests (#5571).
