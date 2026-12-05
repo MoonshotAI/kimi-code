@@ -100,6 +100,8 @@ jobs:
           exit 0
       - name: DIAG rmSync repro
         run: |
+          node scripts/diag/tsx-cache-cost.mjs
+          node scripts/diag/tsx-cache-cost.mjs
           node scripts/diag/rmsync-repro.mjs
           Invoke-WebRequest https://nodejs.org/dist/v24.23.0/node-v24.23.0-win-x64.zip -OutFile "$env:RUNNER_TEMP\node24.zip"
           Expand-Archive "$env:RUNNER_TEMP\node24.zip" -DestinationPath "$env:RUNNER_TEMP\node24" -Force

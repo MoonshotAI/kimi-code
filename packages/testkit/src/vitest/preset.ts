@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterAll, afterEach, aroundEach, beforeEach, type TestContext, vi } from 'vitest';
+import { afterAll, afterEach, aroundEach, beforeEach, expect, type TestContext, vi } from 'vitest';
 
 import { isolateProcessEnv } from '#/fixtures/env';
 import { osHomeEnv, UNUSUAL_PATH_PART } from '#/fixtures/home';
@@ -25,7 +25,12 @@ export function useIsolatedTestProcess(options: IsolatedTestProcessOptions = {})
   const restoreEnv = isolateProcessEnv({ keep: options.keep, set: { ...homeEnv, ...tempEnv, ...options.set } });
   afterAll(() => {
     restoreEnv();
-    for (const dir of [temp, root]) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    for (const dir of [temp, root]) {
+      const files = readdirSync(dir, { recursive: true }).length;
+      const started = performance.now();
+      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+      console.error(`DIAG preset cleanup ${Math.round(performance.now() - started)}ms entries=${files} ${expect.getState().testPath ?? ''}`);
+    }
   });
   useNetworkGuard(options.network);
   beforeEach(restoreStubs);
