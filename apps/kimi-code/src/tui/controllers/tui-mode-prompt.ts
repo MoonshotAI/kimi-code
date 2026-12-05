@@ -94,8 +94,8 @@ export class TuiModePromptController {
     if (pending === 'notice' && tuiMode === undefined) {
       this.host.track('tui_mode_default_notice_shown', {});
       this.host.showNotice(
-        t('tui.tuiModePrompt.noticeTitle'),
-        t('tui.tuiModePrompt.noticeDetail'),
+        t('tui.dialogs.tuiModePrompt.noticeTitle'),
+        t('tui.dialogs.tuiModePrompt.noticeDetail'),
       );
     }
     if (pending === 'prompt' && tuiMode === 'regular') this.showPrompt();
@@ -123,14 +123,14 @@ export class TuiModePromptController {
     host.track('tui_mode_prompt_shown', {});
     host.mountEditorReplacement(
       new ChoicePickerComponent({
-        title: t('tui.tuiModePrompt.title'),
-        notice: { markdown: t('tui.tuiModePrompt.notice') },
+        title: t('tui.dialogs.tuiModePrompt.title'),
+        notice: { markdown: t('tui.dialogs.tuiModePrompt.notice') },
         options: [
-          { value: 'switch', label: t('tui.tuiModePrompt.switch') },
+          { value: 'switch', label: t('tui.dialogs.tuiModePrompt.switch') },
           {
             value: 'keep',
-            label: t('tui.tuiModePrompt.keep'),
-            description: t('tui.tuiModePrompt.keepDesc'),
+            label: t('tui.dialogs.tuiModePrompt.keep'),
+            description: t('tui.dialogs.tuiModePrompt.keepDesc'),
           },
         ],
         currentValue: 'keep',

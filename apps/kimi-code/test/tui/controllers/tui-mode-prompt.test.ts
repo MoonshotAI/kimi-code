@@ -96,7 +96,7 @@ describe('TuiModePromptController', () => {
       await controller.run();
       await settle();
       expect(notices).toEqual([
-        [t('tui.tuiModePrompt.noticeTitle'), t('tui.tuiModePrompt.noticeDetail')],
+        [t('tui.dialogs.tuiModePrompt.noticeTitle'), t('tui.dialogs.tuiModePrompt.noticeDetail')],
       ]);
       expect(await isTuiModePromptSettled(stateFile)).toBe(true);
     } finally {
