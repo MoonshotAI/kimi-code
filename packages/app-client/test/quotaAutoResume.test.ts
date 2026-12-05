@@ -3326,6 +3326,34 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     ).toBe(false);
   });
 
+  it('retries when the workspace trust read aborts transiently at fire time', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({
+      enabled: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    h.startLiveTurn('s1', 't1');
+    h.failLiveTurn('s1', 't1');
+    await flushAsync();
+
+    const trustSpy = vi.spyOn(h.workspacesStore, 'ensureWorkspaceTrust')
+      .mockResolvedValueOnce({ status: 'aborted' });
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    await flushAsync();
+    expect(trustSpy).toHaveBeenCalled();
+    expect(h.submitPrompt).not.toHaveBeenCalled();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).not.toBeNull();
+    expect(
+      h.warningsStore.warnings.some((notice) => notice.title === 'conversation.quotaAutoResumeFailedTitle'),
+    ).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_RETRY_DELAYS_MS[0]);
+    await flushAsync();
+    expect(h.submitPrompt).toHaveBeenCalledTimes(1);
+    expect(h.submitPrompt.mock.calls[0]![0]).toBe('s1');
+    trustSpy.mockRestore();
+  });
+
   it('does not bypass the worktree send gate when the worktree is recreating, invalid, or holding a prompt', async () => {
     const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
     const gatedWorktrees = [
@@ -5963,6 +5991,48 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
 
     await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
     expect(rig.submitResume).not.toHaveBeenCalled();
+  });
+
+  it('cleans up another tab dispatched reservation when a suspended tab with an expired pending task cancels', async () => {
+    stubStorage();
+    vi.setSystemTime(BASE_MS);
+    const resetA = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const cleanupResume = vi.fn(async () => false);
+    const suspendedTab = createQuotaAutoResume({
+      enabled: () => true,
+      isManagedKimiSession: () => true,
+      getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt: resetA } }),
+      checkSessionReady: async () => true,
+      submitResume: async () => true,
+      cleanupResume,
+      random: () => 0,
+    });
+    suspendedTab.handleTurnFailed('s1', 't1', QUOTA_403);
+    await flushAsync();
+    expect(suspendedTab.hasPending()).toBe(true);
+
+    const wakeMs = BASE_MS + 95 * 60 * 1000;
+    const resetB = new Date(wakeMs + 60 * 60 * 1000).toISOString();
+    const dispatchedB = new Date(wakeMs + 60 * 60 * 1000 + 5_000).toISOString();
+    const promptB = stablePromptId('kimi-quota-auto-resume:s2:t2');
+    vi.setSystemTime(wakeMs + 60 * 60 * 1000 + 10_000);
+    safeSetJson(STORAGE_KEYS.quotaAutoResumePending, {
+      sessionId: 's2',
+      failedTurnId: 't2',
+      resetAt: resetB,
+      failedAt: wakeMs,
+      updatedAt: wakeMs + 60 * 60 * 1000 + 5_000,
+      recoveredAt: dispatchedB,
+      promptId: promptB,
+      dispatchedAt: dispatchedB,
+    });
+
+    suspendedTab.cancelSession('s2');
+    await flushAsync();
+
+    expect(suspendedTab.hasPending()).toBe(true);
+    expect(cleanupResume).toHaveBeenCalledWith('s2', { turnId: 't2', resetAt: resetB, promptId: promptB });
+    expect(storedPending()).toBeNull();
   });
 
   it('rejects a second tab claiming the same reservation with a different captured identity', async () => {

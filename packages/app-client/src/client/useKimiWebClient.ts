@@ -1187,6 +1187,7 @@ async function readQuotaResumeRemoteSnapshot(
   if (currentResult.status === 'rejected') throw currentResult.reason;
   if (trustResult.status === 'rejected') throw trustResult.reason;
   if (trustResult.value.status === 'error') throw new Error(trustResult.value.error.message);
+  if (trustResult.value.status === 'aborted') throw new Error('Workspace trust read aborted');
   if (trustResult.value.status !== 'success' || !trustResult.value.trusted) return null;
   if (chatHostId(sessionId) !== hostId) return null;
   const pinnedIdentity = pinnedResult.value;

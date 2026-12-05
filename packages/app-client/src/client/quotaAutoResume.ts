@@ -250,19 +250,9 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     return record;
   }
 
-  function restore(): void {
-    const record = readActiveReservation();
-    if (
-      pending !== undefined ||
-      running !== undefined ||
-      unsettledDispatch !== undefined ||
-      record === null ||
-      record.consumedAt !== undefined
-    ) {
-      return;
-    }
+  function taskFromRecord(record: QuotaAutoResumePendingRecord): PendingResume {
     const resetAtMs = record.resetAt === null ? null : parseResetMs(record.resetAt);
-    const task: PendingResume = {
+    return {
       sessionId: record.sessionId,
       failedTurnId: record.failedTurnId,
       promptId: record.promptId ?? stablePromptId(`kimi-quota-auto-resume:${record.sessionId}:${record.failedTurnId}`),
@@ -284,6 +274,21 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
       consumptionSettled: false,
       timer: undefined,
     };
+  }
+
+  function restore(): void {
+    const record = readActiveReservation();
+    if (
+      pending !== undefined ||
+      running !== undefined ||
+      unsettledDispatch !== undefined ||
+      record === null ||
+      record.consumedAt !== undefined
+    ) {
+      return;
+    }
+    const task = taskFromRecord(record);
+    const { resetAtMs } = task;
     if (record.dispatchedAt !== undefined && host.cleanupResume !== undefined) {
       unsettledDispatch = task;
       startWatchdog();
@@ -430,11 +435,29 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
       syncStoredPromptId(running, record);
       if (running.dispatchedAtMs !== undefined) return true;
     }
-    restore();
-    return (
-      unsettledDispatch !== undefined &&
-      isSameReservation(record, unsettledDispatch.sessionId, unsettledDispatch.failedTurnId)
-    );
+    if (unsettledDispatch !== undefined && isExpired(unsettledDispatch, currentNow)) {
+      stopUnsettledCleanup(unsettledDispatch);
+    }
+    if (unsettledDispatch !== undefined) {
+      if (!isSameReservation(record, unsettledDispatch.sessionId, unsettledDispatch.failedTurnId)) return false;
+      syncStoredPromptId(unsettledDispatch, record);
+      return true;
+    }
+    if (pending !== undefined && isSameReservation(record, pending.sessionId, pending.failedTurnId)) {
+      const current = pending;
+      syncStoredPromptId(current, record);
+      current.dispatchedAtMs = parseResetMs(record.dispatchedAt) ?? undefined;
+      pending = undefined;
+      clearTaskTimer(current);
+      retainUnsettledDispatch(current);
+      maybeStopWatchdog();
+      return unsettledDispatch === current;
+    }
+    const task = taskFromRecord(record);
+    unsettledDispatch = task;
+    startWatchdog();
+    void settleUnsettledDispatch(task);
+    return true;
   }
 
   function releaseMatchingStoredReservation(
