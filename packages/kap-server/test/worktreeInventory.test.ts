@@ -6246,4 +6246,65 @@ describe('server-v2 worktree inventory', () => {
       expect(repoCalls()).toBe(2);
     },
   );
+
+  it('relists when the main checkout switches branches during final checkout validation', async () => {
+    const root = await createRepo('final-source-stamp-main');
+    const linked = join(fixture.scratch, 'final-source-stamp-linked');
+    gitOutput(root, 'checkout', '-q', '-b', 'final-source-before');
+    gitOutput(root, 'branch', 'final-source-after');
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'final-source-linked', linked);
+    const workspace = await post<{ id: string }>('/workspaces', { root, name: 'final-source-stamp' });
+    expect(workspace.code).toBe(0);
+
+    const worktrees = new SessionWorktreeService(fixture.server.core);
+    const internals = worktrees.inventory as unknown as {
+      repoListings: Map<string, { listing: { repoBranch?: string } }>;
+    };
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const originalList = service.list.bind(service);
+    const listReturned = withResolvers();
+    const releaseList = withResolvers();
+    const listedBranches: (string | undefined)[] = [];
+    let holdList = true;
+    const listSpy = vi.spyOn(service, 'list').mockImplementation(async (cwd) => {
+      const listing = await originalList(cwd);
+      if (resolve(cwd) === root) listedBranches.push(listing.repoBranch);
+      if (holdList && resolve(cwd) === root) {
+        holdList = false;
+        listReturned.resolve();
+        await releaseList.promise;
+      }
+      return listing;
+    });
+    const realNow = Date.now.bind(Date);
+    let offset = 710_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(async () => {
+      releaseList.resolve();
+      listSpy.mockRestore();
+      clock.mockRestore();
+      await worktrees.close();
+    });
+    const filter = { visibleWorkspaceIds: new Set([workspace.data.id]) };
+    const paths = async (): Promise<string[]> =>
+      (await worktrees.inventory.list(false, filter, true)).items
+        .filter((item) => item.repo_root === root)
+        .map((item) => item.path);
+
+    const pending = paths();
+    pending.catch(() => undefined);
+    await listReturned.promise;
+
+    await writeFile(join(root, '.git', 'HEAD'), 'ref: refs/heads/final-source-after\n');
+    releaseList.resolve();
+
+    expect(await pending).toEqual([linked]);
+    expect(listedBranches).toEqual(['final-source-before', 'final-source-after']);
+    expect(internals.repoListings.get(root)?.listing.repoBranch).toBe('final-source-after');
+
+    offset = 710_500;
+    expect(await paths()).toEqual([linked]);
+    expect(listedBranches).toEqual(['final-source-before', 'final-source-after']);
+    expect(internals.repoListings.get(root)?.listing.repoBranch).toBe('final-source-after');
+  });
 });

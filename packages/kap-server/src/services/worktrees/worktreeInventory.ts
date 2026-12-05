@@ -489,13 +489,14 @@ export class WorktreeInventory {
   }
 
   private async repoStamp(controlDir: string): Promise<string> {
-    const [self, refs, packed, worktrees] = await Promise.all([
+    const [self, head, refs, packed, worktrees] = await Promise.all([
       this.statStamp(controlDir),
+      this.headStamp(join(controlDir, 'HEAD')),
       this.statStamp(join(controlDir, 'refs', 'heads')),
       this.statStamp(join(controlDir, 'packed-refs')),
       this.worktreeRegistryStamp(controlDir),
     ]);
-    return [controlDir, self, refs, packed, worktrees].join('|');
+    return [controlDir, self, head, refs, packed, worktrees].join('|');
   }
 
   private async worktreeMarkerStamp(path: string): Promise<string> {
@@ -796,7 +797,8 @@ export class WorktreeInventory {
       current.incomplete ||
       current.ref === undefined ||
       !sameDir(current.ref.key, ref.key) ||
-      !sameDir(current.ref.controlDir, ref.controlDir)
+      !sameDir(current.ref.controlDir, ref.controlDir) ||
+      current.ref.sourceStamp !== ref.sourceStamp
     );
   }
 
@@ -808,7 +810,8 @@ export class WorktreeInventory {
     return (
       !sameDir(initial.ref.key, current.ref.key) ||
       !sameDir(initial.ref.listDir, current.ref.listDir) ||
-      !sameDir(initial.ref.controlDir, current.ref.controlDir)
+      !sameDir(initial.ref.controlDir, current.ref.controlDir) ||
+      initial.ref.sourceStamp !== current.ref.sourceStamp
     );
   }
 
