@@ -392,7 +392,7 @@ export function isOpenAIOverloadedErrorCode(code: string | null | undefined): bo
 }
 
 function isOpenAIInsufficientQuotaError(error: RawOpenAISDKAPIError): boolean {
-  if (error.status !== 429 && error.status !== undefined) return false;
+  if (error.status !== 403 && error.status !== 429 && error.status !== undefined) return false;
   const body = error.error as { code?: unknown; type?: unknown } | undefined;
   return [error.code, error.type, body?.code, body?.type].some(
     (code) => typeof code === 'string' && isOpenAIInsufficientQuotaCode(code),
