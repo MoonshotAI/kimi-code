@@ -4769,5 +4769,294 @@ describe('server-v2 worktree inventory', () => {
     expect(listSpy.mock.calls.filter(([cwd]) => cwd === slowRepo)).toHaveLength(1);
     expect(listSpy.mock.calls.filter(([cwd]) => cwd === plainRoot)).toHaveLength(1);
   });
+
+  it('rechecks repository generation after the final stamp await in an expired scan', async () => {
+    const root = await createRepo('final-stamp-await');
+    const projects = fixture.server.core.accessor.get(IProjectService);
+    const cliProject = await projects.create({ root, name: 'final-stamp-cli', clientKind: 'cli' });
+    const linked = join(fixture.scratch, 'final-stamp-linked');
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'final-stamp-initial', linked);
+    const desktopProject = await projects.create({
+      root: linked,
+      name: 'final-stamp-desktop',
+      clientKind: 'desktop',
+    });
+    const added = join(fixture.scratch, 'final-stamp-added');
+
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const listSpy = vi.spyOn(service, 'list');
+    const worktrees = new SessionWorktreeService(fixture.server.core);
+    const realNow = Date.now.bind(Date);
+    let offset = 504_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(async () => {
+      clock.mockRestore();
+      listSpy.mockRestore();
+      await worktrees.close();
+    });
+    const linkedCalls = () => listSpy.mock.calls.filter(([cwd]) => cwd === linked).length;
+    const desktopPaths = async (): Promise<string[]> => {
+      const page = await worktrees.inventory.list(
+        false,
+        { clientKind: 'desktop', visibleWorkspaceIds: new Set([desktopProject.id]) },
+        true,
+      );
+      return page.items
+        .filter((item) => item.repo_root === root)
+        .map((item) => item.path)
+        .toSorted();
+    };
+
+    expect(await desktopPaths()).toEqual([linked]);
+    expect(linkedCalls()).toBe(1);
+
+    const inventoryProto = WorktreeInventory.prototype as unknown as {
+      revalidatedRepoCache(
+        ref: { key: string; listDir: string; controlDir: string; sourceStamp: string },
+        cached: unknown,
+      ): Promise<unknown>;
+      repoStamp(controlDir: string): Promise<string>;
+      sourceMarkerStamp(checkoutRoot: string): Promise<string>;
+    };
+    const originalRevalidate = inventoryProto.revalidatedRepoCache;
+    const originalRepoStamp = inventoryProto.repoStamp;
+    const originalSourceStamp = inventoryProto.sourceMarkerStamp;
+    let insideRevalidate = 0;
+    let holdFinalStamps = false;
+    let repoStampCalls = 0;
+    const finalRepoStampSampled = withResolvers();
+    const finalSourceStampHeld = withResolvers();
+    const releaseFinalSourceStamp = withResolvers();
+
+    const revalidateSpy = vi
+      .spyOn(inventoryProto, 'revalidatedRepoCache')
+      .mockImplementation(async function (this: WorktreeInventory, ref, cached) {
+        if (this !== worktrees.inventory) return originalRevalidate.call(this, ref, cached);
+        insideRevalidate += 1;
+        try {
+          return await originalRevalidate.call(this, ref, cached);
+        } finally {
+          insideRevalidate -= 1;
+        }
+      });
+    const repoStampSpy = vi
+      .spyOn(inventoryProto, 'repoStamp')
+      .mockImplementation(async function (this: WorktreeInventory, controlDir: string) {
+        const tracked = holdFinalStamps && this === worktrees.inventory && insideRevalidate > 0;
+        const callIndex = tracked ? ++repoStampCalls : 0;
+        const stamp = await originalRepoStamp.call(this, controlDir);
+        if (callIndex === 2) finalRepoStampSampled.resolve();
+        return stamp;
+      });
+    const sourceStampSpy = vi
+      .spyOn(inventoryProto, 'sourceMarkerStamp')
+      .mockImplementation(async function (this: WorktreeInventory, checkoutRoot: string) {
+        const stamp = await originalSourceStamp.call(this, checkoutRoot);
+        if (
+          holdFinalStamps &&
+          this === worktrees.inventory &&
+          insideRevalidate > 0 &&
+          repoStampCalls === 2 &&
+          resolve(checkoutRoot) === linked
+        ) {
+          holdFinalStamps = false;
+          finalSourceStampHeld.resolve();
+          await releaseFinalSourceStamp.promise;
+        }
+        return stamp;
+      });
+    onTestFinished(() => {
+      releaseFinalSourceStamp.resolve();
+      revalidateSpy.mockRestore();
+      repoStampSpy.mockRestore();
+      sourceStampSpy.mockRestore();
+    });
+
+    holdFinalStamps = true;
+    offset = 506_500;
+    const pendingDesktop = desktopPaths();
+    pendingDesktop.catch(() => undefined);
+    await finalRepoStampSampled.promise;
+    await finalSourceStampHeld.promise;
+
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'final-stamp-added', added);
+    const unfiltered = await worktrees.inventory.list(
+      false,
+      { visibleWorkspaceIds: new Set([cliProject.id, desktopProject.id]) },
+      true,
+    );
+    expect(unfiltered.items.filter((item) => item.repo_root === root).map((item) => item.path).toSorted()).toEqual(
+      [added, linked].toSorted(),
+    );
+
+    releaseFinalSourceStamp.resolve();
+    expect(await pendingDesktop).toEqual([added, linked].toSorted());
+    expect(linkedCalls()).toBe(2);
+
+    offset = 507_000;
+    expect(await desktopPaths()).toEqual([added, linked].toSorted());
+    expect(linkedCalls()).toBe(2);
+  });
+
+  it('rescans a TTL snapshot when a workspace primary changes during dependency validation', async () => {
+    const first = await createRepo('ttl-registry-first');
+    const second = await createRepo('ttl-registry-second');
+    const firstWorktree = join(fixture.scratch, 'ttl-registry-first-wt');
+    const secondWorktree = join(fixture.scratch, 'ttl-registry-second-wt');
+    gitOutput(first, 'worktree', 'add', '-q', '-b', 'ttl-registry-first', firstWorktree);
+    gitOutput(second, 'worktree', 'add', '-q', '-b', 'ttl-registry-second', secondWorktree);
+    const workspace = await post<{ id: string }>('/workspaces', {
+      root: first,
+      name: 'ttl-registry-swap',
+      additional_dirs: [second],
+    });
+    expect(workspace.code).toBe(0);
+
+    const worktrees = new SessionWorktreeService(fixture.server.core);
+    const realNow = Date.now.bind(Date);
+    let offset = 508_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(async () => {
+      clock.mockRestore();
+      await worktrees.close();
+    });
+    const filter = { visibleWorkspaceIds: new Set([workspace.data.id]) };
+    const paths = async (): Promise<string[]> =>
+      (await worktrees.inventory.list(false, filter, true)).items
+        .filter((item) => item.workspace_id === workspace.data.id)
+        .map((item) => item.path);
+
+    expect(await paths()).toEqual([firstWorktree]);
+
+    const inventoryProto = WorktreeInventory.prototype as unknown as {
+      cachedReposChanged(repos: readonly unknown[]): Promise<boolean>;
+    };
+    const originalReposChanged = inventoryProto.cachedReposChanged;
+    const depsHeld = withResolvers();
+    const releaseDeps = withResolvers();
+    let holdDeps = true;
+    const reposSpy = vi.spyOn(inventoryProto, 'cachedReposChanged').mockImplementation(async function (
+      this: WorktreeInventory,
+      repos,
+    ) {
+      if (holdDeps && this === worktrees.inventory) {
+        holdDeps = false;
+        depsHeld.resolve();
+        await releaseDeps.promise;
+      }
+      return originalReposChanged.call(this, repos);
+    });
+    onTestFinished(() => {
+      releaseDeps.resolve();
+      reposSpy.mockRestore();
+    });
+
+    offset = 508_500;
+    const pending = paths();
+    pending.catch(() => undefined);
+    await depsHeld.promise;
+
+    const promoted = await post<{ root: string }>(`/workspaces/${workspace.data.id}/primary`, { path: second });
+    expect(promoted.code).toBe(0);
+    releaseDeps.resolve();
+
+    expect(await pending).toEqual([secondWorktree]);
+    offset = 509_000;
+    expect(await paths()).toEqual([secondWorktree]);
+  });
+
+  it('declines an in-flight snapshot when a workspace primary changes while waiting for the flight', async () => {
+    const first = await createRepo('flight-registry-first');
+    const second = await createRepo('flight-registry-second');
+    const firstWorktree = join(fixture.scratch, 'flight-registry-first-wt');
+    const secondWorktree = join(fixture.scratch, 'flight-registry-second-wt');
+    gitOutput(first, 'worktree', 'add', '-q', '-b', 'flight-registry-first', firstWorktree);
+    gitOutput(second, 'worktree', 'add', '-q', '-b', 'flight-registry-second', secondWorktree);
+    const workspace = await post<{ id: string }>('/workspaces', {
+      root: first,
+      name: 'flight-registry-swap',
+      additional_dirs: [second],
+    });
+    expect(workspace.code).toBe(0);
+
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const originalList = service.list.bind(service);
+    const worktrees = new SessionWorktreeService(fixture.server.core);
+    const realNow = Date.now.bind(Date);
+    let offset = 510_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    const filter = { visibleWorkspaceIds: new Set([workspace.data.id]) };
+    const paths = async (): Promise<string[]> =>
+      (await worktrees.inventory.list(false, filter, true)).items
+        .filter((item) => item.workspace_id === workspace.data.id)
+        .map((item) => item.path);
+
+    expect(await paths()).toEqual([firstWorktree]);
+
+    const inventoryProto = WorktreeInventory.prototype as unknown as {
+      projectRoots(
+        filter?: { visibleWorkspaceIds?: ReadonlySet<string> },
+        projects?: readonly unknown[],
+      ): Promise<ReadonlyMap<string, unknown>>;
+    };
+    const originalProjectRoots = inventoryProto.projectRoots;
+    const joinerRootsSampled = withResolvers();
+    const releaseJoinerRoots = withResolvers();
+    let holdJoinerRoots = false;
+    const rootsSpy = vi.spyOn(inventoryProto, 'projectRoots').mockImplementation(async function (
+      this: WorktreeInventory,
+      filterArg,
+      projectsArg,
+    ) {
+      const roots = await originalProjectRoots.call(this, filterArg, projectsArg);
+      if (holdJoinerRoots && this === worktrees.inventory && projectsArg === undefined) {
+        holdJoinerRoots = false;
+        joinerRootsSampled.resolve();
+        await releaseJoinerRoots.promise;
+      }
+      return roots;
+    });
+    const firstListHeld = withResolvers();
+    const releaseFirstList = withResolvers();
+    let holdFirstList = true;
+    const listSpy = vi.spyOn(service, 'list').mockImplementation(async (cwd) => {
+      if (holdFirstList && resolve(cwd) === first) {
+        holdFirstList = false;
+        firstListHeld.resolve();
+        await releaseFirstList.promise;
+      }
+      return originalList(cwd);
+    });
+    onTestFinished(async () => {
+      releaseJoinerRoots.resolve();
+      releaseFirstList.resolve();
+      rootsSpy.mockRestore();
+      listSpy.mockRestore();
+      clock.mockRestore();
+      await worktrees.close();
+    });
+
+    worktrees.inventory.invalidate();
+    offset = 512_500;
+    const flight = paths();
+    flight.catch(() => undefined);
+    await firstListHeld.promise;
+
+    holdJoinerRoots = true;
+    const joiner = paths();
+    joiner.catch(() => undefined);
+    await joinerRootsSampled.promise;
+
+    const promoted = await post<{ root: string }>(`/workspaces/${workspace.data.id}/primary`, { path: second });
+    expect(promoted.code).toBe(0);
+    releaseJoinerRoots.resolve();
+    releaseFirstList.resolve();
+
+    expect(await flight).toEqual([firstWorktree]);
+    expect(await joiner).toEqual([secondWorktree]);
+
+    offset = 513_000;
+    expect(await paths()).toEqual([secondWorktree]);
+  });
 });
 

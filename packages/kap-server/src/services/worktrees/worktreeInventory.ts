@@ -15,6 +15,9 @@ import {
   IProjectService,
   ITelemetryService,
   IWorktreeService,
+  ProjectCreated,
+  ProjectDeleted,
+  ProjectUpdated,
   SessionArchived,
   SessionCreated,
   SessionDeleted,
@@ -148,6 +151,12 @@ const SESSION_SNAPSHOT_EVENT_TYPES: ReadonlySet<string> = new Set([
   SessionRestored.type,
   SessionDeleted.type,
   SessionMetaUpdated.type,
+]);
+
+const PROJECT_SNAPSHOT_EVENT_TYPES: ReadonlySet<string> = new Set([
+  ProjectCreated.type,
+  ProjectUpdated.type,
+  ProjectDeleted.type,
 ]);
 
 function sessionActive(core: Scope, sessionId: string): boolean {
@@ -321,6 +330,7 @@ export class WorktreeInventory {
   >();
   private readonly sessionFlights = new Map<string, Promise<SessionIndexSnapshot>>();
   private readonly sessionSubscription: IDisposable;
+  private registryEpoch = 0;
 
   constructor(
     private readonly core: Scope,
@@ -328,6 +338,7 @@ export class WorktreeInventory {
   ) {
     this.sessionSubscription = core.accessor.get(IEventService).subscribe((event) => {
       if (SESSION_SNAPSHOT_EVENT_TYPES.has(event.type)) this.invalidateSessions();
+      if (PROJECT_SNAPSHOT_EVENT_TYPES.has(event.type)) this.registryEpoch += 1;
     });
   }
 
@@ -495,7 +506,10 @@ export class WorktreeInventory {
       this.repoStamp(ref.controlDir),
       this.sourceMarkerStamp(ref.listDir),
     ]);
-    return afterStamp === current.stamp && afterSourceStamp === sourceStamp ? current : undefined;
+    const generationUnchanged = this.repoListings.get(ref.key) === current;
+    return afterStamp === current.stamp && afterSourceStamp === sourceStamp && generationUnchanged
+      ? current
+      : undefined;
   }
 
   private async cachedReposChanged(repos: readonly SnapshotRepo[]): Promise<boolean> {
@@ -559,12 +573,17 @@ export class WorktreeInventory {
     const key = workspaceFilterKey(filter);
     const cached = this.knownCaches.get(key);
     if (!force && cached !== undefined && cached.expiresAt > Date.now()) {
+      const registryEpoch = this.registryEpoch;
       const registryChanged = await this.projectRoots(filter).then(
         (roots) => projectRegistryStamp(roots) !== cached.registryStamp,
       );
       if (!registryChanged) {
         const dependenciesChanged = await this.snapshotDependenciesChanged(cached);
-        if (!dependenciesChanged && this.knownCaches.get(key) === cached) {
+        if (
+          !dependenciesChanged &&
+          this.registryEpoch === registryEpoch &&
+          this.knownCaches.get(key) === cached
+        ) {
           return cached;
         }
       }
@@ -660,6 +679,7 @@ export class WorktreeInventory {
     inFlight: KnownFlight,
     filter?: WorktreeVisibilityFilter,
   ): Promise<KnownSnapshot | undefined> {
+    const registryEpoch = this.registryEpoch;
     const [currentRoots, flightRoots] = await Promise.all([
       this.projectRoots(filter),
       inFlight.roots.catch(() => undefined),
@@ -669,7 +689,10 @@ export class WorktreeInventory {
     }
     const snapshot = await inFlight.snapshot.catch(() => undefined);
     if (snapshot === undefined || snapshot.incomplete) return undefined;
-    return (await this.snapshotDependenciesChanged(snapshot)) ? undefined : snapshot;
+    if (this.registryEpoch !== registryEpoch) return undefined;
+    return (await this.snapshotDependenciesChanged(snapshot)) || this.registryEpoch !== registryEpoch
+      ? undefined
+      : snapshot;
   }
 
   private async checkoutRepointed(ref: RepoRef): Promise<boolean> {
