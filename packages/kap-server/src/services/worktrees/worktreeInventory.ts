@@ -509,7 +509,8 @@ export class WorktreeInventory {
         : git.isDirectory && git.isSymbolicLink !== true
           ? `dir:${git.ino ?? 0}`
           : `${git.ino ?? 0}:${git.mtimeMs ?? 0}:${git.size}`;
-    return `${root?.isSymbolicLink === true ? 'link' : '-'}:${gitStamp}`;
+    const resolved = git === undefined ? '-' : await this.fs.realpath(path).catch(() => '-');
+    return `${root?.isSymbolicLink === true ? 'link' : '-'}:${gitStamp}:${resolved}`;
   }
 
   private async markerStamps(paths: readonly string[]): Promise<ReadonlyMap<string, string>> {

@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 
 import {
@@ -6034,4 +6034,67 @@ describe('server-v2 worktree inventory', () => {
     expect(await paths()).toEqual([normal, linked].toSorted());
     expect(calls()).toBe(2);
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'revalidates a cached listing when an ancestor symlink of a locked worktree is retargeted on a coarse filesystem',
+    async () => {
+      const { root, workspaceId } = await project('ancestor-link-retarget');
+      const targetA = join(fixture.scratch, 'ancestor-link-target-a');
+      const targetB = join(fixture.scratch, 'ancestor-link-target-b');
+      const alias = join(fixture.scratch, 'ancestor-link-alias');
+      await mkdir(targetA);
+      await mkdir(targetB);
+      const worktreeA = join(targetA, 'wt');
+      const worktreeB = join(targetB, 'wt');
+      gitOutput(root, 'worktree', 'add', '-q', '-b', 'ancestor-link-wt', worktreeA);
+      gitOutput(root, 'worktree', 'lock', worktreeA);
+      await cp(worktreeA, worktreeB, { recursive: true });
+      await symlink(targetA, alias, 'dir');
+
+      const [entryName] = await readdir(join(root, '.git', 'worktrees'));
+      const gitdirPath = join(root, '.git', 'worktrees', entryName!, 'gitdir');
+      await writeFile(gitdirPath, `${join(alias, 'wt', '.git')}\n`);
+
+      const service = fixture.server.core.accessor.get(IWorktreeService);
+      const hostFs = fixture.server.core.accessor.get(IHostFileSystem);
+      const originalLstat = hostFs.lstat.bind(hostFs);
+      const coarsePaths = new Set([join(alias, 'wt'), join(alias, 'wt', '.git')]);
+      const lstatSpy = vi.spyOn(hostFs, 'lstat').mockImplementation(async (path) => {
+        const info = await originalLstat(path);
+        return coarsePaths.has(resolve(path)) ? { ...info, ino: 0, mtimeMs: 0 } : info;
+      });
+      const listSpy = vi.spyOn(service, 'list');
+      const realNow = Date.now.bind(Date);
+      let offset = 670_000;
+      const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+      onTestFinished(() => {
+        clock.mockRestore();
+        lstatSpy.mockRestore();
+        listSpy.mockRestore();
+      });
+      const repoCalls = () => listSpy.mock.calls.filter(([cwd]) => cwd === root).length;
+      const mine = async () => (await listWorktrees()).items.filter((item) => item.repo_root === root);
+
+      const before = await post<Session>('/sessions', { workspace_id: workspaceId, cwd: worktreeA, title: 'Before' });
+      expect(before.code).toBe(0);
+
+      expect((await mine()).map((item) => item.path)).toEqual([worktreeA]);
+      expect(repoCalls()).toBe(1);
+
+      offset = 673_000;
+      expect((await mine()).map((item) => item.path)).toEqual([worktreeA]);
+      expect(repoCalls()).toBe(1);
+
+      await rm(alias);
+      await symlink(targetB, alias, 'dir');
+      const after = await post<Session>('/sessions', { workspace_id: workspaceId, cwd: worktreeB, title: 'After' });
+      expect(after.code).toBe(0);
+
+      offset = 676_000;
+      const refreshed = await mine();
+      expect(refreshed.map((item) => item.path)).toEqual([worktreeB]);
+      expect(refreshed[0]?.sessions.map((ref) => ref.title)).toEqual(['After']);
+      expect(repoCalls()).toBe(2);
+    },
+  );
 });
