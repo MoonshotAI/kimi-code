@@ -287,3 +287,7 @@ packages/agent-core-v2/test/agent/modeMutex/modeMutex.integration.test.ts
 # so only the version floors in flake.nix, the macOS packaging script and the docs move.
 apps/kimi-code/scripts/native/node-version.mjs
 apps/kimi-code/test/scripts/native/node-version.test.ts
+# Upstream #5293 desktop update-dialog notes for 1.6.0: this fork's release-notes
+# directory stops at 1.5.0, so there is no 1.6.0 dialog to feed.
+release-notes/1.6.0/changelog.en.md
+release-notes/1.6.0/changelog.zh.md
