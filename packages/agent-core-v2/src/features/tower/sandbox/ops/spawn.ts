@@ -46,7 +46,7 @@ import type { SubagentHandle } from '#/agent/tools/agent/agentTool';
 
 import { newTowerStore, TOWER_MAIN_AGENT_ONLY, TOWER_MODE_USER_ENABLED_ONLY } from './support';
 import { TowerSpawnInputSchema, type TowerSpawnInput } from '../schemas';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 type SubagentBinding = ReturnType<typeof resolveSubagentBinding>;
 

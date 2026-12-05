@@ -63,12 +63,12 @@ import {
   MODELS_SECTION,
   PROVIDERS_SECTION,
   THINKING_SECTION,
-} from '#/app/kosongConfig/configSection';
-import '#/app/kosongConfig/envOverlay';
-import { IOAuthService } from '#/app/auth/auth';
-import { IAuthLegacyService } from '#/app/authLegacy/authLegacy';
-import { AuthLegacyService } from '#/app/authLegacy/authLegacyService';
-import { type ThinkingConfig } from '#/provider-catalog/model/thinking';
+} from '#/features/providerCatalog/config/configSection';
+import '#/features/providerCatalog/config/envOverlay';
+import { IOAuthService } from '#/features/auth/auth';
+import { IAuthLegacyService } from '#/features/auth/authLegacy';
+import { AuthLegacyService } from '#/features/auth/authLegacyService';
+import { type ThinkingConfig } from '#/features/providerCatalog/catalog/model/thinking';
 import {
   BASH_TASK_TIMEOUT_S_ENV,
   KEEP_ALIVE_ON_EXIT_ENV,
@@ -108,7 +108,7 @@ import {
   WEB_SEARCH_API_KEY_ENV,
   WEB_SEARCH_BASE_URL_ENV,
   type ServicesConfig,
-} from '#/app/auth/configSection';
+} from '#/features/web/config/configSection';
 import {
   MCP_SECTION,
   MCP_STARTUP_TIMEOUT_ENV,

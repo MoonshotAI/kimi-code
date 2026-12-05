@@ -55,7 +55,7 @@ import {
   DEFAULT_SURVEY_POPUP_PAYLOAD,
   type SurveyPopupPayload,
 } from '#/session-rating/common/survey-popup-config';
-import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 
 export const SESSION_RATING_PREVIEW_ENV = 'KIMI_CODE_SESSION_RATING_PREVIEW';
 

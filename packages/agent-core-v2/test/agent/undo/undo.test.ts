@@ -32,7 +32,7 @@ import { ContextUndone } from '#/agent/undo/undoService';
 import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import { IEventBus } from '#/app/event/eventBus';
 import { ErrorCodes } from '#/errors';
-import { APIRequestTooLargeError, APIStatusError } from '#/provider-catalog/errors';
+import { APIRequestTooLargeError, APIStatusError } from '#/features/providerCatalog/catalog/errors';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
 import { McpConnectionManager } from '#/mcpCore/connection-manager';

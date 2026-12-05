@@ -91,7 +91,7 @@ import { registerTestAgentWireServices, stubAgentWire } from '../../wire/stubs';
 import { IWireService } from '#/wire/wire';
 import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 function nodeCommand(source: string): string {
   return `node -e ${JSON.stringify(source.replaceAll(/\s*\n\s*/g, ' '))}`;

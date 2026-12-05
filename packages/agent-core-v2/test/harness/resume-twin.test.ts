@@ -7,7 +7,7 @@ import { expect, test, vi, type TestContext } from 'vitest';
 
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IConfigService } from '#/app/config/config';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 import type { WireRecord } from '#/wire/record';
 
 import { InMemoryWireRecordPersistence, type AgentTestContext } from './agent';

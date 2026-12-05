@@ -61,7 +61,7 @@ import { ISessionSubagentService } from '#/session/subagent/subagent';
 import { IFileService } from '#/app/file/fileService';
 import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
 import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
-import type { ProviderConfig } from '#/provider-catalog/provider/provider';
+import type { ProviderConfig } from '#/features/providerCatalog/catalog/provider/provider';
 
 import {
   agentService,
@@ -85,7 +85,7 @@ import { stubPluginService } from '../../app/plugin/stubs';
 import { stubBootstrap } from '../../app/bootstrap/stubs';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
 import { submitPromptTurn } from './stubs';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 const testWithProvider = it.extend<TestkitAgentFixtures>(testkitAgentFixtures());
 

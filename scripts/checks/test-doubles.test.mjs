@@ -216,7 +216,7 @@ await test('a hand-built response counts in a test that feeds the models.dev ups
   ].join('\n');
   const counts = countLegacyDoubles([
     { file: 'packages/kap-server/test/modelCatalogCatalog.test.ts', text: stub },
-    { file: 'packages/agent-core-v2/test/app/kosongConfig/modelsDevImport.test.ts', text: stub },
+    { file: 'packages/agent-core-v2/test/features/providerCatalog/config/modelsDevImport.test.ts', text: stub },
     { file: 'packages/node-sdk/test/catalog.test.ts', text: "const fetchMock = vi.fn(async () => new Response(JSON.stringify(body)));" },
     {
       file: 'apps/kimi-code/test/cli/provider.test.ts',

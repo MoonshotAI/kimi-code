@@ -7,8 +7,8 @@ import {
   type ModelsDevImportInvalidReason as CatalogImportInvalidReason,
   type ModelsDevModel as CatalogModel,
   type ModelsDevProviderEntry as CatalogProviderEntry,
-} from '@moonshot-ai/agent-core-v2/app/kosongConfig/modelsDev';
-import type { ModelCapability } from '@moonshot-ai/agent-core-v2/provider-catalog/capability';
+} from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/modelsDev';
+import type { ModelCapability } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/capability';
 
 export { modelsDevProviderModels as catalogProviderModels };
 export type { Catalog, CatalogImportInvalidReason, CatalogModel, CatalogProviderEntry };

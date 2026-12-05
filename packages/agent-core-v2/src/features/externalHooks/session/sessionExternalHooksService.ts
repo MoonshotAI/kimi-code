@@ -25,7 +25,7 @@ import { IExternalHooksRunnerService } from '../app/externalHooksRunner';
 import { collectAdditionalContext } from '../internal/matchHooks';
 import { sessionStartHookEntry } from '../internal/sessionStart';
 import { ISessionExternalHooksService } from './sessionExternalHooks';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 type SessionStartHookSource = Exclude<SessionCreateSource, 'fork' | 'reclaimed'>;
 type SessionEndHookReason = Exclude<SessionCloseReason, 'reclaim'>;

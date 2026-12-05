@@ -39,7 +39,7 @@ import { McpConnectionManager } from '#/mcpCore/connection-manager';
 import { IHostClock } from '#/os/interface/hostClock';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
-import type { QuestionRequest, QuestionResult } from '#/agent/interaction/question';
+import type { QuestionRequest, QuestionResult } from '#/features/interaction/question';
 import type { ExecutableToolResult } from '#/tool/toolContract';
 
 import { breakpointFindings } from './anthropicBreakpoints';
