@@ -598,12 +598,13 @@ describe('server-v2 worktree inventory', () => {
   });
 
   it('rechecks cache currency when invalidated during asynchronous TTL validation', async () => {
-    const { root } = await project('ttl-invalidate');
+    const { root, workspaceId } = await project('ttl-invalidate');
     const external = join(fixture.scratch, 'ttl-invalidate-wt');
     gitOutput(root, 'worktree', 'add', '-q', '-b', 'ttl-invalidate', external);
 
     const service = fixture.server.core.accessor.get(IWorktreeService);
     const listSpy = vi.spyOn(service, 'list');
+    const worktrees = new SessionWorktreeService(fixture.server.core);
     const realNow = Date.now.bind(Date);
     let offset = 40_000;
     const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
@@ -611,12 +612,14 @@ describe('server-v2 worktree inventory', () => {
       clock.mockRestore();
       listSpy.mockRestore();
     });
+    const listScoped = () =>
+      worktrees.inventory.list(false, { visibleWorkspaceIds: new Set([workspaceId]) }, true);
     const repoCalls = () => listSpy.mock.calls.filter(([cwd]) => cwd === root).length;
     const mine = (page: { items: WorktreeWire[] }) => page.items.filter((item) => item.repo_root === root);
 
-    await listWorktrees();
+    await listScoped();
     await eventually(async () => {
-      expect((await listedAt(external))?.size_status).toBe('ready');
+      expect((await listScoped()).items.find((item) => item.path === external)?.size_status).toBe('ready');
     });
     const initialCalls = repoCalls();
 
@@ -649,14 +652,15 @@ describe('server-v2 worktree inventory', () => {
       }
       return originalReaddir(path);
     });
-    onTestFinished(() => {
+    onTestFinished(async () => {
       releaseValidation.resolve();
       checkSpy.mockRestore();
       readdirSpy.mockRestore();
+      await worktrees.close();
     });
 
     offset = 40_500;
-    const pending = listWorktrees();
+    const pending = listScoped();
     pending.catch(() => undefined);
     await invalidated.promise;
     expect(checkSpy).toHaveBeenCalledOnce();
@@ -1903,31 +1907,39 @@ describe('server-v2 worktree inventory', () => {
   it('rechecks repository generation after marker awaits when another visibility filter refreshes within the TTL', async () => {
     const root = await createRepo('ttl-cross-await');
     const projects = fixture.server.core.accessor.get(IProjectService);
-    await projects.create({ root, name: 'ttl-await-cli-hidden', clientKind: 'cli' });
+    const cliProject = await projects.create({ root, name: 'ttl-await-cli-hidden', clientKind: 'cli' });
     const linked = join(fixture.scratch, 'ttl-await-linked');
     gitOutput(root, 'worktree', 'add', '-q', '-b', 'ttl-await-initial', linked);
-    await projects.create({ root: linked, name: 'ttl-await-desktop-visible', clientKind: 'desktop' });
+    const desktopProject = await projects.create({
+      root: linked,
+      name: 'ttl-await-desktop-visible',
+      clientKind: 'desktop',
+    });
     const added = join(fixture.scratch, 'ttl-await-added');
 
     const service = fixture.server.core.accessor.get(IWorktreeService);
     const listSpy = vi.spyOn(service, 'list');
+    const worktrees = new SessionWorktreeService(fixture.server.core);
     const realNow = Date.now.bind(Date);
     let offset = 312_000;
     const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
-    onTestFinished(() => {
+    onTestFinished(async () => {
       clock.mockRestore();
       listSpy.mockRestore();
+      await worktrees.close();
     });
     const repoCalls = () => listSpy.mock.calls.filter(([cwd]) => cwd === root).length;
 
-    const base = `http://127.0.0.1:${fixture.server.port}`;
-    const desktopHeaders = { 'x-kimi-caller-client-kind': 'desktop' };
     const desktopPaths = async (): Promise<string[]> => {
-      const page = (await (
-        await authedFetch(fixture.server, base, '/api/v1/worktrees?size_status=1', { headers: desktopHeaders })
-      ).json()) as Envelope<{ items: WorktreeWire[] }>;
-      expect(page.code).toBe(0);
-      return page.data.items.filter((item) => item.repo_root === root).map((item) => item.path).toSorted();
+      const page = await worktrees.inventory.list(
+        false,
+        { clientKind: 'desktop', visibleWorkspaceIds: new Set([desktopProject.id]) },
+        true,
+      );
+      return page.items
+        .filter((item) => item.repo_root === root)
+        .map((item) => item.path)
+        .toSorted();
     };
 
     expect(await desktopPaths()).toEqual([linked]);
@@ -1957,7 +1969,11 @@ describe('server-v2 worktree inventory', () => {
     await markerHeld.promise;
 
     gitOutput(root, 'worktree', 'add', '-q', '-b', 'ttl-await-added', added);
-    const unfiltered = await listWorktrees();
+    const unfiltered = await worktrees.inventory.list(
+      false,
+      { visibleWorkspaceIds: new Set([cliProject.id, desktopProject.id]) },
+      true,
+    );
     expect(unfiltered.items.filter((item) => item.repo_root === root).map((item) => item.path).toSorted()).toEqual(
       [added, linked].toSorted(),
     );
@@ -3063,20 +3079,23 @@ describe('server-v2 worktree inventory', () => {
 
     const service = fixture.server.core.accessor.get(IWorktreeService);
     const listSpy = vi.spyOn(service, 'list');
+    const worktrees = new SessionWorktreeService(fixture.server.core);
     const realNow = Date.now.bind(Date);
     let offset = 350_000;
     const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
-    onTestFinished(() => {
+    onTestFinished(async () => {
       clock.mockRestore();
       listSpy.mockRestore();
+      await worktrees.close();
     });
     const repoCalls = () => listSpy.mock.calls.filter(([cwd]) => cwd === sourceA).length;
-    const mine = async () => (await listWorktrees()).items.filter((item) => item.repo_root === sourceA);
+    const listScoped = () => worktrees.inventory.list(false, { visibleWorkspaceIds: new Set([workspace.data.id]) }, true);
+    const mine = async () => (await listScoped()).items.filter((item) => item.repo_root === sourceA);
 
     expect((await mine()).map((item) => [item.path, item.branch])).toEqual([[worktreeA, 'ttl-source-a']]);
     expect(repoCalls()).toBe(1);
     await eventually(async () => {
-      expect((await listedAt(worktreeA))?.size_status).toBe('ready');
+      expect((await listScoped()).items.find((item) => item.path === worktreeA)?.size_status).toBe('ready');
     });
 
     const hostFs = fixture.server.core.accessor.get(IHostFileSystem);
@@ -4458,7 +4477,7 @@ describe('server-v2 worktree inventory', () => {
     expect(started.filter((cwd) => cwd === badPath)).toHaveLength(1);
   });
 
-  it('rechecks watched roots after repository revalidation before serving the short inventory TTL cache', async () => {
+  it('rescans a mixed snapshot when a watched root gains a checkout during repository revalidation', async () => {
     const plainRoot = join(fixture.scratch, 'ttl-watched-after-repos-root');
     const plainSeed = await createRepo('ttl-watched-after-repos-seed');
     const plainWorktree = join(fixture.scratch, 'ttl-watched-after-repos-wt');
@@ -4476,25 +4495,6 @@ describe('server-v2 worktree inventory', () => {
     const realNow = Date.now.bind(Date);
     let offset = 486_000;
     const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
-    const inventoryProto = WorktreeInventory.prototype as unknown as {
-      watchedRootsChanged(roots: ReadonlyMap<string, string>): Promise<boolean>;
-    };
-    const originalWatched = inventoryProto.watchedRootsChanged;
-    const ttlWatchedDone = withResolvers();
-    let armWatchedGate = false;
-    let watchedCalls = 0;
-    const watchedSpy = vi.spyOn(inventoryProto, 'watchedRootsChanged').mockImplementation(async function (
-      this: WorktreeInventory,
-      roots,
-    ) {
-      const changed = await originalWatched.call(this, roots);
-      watchedCalls += 1;
-      if (armWatchedGate) {
-        armWatchedGate = false;
-        ttlWatchedDone.resolve();
-      }
-      return changed;
-    });
     const hostFs = fixture.server.core.accessor.get(IHostFileSystem);
     const originalLstat = hostFs.lstat.bind(hostFs);
     const cachedMarkerHeld = withResolvers();
@@ -4503,7 +4503,6 @@ describe('server-v2 worktree inventory', () => {
     const lstatSpy = vi.spyOn(hostFs, 'lstat').mockImplementation(async (path) => {
       if (holdCachedMarker && resolve(path) === cachedWorktree) {
         holdCachedMarker = false;
-        await ttlWatchedDone.promise;
         cachedMarkerHeld.resolve();
         await releaseCachedMarker.promise;
       }
@@ -4513,7 +4512,6 @@ describe('server-v2 worktree inventory', () => {
       releaseCachedMarker.resolve();
       clock.mockRestore();
       listSpy.mockRestore();
-      watchedSpy.mockRestore();
       lstatSpy.mockRestore();
     });
     const mine = (page: { items: WorktreeWire[] }) =>
@@ -4530,8 +4528,6 @@ describe('server-v2 worktree inventory', () => {
     });
     expect(listSpy.mock.calls.filter(([cwd]) => cwd === cachedRepo)).toHaveLength(1);
 
-    armWatchedGate = true;
-    const baselineWatchedCalls = watchedCalls;
     holdCachedMarker = true;
     offset = 486_500;
     const pending = listWorktrees();
@@ -4543,12 +4539,12 @@ describe('server-v2 worktree inventory', () => {
     releaseCachedMarker.resolve();
 
     expect(mine(await pending)).toEqual([cachedWorktree, plainWorktree].toSorted());
-    expect(watchedCalls).toBeGreaterThanOrEqual(baselineWatchedCalls + 2);
     expect(listSpy.mock.calls.filter(([cwd]) => cwd === cachedRepo)).toHaveLength(1);
     expect(listSpy.mock.calls.filter(([cwd]) => cwd === plainRoot)).toHaveLength(1);
 
     offset = 487_000;
     expect(mine(await listWorktrees())).toEqual([cachedWorktree, plainWorktree].toSorted());
+    expect(listSpy.mock.calls.filter(([cwd]) => cwd === cachedRepo)).toHaveLength(1);
     expect(listSpy.mock.calls.filter(([cwd]) => cwd === plainRoot)).toHaveLength(1);
   });
 
@@ -4610,6 +4606,94 @@ describe('server-v2 worktree inventory', () => {
     expect(deleted.code).toBe(0);
     expect((await listWorktrees()).items.some((item) => item.repo_root === repo)).toBe(false);
     expect(inventory?.repoSourceRoots.has(repo)).toBe(false);
+  });
+
+  it('revalidates mixed snapshot repositories when a watched root probe blocks cache reuse', async () => {
+    const plainRoot = join(fixture.scratch, 'ttl-mixed-watched-root');
+    await mkdir(plainRoot);
+    const cachedRepo = await createRepo('ttl-mixed-cached-repo');
+    const cachedWorktree = join(fixture.scratch, 'ttl-mixed-cached-wt');
+    const addedWorktree = join(fixture.scratch, 'ttl-mixed-added-wt');
+    gitOutput(cachedRepo, 'worktree', 'add', '-q', '-b', 'ttl-mixed-cached', cachedWorktree);
+    const plainWorkspace = await post<{ id: string }>('/workspaces', { root: plainRoot });
+    const cachedWorkspace = await post<{ id: string }>('/workspaces', { root: cachedRepo });
+    expect(plainWorkspace.code).toBe(0);
+    expect(cachedWorkspace.code).toBe(0);
+
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const listSpy = vi.spyOn(service, 'list');
+    const realNow = Date.now.bind(Date);
+    let offset = 498_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    const hostFs = fixture.server.core.accessor.get(IHostFileSystem);
+    const originalLstat = hostFs.lstat.bind(hostFs);
+    const plainMarker = resolve(plainRoot, '.git');
+    const watchedProbeHeld = withResolvers();
+    const releaseWatchedProbe = withResolvers();
+    let holdWatchedProbe = false;
+    const lstatSpy = vi.spyOn(hostFs, 'lstat').mockImplementation(async (path) => {
+      if (holdWatchedProbe && resolve(path) === plainMarker) {
+        holdWatchedProbe = false;
+        watchedProbeHeld.resolve();
+        await releaseWatchedProbe.promise;
+      }
+      return originalLstat(path);
+    });
+    let reposCheckEntered = false;
+    const reposChecked = withResolvers();
+    const releaseReposChecked = withResolvers();
+    onTestFinished(() => {
+      releaseReposChecked.resolve();
+      releaseWatchedProbe.resolve();
+      clock.mockRestore();
+      listSpy.mockRestore();
+      lstatSpy.mockRestore();
+    });
+    const mine = (page: { items: WorktreeWire[] }) =>
+      page.items
+        .filter((item) => item.repo_root === cachedRepo)
+        .map((item) => item.path)
+        .toSorted();
+    const repoCalls = () => listSpy.mock.calls.filter(([cwd]) => cwd === cachedRepo).length;
+
+    expect(mine(await listWorktrees())).toEqual([cachedWorktree]);
+    await eventually(async () => {
+      expect((await listedAt(cachedWorktree))?.size_status).toBe('ready');
+    });
+    expect(repoCalls()).toBe(1);
+
+    const inventoryProto = WorktreeInventory.prototype as unknown as {
+      cachedReposChanged(repos: readonly unknown[]): Promise<boolean>;
+    };
+    const originalReposChanged = inventoryProto.cachedReposChanged;
+    const reposSpy = vi.spyOn(inventoryProto, 'cachedReposChanged').mockImplementation(async function (
+      this: WorktreeInventory,
+      repos,
+    ) {
+      reposCheckEntered = true;
+      const changed = await originalReposChanged.call(this, repos);
+      reposChecked.resolve();
+      await releaseReposChecked.promise;
+      return changed;
+    });
+    onTestFinished(() => reposSpy.mockRestore());
+    holdWatchedProbe = true;
+    offset = 498_500;
+    const pending = listWorktrees();
+    pending.catch(() => undefined);
+    await watchedProbeHeld.promise;
+    if (reposCheckEntered) await reposChecked.promise;
+
+    gitOutput(cachedRepo, 'worktree', 'add', '-q', '-b', 'ttl-mixed-added', addedWorktree);
+    releaseReposChecked.resolve();
+    releaseWatchedProbe.resolve();
+
+    expect(mine(await pending)).toEqual([cachedWorktree, addedWorktree].toSorted());
+    expect(repoCalls()).toBe(2);
+
+    offset = 499_000;
+    expect(mine(await listWorktrees())).toEqual([cachedWorktree, addedWorktree].toSorted());
+    expect(repoCalls()).toBe(2);
   });
 });
 
