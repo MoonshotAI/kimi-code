@@ -312,6 +312,15 @@ describe('TranscriptList', () => {
     expect(selectionListeners).toBe(1);
   });
 
+  it('coalesces transcript sync requests from one item replacement', async () => {
+    const controller = scroll.host.controller.value;
+    if (!controller) throw new Error('missing scroll controller');
+    const sync = vi.spyOn(controller, 'sync');
+    props.items = keys('b', 0, 60);
+    await settle();
+    expect(sync).toHaveBeenCalledTimes(1);
+  });
+
   it('measures newly mounted rows into the model before the resize observer reports them', async () => {
     for (const key of props.items) rowHeights.set(key, 400);
     await settle();
