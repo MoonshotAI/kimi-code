@@ -2868,6 +2868,7 @@ describe('server-v2 worktree inventory', () => {
     await markerHeld.promise;
 
     gitOutput(root, 'worktree', 'add', '-q', '-b', 'expired-await-added', added);
+    await writeFile(join(root, '.git', 'gc.log'), 'auto maintenance\n');
     const unfiltered = await listWorktrees('?refresh=sizes&size_status=1');
     expect(unfiltered.items.filter((item) => item.repo_root === root).map((item) => item.path).toSorted()).toEqual(
       [added, linked].toSorted(),
@@ -5795,5 +5796,179 @@ describe('server-v2 worktree inventory', () => {
     offset = 615_500;
     await writeFile(join(gitDirA, 'config.worktree'), `[core]\n\tworktree = ${sourceB}\n`);
     expect(await entries()).toEqual([]);
+  });
+
+  it('revalidates an unresolved linked root when main checkout or config inputs are repaired within the TTL', async () => {
+    const sourceA = await createRepo('unresolved-input-src-a');
+    const sourceB = await createRepo('unresolved-input-src-b');
+    const worktreeA = join(fixture.scratch, 'unresolved-input-wt-a');
+    const worktreeB = join(fixture.scratch, 'unresolved-input-wt-b');
+    gitOutput(sourceA, 'worktree', 'add', '-q', '-b', 'unresolved-input-a', worktreeA);
+    gitOutput(sourceB, 'worktree', 'add', '-q', '-b', 'unresolved-input-b', worktreeB);
+    const gitDirA = join(fixture.scratch, 'unresolved-input-git-a');
+    const gitDirB = join(fixture.scratch, 'unresolved-input-git-b');
+    const metadataA = join(gitDirA, 'worktrees', 'unresolved-input-wt-a');
+    await rename(join(sourceA, '.git'), gitDirA);
+    await writeFile(join(sourceA, '.git'), `gitdir: ${gitDirA}\n`);
+    await writeFile(join(worktreeA, '.git'), `gitdir: ${metadataA}\n`);
+    gitOutput(sourceA, 'config', 'core.worktree', sourceA);
+    await rename(join(sourceB, '.git'), gitDirB);
+    await writeFile(join(sourceB, '.git'), `gitdir: ${gitDirB}\n`);
+    await writeFile(join(worktreeB, '.git'), `gitdir: ${join(gitDirB, 'worktrees', 'unresolved-input-wt-b')}\n`);
+    gitOutput(sourceB, 'config', 'core.worktree', sourceB);
+    const validMainPointer = await readFile(join(sourceA, '.git'), 'utf8');
+    const brokenMainPointer = `gitdir: ${gitDirB}\n`;
+    expect(brokenMainPointer.length).toBe(validMainPointer.length);
+    await writeFile(join(sourceA, '.git'), brokenMainPointer);
+
+    const workspace = await post<{ id: string }>('/workspaces', { root: worktreeA, name: 'unresolved-inputs' });
+    expect(workspace.code).toBe(0);
+
+    const worktrees = new SessionWorktreeService(fixture.server.core);
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const hostFs = fixture.server.core.accessor.get(IHostFileSystem);
+    const originalLstat = hostFs.lstat.bind(hostFs);
+    const coarsePaths = new Set([
+      join(sourceA, '.git'),
+      join(gitDirA, 'config'),
+      join(worktreeA, '.git'),
+      metadataA,
+      join(metadataA, 'HEAD'),
+      join(metadataA, 'gitdir'),
+      join(metadataA, 'commondir'),
+    ]);
+    const lstatSpy = vi.spyOn(hostFs, 'lstat').mockImplementation(async (path) => {
+      const info = await originalLstat(path);
+      return coarsePaths.has(resolve(path)) ? { ...info, ino: 0, mtimeMs: 0 } : info;
+    });
+    const listSpy = vi.spyOn(service, 'list');
+    const realNow = Date.now.bind(Date);
+    let offset = 620_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(async () => {
+      clock.mockRestore();
+      listSpy.mockRestore();
+      lstatSpy.mockRestore();
+      await worktrees.close();
+    });
+    const filter = { visibleWorkspaceIds: new Set([workspace.data.id]) };
+    const entries = async (): Promise<[string, string][]> =>
+      (await worktrees.inventory.list(false, filter, true)).items
+        .filter((item) => item.workspace_id === workspace.data.id)
+        .map((item) => [item.path, item.repo_root]);
+    const calls = () => listSpy.mock.calls.filter(([cwd]) => cwd === worktreeA).length;
+    const writeWorktreeConfig = async (target: string) => {
+      const configPath = join(gitDirA, 'config');
+      const current = await readFile(configPath, 'utf8');
+      await writeFile(configPath, current.replace(/worktree = .*$/m, `worktree = ${target}`));
+    };
+
+    expect(await entries()).toEqual([]);
+    expect(calls()).toBe(0);
+
+    offset = 620_500;
+    await writeFile(join(sourceA, '.git'), validMainPointer);
+    expect(await entries()).toEqual([[worktreeA, sourceA]]);
+    expect(calls()).toBe(1);
+
+    offset = 621_000;
+    expect(await entries()).toEqual([[worktreeA, sourceA]]);
+    expect(calls()).toBe(1);
+
+    offset = 621_500;
+    await writeWorktreeConfig(sourceB);
+    expect(await entries()).toEqual([]);
+    expect(calls()).toBe(1);
+
+    offset = 622_000;
+    await writeWorktreeConfig(sourceA);
+    expect(await entries()).toEqual([[worktreeA, sourceA]]);
+    expect(calls()).toBe(2);
+
+    offset = 622_500;
+    expect(await entries()).toEqual([[worktreeA, sourceA]]);
+    expect(calls()).toBe(2);
+  });
+
+  it('fingerprints linked checkout config beyond 4 KiB when core.worktree changes on a coarse filesystem', async () => {
+    const sourceA = await createRepo('large-config-source-aaaa');
+    const sourceB = await createRepo('large-config-source-bbbb');
+    const worktreeA = join(fixture.scratch, 'large-config-wt-a');
+    gitOutput(sourceA, 'worktree', 'add', '-q', '-b', 'large-config-a', worktreeA);
+    const gitDirA = join(fixture.scratch, 'large-config-git-a');
+    const metadataA = join(gitDirA, 'worktrees', 'large-config-wt-a');
+    await rename(join(sourceA, '.git'), gitDirA);
+    await writeFile(join(sourceA, '.git'), `gitdir: ${gitDirA}\n`);
+    await writeFile(join(worktreeA, '.git'), `gitdir: ${metadataA}\n`);
+    gitOutput(sourceA, 'config', 'core.worktree', sourceA);
+    await rm(join(sourceB, '.git'), { recursive: true, force: true });
+    await writeFile(join(sourceB, '.git'), `gitdir: ${gitDirA}\n`);
+
+    const configPath = join(gitDirA, 'config');
+    const paddedA = `# ${'x'.repeat(5000)}\n${await readFile(configPath, 'utf8')}`;
+    const paddedB = paddedA.replace(`worktree = ${sourceA}`, `worktree = ${sourceB}`);
+    expect(paddedA.indexOf('[core]')).toBeGreaterThan(4096);
+    expect(paddedB.length).toBe(paddedA.length);
+    expect(paddedB.slice(0, 4096)).toBe(paddedA.slice(0, 4096));
+    await writeFile(configPath, paddedA);
+
+    const workspace = await post<{ id: string }>('/workspaces', { root: worktreeA, name: 'large-config' });
+    expect(workspace.code).toBe(0);
+
+    const worktrees = new SessionWorktreeService(fixture.server.core);
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const hostFs = fixture.server.core.accessor.get(IHostFileSystem);
+    const originalLstat = hostFs.lstat.bind(hostFs);
+    const coarsePaths = new Set([
+      configPath,
+      join(sourceA, '.git'),
+      join(sourceB, '.git'),
+      join(worktreeA, '.git'),
+      metadataA,
+      join(metadataA, 'HEAD'),
+      join(metadataA, 'gitdir'),
+      join(metadataA, 'commondir'),
+    ]);
+    const lstatSpy = vi.spyOn(hostFs, 'lstat').mockImplementation(async (path) => {
+      const info = await originalLstat(path);
+      return coarsePaths.has(resolve(path)) ? { ...info, ino: 0, mtimeMs: 0 } : info;
+    });
+    const listSpy = vi.spyOn(service, 'list');
+    const realNow = Date.now.bind(Date);
+    let offset = 640_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(async () => {
+      clock.mockRestore();
+      listSpy.mockRestore();
+      lstatSpy.mockRestore();
+      await worktrees.close();
+    });
+    const filter = { visibleWorkspaceIds: new Set([workspace.data.id]) };
+    const entries = async (): Promise<[string, string][]> =>
+      (await worktrees.inventory.list(false, filter, true)).items
+        .filter((item) => item.workspace_id === workspace.data.id)
+        .map((item) => [item.path, item.repo_root]);
+    const calls = () => listSpy.mock.calls.filter(([cwd]) => cwd === worktreeA).length;
+
+    expect(await entries()).toEqual([[worktreeA, sourceA]]);
+    expect(calls()).toBe(1);
+
+    offset = 640_500;
+    expect(await entries()).toEqual([[worktreeA, sourceA]]);
+    expect(calls()).toBe(1);
+
+    offset = 641_000;
+    await writeFile(configPath, paddedB);
+    expect(await entries()).toEqual([[worktreeA, sourceB]]);
+    expect(calls()).toBe(2);
+
+    offset = 641_500;
+    expect(await entries()).toEqual([[worktreeA, sourceB]]);
+    expect(calls()).toBe(2);
+
+    offset = 642_000;
+    await writeFile(configPath, paddedA);
+    expect(await entries()).toEqual([[worktreeA, sourceA]]);
+    expect(calls()).toBe(3);
   });
 });

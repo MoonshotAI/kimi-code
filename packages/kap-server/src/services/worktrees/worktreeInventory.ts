@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { Stats } from 'node:fs';
 import { lstat, readdir, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -145,6 +146,8 @@ const MAX_VISIBILITY_CACHES = 8;
 const REALPATH_CONCURRENCY = 16;
 const WALK_YIELD_INTERVAL = 256;
 const LISTING_MARKER_ATTEMPTS = 3;
+const GIT_POINTER_STAMP_BYTES = 64 * 1024;
+const GIT_CONFIG_STAMP_BYTES = 1024 * 1024;
 
 export const WORKTREE_SIZE_CONCURRENCY = 3;
 
@@ -423,8 +426,8 @@ export class WorktreeInventory {
     if (controlDir === undefined || linkedMainDir === undefined) return ownFlight;
     const [own, config, worktreeConfig, main] = await Promise.all([
       ownFlight,
-      this.headStamp(join(controlDir, 'config')),
-      this.headStamp(join(controlDir, 'config.worktree')),
+      this.headStamp(join(controlDir, 'config'), GIT_CONFIG_STAMP_BYTES),
+      this.headStamp(join(controlDir, 'config.worktree'), GIT_CONFIG_STAMP_BYTES),
       sameDir(linkedMainDir, controlDir) ? Promise.resolve('-') : this.watchedRootStamp(linkedMainDir),
     ]);
     return [own, config, worktreeConfig, main].join(':');
@@ -435,21 +438,29 @@ export class WorktreeInventory {
     return info === undefined ? '-' : `${info.ino ?? 0}:${info.mtimeMs ?? 0}:${info.size}`;
   }
 
-  private async pointerStamp(path: string): Promise<string> {
-    const bytes = await this.fs.readBytes(path, 4096).catch(() => undefined);
-    return bytes === undefined ? '-' : Buffer.from(bytes).toString('base64');
+  private async pointerStamp(path: string, maxBytes = 4096): Promise<string> {
+    const limit =
+      maxBytes <= 4096
+        ? maxBytes
+        : await this.fs.lstat(path).then(
+            (info) => (info.isFile ? Math.min(maxBytes, info.size) : undefined),
+            () => undefined,
+          );
+    if (limit === undefined) return '-';
+    const bytes = await this.fs.readBytes(path, limit).catch(() => undefined);
+    return bytes === undefined ? '-' : createHash('sha256').update(bytes).digest('base64');
   }
 
-  private async headStamp(path: string): Promise<string> {
-    const [meta, pointer] = await Promise.all([this.statStamp(path), this.pointerStamp(path)]);
+  private async headStamp(path: string, maxBytes = 4096): Promise<string> {
+    const [meta, pointer] = await Promise.all([this.statStamp(path), this.pointerStamp(path, maxBytes)]);
     return `${meta}:${pointer}`;
   }
 
   private async worktreeValidationStamp(gitDir: string): Promise<string> {
     const [self, gitdir, commondir, head] = await Promise.all([
       this.statStamp(gitDir),
-      this.pointerStamp(join(gitDir, 'gitdir')),
-      this.pointerStamp(join(gitDir, 'commondir')),
+      this.pointerStamp(join(gitDir, 'gitdir'), GIT_POINTER_STAMP_BYTES),
+      this.pointerStamp(join(gitDir, 'commondir'), GIT_POINTER_STAMP_BYTES),
       this.headStamp(join(gitDir, 'HEAD')),
     ]);
     return [self, gitdir, commondir, head].join(':');
@@ -490,9 +501,15 @@ export class WorktreeInventory {
   private async worktreeMarkerStamp(path: string): Promise<string> {
     const [root, git] = await Promise.all([
       this.fs.lstat(path).catch(() => undefined),
-      this.statStamp(join(path, '.git')),
+      this.fs.lstat(join(path, '.git')).catch(() => undefined),
     ]);
-    return `${root?.isSymbolicLink === true ? 'link' : '-'}:${git}`;
+    const gitStamp =
+      git === undefined
+        ? '-'
+        : git.isDirectory && git.isSymbolicLink !== true
+          ? `dir:${git.ino ?? 0}`
+          : `${git.ino ?? 0}:${git.mtimeMs ?? 0}:${git.size}`;
+    return `${root?.isSymbolicLink === true ? 'link' : '-'}:${gitStamp}`;
   }
 
   private async markerStamps(paths: readonly string[]): Promise<ReadonlyMap<string, string>> {
@@ -562,14 +579,26 @@ export class WorktreeInventory {
 
   private async watchedRootStamp(root: string): Promise<string> {
     const nearest = await findNearestGitMarker(this.fs, root).catch(() => undefined);
-    const [marker, head, nearestMarker, nearestHead, validation] = await Promise.all([
+    const absolute = nearest?.kind === 'pointer' ? toAbsoluteDir(root) : undefined;
+    const [marker, head, nearestMarker, nearestHead, validation, resolution] = await Promise.all([
       this.worktreeMarkerStamp(root),
       this.headStamp(join(root, '.git', 'HEAD')),
-      nearest !== undefined ? this.pointerStamp(nearest.dotGitPath) : Promise.resolve('-'),
+      nearest !== undefined
+        ? this.pointerStamp(nearest.dotGitPath, GIT_POINTER_STAMP_BYTES)
+        : Promise.resolve('-'),
       nearest !== undefined ? this.headStamp(join(nearest.dotGitPath, 'HEAD')) : Promise.resolve('-'),
       nearest?.kind === 'pointer' ? this.worktreeValidationStamp(nearest.gitDir) : Promise.resolve('-'),
+      absolute !== undefined
+        ? locateCheckout(this.fs, absolute).then(
+            (located) =>
+              located.kind === 'grouped'
+                ? `grouped:${located.checkoutRoot}:${located.mainDir}:${located.canonicalMainDir}`
+                : `${located.kind}:${located.reason}:${located.checkoutRoot ?? ''}`,
+            () => 'error',
+          )
+        : Promise.resolve('-'),
     ]);
-    return [marker, head, nearestMarker, nearestHead, validation].join(':');
+    return [marker, head, nearestMarker, nearestHead, validation, resolution].join(':');
   }
 
   private async watchedRootStamps(roots: readonly string[]): Promise<ReadonlyMap<string, string>> {
