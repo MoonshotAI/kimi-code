@@ -788,7 +788,9 @@ export class WorktreeInventory {
     if (this.repoListings.get(ref.key) !== cached) return true;
     if (await this.worktreeMarkersChanged(cached)) return true;
     if (this.repoListings.get(ref.key) !== cached) return true;
-    return (await this.worktreeRegistryStamp(ref.controlDir)) !== cached.worktreesStamp;
+    if ((await this.worktreeRegistryStamp(ref.controlDir)) !== cached.worktreesStamp) return true;
+    if (this.repoListings.get(ref.key) !== cached) return true;
+    return this.checkoutRepointed(ref);
   }
 
   private async checkoutRepointed(ref: RepoRef): Promise<boolean> {

@@ -6307,4 +6307,80 @@ describe('server-v2 worktree inventory', () => {
     expect(listedBranches).toEqual(['final-source-before', 'final-source-after']);
     expect(internals.repoListings.get(root)?.listing.repoBranch).toBe('final-source-after');
   });
+
+  it('relists when a selected checkout pointer is repointed during final marker probes', async () => {
+    const sourceA = await createRepo('final-post-probe-src-a');
+    const sourceB = await createRepo('final-post-probe-src-b');
+    const worktreeA = join(fixture.scratch, 'final-post-probe-wt-a');
+    const worktreeB = join(fixture.scratch, 'final-post-probe-wt-b');
+    gitOutput(sourceA, 'worktree', 'add', '-q', '-b', 'final-post-probe-a', worktreeA);
+    gitOutput(sourceB, 'worktree', 'add', '-q', '-b', 'final-post-probe-b', worktreeB);
+    const metadataB = join(sourceB, '.git', 'worktrees', 'final-post-probe-wt-b');
+    const workspace = await post<{ id: string }>('/workspaces', { root: worktreeA, name: 'final-post-probe' });
+    expect(workspace.code).toBe(0);
+
+    const worktrees = new SessionWorktreeService(fixture.server.core);
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const hostFs = fixture.server.core.accessor.get(IHostFileSystem);
+    const originalLstat = hostFs.lstat.bind(hostFs);
+    const dotGitA = join(worktreeA, '.git');
+    const lstatSpy = vi.spyOn(hostFs, 'lstat').mockImplementation(async (path) => {
+      const info = await originalLstat(path);
+      return resolve(path) === dotGitA ? { ...info, ino: 0, mtimeMs: 0 } : info;
+    });
+    const listSpy = vi.spyOn(service, 'list');
+    const inventoryProto = WorktreeInventory.prototype as unknown as {
+      worktreeMarkersChanged(cached: unknown): Promise<boolean>;
+    };
+    const originalMarkersChanged = inventoryProto.worktreeMarkersChanged;
+    const markersProbed = withResolvers();
+    const releaseMarkers = withResolvers();
+    let holdMarkers = true;
+    const markersSpy = vi.spyOn(inventoryProto, 'worktreeMarkersChanged').mockImplementation(async function (
+      this: WorktreeInventory,
+      cached,
+    ) {
+      if (holdMarkers && this === worktrees.inventory) {
+        holdMarkers = false;
+        markersProbed.resolve();
+        await releaseMarkers.promise;
+      }
+      return originalMarkersChanged.call(this, cached);
+    });
+    const realNow = Date.now.bind(Date);
+    let offset = 720_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(async () => {
+      releaseMarkers.resolve();
+      markersSpy.mockRestore();
+      lstatSpy.mockRestore();
+      listSpy.mockRestore();
+      clock.mockRestore();
+      await worktrees.close();
+    });
+    const filter = { visibleWorkspaceIds: new Set([workspace.data.id]) };
+    const entries = async (): Promise<[string, string][]> =>
+      (await worktrees.inventory.list(false, filter, true)).items
+        .filter((item) => item.workspace_id === workspace.data.id)
+        .map((item) => [item.path, item.repo_root]);
+    const callsA = () => listSpy.mock.calls.filter(([cwd]) => resolve(cwd) === worktreeA).length;
+
+    const pending = entries();
+    pending.catch(() => undefined);
+    await markersProbed.promise;
+
+    const pointerA = await readFile(dotGitA, 'utf8');
+    const pointerB = `gitdir: ${metadataB}\n`;
+    expect(pointerB.length).toBe(pointerA.length);
+    await writeFile(dotGitA, pointerB);
+    await writeFile(join(metadataB, 'gitdir'), `${dotGitA}\n`);
+    releaseMarkers.resolve();
+
+    expect(await pending).toEqual([[worktreeA, sourceB]]);
+    expect(callsA()).toBe(2);
+
+    offset = 720_500;
+    expect(await entries()).toEqual([[worktreeA, sourceB]]);
+    expect(callsA()).toBe(2);
+  });
 });
