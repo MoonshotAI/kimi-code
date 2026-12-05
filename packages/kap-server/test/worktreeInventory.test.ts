@@ -5381,4 +5381,70 @@ describe('server-v2 worktree inventory', () => {
     expect(await branchOf()).toBe('alpha');
     expect(calls()).toBe(3);
   });
+
+  it('fingerprints watched .git pointer contents when an unresolved root is repointed on a coarse filesystem', async () => {
+    const first = await createRepo('coarse-pointer-aaaa');
+    const second = await createRepo('coarse-pointer-bbbb');
+    const checkout = join(fixture.scratch, 'coarse-pointer-wt-a');
+    const other = join(fixture.scratch, 'coarse-pointer-wt-b');
+    gitOutput(first, 'branch', 'shared');
+    gitOutput(second, 'branch', 'shared');
+    gitOutput(first, 'worktree', 'add', '-q', checkout, 'shared');
+    gitOutput(second, 'worktree', 'add', '-q', other, 'shared');
+
+    const firstMetadata = join(first, '.git', 'worktrees', 'coarse-pointer-wt-a');
+    const secondMetadata = join(second, '.git', 'worktrees', 'coarse-pointer-wt-b');
+    await writeFile(join(firstMetadata, 'gitdir'), `${join(other, '.git')}\n`);
+    await writeFile(join(secondMetadata, 'gitdir'), `${join(checkout, '.git')}\n`);
+
+    const workspace = await post<{ id: string }>('/workspaces', { root: checkout, name: 'coarse-pointer-churn' });
+    expect(workspace.code).toBe(0);
+
+    const worktrees = new SessionWorktreeService(fixture.server.core);
+    const hostFs = fixture.server.core.accessor.get(IHostFileSystem);
+    const originalLstat = hostFs.lstat.bind(hostFs);
+    const coarsePaths = new Set([
+      join(checkout, '.git'),
+      firstMetadata,
+      secondMetadata,
+      join(firstMetadata, 'HEAD'),
+      join(secondMetadata, 'HEAD'),
+    ]);
+    const lstatSpy = vi.spyOn(hostFs, 'lstat').mockImplementation(async (path) => {
+      const info = await originalLstat(path);
+      return coarsePaths.has(resolve(path)) ? { ...info, ino: 0, mtimeMs: 0 } : info;
+    });
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const listSpy = vi.spyOn(service, 'list');
+    const realNow = Date.now.bind(Date);
+    let offset = 560_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(async () => {
+      clock.mockRestore();
+      listSpy.mockRestore();
+      lstatSpy.mockRestore();
+      await worktrees.close();
+    });
+    const filter = { visibleWorkspaceIds: new Set([workspace.data.id]) };
+    const callsFor = (root: string) => listSpy.mock.calls.filter(([cwd]) => cwd === root).length;
+
+    const initial = await worktrees.inventory.list(false, filter, true);
+    expect(initial.items.some((item) => item.path === checkout)).toBe(false);
+
+    offset = 560_500;
+    const dotGitPath = join(checkout, '.git');
+    const firstPointer = await readFile(dotGitPath, 'utf8');
+    const secondPointer = `gitdir: ${secondMetadata}\n`;
+    expect(secondPointer.length).toBe(firstPointer.length);
+    await writeFile(dotGitPath, secondPointer);
+
+    const repointed = await worktrees.inventory.list(false, filter, true);
+    expect(repointed.items.some((item) => item.path === checkout && item.repo_root === second)).toBe(true);
+    expect(callsFor(checkout)).toBe(1);
+
+    offset = 561_000;
+    const cached = await worktrees.inventory.list(false, filter, true);
+    expect(cached.items.some((item) => item.path === checkout && item.repo_root === second)).toBe(true);
+    expect(callsFor(checkout)).toBe(1);
+  });
 });

@@ -537,14 +537,15 @@ export class WorktreeInventory {
 
   private async watchedRootStamp(root: string): Promise<string> {
     const nearest = await findNearestGitMarker(this.fs, root).catch(() => undefined);
-    const [marker, head, nearestHead, pointerDir, pointerHead] = await Promise.all([
+    const [marker, head, nearestMarker, nearestHead, pointerDir, pointerHead] = await Promise.all([
       this.worktreeMarkerStamp(root),
       this.headStamp(join(root, '.git', 'HEAD')),
+      nearest !== undefined ? this.pointerStamp(nearest.dotGitPath) : Promise.resolve('-'),
       nearest !== undefined ? this.headStamp(join(nearest.dotGitPath, 'HEAD')) : Promise.resolve('-'),
       nearest?.kind === 'pointer' ? this.statStamp(nearest.gitDir) : Promise.resolve('-'),
       nearest?.kind === 'pointer' ? this.headStamp(join(nearest.gitDir, 'HEAD')) : Promise.resolve('-'),
     ]);
-    return [marker, head, nearestHead, pointerDir, pointerHead].join(':');
+    return [marker, head, nearestMarker, nearestHead, pointerDir, pointerHead].join(':');
   }
 
   private async watchedRootStamps(roots: readonly string[]): Promise<ReadonlyMap<string, string>> {
