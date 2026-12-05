@@ -1,27 +1,36 @@
-import type { Command } from 'commander';
+import type { Command } from "commander";
 
-import { finalizeHeadlessRun } from '#/cli/headless-exit';
-import { signalExitCode } from '#/cli/run-prompt';
-import { getVersion } from '#/cli/version';
-import { KIMI_CODE_HOME_ENV, PROMPT_CLEANUP_TIMEOUT_MS } from '#/constant/app';
-import { getDataDir } from '#/utils/paths';
+import { createKimiCodeHostIdentity } from "#/cli/host-identity";
+import { finalizeHeadlessRun } from "#/cli/headless-exit";
+import { signalExitCode } from "#/cli/run-prompt";
+import { getVersion } from "#/cli/version";
+import { KIMI_CODE_HOME_ENV, PROMPT_CLEANUP_TIMEOUT_MS } from "#/constant/app";
+import { getDataDir } from "#/utils/paths";
 
-import { parseRegionFlag, runLoginFlow } from './login-flow';
+import { parseRegionFlag, runLoginFlow } from "./login-flow";
 
-const ACP_SHUTDOWN_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
+const ACP_SHUTDOWN_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
 export function registerAcpCommand(parent: Command): void {
   parent
-    .command('acp')
-    .description('Run kimi-code as an Agent Client Protocol (ACP) server over stdio.')
+    .command("acp")
+    .description(
+      "Run kimi-code as an Agent Client Protocol (ACP) server over stdio.",
+    )
     .option(
-      '--login',
-      'Run the device-code login flow then exit (entry point for ACP terminal-auth).',
+      "--login",
+      "Run the device-code login flow then exit (entry point for ACP terminal-auth).",
       false,
     )
-    .option('--region <region>', 'Login region used together with --login: "mainland-cn" (kimi.com) or "global" (kimi.ai).')
+    .option(
+      "--region <region>",
+      'Login region used together with --login: "mainland-cn" (kimi.com) or "global" (kimi.ai).',
+    )
     .action(async (opts: { login?: boolean; region?: string }) => {
-      const rootOptions = parent.opts<{ environment?: string; environmentCwd?: string }>();
+      const rootOptions = parent.opts<{
+        environment?: string;
+        environmentCwd?: string;
+      }>();
       if (rootOptions.environment !== undefined) {
         process.stderr.write(
           `error: Cannot use --environment with 'acp': ACP sessions run in the ACP client's own environment.\n`,
@@ -36,7 +45,10 @@ export function registerAcpCommand(parent: Command): void {
       }
       if (opts.login === true) {
         await runLoginFlow({
-          region: opts.region === undefined ? undefined : parseRegionFlag(opts.region),
+          region:
+            opts.region === undefined
+              ? undefined
+              : parseRegionFlag(opts.region),
         });
         return;
       }
@@ -46,6 +58,8 @@ export function registerAcpCommand(parent: Command): void {
           ? { [KIMI_CODE_HOME_ENV]: sandboxHome }
           : undefined;
       const legacyCommand = process.argv[1];
+      const version = getVersion();
+      const hostIdentity = createKimiCodeHostIdentity(version);
       const shutdown = new AbortController();
       let exitCode = 0;
       const onSignal = (signal: NodeJS.Signals): void => {
@@ -60,22 +74,28 @@ export function registerAcpCommand(parent: Command): void {
       };
       for (const signal of ACP_SHUTDOWN_SIGNALS) process.on(signal, onSignal);
       try {
-        const { runAcpServer } = await import('@moonshot-ai/acp-server');
+        const { runAcpServer } = await import("@moonshot-ai/acp-server");
         await runAcpServer({
           homeDir: getDataDir(),
-          agentInfo: { name: 'Kimi Code CLI', version: getVersion() },
+          hostIdentity,
+          agentInfo: { name: "Kimi Code CLI", version },
           ...(terminalAuthEnv ? { terminalAuthEnv } : {}),
           ...(legacyCommand !== undefined && legacyCommand.length > 0
             ? { terminalAuthLegacyCommand: legacyCommand }
             : {}),
           signal: shutdown.signal,
         });
-        await finalizeHeadlessRun(process, [process.stdout, process.stderr], () => exitCode);
+        await finalizeHeadlessRun(
+          process,
+          [process.stdout, process.stderr],
+          () => exitCode,
+        );
       } catch (error) {
         process.stderr.write(`acp server: fatal error: ${String(error)}\n`);
         process.exit(1);
       } finally {
-        for (const signal of ACP_SHUTDOWN_SIGNALS) process.off(signal, onSignal);
+        for (const signal of ACP_SHUTDOWN_SIGNALS)
+          process.off(signal, onSignal);
       }
     });
 }
