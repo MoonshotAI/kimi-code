@@ -1,7 +1,7 @@
 import { CoreErrors } from '#/_base/errors/codes';
 import type { KimiErrorPayload } from '#/_base/errors/serialize';
 import { AgentLifecycleErrors } from '#/session/agentLifecycle/errors';
-import { AuthErrors } from '#/app/auth/errors';
+import { AuthErrors } from '#/features/auth/errors';
 import { TaskErrors } from '#/agent/task/errors';
 import { ProtocolErrors } from '#/features/providerCatalog/catalog/protocol/errors';
 import { ConfigErrors } from '#/app/config/errors';
@@ -40,7 +40,7 @@ export * from '#/_base/errors/errors';
 export * from '#/_base/errors/serialize';
 export * from '#/_base/errors/unexpectedError';
 export { AgentLifecycleErrors } from '#/session/agentLifecycle/errors';
-export { AuthErrors } from '#/app/auth/errors';
+export { AuthErrors } from '#/features/auth/errors';
 export { TaskErrors } from '#/agent/task/errors';
 export { ProtocolErrors } from '#/features/providerCatalog/catalog/protocol/errors';
 export { ConfigErrors } from '#/app/config/errors';

@@ -8,7 +8,7 @@ import {
 import { Disposable } from '#/_base/di/lifecycle';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
-import { IOAuthService } from '#/app/auth/auth';
+import { IOAuthService } from '#/features/auth/auth';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import { kimiRegionEnv } from '#/app/region/regionService';

@@ -10,7 +10,7 @@ import {
 import type { SessionTitleGenerationFinishedEvent } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { ILogService } from '#/_base/log/log';
-import { IOAuthService } from '#/app/auth/auth';
+import { IOAuthService } from '#/features/auth/auth';
 import { IEventService } from '#/app/event/event';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { IHostRequestHeaders } from '#/features/providerCatalog/catalog/model/host-request-headers';

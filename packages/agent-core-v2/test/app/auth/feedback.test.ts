@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FeedbackService } from '#/app/auth/feedbackService';
 import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import type { IConfigService } from '#/app/config/config';
-import type { IOAuthService } from '#/app/auth/auth';
+import type { IOAuthService } from '#/features/auth/auth';
 import type { ISessionExportService } from '#/features/sessionExport/sessionExport';
 import type { ModelRecord } from '#/features/providerCatalog/catalog/model/model';
 import type { ProviderConfig } from '#/features/providerCatalog/catalog/provider/provider';

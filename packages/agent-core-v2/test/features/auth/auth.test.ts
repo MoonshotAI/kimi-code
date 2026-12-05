@@ -17,8 +17,8 @@ import {
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices, type TestInstantiationService } from '#/_base/di/test';
 import { Emitter } from '#/_base/event';
-import { IAuthSummaryService, IOAuthService, IOAuthToolkit } from '#/app/auth/auth';
-import { AuthSummaryService, OAuthService } from '#/app/auth/authService';
+import { IAuthSummaryService, IOAuthService, IOAuthToolkit } from '#/features/auth/auth';
+import { AuthSummaryService, OAuthService } from '#/features/auth/authService';
 import {
   SERVICES_SECTION,
   servicesFromToml,
@@ -28,8 +28,8 @@ import {
 } from '#/features/web/config/configSection';
 import { IWebSearchProviderService } from '#/features/web/app/webSearch/webSearch';
 import { WebSearchProviderService } from '#/features/web/app/webSearch/webSearchService';
-import { IAuthLegacyService } from '#/app/authLegacy/authLegacy';
-import { AuthLegacyService } from '#/app/authLegacy/authLegacyService';
+import { IAuthLegacyService } from '#/features/auth/authLegacy';
+import { AuthLegacyService } from '#/features/auth/authLegacyService';
 import { ModelOAuthTokenAdapter } from '#/features/providerCatalog/config/oauthTokenAdapter';
 import { toErrorPayload } from '#/_base/errors/serialize';
 import { IConfigService } from '#/app/config/config';
@@ -46,8 +46,8 @@ import { MODELS_SECTION } from '#/features/providerCatalog/config/configSection'
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { type ProviderConfig, type ProvidersChangedEvent } from '#/features/providerCatalog/catalog/provider/provider';
 
-import { registerBootstrapServices } from '../bootstrap/stubs';
-import { registerTelemetryServices } from '../telemetry/stubs';
+import { registerBootstrapServices } from '../../app/bootstrap/stubs';
+import { registerTelemetryServices } from '../../app/telemetry/stubs';
 import { stubAgentIdentity } from '../../app/agentIdentity/stubs';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 

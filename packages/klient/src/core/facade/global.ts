@@ -19,7 +19,7 @@ import type {
   AuthStatus,
   IOAuthService,
   OAuthLoginOptions,
-} from '@moonshot-ai/agent-core-v2/app/auth/auth';
+} from '@moonshot-ai/agent-core-v2/features/auth/auth';
 import type {
   BetaMasterSwitchState,
   ExperimentalFeatureState,

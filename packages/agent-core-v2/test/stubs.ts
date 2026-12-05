@@ -1,6 +1,6 @@
 import { Emitter, type Event } from '#/_base/event';
 import { isError2 } from '#/_base/errors/errors';
-import type { IOAuthService } from '#/app/auth/auth';
+import type { IOAuthService } from '#/features/auth/auth';
 import {
   type ConfigChangedEvent,
   type ConfigDiagnostic,

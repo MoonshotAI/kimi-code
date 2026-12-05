@@ -81,7 +81,7 @@
     "packages/agent-core-v2/test/agent/task/tools/task-tools.test.ts": 3,
     "packages/agent-core-v2/test/agent/toolExecutor/toolExecutor.test.ts": 9,
     "packages/agent-core-v2/test/agent/toolExecutor/toolScheduler.test.ts": 1,
-    "packages/agent-core-v2/test/app/auth/auth.test.ts": 2,
+    "packages/agent-core-v2/test/features/auth/auth.test.ts": 2,
     "packages/agent-core-v2/test/app/capability/capabilityService.test.ts": 5,
     "packages/agent-core-v2/test/app/capability/host.test.ts": 2,
     "packages/agent-core-v2/test/features/providerCatalog/config/discovery.test.ts": 1,

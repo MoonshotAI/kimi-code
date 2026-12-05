@@ -80,7 +80,7 @@ import type { ISessionTitleService } from '@moonshot-ai/agent-core-v2/features/s
 import type {
   AuthStatus,
   IOAuthService,
-} from '@moonshot-ai/agent-core-v2/app/auth/auth';
+} from '@moonshot-ai/agent-core-v2/features/auth/auth';
 import type { IBootstrapService } from '@moonshot-ai/agent-core-v2/app/bootstrap/bootstrap';
 import type {
   ConfigDiagnostic,

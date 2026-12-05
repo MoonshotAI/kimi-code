@@ -7,7 +7,7 @@ import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices, type TestInstantiationService } from '#/_base/di/test';
 import { Emitter } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
-import { IOAuthService, type OAuthIdentityChange } from '#/app/auth/auth';
+import { IOAuthService, type OAuthIdentityChange } from '#/features/auth/auth';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import {
   BUSINESS_SYSTEM_PROMPT_CONFIG_NAME,

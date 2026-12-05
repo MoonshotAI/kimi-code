@@ -3,8 +3,8 @@ import { BusinessMembershipRevokedError } from '@moonshot-ai/kimi-code-oauth';
 import { Error2 } from '#/_base/errors/errors';
 import type { ErrorCode } from '#/errors';
 
-import { IOAuthService } from '#/app/auth/auth';
-import { AuthErrors } from '#/app/auth/errors';
+import { IOAuthService } from '#/features/auth/auth';
+import { AuthErrors } from '#/features/auth/errors';
 import { nonEmpty } from '#/features/providerCatalog/catalog/model/model-auth';
 import { IModelOAuthTokens } from '#/features/providerCatalog/catalog/model/model-oauth';
 import type { OAuthRef } from '#/features/providerCatalog/catalog/provider/provider';

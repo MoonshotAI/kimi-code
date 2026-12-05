@@ -7,7 +7,7 @@ import { IModelsDevImportService } from '@moonshot-ai/agent-core-v2/features/pro
 import {
   IAuthSummaryService,
   IOAuthService,
-} from '@moonshot-ai/agent-core-v2/app/auth/auth';
+} from '@moonshot-ai/agent-core-v2/features/auth/auth';
 import { IFlagService } from '@moonshot-ai/agent-core-v2/app/flag/flag';
 import { IPluginService } from '@moonshot-ai/agent-core-v2/app/plugin/plugin';
 import { ICapabilityService } from '@moonshot-ai/agent-core-v2/app/capability/capability';

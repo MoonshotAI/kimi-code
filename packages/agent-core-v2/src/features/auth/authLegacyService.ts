@@ -1,8 +1,6 @@
 import { KIMI_CODE_PROVIDER_NAME } from '@moonshot-ai/kimi-code-oauth';
 import type { AuthSummary } from './authLegacy';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
-import { IOAuthService } from '#/app/auth/auth';
+import { IOAuthService } from './auth';
 import { IConfigService } from '#/app/config/config';
 import {
   DEFAULT_MODEL_SECTION,
@@ -59,11 +57,3 @@ export class AuthLegacyService implements IAuthLegacyService {
     }
   }
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  IAuthLegacyService,
-  AuthLegacyService,
-  ScopeActivation.OnScopeCreated,
-  'authLegacy',
-);

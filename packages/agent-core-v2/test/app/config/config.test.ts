@@ -65,9 +65,9 @@ import {
   THINKING_SECTION,
 } from '#/features/providerCatalog/config/configSection';
 import '#/features/providerCatalog/config/envOverlay';
-import { IOAuthService } from '#/app/auth/auth';
-import { IAuthLegacyService } from '#/app/authLegacy/authLegacy';
-import { AuthLegacyService } from '#/app/authLegacy/authLegacyService';
+import { IOAuthService } from '#/features/auth/auth';
+import { IAuthLegacyService } from '#/features/auth/authLegacy';
+import { AuthLegacyService } from '#/features/auth/authLegacyService';
 import { type ThinkingConfig } from '#/features/providerCatalog/catalog/model/thinking';
 import {
   BASH_TASK_TIMEOUT_S_ENV,
