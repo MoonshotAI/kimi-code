@@ -74,47 +74,63 @@ watch(open, async (isOpen) => {
 });
 
 let stopAwaitingDiskUsage: (() => void) | null = null;
+let reminderSeq = 0;
 
-function stopDiskUsageReminder(): void {
+function cancelDiskUsageReminder(): void {
+  reminderSeq += 1;
   stopAwaitingDiskUsage?.();
-  stopAwaitingDiskUsage = null;
 }
 
-function awaitDiskUsage(): void {
-  if (isMobile.value) return;
-  if (stopAwaitingDiskUsage !== null || worktreesStore().totalSizeBytes !== undefined) return;
-  stopAwaitingDiskUsage = watch(
-    () => worktreesStore().totalSizeBytes,
-    (total) => {
-      if (total === undefined) return;
-      stopDiskUsageReminder();
-      if (store.preferred === 'worktree') void remindDiskUsage();
+function watchDiskUsage(releaseBackfill: () => void): void {
+  const worktrees = worktreesStore();
+  const stopWatch = watch(
+    () => worktrees.totalSizeBytes !== undefined || !worktrees.sizesPending || worktrees.loadError !== null,
+    (settled) => {
+      if (!settled) return;
+      stopAwaitingDiskUsage?.();
+      if (store.preferred === 'worktree' && worktrees.totalSizeBytes !== undefined) void remindDiskUsage();
     },
   );
+  stopAwaitingDiskUsage = () => {
+    stopAwaitingDiskUsage = null;
+    stopWatch();
+    releaseBackfill();
+  };
 }
 
 watch(isMobile, (mobile) => {
-  if (mobile) stopDiskUsageReminder();
+  if (mobile) cancelDiskUsageReminder();
 });
 
-onBeforeUnmount(() => stopDiskUsageReminder());
+onBeforeUnmount(cancelDiskUsageReminder);
 
 async function remindDiskUsage(): Promise<void> {
   if (isMobile.value) return;
+  const seq = ++reminderSeq;
+  stopAwaitingDiskUsage?.();
+  if (store.preferred !== 'worktree') return;
+  const worktrees = worktreesStore();
+  stopAwaitingDiskUsage = worktrees.acquireSizeBackfill();
   let bytes: number | null = null;
   try {
-    bytes = await worktreesStore().checkDiskUsageReminder();
+    bytes = await worktrees.checkDiskUsageReminder();
   } catch {
+    if (seq === reminderSeq) cancelDiskUsageReminder();
     return;
   }
-  if (isMobile.value) return;
+  if (seq !== reminderSeq || store.preferred !== 'worktree' || isMobile.value) return;
   if (bytes === null) {
-    awaitDiskUsage();
+    if (worktrees.sizesPending && worktrees.loadError === null && stopAwaitingDiskUsage !== null) {
+      watchDiskUsage(stopAwaitingDiskUsage);
+    } else {
+      cancelDiskUsageReminder();
+    }
     return;
   }
-  stopDiskUsageReminder();
-  worktreesStore().markDiskUsageReminded();
-  toastWithManage(t('worktreeCreate.disk.reminder', { size: formatWorktreeSize(bytes) }), { replace: false });
+  cancelDiskUsageReminder();
+  const key = worktrees.sizesPartial ? 'worktreeCreate.disk.reminderPartial' : 'worktreeCreate.disk.reminder';
+  worktrees.markDiskUsageReminded();
+  toastWithManage(t(key, { size: formatWorktreeSize(bytes) }), { replace: false });
 }
 
 function select(option: EnvironmentOption): void {
@@ -128,6 +144,7 @@ function select(option: EnvironmentOption): void {
   store.selectEnvironment(option.id);
   picker.value?.close({ focusTrigger: true });
   if (option.id === 'worktree') void remindDiskUsage();
+  else cancelDiskUsageReminder();
 }
 
 function onOptionPointerCapture(option: EnvironmentOption): void {

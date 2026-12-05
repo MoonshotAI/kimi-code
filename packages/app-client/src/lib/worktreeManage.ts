@@ -1,4 +1,4 @@
-import type { AppWorktree, WorktreeRemoveFailureReason } from '@moonshot-ai/app-core/api';
+import type { AppWorktree, AppWorktreeSizeStatus, WorktreeRemoveFailureReason } from '@moonshot-ai/app-core/api';
 import type { Translator } from '@moonshot-ai/app-core/contracts';
 import type { WorktreeRemovalItem, WorktreeRemovalState } from '../stores/worktrees';
 
@@ -9,6 +9,20 @@ export function formatWorktreeSize(bytes: number | null | undefined): string {
   if (bytes === null || bytes === undefined || !Number.isFinite(bytes) || bytes < 0) return '';
   if (bytes >= GB) return `${(bytes / GB).toFixed(1)} GB`;
   return `${Math.round(bytes / MB)} MB`;
+}
+
+export function worktreeSizePending(item: Pick<AppWorktree, 'sizeBytes' | 'sizeStatus'>): boolean {
+  if (item.sizeStatus !== undefined) return item.sizeStatus === 'pending' || item.sizeStatus === 'measuring';
+  return item.sizeBytes === undefined;
+}
+
+export function worktreeSizeText(
+  item: Pick<AppWorktree, 'sizeBytes' | 'sizeStatus'>,
+  t: Translator,
+): string {
+  if (worktreeSizePending(item)) return t('worktreeManage.sizeCalculating');
+  if (item.sizeStatus === 'failed') return t('worktreeManage.sizeUnknown');
+  return formatWorktreeSize(item.sizeBytes);
 }
 
 export interface WorktreeDeleteRisk {
@@ -229,6 +243,7 @@ export interface WorktreeManageRow {
   label: WorktreeManageLabel | null;
   branch?: string;
   sizeBytes?: number;
+  sizeStatus?: AppWorktreeSizeStatus;
   sessionsInUse: number;
   noSession: boolean;
   openSessionId?: string;
@@ -267,6 +282,7 @@ export function worktreeManageRow(
   };
   if (worktree.branch !== undefined) row.branch = worktree.branch;
   if (worktree.sizeBytes !== undefined) row.sizeBytes = worktree.sizeBytes;
+  if (worktree.sizeStatus !== undefined) row.sizeStatus = worktree.sizeStatus;
   if (primary !== undefined && !primary.archived) row.openSessionId = primary.id;
   if (status === 'failed') {
     row.failureReason = removal?.reason ?? 'unknown';

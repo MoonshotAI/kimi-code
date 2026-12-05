@@ -238,6 +238,7 @@ export function toAppWorktree(wire: WireWorktree): AppWorktree {
     branch: wire.branch,
     origin: wire.origin,
     sizeBytes: wire.size_bytes,
+    sizeStatus: wire.size_status,
     sessions: (wire.sessions ?? []).map(toAppWorktreeSessionRef),
   };
 }

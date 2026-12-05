@@ -180,6 +180,7 @@ export interface WireWorktree {
   branch?: string;
   origin: 'product' | 'external';
   size_bytes?: number;
+  size_status?: 'pending' | 'measuring' | 'ready' | 'failed';
   sessions: WireWorktreeSessionRef[];
 }
 

@@ -1783,7 +1783,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
     const refresh = input?.refreshSizes === true;
     const data = await this.http.get<WireListWorktreesResponse>(
       '/worktrees',
-      refresh ? { refresh: 'sizes' } : undefined,
+      refresh ? { refresh: 'sizes', size_status: '1' } : { size_status: '1' },
       refresh ? { ...options, timeoutMs: WORKTREE_SLOW_REQUEST_TIMEOUT_MS } : options,
     );
     return toWorktreeList(data);

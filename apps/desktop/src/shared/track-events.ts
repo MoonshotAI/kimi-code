@@ -320,7 +320,8 @@ export const rendererTrackEventSchema = z.discriminatedUnion('event', [
     properties: z.object({
       project_count: clampedCountSchema,
       worktree_count: clampedCountSchema,
-      total_size_bucket: z.enum(['<100mb', '100mb-1gb', '1-5gb', '5gb+']),
+      total_size_bucket: z.enum(['<100mb', '100mb-1gb', '1-5gb', '5gb+', 'unknown']),
+      total_size_partial: optionalBooleanSchema,
       disk_reminder_shown: z.boolean(),
     }),
   }),

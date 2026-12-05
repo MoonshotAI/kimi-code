@@ -147,8 +147,8 @@ describe('worktree mappers', () => {
       branches: [{ name: 'feat', committed_at: '2026-11-17T00:00:00.000Z', remote_ref: 'fork/feat', remote: 'fork', remote_source: 'same_name' }],
     });
     expect(branches.branches[0]?.remoteRef).toBe('fork/feat');
-    const list = toWorktreeList({ items: [{ path: '/wt/a', name: 'a', repo_root: '/repo', origin: 'product', sessions: [] }], total_size_bytes: 42 });
-    expect(list.items[0]?.repoRoot).toBe('/repo');
+    const list = toWorktreeList({ items: [{ path: '/wt/a', name: 'a', repo_root: '/repo', origin: 'product', size_status: 'measuring', sessions: [] }], total_size_bytes: 42 });
+    expect(list.items[0]).toMatchObject({ repoRoot: '/repo', sizeStatus: 'measuring' });
     const lookup = toWorktreeLookup({
       worktree: { repo_root: '/repo', workspace: { id: 'ws-1', root: '/repo', name: 'repo', kind: 'managed', additional_dirs: [], session_count: 2 }, session_count: 2 },
       enclosing_repo_root: null,

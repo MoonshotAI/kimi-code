@@ -2,7 +2,7 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Badge, Checkbox, Icon, IconButton, Link, Spinner, Tooltip } from '@moonshot-ai/app-ui';
-import { formatWorktreeSize, worktreeFailureText, type WorktreeManageRow } from '@moonshot-ai/app-client/lib';
+import { worktreeFailureText, worktreeSizeText, type WorktreeManageRow } from '@moonshot-ai/app-client/lib';
 import WorktreeOutput from './WorktreeOutput.vue';
 
 const props = defineProps<{
@@ -23,7 +23,7 @@ const emit = defineEmits<{
 const { t } = useI18n();
 const tr = (key: string, params?: Record<string, unknown>): string => (params === undefined ? t(key) : t(key, params));
 
-const size = computed(() => formatWorktreeSize(props.row.sizeBytes));
+const size = computed(() => worktreeSizeText(props.row, tr));
 
 const note = computed(() => {
   const row = props.row;

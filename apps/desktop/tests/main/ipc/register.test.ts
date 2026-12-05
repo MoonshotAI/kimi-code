@@ -468,6 +468,38 @@ describe('theme', () => {
   });
 });
 
+describe('renderer track bridge', () => {
+  it('forwards partial worktree_manage_viewed telemetry and drops invalid buckets', () => {
+    listener(IPC.track)({}, 'worktree_manage_viewed', {
+      project_count: 1,
+      worktree_count: 3,
+      total_size_bucket: 'unknown',
+      total_size_partial: true,
+      disk_reminder_shown: true,
+    });
+    listener(IPC.track)({}, 'worktree_manage_viewed', {
+      project_count: 1,
+      worktree_count: 3,
+      total_size_bucket: '5120mb',
+      total_size_partial: true,
+      disk_reminder_shown: true,
+    });
+
+    expect(mocks.trackDesktopEvent.mock.calls).toEqual([
+      [
+        'worktree_manage_viewed',
+        {
+          project_count: 1,
+          worktree_count: 3,
+          total_size_bucket: 'unknown',
+          total_size_partial: true,
+          disk_reminder_shown: true,
+        },
+      ],
+    ]);
+  });
+});
+
 describe('native_ipc_used telemetry', () => {
   it('does not count startup synchronization or capability queries as user actions', async () => {
     listener(IPC.theme)({}, 'dark');

@@ -19,6 +19,7 @@ export type WorkspaceGitBranchesResponse = z.infer<typeof workspaceGitBranchesRe
 
 export const listWorktreesQuerySchema = z.object({
   refresh: z.literal('sizes').optional(),
+  size_status: z.literal('1').optional(),
 });
 export type ListWorktreesQuery = z.infer<typeof listWorktreesQuerySchema>;
 

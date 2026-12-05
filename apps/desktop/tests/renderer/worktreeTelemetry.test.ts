@@ -43,17 +43,40 @@ describe('worktree renderer telemetry schema', () => {
 
   it('accepts every worktree_manage_viewed size bucket and rejects unknown buckets', () => {
     for (const bucket of ['<100mb', '100mb-1gb', '1-5gb', '5gb+']) {
-      expect(
-        rendererTrackEventSchema.safeParse({
-          event: 'worktree_manage_viewed',
-          properties: {
-            project_count: 2,
-            worktree_count: 5,
-            total_size_bucket: bucket,
-            disk_reminder_shown: bucket === '5gb+',
-          },
-        }).success,
-      ).toBe(true);
+      for (const partial of [undefined, false]) {
+        expect(
+          rendererTrackEventSchema.safeParse({
+            event: 'worktree_manage_viewed',
+            properties: {
+              project_count: 2,
+              worktree_count: 5,
+              total_size_bucket: bucket,
+              total_size_partial: partial,
+              disk_reminder_shown: bucket === '5gb+',
+            },
+          }).success,
+        ).toBe(true);
+      }
+    }
+    for (const diskReminderShown of [false, true]) {
+      const parsed = rendererTrackEventSchema.parse({
+        event: 'worktree_manage_viewed',
+        properties: {
+          project_count: 2,
+          worktree_count: 5,
+          total_size_bucket: 'unknown',
+          total_size_partial: true,
+          disk_reminder_shown: diskReminderShown,
+        },
+      });
+      expect(parsed).toMatchObject({
+        event: 'worktree_manage_viewed',
+        properties: {
+          total_size_bucket: 'unknown',
+          total_size_partial: true,
+          disk_reminder_shown: diskReminderShown,
+        },
+      });
     }
     expect(
       rendererTrackEventSchema.safeParse({
@@ -62,6 +85,7 @@ describe('worktree renderer telemetry schema', () => {
           project_count: 2,
           worktree_count: 5,
           total_size_bucket: '5120mb',
+          total_size_partial: true,
           disk_reminder_shown: true,
         },
       }).success,
