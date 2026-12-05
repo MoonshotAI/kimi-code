@@ -2122,7 +2122,7 @@
     "apps/desktop/e2e/undelivered-records-and-session-cleanup.spec.ts": 2,
     "apps/desktop/e2e/upload-approval.spec.ts": 1,
     "apps/desktop/tests/backend/browser/browser-dialog-reminder.test.ts": 1,
-    "apps/desktop/tests/backend/browser/browser-mcp-registration.test.ts": 30,
+    "apps/desktop/tests/backend/browser/browser-mcp-registration.test.ts": 29,
     "apps/desktop/tests/backend/browser/browser-mcp.test.ts": 17,
     "apps/desktop/tests/main/app/deep-link.test.ts": 1,
     "apps/desktop/tests/main/app/lifecycle.test.ts": 1,
