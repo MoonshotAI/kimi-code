@@ -34,8 +34,6 @@ import {
   resolveConfigPath,
   resolveKimiHome,
   resolveLoggingConfig,
-  type ConfigDiagnostic,
-  type PluginNodeRunner,
   type Scope,
   type ScopeSeed,
 } from '@moonshot-ai/agent-core-v2';
@@ -83,6 +81,17 @@ import {
   type ServerLogger,
   type ServerLogLevel,
 } from './services/pinoLoggerService';
+
+import {
+  ConnectionRegistry,
+  type IConnectionRegistry,
+} from './transport/ws/connectionRegistry';
+import { extractWsBearerToken } from './transport/ws/bearerProtocol';
+import { SessionEventBroadcaster, toConfigWarningItems } from './transport/ws/v1/sessionEventBroadcaster';
+import { registerWsV1, WS_PATH as WS_PATH_V1 } from './transport/ws/v1/registerWsV1';
+import { registerWsDebug, WS_DEBUG_PATH } from './transport/ws/debug/registerWsDebug';
+import { startUnixRpcServer } from './transport/stdioRpc';
+import { getServerVersion } from './version';
 import {
   SessionIdleReaper,
   closeIdleSessions,
@@ -95,24 +104,17 @@ import {
   shutdownServerTelemetry,
 } from './services/telemetry';
 import { TranscriptService } from './services/transcript/transcriptService';
-import { extractWsBearerToken } from './transport/ws/bearerProtocol';
 import { HostBridgeManager, hostSnapshots } from './services/hosts/hostBridgeManager';
 import {
   matchHostProxyPath,
   proxyHostWebSocket,
   registerHostProxyRoutes,
 } from './services/hosts/hostProxy';
-import { ConnectionRegistry, type IConnectionRegistry } from './transport/ws/connectionRegistry';
-import { registerWsDebug, WS_DEBUG_PATH } from './transport/ws/debug/registerWsDebug';
-import { startUnixRpcServer } from './transport/stdioRpc';
 import {
   registerWsSuperagent,
   WS_SUPERAGENT_PATH,
 } from './transport/ws/superagent/registerWsSuperagent';
-import type { ConfigWarningItem } from './transport/ws/v1/events';
-import { registerWsV1, WS_PATH as WS_PATH_V1 } from './transport/ws/v1/registerWsV1';
-import { SessionEventBroadcaster } from './transport/ws/v1/sessionEventBroadcaster';
-import { getServerVersion } from './version';
+import type { PluginNodeRunner } from '@moonshot-ai/agent-core-v2/app/bootstrap/bootstrap';
 
 export interface ServerHostIdentity extends KimiHostIdentity {
   readonly displayName?: string;
@@ -505,15 +507,11 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   };
 
   const configService = core.accessor.get(IConfigService);
-  const publishConfigWarnings = (diagnostics: readonly ConfigDiagnostic[]): void => {
-    const warnings: ConfigWarningItem[] = diagnostics.map((diagnostic) =>
-      diagnostic.domain === undefined
-        ? { message: diagnostic.message }
-        : { domain: diagnostic.domain, message: diagnostic.message },
-    );
-    core.accessor.get(IEventService).publish(new ConfigWarning({ payload: { warnings } }));
-  };
-  const configWarningSubscription = configService.onDidChangeDiagnostics(publishConfigWarnings);
+  const configWarningSubscription = configService.onDidChangeDiagnostics((diagnostics) => {
+    core.accessor
+      .get(IEventService)
+      .publish(new ConfigWarning({ payload: { warnings: toConfigWarningItems(diagnostics) } }));
+  });
   const configChangedPublisher = startConfigChangedPublisher(core);
 
   const pluginService = core.accessor.get(IPluginService);
@@ -528,13 +526,6 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
       }),
     );
   });
-  void configService.ready
-    .then(() => {
-      if (configService.diagnostics().length > 0) {
-        publishConfigWarnings(configService.diagnostics());
-      }
-    })
-    .catch(() => {});
 
   async function registerOpenApi(): Promise<void> {
     const { default: swagger } = await import('@fastify/swagger');

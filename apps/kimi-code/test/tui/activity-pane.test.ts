@@ -51,7 +51,7 @@ function makeDriverWithTerminalProgress(): {
 } {
   const setProgress = jest.fn<(active: boolean) => void>();
   const driver = new KimiTUI(
-    { onConfigSectionChanged: () => () => {} } as never,
+    { onConfigSectionChanged: () => () => {}, onConfigDiagnosticsChanged: () => () => {} } as never,
     makeStartupInput(),
   ) as unknown as ActivityDriver;
   jest.spyOn(driver.state.ui, 'requestRender').mockImplementation(() => {});

@@ -129,6 +129,7 @@ export function operationFailureNotice(
 export const useWarningsStore = defineStore('kimi.warnings', () => {
   const warnings = ref<AppNotice[]>([]);
   const shownSessionWarningKeys = new Map<string, Set<string>>();
+  let configWarningKeys = new Set<string>();
 
   function refreshSessionWarnings(sessionId: string, options?: ReadRequestOptions): void {
     if (options?.signal?.aborted) return;
@@ -212,9 +213,37 @@ export const useWarningsStore = defineStore('kimi.warnings', () => {
     pushWarning(operationFailureNotice(operation, err, opts));
   }
 
+  function pushConfigWarnings(list: readonly { domain?: string; message: string }[]): void {
+    const label = t('warnings.configWarningTitle');
+    const notices = list.map((item) =>
+      normalizeWarning({
+        severity: 'warning',
+        title: item.domain ? `${label} (${item.domain})` : label,
+        message: item.message,
+        persistent: true,
+        position: 'top-right',
+      }),
+    );
+    const nextKeys = new Set(notices.map(warningKey));
+    const previousKeys = configWarningKeys;
+    configWarningKeys = nextKeys;
+    const kept = warnings.value.filter((shown) => {
+      const key = warningKey(shown);
+      return !previousKeys.has(key) || nextKeys.has(key);
+    });
+    const appeared = notices.filter((notice) => !previousKeys.has(warningKey(notice)));
+    warnings.value = [...kept, ...appeared];
+  }
+
+  function forgetConfigWarnings(): void {
+    const forgotten = configWarningKeys;
+    configWarningKeys = new Set();
+    warnings.value = warnings.value.filter((shown) => !forgotten.has(warningKey(shown)));
+  }
+
   function resetWarnings(): void {
     warnings.value = [];
-  }
+    configWarningKeys = new Set();  }
 
   return {
     warnings,
@@ -223,6 +252,8 @@ export const useWarningsStore = defineStore('kimi.warnings', () => {
     forgetSessionWarnings,
     setWarnings,
     pushWarning,
+    pushConfigWarnings,
+    forgetConfigWarnings,
     dismissWarning,
     dismissWsError,
     pushOperationFailure,

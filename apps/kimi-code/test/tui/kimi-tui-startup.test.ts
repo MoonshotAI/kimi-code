@@ -54,8 +54,8 @@ void mock.module('#/utils/clipboard/clipboard-text', () => ({
 }));
 void mock.module('#/cli/msys2-prompt', () => ({
   createMsys2PromptDeps: mock(() => ({})),
-  shouldPromptMsys2: mock(async () => false),
-  installMsys2: mock(async () => ({ ok: true, bashPath: 'C:\\msys64\\usr\\bin\\bash.exe' })),
+  shouldPromptMsys2: mock(() => false),
+  installMsys2: mock(() => ({ ok: true, bashPath: 'C:\\msys64\\usr\\bin\\bash.exe' })),
   setUserShellPath: mock(() => true),
   markPrompted: mock(async () => {}),
 }));
@@ -161,7 +161,7 @@ function makeSession(overrides: Record<string, unknown> = {}) {
     workDir: '/tmp/proj-a',
     model: 'k2',
     summary: { title: 'Session title' },
-    getStatus: mock(async () => ({
+    getStatus: mock(() => ({
       model: 'k2',
       thinkingEffort: 'off',
       permission: 'manual',
@@ -261,13 +261,19 @@ function makeHarness(session = makeSession(), overrides: Record<string, unknown>
         k2: { model: 'moonshot-v1', maxContextSize: 100 },
       },
     })),
-    createSession: mock(async () => session),
+    resolveSessionEnvironment: mock(async (options: { workDir?: string; environmentId?: string; environmentCwd?: string }) => ({ environmentId: options.environmentId ?? 'local', cwd: options.environmentCwd })),
+    resolveWorkLocation: mock(async (cwd: string) => ({ cwd, projectRoot: cwd, isGitRepo: false })),
+    onConfigSectionChanged: mock(() => mock()),
+    onConfigDiagnosticsChanged: mock(() => mock()),
+    createSession: mock(
+      async (_options?: {
+        environmentId?: string;
+        environmentCwd?: string;
+        agentProfile?: string;
+      }) => session,    ),
     resumeSession: mock(async () => session),
     moveSession: mock(() => Promise.resolve(session)),
     listSessions: mock(async () => []),
-    resolveWorkLocation: mock((cwd: string) =>
-      Promise.resolve({ cwd, projectRoot: cwd, isGitRepo: false }),
-    ),
     close: mock(async () => {}),
     track: mock(),
     setTelemetryContext: mock(),

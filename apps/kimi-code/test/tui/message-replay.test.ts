@@ -201,7 +201,7 @@ function makeSession(
     id: 'ses-replay',
     model: 'k2',
     summary: { title: null },
-    getStatus: mock(async () => ({
+    getStatus: mock(() => Promise.resolve({
       model: 'k2',
       thinkingEffort: 'off',
       permission: 'manual',
@@ -210,7 +210,7 @@ function makeSession(
       maxContextTokens: 100,
       contextUsage: 0,
     })),
-    getGoal: mock(async () => ({ goal: null })),
+    getGoal: mock(() => Promise.resolve({ goal: null })),
     setApprovalHandler: mock(),
     setQuestionHandler: mock(),
     setModel: mock(async () => {}),
@@ -237,6 +237,9 @@ function makeHarness(initialSession: Session) {
       },
     })),
     setConfig: mock(async () => ({ providers: {} })),
+    resolveSessionEnvironment: mock(async () => ({ environmentId: 'local', cwd: undefined })),
+    onConfigSectionChanged: mock(() => mock()),
+    onConfigDiagnosticsChanged: mock(() => mock()),
     createSession: mock(async () => initialSession),
     resumeSession: mock(async () => initialSession),
     forkSession: mock(async () => initialSession),
@@ -244,8 +247,7 @@ function makeHarness(initialSession: Session) {
     close: mock(async () => {}),
     track: mock(),
     setTelemetryContext: mock(),
-    getExperimentalFeatures: mock(async () => []),
-    get interactiveAgentId() {
+    getExperimentalFeatures: mock(async () => []),    get interactiveAgentId() {
       return interactiveAgentScope.getStore() ?? 'main';
     },
     withInteractiveAgent: mock((agentId: string, fn: () => unknown) => {

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, jest, spyOn } from 'bun:test';
+import { IConfigService } from '@moonshot-ai/agent-core-v2/app/config/config';
 import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -497,6 +498,9 @@ function makeCore(
           onDidChange: () => ({ dispose: () => {} }),
         };
       }
+      if (token === IConfigService) {
+        return { ready: Promise.resolve(), getAll: () => ({}), diagnostics: () => [] };
+      }
       if (token === IProjectSessions) {
         return { listRecent: async () => [], count: async () => 3 };
       }
@@ -663,7 +667,7 @@ describe('SessionEventBroadcaster', () => {
     const view = collectingTarget();
     await bc.subscribe('s1', view.target);
     await bc.subscribeAgents('s1', view.target, ['main']);
-    await waitForAssertion(() => expect(releases).toHaveLength(1));
+    await waitForAssertion(() => { expect(releases).toHaveLength(1); });
     const notice: ConversationEvent = { type: 'notice', level: 'info', title: 'during page' };
     for (const listener of listeners) listener(notice);
     expect(view.envelopes.filter((frame) => frame.type === 'notice')).toEqual([]);
@@ -678,7 +682,7 @@ describe('SessionEventBroadcaster', () => {
     bc.unsubscribeAgents('s1', view.target);
     expect(listeners.size).toBe(0);
     await bc.subscribeAgents('s1', view.target, ['main']);
-    await waitForAssertion(() => expect(releases).toHaveLength(2));
+    await waitForAssertion(() => { expect(releases).toHaveLength(2); });
     bc.unsubscribeAgents('s1', view.target);
     view.envelopes.length = 0;
     releases[1]!({ turns: [], has_more: false });
@@ -1266,8 +1270,8 @@ describe('SessionEventBroadcaster', () => {
       },
     });
 
-    await waitForAssertion(() => expect(s1View.envelopes).toHaveLength(1));
-    await waitForAssertion(() => expect(s2View.envelopes).toHaveLength(1));
+    await waitForAssertion(() => { expect(s1View.envelopes).toHaveLength(1); });
+    await waitForAssertion(() => { expect(s2View.envelopes).toHaveLength(1); });
 
     expect(s1View.envelopes[0]).toMatchObject({
       type: 'session.meta.updated',
@@ -1300,8 +1304,8 @@ describe('SessionEventBroadcaster', () => {
       payload: { agentId: 'main', sessionId: 's1', session },
     });
 
-    await waitForAssertion(() => expect(s1View.envelopes).toHaveLength(1));
-    await waitForAssertion(() => expect(s2View.envelopes).toHaveLength(1));
+    await waitForAssertion(() => { expect(s1View.envelopes).toHaveLength(1); });
+    await waitForAssertion(() => { expect(s2View.envelopes).toHaveLength(1); });
 
     expect(s1View.envelopes[0]).toMatchObject({
       type: 'event.session.created',
@@ -1327,7 +1331,7 @@ describe('SessionEventBroadcaster', () => {
       payload: { sessionId: 'cold-1', workspaceId: 'wd_cold' },
     });
 
-    await waitForAssertion(() => expect(globalView.envelopes).toHaveLength(1));
+    await waitForAssertion(() => { expect(globalView.envelopes).toHaveLength(1); });
     expect(globalView.envelopes[0]).toMatchObject({
       type: 'event.session.archived',
       session_id: '__global__',
@@ -1350,7 +1354,7 @@ describe('SessionEventBroadcaster', () => {
       payload: { sessionId: 'cold-1', workspaceId: 'wd_cold' },
     });
 
-    await waitForAssertion(() => expect(globalView.envelopes).toHaveLength(1));
+    await waitForAssertion(() => { expect(globalView.envelopes).toHaveLength(1); });
     expect(globalView.envelopes[0]).toMatchObject({
       type: 'event.session.restored',
       session_id: '__global__',
@@ -1373,7 +1377,7 @@ describe('SessionEventBroadcaster', () => {
       payload: { sessionId: 'cold-1', workspaceId: 'wd_cold' },
     });
 
-    await waitForAssertion(() => expect(globalView.envelopes).toHaveLength(1));
+    await waitForAssertion(() => { expect(globalView.envelopes).toHaveLength(1); });
     expect(globalView.envelopes[0]).toMatchObject({
       type: 'event.session.deleted',
       session_id: '__global__',
@@ -1400,7 +1404,7 @@ describe('SessionEventBroadcaster', () => {
     };
     eventBus.emit({ type: 'event.workspace.created', payload: { workspace } });
 
-    await waitForAssertion(() => expect(globalView.envelopes).toHaveLength(1));
+    await waitForAssertion(() => { expect(globalView.envelopes).toHaveLength(1); });
     expect(globalView.envelopes[0]).toMatchObject({
       type: 'event.workspace.created',
       session_id: '__global__',
@@ -1423,7 +1427,7 @@ describe('SessionEventBroadcaster', () => {
       type: 'event.workspace.updated',
       payload: { workspace: { ...workspace, name: 'renamed' } },
     });
-    await waitForAssertion(() => expect(globalView.envelopes).toHaveLength(2));
+    await waitForAssertion(() => { expect(globalView.envelopes).toHaveLength(2); });
     expect(globalView.envelopes[1]).toMatchObject({
       type: 'event.workspace.updated',
       payload: {
@@ -1443,7 +1447,7 @@ describe('SessionEventBroadcaster', () => {
       payload: { workspaceId: 'wd_a', root: '/repo/a' },
     });
 
-    await waitForAssertion(() => expect(globalView.envelopes).toHaveLength(1));
+    await waitForAssertion(() => { expect(globalView.envelopes).toHaveLength(1); });
     expect(globalView.envelopes[0]).toMatchObject({
       type: 'event.workspace.deleted',
       session_id: '__global__',
@@ -1470,7 +1474,7 @@ describe('SessionEventBroadcaster', () => {
         payload: { agentId: 'main', sessionId: 's1', session },
       });
 
-      await waitForAssertion(() => expect(globalView.envelopes).toHaveLength(1));
+      await waitForAssertion(() => { expect(globalView.envelopes).toHaveLength(1); });
       expect(globalView.envelopes[0]).toMatchObject({
         type: 'event.session.created',
         session_id: 's1',
@@ -1533,7 +1537,7 @@ describe('SessionEventBroadcaster', () => {
         payload: { agentId: 'main', sessionId: 's1', session: { id: 's1' } },
       });
 
-      await waitForAssertion(() => expect(both.envelopes).toHaveLength(1));
+      await waitForAssertion(() => { expect(both.envelopes).toHaveLength(1); });
       expect(both.envelopes).toHaveLength(1);
     });
 
@@ -1551,13 +1555,64 @@ describe('SessionEventBroadcaster', () => {
       ];
       eventBus.emit({ type: 'event.config.warning', payload: { warnings } });
 
-      await waitForAssertion(() => expect(globalView.envelopes).toHaveLength(1));
+      await waitForAssertion(() => { expect(globalView.envelopes).toHaveLength(1); });
       expect(globalView.envelopes[0]).toMatchObject({
         type: 'event.config.warning',
         session_id: '__global__',
         payload: { warnings },
       });
       expect(globalView.deliveries).toEqual(['immediate']);
+    });
+
+    it('replays the current config warnings only to the target that just connected', async () => {
+      const brokenConfigCore = {
+        accessor: {
+          get: (token: unknown) =>
+          // oxlint-disable-next-line jest/no-conditional-in-test -- ported upstream suite; the fork's frozen test rules differ.
+            token === IConfigService
+              ? {
+                  ready: Promise.resolve(),
+                  getAll: () => ({}),
+                  diagnostics: () => [
+                    { domain: 'permission', severity: 'warning', message: 'Ignored invalid config section [permission]: rules[0]: bad rule' },
+                    { severity: 'warning', message: 'Environment variable OLD_VAR is deprecated; use NEW_VAR instead.' },
+                  ],
+                }
+              : makeCore(sessions, eventBus).accessor.get(token as Parameters<Scope['accessor']['get']>[0]),
+        },
+      } as unknown as Scope;
+      const broadcaster = new SessionEventBroadcaster({ core: brokenConfigCore, conversations: new ConversationService(brokenConfigCore) });
+      const first = collectingTarget();
+      broadcaster.addGlobalTarget(first.target);
+      await waitForAssertion(() => { expect(first.envelopes).toHaveLength(1); });
+
+      const second = collectingTarget();
+      broadcaster.addGlobalTarget(second.target);
+      await waitForAssertion(() => { expect(second.envelopes).toHaveLength(1); });
+      await settle();
+
+      expect(first.envelopes).toHaveLength(1);
+      expect(second.envelopes[0]).toMatchObject({
+        type: 'event.config.warning',
+        payload: {
+          warnings: [
+            { domain: 'permission', message: 'Ignored invalid config section [permission]: rules[0]: bad rule' },
+            { message: 'Environment variable OLD_VAR is deprecated; use NEW_VAR instead.' },
+          ],
+        },
+      });
+      expect(second.deliveries).toEqual(['immediate']);
+      await broadcaster.close();
+    });
+
+    it('replays nothing to a connecting target while the config has no warnings', async () => {
+      const globalView = collectingTarget();
+      bc.addGlobalTarget(globalView.target);
+
+      eventBus.emit({ type: 'event.plugin.changed', payload: {} });
+
+      await waitForAssertion(() => { expect(globalView.envelopes).toHaveLength(1); });
+      expect(globalView.envelopes[0]).toMatchObject({ type: 'event.plugin.changed' });
     });
 
     it('fans out event.plugin.changed and event.capability.changed to global targets', async () => {
@@ -1575,7 +1630,7 @@ describe('SessionEventBroadcaster', () => {
       });
       await settle();
 
-      await waitForAssertion(() => expect(globalView.envelopes).toHaveLength(2));
+      await waitForAssertion(() => { expect(globalView.envelopes).toHaveLength(2); });
       expect(globalView.envelopes[0]).toMatchObject({
         type: 'event.plugin.changed',
         session_id: '__global__',
@@ -1629,7 +1684,7 @@ describe('SessionEventBroadcaster', () => {
         payload: { capability_id: 'kimi-cu', install: { running: false } },
       });
 
-      await waitForAssertion(() => expect(globalView.envelopes).toHaveLength(1));
+      await waitForAssertion(() => { expect(globalView.envelopes).toHaveLength(1); });
       expect(globalView.envelopes[0]).toMatchObject({
         type: 'event.capability.changed',
         payload: { capability_id: 'kimi-cu', install: { running: false } },
@@ -1647,7 +1702,7 @@ describe('SessionEventBroadcaster', () => {
       const warnings = [{ message: 'something deprecated' }];
       eventBus.emit({ type: 'event.config.warning', payload: { warnings } });
 
-      await waitForAssertion(() => expect(globalView.envelopes).toHaveLength(1));
+      await waitForAssertion(() => { expect(globalView.envelopes).toHaveLength(1); });
       expect(globalView.envelopes[0]).toMatchObject({
         type: 'event.config.warning',
         payload: { warnings },
@@ -1664,7 +1719,7 @@ describe('SessionEventBroadcaster', () => {
         payload: { changedFields: ['defaultModel'], config },
       });
 
-      await waitForAssertion(() => expect(globalView.envelopes).toHaveLength(1));
+      await waitForAssertion(() => { expect(globalView.envelopes).toHaveLength(1); });
       expect(globalView.envelopes[0]).toMatchObject({
         type: 'event.config.changed',
         session_id: '__global__',
@@ -1687,7 +1742,7 @@ describe('SessionEventBroadcaster', () => {
         payload: { changedFields: ['mcp'], config },
       });
 
-      await waitForAssertion(() => expect(globalView.envelopes).toHaveLength(1));
+      await waitForAssertion(() => { expect(globalView.envelopes).toHaveLength(1); });
       expect(globalView.envelopes[0]).toMatchObject({
         type: 'event.config.changed',
         session_id: '__global__',
@@ -1723,7 +1778,7 @@ describe('SessionEventBroadcaster', () => {
         payload: { changedFields: ['models'], config: { models: {} } },
       });
 
-      await waitForAssertion(() => expect(globalView.envelopes).toHaveLength(1));
+      await waitForAssertion(() => { expect(globalView.envelopes).toHaveLength(1); });
       expect(globalView.envelopes[0]).toMatchObject({
         type: 'event.config.changed',
         payload: { changedFields: ['models'], config: { models: {} } },
@@ -1743,7 +1798,7 @@ describe('SessionEventBroadcaster', () => {
         payload: { changed, unchanged: ['openai-main'], failed },
       });
 
-      await waitForAssertion(() => expect(globalView.envelopes).toHaveLength(1));
+      await waitForAssertion(() => { expect(globalView.envelopes).toHaveLength(1); });
       expect(globalView.envelopes[0]).toMatchObject({
         type: 'event.model_catalog.changed',
         session_id: '__global__',
@@ -1767,7 +1822,7 @@ describe('SessionEventBroadcaster', () => {
         payload: { changed, unchanged: [], failed: [], retired_default: retiredDefault },
       });
 
-      await waitForAssertion(() => expect(globalView.envelopes).toHaveLength(1));
+      await waitForAssertion(() => { expect(globalView.envelopes).toHaveLength(1); });
       expect(globalView.envelopes[0]).toMatchObject({
         type: 'event.model_catalog.changed',
         session_id: '__global__',
@@ -1839,7 +1894,7 @@ describe('SessionEventBroadcaster', () => {
         payload: { changed, unchanged: [], failed: [] },
       });
 
-      await waitForAssertion(() => expect(globalView.envelopes).toHaveLength(1));
+      await waitForAssertion(() => { expect(globalView.envelopes).toHaveLength(1); });
       expect(globalView.envelopes[0]).toMatchObject({
         type: 'event.model_catalog.changed',
         payload: { changed, unchanged: [], failed: [] },
@@ -2437,7 +2492,7 @@ describe('SessionEventBroadcaster', () => {
       },
     });
 
-    await waitForAssertion(() => expect(envelopes).toHaveLength(1));
+    await waitForAssertion(() => { expect(envelopes).toHaveLength(1); });
     expect(envelopes[0]!.type).toBe('session.meta.updated');
   });
 

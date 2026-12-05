@@ -41,6 +41,7 @@ export interface AppNotice {
   details?: AppNoticeDetail[];
   copyLink?: AppNoticeCopyLink;
   position?: AppNoticePosition;
+  persistent?: boolean;
 }
 
 export type AppWarning = string | AppNotice;
@@ -884,6 +885,7 @@ export interface AppConfig {
   telemetry?: boolean;
   disableFeedbackSurvey?: boolean;
   raw?: Record<string, unknown>;
+  warnings?: readonly { domain?: string; message: string }[];
 }
 
 export interface AppToolCatalogEntry {

@@ -501,7 +501,9 @@ export class KimiTUI {
   private readonly questionController = new QuestionController();
   private readonly reverseRpcDisposers: Array<() => void> = [];
   private surveySettingSubscription: Unsubscribe | undefined;
-  private skillCommands: readonly KimiSlashCommand[] = [];
+  private configDiagnosticsSubscription: Unsubscribe | undefined;
+  private shownConfigWarnings: ReadonlySet<string> | undefined;
+  private experimentalRefreshGeneration = 0;  private skillCommands: readonly KimiSlashCommand[] = [];
   readonly skillCommandMap = new Map<string, string>();
   private readonly skillCommandDefaultPaths = new Map<string, string>();
   private readonly skillVariantPaths = new Map<number, { commandName: string; path: string }>();
@@ -712,14 +714,18 @@ export class KimiTUI {
         },
       }),
     );
-    this.surveySettingSubscription =
-      typeof this.harness.onConfigSectionChanged === 'function'
-        ? this.harness.onConfigSectionChanged((change) => {
-            if (change.domain !== 'disableFeedbackSurvey') return;
-            this.setAppState({ disableFeedbackSurvey: change.value === true ? true : undefined });
-          })
-        : undefined;
-    this.streamingUI = new StreamingUIController(this);
+    this.surveySettingSubscription = this.harness.onConfigSectionChanged((change) => {
+      if (change.domain === 'disableFeedbackSurvey') {
+        this.setAppState({ disableFeedbackSurvey: change.value === true ? true : undefined });
+        return;
+      }
+      if (change.domain === 'experimental') {
+        void this.refreshExperimentalFeaturesFromConfig();
+      }
+    });
+    this.configDiagnosticsSubscription = this.harness.onConfigDiagnosticsChanged(({ warnings }) => {
+      this.showNewConfigWarnings(warnings);
+    });    this.streamingUI = new StreamingUIController(this);
     this.state.transcriptContainer.setTimeline(this.streamingUI.timeline);
     this.authFlow = new AuthFlowController(this);
     this.btwPanelController = new BtwPanelController(this, this.imageStore, this.staging);
@@ -1413,6 +1419,24 @@ export class KimiTUI {
     void this.tuiModePrompt.run();
   }
 
+  private async refreshExperimentalFeaturesFromConfig(): Promise<void> {
+    if (typeof this.harness.getExperimentalFeatures !== 'function') return;
+    const generation = ++this.experimentalRefreshGeneration;
+    try {
+      const features = await this.harness.getExperimentalFeatures();
+      if (this.aborted || generation < this.experimentalRefreshGeneration) return;
+      setExperimentalFeatures(features);
+      this.sessionEventHandler.notifications.setEnabled(isExperimentalFlagEnabled('notify_user'));
+      this.refreshSlashCommandAutocomplete();
+      if (isExperimentalFlagEnabled('prompt_prediction')) {
+        this.promptPredictionController?.handleLoopIdle();
+      } else {
+        this.promptPredictionController?.reset();
+      }
+      this.state.ui.requestRender();
+    } catch {}
+  }
+
   private async locateStartupSession(): Promise<void> {
     const id = this.options.startup.sessionFlag;
     if (id === undefined || id === '') return;
@@ -1662,6 +1686,8 @@ export class KimiTUI {
     this.surveyController.dispose();
     this.surveySettingSubscription?.();
     this.surveySettingSubscription = undefined;
+    this.configDiagnosticsSubscription?.();
+    this.configDiagnosticsSubscription = undefined;
     this.state.footer.dispose();
     for (const dispose of this.reverseRpcDisposers) {
       dispose();
@@ -4794,20 +4820,22 @@ export class KimiTUI {
 
   /** Surface config.toml load warnings (degraded or kept-previous config) in the status bar. */
   private async showConfigWarningsIfAny(): Promise<void> {
+    this.shownConfigWarnings = new Set();
     try {
       const { warnings } = await this.harness.getConfigDiagnostics();
-      for (const warning of warnings) {
-        this.showStatus(warning, 'warning');
-      }
-    } catch {
-      /* diagnostics are best-effort */
-    }
+      this.showNewConfigWarnings(warnings);
+    } catch {}
   }
 
-  // =========================================================================
-  // Transcript Rendering
-  // =========================================================================
 
+  private showNewConfigWarnings(warnings: readonly string[]): void {
+    const shown = this.shownConfigWarnings;
+    if (shown === undefined) return;
+    this.shownConfigWarnings = new Set(warnings);
+    for (const warning of warnings) {
+      if (!shown.has(warning)) this.showStatus(warning, 'warning');
+    }
+  }
   private createTranscriptComponent(entry: TranscriptEntry): Component | null {
     if (entry.compactionData !== undefined) {
       const data = entry.compactionData;

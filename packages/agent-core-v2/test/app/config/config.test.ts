@@ -1,3 +1,4 @@
+import { ILogService } from '#/_base/log/log';
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 
 import { SyncDescriptor } from '#/_base/di/descriptors';
@@ -5,16 +6,37 @@ import { createDecorator, type ProvideHandle } from '#/_base/di/instantiation';
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { Service } from '#/_base/di/service';
 import { TestInstantiationService } from '#/_base/di/test';
-import { ILogService } from '#/_base/log/log';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import {
+  type ConfigSchema,
+  ConfigTarget,
+  IConfigRegistry,
+  IConfigService,
+  type RegisterSectionOptions,
+} from '#/app/config/config';
+import { ConfigRegistry, ConfigService } from '#/app/config/configService';
+import { ConfigSectionContribution } from '#/app/config/configSectionContributions';
+import { CRON_SECTION, DEFAULT_CRON_CONFIG, type CronConfig } from '#/features/cron/configSection';
+import {
+  BUILTIN_PRODUCT_SKILLS_SECTION,
+  EXTRA_SKILL_DIRS_SECTION,
+  MERGE_ALL_AVAILABLE_SKILLS_SECTION,
+} from '#/features/skill/catalog/configSection';
+import { DEFAULT_PERMISSION_MODE_SECTION } from '#/agent/permissionMode/configSection';
+import { PERMISSION_SECTION } from '#/agent/permissionRules/configSection';
+import { IMAGE_SECTION, type ImageConfig } from '#/agent/media/configSection';
+import { READ_SECTION } from '#/agent/tools/os/read/configSection';
+import {
+  TOKEN_COUNTING_SECTION,
+  TOKEN_COUNTING_STRATEGY_ENV,
+  type TokenCountingConfig,
+} from '#/agent/tokenCounting/configSection';import {
   LOOP_CONTROL_SECTION,
   LOOP_MAX_ATTEMPTS_PER_STEP_ENV,
   LOOP_MAX_RETRIES_PER_STEP_ENV,
   LOOP_MAX_STEPS_PER_TURN_ENV,
   type LoopControl,
 } from '#/agent/loop/configSection';
-import { IMAGE_SECTION, type ImageConfig } from '#/agent/media/configSection';
-import { DEFAULT_PERMISSION_MODE_SECTION } from '#/agent/permissionMode/configSection';
 import { IAgentProfileService, type ResolvedAgentProfile } from '#/agent/profile/profile';
 import {
   BASH_TASK_TIMEOUT_S_ENV,
@@ -28,12 +50,6 @@ import {
   type AgentTaskConfig,
 } from '#/agent/task/configSection';
 import { applyPrintModeConfigDefaults } from '#/agent/task/printDefaults';
-import {
-  TOKEN_COUNTING_SECTION,
-  TOKEN_COUNTING_STRATEGY_ENV,
-  type TokenCountingConfig,
-} from '#/agent/tokenCounting/configSection';
-import { READ_SECTION } from '#/agent/tools/os/read/configSection';
 import { normalizeAgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { IOAuthService } from '#/app/auth/auth';
 import {
@@ -47,18 +63,8 @@ import {
 import { IAuthLegacyService } from '#/app/authLegacy/authLegacy';
 import '#/features/skill/catalog/configSection';
 import { AuthLegacyService } from '#/app/authLegacy/authLegacyService';
-import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import '#/agent/permissionMode/configSection';
-import {
-  type ConfigSchema,
-  ConfigTarget,
-  IConfigRegistry,
-  IConfigService,
-  type RegisterSectionOptions,
-} from '#/app/config/config';
 import '#/agent/media/configSection';
-import { ConfigSectionContribution } from '#/app/config/configSectionContributions';
-import { ConfigRegistry, ConfigService } from '#/app/config/configService';
 import '#/agent/tokenCounting/configSection';
 import {
   DEFAULT_MODEL_SECTION,
@@ -84,12 +90,6 @@ import {
   toErrorPayload,
 } from '#/errors';
 import '#/app/kosongConfig/envOverlay';
-import { CRON_SECTION, DEFAULT_CRON_CONFIG, type CronConfig } from '#/features/cron/configSection';
-import { BUILTIN_PRODUCT_SKILLS_SECTION } from '#/features/skill/catalog/configSection';
-import {
-  EXTRA_SKILL_DIRS_SECTION,
-  MERGE_ALL_AVAILABLE_SKILLS_SECTION,
-} from '#/features/skill/catalog/configSection';
 import {
   DEFAULT_SWARM_TIMEOUT_MS,
   resolveSwarmTimeoutMs,
@@ -1551,6 +1551,97 @@ describe('malformed models config entries', () => {
   });
 });
 
+describe('invalid config section warnings', () => {
+  async function createConfig(toml: string) {
+    const disposables = new DisposableStore();
+    const ix = disposables.add(new TestInstantiationService());
+    const storage = new InMemoryStorageService();
+    await storage.write('', 'config.toml', new TextEncoder().encode(toml));
+    ix.stub(ILogService, stubLog());
+    ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', {}));
+    ix.stub(IFileSystemStorageService, storage);
+    ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
+    ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.set(IConfigService, new SyncDescriptor(ConfigService));
+    const config = ix.get(IConfigService);
+    await config.ready;
+    return { config, disposables, storage };
+  }
+
+  it('names each problem on one line with the keys as written in config.toml', async () => {
+    const { config, disposables } = await createConfig(
+      '[permission]\nrules = "deny everything"\n\n[loop_control]\nmax_steps_per_turn = "many"\n',
+    );
+
+    expect(config.diagnostics()).toEqual([
+      {
+        domain: PERMISSION_SECTION,
+        severity: 'warning',
+        message:
+          'Ignored invalid config section [permission]: rules[0]: Invalid input: expected object, received string',
+      },
+      {
+        domain: LOOP_CONTROL_SECTION,
+        severity: 'warning',
+        message:
+          'Ignored invalid config section [loop_control]: max_steps_per_turn: Invalid input: expected number, received string',
+      },
+    ]);
+
+    disposables.dispose();
+  });
+
+  it('keeps the warnings when a reload finds config.toml unchanged', async () => {
+    const { config, disposables } = await createConfig('[permission]\nrules = "deny everything"\n');
+    const before = config.diagnostics();
+    const changes: unknown[] = [];
+    disposables.add(config.onDidChangeDiagnostics((diagnostics) => changes.push(diagnostics)));
+
+    await config.reload();
+
+    expect(before).toHaveLength(1);
+    expect(config.diagnostics()).toEqual(before);
+    expect(changes).toEqual([]);
+
+    disposables.dispose();
+  });
+
+  it('keeps the last valid section when a reload finds it broken, and uses defaults when it is broken from the start', async () => {
+    const valid = '[[permission.rules]]\ndecision = "deny"\npattern = "Bash(rm *)"\n';
+    const { config, disposables, storage } = await createConfig(valid);
+    const validRules = config.get<{ rules?: unknown[] }>(PERMISSION_SECTION)?.rules;
+    expect(validRules).toHaveLength(1);
+
+    await storage.write('', 'config.toml', new TextEncoder().encode('[permission]\nrules = "deny everything"\n'));
+    await config.reload();
+
+    expect(config.get<{ rules?: unknown[] }>(PERMISSION_SECTION)?.rules).toEqual(validRules);
+    expect(config.diagnostics().map((diagnostic) => diagnostic.domain)).toEqual([PERMISSION_SECTION]);
+    disposables.dispose();
+
+    const fresh = await createConfig('[permission]\nrules = "deny everything"\n');
+    expect(fresh.config.get<{ rules?: unknown[] }>(PERMISSION_SECTION)?.rules).toBeUndefined();
+    fresh.disposables.dispose();
+  });
+
+  it('clears the warning on reload once the section is fixed', async () => {
+    const { config, disposables, storage } = await createConfig(
+      '[permission]\nrules = "deny everything"\n',
+    );
+    await storage.write(
+      '',
+      'config.toml',
+      new TextEncoder().encode('[permission]\nrules = []\n'),
+    );
+
+    await config.reload();
+
+    expect(config.diagnostics()).toEqual([]);
+
+    disposables.dispose();
+  });
+});
+
 describe('task config section', () => {
   it('re-applies the keepAliveOnExit env binding on every get()', async () => {
     const env: Record<string, string> = {};
@@ -1723,8 +1814,9 @@ describe('task config section', () => {
     );
     expect(config.get<AgentTaskConfig>('task')?.printBackgroundMode).toBeUndefined();
     expect(
-      config.diagnostics().some((d) => d.message.includes("Ignored invalid config section 'task'")),
-    ).toBe(true);
+      config
+        .diagnostics()
+        .some((d) => d.message.startsWith('Ignored invalid config section [task]: print_background_mode: ')),    ).toBe(true);
     disposables.dispose();
   });
 

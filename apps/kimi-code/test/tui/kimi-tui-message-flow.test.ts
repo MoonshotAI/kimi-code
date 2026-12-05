@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, jest, mock, spyOn, type Mock } from 'bun:test';
+import { isExperimentalFlagEnabled, setExperimentalFeatures } from '../../src/tui/commands/experimental-flags';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -353,17 +354,20 @@ function makeHarness(session = makeSession(), overrides: Record<string, unknown>
     getGitStatus: mock(() => Promise.resolve(null)),
     getGitPullRequest: mock(() => Promise.resolve(null)),
     onConfigSectionChanged: mock(() => mock()),
+    onConfigDiagnosticsChanged: mock(() => mock()),
     createSession: mock(async () => session),
     resumeSession: mock(async () => session),
     forkSession: mock(async () => session),
     reloadSession: mock(async () => session),
     listSessions: mock(async () => []),
-    exportSession: mock(async () => ({
-      zipPath: '/tmp/fake-session.zip',
-      entries: ['manifest.json', 'state.json'],
-      sessionDir: '/tmp/session-a',
-      manifest: {},
-    })),
+    exportSession: mock(() =>
+      Promise.resolve({
+        zipPath: '/tmp/fake-session.zip',
+        entries: ['manifest.json', 'state.json'],
+        sessionDir: '/tmp/session-a',
+        manifest: {},
+      }),
+    ),
     deleteFile: mock(async () => {}),
     close: mock(async () => {}),
     track: mock(),
@@ -3079,7 +3083,7 @@ describe('KimiTUI message flow', () => {
 
     driver.state.appState.streamingPhase = 'idle';
     driver.drainQueueIfIdle();
-    await waitForAssertion(() => expect(session.compact).toHaveBeenCalledWith({}));
+    await waitForAssertion(() => { expect(session.compact).toHaveBeenCalledWith({}); });
 
     const completed = {
       type: 'compaction.completed',
@@ -3089,7 +3093,7 @@ describe('KimiTUI message flow', () => {
     } as Event;
     driver.sessionEventHandler.handleEvent(completed, () => {});
     emitSessionEvent(completed);
-    await waitForAssertion(() => expect(session.setModel).toHaveBeenCalledWith('model-b'));
+    await waitForAssertion(() => { expect(session.setModel).toHaveBeenCalledWith('model-b'); });
 
     driver.handleUserInput('typed during switch');
     expect(session.prompt).not.toHaveBeenCalled();
@@ -3124,7 +3128,7 @@ describe('KimiTUI message flow', () => {
     driver.enqueueModelSwitch('model-b', 'low', 'session');
 
     driver.drainQueueIfIdle();
-    await waitForAssertion(() => expect(session.compact).toHaveBeenCalledWith({}));
+    await waitForAssertion(() => { expect(session.compact).toHaveBeenCalledWith({}); });
 
     const result = { summary: 's', compactedCount: 1, tokensBefore: 10, tokensAfter: 5 };
     emitSessionEvent({
@@ -3137,7 +3141,7 @@ describe('KimiTUI message flow', () => {
     expect(session.setModel).not.toHaveBeenCalled();
 
     emitSessionEvent({ type: 'compaction.completed', agentId: 'main', sessionId: 'ses-1', result });
-    await waitForAssertion(() => expect(session.setModel).toHaveBeenCalledWith('model-b'));
+    await waitForAssertion(() => { expect(session.setModel).toHaveBeenCalledWith('model-b'); });
   });
 
   it('keeps a tower-mode submission queued until the dequeued model switch applies', async () => {
@@ -3161,14 +3165,14 @@ describe('KimiTUI message flow', () => {
     driver.handleUserInput('first after');
     driver.state.appState.streamingPhase = 'idle';
     driver.drainQueueIfIdle();
-    await waitForAssertion(() => expect(session.compact).toHaveBeenCalled());
+    await waitForAssertion(() => { expect(session.compact).toHaveBeenCalled(); });
     emitSessionEvent({
       type: 'compaction.completed',
       agentId: 'main',
       sessionId: 'ses-1',
       result: { summary: 's', compactedCount: 1, tokensBefore: 10, tokensAfter: 5 },
     });
-    await waitForAssertion(() => expect(session.setModel).toHaveBeenCalledWith('model-b'));
+    await waitForAssertion(() => { expect(session.setModel).toHaveBeenCalledWith('model-b'); });
 
     driver.state.appState.streamingPhase = 'waiting';
     driver.handleUserInput('typed during switch');
@@ -3211,7 +3215,7 @@ describe('KimiTUI message flow', () => {
 
     driver.drainQueueIfIdle();
 
-    await waitForAssertion(() => expect(session.setModel).toHaveBeenCalledWith('model-b'));
+    await waitForAssertion(() => { expect(session.setModel).toHaveBeenCalledWith('model-b'); });
     expect(session.compact).not.toHaveBeenCalled();
     expect(stripSgr(renderTranscript(driver))).toContain('Skipped compaction');
   });
@@ -13071,7 +13075,9 @@ capabilities = ["image_in", "video_in"]
 
     driver.handleUserInput(`/export-md ${outputPath}`);
 
-    await waitForAssertion(() => expect(existsSync(outputPath)).toBe(true));
+    await waitForAssertion(() => {
+      expect(existsSync(outputPath)).toBe(true);
+    });
     const markdown = await readFile(outputPath, 'utf8');
     expect(markdown).toContain('work_dir: /remote/project');
     expect(markdown).not.toContain('work_dir: /tmp/proj-a');
@@ -16489,28 +16495,144 @@ describe('activity bar turn time', () => {
     }
   });
 
-  it('keeps the working row as tall as the finished-turn summary', async () => {
-    const clock = installGlobalClock();
-    const { driver } = await makeActivityDriver();
+  it('mirrors disable_feedback_survey config changes into appState', async () => {
+    let listener: ((change: { domain: string; value: unknown }) => void) | undefined;
+    const unsubscribe = mock();
+    const { driver } = await makeDriver(makeSession(), {
+      onConfigSectionChanged: mock(
+        (fn: (change: { domain: string; value: unknown }) => void) => {
+          listener = fn;
+          return unsubscribe;
+        },
+      ),
+    });
+    expect(listener).toBeDefined();
+    expect(unsubscribe).not.toHaveBeenCalled();
+    listener?.({ domain: 'disableFeedbackSurvey', value: true });
+    expect(driver.state.appState.disableFeedbackSurvey).toBe(true);
+    listener?.({ domain: 'disableFeedbackSurvey', value: false });
+    expect(driver.state.appState.disableFeedbackSurvey).toBeUndefined();
+    listener?.({ domain: 'telemetry', value: false });
+    expect(driver.state.appState.disableFeedbackSurvey).toBeUndefined();
+  });
+
+  it('keeps showing config warnings that change after startup when reading them at startup failed', async () => {
+    let listener: ((diagnostics: { warnings: readonly string[] }) => void) | undefined;
+    const { driver } = await makeDriver(makeSession(), {
+      getConfigDiagnostics: mock(() => {
+        throw new Error('config service unavailable');
+      }),
+      onConfigDiagnosticsChanged: mock((fn: (diagnostics: { warnings: readonly string[] }) => void) => {
+        listener = fn;
+        return mock();
+      }),
+    });
+    const tui = driver as unknown as {
+      showStatus: (message: string, level?: string) => void;
+      showConfigWarningsIfAny: () => Promise<void>;
+    };
+    const showStatus = spyOn(tui, 'showStatus');
+
+    await tui.showConfigWarningsIfAny();
+    listener?.({ warnings: ['Ignored invalid config section [permission]: rules[0]: bad'] });
+
+    expect(showStatus.mock.calls).toEqual([
+      ['Ignored invalid config section [permission]: rules[0]: bad', 'warning'],
+    ]);
+  });
+
+  it('shows each config warning that appears after startup once, and again after it was fixed and broken again', async () => {
+    let listener: ((diagnostics: { warnings: readonly string[] }) => void) | undefined;
+    const unsubscribe = mock();
+    const { driver } = await makeDriver(makeSession(), {
+      getConfigDiagnostics: mock(() => ({ warnings: ['Ignored invalid config section [permission]: rules[0]: bad'] })),
+      onConfigDiagnosticsChanged: mock((fn: (diagnostics: { warnings: readonly string[] }) => void) => {
+        listener = fn;
+        return unsubscribe;
+      }),
+    });
+    const tui = driver as unknown as {
+      showStatus: (message: string, level?: string) => void;
+      showConfigWarningsIfAny: () => Promise<void>;
+    };
+    const showStatus = spyOn(tui, 'showStatus');
+
+    listener?.({ warnings: ['Ignored invalid config section [permission]: rules[0]: bad'] });
+    expect(showStatus).not.toHaveBeenCalled();
+
+    await tui.showConfigWarningsIfAny();
+    expect(showStatus.mock.calls).toEqual([
+      ['Ignored invalid config section [permission]: rules[0]: bad', 'warning'],
+    ]);
+
+    showStatus.mockClear();
+    listener?.({
+      warnings: [
+        'Ignored invalid config section [permission]: rules[0]: bad',
+        'Ignored invalid config section [loop_control]: max_steps_per_turn: bad',
+      ],
+    });
+    listener?.({
+      warnings: [
+        'Ignored invalid config section [permission]: rules[0]: bad',
+        'Ignored invalid config section [loop_control]: max_steps_per_turn: bad',
+      ],
+    });
+    expect(showStatus.mock.calls).toEqual([
+      ['Ignored invalid config section [loop_control]: max_steps_per_turn: bad', 'warning'],
+    ]);
+
+    showStatus.mockClear();
+    listener?.({ warnings: [] });
+    listener?.({ warnings: ['Ignored invalid config section [loop_control]: max_steps_per_turn: bad'] });
+    expect(showStatus.mock.calls).toEqual([
+      ['Ignored invalid config section [loop_control]: max_steps_per_turn: bad', 'warning'],
+    ]);
+    expect(unsubscribe).not.toHaveBeenCalled();
+  });
+
+  it('refreshes experimental feature snapshot when the experimental config section changes', async () => {
+    let listener: ((change: { domain: string; value: unknown }) => void) | undefined;
+    let promptPredictionEnabled = false;
+    const getExperimentalFeatures = mock(() => [
+      {
+        id: 'prompt_prediction',
+        title: 'Prompt prediction',
+        description: 'Predict the next prompt.',
+        stage: 'experimental' as const,
+        effectTiming: 'immediate' as const,
+        env: 'KIMI_CODE_EXPERIMENTAL_PROMPT_PREDICTION',
+        enabled: promptPredictionEnabled,
+        active: promptPredictionEnabled,
+        // oxlint-disable-next-line jest/no-conditional-in-test -- ported upstream suite; the fork's frozen test rules differ.
+        source: promptPredictionEnabled ? ('config' as const) : ('default' as const),
+      },
+    ]);
     try {
-      driver.handleUserInput('hello');
-      driver.sessionEventHandler.handleEvent(
-        { type: 'turn.started', agentId: 'main', turnId: 1, origin: { kind: 'user' } } as Event,
-        () => {},
-      );
-      driver.sessionEventHandler.handleEvent(
-        { type: 'thinking.delta', agentId: 'main', turnId: 1, delta: 'Plan the change.' } as Event,
-        () => {},
-      );
-      const working = activityRows(driver).length;
-      driver.sessionEventHandler.handleEvent(
-        { type: 'turn.ended', agentId: 'main', turnId: 1, reason: 'completed' } as Event,
-        () => {},
-      );
-      expect(activityRows(driver)).toHaveLength(working);
+      await makeDriver(makeSession(), {
+        getExperimentalFeatures,
+        onConfigSectionChanged: mock(
+          (fn: (change: { domain: string; value: unknown }) => void) => {
+            listener = fn;
+            return mock();
+          },
+        ),
+      });
+      expect(isExperimentalFlagEnabled('prompt_prediction')).toBe(false);
+
+      promptPredictionEnabled = true;
+      listener?.({ domain: 'experimental', value: { prompt_prediction: true } });
+      await waitForAssertion(() => {
+      expect(isExperimentalFlagEnabled('prompt_prediction')).toBe(true);
+    });
+
+      promptPredictionEnabled = false;
+      listener?.({ domain: 'experimental', value: { prompt_prediction: false } });
+      await waitForAssertion(() => {
+      expect(isExperimentalFlagEnabled('prompt_prediction')).toBe(false);
+    });
     } finally {
-      restoreGlobalClock();
-      driver.state.transcriptContainer.clear();
+      setExperimentalFeatures([]);
     }
   });
 });

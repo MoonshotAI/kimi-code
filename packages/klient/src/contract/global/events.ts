@@ -6,10 +6,7 @@
  * naming; unknown bus event types are not forwarded.
  */
 
-import type {
-  ConfigChangedEvent,
-  ConfigSectionChangedEvent,
-} from '@moonshot-ai/agent-core-v2/app/config/config';
+import type { ConfigChangedEvent, ConfigDiagnostic } from '@moonshot-ai/agent-core-v2/app/config/config';
 import type { IProviderDiscoveryService } from '@moonshot-ai/agent-core-v2/app/kosongConfig/discovery';
 import type { ReloadSummary } from '@moonshot-ai/agent-core-v2/app/plugin/types';
 import type { ModelsChangedEvent } from '@moonshot-ai/agent-core-v2/llm-adapter/model/model';
@@ -17,6 +14,7 @@ import type { ProvidersChangedEvent } from '@moonshot-ai/agent-core-v2/llm-adapt
 import { z } from 'zod';
 
 import { stringDeltaSchema } from '../helpers.js';
+import { configDiagnosticSchema } from './config.js';
 import type { EventRegistration } from '../types.js';
 
 /** Payload of `event.session.archived` on the global bus. */
@@ -49,8 +47,8 @@ export type CatalogChangedPayload = Awaited<
 /** Public event name → payload type. Keys must stay in sync with `globalEvents`. */
 export interface KlientEventPayloads {
   'config.changed': ConfigChangedEvent;
-  'config.sectionChanged': ConfigSectionChangedEvent;
-  'kosong.providers.changed': ProvidersChangedEvent;
+  'config.sectionChanged': ConfigChangedEvent;
+  'config.diagnosticsChanged': readonly ConfigDiagnostic[];  'kosong.providers.changed': ProvidersChangedEvent;
   'kosong.models.changed': ModelsChangedEvent;
   'plugins.reloaded': ReloadSummary;
   'session.archived': SessionArchivedPayload;
@@ -118,6 +116,12 @@ export const globalEvents = {
     service: 'configService',
     event: 'onDidSectionChange',
     schema: configChangedSchema,
+  },
+  'config.diagnosticsChanged': {
+    kind: 'emitter',
+    service: 'configService',
+    event: 'onDidChangeDiagnostics',
+    schema: z.array(configDiagnosticSchema),
   },
   'kosong.providers.changed': {
     kind: 'emitter',

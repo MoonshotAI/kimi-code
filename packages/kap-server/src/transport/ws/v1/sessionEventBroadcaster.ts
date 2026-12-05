@@ -1,7 +1,9 @@
+import { IConfigService } from '@moonshot-ai/agent-core-v2/app/config/config';
 import { isInstantiationServiceDisposedError } from '@moonshot-ai/agent-core-v2';
 import type {
   ApprovalRequest,
   ApprovalResponse,
+  ConfigDiagnostic,
   Event2,
   IAgentScopeHandle,
   IDisposable,
@@ -235,6 +237,7 @@ export class SessionEventBroadcaster {
 
   addGlobalTarget(target: BroadcastTarget): void {
     this.globalTargets.add(target);
+    this.replayConfigWarnings(target);
   }
 
   removeGlobalTarget(target: BroadcastTarget): void {
@@ -1259,11 +1262,33 @@ export class SessionEventBroadcaster {
     }
   }
 
-  private async dispatchGlobal(event: Event): Promise<void> {
+  private replayConfigWarnings(target: BroadcastTarget): void {
+    const config = this.opts.core.accessor.get(IConfigService);
+    void (async () => {
+      try {
+        await config.ready;
+        const warnings = toConfigWarningItems(config.diagnostics());
+        if (warnings.length === 0) return;
+        await this.dispatchGlobal(
+          {
+            type: 'event.config.warning',
+            warnings,
+            agentId: 'main',
+            sessionId: GLOBAL_SESSION_ID,
+          } as Event,
+          target,
+        );
+      } catch (error) {
+        this.logDispatchError(GLOBAL_SESSION_ID, 'event.config.warning', error);
+      }
+    })();
+  }
+
+  private async dispatchGlobal(event: Event, onlyTarget?: BroadcastTarget): Promise<void> {
     const state = await this.ensureGlobalState();
     if (state === undefined) return;
     state.queue = state.queue
-      .then(() => this.dispatch(state, event, isVolatileEventType(event.type)))
+      .then(() => this.dispatch(state, event, isVolatileEventType(event.type), onlyTarget))
       .catch((error: unknown) => this.logDispatchDropped(state.sessionId, event.type, error));
   }
 
@@ -1589,7 +1614,12 @@ export class SessionEventBroadcaster {
     );
   }
 
-  private async dispatch(state: SessionState, event: Event, volatile: boolean): Promise<void> {
+  private async dispatch(
+    state: SessionState,
+    event: Event,
+    volatile: boolean,
+    onlyTarget?: BroadcastTarget,
+  ): Promise<void> {
     const { targets, sessionId } = state;
 
     const envelope = this.buildEnvelope(sessionId, event, volatile ? { volatile: true } : {});
@@ -1597,6 +1627,11 @@ export class SessionEventBroadcaster {
     if (isGlobalEvent(event.type)) {
       const recipients = new Set<BroadcastTarget>(this.globalTargets);
       for (const target of this.allTargets()) recipients.add(target);
+      if (onlyTarget !== undefined) {
+        for (const target of Array.from(recipients)) {
+          if (target !== onlyTarget) recipients.delete(target);
+        }
+      }
       for (const target of recipients) {
         try {
           target.send(envelope, 'immediate');
@@ -1978,6 +2013,14 @@ function capabilityChangedPayload(payload: unknown): CapabilityChangedPayload | 
   const percent = (install as { percent?: unknown }).percent;
   if (typeof percent === 'number') out.percent = percent;
   return { capability_id: id, install: out };
+}
+
+export function toConfigWarningItems(diagnostics: readonly ConfigDiagnostic[]): ConfigWarningItem[] {
+  return diagnostics.map((diagnostic) =>
+    diagnostic.domain === undefined
+      ? { message: diagnostic.message }
+      : { domain: diagnostic.domain, message: diagnostic.message },
+  );
 }
 
 function configWarningPayload(payload: unknown): { warnings: ConfigWarningItem[] } | undefined {

@@ -401,10 +401,11 @@ describe('server-v2 config changed WS notifications', () => {
   }
 
   interface ConfigChangedFrame {
-    type: 'event.config.changed';
+    type: string;
     payload: {
       changedFields: string[];
       config: Record<string, unknown>;
+      warnings?: Array<{ domain?: string; message: string }>;
     };
   }
 
@@ -417,7 +418,7 @@ describe('server-v2 config changed WS notifications', () => {
     const frames: ConfigChangedFrame[] = [];
     ws.on('message', (data) => {
       const frame = JSON.parse((data as Buffer).toString()) as { type?: string };
-      if (frame.type === 'event.config.changed') frames.push(frame as ConfigChangedFrame);
+      if (frame.type === 'event.config.changed' || frame.type === 'event.config.warning') frames.push(frame as ConfigChangedFrame);
     });
     await new Promise((resolve) => ws.on('open', resolve));
     return frames;
@@ -440,7 +441,7 @@ describe('server-v2 config changed WS notifications', () => {
 
     await patchConfig({ yolo: true });
 
-    await waitForAssertion(() => expect(frames.length).toBeGreaterThanOrEqual(1));
+    await waitForAssertion(() => { expect(frames.length).toBeGreaterThanOrEqual(1); });
     const last = frames.at(-1) as ConfigChangedFrame;
     expect(last.payload.changedFields).toEqual(['defaultPermissionMode']);
     expect(last.payload.config['default_permission_mode']).toBe('yolo');
@@ -456,7 +457,7 @@ describe('server-v2 config changed WS notifications', () => {
     await config.ready;
     await config.replace('defaultModel', 'k2');
 
-    await waitForAssertion(() => expect(frames.length).toBeGreaterThanOrEqual(1));
+    await waitForAssertion(() => { expect(frames.length).toBeGreaterThanOrEqual(1); });
     const last = frames.at(-1) as ConfigChangedFrame;
     expect(last.payload.changedFields).toEqual(['defaultModel']);
     expect(last.payload.config['default_model']).toBe('k2');
@@ -493,6 +494,34 @@ describe('server-v2 config changed WS notifications', () => {
       expect(warnings).toContainEqual(expect.stringMatching(/failed to (parse|decode)/i));
     });
     subscription.dispose();
+  });
+
+  it('sends the current config warnings to a client that connects after config.toml was broken', async () => {
+    await boot('[permission]\nrules = "deny everything"\n');
+    await (server as RunningServer).core.accessor.get(IConfigService).reload();
+
+    const frames = await openWs();
+
+    await waitForAssertion(() => {
+      expect(frames.filter((frame) => frame.payload.warnings !== undefined)).toHaveLength(1);
+    });
+    expect(frames.find((frame) => frame.payload.warnings !== undefined)?.payload.warnings).toEqual([
+      {
+        domain: 'permission',
+        message:
+          'Ignored invalid config section [permission]: rules[0]: Invalid input: expected object, received string',
+      },
+    ]);
+  });
+
+  it('sends no config warnings to a client that connects while config.toml is valid', async () => {
+    await boot('default_permission_mode = "auto"\n');
+    const frames = await openWs();
+
+    await patchConfig({ yolo: true });
+
+    await waitForAssertion(() => { expect(frames.length).toBeGreaterThanOrEqual(1); });
+    expect(frames.filter((frame) => frame.payload.warnings !== undefined)).toEqual([]);
   });
 
   it('closes the config publisher before the app, so a pending change is never delivered during shutdown', async () => {

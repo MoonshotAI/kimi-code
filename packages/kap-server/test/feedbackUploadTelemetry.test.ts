@@ -6,7 +6,7 @@ import { join } from 'node:path';
 
 import { Error2, ErrorCodes } from '@moonshot-ai/agent-core-v2';
 import { UploadPartHttpError, UploadPartMissingEtagError, UploadPartTimeoutError } from '@moonshot-ai/agent-core-v2/app/auth/feedback/upload';
-import { describe, expect, it, jest, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { advanceTimersByTimeAsync } from './helpers/waitFor';
 
@@ -148,7 +148,7 @@ describe('feedback upload telemetry classification', () => {
         }
         return Promise.resolve(new Response('', { status: 200 }));
       }) as typeof fetch;
-      jest.useFakeTimers();
+      vi.useFakeTimers();
 
       const gateway = new FeedbackGateway(new URL(feedbackUrl), 'sk-example-token');
       const settled = gateway.upload(3, file).then(
@@ -163,7 +163,7 @@ describe('feedback upload telemetry classification', () => {
       for (let round = 0; round < 64; round += 1) {
         if (settledAlready) break;
         await advanceTimersByTimeAsync((ms) => {
-          jest.advanceTimersByTime(ms);
+          vi.advanceTimersByTime(ms);
         }, 250);
       }
       const failure = await settled;
@@ -173,7 +173,7 @@ describe('feedback upload telemetry classification', () => {
       expect(JSON.stringify(failure)).not.toContain('signed.example.test');
     } finally {
       globalThis.fetch = originalFetch;
-      jest.useRealTimers();
+      vi.useRealTimers();
       await rm(dir, { recursive: true, force: true });
     }
   });

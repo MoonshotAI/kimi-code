@@ -55,7 +55,9 @@ describe('AppToasts command items', () => {
     toast({ layout: 'bar', mode: 'replace', title: 'first' }, 7);
     await nextTick();
     toast({ layout: 'bar', mode: 'replace', title: 'second' });
-    await vi.waitFor(() => expect(dismissed).toEqual([7]));
+    await vi.waitFor(() => {
+      expect(dismissed).toEqual([7]);
+    });;
     off();
   });
 
@@ -65,7 +67,9 @@ describe('AppToasts command items', () => {
     await nextTick();
     expect(count()).toBe(2);
     dismissToastByKey(42);
-    await vi.waitFor(() => expect(count()).toBe(1));
+    await vi.waitFor(() => {
+      expect(count()).toBe(1);
+    });
     expect(texts()).toContain('alpha');
     expect(texts()).not.toContain('beta');
   });
@@ -77,7 +81,9 @@ describe('AppToasts command items', () => {
     });
     toast({ layout: 'bar', title: 'keyed', duration: 20 }, 42);
     await nextTick();
-    await vi.waitFor(() => expect(dismissed).toEqual([42]));
+    await vi.waitFor(() => {
+      expect(dismissed).toEqual([42]);
+    });;
     off();
   });
 
@@ -85,11 +91,36 @@ describe('AppToasts command items', () => {
     toast({ layout: 'bar', title: 'ephemeral', duration: 20 });
     await nextTick();
     expect(count()).toBe(1);
-    await vi.waitFor(() => expect(count()).toBe(0), { timeout: 2000 });
+    await vi.waitFor(
+      () => {
+        expect(count()).toBe(0);
+      },
+      { timeout: 2000 },
+    );
   });
 });
 
 describe('AppToasts notice items', () => {
+  it('keeps a persistent notice until the user closes it', async () => {
+    vi.useFakeTimers();
+    warningsStore().setWarnings([
+      { severity: 'warning', title: 'permission', message: 'Ignored invalid config section [permission]: rules[0]: bad', persistent: true },
+      { severity: 'warning', title: 'passing' },
+    ]);
+    await nextTick();
+    expect(count()).toBe(2);
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    await nextTick();
+    expect(warningsStore().warnings.map((warning) => warning.title)).toEqual(['permission']);
+    expect(texts()).toContain('Ignored invalid config section [permission]: rules[0]: bad');
+
+    host.querySelector<HTMLButtonElement>('.ui-toast__close')?.click();
+    await vi.waitFor(() => {
+      expect(warningsStore().warnings).toEqual([]);
+    });;
+  });
+
   it('keeps the remaining duplicate notice on its own timer', async () => {
     vi.useFakeTimers();
     const warning = { severity: 'info', title: 'duplicate' } as const;

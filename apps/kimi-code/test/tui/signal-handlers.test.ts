@@ -45,14 +45,14 @@ function makeHarness() {
   return {
     getConfig: jest.fn(async () => ({})),
     onConfigSectionChanged: jest.fn(() => jest.fn()),
+    onConfigDiagnosticsChanged: jest.fn(() => jest.fn()),
     createSession: jest.fn(),
     resumeSession: jest.fn(),
     listSessions: jest.fn(async () => []),
     close: jest.fn(async () => {}),
     track: jest.fn(),
     setTelemetryContext: jest.fn(),
-    getWorkspaceTrustInfo: jest.fn(async () => ({
-      trusted: true,
+    getWorkspaceTrustInfo: jest.fn(async () => ({      trusted: true,
       projectRoot: '/tmp/proj-signals',
       gatedMcpServers: [],
       gatedAdditionalDirs: [],

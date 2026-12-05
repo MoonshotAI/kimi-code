@@ -33,6 +33,7 @@ export interface ConfigHooks {
     err: unknown,
     opts?: { title?: string; message?: string; sessionId?: string },
   ) => void;
+  pushConfigWarnings: (warnings: readonly { domain?: string; message: string }[]) => void;
 }
 
 let configHooks: ConfigHooks | null = null;
@@ -194,6 +195,7 @@ export const useConfigStore = defineStore('kimi.config', () => {
       configCommittedGeneration = generation;
       config.value = next;
       modelsStore().setDefaultModel(next.defaultModel ?? null);
+      configHooks?.pushConfigWarnings(next.warnings ?? []);
       return 'committed';
     } catch (error) {
       onError?.(error);
