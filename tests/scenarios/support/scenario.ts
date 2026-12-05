@@ -15,6 +15,7 @@ export interface ScenarioOptions {
   readonly provider?: FakeProviderType;
   readonly config?: KimiConfig;
   readonly modelOptions?: FakeModelOptions;
+  readonly env?: Readonly<Record<string, string | undefined>>;
 }
 
 export function scenarioFixtures(
@@ -24,6 +25,7 @@ export function scenarioFixtures(
     startServer,
     createServerLogger,
     modelOptions: options.modelOptions,
+    env: options.env,
     serverOptions: { serverVersion: options.serverVersion },
     provider: { type: options.provider },
     config: { defaultPermissionMode: 'yolo', ...options.config },
