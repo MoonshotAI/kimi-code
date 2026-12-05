@@ -187,6 +187,21 @@ describe('cronStore', () => {
     expect(cronStore().jobsOf('s1').map((job) => job.id)).toEqual(['b']);
   });
 
+  it('clears a stale revalidation error once deleting the last cached job succeeds', async () => {
+    listCronJobs.mockResolvedValueOnce([makeJob('a')]);
+    await cronStore().loadCronJobs('s1');
+    listCronJobs.mockRejectedValueOnce(new Error('network down'));
+    await cronStore().loadCronJobs('s1');
+    expect(cronStore().errorOf('s1')).toBe('network down');
+    expect(cronStore().jobsOf('s1').map((job) => job.id)).toEqual(['a']);
+
+    await cronStore().deleteCronJob('s1', 'a');
+
+    expect(cronStore().jobsOf('s1')).toEqual([]);
+    expect(cronStore().errorOf('s1')).toBeNull();
+    expect(cronStore().isLoading('s1')).toBe(false);
+  });
+
   it('tracks whether a session list is kept in sync by WS frames until reset', async () => {
     expect(cronStore().isWsSynced('s1')).toBe(false);
     await cronStore().loadCronJobs('s1');

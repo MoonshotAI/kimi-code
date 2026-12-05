@@ -355,4 +355,25 @@ describe('SessionCronSection', () => {
     expect(listCronJobs).toHaveBeenNthCalledWith(2, 's2');
     expect(listCronJobs).toHaveBeenNthCalledWith(3, 's1');
   });
+
+  it('shows the empty state instead of a stale load error after deleting the last cached job', async () => {
+    listCronJobs.mockResolvedValueOnce([makeJob()]);
+    await cronStore().loadCronJobs('s1');
+    listCronJobs.mockRejectedValueOnce(new Error('network down'));
+
+    mountSection('s1');
+    await flush();
+    expect(cronStore().errorOf('s1')).toBe('network down');
+    expect(document.querySelectorAll('.sicron-row')).toHaveLength(1);
+
+    document.querySelector<HTMLButtonElement>('[data-test="cron-delete"]')!.click();
+    await flush();
+    document.querySelector<HTMLButtonElement>('[data-test="cron-confirm-delete"]')!.click();
+    await flush();
+
+    expect(deleteCronJob).toHaveBeenCalledExactlyOnceWith('s1', '01J00000000000000000000001');
+    expect(document.querySelectorAll('.sicron-row')).toHaveLength(0);
+    expect(document.querySelector('.sicron-empty')?.textContent).toBe('暂无定时任务');
+    expect(document.querySelector('.sicron-empty')?.getAttribute('role')).toBeNull();
+  });
 });
