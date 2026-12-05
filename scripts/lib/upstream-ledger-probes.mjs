@@ -606,6 +606,7 @@ export const RELEASE_VERSIONS = [
   '2.7.3',
   '2.8.0',
   '2.8.1',
+  '2.9.0',
 ];
 
 /** The main ledger's columns, in its order, plus the release line's tag list. */
