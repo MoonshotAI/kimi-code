@@ -43,11 +43,33 @@ function installDom(): void {
 
   // Everything else the document API surface needs (`HTMLElement`, `Node`,
   // `getComputedStyle`, `localStorage`, ...). Keys Bun already owns (`fetch`, `URL`,
-  // `Event`, `setTimeout`, ...) keep Bun's implementation.
+  // `setTimeout`, ...) keep Bun's implementation.
   for (const key of Object.getOwnPropertyNames(source)) {
     if (keys.includes(key) || key in target) continue;
     const value = source[key];
     target[key] = typeof value === 'function' ? value.bind(dom.window) : value;
+    keys.push(key);
+  }
+
+  // Radix dispatches DOM events constructed from the globals. Bun's own `Event` and
+  // `EventTarget` carry a different brand from jsdom's, so `document.dispatchEvent`
+  // rejects them; replace the DOM event classes with jsdom's. `fetch`, `URL` and the
+  // timers stay Bun's.
+  for (const key of [
+    'Event',
+    'CustomEvent',
+    'EventTarget',
+    'KeyboardEvent',
+    'MouseEvent',
+    'PointerEvent',
+    'FocusEvent',
+    'InputEvent',
+    'UIEvent',
+  ] as const) {
+    const value = source[key];
+    if (typeof value !== 'function' || keys.includes(key)) continue;
+    if (key in target) replaced.set(key, target[key]);
+    target[key] = value;
     keys.push(key);
   }
 
