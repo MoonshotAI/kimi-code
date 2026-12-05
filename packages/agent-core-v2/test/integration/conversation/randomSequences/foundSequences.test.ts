@@ -112,6 +112,46 @@ const FOUND: readonly { readonly finding: string; readonly sequence: SavedSequen
       ],
     },
   },
+  {
+    finding: 'the first request after an undo and a restart sends another tool list, the known bug that restoring an undo drops the tool list the undone turn settled',
+    sequence: {
+      config: { provider: 'anthropic', images: true, thinking: false, smallWindow: false, toolLoading: false, hooks: true },
+      commands: [
+        { type: 'ShellCommand', fields: {} },
+        { type: 'McpToolsCommand', fields: { change: 'add' } },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [], retry: { step: 0, cause: 'stream error' } }, kind: 'prompt' } },
+        { type: 'UndoCommand', fields: {} },
+        { type: 'RestartCommand', fields: {} },
+      ],
+    },
+  },
+  {
+    finding: 'with tools loaded on demand, the first request after an undo and a restart announces another tool list, the same known bug, though the resume check found no finished request to compare',
+    sequence: {
+      config: { provider: 'kimi', images: false, thinking: false, smallWindow: true, toolLoading: true, hooks: false },
+      commands: [
+        { type: 'SwarmCommand', fields: {} },
+        { type: 'McpToolsCommand', fields: { change: 'add' } },
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [], retry: { step: 0, cause: 'stream error' } }, hold: { interruption: 'stop', step: 0, partial: false } } },
+        { type: 'UndoCommand', fields: {} },
+        { type: 'RestartCommand', fields: {} },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, kind: 'skill' } },
+      ],
+    },
+  },
+  {
+    finding: 'a compaction the provider rejects as too long needs no break of its own when the other model compacted the history since',
+    sequence: {
+      config: { provider: 'openai_responses', images: false, thinking: true, smallWindow: true, toolLoading: false, hooks: false },
+      commands: [
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, hold: { interruption: 'steer', step: 0, partial: false } } },
+        { type: 'ModelCommand', fields: {} },
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [['timed:textAndImage+note+error', 'timed:imageOnly+emptyNote+error']], thinking: false, answers: [], retry: { step: 0, cause: 'stream error' } }, hold: { interruption: 'queue', step: 0, partial: false } } },
+        { type: 'ModelCommand', fields: {} },
+        { type: 'CompactCommand', fields: { rejected: true } },
+      ],
+    },
+  },
 ];
 
 describe('sequences that nightly exploration found keep the prompt cache', () => {

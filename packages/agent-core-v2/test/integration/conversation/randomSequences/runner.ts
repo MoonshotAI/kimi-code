@@ -2,7 +2,7 @@ import { rm } from 'node:fs/promises';
 import { PassThrough, Readable } from 'node:stream';
 
 import * as fc from 'fast-check';
-import type { ContentPart } from '@moonshot-ai/core/llm/message';
+import type { ContentPart, ToolDescription } from '@moonshot-ai/core/llm/message';
 import { ONE_PIXEL_PNG_BASE64, startFakeMcpHttpServer, type FakeMcpHttpServer, type FakeMcpTool } from '@moonshot-ai/testkit/fixtures';
 import {
   createFakeModel,
@@ -14,6 +14,7 @@ import {
   type FakeModel,
   type Hold,
   type BuiltInLaneName,
+  type CacheBreakPart,
   type Lane,
   type ModelRequest,
   type RequestFacts,
@@ -33,6 +34,7 @@ import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentConversationUndoService } from '#/agent/undo/undo';
 import type { HookResult } from '#/features/externalHooks/internal/types';
 import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
+import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
 import { McpConnectionManager } from '#/mcpCore/connection-manager';
 import { IHostClock } from '#/os/interface/hostClock';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
@@ -102,7 +104,8 @@ export const SHAPES: Readonly<Record<string, ExecutableToolResult>> = { ...BASIC
 
 interface PendingBreak {
   readonly reason: string;
-  readonly kept: string;
+  readonly part: CacheBreakPart;
+  readonly kept?: string;
   readonly since: number;
   readonly sentTo: ReadonlySet<string>;
   readonly declaredFor: Set<string>;
@@ -150,6 +153,7 @@ const RESUMED_AGENT_BREAKS = 'The agent resumed from the wire breaks the prompt 
 const TOOL_ERROR_STATUS = '<system>ERROR: Tool execution failed.</system>';
 const WALL_TIME_GAINED_BREAK = `the agent resumed from the wire adds a wall time to the error result of a timed tool that threw (${THROWN_TOOL_GAINS_WALL_TIME.issue} ${THROWN_TOOL_GAINS_WALL_TIME.title})`;
 export const WALL_TIME_ON_RESUMED_ERROR = /changed from …[^…]*"<system>ERROR: Tool execution failed\.<\/system>\\n… to …[^…]*"Wall time: \d+\.\d{3} seconds\\n<system>ERROR: Tool ex…/;
+const SETTLED_TOOLS_LOST_BREAK = `the agent resumed from the wire works out its tool list again and sends another one (${UNDO_DROPS_SETTLED_TOOLS.issue} ${UNDO_DROPS_SETTLED_TOOLS.title})`;
 const UNDO_BREAK = 'undo removes the last turn from the history';
 const RESULTS_MERGE_BREAK = `the next user message merges into the tool results the request ended with and goes first (${GEMINI_MOVES_TEXT_BEFORE_RESULTS.issue} ${GEMINI_MOVES_TEXT_BEFORE_RESULTS.title})`;
 
@@ -582,7 +586,7 @@ export class Conversation {
   expectUndoBreak(kept: string): void {
     const models = new Set(this.model.promptCache().flatMap((entry) => (entry.model === undefined ? [] : [entry.model])));
     const sentTo = new Set([...models].filter((model) => this.lastMainRequest(model)?.view.messages.some((message) => message.text.includes(kept)) === true));
-    this.pendingBreaks.push({ reason: UNDO_BREAK, kept, since: this.model.requests().length, sentTo, declaredFor: new Set() });
+    this.pendingBreaks.push({ reason: UNDO_BREAK, part: 'history', kept, since: this.model.requests().length, sentTo, declaredFor: new Set() });
   }
 
   expectSteerMergedIntoResults(held: ModelRequest): void {
@@ -594,7 +598,7 @@ export class Conversation {
     const kept = this.resultsMergedInto(held);
     const model = this.model.promptCache().find((entry) => entry.request === held.index)?.model;
     if (kept === undefined || model === undefined) return;
-    this.pendingBreaks.push({ reason: RESULTS_MERGE_BREAK, kept, since: this.model.requests().length, sentTo: new Set([model]), declaredFor: new Set(), goneWithTurn: stoppedTurn });
+    this.pendingBreaks.push({ reason: RESULTS_MERGE_BREAK, part: 'history', kept, since: this.model.requests().length, sentTo: new Set([model]), declaredFor: new Set(), goneWithTurn: stoppedTurn });
   }
 
   async prompt(script: TurnScript, image = false): Promise<void> {
@@ -754,6 +758,7 @@ export class Conversation {
     const live = this.agent;
     this.agent = resumed;
     this.cursor = 0;
+    if (this.settledToolsUndone && this.excludes(UNDO_DROPS_SETTLED_TOOLS)) this.expectSettledToolsLost(live.get(IAgentLoopService).baselineTools());
     await this.closeComparingResume(live, 'restart');
   }
 
@@ -790,26 +795,31 @@ export class Conversation {
     const thinking = this.loop().bindingSnapshot().thinkingLevel;
     const sentThinking = this.thinkingSent.get(model);
     this.thinkingSent.set(model, thinking);
-    const due: { readonly pending: PendingBreak; readonly at: number }[] = [];
+    const due: { readonly pending: PendingBreak; readonly position: number }[] = [];
     this.pendingBreaks = this.pendingBreaks.filter((pending) => {
-      if (this.compactedSince(pending.since)) {
-        this.log.push(`  no break declared because ${pending.reason}, kept before ${JSON.stringify(pending.kept)}; the history was compacted since`);
+      if (pending.part === 'history' && this.compactedSince(pending.since)) {
+        this.log.push(`  no break declared because ${pending.reason}${pending.kept === undefined ? '' : `, kept before ${JSON.stringify(pending.kept)}`}; the history was compacted since`);
         return false;
       }
       if (pending.sentTo.has(model) && !pending.declaredFor.has(model)) {
-        const at = baseline?.view.messages.findLastIndex((message) => message.callId === pending.kept || message.text.includes(pending.kept)) ?? -1;
-        due.push({ pending, at });
+        const { kept } = pending;
+        const position = kept === undefined ? -1 : (baseline?.view.messages.findLastIndex((message) => message.callId === kept || message.text.includes(kept)) ?? -1);
+        due.push({ pending, position });
       }
       return [...pending.sentTo].some((sent) => !pending.declaredFor.has(sent) && sent !== model);
     });
     for (const { pending } of due) pending.declaredFor.add(model);
-    const earliest = due.toSorted((left, right) => left.at - right.at)[0]?.pending;
+    const earliest = due.find(({ pending }) => pending.part === 'header')?.pending ?? due.toSorted((left, right) => left.position - right.position)[0]?.pending;
     if (baseline !== undefined && sentThinking !== undefined && sentThinking !== thinking) {
       this.model.expectCacheBreak(`the thinking level is part of the request parameters, and ${model} last got ${sentThinking}`, { at: 'header' });
-    } else if (earliest !== undefined && !dropsOldest) {
-      this.model.expectCacheBreak(earliest.reason, { at: 'history', keepsBefore: earliest.kept });
+    } else if (earliest !== undefined && (earliest.part === 'header' || !dropsOldest)) {
+      this.model.expectCacheBreak(earliest.reason, { at: earliest.part, ...(earliest.kept === undefined ? {} : { keepsBefore: earliest.kept }) });
     } else if (dropsOldest && baseline !== undefined) {
-      this.model.expectCacheBreak('the provider rejected the compaction as too long, and the retry leaves out the oldest messages', { at: 'history' });
+      if (this.compactedSince(baseline.index)) {
+        this.log.push(`  no break declared because the provider rejected the compaction; the history was compacted since request #${String(baseline.index)}, the last one ${model} got, so the history restarts anyway`);
+      } else {
+        this.model.expectCacheBreak('the provider rejected the compaction as too long, and the retry leaves out the oldest messages', { at: 'history' });
+      }
     }
   }
 
@@ -846,8 +856,21 @@ export class Conversation {
     const models = new Set(this.model.promptCache().flatMap((entry) => (entry.model === undefined ? [] : [entry.model])));
     for (const model of models) {
       const kept = this.lastMainRequest(model)?.view.messages.find((message) => message.callId !== undefined && message.text.includes(TOOL_ERROR_STATUS))?.callId;
-      if (kept !== undefined) this.pendingBreaks.push({ reason: WALL_TIME_GAINED_BREAK, kept, since, sentTo: new Set([model]), declaredFor: new Set() });
+      if (kept !== undefined) this.pendingBreaks.push({ reason: WALL_TIME_GAINED_BREAK, part: 'history', kept, since, sentTo: new Set([model]), declaredFor: new Set() });
     }
+  }
+
+  private expectSettledToolsLost(liveTools: readonly ToolDescription[]): void {
+    const resumedTools = this.loop().baselineTools();
+    const announces = this.agent.get(IAgentToolSelectService).enabled();
+    const listed = (tools: readonly ToolDescription[]): string => JSON.stringify(tools.filter((tool) => !announces || tool.deferred !== true));
+    const announced = (tools: readonly ToolDescription[]): string => tools.flatMap((tool) => (announces && tool.deferred === true ? [tool.name] : [])).toSorted().join('\n');
+    const sameListed = listed(resumedTools) === listed(liveTools);
+    if (sameListed && announced(resumedTools) === announced(liveTools)) return;
+    const part: CacheBreakPart = sameListed ? 'history' : 'header';
+    const sentTo = new Set(this.model.promptCache().flatMap((entry) => (entry.role === 'main' && !entry.rejected && entry.model !== undefined ? [entry.model] : [])));
+    this.pendingBreaks.push({ reason: SETTLED_TOOLS_LOST_BREAK, part, since: this.model.requests().length, sentTo, declaredFor: new Set() });
+    this.log.push(`  the agent resumed from the wire has another ${part === 'header' ? 'tool list' : 'list of tools to announce'} than the live agent; ${UNDO_DROPS_SETTLED_TOOLS.issue}: an undo dropped the tool list its turn settled`);
   }
 
   private async closeComparingResume(agent: Conversation['agent'], step: string): Promise<void> {
