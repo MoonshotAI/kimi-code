@@ -786,11 +786,20 @@ export class WorktreeInventory {
 
   private async cachedRepoWorktreesChanged(ref: RepoRef, cached: CachedRepo): Promise<boolean> {
     if (this.repoListings.get(ref.key) !== cached) return true;
-    if (await this.worktreeMarkersChanged(cached)) return true;
-    if (this.repoListings.get(ref.key) !== cached) return true;
-    if ((await this.worktreeRegistryStamp(ref.controlDir)) !== cached.worktreesStamp) return true;
-    if (this.repoListings.get(ref.key) !== cached) return true;
-    return this.checkoutRepointed(ref);
+    const [markersChanged, repointed] = await Promise.all([
+      this.worktreeMarkersChanged(cached),
+      this.checkoutRepointed(ref),
+    ]);
+    if (markersChanged || repointed || this.repoListings.get(ref.key) !== cached) return true;
+    const [registryStamp, sourceStamp] = await Promise.all([
+      this.worktreeRegistryStamp(ref.controlDir),
+      this.sourceMarkerStamp(ref.listDir, ref.controlDir, ref.linkedMainDir),
+    ]);
+    return (
+      registryStamp !== cached.worktreesStamp ||
+      sourceStamp !== ref.sourceStamp ||
+      this.repoListings.get(ref.key) !== cached
+    );
   }
 
   private async checkoutRepointed(ref: RepoRef): Promise<boolean> {

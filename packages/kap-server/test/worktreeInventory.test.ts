@@ -5724,6 +5724,89 @@ describe('server-v2 worktree inventory', () => {
     expect(calls()).toBe(2);
   });
 
+  it('relists a cached repository when an external worktree registers during final checkout validation', async () => {
+    const repo = await createRepo('cached-final-checkout-probe-repo');
+    const first = join(fixture.scratch, 'cached-final-checkout-probe-first');
+    const added = join(fixture.scratch, 'cached-final-checkout-probe-added');
+    gitOutput(repo, 'worktree', 'add', '-q', '-b', 'cached-final-checkout-first', first);
+    const workspace = await post<{ id: string }>('/workspaces', { root: repo, name: 'cached-final-checkout-probe' });
+    expect(workspace.code).toBe(0);
+
+    const worktrees = new SessionWorktreeService(fixture.server.core);
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const listSpy = vi.spyOn(service, 'list');
+    const inventoryProto = WorktreeInventory.prototype as unknown as {
+      checkoutRepointed(ref: { key: string; listDir: string; controlDir: string }): Promise<boolean>;
+      cachedRepoWorktreesChanged(
+        ref: { key: string; listDir: string; controlDir: string },
+        cached: unknown,
+      ): Promise<boolean>;
+    };
+    const originalCheckoutRepointed = inventoryProto.checkoutRepointed;
+    const originalCachedChanged = inventoryProto.cachedRepoWorktreesChanged;
+    let warm = true;
+    let insideCachedCheck = 0;
+    let addedDuringProbe = false;
+    const cachedSpy = vi
+      .spyOn(inventoryProto, 'cachedRepoWorktreesChanged')
+      .mockImplementation(async function (this: WorktreeInventory, ref, cached) {
+        if (this !== worktrees.inventory) return originalCachedChanged.call(this, ref, cached);
+        insideCachedCheck += 1;
+        try {
+          return await originalCachedChanged.call(this, ref, cached);
+        } finally {
+          insideCachedCheck -= 1;
+        }
+      });
+    const repointedSpy = vi.spyOn(inventoryProto, 'checkoutRepointed').mockImplementation(async function (
+      this: WorktreeInventory,
+      ref,
+    ) {
+      const repointed = await originalCheckoutRepointed.call(this, ref);
+      if (
+        !warm &&
+        !addedDuringProbe &&
+        insideCachedCheck > 0 &&
+        this === worktrees.inventory &&
+        resolve(ref.listDir) === repo
+      ) {
+        addedDuringProbe = true;
+        gitOutput(repo, 'worktree', 'add', '-q', '-b', 'cached-final-checkout-added', added);
+      }
+      return repointed;
+    });
+    const realNow = Date.now.bind(Date);
+    let offset = 603_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(async () => {
+      repointedSpy.mockRestore();
+      cachedSpy.mockRestore();
+      listSpy.mockRestore();
+      clock.mockRestore();
+      await worktrees.close();
+    });
+    const filter = { visibleWorkspaceIds: new Set([workspace.data.id]) };
+    const paths = async (): Promise<string[]> =>
+      (await worktrees.inventory.list(false, filter, true)).items
+        .filter((item) => item.repo_root === repo)
+        .map((item) => item.path)
+        .toSorted();
+    const calls = () => listSpy.mock.calls.filter(([cwd]) => cwd === repo).length;
+
+    expect(await paths()).toEqual([first]);
+    expect(calls()).toBe(1);
+
+    warm = false;
+    offset = 605_500;
+    expect(await paths()).toEqual([first, added].toSorted());
+    expect(addedDuringProbe).toBe(true);
+    expect(calls()).toBe(2);
+
+    offset = 606_000;
+    expect(await paths()).toEqual([first, added].toSorted());
+    expect(calls()).toBe(2);
+  });
+
   it('revalidates a sole linked separate-git-dir root when main checkout inputs change within the TTL', async () => {
     const sourceA = await createRepo('linked-inputs-source-a');
     const sourceB = await createRepo('linked-inputs-source-b');
