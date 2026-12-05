@@ -293,3 +293,8 @@ release-notes/1.6.0/changelog.en.md
 release-notes/1.6.0/changelog.zh.md
 # Upstream #5617 Playwright e2e spec from the suite this fork does not carry.
 tests/e2e/scenarios/errors/failed-turn-stays-failed-after-restart.spec.ts
+# Upstream #5511 code-copy EOL preservation: this fork's HighlightedCode is a pure
+# renderer with no copy handler, so upstream's copy suite and the panel select-all
+# suite it extends have nothing to exercise here.
+packages/app-components/test/highlightedCodeCopy.test.ts
+apps/desktop/tests/renderer/panelFileSelectAll.test.ts
