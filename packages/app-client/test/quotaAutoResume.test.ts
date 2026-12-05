@@ -7209,4 +7209,172 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
     tabB.clearAll();
     vi.clearAllTimers();
   });
+
+  it('preserves a newer dispatch marker while an older cross-tab cleanup is still in flight', async () => {
+    for (const launchedA of [false, true]) {
+      stubStorage();
+      vi.clearAllTimers();
+      const resetA = new Date(BASE_MS + 60_000).toISOString();
+      const resetB = new Date(BASE_MS + 120_000).toISOString();
+      const promptA = stablePromptId('kimi-quota-auto-resume:s1:t1');
+      const promptB = stablePromptId('kimi-quota-auto-resume:s2:t2');
+      const dispatchedA = new Date(BASE_MS + 65_000).toISOString();
+      const dispatchedB = new Date(BASE_MS + 125_000).toISOString();
+      vi.setSystemTime(BASE_MS + 66_000);
+      safeSetJson(STORAGE_KEYS.quotaAutoResumePending, {
+        sessionId: 's1',
+        failedTurnId: 't1',
+        resetAt: resetA,
+        failedAt: BASE_MS,
+        updatedAt: BASE_MS + 65_000,
+        promptId: promptA,
+        dispatchedAt: dispatchedA,
+      });
+
+      let releaseSlowA!: () => void;
+      let startedSlowA!: () => void;
+      const slowAStarted = new Promise<void>((resolve) => {
+        startedSlowA = resolve;
+      });
+      const cleanupResume = vi.fn(async (sessionId: string) => {
+        if (sessionId === 's1') {
+          startedSlowA();
+          await new Promise<void>((resolve) => {
+            releaseSlowA = resolve;
+          });
+          return launchedA;
+        }
+        return false;
+      });
+      const slowTab = createQuotaAutoResume({
+        enabled: () => false,
+        isManagedKimiSession: () => true,
+        getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt: resetB } }),
+        checkSessionReady: async () => true,
+        submitResume: async () => true,
+        cleanupResume,
+        random: () => 0,
+      });
+      slowTab.restore();
+      await slowAStarted;
+
+      vi.setSystemTime(BASE_MS + 126_000);
+      safeSetJson(STORAGE_KEYS.quotaAutoResumePending, {
+        sessionId: 's2',
+        failedTurnId: 't2',
+        resetAt: resetB,
+        failedAt: BASE_MS + 60_000,
+        updatedAt: BASE_MS + 125_000,
+        promptId: promptB,
+        dispatchedAt: dispatchedB,
+      });
+
+      slowTab.cancelSession('s2');
+      slowTab.clearAll();
+      await flushAsync();
+      expect(storedPending()).toMatchObject({
+        sessionId: 's2',
+        failedTurnId: 't2',
+        promptId: promptB,
+        dispatchedAt: dispatchedB,
+      });
+      expect(cleanupResume).toHaveBeenCalledTimes(1);
+
+      releaseSlowA();
+      await flushAsync();
+      expect(cleanupResume).toHaveBeenCalledWith('s2', { turnId: 't2', resetAt: resetB, promptId: promptB });
+      expect(storedPending()).toBeNull();
+      expect(vi.getTimerCount()).toBe(0);
+    }
+  });
+
+  it('drops an undispatched stored reservation when restoring with the feature disabled', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    let enabled = false;
+    const submitResume = vi.fn(async () => true);
+    const validateRestoredIdentity = vi.fn(async () => true);
+    safeSetJson(STORAGE_KEYS.quotaAutoResumePending, {
+      sessionId: 's1',
+      failedTurnId: 't1',
+      resetAt,
+      failedAt: BASE_MS,
+      updatedAt: BASE_MS,
+    });
+    const controller = createQuotaAutoResume({
+      enabled: () => enabled,
+      isManagedKimiSession: () => true,
+      getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      checkSessionReady: async () => true,
+      submitResume,
+      validateRestoredIdentity,
+      random: () => 0,
+    });
+
+    controller.restore();
+    await flushAsync();
+    expect(storedPending()).toBeNull();
+    expect(validateRestoredIdentity).not.toHaveBeenCalled();
+
+    enabled = true;
+    controller.restore();
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    await flushAsync();
+    expect(controller.hasPending()).toBe(false);
+    expect(submitResume).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('reports admission storage failures via onGiveUp while keeping contention silent', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const onGiveUp = vi.fn();
+    const submitResume = vi.fn(async () => true);
+    const getUsage = vi.fn(async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }));
+    vi.stubGlobal('localStorage', {
+      getItem: () => null,
+      setItem: () => {
+        throw new DOMException('full', 'QuotaExceededError');
+      },
+      removeItem: () => {},
+    });
+    const denied = createQuotaAutoResume({
+      enabled: () => true,
+      isManagedKimiSession: () => true,
+      getUsage,
+      checkSessionReady: async () => true,
+      submitResume,
+      onGiveUp,
+      random: () => 0,
+    });
+    expect(denied.handleTurnFailed('s1', 't1', QUOTA_403)).toBe(true);
+    await flushAsync();
+    expect(denied.hasPending()).toBe(false);
+    expect(getUsage).not.toHaveBeenCalled();
+    expect(onGiveUp).toHaveBeenCalledTimes(1);
+    expect(onGiveUp).toHaveBeenCalledWith('s1', expect.any(Error));
+
+    stubStorage();
+    onGiveUp.mockClear();
+    safeSetJson(STORAGE_KEYS.quotaAutoResumePending, {
+      sessionId: 's2',
+      failedTurnId: 't2',
+      resetAt,
+      failedAt: BASE_MS,
+      updatedAt: BASE_MS,
+    });
+    const contender = createQuotaAutoResume({
+      enabled: () => true,
+      isManagedKimiSession: () => true,
+      getUsage,
+      checkSessionReady: async () => true,
+      submitResume,
+      onGiveUp,
+      random: () => 0,
+    });
+    expect(contender.handleTurnFailed('s1', 't1', QUOTA_403)).toBe(true);
+    await flushAsync();
+    expect(contender.hasPending()).toBe(false);
+    expect(onGiveUp).not.toHaveBeenCalled();
+    expect(storedPending()).toMatchObject({ sessionId: 's2', failedTurnId: 't2' });
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });
