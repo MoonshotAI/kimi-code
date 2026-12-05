@@ -2639,6 +2639,23 @@ describe('AgentToolSelectService loadable-tools announcements', () => {
     expect(reannounced).toContain(`<tools_added>\n${MCP_ALPHA}\n${MCP_BETA}\n</tools_added>`);
   });
 
+  it('announces every change queued since the last step in one delta', async () => {
+    const h = createHarness();
+    registerMcp(h, new StubMcpTool(MCP_ALPHA));
+    await announce(h);
+
+    registerMcp(h, new StubMcpTool(MCP_BETA));
+    await h.sut.prepareForRequest();
+    registerMcp(h, new StubMcpTool(MCP_GAMMA));
+
+    const delta = await announce(h, 2);
+    expect(delta).toContain(`<tools_added>\n${MCP_BETA}\n${MCP_GAMMA}\n</tools_added>`);
+    expect(h.contextMemory.history().at(-1)?.origin).toMatchObject({
+      disclosure: { kind: 'delta', revision: 2 },
+    });
+    expect(await announce(h, 3)).toBeUndefined();
+  });
+
   it('announces only profile-active tools', async () => {
     const h = createHarness();
     registerMcp(h, new StubMcpTool(MCP_ALPHA));
