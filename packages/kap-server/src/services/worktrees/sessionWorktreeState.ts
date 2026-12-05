@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 import { patchSessionMetadata, type Scope } from '@moonshot-ai/agent-core-v2';
 import { z } from 'zod';
@@ -43,7 +43,9 @@ export function checkoutRelocation(stored: StoredSessionWorktree): CheckoutReloc
   const from = stored.repo_root;
   return (path) => {
     const rel = relative(from, path);
-    return rel === '' || rel.startsWith('..') || isAbsolute(rel) ? path : join(to, rel);
+    if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) return path;
+    const moved = join(to, rel);
+    return path.includes('\\') ? moved : moved.replaceAll(sep, '/');
   };
 }
 
