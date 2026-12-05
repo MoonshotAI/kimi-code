@@ -335,17 +335,30 @@ export class ApprovalPanelComponent extends DockSection implements Focusable {
    * to answer without expanding it. Routing through the panel (rather than
    * calling the response callback directly) keeps a single response path: a
    * choice that requires feedback still gets its inline input, instead of being
-   * submitted blind.
+   * submitted blind, and the keystroke that interrupted a half-written message
+   * is still dropped once in the approve direction — the surface's Enter, digit
+   * and click are the same commit the panel's own keys are.
    */
   selectChoice(choice: ApprovalPanelChoice): void {
     const index = this.request.data.choices.indexOf(choice);
     if (index < 0) return;
-    this.selectAndSubmit(index);
+    this.selectAndSubmitGuarded(index);
   }
 
-  /** Reject without feedback; the folded form's Esc path. */
+  /**
+   * Reject without feedback; the folded form's Esc path, and the panel's own
+   * Esc / Ctrl+C / Ctrl+D.
+   *
+   * The plain reject choice is the one this answers with, so its
+   * `selected_label` travels with the response: a plan or spec review tells
+   * reject from revise by that label, and an answer without one is a decision
+   * the engine has to guess.
+   */
   reject(): void {
-    this.onResponse({ response: 'rejected' });
+    const choice = this.request.data.choices.find(
+      (candidate) => candidate.response === 'rejected' && candidate.requires_feedback !== true,
+    );
+    this.onResponse({ response: 'rejected', selected_label: choice?.selected_label });
   }
 
   /**
@@ -402,7 +415,7 @@ export class ApprovalPanelComponent extends DockSection implements Focusable {
 
   handleInput(data: string): void {
     if (matchesKey(data, Key.ctrl('c')) || matchesKey(data, Key.ctrl('d'))) {
-      this.onResponse({ response: 'rejected' });
+      this.reject();
       return;
     }
 
@@ -437,7 +450,7 @@ export class ApprovalPanelComponent extends DockSection implements Focusable {
     }
 
     if (matchesKey(data, Key.escape)) {
-      this.onResponse({ response: 'rejected' });
+      this.reject();
       return;
     }
 

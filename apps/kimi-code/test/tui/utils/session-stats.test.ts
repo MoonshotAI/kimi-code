@@ -3,14 +3,17 @@ import { describe, expect, it } from 'bun:test';
 import {
   accumulateStepCompleted,
   accumulateToolDuration,
+  buildSessionStatGroups,
   buildSessionStatSegments,
   bumpTurnCount,
   createEmptySessionStats,
   firstTokenAverageMs,
   formatCacheHitRate,
+  formatContextStatus,
   formatOneDecimal,
   formatStatDuration,
   formatTokenSpeed,
+  hasSessionReadout,
 } from '#/tui/utils/session-stats';
 
 function sampleStats(): ReturnType<typeof createEmptySessionStats> {
@@ -265,5 +268,82 @@ describe('buildSessionStatSegments', () => {
     const rates = groups.find((group) => group.items.some((item) => item.text.includes('tok/s')));
     expect(rates?.items).toHaveLength(1);
     expect(rates?.items[0]?.text).toBe('107 tok/s now · 95 tok/s avg');
+  });
+});
+
+describe('buildSessionStatGroups', () => {
+  const contextText = formatContextStatus(0.36, 350_000, 977_000);
+  const base = {
+    stats: createEmptySessionStats(),
+    cacheReadTokens: 0,
+    cacheMissTokens: 0,
+    cacheOtherTokens: 0,
+    tokenSpeed: 0,
+    tokenSpeedAverage: 0,
+    contextUsage: 0.36,
+    contextTokens: 350_000,
+    maxContextTokens: 977_000,
+  };
+
+  it('reports only the context readout before any session traffic', () => {
+    const groups = buildSessionStatGroups(base);
+    expect(groups).toHaveLength(1);
+    expect(groups[0]!.items[0]!.text).toBe(contextText);
+    expect(hasSessionReadout(groups)).toBe(false);
+  });
+
+  it('assembles the counters, timings, rates and cache reading from state', () => {
+    const groups = buildSessionStatGroups({
+      ...base,
+      stats: sampleStats(),
+      cacheReadTokens: 1_792,
+      cacheMissTokens: 99,
+      tokenSpeed: 107,
+      tokenSpeedAverage: 95,
+    });
+    const texts = groups.map((group) => group.items.map((item) => item.text).join(' · '));
+    expect(texts).toEqual([
+      '4 turns · 7 steps',
+      'LLM 3m6s · tools 0.9s',
+      'first token avg 1.7s · 107 tok/s now · 95 tok/s avg',
+      'cache hit 95%',
+      'in 172k tok · out 18.3k tok',
+      contextText,
+    ]);
+    expect(hasSessionReadout(groups)).toBe(true);
+  });
+
+  it('omits the rate readings until a step reported one', () => {
+    const groups = buildSessionStatGroups({ ...base, stats: sampleStats() });
+    expect(groups.some((group) => group.items.some((item) => item.text.includes('tok/s')))).toBe(
+      false,
+    );
+  });
+
+  it('omits the cache reading when no input has been seen', () => {
+    const groups = buildSessionStatGroups({ ...base, stats: sampleStats() });
+    expect(groups.some((group) => group.items.some((item) => item.text.includes('cache hit')))).toBe(
+      false,
+    );
+  });
+});
+
+describe('hasSessionReadout', () => {
+  it('is false for nothing and for the bare context group', () => {
+    expect(hasSessionReadout([])).toBe(false);
+    expect(
+      hasSessionReadout([
+        { items: [{ text: 'context: 1%', priority: Number.POSITIVE_INFINITY }] },
+      ]),
+    ).toBe(false);
+  });
+
+  it('is true once a second group exists', () => {
+    expect(
+      hasSessionReadout([
+        { items: [{ text: '4 turns · 7 steps', priority: 1 }] },
+        { items: [{ text: 'context: 1%', priority: Number.POSITIVE_INFINITY }] },
+      ]),
+    ).toBe(true);
   });
 });

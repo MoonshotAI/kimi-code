@@ -251,6 +251,49 @@ export abstract class DockSection extends VStack {
   }
 
   /**
+   * Render the section for a host that paints it inline and owns the row budget
+   * itself — the status surface's approval region.
+   *
+   * The body is what gets clipped, and it starts at `bodyOffset`, which is how
+   * such a host scrolls. `keepFoot` reserves the foot's rows so an inline input
+   * stays reachable however long the body is; without it the foot is not drawn
+   * at all, for a host that already lists the same choices itself. The part
+   * heights are updated for the rows actually drawn, so pointer dispatch keeps
+   * mapping a click to the row the reader sees.
+   */
+  renderClipped(
+    width: number,
+    rows: number,
+    bodyOffset = 0,
+    keepFoot = true,
+  ): {
+    readonly lines: string[];
+    readonly headRows: number;
+    readonly bodyRows: number;
+    readonly footRows: number;
+    readonly bodyStart: number;
+    readonly shownBodyRows: number;
+  } {
+    const head = this.renderPart('head', width);
+    const body = this.renderPart('body', width);
+    const foot = keepFoot ? this.renderPart('foot', width) : [];
+    const room = Math.max(0, rows - head.length - foot.length);
+    const start = Math.max(0, Math.min(bodyOffset, Math.max(0, body.length - room)));
+    const shown = body.slice(start, start + room);
+    this.partHeights.head = head.length;
+    this.partHeights.body = shown.length;
+    this.partHeights.foot = foot.length;
+    return {
+      lines: [...head, ...shown, ...foot],
+      headRows: head.length,
+      bodyRows: body.length,
+      footRows: foot.length,
+      bodyStart: start,
+      shownBodyRows: shown.length,
+    };
+  }
+
+  /**
    * Keep the range visible. Inline there is no body scroll, and docked the
    * viewport is only known after the next layout pass, so the request is
    * re-applied from `onLayout` until it can be honoured.

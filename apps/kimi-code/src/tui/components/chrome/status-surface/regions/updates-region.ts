@@ -123,8 +123,10 @@ export class UpdatesRegion implements StatusRegion {
         return this.panel.prevPage();
       case 'pageDown':
         return this.panel.nextPage();
-      case 'escape':
-        return this.panel.blur();
+      // Escape is the surface's own release gesture: it clears the focus it
+      // owns and calls `onBlur`, which is where the panel is told. Answering it
+      // here as well would leave the panel blurred under a surface that still
+      // believes it has the keyboard.
       case 'toggle':
         if (!this.panel.hasHiddenContent() && !this.panel.isExpanded()) return false;
         this.panel.setExpanded(!this.panel.isExpanded());

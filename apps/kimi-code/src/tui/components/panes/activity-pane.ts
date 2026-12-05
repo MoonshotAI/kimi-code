@@ -23,10 +23,6 @@ export interface ActivityPaneOptions {
   readonly detail?: string;
 }
 
-export function formatActivitySpinnerTip(tip: string | undefined): string {
-  return tip === undefined || tip.length === 0 ? '' : ` · Tip: ${tip}`;
-}
-
 export class ActivityPaneComponent extends Container {
   private spinnerRef?: MoonLoader;
 

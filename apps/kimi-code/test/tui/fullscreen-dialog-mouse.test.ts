@@ -486,12 +486,18 @@ describe('fullscreen mouse — docked dialogs', () => {
       undefined,
       { layout: { maxBodyRows: 6 }, isTerminalFocused: () => true },
     );
-    // The region never sets the panel's focus flag; isolate the click geometry
-    // (the body row must not map onto a choice) from the focus handoff.
-    panel.focused = true;
-    // Age the panel past the click-settling window, as the other approval case does.
-    (panel as unknown as { mouse: { shownAt: number } }).mouse.shownAt = Date.now() - 1_000;
+    // The region mirrors the surface's focus into the panel, so the panel's own
+    // pointer rules see a focused prompt.
     state.approvalRegion.show(data, panel);
+    // Age both settling windows past the click guard — the panel's and the one
+    // the surface owns for the region. The region's is reset when its content
+    // first appears, so it can only be aged after `show`.
+    (panel as unknown as { mouse: { shownAt: number } }).mouse.shownAt = Date.now() - 1_000;
+    (
+      state.statusSurface as unknown as {
+        regionMice: Map<string, { shownAt: number }>;
+      }
+    ).regionMice.get('approval')!.shownAt = Date.now() - 1_000;
     state.statusSurface.focusRegion('approval');
     state.ui.requestRender(true);
     await vt.waitForRender();
@@ -511,9 +517,12 @@ describe('fullscreen mouse — docked dialogs', () => {
     expect(responses).toEqual([]);
 
     // The unhandled body click made the surface fold the region; unfold it
-    // again before clicking the panel's own choice.
+    // again before clicking a choice.
     await ensureApprovalExpanded(state, vt);
     screen = rows(vt);
+    // Expanded, the region draws the panel's head and clipped body under its own
+    // summary, and the choices stay in that summary — the panel's foot is only
+    // drawn while an inline input owns it.
     const allowRow = lastRowContaining(screen, '1. Allow');
     expect(allowRow).toBeGreaterThan(0);
     clickAt(vt, 5, allowRow + 1);

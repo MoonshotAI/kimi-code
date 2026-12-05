@@ -2,11 +2,12 @@ import { afterEach, describe, expect, it, mock, setSystemTime, spyOn, type Mock 
 
 import { Container, Text, VStack } from '@moonshot-ai/pi-tui';
 
+import { t } from '#/i18n';
+import { StatusSurfaceComponent } from '#/tui/components/chrome/status-surface/index';
 import {
-  StatusSurfaceComponent,
   SURFACE_INSET,
   SURFACE_SIDE_PADDING,
-} from '#/tui/components/chrome/status-surface/index';
+} from '#/tui/components/chrome/status-surface/layout';
 import type {
   RegionId,
   RegionPlacement,
@@ -615,7 +616,23 @@ describe('ApprovalRegion', () => {
       const region = new ApprovalRegion();
       surface.setRegion(region);
       const data = payload({
-        display: [{ type: 'file_content', path: 'big.ts', content: 'one\ntwo\nthree' }],
+        display: [
+          {
+            type: 'file_content',
+            path: 'one.ts',
+            content: Array.from({ length: 40 }, (_, index) => `one ${index}`).join('\n'),
+          },
+          {
+            type: 'file_content',
+            path: 'two.ts',
+            content: Array.from({ length: 40 }, (_, index) => `two ${index}`).join('\n'),
+          },
+          {
+            type: 'file_content',
+            path: 'three.ts',
+            content: Array.from({ length: 40 }, (_, index) => `three ${index}`).join('\n'),
+          },
+        ],
       });
       const panel = new ApprovalPanelComponent({ data }, onRespond, undefined, undefined, {
         layout: { maxBodyRows: 5 },
@@ -624,25 +641,31 @@ describe('ApprovalRegion', () => {
       region.setExpanded(true);
       surface.render(80);
       const box = surface.regionRects().find((entry) => entry.id === 'approval')!;
-      const scroll = spyOn(panel, 'scrollBody');
+      const wheel = (wheelDelta: number) =>
+        surface.handleMouse({
+          type: 'wheel',
+          button: 'none',
+          x: box.col + 1,
+          y: box.from,
+          screenX: box.col + 1,
+          screenY: box.from,
+          width: 80,
+          height: 24,
+          shift: false,
+          alt: false,
+          ctrl: false,
+          wheelDelta,
+        });
 
-      const result = surface.handleMouse({
-        type: 'wheel',
-        button: 'none',
-        x: box.col + 1,
-        y: box.from,
-        screenX: box.col + 1,
-        screenY: box.from,
-        width: 80,
-        height: 24,
-        shift: false,
-        alt: false,
-        ctrl: false,
-        wheelDelta: 2,
-      });
+      const result = wheel(2);
 
-      expect(scroll).toHaveBeenCalledWith(2);
       expect(result?.handled).toBe(true);
+      // The region owns the clip, so it owns the scroll: the wheel moves the
+      // body and asks for a repaint, and it stops asking once the body ends.
+      expect(result?.render).toBe(true);
+      expect(wheel(1_000)?.render).toBe(true);
+      expect(wheel(1_000)?.render).toBe(false);
+      expect(onRespond).not.toHaveBeenCalled();
     });
   });
 
@@ -820,6 +843,282 @@ describe('ApprovalRegion', () => {
       expect(onRespond).toHaveBeenCalledWith(
         expect.objectContaining({ response: 'approved_for_session' }),
       );
+    });
+  });
+
+  describe('escape reaches the focused region', () => {
+    it('rejects through the surface, which is the path the editor calls', () => {
+      const { surface, onRespond } = makeRegionWithPanel();
+      expect(surface.focusedRegion()).toBe('approval');
+
+      expect(surface.handleKey('escape')).toBe(true);
+
+      expect(onRespond).toHaveBeenCalledWith({ response: 'rejected' });
+      // The answer travels back through the controller; until the host clears
+      // the region the surface must not release the keyboard on its own.
+      expect(surface.focusedRegion()).toBe('approval');
+    });
+
+    it('hands the keyboard back when the focused region declines escape', () => {
+      const surface = new StatusSurfaceComponent({ terminalRows: () => 40 });
+      const updates = new StandInRightRegion();
+      updates.setLines(['u1']);
+      surface.setRegion(updates);
+      surface.focusRegion('updates');
+
+      expect(surface.handleKey('escape')).toBe(true);
+      expect(surface.focusedRegion()).toBeNull();
+    });
+  });
+
+  describe('paging never answers', () => {
+    it('leaves a folded prompt unanswered', () => {
+      const { region, onRespond } = makeRegionWithPanel();
+      expect(region.handleKey('pageDown')).toBe(false);
+      expect(region.handleKey('pageUp')).toBe(false);
+      expect(onRespond).not.toHaveBeenCalled();
+    });
+
+    it('leaves the prompt unanswered through the surface', () => {
+      const { surface, onRespond } = makeRegionWithPanel();
+      expect(surface.handleKey('pageDown')).toBe(false);
+      expect(surface.handleKey('pageUp')).toBe(false);
+      expect(onRespond).not.toHaveBeenCalled();
+    });
+
+    it('scrolls the expanded body instead', () => {
+      const onRespond = mock();
+      const surface = new StatusSurfaceComponent({ terminalRows: () => 24 });
+      const region = new ApprovalRegion();
+      surface.setRegion(region);
+      const data = payload({
+        display: [
+          {
+            type: 'file_content',
+            path: 'big.ts',
+            content: Array.from({ length: 60 }, (_, index) => `line ${index}`).join('\n'),
+          },
+        ],
+      });
+      const panel = new ApprovalPanelComponent({ data }, onRespond);
+      region.show(data, panel);
+      region.setExpanded(true);
+      surface.render(80);
+
+      expect(region.handleKey('pageDown')).toBe(true);
+      expect(region.handleKey('pageUp')).toBe(true);
+      expect(onRespond).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('the interrupted-keystroke guard', () => {
+    function makeGuardedRegion(wasTyping: boolean) {
+      const onRespond = mock();
+      const surface = new StatusSurfaceComponent({ terminalRows: () => 40 });
+      const region = new ApprovalRegion();
+      surface.setRegion(region);
+      const data = payload();
+      const panel = new ApprovalPanelComponent({ data }, onRespond, undefined, undefined, {
+        wasTyping,
+      });
+      region.show(data, panel);
+      return { region, surface, onRespond, panel };
+    }
+
+    it('drops the first approving keystroke routed by the surface', () => {
+      const { region, onRespond } = makeGuardedRegion(true);
+      // The Enter that was about to send the draft must not approve.
+      expect(region.handleKey('enter')).toBe(true);
+      expect(onRespond).not.toHaveBeenCalled();
+      expect(region.handleKey('enter')).toBe(true);
+      expect(onRespond).toHaveBeenCalledWith(expect.objectContaining({ response: 'approved' }));
+    });
+
+    it('drops it for a digit answer too', () => {
+      const { region, onRespond } = makeGuardedRegion(true);
+      expect(region.handleKey('digit1')).toBe(true);
+      expect(onRespond).not.toHaveBeenCalled();
+    });
+
+    it('never drops a rejection', () => {
+      const { region, onRespond } = makeGuardedRegion(true);
+      expect(region.handleKey('digit3')).toBe(true);
+      expect(onRespond).toHaveBeenCalledWith(expect.objectContaining({ response: 'rejected' }));
+    });
+
+    it('answers normally when the prompt did not interrupt typing', () => {
+      const { region, onRespond } = makeGuardedRegion(false);
+      expect(region.handleKey('enter')).toBe(true);
+      expect(onRespond).toHaveBeenCalledWith(expect.objectContaining({ response: 'approved' }));
+    });
+  });
+
+  describe('the inline feedback input is on screen', () => {
+    it('unfolds when a choice owes a reason', () => {
+      const onRespond = mock();
+      const surface = new StatusSurfaceComponent({ terminalRows: () => 40 });
+      const region = new ApprovalRegion();
+      surface.setRegion(region);
+      const data = payload({
+        choices: [
+          { label: 'Allow', response: 'approved' },
+          { label: 'Reject with note', response: 'rejected', requires_feedback: true },
+        ],
+      });
+      const panel = new ApprovalPanelComponent({ data }, onRespond);
+      region.show(data, panel);
+
+      expect(region.isExpanded()).toBe(false);
+      expect(region.handleNumber(2)).toBe(true);
+      expect(panel.isTextEntryActive()).toBe(true);
+      // Folded, the region draws only its own summary, so the input would
+      // collect the reason into nothing.
+      expect(region.isExpanded()).toBe(true);
+      expect(strip(surface.render(80).join('\n'))).toContain(
+        t('tui.dialogs.approvalPanel.feedbackHint'),
+      );
+    });
+  });
+
+  describe('a long review keeps its answer surface', () => {
+    afterEach(() => setSystemTime());
+
+    function reviewPayload(): ApprovalPanelData {
+      const lines = (prefix: string): string =>
+        Array.from({ length: 40 }, (_, index) => `${prefix} ${index}`).join('\n');
+      return payload({
+        tool_name: 'ExitSpecMode',
+        display: [
+          {
+            type: 'file_content',
+            path: 'requirements.md',
+            content: lines('req'),
+            language: 'markdown',
+          },
+          { type: 'file_content', path: 'design.md', content: lines('design'), language: 'markdown' },
+          { type: 'file_content', path: 'tasks.md', content: lines('task'), language: 'markdown' },
+        ],
+        choices: [
+          { label: 'Approve', response: 'approved', selected_label: 'approve' },
+          { label: 'Reject', response: 'rejected', selected_label: 'reject' },
+          { label: 'Revise', response: 'rejected', selected_label: 'revise', requires_feedback: true },
+        ],
+      });
+    }
+
+    function makeReview() {
+      const onRespond = mock();
+      const surface = new StatusSurfaceComponent({ terminalRows: () => 40 });
+      const region = new ApprovalRegion();
+      surface.setRegion(region);
+      const data = reviewPayload();
+      const panel = new ApprovalPanelComponent({ data }, onRespond);
+      region.show(data, panel);
+      return { region, surface, onRespond, panel };
+    }
+
+    it('keeps the inline feedback field on screen when the body is long', () => {
+      const { region, surface, panel } = makeReview();
+
+      expect(region.handleKey('digit3')).toBe(true);
+      expect(panel.isTextEntryActive()).toBe(true);
+
+      // A spec review's body is far taller than the strip; the foot carrying
+      // the choices and the field must survive the clip.
+      const rows = strip(surface.render(80).join('\n'));
+      expect(rows).toContain(t('tui.dialogs.approvalPanel.feedbackHint'));
+      expect(rows).toContain('Revise');
+    });
+
+    it('pages the clipped body without answering', () => {
+      const { region, surface, onRespond } = makeReview();
+      region.setExpanded(true);
+      surface.render(80);
+
+      expect(region.handleKey('pageDown')).toBe(true);
+      expect(onRespond).not.toHaveBeenCalled();
+    });
+
+    it('mirrors the surface focus into the panel', () => {
+      const { surface, panel } = makeReview();
+      expect(panel.focused).toBe(true);
+
+      surface.focusRegion(null);
+      expect(panel.focused).toBe(false);
+
+      surface.focusRegion('approval');
+      expect(panel.focused).toBe(true);
+    });
+
+    it('answers a click inside the panel instead of handing focus over', () => {
+      const { region, surface, panel } = makeReview();
+      region.handleKey('digit3');
+      const rows = surface.render(80).map(strip);
+      const footRow = rows.findLastIndex((line) => line.includes('2. Reject'));
+      expect(footRow).toBeGreaterThan(0);
+      const box = surface.regionRects().find((entry) => entry.id === 'approval')!;
+      // Past the settling window the surface owns, so the click may commit.
+      setSystemTime(new Date(Date.now() + 1_000));
+
+      const result = surface.handleMouse({
+        type: 'click',
+        button: 'left',
+        x: box.col + 6,
+        y: footRow,
+        screenX: box.col + 6,
+        screenY: footRow,
+        width: 80,
+        height: 24,
+        shift: false,
+        alt: false,
+        ctrl: false,
+      });
+
+      expect(result?.handled).toBe(true);
+      // A panel that reads as unfocused answers every click as a hand-off and
+      // never reaches its own rows; this one selected the row and left the
+      // inline field.
+      expect(result?.focus).not.toBe(true);
+      expect(panel.isTextEntryActive()).toBe(false);
+    });
+
+    it('carries the reject label on escape', () => {
+      const { surface, onRespond } = makeReview();
+
+      expect(surface.handleKey('escape')).toBe(true);
+
+      // A plan or spec review tells reject from revise by that label.
+      expect(onRespond).toHaveBeenCalledWith({ response: 'rejected', selected_label: 'reject' });
+    });
+
+    it('keeps the prompt open while a reason is being typed', () => {
+      const { region, surface, panel } = makeReview();
+      region.handleKey('digit3');
+      surface.render(80);
+      expect(panel.isTextEntryActive()).toBe(true);
+      expect(region.isExpanded()).toBe(true);
+
+      // Neither Ctrl+T nor a click on the panel's body may fold the field the
+      // reason is being typed into.
+      expect(region.handleKey('toggle')).toBe(true);
+      expect(region.isExpanded()).toBe(true);
+
+      const box = surface.regionRects().find((entry) => entry.id === 'approval')!;
+      surface.handleMouse({
+        type: 'click',
+        button: 'left',
+        x: box.col + 4,
+        y: box.from + 7,
+        screenX: box.col + 4,
+        screenY: box.from + 7,
+        width: 80,
+        height: 24,
+        shift: false,
+        alt: false,
+        ctrl: false,
+      });
+      expect(region.isExpanded()).toBe(true);
+      expect(panel.isTextEntryActive()).toBe(true);
     });
   });
 });

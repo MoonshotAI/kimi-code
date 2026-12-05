@@ -914,8 +914,8 @@ export default {
       statusSurface: {
         approval: {
           prompt: 'Approve {{tool}}?',
-          expandHint: 'ctrl+t details',
-          collapseHint: 'ctrl+t collapse',
+          expandHint: 'number/enter to answer · ctrl+t details',
+          collapseHint: 'number/enter to answer · ctrl+t collapse',
         },
         statsMore: '+{{count}} more',
       },

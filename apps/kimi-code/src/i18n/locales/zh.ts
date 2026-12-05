@@ -867,8 +867,8 @@ export default {
       statusSurface: {
         approval: {
           prompt: '批准 {{tool}}？',
-          expandHint: 'ctrl+t 详情',
-          collapseHint: 'ctrl+t 收起',
+          expandHint: '数字键/回车 选择 · ctrl+t 详情',
+          collapseHint: '数字键/回车 选择 · ctrl+t 收起',
         },
         statsMore: '还有 {{count}} 行',
       },

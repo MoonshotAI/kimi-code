@@ -20,9 +20,9 @@ import {
 } from '#/utils/usage/usage-format';
 
 /** One renderable stat item. `priority` is the drop order the status strip
- *  does not use — it wraps instead of dropping — and is kept as the
- *  declaration of which reading outranks which: lower = dropped first.
- *  `Infinity` = never dropped on its own (cache hit / context readout). */
+ *  applies when the rows it was granted cannot hold the whole table: lower =
+ *  dropped first. `Infinity` = never dropped on its own (cache hit / context
+ *  readout), so the readings a later render cannot reconstruct survive. */
 export interface SessionStatsSegment {
   readonly text: string;
   readonly priority: number;
@@ -149,9 +149,9 @@ export function formatTokenSpeed(speed: number): string {
  * ` · `, groups with ` | `. Display order: turns/steps, LLM time · tool time,
  * first-token avg · tok/s, cache hit, input/output, context.
  *
- * The strip wraps these groups onto as many rows as it needs rather than
- * dropping them, so a narrow column loses no information. `priority` survives
- * as the declaration of which reading outranks which — the order the footer
+ * The strip wraps these groups onto as many rows as the width needs, so a
+ * narrow column loses nothing; only a budget too small for the whole table
+ * drops readings, lowest `priority` first. That order is the one the footer
  * used when it had a single line to fit: the counters and the cumulative
  * timings are totals that keep growing on screen whether or not they are shown
  * right now, so they rank first when something has to give; first-token
@@ -241,6 +241,63 @@ export function buildSessionStatSegments(
   }
   groups.push({ items: [{ text: contextText, priority: Number.POSITIVE_INFINITY }] });
   return groups;
+}
+
+/** The `AppState` fields the strip's readout is built from. */
+export interface SessionStatSources {
+  readonly stats: SessionStats;
+  readonly cacheReadTokens: number;
+  readonly cacheMissTokens: number;
+  readonly cacheOtherTokens: number;
+  readonly tokenSpeed: number;
+  readonly tokenSpeedAverage: number;
+  readonly contextUsage: number;
+  readonly contextTokens: number;
+  readonly maxContextTokens: number;
+}
+
+/**
+ * The status strip's readout, assembled from state in one pure step.
+ *
+ * The host used to build the cache-hit, rate and context texts itself and hand
+ * them to {@link buildSessionStatSegments}, which spread the strip's whole
+ * content across the coordinator and this module. Taking the fields instead
+ * keeps the readout testable without a `KimiTUI`.
+ */
+export function buildSessionStatGroups(sources: SessionStatSources): SessionStatsGroup[] {
+  const hitRateText = formatCacheHitRate(
+    sources.cacheReadTokens,
+    sources.cacheMissTokens,
+    sources.cacheOtherTokens,
+  );
+  const speedStepText =
+    sources.tokenSpeed > 0
+      ? t('tui.chrome.footer.tokenSpeedStep', { speed: formatTokenSpeed(sources.tokenSpeed) })
+      : null;
+  const speedAverageText =
+    sources.tokenSpeedAverage > 0
+      ? t('tui.chrome.footer.tokenSpeedAverage', {
+          speed: formatTokenSpeed(sources.tokenSpeedAverage),
+        })
+      : null;
+  return buildSessionStatSegments(
+    sources.stats,
+    hitRateText,
+    speedStepText,
+    speedAverageText,
+    formatContextStatus(sources.contextUsage, sources.contextTokens, sources.maxContextTokens),
+  );
+}
+
+/**
+ * Whether the strip has anything beyond the bare context readout.
+ *
+ * With only that one group there is nothing the footer does not already show,
+ * and the footer keeps the figure until the strip takes it over — so the strip
+ * stays empty until a turn has reported numbers.
+ */
+export function hasSessionReadout(groups: readonly SessionStatsGroup[]): boolean {
+  return groups.length > 1;
 }
 
 export function formatContextStatus(usage: number, tokens?: number, maxTokens?: number): string {

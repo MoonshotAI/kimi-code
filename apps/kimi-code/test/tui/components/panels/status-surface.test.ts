@@ -3,10 +3,8 @@ import { describe, expect, it, mock } from 'bun:test';
 import type { TuiMouseEvent } from '@moonshot-ai/pi-tui';
 import chalk from 'chalk';
 
-import {
-  StatusSurfaceComponent,
-  SURFACE_SIDE_PADDING,
-} from '#/tui/components/chrome/status-surface/index';
+import { StatusSurfaceComponent } from '#/tui/components/chrome/status-surface/index';
+import { SURFACE_SIDE_PADDING } from '#/tui/components/chrome/status-surface/layout';
 import {
   type RegionId,
   type RegionPlacement,

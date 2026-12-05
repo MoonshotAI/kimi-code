@@ -260,12 +260,10 @@ import {
 import {
   accumulateStepCompleted,
   accumulateToolDuration,
-  buildSessionStatSegments,
+  buildSessionStatGroups,
   bumpTurnCount,
   createEmptySessionStats,
-  formatCacheHitRate,
-  formatContextStatus,
-  formatTokenSpeed,
+  hasSessionReadout,
   type SessionStatsGroup,
 } from './utils/session-stats';
 import { formatBashOutputForDisplay } from './utils/shell-output';
@@ -3749,39 +3747,23 @@ export class KimiTUI {
   }
 
   /**
-   * The stats column's segments. Built from the same `AppState` fields and the
-   * same builder the footer uses, so the strip and the footer cannot disagree.
+   * The stats column's segments, assembled from state in one pure step so the
+   * strip and the footer cannot disagree about what the session has reported.
    */
   private sessionStatSegments(): SessionStatsGroup[] {
     const state = this.state.appState;
-    const hitRateText = formatCacheHitRate(
-      state.cacheReadTokens,
-      state.cacheMissTokens,
-      state.cacheOtherTokens,
-    );
-    const stepSpeed = state.tokenSpeed ?? 0;
-    const averageSpeed = state.tokenSpeedAverage ?? 0;
-    const speedStepText =
-      stepSpeed > 0
-        ? t('tui.chrome.footer.tokenSpeedStep', { speed: formatTokenSpeed(stepSpeed) })
-        : null;
-    const speedAverageText =
-      averageSpeed > 0
-        ? t('tui.chrome.footer.tokenSpeedAverage', { speed: formatTokenSpeed(averageSpeed) })
-        : null;
-    const contextText = formatContextStatus(
-      state.contextUsage,
-      state.contextTokens,
-      state.maxContextTokens,
-    );
-    const groups = buildSessionStatSegments(
-      state.sessionStats,
-      hitRateText,
-      speedStepText,
-      speedAverageText,
-      contextText,
-    );
-    return groups.length > 1 ? groups : [];
+    const groups = buildSessionStatGroups({
+      stats: state.sessionStats,
+      cacheReadTokens: state.cacheReadTokens,
+      cacheMissTokens: state.cacheMissTokens,
+      cacheOtherTokens: state.cacheOtherTokens,
+      tokenSpeed: state.tokenSpeed ?? 0,
+      tokenSpeedAverage: state.tokenSpeedAverage ?? 0,
+      contextUsage: state.contextUsage,
+      contextTokens: state.contextTokens,
+      maxContextTokens: state.maxContextTokens,
+    });
+    return hasSessionReadout(groups) ? groups : [];
   }
 
   setAppState(patch: Partial<AppState>): void {
