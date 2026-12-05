@@ -32,7 +32,8 @@ import {
 import { HOST_BROWSER_REMINDER_VARIANT } from '../../../src/main/browser/browser-agent-service';
 import { HostBrowserFeature } from '../../../src/main/browser/browser-feature';
 import { IHostBrowser } from '../../../src/main/browser/browser-host-contract';
-import { runBrowserAutomation } from '../../../src/main/browser/browser-automation';
+import { browserTakeoverRefusal, runBrowserAutomation } from '../../../src/main/browser/browser-automation';
+import { setDesktopTrackImpl } from '../../../src/main/diagnostics/track';
 import {
   DESKTOP_BROWSER_APPROVAL_FEEDBACK_GUIDANCE,
   DESKTOP_BROWSER_APPROVAL_REJECTED_GUIDANCE,
@@ -47,6 +48,7 @@ import { browserControlOwnership } from '../../../src/main/browser/browser-contr
 
 vi.mock('../../../src/main/browser/browser-automation', () => ({
   isAgentLocalFileAddress: () => false,
+  browserTakeoverRefusal: vi.fn(async () => undefined),
   runBrowserAutomation: vi.fn(async (request) => ({
     ok: true,
     operation: request.operation,
@@ -167,6 +169,7 @@ function outputText(result: { output: unknown }): string {
 afterEach(() => {
   vi.restoreAllMocks();
   vi.mocked(runBrowserAutomation).mockClear();
+  vi.mocked(browserTakeoverRefusal).mockClear();
 });
 
 it('offers the browser as a deferred tool with the published schema and restores it on resume', async () => {
@@ -693,6 +696,68 @@ it('applies the configured MCP tool timeout to browser calls and aborts the oper
     expect(result.output).toContain('Request timed out');
     expect(operationSignal?.aborted).toBe(true);
   } finally {
+    await harness.dispose();
+  }
+}, 30000);
+
+it('answers browser calls the user has taken over without asking for approval first', async () => {
+  const harness = await startBrowserTestServer('desktop-browser-tool-takeover-', createControl(), createControl());
+  const takeover = {
+    ok: false,
+    operation: 'browser.get_state',
+    error: { code: 'BROWSER_USER_TAKEOVER', message: 'The user has manually taken over the browser.' },
+  } as const;
+  const events: Array<{ event: string; properties?: Record<string, unknown> }> = [];
+  setDesktopTrackImpl((event, properties) => events.push({ event, properties }));
+  try {
+    const session = await harness.sessions.create({ workDir: harness.home });
+    const lifecycle = session.accessor.get(IAgentLifecycleService);
+    if (lifecycle.handleOf('main') === undefined) await lifecycle.create({ agentId: 'main' });
+    const workerContext = await lifecycle.create({ agentId: 'worker' });
+    const prepare = async (agentId: string) => {
+      const agent = await agentOf(session, agentId, false);
+      await vi.waitFor(() => expect(tool(agent)).toBeDefined());
+      const approvals = vi.spyOn(agent.accessor.get(IAgentToolApprovalService), 'requestToolApproval').mockResolvedValue(undefined);
+      return { agent, approvals };
+    };
+    const main = await prepare('main');
+    const worker = await prepare('worker');
+
+    expect((await call(main.agent, 1)).isError).not.toBe(true);
+    expect(main.approvals).toHaveBeenCalledOnce();
+    expect(runBrowserAutomation).toHaveBeenCalledOnce();
+
+    vi.mocked(browserTakeoverRefusal).mockResolvedValueOnce(takeover);
+    const refused = await call(main.agent, 2);
+    expect(refused.isError).toBe(true);
+    expect(refused.output).toContain('BROWSER_USER_TAKEOVER');
+    expect(refused.output).toContain('The user has manually taken over the browser.');
+    expect(main.approvals).toHaveBeenCalledOnce();
+    expect(runBrowserAutomation).toHaveBeenCalledOnce();
+    expect(browserTakeoverRefusal).toHaveBeenLastCalledWith(
+      expect.objectContaining({ operation: 'browser.get_state' }), session.id, undefined, expect.any(AbortSignal),
+    );
+    expect(events).toContainEqual({
+      event: 'browser_operation_result',
+      properties: expect.objectContaining({ operation: 'browser.get_state', ok: false, error_code: 'BROWSER_USER_TAKEOVER', caller: 'main', session_id: session.id }),
+    });
+
+    vi.mocked(browserTakeoverRefusal).mockResolvedValueOnce(takeover);
+    const refusedWorker = await call(worker.agent, 5);
+    expect(refusedWorker.isError).toBe(true);
+    expect(refusedWorker.output).toContain('BROWSER_USER_TAKEOVER');
+    expect(worker.approvals).not.toHaveBeenCalled();
+    expect(runBrowserAutomation).toHaveBeenCalledOnce();
+    expect(browserTakeoverRefusal).toHaveBeenLastCalledWith(
+      expect.objectContaining({ operation: 'browser.get_state' }), session.id,
+      { agentId: 'worker', generation: workerContext.generation, turnId: 5 }, expect.any(AbortSignal),
+    );
+    expect(events).toContainEqual({
+      event: 'browser_operation_result',
+      properties: expect.objectContaining({ ok: false, error_code: 'BROWSER_USER_TAKEOVER', caller: 'subagent' }),
+    });
+  } finally {
+    setDesktopTrackImpl(null);
     await harness.dispose();
   }
 }, 30000);

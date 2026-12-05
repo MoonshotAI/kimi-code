@@ -5,7 +5,7 @@ import {
   asBrowserRunRequest,
   BROWSER_OPERATIONS,
 } from '../../shared/browser-automation';
-import { isAgentLocalFileAddress, runBrowserAutomation } from './browser-automation';
+import { browserTakeoverRefusal, isAgentLocalFileAddress, runBrowserAutomation } from './browser-automation';
 import type { BrowserOperationErrorCode, BrowserOperationResultEvent } from '../diagnostics/telemetry-events';
 import { trySendDesktopEvent } from '../diagnostics/track';
 import { BROWSER_RUN_TOOL_SCHEMA } from './browser-tool-schema';
@@ -139,6 +139,40 @@ function refusal(text: string): DesktopBrowserToolResult {
   return { content: [{ type: 'text', text }], isError: true };
 }
 
+function trackBrowserOperation(
+  operation: BrowserOperationResultEvent['operation'],
+  errorCode: BrowserOperationErrorCode | undefined,
+  startedAt: number,
+  caller: BrowserOperationResultEvent['caller'],
+  sessionId: string,
+): void {
+  try {
+    trySendDesktopEvent('browser_operation_result', {
+      operation,
+      ok: errorCode === undefined,
+      ...(errorCode === undefined ? {} : { error_code: errorCode }),
+      duration_ms: Date.now() - startedAt,
+      caller,
+      session_id: sessionId,
+    });
+  } catch {}
+}
+
+export async function refuseDesktopBrowserToolAfterTakeover(
+  access: Pick<DesktopBrowserAccess, 'allows'>,
+  request: DesktopBrowserToolRequest,
+): Promise<DesktopBrowserToolResult | undefined> {
+  const { sessionId, args, run, signal } = request;
+  if (!access.allows(sessionId)) return undefined;
+  const input = asBrowserRunRequest(args, { isLocalFileAddress: isAgentLocalFileAddress });
+  if (input === null) return undefined;
+  const startedAt = Date.now();
+  const result = await browserTakeoverRefusal(input, sessionId, run, signal);
+  if (result === undefined) return undefined;
+  trackBrowserOperation(result.operation, result.error?.code ?? 'INTERNAL_ERROR', startedAt, run === undefined ? 'main' : 'subagent', sessionId);
+  return refusal(formatBrowserToolResult(result));
+}
+
 export async function runDesktopBrowserTool(access: DesktopBrowserAccess, request: DesktopBrowserToolRequest): Promise<DesktopBrowserToolResult> {
   const { sessionId, args, signal } = request;
   const startedAt = Date.now();
@@ -177,15 +211,6 @@ export async function runDesktopBrowserTool(access: DesktopBrowserAccess, reques
     }
     return { content, isError: !result.ok };
   } finally {
-    try {
-      trySendDesktopEvent('browser_operation_result', {
-        operation,
-        ok: errorCode === undefined,
-        ...(errorCode === undefined ? {} : { error_code: errorCode }),
-        duration_ms: Date.now() - startedAt,
-        caller,
-        session_id: sessionId,
-      });
-    } catch {}
+    trackBrowserOperation(operation, errorCode, startedAt, caller, sessionId);
   }
 }
