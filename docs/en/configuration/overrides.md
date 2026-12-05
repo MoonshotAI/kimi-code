@@ -60,7 +60,7 @@ For the full list of credential key names, see [Environment variables: provider 
 
 ## Command-line options
 
-Options passed at startup override the user config file for the current session (unless restricted by [organization-managed policy](./config-files.md#organization-managed-policy)):
+Options passed at startup override the user config file for the current session, except where restricted by [organization-managed policy](./config-files.md#organization-managed-policy).
 
 | Option | Effect |
 | --- | --- |

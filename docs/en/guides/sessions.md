@@ -1,6 +1,6 @@
 # Sessions and context
 
-Kimi Code CLI persists every conversation as a "session" — storing message history and metadata so you can close the terminal and pick up right where you left off. This page covers how to resume sessions, manage context, and export or fork sessions.
+Kimi Code CLI persists every conversation as a "session" — storing message history and metadata so you can close the terminal and pick up right where you left off. This page covers how to resume and fork sessions, work in isolated Git worktrees, manage context, and export sessions.
 
 ## Session storage
 
@@ -93,6 +93,55 @@ Forking does not switch you away: you stay in the original session and the conve
 
 After forking, the CLI prints a ready-to-run `kimi --resume` command (also copied to the clipboard) so you can enter the fork directly from a new terminal process.
 
+## Isolating work in a Git worktree
+
+A Git worktree is an extra, independent checkout linked to the same Git repository. When several sessions need to edit the same repository at once, run each one in its own worktree so uncommitted changes do not overwrite each other and you do not have to switch branches back and forth. `/fork` copies the conversation but stays in the same directory; use a worktree when you also need an isolated working directory.
+
+### Managing worktrees in the TUI with `/worktree`
+
+Run `/worktree` in a local Git repository to list, create, switch into, and delete worktrees for the current repository. When your current session already has an ongoing conversation, creating a new worktree lets you move that session into the new worktree or start a fresh session, while uncommitted file changes remain in the original checkout.
+
+### Starting in a worktree from the CLI with `kimi -w`
+
+Run `kimi -w` or `kimi --worktree` inside a local Git repository to create a managed worktree under `$KIMI_CODE_HOME/worktrees/` and start working there. Because managed worktrees live under your Kimi data directory, they never add untracked folders to your repository and require no `.gitignore` changes.
+
+```sh
+# Create from the current HEAD with an auto-generated name (for example, 1202-kimi)
+kimi -w
+
+# Choose a name
+kimi -w fix-auth
+
+# Start from a specific branch, tag, or commit
+kimi -w fix-auth --worktree-base main
+```
+
+New worktrees start on a detached HEAD rather than a local branch, so they do not occupy existing branches or copy uncommitted edits from the source checkout.
+
+`-w` also works in non-interactive [print mode](../reference/kimi-command.md#print-mode):
+
+```sh
+kimi -p "Fix the login retry logic and run the tests" -w fix-auth
+```
+
+Print mode keeps the worktree when it finishes and prints its path so you can inspect or remove it later.
+
+### Copying ignored files
+
+Git worktrees only include tracked files by default. To copy local files ignored by `.gitignore` into each new worktree, create `.worktreeinclude` at the repository root using `.gitignore` syntax. You can commit this file to share it with your team.
+
+```text
+.env
+.env.local
+config/local.json
+```
+
+Only Git-ignored files are copied, and existing files in the new worktree are never overwritten.
+
+### Cleanup when exiting
+
+When exiting the TUI from a managed worktree that is not open in another window, Kimi Code CLI prompts you to keep or delete it, defaulting to keep.
+
 ## Exporting a session
 
 Use `kimi export` to package a session as a ZIP file — useful for sharing, archiving, or filing a bug report:
@@ -136,5 +185,5 @@ Conversion runs locally: the original session files are not changed and no model
 
 ## Next steps
 
-- [Data locations](../configuration/data-locations.md) — full directory layout for session files
-- [kimi command reference](../reference/kimi-command.md) — complete parameter reference for `--continue`, `--session`, `export`, and other commands
+- [Data locations](../configuration/data-locations.md) — full directory layout for session files and managed worktrees
+- [kimi command reference](../reference/kimi-command.md) — complete parameter reference for `--continue`, `--session`, `-w`, `export`, and other commands

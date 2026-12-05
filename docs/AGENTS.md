@@ -10,8 +10,8 @@
 
 - 两个语言版本分别放在 `docs/en/` 和 `docs/zh/` 下，路径和文件名互为镜像。
 - 主要栏目（导航栏 + 侧边栏）如下：
-  - Guides 包含 getting-started、migration、use-cases、interaction、sessions、worktrees、tower、web、remote-control、remote-environment。
-  - Customization: mcp, skills, plugins, agents, hooks, ides, other-agents, themes
+  - Guides 包含 getting-started、migration、use-cases、interaction、sessions、tower、web、remote-control、remote-environment。
+  - Customization: mcp, skills, plugins, agents, hooks, themes, ides, other-agents
   - Configuration: config-files, providers, overrides, env-vars, data-locations
   - Reference: kimi-command, tools, slash-commands, keyboard
   - Release notes: changelog
@@ -32,6 +32,9 @@
 
 重写页面之前，一定要：（1）弄清原页面为什么是现在这种结构，（2）找出读者真正需要知道什么，（3）勾勒出章节结构，然后（4）填充内容。跳过第 1–3 步，就会在调整格式的过程中丢掉内容。
 
+- **结论先行（金字塔原理）**：每个页面和每个小节先给结论——读者能完成什么、规则是什么——再按同一维度分组展开支撑要点，最后放参数和边界细节。并列小节按读者的任务顺序或同一概念的分类排列，不要把松散相关的功能堆在一起。
+- **括号只放必要事实**：删掉括号里的枚举举例和循环解释（如 `按字典序（A–Z、a–z、数字）排序`、`glob（glob 过滤）`）；默认值、权限数字、路径规则、版本范围等事实保留。不能帮助读者操作、判断或排错的细节直接省略，不要塞进括号。
+
 ## 读者
 
 Kimi Code 文档面向两类有重叠的读者。写作时要同时照顾这两类读者。
@@ -46,9 +49,9 @@ Kimi Code 文档面向两类有重叠的读者。写作时要同时照顾这两�
 - 技术用户：5 分钟内完成一项任务，没有废话。
 - 非技术用户：靠复制粘贴就能配出一套能用的环境，并大致明白它做了什么，不需要理解底层机制。
 
-**术语规则**：术语第一次出现时，在括号里加一句通俗的解释。之后正常使用这个术语。
+**术语规则**：技术术语默认直接写。只有不解释就无法进行下一步时，在第一次出现时用一个短分句或链接给出白话解释，同页只解释一次；不要一律塞进括号，也不要用括号枚举举例。
 
-> 示例：`stdin` (the channel a program reads input from), `exit code` (the status number a program returns when it finishes; 0 means success).
+> 示例：`stdin` 是程序读取外部输入的通道；`exit code` 为 `0` 表示成功。已经有专门章节解释的术语直接加链接。
 
 ## 命名约定
 

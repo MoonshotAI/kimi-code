@@ -16,9 +16,18 @@ The config file path then becomes `$KIMI_CODE_HOME/config.toml`. Regardless of w
 TOML field names always use snake_case, for example `default_model` and `max_context_size`. If a key contains `.`, you must quote it (for example `[models."gpt-4.1"]`); otherwise TOML treats `.` as a nested table separator.
 :::
 
-### When a section is invalid
+### Behavior when a section is invalid
 
-If a section fails validation, for example `rules` under `[permission]` is a string instead of a list of rules, Kimi Code ignores what that whole section now says and keeps running. Which values apply depends on when the section broke: if it was already invalid at startup, the section uses its defaults; if you break a section that was valid while Kimi Code is running, it keeps using the last valid version of that section until you fix the file. After a restart, a section that is still invalid uses its defaults. A warning names the section and the key at fault, such as `Ignored invalid config section [permission]: rules[0]: Invalid input: expected object, received string`. The terminal UI prints it in the conversation at startup and when you break the file while it is running; the desktop app and the web UI show it as a notice that stays until you close it.
+When a configuration section fails validation, for example when `rules` under `[permission]` is a string instead of a list of rules, Kimi Code ignores that section's current content and keeps running. It also emits a warning naming the section and key, such as `Ignored invalid config section [permission]: rules[0]: Invalid input: expected object, received string`.
+
+The value that takes effect depends on when the section became invalid.
+
+| When it became invalid | Effective value |
+| --- | --- |
+| Already invalid at startup | Uses the section's default values |
+| A previously valid section is edited into an invalid state at runtime | Keeps the section's last valid content until fixed; if still invalid after a restart, falls back to the default values |
+
+The terminal UI shows the warning in the conversation at startup and when a running edit breaks the file. The desktop app and web UI show a notice until you dismiss it.
 
 ## Complete example
 
@@ -755,87 +764,11 @@ Besides `local.toml`, the project `.kimi-code/` directory can also hold `mcp.jso
 
 ## Organization-managed policy
 
-IT administrators can enforce organization-wide configuration, instructions, hooks, MCP servers, managed plugins, and allow/deny constraints from an OS-level administrator directory (for example, deployed through MDM, a device-management tool that pushes files to employee machines). Kimi Code only reads from this directory and never writes to it. See [Organization-managed policy](./managed-policy.md) for the full field and behavior reference.
+IT administrators can use an OS-level administrator directory to deploy configuration, organization instructions, hooks, MCP servers, managed plugins, and allow or deny constraints to employee devices with tools such as MDM. Kimi Code only reads from this directory and never writes to it.
 
-The managed root directory depends on the platform:
+`config.toml` and `config.d/*.toml` in the managed directory override user configuration, environment variables, and runtime settings at the highest priority, with `[[hooks]]` and `[[permission.rules]]` evaluated ahead of user rules. `policy.toml` can further restrict available models, permission modes, hooks, tools, MCP servers, and plugins. When managed policy pins or blocks a model or permission mode, command-line flags and UI switches are rejected with `Blocked by managed policy`.
 
-| Platform | Default directory |
-| --- | --- |
-| macOS | `/Library/Application Support/Kimi/Code/` |
-| Linux | `/etc/kimi/code/` |
-| Windows | `C:\Program Files\Kimi\Code\` |
-
-This path is fixed per operating system and cannot be changed through environment variables or user configuration, preventing regular users from redirecting lookups to an empty directory to bypass enforcement. When the directory does not exist, Kimi Code behaves exactly as before.
-
-### Managed files
-
-| File | Purpose |
-| --- | --- |
-| `config.toml` | Highest-priority configuration values, using the same snake_case schema as the user `config.toml` |
-| `config.d/*.toml` | Additional configuration fragments, merged in file-name order after `config.toml` |
-| `policy.toml` | Allow/deny constraints for models, permission modes, hooks, tools, MCP servers, and plugins |
-| `AGENTS.md` | Organization instructions appended to the end of the system prompt |
-| `rules/*.md` | Extra instruction fragments, appended in file-name order after `AGENTS.md` |
-| `mcp.json` | Read-only `managed` MCP source (`{ "mcpServers": { ... } }`) that outranks every other MCP source |
-| `plugins/<dir>/` | Read-only managed plugin packages (`kimi.plugin.json` or `.kimi-plugin/plugin.json`) that shadow same-ID user plugins and cannot be disabled or removed |
-
-Configuration values from the managed `config.toml` and `config.d/*.toml` override the user `config.toml`, environment-variable overrides, and runtime settings. Two sections are additive instead of replacing user arrays: `[[hooks]]` run before user and plugin hooks, and `[[permission.rules]]` are evaluated before all other permission rules.
-
-Managed `AGENTS.md` and `rules/*.md` (up to 64 KB combined) are appended at request time to every main-agent and subagent turn; internal operations such as context compaction and session-title generation skip them. They are never baked into the saved session snapshot, so editing them takes effect on the next turn and when resuming an older session.
-
-Servers in `mcp.json` join session startup as the read-only `managed` source, even when the project is untrusted, and cannot be disabled or overwritten by users. A same-named server from a lower-priority source does not start; setting an entry to `{ "enabled": false }` blocks that server name across all other sources. Relative `cwd` values for `stdio` servers resolve against the managed root directory.
-
-### `policy.toml` constraints
-
-`policy.toml` restricts which values users and lower-priority sources may select. String lists accept exact names or `*` wildcards. Unknown sections or keys are ignored with a startup warning, while invalid types or values on known keys fail startup.
-
-```toml
-[models]
-allowed_providers = ["kimi"]
-allowed_models = ["kimi-code/*"]
-denied_models = ["*/legacy-*"]
-
-[permission]
-allowed_modes = ["manual", "yolo"]
-allow_managed_rules_only = true
-
-[hooks]
-allow_managed_only = false
-disabled = ["Notification"]
-
-[tools]
-disabled = ["FetchURL"]
-
-[mcp]
-allow_managed_only = false
-allowed_servers = ["org-*"]
-denied_servers = ["org-legacy-*"]
-
-[plugins]
-allow_managed_only = false
-allowed_plugins = ["acme-*"]
-denied_plugins = ["acme-legacy-*"]
-```
-
-| Section | Fields | Effect |
-| --- | --- | --- |
-| `[models]` | `allowed_providers`, `allowed_models`, `denied_models` | Restricts providers (matched by provider name or type) and models (matched by alias or model ID) |
-| `[permission]` | `allowed_modes`, `allow_managed_rules_only` | Restricts permission modes; `allow_managed_rules_only = true` ignores `allow` rules from non-managed sources and prior session approvals |
-| `[hooks]` | `allow_managed_only`, `disabled` | `allow_managed_only = true` runs only managed hooks; `disabled` turns off listed hook events |
-| `[tools]` | `disabled` | Hides and blocks the listed tools (same matching rules as `[tools] disabled` in `config.toml`) |
-| `[mcp]` | `allow_managed_only`, `allowed_servers`, `denied_servers` | `allow_managed_only = true` blocks all non-managed MCP sources (managed plugin MCP servers stay active); `allowed_servers` and `denied_servers` filter server names across every source |
-| `[plugins]` | `allow_managed_only`, `allowed_plugins`, `denied_plugins` | `allow_managed_only = true` loads only managed plugins and blocks automatic capability installs; `allowed_plugins` and `denied_plugins` filter plugin IDs across every source |
-
-### Trust checks and session resume
-
-To prevent local users from tampering with policy, every managed directory and file must be owned by an administrator and must not be writable by regular users:
-
-- **macOS and Linux**: owned by `root` (`uid 0`), not symbolic links, and without group/other write permission (for example, `755` for directories and `644` for files).
-- **Windows**: owned by `SYSTEM` or `Administrators`, not symbolic links or reparse points, and without write, modify, or delete access for non-administrator accounts.
-
-Files or subdirectories that fail these checks are skipped with a warning naming the path. If a trusted file cannot be read or fails TOML, JSON, or schema validation (or the combined instructions exceed 64 KB), startup fails with an error naming the file.
-
-When the managed `config.toml` sets `default_model` or `default_permission_mode`, or `policy.toml` restricts them, users cannot switch to a disallowed model or permission mode through `-m`, `--yolo`, `--auto`, `/model`, or subagent settings; attempts are rejected with `Blocked by managed policy`. Resuming or forking an older session re-validates its saved model, permission mode, tools, and rules against the current policy: disallowed values fall back to the managed default (or `manual` when no permission mode is pinned) with a warning, and resume fails if no allowed model is available.
+See [Organization-Managed Policy](./managed-policy.md) for managed directory locations, all managed files, the field list, trust checks, and failure semantics.
 
 ## Next steps
 

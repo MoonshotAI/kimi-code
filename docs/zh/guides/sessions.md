@@ -1,6 +1,6 @@
 # 会话与上下文
 
-Kimi Code CLI 把每次对话持久化为一个「会话」，保留消息历史和元数据，可以随时关闭终端后再回来继续。本页介绍如何恢复会话、管理上下文，以及导出和派生会话。
+Kimi Code CLI 把每次对话持久化为一个「会话」，保留消息历史和元数据，可以随时关闭终端后再回来继续。本页介绍如何恢复和派生会话、在独立 Git worktree 中并行工作、管理上下文，以及导出会话。
 
 ## 会话存储
 
@@ -93,6 +93,55 @@ fork 后你仍停留在原会话，对话不受影响、可以直接继续；派
 
 fork 完成后，CLI 会打印一条可直接运行的 `kimi --resume` 命令（并自动复制到剪贴板），方便你在新终端进程中直接进入派生会话。
 
+## 在 Git worktree 中隔离工作目录
+
+Git worktree 是同一个 Git 仓库额外检出的独立工作目录。多个会话需要同时修改同一个仓库时，可以放在各自的工作树中并行推进，互不覆盖未提交的改动，也不必来回切换分支。`/fork` 只复制对话、仍在原目录工作；需要隔离代码目录时使用工作树。
+
+### 在 TUI 中用 `/worktree` 管理
+
+在本地 Git 仓库中运行 `/worktree`，可以查看、创建、切换和删除当前仓库的工作树。如果当前会话已经开始对话，新建工作树时可以直接将当前会话搬过去继续推进，也可以开启全新会话；原工作树中未提交的文件改动仍保留在原处。
+
+### 在 CLI 中用 `kimi -w` 启动
+
+在本地 Git 仓库中运行 `kimi -w` 或 `kimi --worktree`，Kimi Code CLI 会在 `$KIMI_CODE_HOME/worktrees/` 下新建一个独立工作树并直接进入工作。工作树存放在 Kimi 数据目录下，不会在项目仓库里留下未跟踪目录，无需修改 `.gitignore`。
+
+```sh
+# 从当前 HEAD 创建，自动生成名称（如 1202-kimi）
+kimi -w
+
+# 指定名称
+kimi -w fix-auth
+
+# 从指定分支、标签或提交创建
+kimi -w fix-auth --worktree-base main
+```
+
+新工作树默认从当前提交以分离头指针检出，不占用现有分支，也不带入原目录未提交的改动。
+
+`-w` 同样支持非交互式 [print 模式](../reference/kimi-command.md#print-模式)：
+
+```sh
+kimi -p "修复登录重试逻辑并运行测试" -w fix-auth
+```
+
+print 模式结束后会保留工作树，并在终端输出其路径，方便后续查看或清理。
+
+### 复制被忽略的文件
+
+Git worktree 默认只包含已跟踪文件。如需将 `.gitignore` 忽略的本地文件复制到新工作树，可在仓库根目录创建 `.worktreeinclude`，并用 `.gitignore` 语法列出要复制的文件。这个文件可以提交到仓库与团队共享。
+
+```text
+.env
+.env.local
+config/local.json
+```
+
+仅复制被 Git 忽略的文件，不会覆盖新工作树中已有的文件。
+
+### 退出时的清理
+
+从托管工作树退出 TUI 时，如果该工作树未被其他窗口使用，会弹出确认面板，由你决定保留还是删除，默认保留。
+
 ## 导出会话
 
 用 `kimi export` 把会话打包为 ZIP，适合分享、归档或提交问题反馈：
@@ -136,5 +185,5 @@ kimi import-sessions
 
 ## 下一步
 
-- [数据路径](../configuration/data-locations.md) — 会话文件的完整目录结构说明
-- [kimi 命令](../reference/kimi-command.md) — `--continue`、`--session`、`export` 等命令的完整参数参考
+- [数据路径](../configuration/data-locations.md) — 会话文件与托管工作树的目录结构说明
+- [kimi 命令](../reference/kimi-command.md) — `--continue`、`--session`、`-w`、`export` 等命令的完整参数参考

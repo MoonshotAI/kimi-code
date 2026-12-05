@@ -507,7 +507,7 @@ Plugins have a limited loading scope. The following operations do not occur duri
 - MCP servers of enabled plugins start after `/reload` or in new sessions and can be disabled at any time from `/plugins`
 - Broken manifests or unsafe paths appear in `/plugins info <id>` diagnostics and do not affect other sessions
 
-IT administrators can also deploy read-only organization-managed plugins under `plugins/<dir>/` in the OS-level managed directory: they shadow same-ID user plugins, users cannot disable, remove, or override their MCP servers, and `policy.toml [plugins]` can restrict machines to managed plugins only. See [Organization-managed policy](../configuration/managed-policy.md#managed-plugins-plugins).
+IT administrators can also deploy read-only organization-managed plugins under `plugins/<dir>/` in the OS-level managed directory: they shadow same-ID user plugins, users cannot disable, remove, or override their MCP servers, and `policy.toml [plugins]` can restrict machines to managed plugins only. See [Organization-managed policy](../configuration/managed-policy.md#managed-plugins).
 
 ## Next steps
 
