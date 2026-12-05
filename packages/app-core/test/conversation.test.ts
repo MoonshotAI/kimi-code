@@ -21,6 +21,7 @@ import {
   type ConversationView,
   type NotificationItem,
   type PlanReviewDisplay,
+  type ReasoningItem,
   type ToolCallItem,
   type UserMessageItem,
 } from '../src/conversation';
@@ -69,6 +70,23 @@ const answer = (id: string, text: string, status: 'running' | 'ended' = 'ended')
   step_index: 1,
   created_at: AT,
   text,
+});
+
+const reasoning = (
+  id: string,
+  text: string,
+  status: 'running' | 'ended' = 'ended',
+  extra: Partial<ReasoningItem> = {},
+): ReasoningItem => ({
+  type: 'reasoning',
+  item_id: id,
+  status,
+  outcome: status === 'ended' ? 'completed' : undefined,
+  step_index: 1,
+  created_at: AT,
+  started_at: AT,
+  text,
+  ...extra,
 });
 
 const tool = (id: string, extra: Partial<ToolCallItem> = {}): ToolCallItem => ({
@@ -812,5 +830,79 @@ describe('conversationToTurns', () => {
     expect(after[0]).toBe(before[0]);
     expect(after[1]).toBe(before[1]);
     expect(after[3]).not.toBe(before[3]);
+  });
+
+  describe('streaming thinking clock', () => {
+    const DAEMON_AT = '2026-01-01T00:00:00.000Z';
+
+    it('starts running reasoning from the local first sight instead of the daemon clock', () => {
+      const projector = createConversationProjector();
+      const options = { sessionId: 's' };
+      const before = Date.now();
+      const turns = projector(
+        [
+          turn(
+            0,
+            [opener('p0', 'hi'), reasoning('r0', 'thinking', 'running', { started_at: DAEMON_AT })],
+            running,
+          ),
+        ],
+        options,
+      );
+      const blocks = turns[1]?.blocks;
+      expect(blocks).toHaveLength(1);
+      const block = blocks?.[0] as {
+        kind: string;
+        thinking: string;
+        streaming?: boolean;
+        startedAt: string;
+      };
+      expect(block).toMatchObject({ kind: 'thinking', thinking: 'thinking', streaming: true });
+      expect(block.startedAt).not.toBe(DAEMON_AT);
+      const startedAt = Date.parse(block.startedAt);
+      expect(startedAt).toBeGreaterThanOrEqual(before);
+      expect(startedAt).toBeLessThanOrEqual(Date.now());
+    });
+
+    it('keeps the first local start across streaming deltas', () => {
+      const projector = createConversationProjector();
+      const options = { sessionId: 's' };
+      const first = projector(
+        [
+          turn(
+            0,
+            [opener('p0', 'hi'), reasoning('r0', 'one', 'running', { started_at: DAEMON_AT })],
+            running,
+          ),
+        ],
+        options,
+      );
+      const firstBlocks = first[1]?.blocks;
+      const firstBlock = firstBlocks?.[0] as { startedAt: string };
+      const firstStartedAt = firstBlock.startedAt;
+      const merged = projector(
+        [
+          turn(
+            0,
+            [
+              opener('p0', 'hi'),
+              reasoning('r0', 'one and a half', 'running', { started_at: DAEMON_AT }),
+              reasoning('r1', 'two', 'running', { started_at: '2026-01-01T00:00:02.000Z' }),
+            ],
+            running,
+          ),
+        ],
+        options,
+      );
+      expect(merged[1]?.blocks).toEqual([
+        {
+          kind: 'thinking',
+          thinking: 'one and a half\ntwo',
+          streaming: true,
+          startedAt: firstStartedAt,
+          durationMs: undefined,
+        },
+      ]);
+    });
   });
 });
