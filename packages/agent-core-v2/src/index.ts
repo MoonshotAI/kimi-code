@@ -609,6 +609,7 @@ export * from '#/app/auth/auth';
 export * from '#/app/auth/authService';
 export * from '#/app/businessSystemPrompt/businessSystemPrompt';
 export * from '#/app/businessSystemPrompt/businessSystemPromptService';
+export * from '#/app/recommendedEffort/recommendedEffortService';
 export * from '#/app/auth/feedback';
 import '#/app/auth/feedbackService';
 export * from '#/app/region/region';

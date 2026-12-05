@@ -1,10 +1,15 @@
 import { z } from 'zod';
 
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
+import {
+  CLIENT_CONFIG_FETCH_TIMEOUT_MS,
+  fetchClientConfigResponse,
+  type FetchClientConfigOptions,
+} from '#/app/clientConfig/managedClientConfig';
 
 export const BUSINESS_SYSTEM_PROMPT_CONFIG_NAME = 'business_system_prompt';
 export const BUSINESS_SYSTEM_PROMPT_MAX_LENGTH = 3_000;
-export const BUSINESS_SYSTEM_PROMPT_FETCH_TIMEOUT_MS = 5_000;
+export const BUSINESS_SYSTEM_PROMPT_FETCH_TIMEOUT_MS = CLIENT_CONFIG_FETCH_TIMEOUT_MS;
 
 const businessSystemPromptResponseSchema = z.object({
   name: z.literal(BUSINESS_SYSTEM_PROMPT_CONFIG_NAME),
@@ -23,13 +28,7 @@ export type BusinessSystemPromptRefreshReason =
   | 'session-created'
   | 'identity-changed';
 
-export interface FetchBusinessSystemPromptOptions {
-  readonly baseUrl: string;
-  readonly accessToken: string;
-  readonly headers?: Readonly<Record<string, string>>;
-  readonly signal?: AbortSignal;
-  readonly fetchImpl?: typeof fetch;
-}
+export type FetchBusinessSystemPromptOptions = FetchClientConfigOptions;
 
 export interface IBusinessSystemPromptService {
   readonly _serviceBrand: undefined;
@@ -54,29 +53,6 @@ export function parseBusinessSystemPromptResponse(value: unknown): BusinessSyste
 export async function fetchBusinessSystemPrompt(
   options: FetchBusinessSystemPromptOptions,
 ): Promise<BusinessSystemPromptFetchOutcome> {
-  const fetchImpl = options.fetchImpl ?? fetch;
-  const timeoutSignal = AbortSignal.timeout(BUSINESS_SYSTEM_PROMPT_FETCH_TIMEOUT_MS);
-  const signal = options.signal === undefined
-    ? timeoutSignal
-    : AbortSignal.any([options.signal, timeoutSignal]);
-  try {
-    const response = await fetchImpl(
-      `${options.baseUrl.replace(/\/+$/, '')}/client_configs`,
-      {
-        method: 'POST',
-        headers: {
-          ...options.headers,
-          accept: 'application/json',
-          'content-type': 'application/json',
-          authorization: `Bearer ${options.accessToken}`,
-        },
-        body: JSON.stringify({ name: BUSINESS_SYSTEM_PROMPT_CONFIG_NAME }),
-        signal,
-      },
-    );
-    if (!response.ok) return { kind: 'failure' };
-    return parseBusinessSystemPromptResponse(await response.json());
-  } catch {
-    return { kind: 'failure' };
-  }
+  const response = await fetchClientConfigResponse(BUSINESS_SYSTEM_PROMPT_CONFIG_NAME, options);
+  return response === undefined ? { kind: 'failure' } : parseBusinessSystemPromptResponse(response);
 }

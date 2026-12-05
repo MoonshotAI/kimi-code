@@ -101,7 +101,7 @@ await test('a hand-written config service counts unless the file is a listed cli
   const counts = countLegacyDoubles([
     { file: 'packages/kap-server/test/clientConfigs.test.ts', text: stub },
     { file: 'packages/product/test/client-configs.test.ts', text: stub },
-    { file: 'apps/kimi-code/test/utils/recommended-effort-config.test.ts', text: stub },
+    { file: 'apps/kimi-code/test/utils/model-switch-confirm-config.test.ts', text: stub },
     {
       file: 'packages/kap-server/test/openapi.test.ts',
       text: "expect(docPaths['/api/v1/client_configs']).toBeUndefined();\nenv: { KIMI_CODE_BASE_URL: services.baseUrl },\nvi.stubEnv('KIMI_CODE_BASE_URL', `${services.origin}/coding/v1`);",

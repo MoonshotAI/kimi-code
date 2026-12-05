@@ -38,7 +38,6 @@ export const KIMI_CLIENT_PROTOCOL_TESTS = new Map([
   ['packages/product/test/client-configs.test.ts', 'ClientConfigClient tests its own request, envelope, cache and region handling'],
   ['packages/product/test/survey-popup-config.test.ts', 'the survey popup config tests how its client parses the client_configs envelope'],
   ['apps/kimi-code/test/utils/model-switch-confirm-config.test.ts', 'the CLI tests how it parses the model_switch_confirm envelope'],
-  ['apps/kimi-code/test/utils/recommended-effort-config.test.ts', 'the CLI tests how it parses the effort_switch_confirm envelope'],
 ]);
 
 export const REMOTE_CONTROL_CLIENT_PROTOCOL_TESTS = new Map([
