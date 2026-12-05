@@ -298,3 +298,6 @@ tests/e2e/scenarios/errors/failed-turn-stays-failed-after-restart.spec.ts
 # suite it extends have nothing to exercise here.
 packages/app-components/test/highlightedCodeCopy.test.ts
 apps/desktop/tests/renderer/panelFileSelectAll.test.ts
+# Upstream #5457 terminal select-all renderer suite: this fork has no renderer
+# terminal-instance test harness for the menu shortcut path.
+apps/desktop/tests/renderer/terminalMenuSelectAll.test.ts

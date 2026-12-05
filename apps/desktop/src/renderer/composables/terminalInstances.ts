@@ -9,6 +9,17 @@ export interface TerminalInstance {
 const instances = new Map<string, { instance: TerminalInstance; owner: symbol | null }>();
 const moving = new Set<string>();
 
+export function selectAllTerminalIn(target: Element): boolean {
+  for (const { instance } of instances.values()) {
+    const el = instance.term.element;
+    if (el?.contains(target)) {
+      instance.term.selectAll();
+      return true;
+    }
+  }
+  return false;
+}
+
 export function registerTerminalInstance(id: string, instance: TerminalInstance, owner: symbol): void {
   instances.set(id, { instance, owner });
 }
