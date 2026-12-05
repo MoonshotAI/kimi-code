@@ -1,8 +1,7 @@
-import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { lstatSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -62,56 +61,44 @@ function startBash(cwd: string, script: string, timeoutMs: number): BashRun {
 
 describe.skipIf(process.platform !== 'win32')('DIAG Windows probes', () => {
   it('mkfifo semantics', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'diag-fifo-'));
-    try {
-      log(`fifo where mkfifo=${JSON.stringify(spawnSync('where', ['mkfifo'], { encoding: 'utf8' }).stdout)}`);
-      log(`fifo where bash=${JSON.stringify(spawnSync('where', ['bash'], { encoding: 'utf8' }).stdout)}`);
-
-      execFileSync('mkfifo', [join(dir, 'p1')]);
-      const stat = lstatSync(join(dir, 'p1'));
-      log(`fifo p1 lstat fifo=${stat.isFIFO()} file=${stat.isFile()} link=${stat.isSymbolicLink()} size=${stat.size} mode=${stat.mode.toString(8)}`);
-      if (stat.isFile()) log(`fifo p1 hex=${readFileSync(join(dir, 'p1')).subarray(0, 96).toString('hex')}`);
-      log(`fifo p1 ls ${await startBash(dir, 'ls -la p1; stat -c %F p1', 5_000).done}`);
-      log(`fifo p1 cat-alone ${await startBash(dir, 'cat p1; echo "[exit=$?]"', 4_000).done}`);
-
-      execFileSync('mkfifo', [join(dir, 'p2')]);
-      const reader2 = startBash(dir, 'cat p2; echo "[exit=$?]"', 6_000);
-      await pause(1_500);
-      log(`fifo p2 exited-before-node-write=${reader2.exited()}`);
-      await writeFile(join(dir, 'p2'), 'released\n');
-      log(`fifo p2 after-node-write ${await reader2.done}`);
-
-      execFileSync('mkfifo', [join(dir, 'p3')]);
-      const reader3 = startBash(dir, 'cat p3; echo "[exit=$?]"', 6_000);
-      await pause(1_500);
-      log(`fifo p3 exited-before-bash-write=${reader3.exited()}`);
-      log(`fifo p3 bash-write ${await startBash(dir, 'echo released > p3; echo "[exit=$?]"', 4_000).done}`);
-      log(`fifo p3 after-bash-write ${await reader3.done}`);
-
-      execFileSync('C:\\Program Files\\Git\\usr\\bin\\mkfifo.exe', [join(dir, 'p4')]);
-      const stat4 = lstatSync(join(dir, 'p4'));
-      log(`fifo p4(git mkfifo) lstat fifo=${stat4.isFIFO()} file=${stat4.isFile()} link=${stat4.isSymbolicLink()} size=${stat4.size}`);
-      log(`fifo p4 cat-alone ${await startBash(dir, 'stat -c %F p4; cat p4; echo "[exit=$?]"', 4_000).done}`);
-
-      const pipeName = `diag-gate-${process.pid}-${randomBytes(3).toString('hex')}`;
-      const server = createServer((socket) => {
-        setTimeout(() => {
-          socket.end('released\n');
-        }, 1_500);
-      });
-      await new Promise<void>((resolve) => {
-        server.listen(`\\\\.\\pipe\\${pipeName}`, resolve);
-      });
+    log(`fifo where mkfifo=${JSON.stringify(spawnSync('where', ['mkfifo'], { encoding: 'utf8' }).stdout)} sh=${JSON.stringify(spawnSync('where', ['sh'], { encoding: 'utf8' }).stdout)}`);
+    for (const base of ['C:\\', tmpdir()]) {
+      const dir = mkdtempSync(join(base, 'diag-fifo-'));
       try {
-        log(`npipe cat-slash ${await startBash(dir, `cat //./pipe/${pipeName}; echo "[exit=$?]"`, 6_000).done}`);
-        log(`npipe cat-backslash ${await startBash(dir, `cat '\\\\.\\pipe\\${pipeName}'; echo "[exit=$?]"`, 6_000).done}`);
+        const made = spawnSync('mkfifo', [join(dir, 'p1')], { encoding: 'utf8' });
+        log(`fifo [${dir}] mkfifo status=${made.status} err=${JSON.stringify(made.stderr)}`);
+        log(`fifo [${dir}] node readdir=${JSON.stringify(readdirSync(dir))}`);
+        log(`fifo [${dir}] cmd dir=${JSON.stringify(spawnSync('cmd', ['/c', 'dir', '/a', dir], { encoding: 'utf8' }).stdout.slice(-600))}`);
+        log(`fifo [${dir}] bash ls ${await startBash(dir, 'ls -la; for f in *; do stat -c "%F %n" "$f"; done', 5_000).done}`);
+        log(`fifo [${dir}] cat-p1-alone ${await startBash(dir, 'cat p1; echo "[exit=$?]"', 4_000).done}`);
+
+        const reader2 = startBash(dir, 'mkfifo p2 && cat p2; echo "[exit=$?]"', 8_000);
+        await pause(2_000);
+        log(`fifo [${dir}] p2 exited-before-bash-write=${reader2.exited()}`);
+        log(`fifo [${dir}] p2 bash-write ${await startBash(dir, 'echo released > p2; echo "[exit=$?]"', 4_000).done}`);
+        log(`fifo [${dir}] p2 after-bash-write ${await reader2.done}`);
+
+        const reader3 = startBash(dir, 'mkfifo p3 && cat p3; echo "[exit=$?]"', 8_000);
+        await pause(2_000);
+        log(`fifo [${dir}] p3 exited-before-node-write=${reader3.exited()} readdir=${JSON.stringify(readdirSync(dir))}`);
+        try {
+          await writeFile(join(dir, 'p3'), 'released\n');
+          log(`fifo [${dir}] p3 node write ok`);
+        } catch (error) {
+          log(`fifo [${dir}] p3 node write ${codeOf(error)}`);
+        }
+        log(`fifo [${dir}] p3 after-node-write ${await reader3.done}`);
+
+        const shWrite = startBash(dir, 'mkfifo p4 && cat p4; echo "[exit=$?]"', 8_000);
+        await pause(2_000);
+        const viaSh = spawnSync('sh', ['-c', 'echo released > p4; echo "[exit=$?]"'], { cwd: dir, encoding: 'utf8', timeout: 4_000 });
+        log(`fifo [${dir}] p4 sh-on-path-write status=${viaSh.status} out=${JSON.stringify(viaSh.stdout)} err=${JSON.stringify(viaSh.stderr)}`);
+        log(`fifo [${dir}] p4 after-sh-write ${await shWrite.done}`);
       } finally {
-        server.close();
+        rmSync(dir, { recursive: true, force: true });
       }
-    } finally {
-      await rm(dir, { recursive: true, force: true });
     }
-  }, 120_000);
+  }, 180_000);
 
   for (const [name, replace] of [
     ['replaceFile', replaceFile],

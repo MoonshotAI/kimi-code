@@ -12,6 +12,14 @@ on:
         type: choice
         options: ['1', '2', '4', '6', '8']
         default: '6'
+      repeat:
+        description: DIAG repeat count when tests are given
+        type: string
+        default: '1'
+      ascii_temp:
+        description: DIAG use ASCII temp dirs
+        type: string
+        default: ''
   pull_request:
     paths:
       - '.github/workflows/desktop-ci.yml'
@@ -74,12 +82,24 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter kimi-code-app run build:native:screenshot
       - run: pnpm --filter kimi-code-app exec electron tests/main/fixtures/screenshot-windows-native.cjs
-      - name: DIAG start process watch
+      - name: DIAG enable crash dumps
         run: |
           node scripts/diag/patch-vitest.mjs
-          Start-Process pwsh -ArgumentList '-NoProfile','-File','scripts/diag/watch-processes.ps1',"$env:RUNNER_TEMP\proc-events.log" -WindowStyle Hidden
+          $dumps = "$env:RUNNER_TEMP\dumps"
+          New-Item -ItemType Directory -Force $dumps | Out-Null
+          $key = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\node.exe'
+          New-Item -Path $key -Force | Out-Null
+          New-ItemProperty -Path $key -Name DumpFolder -PropertyType ExpandString -Value $dumps -Force | Out-Null
+          New-ItemProperty -Path $key -Name DumpType -PropertyType DWord -Value 1 -Force | Out-Null
+          New-ItemProperty -Path $key -Name DumpCount -PropertyType DWord -Value 20 -Force | Out-Null
+          Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting' -ErrorAction SilentlyContinue | Format-List
+          Get-Service WerSvc | Format-List Name,Status,StartType
+          node -e "process.abort()"
+          Write-Host "abort exit=$LASTEXITCODE"
           Start-Sleep -Seconds 5
-          Get-Content "$env:RUNNER_TEMP\proc-events.log"
+          Get-ChildItem $dumps | Format-Table Name,Length
+          Remove-Item "$dumps\*" -Force -ErrorAction SilentlyContinue
+          Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe' -ErrorAction SilentlyContinue | Format-Table FullName
       # 用默认的 pwsh 跑，不用 Git Bash：Git Bash 会把 GNU tar 等工具排到 PATH 最前面，和用户的 Windows 环境不一样。
       - name: Run tests
         env:
@@ -87,13 +107,47 @@ jobs:
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ inputs.shards }}
           RESULT: .tmp/vitest-windows-${{ matrix.shard }}.json
+          DIAG_REPEAT: ${{ inputs.tests != '' && inputs.repeat || '1' }}
+          DIAG_ASCII: ${{ inputs.ascii_temp }}
         run: |
           $targets = @(if ($env:TESTS) { -split $env:TESTS } else { "--shard=$env:SHARD/$env:SHARDS" })
-          pnpm test @targets --testTimeout=30000 --reporter=default --reporter=json "--outputFile.json=$env:RESULT"
-          exit $LASTEXITCODE
-      - name: DIAG process events
+          $variants = @(if ($env:DIAG_ASCII -eq 'both') { '0', '1' } elseif ($env:DIAG_ASCII) { '1' } else { '0' })
+          $failed = 0
+          foreach ($variant in $variants) {
+            $env:KIMI_DIAG_ASCII_TEMP = $variant
+            for ($i = 1; $i -le [int]$env:DIAG_REPEAT; $i++) {
+              Write-Host "DIAG ascii=$variant round $i"
+              pnpm test @targets --testTimeout=30000 --reporter=default --reporter=json "--outputFile.json=$env:RESULT"
+              if ($LASTEXITCODE -ne 0) { $failed += 1; Write-Host "DIAG ascii=$variant round $i exit=$LASTEXITCODE" }
+            }
+          }
+          Write-Host "DIAG failed rounds=$failed"
+          exit $failed
+      - name: DIAG analyze crash dumps
         if: ${{ !cancelled() }}
-        run: Get-Content "$env:RUNNER_TEMP\proc-events.log"
+        run: |
+          $dumps = Get-ChildItem "$env:RUNNER_TEMP\dumps" -Filter *.dmp -ErrorAction SilentlyContinue
+          Write-Host "dumps: $($dumps.Count)"
+          if ($dumps.Count -eq 0) { exit 0 }
+          $cdb = 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe'
+          New-Item -ItemType Directory -Force C:\nodepdb | Out-Null
+          try {
+            Invoke-WebRequest "https://nodejs.org/dist/v$(node -p 'process.versions.node')/win-x64/node_pdb.zip" -OutFile C:\nodepdb\node_pdb.zip
+            Expand-Archive C:\nodepdb\node_pdb.zip -DestinationPath C:\nodepdb -Force
+          } catch { Write-Host "node pdb download failed: $_" }
+          foreach ($dump in $dumps) {
+            Write-Host "===== $($dump.Name) $($dump.Length)"
+            if (Test-Path $cdb) {
+              & $cdb -z $dump.FullName -y "C:\nodepdb;srv*C:\symcache*https://msdl.microsoft.com/download/symbols" -c ".lastevent; .ecxr; kb 60; ~* kb 12; !analyze -v; q" 2>&1 | Select-Object -Last 400
+            }
+          }
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: dumps-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/dumps
+          if-no-files-found: ignore
+          retention-days: 3
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
