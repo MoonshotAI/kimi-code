@@ -1,3 +1,5 @@
+import { codePointBoundaryStart } from '@moonshot-ai/agent-core-v2/_base/text/code-points';
+
 export const LIVE_OUTPUT_MAX_CHARS = 50_000;
 export const LIVE_OUTPUT_INTERVAL_MS = 250;
 const TRUNCATED_MARKER = '[…truncated]\n';
@@ -8,6 +10,12 @@ interface CallOutput {
   nextOffset: number;
   unsent: boolean;
   timer?: ReturnType<typeof setTimeout>;
+}
+
+function truncateTail(text: string, maxChars: number): string {
+  const start = text.length - maxChars;
+  if (start <= 0) return text;
+  return text.slice(codePointBoundaryStart(text, start));
 }
 
 export class LiveToolOutput {
@@ -22,7 +30,7 @@ export class LiveToolOutput {
     call.nextOffset += Buffer.byteLength(text);
     const combined = call.text + text;
     call.truncated ||= combined.length > LIVE_OUTPUT_MAX_CHARS;
-    call.text = combined.length > LIVE_OUTPUT_MAX_CHARS ? combined.slice(-LIVE_OUTPUT_MAX_CHARS) : combined;
+    call.text = combined.length > LIVE_OUTPUT_MAX_CHARS ? truncateTail(combined, LIVE_OUTPUT_MAX_CHARS) : combined;
     call.unsent = true;
     if (call.timer === undefined) this.send(toolCallId, call);
   }
