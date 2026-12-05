@@ -1,11 +1,28 @@
-import { mkdtemp, mkdir, open, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, open, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 
-import { until } from '@moonshot-ai/testkit/fixtures';
+import { deferred } from '@moonshot-ai/testkit/fixtures';
 import { join } from 'pathe';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FileStorageService } from '#/store/backend/node';
+
+const renameObserver = vi.hoisted(() => ({ onFailure: undefined as ((error: unknown) => void) | undefined }));
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  return {
+    ...actual,
+    rename: async (...args: Parameters<typeof actual.rename>) => {
+      try {
+        await actual.rename(...args);
+      } catch (error) {
+        renameObserver.onFailure?.(error);
+        throw error;
+      }
+    },
+  };
+});
 
 const isWin = process.platform === 'win32';
 const encoder = new TextEncoder();
@@ -143,14 +160,15 @@ describe('FileStorageService — replacing a value someone is reading', () => {
     const svc = new FileStorageService(dir);
     await svc.write('scope', 'state.json', encoder.encode('old'));
     const reader = await open(join(dir, 'scope', 'state.json'), 'r');
+    const blocked = deferred<unknown>();
+    renameObserver.onFailure = (error) => blocked.resolve(error);
     let writing: Promise<void> | undefined;
     try {
       writing = svc.write('scope', 'state.json', encoder.encode('new'));
-      await until('the replacement waiting behind the reader', async () =>
-        (await readdir(join(dir, 'scope'))).some((name) => name.startsWith('state.json.tmp.')),
-      );
+      expect(await blocked.promise).toMatchObject({ code: 'EPERM' });
       expect(decoder.decode(await svc.read('scope', 'state.json'))).toBe('old');
     } finally {
+      renameObserver.onFailure = undefined;
       await reader.close();
     }
     await writing;
