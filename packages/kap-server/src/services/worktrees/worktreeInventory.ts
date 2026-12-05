@@ -76,6 +76,11 @@ interface RepoRef {
   readonly sourceStamp: string;
 }
 
+interface RepoResolution {
+  readonly ref?: RepoRef;
+  readonly incomplete: boolean;
+}
+
 interface CachedRepo {
   readonly stamp: string;
   readonly listing: WorktreeListing;
@@ -358,7 +363,7 @@ export class WorktreeInventory {
     return this.removing.has(await canonical(path));
   }
 
-  private async resolveRepo(root: string): Promise<{ readonly ref?: RepoRef; readonly incomplete: boolean }> {
+  private async resolveRepo(root: string): Promise<RepoResolution> {
     const absolute = toAbsoluteDir(root);
     if (absolute === undefined) return { incomplete: false };
     let incomplete = false;
@@ -677,6 +682,18 @@ export class WorktreeInventory {
     );
   }
 
+  private async watchedRootRepointed(root: string, initial: RepoResolution): Promise<boolean> {
+    if (initial.incomplete) return false;
+    const current = await this.resolveRepo(root);
+    if (current.incomplete) return true;
+    if (initial.ref === undefined || current.ref === undefined) return initial.ref !== current.ref;
+    return (
+      !sameDir(initial.ref.key, current.ref.key) ||
+      !sameDir(initial.ref.listDir, current.ref.listDir) ||
+      !sameDir(initial.ref.controlDir, current.ref.controlDir)
+    );
+  }
+
   private async scanKnown(projectByRoot: ReadonlyMap<string, Project>, scanSeq: number): Promise<KnownSnapshot> {
     for (let attempt = 0; ; attempt += 1) {
       const mayRescan = attempt + 1 < LISTING_MARKER_ATTEMPTS;
@@ -696,18 +713,27 @@ export class WorktreeInventory {
     const uniqueRepos = new Map<string, RepoRef[]>();
     const repoSourceRoots = new Map<string, string[]>();
     const watchedRoots: string[] = [];
-    for (const [index, { ref, incomplete: probeIncomplete }] of resolved.entries()) {
+    const watchedResolutions = new Map<string, RepoResolution>();
+    for (const [index, resolution] of resolved.entries()) {
+      const { ref, incomplete: probeIncomplete } = resolution;
       const root = roots[index]!;
       if (probeIncomplete) incomplete = true;
       if (ref === undefined) {
         watchedRoots.push(root);
+        watchedResolutions.set(root, resolution);
       } else {
         const candidates = uniqueRepos.get(ref.key);
         if (candidates === undefined) {
           uniqueRepos.set(ref.key, [ref]);
-          if (!sameDir(root, ref.listDir)) watchedRoots.push(root);
+          if (!sameDir(root, ref.listDir)) {
+            watchedRoots.push(root);
+            watchedResolutions.set(root, resolution);
+          }
         } else {
-          if (!sameDir(root, candidates[0]!.listDir)) watchedRoots.push(root);
+          if (!sameDir(root, candidates[0]!.listDir)) {
+            watchedRoots.push(root);
+            watchedResolutions.set(root, resolution);
+          }
           if (
             !candidates.some(
               (candidate) => sameDir(candidate.listDir, ref.listDir) && candidate.sourceStamp === ref.sourceStamp,
@@ -783,16 +809,21 @@ export class WorktreeInventory {
       selectedListDirs.add(entry.ref.listDir);
     }
     const unselectedListDirs = candidateListDirs.filter((dir) => !selectedListDirs.has(dir));
-    const [watched, candidateStamps, watchedAfter, unselectedWatched, selectedRepointed] = await Promise.all([
-      watchedFlight,
-      candidateStampsFlight,
-      this.watchedRootStamps(watchedRoots),
-      this.watchedRootStamps(unselectedListDirs),
-      mapConcurrent(selectedRefs, REALPATH_CONCURRENCY, (ref) => this.checkoutRepointed(ref)),
-    ]);
+    const [watched, candidateStamps, watchedAfter, unselectedWatched, selectedRepointed, watchedRepointed] =
+      await Promise.all([
+        watchedFlight,
+        candidateStampsFlight,
+        this.watchedRootStamps(watchedRoots),
+        this.watchedRootStamps(unselectedListDirs),
+        mapConcurrent(selectedRefs, REALPATH_CONCURRENCY, (ref) => this.checkoutRepointed(ref)),
+        mapConcurrent(watchedRoots, REALPATH_CONCURRENCY, (root) =>
+          this.watchedRootRepointed(root, watchedResolutions.get(root)!),
+        ),
+      ]);
     if (
       repoMismatch ||
       selectedRepointed.some(Boolean) ||
+      watchedRepointed.some(Boolean) ||
       watchedRoots.some((root) => watched.get(root) !== watchedAfter.get(root)) ||
       unselectedListDirs.some((dir) => candidateStamps.get(dir) !== unselectedWatched.get(dir))
     ) {
@@ -800,15 +831,17 @@ export class WorktreeInventory {
       incomplete = true;
     }
 
+    const repointedWatchedRoots = new Set(watchedRoots.filter((_, index) => watchedRepointed[index]));
     const scannedRepoKeys = new Set<string>();
     for (const [index, ref] of selectedRefs.entries()) {
       if (!selectedRepointed[index]) scannedRepoKeys.add(ref.key);
     }
     const scannedWorkspaceIds = new Set<string>();
     for (const [index, { ref, incomplete: probeIncomplete }] of resolved.entries()) {
-      if (probeIncomplete) continue;
+      const root = roots[index]!;
+      if (probeIncomplete || repointedWatchedRoots.has(root)) continue;
       if (ref === undefined || scannedRepoKeys.has(ref.key)) {
-        const project = projectByRoot.get(roots[index]!);
+        const project = projectByRoot.get(root);
         if (project !== undefined) scannedWorkspaceIds.add(project.id);
       }
     }

@@ -4695,5 +4695,79 @@ describe('server-v2 worktree inventory', () => {
     expect(mine(await listWorktrees())).toEqual([cachedWorktree, addedWorktree].toSorted());
     expect(repoCalls()).toBe(2);
   });
+
+  it('rescans when a watched root gains a checkout while another root is still resolving', async () => {
+    const plainRoot = join(fixture.scratch, 'resolve-race-plain-root');
+    const plainSeed = await createRepo('resolve-race-plain-seed');
+    const plainWorktree = join(fixture.scratch, 'resolve-race-plain-wt');
+    const slowRepo = await createRepo('resolve-race-slow-repo');
+    const slowWorktree = join(fixture.scratch, 'resolve-race-slow-wt');
+    gitOutput(slowRepo, 'worktree', 'add', '-q', '-b', 'resolve-race-slow', slowWorktree);
+    await mkdir(plainRoot);
+    const plainWorkspace = await post<{ id: string }>('/workspaces', { root: plainRoot });
+    const slowWorkspace = await post<{ id: string }>('/workspaces', { root: slowRepo });
+    expect(plainWorkspace.code).toBe(0);
+    expect(slowWorkspace.code).toBe(0);
+
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const listSpy = vi.spyOn(service, 'list');
+    const realNow = Date.now.bind(Date);
+    let offset = 502_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    const hostFs = fixture.server.core.accessor.get(IHostFileSystem);
+    const originalLstat = hostFs.lstat.bind(hostFs);
+    const plainMarker = resolve(plainRoot, '.git');
+    const slowHead = resolve(slowRepo, '.git', 'HEAD');
+    const plainProbed = withResolvers();
+    const slowResolveHeld = withResolvers();
+    const releaseSlowResolve = withResolvers();
+    let plainSeen = false;
+    let slowHeld = false;
+    const lstatSpy = vi.spyOn(hostFs, 'lstat').mockImplementation(async (path) => {
+      const resolved = resolve(path);
+      if (!plainSeen && resolved === plainMarker) {
+        plainSeen = true;
+        plainProbed.resolve();
+      }
+      if (!slowHeld && resolved === slowHead) {
+        slowHeld = true;
+        slowResolveHeld.resolve();
+        await releaseSlowResolve.promise;
+      }
+      return originalLstat(path);
+    });
+    onTestFinished(() => {
+      releaseSlowResolve.resolve();
+      clock.mockRestore();
+      listSpy.mockRestore();
+      lstatSpy.mockRestore();
+    });
+    const mine = (page: { items: WorktreeWire[] }) =>
+      page.items
+        .filter(
+          (item) => item.workspace_id === plainWorkspace.data.id || item.workspace_id === slowWorkspace.data.id,
+        )
+        .map((item) => item.path)
+        .toSorted();
+    const expected = [plainWorktree, slowWorktree].toSorted();
+
+    const pending = listWorktrees();
+    pending.catch(() => undefined);
+    await slowResolveHeld.promise;
+    await plainProbed.promise;
+
+    gitOutput(fixture.scratch, 'clone', '-q', plainSeed, plainRoot);
+    gitOutput(plainRoot, 'worktree', 'add', '-q', '-b', 'resolve-race-plain', plainWorktree);
+    releaseSlowResolve.resolve();
+
+    expect(mine(await pending)).toEqual(expected);
+    expect(listSpy.mock.calls.filter(([cwd]) => cwd === slowRepo)).toHaveLength(1);
+    expect(listSpy.mock.calls.filter(([cwd]) => cwd === plainRoot)).toHaveLength(1);
+
+    offset = 502_500;
+    expect(mine(await listWorktrees())).toEqual(expected);
+    expect(listSpy.mock.calls.filter(([cwd]) => cwd === slowRepo)).toHaveLength(1);
+    expect(listSpy.mock.calls.filter(([cwd]) => cwd === plainRoot)).toHaveLength(1);
+  });
 });
 
