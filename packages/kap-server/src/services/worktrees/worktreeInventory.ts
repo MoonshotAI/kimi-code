@@ -408,9 +408,7 @@ export class WorktreeInventory {
   }
 
   private async sourceMarkerStamp(checkoutRoot: string): Promise<string> {
-    const dotGit = join(checkoutRoot, '.git');
-    const [marker, pointer] = await Promise.all([this.statStamp(dotGit), this.pointerStamp(dotGit)]);
-    return `${marker}:${pointer}`;
+    return this.watchedRootStamp(checkoutRoot);
   }
 
   private async statStamp(path: string): Promise<string> {
@@ -428,15 +426,23 @@ export class WorktreeInventory {
     return `${meta}:${pointer}`;
   }
 
+  private async worktreeValidationStamp(gitDir: string): Promise<string> {
+    const [self, gitdir, commondir, head] = await Promise.all([
+      this.statStamp(gitDir),
+      this.pointerStamp(join(gitDir, 'gitdir')),
+      this.pointerStamp(join(gitDir, 'commondir')),
+      this.headStamp(join(gitDir, 'HEAD')),
+    ]);
+    return [self, gitdir, commondir, head].join(':');
+  }
+
   private async worktreeEntryStamp(worktreesDir: string, name: string): Promise<string> {
     const dir = join(worktreesDir, name);
-    const [self, gitdir, head, locked] = await Promise.all([
-      this.statStamp(dir),
-      this.pointerStamp(join(dir, 'gitdir')),
-      this.headStamp(join(dir, 'HEAD')),
+    const [validation, locked] = await Promise.all([
+      this.worktreeValidationStamp(dir),
       this.statStamp(join(dir, 'locked')),
     ]);
-    return [self, gitdir, head, locked].join(':');
+    return `${validation}:${locked}`;
   }
 
   private async worktreeRegistryStamp(controlDir: string): Promise<string> {
@@ -537,15 +543,14 @@ export class WorktreeInventory {
 
   private async watchedRootStamp(root: string): Promise<string> {
     const nearest = await findNearestGitMarker(this.fs, root).catch(() => undefined);
-    const [marker, head, nearestMarker, nearestHead, pointerDir, pointerHead] = await Promise.all([
+    const [marker, head, nearestMarker, nearestHead, validation] = await Promise.all([
       this.worktreeMarkerStamp(root),
       this.headStamp(join(root, '.git', 'HEAD')),
       nearest !== undefined ? this.pointerStamp(nearest.dotGitPath) : Promise.resolve('-'),
       nearest !== undefined ? this.headStamp(join(nearest.dotGitPath, 'HEAD')) : Promise.resolve('-'),
-      nearest?.kind === 'pointer' ? this.statStamp(nearest.gitDir) : Promise.resolve('-'),
-      nearest?.kind === 'pointer' ? this.headStamp(join(nearest.gitDir, 'HEAD')) : Promise.resolve('-'),
+      nearest?.kind === 'pointer' ? this.worktreeValidationStamp(nearest.gitDir) : Promise.resolve('-'),
     ]);
-    return [marker, head, nearestMarker, nearestHead, pointerDir, pointerHead].join(':');
+    return [marker, head, nearestMarker, nearestHead, validation].join(':');
   }
 
   private async watchedRootStamps(roots: readonly string[]): Promise<ReadonlyMap<string, string>> {
@@ -827,26 +832,34 @@ export class WorktreeInventory {
             if (current !== undefined) return { ref, listing: current.listing, cached: current, reusedCache: true };
           }
         }
-        const [stamp, worktreesStamp] = await Promise.all([
-          this.repoStamp(primary.controlDir),
-          this.worktreeRegistryStamp(primary.controlDir),
-        ]);
         for (const ref of candidates) {
           for (let attempt = 0; ; attempt += 1) {
-            const before = await this.registeredWorktreeMarkers(ref.controlDir);
+            const [stamp, worktreesStamp, before] = await Promise.all([
+              this.repoStamp(ref.controlDir),
+              this.worktreeRegistryStamp(ref.controlDir),
+              this.registeredWorktreeMarkers(ref.controlDir),
+            ]);
             const listing = await service.list(ref.listDir).catch(() => undefined);
             if (listing === undefined) break;
             if (!sameDir(listing.repoRoot, ref.key)) {
               repoMismatch = true;
               break;
             }
-            const gitStamps = await this.worktreeGitStamps(listing);
+            const [gitStamps, afterWorktreesStamp] = await Promise.all([
+              this.worktreeGitStamps(listing),
+              this.worktreeRegistryStamp(ref.controlDir),
+            ]);
             const omitted = await this.markerStamps([...before.keys()].filter((path) => !gitStamps.has(path)));
-            const stable = [...before].every(
-              ([path, marker]) => (gitStamps.get(path) ?? omitted.get(path)) === marker,
-            );
+            const stable =
+              afterWorktreesStamp === worktreesStamp &&
+              [...before].every(([path, marker]) => (gitStamps.get(path) ?? omitted.get(path)) === marker);
             if (stable) {
-              const next: CachedRepo = { stamp, worktreesStamp, listing, gitStamps: new Map([...gitStamps, ...omitted]) };
+              const next: CachedRepo = {
+                stamp,
+                worktreesStamp,
+                listing,
+                gitStamps: new Map([...gitStamps, ...omitted]),
+              };
               this.repoListings.set(ref.key, next);
               return { ref, listing, cached: next };
             }

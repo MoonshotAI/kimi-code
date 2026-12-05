@@ -907,9 +907,12 @@ describe('server-v2 worktree inventory', () => {
     await forcedEntered.promise;
     releaseScan.resolve();
 
-    expect((await normalList).items.filter((item) => item.repo_root === root).map((item) => item.path)).toEqual([
-      existing,
-    ]);
+    expect(
+      (await normalList).items
+        .filter((item) => item.repo_root === root)
+        .map((item) => item.path)
+        .toSorted(),
+    ).toEqual([existing, added].toSorted());
     const forcedPaths = (await forcedList).items.filter((item) => item.repo_root === root).map((item) => item.path);
     expect(forcedPaths).toEqual([existing, added].toSorted());
     expect(repoCalls()).toBe(2);
@@ -973,7 +976,7 @@ describe('server-v2 worktree inventory', () => {
 
     releaseScan.resolve();
     const stale = await staleList;
-    expect(mine(stale)).toEqual([existing]);
+    expect(mine(stale)).toEqual([existing, added].toSorted());
     expect(stale.items.find((item) => item.path === existing)?.size_status).toBe('ready');
     expect(mine(await listWorktrees())).toEqual([existing, added].toSorted());
   });
@@ -5446,5 +5449,130 @@ describe('server-v2 worktree inventory', () => {
     const cached = await worktrees.inventory.list(false, filter, true);
     expect(cached.items.some((item) => item.path === checkout && item.repo_root === second)).toBe(true);
     expect(callsFor(checkout)).toBe(1);
+  });
+
+  it('relists a fresh repository when an external worktree is added after the listing returns', async () => {
+    const repo = await createRepo('post-list-stamp-repo');
+    const first = join(fixture.scratch, 'post-list-stamp-first');
+    const added = join(fixture.scratch, 'post-list-stamp-added');
+    gitOutput(repo, 'worktree', 'add', '-q', '-b', 'post-list-first', first);
+    const workspace = await post<{ id: string }>('/workspaces', { root: repo, name: 'post-list-stamp' });
+    expect(workspace.code).toBe(0);
+
+    const worktrees = new SessionWorktreeService(fixture.server.core);
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const originalList = service.list.bind(service);
+    const firstListed = withResolvers();
+    const releaseFirst = withResolvers();
+    let holdFirst = true;
+    const listSpy = vi.spyOn(service, 'list').mockImplementation(async (cwd) => {
+      const listing = await originalList(cwd);
+      if (holdFirst && resolve(cwd) === repo) {
+        holdFirst = false;
+        firstListed.resolve();
+        await releaseFirst.promise;
+      }
+      return listing;
+    });
+    const realNow = Date.now.bind(Date);
+    let offset = 570_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(async () => {
+      releaseFirst.resolve();
+      listSpy.mockRestore();
+      clock.mockRestore();
+      await worktrees.close();
+    });
+    const filter = { visibleWorkspaceIds: new Set([workspace.data.id]) };
+    const paths = async (): Promise<string[]> =>
+      (await worktrees.inventory.list(false, filter, true)).items
+        .filter((item) => item.repo_root === repo)
+        .map((item) => item.path)
+        .toSorted();
+    const calls = () => listSpy.mock.calls.filter(([cwd]) => cwd === repo).length;
+
+    const pending = paths();
+    pending.catch(() => undefined);
+    await firstListed.promise;
+
+    gitOutput(repo, 'worktree', 'add', '-q', '-b', 'post-list-added', added);
+    releaseFirst.resolve();
+
+    expect(await pending).toEqual([first, added].toSorted());
+    expect(calls()).toBe(2);
+
+    offset = 570_500;
+    expect(await paths()).toEqual([first, added].toSorted());
+    expect(calls()).toBe(2);
+  });
+
+  it('fingerprints linked gitdir and commondir contents when validation files change on a coarse filesystem', async () => {
+    const root = await createRepo('coarse-validation-main');
+    const linked = join(fixture.scratch, 'coarse-validation-linked');
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'coarse-validation', linked);
+    const workspace = await post<{ id: string }>('/workspaces', { root: linked, name: 'coarse-validation' });
+    expect(workspace.code).toBe(0);
+
+    const metadataDir = join(root, '.git', 'worktrees', 'coarse-validation-linked');
+    const gitdirPath = join(metadataDir, 'gitdir');
+    const commondirPath = join(metadataDir, 'commondir');
+    const validGitdir = await readFile(gitdirPath, 'utf8');
+    const validCommondir = await readFile(commondirPath, 'utf8');
+    const invalidCommondir = `../zz${validCommondir.slice(5)}`;
+    expect(invalidCommondir.length).toBe(validCommondir.length);
+
+    const worktrees = new SessionWorktreeService(fixture.server.core);
+    const hostFs = fixture.server.core.accessor.get(IHostFileSystem);
+    const originalLstat = hostFs.lstat.bind(hostFs);
+    const coarsePaths = new Set([
+      join(linked, '.git'),
+      metadataDir,
+      join(metadataDir, 'HEAD'),
+      gitdirPath,
+      commondirPath,
+    ]);
+    const lstatSpy = vi.spyOn(hostFs, 'lstat').mockImplementation(async (path) => {
+      const info = await originalLstat(path);
+      return coarsePaths.has(resolve(path)) ? { ...info, ino: 0, mtimeMs: 0 } : info;
+    });
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const listSpy = vi.spyOn(service, 'list');
+    const realNow = Date.now.bind(Date);
+    let offset = 580_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(async () => {
+      clock.mockRestore();
+      listSpy.mockRestore();
+      lstatSpy.mockRestore();
+      await worktrees.close();
+    });
+    const filter = { visibleWorkspaceIds: new Set([workspace.data.id]) };
+    const paths = async (): Promise<string[]> =>
+      (await worktrees.inventory.list(false, filter, true)).items
+        .filter((item) => item.path === linked)
+        .map((item) => item.path);
+    const calls = () => listSpy.mock.calls.filter(([cwd]) => cwd === linked).length;
+
+    await writeFile(gitdirPath, 'x'.repeat(validGitdir.length));
+    expect(await paths()).toEqual([]);
+    expect(calls()).toBe(0);
+
+    offset = 580_500;
+    await writeFile(gitdirPath, validGitdir);
+    expect(await paths()).toEqual([linked]);
+    expect(calls()).toBe(1);
+
+    offset = 581_000;
+    expect(await paths()).toEqual([linked]);
+    expect(calls()).toBe(1);
+
+    offset = 581_500;
+    await writeFile(commondirPath, invalidCommondir);
+    expect(await paths()).toEqual([]);
+
+    offset = 582_000;
+    await writeFile(commondirPath, validCommondir);
+    expect(await paths()).toEqual([linked]);
+    expect(calls()).toBe(2);
   });
 });
