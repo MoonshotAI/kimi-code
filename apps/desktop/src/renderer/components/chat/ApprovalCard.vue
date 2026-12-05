@@ -387,7 +387,7 @@ onUpdated(updateScrollSeams);
     </div>
 
     <div v-if="paneMounted" ref="paneEl" class="apane" :inert="minimized">
-      <div class="ab">
+      <div class="ab" :class="{ 'has-feedback': feedbackOpen }">
         <button
           v-if="block.kind === 'plan_review' && block.path"
           type="button"
@@ -637,8 +637,10 @@ onUpdated(updateScrollSeams);
   min-height: 0;
   padding: var(--space-2) var(--space-4) 0;
 }
+.ab.has-feedback { overflow: hidden auto; }
 .ab > * { flex: 0 1 auto; min-height: 0; }
-.ab > .plan-path { flex: none; }
+.ab > .plan-path,
+.ab > .feedback-wrap { flex: none; }
 .ab > .body-plan-wrap { flex: 1; }
 
 .plan-path {
