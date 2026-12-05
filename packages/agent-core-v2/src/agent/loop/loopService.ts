@@ -805,7 +805,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     initialTools?: readonly Tool[],
   ): Promise<void> {
     if (this.initialized) return;
-    let lease = this.runGate.tryAcquire();
+    const lease = this.runGate.tryAcquire();
     try {
       await this.wire.drainPersisted().catch(() => undefined);
       const snapshot = this.journal.snapshot();
@@ -833,6 +833,15 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       }
       const taskHistory = this.instantiation.invokeFunction((accessor) => accessor.get(IAgentTaskService));
       await taskHistory.reconcile();
+      const context = this.instantiation.invokeFunction((accessor) =>
+        accessor.get(IAgentContextMemoryService),
+      );
+      const seeded = seed ?? historyFromContextPreservingToolNotes(foldSettle([...context.get()]));
+      if (lease === undefined) {
+        this.createLoopFromSnapshot(snapshot, tools, [], seeded);
+        await this.taskReconciliation;
+        return;
+      }
       const completions = await restoreTaskCompletions({
         wire: this.wire,
         agentId: this.scopeContext.agentId,
@@ -844,17 +853,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
         ],
         isLive: (taskId) => this.toolExecutor.handler(taskId)?.snapshot().status === 'running',
       });
-      const pendingWork = (snapshot.input.inbox?.normal?.length ?? 0) + (snapshot.input.inbox?.notify?.length ?? 0);
-      if (lease === undefined && (completions.length > 0 || pendingWork > 0)) lease = this.runGate.acquire();
-      const context = this.instantiation.invokeFunction((accessor) =>
-        accessor.get(IAgentContextMemoryService),
-      );
-      this.createLoopFromSnapshot(
-        snapshot,
-        tools,
-        completions,
-        seed ?? historyFromContextPreservingToolNotes(foldSettle([...context.get()])),
-      );
+      this.createLoopFromSnapshot(snapshot, tools, completions, seeded);
       await this.taskReconciliation;
     } finally {
       lease?.release();

@@ -1130,8 +1130,8 @@ function missingFileStatusFetch(rig: {
   readonly checks: string[];
   readonly bodies: string[];
 }): typeof fetch {
-  return async (input, init) => {
-    const request = new Request(input, init);
+  return (async (input: string | URL | Request, init?: RequestInit) => {
+    const request = new Request(input as unknown as string, init);
     const { pathname } = new URL(request.url);
     if (pathname === '/v1/files') {
       const name = multipartFilename(await request.text());
@@ -1158,7 +1158,7 @@ function missingFileStatusFetch(rig: {
       );
     }
     return mockCompletion();
-  };
+  }) as unknown as typeof fetch;
 }
 
 describe('AgentMediaResolverService image upload', () => {

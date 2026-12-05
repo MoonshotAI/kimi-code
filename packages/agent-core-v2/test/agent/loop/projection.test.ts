@@ -28,12 +28,12 @@ function sentLive(name: string, result: ExecutableToolResult, durationMs?: numbe
 
 function sentAfterResume(name: string, result: ExecutableToolResult, durationMs?: number): unknown {
   const output = result.output;
-  const message: ContextMessage = {
+  const message = {
     ...createToolMessage(CALL_ID, typeof output === 'string' ? output : [...output]),
     isError: result.isError,
     note: result.note,
     durationMs,
-  };
+  } as ContextMessage;
   return project([calling(name), message]).at(-1);
 }
 
