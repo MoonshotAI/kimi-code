@@ -526,7 +526,7 @@ describe('server-v2 worktree inventory', () => {
     releaseFirstMarkers.resolve();
     releaseSecond.resolve();
 
-    expect(mine(await staleList, firstRepo)).toEqual([firstWorktree]);
+    expect(mine(await staleList, firstRepo)).toEqual([firstWorktree, addedWorktree].toSorted());
     expect(mine(await afterAdd, firstRepo)).toEqual([firstWorktree, addedWorktree].toSorted());
     expect(mine(await listWorktrees(), firstRepo)).toEqual([firstWorktree, addedWorktree].toSorted());
   });
@@ -5573,6 +5573,90 @@ describe('server-v2 worktree inventory', () => {
     offset = 582_000;
     await writeFile(commondirPath, validCommondir);
     expect(await paths()).toEqual([linked]);
+    expect(calls()).toBe(2);
+  });
+
+  it('relists when an external worktree registers while post-list marker probes are pending', async () => {
+    const repo = await createRepo('during-marker-probe-repo');
+    const first = join(fixture.scratch, 'during-marker-probe-first');
+    const added = join(fixture.scratch, 'during-marker-probe-added');
+    gitOutput(repo, 'worktree', 'add', '-q', '-b', 'during-marker-first', first);
+    const workspace = await post<{ id: string }>('/workspaces', { root: repo, name: 'during-marker-probe' });
+    expect(workspace.code).toBe(0);
+
+    const worktrees = new SessionWorktreeService(fixture.server.core);
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const hostFs = fixture.server.core.accessor.get(IHostFileSystem);
+    const originalList = service.list.bind(service);
+    const originalLstat = hostFs.lstat.bind(hostFs);
+    const originalReaddir = hostFs.readdir.bind(hostFs);
+    const worktreesDir = resolve(repo, '.git', 'worktrees');
+    const firstGitMarker = resolve(first, '.git');
+    let listed = false;
+    let addedDuringProbe = false;
+    let registryStarted = false;
+    let registryLstatDone = false;
+    let registryReaddirDone = false;
+    const registrySnapshotted = withResolvers();
+    const snapshotIfReady = () => {
+      if (registryLstatDone && registryReaddirDone) registrySnapshotted.resolve();
+    };
+    const listSpy = vi.spyOn(service, 'list').mockImplementation(async (cwd) => {
+      const listing = await originalList(cwd);
+      if (resolve(cwd) === repo) listed = true;
+      return listing;
+    });
+    const lstatSpy = vi.spyOn(hostFs, 'lstat').mockImplementation(async (path) => {
+      const target = resolve(path);
+      if (listed && target === worktreesDir) {
+        registryStarted = true;
+        const info = await originalLstat(path);
+        registryLstatDone = true;
+        snapshotIfReady();
+        return info;
+      }
+      if (listed && !addedDuringProbe && target === firstGitMarker) {
+        await Promise.resolve();
+        if (registryStarted) await registrySnapshotted.promise;
+        addedDuringProbe = true;
+        gitOutput(repo, 'worktree', 'add', '-q', '-b', 'during-marker-added', added);
+      }
+      return originalLstat(path);
+    });
+    const readdirSpy = vi.spyOn(hostFs, 'readdir').mockImplementation(async (path) => {
+      if (listed && resolve(path) === worktreesDir) {
+        registryStarted = true;
+        const entries = await originalReaddir(path);
+        registryReaddirDone = true;
+        snapshotIfReady();
+        return entries;
+      }
+      return originalReaddir(path);
+    });
+    const realNow = Date.now.bind(Date);
+    let offset = 590_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(async () => {
+      registrySnapshotted.resolve();
+      clock.mockRestore();
+      readdirSpy.mockRestore();
+      lstatSpy.mockRestore();
+      listSpy.mockRestore();
+      await worktrees.close();
+    });
+    const filter = { visibleWorkspaceIds: new Set([workspace.data.id]) };
+    const paths = async (): Promise<string[]> =>
+      (await worktrees.inventory.list(false, filter, true)).items
+        .filter((item) => item.repo_root === repo)
+        .map((item) => item.path)
+        .toSorted();
+    const calls = () => listSpy.mock.calls.filter(([cwd]) => cwd === repo).length;
+
+    expect(await paths()).toEqual([first, added].toSorted());
+    expect(calls()).toBe(2);
+
+    offset = 590_500;
+    expect(await paths()).toEqual([first, added].toSorted());
     expect(calls()).toBe(2);
   });
 });

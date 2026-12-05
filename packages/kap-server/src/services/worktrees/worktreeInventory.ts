@@ -845,11 +845,9 @@ export class WorktreeInventory {
               repoMismatch = true;
               break;
             }
-            const [gitStamps, afterWorktreesStamp] = await Promise.all([
-              this.worktreeGitStamps(listing),
-              this.worktreeRegistryStamp(ref.controlDir),
-            ]);
+            const gitStamps = await this.worktreeGitStamps(listing);
             const omitted = await this.markerStamps([...before.keys()].filter((path) => !gitStamps.has(path)));
+            const afterWorktreesStamp = await this.worktreeRegistryStamp(ref.controlDir);
             const stable =
               afterWorktreesStamp === worktreesStamp &&
               [...before].every(([path, marker]) => (gitStamps.get(path) ?? omitted.get(path)) === marker);
