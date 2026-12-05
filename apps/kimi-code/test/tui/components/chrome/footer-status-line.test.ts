@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { deferred, nodeShellCommand, until } from '@moonshot-ai/testkit/fixtures';
+import { deferred, nodeShellCommand } from '@moonshot-ai/testkit/fixtures';
 import { describe, expect, it, vi } from 'vitest';
 
 import { FooterComponent } from '#/tui/components/chrome/footer';
@@ -285,15 +285,17 @@ describe('StatusLineCommandRunner', () => {
       ...baseState,
       statusLine: { items: null, command: nodeShellCommand('process.stdout.write("aaa")') },
     };
-    const footer = new FooterComponent(state);
+    let updated = deferred();
+    const footer = new FooterComponent(state, () => updated.resolve());
     try {
       footer.render(120);
-      await until('first status line', () => plain(footer.render(120)[0]!).includes('aaa'));
+      await updated.promise;
       expect(plain(footer.render(120)[0]!)).toContain('aaa');
 
+      updated = deferred();
       footer.setState({ ...state, statusLine: { items: null, command: nodeShellCommand('process.stdout.write("bbb")') } });
       footer.render(120);
-      await until('replacement status line', () => plain(footer.render(120)[0]!).includes('bbb'));
+      await updated.promise;
 
       const line1 = plain(footer.render(120)[0]!);
       expect(line1).toContain('bbb');
