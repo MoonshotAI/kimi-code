@@ -104,7 +104,8 @@ describe('ModelQuickMenu states', () => {
     expect(recentRows[0]?.querySelector('.mqm-two-line-text > .mqm-provider')?.textContent).toBe('Kimi 订阅');
     expect(recentRows[1]?.querySelector('.mqm-two-line-text > .mqm-provider')?.textContent).toBe('openrouter');
     const providerRows = rows('.mqm-provider-scroll .mqm-row');
-    expect(providerRows.every((row) => !row.classList.contains('mqm-row--two-line') && row.querySelector('.mqm-provider') === null)).toBe(true);
+    expect(providerRows.every((row) => !row.classList.contains('mqm-row--two-line'))).toBe(true);
+    expect(providerRows.every((row) => row.querySelector('.mqm-provider') === null)).toBe(true);
     expect(host.querySelectorAll('[data-row-key="provider:kimi/k2.5"] svg')).toHaveLength(1);
   });
 

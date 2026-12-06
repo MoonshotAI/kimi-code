@@ -17,7 +17,7 @@ const clientState = vi.hoisted(() => ({
   }),
   setSessionModel: vi.fn<() => void>(),
   setThinking: vi.fn<() => void>(),
-  refreshAllProviders: vi.fn(() => Promise.resolve()),
+  refreshAllProviders: vi.fn<() => Promise<void>>(() => Promise.resolve()),
 }));
 
 vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
