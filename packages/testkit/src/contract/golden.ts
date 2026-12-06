@@ -52,7 +52,7 @@ export async function expectContractGolden(paths: ContractGoldenPaths, live: { r
 
 async function readJson(path: string, options: ContractGoldenOptions): Promise<unknown> {
   try {
-    return JSON.parse(await readFile(path, 'utf8')) as unknown;
+    return JSON.parse(await Bun.file(path).text()) as unknown;
   } catch (error) {
     throw new TestkitError(`Cannot read the committed contract ${path}; create it with: ${options.refreshCommand}`, { cause: error });
   }

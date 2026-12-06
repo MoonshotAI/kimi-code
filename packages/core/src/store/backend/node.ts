@@ -1,5 +1,5 @@
 import { createReadStream, statSync } from 'node:fs';
-import { mkdir, open, readFile, readdir, stat, unlink } from 'node:fs/promises';
+import { mkdir, open, readdir, stat, unlink } from 'node:fs/promises';
 import { dirname, join } from 'pathe';
 
 import { atomicWrite, atomicWriteStream, syncDir } from '#/utils/fs';
@@ -35,7 +35,7 @@ export class FileStorageService implements Storage {
     for (let attempt = 0; ; attempt += 1) {
       let bytes: Uint8Array;
       try {
-        bytes = await readFile(filePath);
+        bytes = await Bun.file(filePath).bytes();
       } catch (error) {
         if (isEnoent(error)) return undefined;
         throw this.mapError(error, { path: filePath, op: 'read' });

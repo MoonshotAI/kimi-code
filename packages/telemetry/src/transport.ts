@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { chmodSync, mkdirSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { readdir, readFile, stat, unlink } from 'node:fs/promises';
+import { readdir, stat, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { EnrichedTelemetryEvent, TelemetryPrimitive } from './types';
@@ -368,7 +368,7 @@ function handleStatus(status: number): void {
 }
 
 async function readJsonl(path: string): Promise<EnrichedTelemetryEvent[]> {
-  const text = await readFile(path, 'utf-8');
+  const text = await Bun.file(path).text();
   const events: EnrichedTelemetryEvent[] = [];
   for (const line of text.split('\n')) {
     const trimmed = line.trim();

@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 
@@ -107,7 +107,7 @@ async function rewriteWorkspaceSpecifiers() {
         return;
       }
 
-      const text = await readFile(file, 'utf8');
+      const text = await Bun.file(file).text();
       const providerClientSpecifier = relativeSpecifier(file, providerClientShimPath);
       const providerClientText = text
         .replaceAll(

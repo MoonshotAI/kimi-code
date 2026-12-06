@@ -116,7 +116,7 @@ export class KapRecorder {
 }
 
 export async function readKapRecording(path: string): Promise<KapRecording> {
-  const parsed: unknown = JSON.parse(await readFile(path, 'utf8'));
+  const parsed: unknown = JSON.parse(await Bun.file(path).text());
   const recording = fieldsOf(parsed);
   if (recording['format'] !== KAP_RECORDING_FORMAT) {
     throw new TestkitError(`${path} uses KAP recording format ${String(recording['format'])}; this testkit reads format ${KAP_RECORDING_FORMAT}`);

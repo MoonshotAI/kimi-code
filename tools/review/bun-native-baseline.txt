@@ -70,6 +70,11 @@ packages/migration-legacy/src/source-config.ts:readFile 2
 packages/migration-legacy/src/steps/config.ts:readFile 2
 packages/migration-legacy/src/steps/mcp.ts:readFile 2
 packages/migration-legacy/src/stub-detect.ts:readFile 2
-packages/node-sdk/scripts/build-dts.mjs:readFile 1
+# `foldAgentWireReplayFull` surfaces the read error text to its caller and a
+# test pins the node EISDIR message for a directory path; `Bun.file().text()`
+# answers `Directories cannot be read like files` instead.
 packages/node-sdk/src/v2/resume-replay.ts:readFile 1
-packages/telemetry/src/transport.ts:readFile 1
+# `remote-control` is bundled into the desktop Electron main process, where the
+# `Bun` global does not exist: the lock read stays on `node:fs/promises` on
+# purpose (see the commit that moved it back from `Bun.file`).
+packages/remote-control/src/lock.ts:readFile 1
