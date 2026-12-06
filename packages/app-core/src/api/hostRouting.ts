@@ -27,6 +27,7 @@ const ROUTES = {
   listSessionGroups: 'custom',
   createSession: 'custom',
   getSession: 'session',
+  getSessionProfile: 'session',
   updateSession: 'session',
   evaluateSessionRating: 'session',
   reportSessionRating: 'session',

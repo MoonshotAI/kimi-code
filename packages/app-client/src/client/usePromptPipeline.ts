@@ -83,6 +83,8 @@ export interface PromptPipelineDeps {
   isMainWaitForWaiting?: (sessionId: string) => boolean;
   promptIdToAbort?: (sessionId: string) => string | undefined;
   lastAgentTurnId?: (sessionId: string) => string | undefined;
+  onPromptInitiated?: (sessionId: string) => void;
+  onCompactInitiated?: (sessionId: string) => void;
   selectSession: (
     sessionId: string,
     opts?: {
@@ -251,6 +253,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
   ): Promise<boolean> {
     const sid = sessionId ?? sessionsStore().activeSessionId;
     if (sid !== undefined && worktreeBlocksSend(sid)) return false;
+    if (sid !== undefined) deps.onPromptInitiated?.(sid);
     if (sid !== undefined && worktreeGated(sid) && !(await whenWorktreeSettles(sid))) return false;
     return modelProvider.activateSkill(skillName, args, attachments, sid, opts);
   }
@@ -566,6 +569,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
       resolve: () => resolveSubmitReady(),
     };
     pendingSubmitBySession.set(sid, submitReady);
+    deps.onPromptInitiated?.(sid);
     const sessionGenAtEntry = permissionsStore().sessionTeardownGenFor(sid);
     permissionsStore().noteSubmitPrepStart(sid);
     promptStore().setInFlight(sid, true);
@@ -734,6 +738,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     direct = false,
   ): Promise<'ok' | 'rejected'> {
     const { skills } = prompt;
+    deps.onPromptInitiated?.(sid);
     promptStore().noteSteerStart(sid);
     try {
       if (!mainBusy(sid) && isMainWaitForWaiting?.(sid) !== true) {
@@ -956,6 +961,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
   ): void {
     const sid = sessionsStore().activeSessionId;
     if (!sid) return;
+    deps.onPromptInitiated?.(sid);
     promptStore().enqueueForSession(sid, prompt, editText);
   }
 
@@ -991,6 +997,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
 
   function flushCompactHead(sid: string, item: QueuedPrompt): void {
     if (promptStore().isCompactFlushHeld(sid) || isCompacting?.(sid) === true) return;
+    deps.onCompactInitiated?.(sid);
     const autoCompactedAt = promptStore().autoCompactedAt(sid);
     if (item.enqueuedAt !== undefined && autoCompactedAt !== undefined && autoCompactedAt >= item.enqueuedAt) {
       promptStore().dropQueueHead(sid);

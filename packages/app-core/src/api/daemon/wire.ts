@@ -393,7 +393,7 @@ export interface WirePromptSubmitResult {
   prompt_id: string;
   user_message_id: string;
   origin?: unknown;
-  status?: 'running' | 'queued' | 'failed';
+  status?: 'running' | 'queued' | 'blocked' | 'failed';
 }
 
 export interface WirePromptSteerResult {
@@ -511,6 +511,7 @@ export interface WireAgentState {
   status: 'idle' | 'running' | 'ended';
   compacting: boolean;
   model?: string;
+  missing_model?: string;
   thinking?: string;
   permission_mode?: 'manual' | 'yolo' | 'auto';
   plan_mode: boolean;

@@ -41,12 +41,26 @@ export const useModelsStore = defineStore('kimi.models', () => {
   const modelsByHost = ref<Record<string, AppModel[]>>({});
   const defaultModelByHost = ref<Record<string, string | null>>({});
   const providersByHost = ref<Record<string, AppProvider[]>>({});
-  const activeModels = computed(() =>
-    activeHostId.value === undefined ? models.value : modelsByHost.value[activeHostId.value] ?? [],
-  );
-  const activeDefaultModel = computed(() =>
-    activeHostId.value === undefined ? defaultModel.value : defaultModelByHost.value[activeHostId.value] ?? null,
-  );
+
+  function hasHostCatalog(hostId: string): boolean {
+    return Object.prototype.hasOwnProperty.call(modelsByHost.value, hostId);
+  }
+
+  function modelsForHost(hostId: string | undefined): AppModel[] {
+    return hostId === undefined ? models.value : modelsByHost.value[hostId] ?? [];
+  }
+
+  function defaultModelForHost(hostId: string | undefined): string | null {
+    return hostId === undefined ? defaultModel.value : defaultModelByHost.value[hostId] ?? null;
+  }
+
+  function findHostModel(modelId: string | null | undefined, hostId: string | undefined): AppModel | undefined {
+    if (modelId === null || modelId === undefined || modelId === '') return undefined;
+    return modelsForHost(hostId).find((m) => m.id === modelId || m.model === modelId);
+  }
+
+  const activeModels = computed(() => modelsForHost(activeHostId.value));
+  const activeDefaultModel = computed(() => defaultModelForHost(activeHostId.value));
   const activeProviders = computed(() =>
     activeHostId.value === undefined ? providers.value : providersByHost.value[activeHostId.value] ?? [],
   );
@@ -282,6 +296,10 @@ export const useModelsStore = defineStore('kimi.models', () => {
     activeModels,
     activeDefaultModel,
     activeProviders,
+    hasHostCatalog,
+    modelsForHost,
+    defaultModelForHost,
+    findHostModel,
     setActiveHost,
     loadHostCatalog,
     setHostDefaultModel,

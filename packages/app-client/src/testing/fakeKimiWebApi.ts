@@ -48,6 +48,7 @@ function emptyDaemon(): KimiWebApi {
     listSessionGroups: async () => ({ groups: [], hasMore: false, nextPageToken: null, total: 0 }),
     createSession: () => notScripted('createSession'),
     getSession: () => notScripted('getSession'),
+    getSessionProfile: () => notScripted('getSessionProfile'),
     updateSession: () => notScripted('updateSession'),
     evaluateSessionRating: () => notScripted('evaluateSessionRating'),
     reportSessionRating: () => notScripted('reportSessionRating'),
