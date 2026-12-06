@@ -1126,20 +1126,24 @@ export class WorkspaceFsService implements IProjectFsService {
     return { items, truncated: capped || all.length > req.limit };
   }
 
-  private async runRg(
+  private async runRgLines(
+    binary: string,
     args: readonly string[],
-    rgBinary: string,
     signal: AbortSignal,
-    onLine: (line: string, kill: () => void) => void,
-  ): Promise<{ exitCode: number; killed: boolean }> {
+    onLine: (line: string, stop: () => void) => void,
+  ): Promise<{ readonly exitCode: number; readonly killed: boolean }> {
     const lease = this.resolver.acquire({ environmentId: this.environmentId }, ['process']);
     try {
-      const proc = await lease.environment.process!.spawn(rgBinary, args, { cwd: this.workDir });
+      const proc = await lease.environment.process!.spawn(binary, args, { cwd: this.workDir });
       let killed = false;
       const kill = (): void => {
         if (killed) return;
         killed = true;
         void proc.kill('SIGKILL');
+      };
+      let streaming = true;
+      const stop = (): void => {
+        if (streaming) kill();
       };
       const onAbort = (): void => kill();
       if (signal.aborted) kill();
@@ -1155,11 +1159,12 @@ export class WorkspaceFsService implements IProjectFsService {
             while (nl >= 0) {
               const line = stdoutBuf.slice(0, nl);
               stdoutBuf = stdoutBuf.slice(nl + 1);
-              if (line.length > 0) onLine(line, kill);
+              if (line.length > 0) onLine(line, stop);
               nl = stdoutBuf.indexOf('\n');
             }
           }
-          if (stdoutBuf.length > 0) onLine(stdoutBuf, kill);
+          streaming = false;
+          if (stdoutBuf.length > 0) onLine(stdoutBuf, stop);
         } catch (error) {
           if (!(killed && isPrematureCloseError(error))) throw error;
         }
@@ -1269,59 +1274,11 @@ export class WorkspaceFsService implements IProjectFsService {
         for (const root of roots) args.push(root.dir);
       }
 
-      const lease = this.resolver.acquire({ environmentId: this.environmentId }, ['process']);
-      try {
-        const proc = await lease.environment.process!.spawn(rgBinary, args, { cwd: this.workDir });
-        let killed = false;
-        const kill = (): void => {
-          if (killed) return;
-          killed = true;
-          void proc.kill('SIGKILL');
-        };
-        const onAbort = (): void => kill();
-        if (signal.aborted) kill();
-        else signal.addEventListener('abort', onAbort, { once: true });
-
-        let stdoutBuf = '';
-        const drainStdout = async (): Promise<void> => {
-          proc.stdout.setEncoding('utf-8');
-          try {
-            for await (const chunk of proc.stdout) {
-              stdoutBuf += chunk as string;
-              let nl = stdoutBuf.indexOf('\n');
-              while (nl >= 0) {
-                handleLine(stdoutBuf.slice(0, nl), ignored);
-                stdoutBuf = stdoutBuf.slice(nl + 1);
-                nl = stdoutBuf.indexOf('\n');
-              }
-            }
-            if (stdoutBuf.length > 0) handleLine(stdoutBuf, ignored);
-          } catch (error) {
-            if (!(killed && isPrematureCloseError(error))) throw error;
-          }
-        };
-
-        let exitCode: number;
-        try {
-          [, , exitCode] = await Promise.all([
-            drainStdout(),
-            readStream(proc.stderr),
-            proc.wait().catch(() => -1),
-          ]);
-        } finally {
-          signal.removeEventListener('abort', onAbort);
-          try {
-            void proc.dispose();
-          } catch {
-            void 0;
-          }
-        }
-
-        if (!killed && exitCode !== 0 && exitCode !== 1) {
-          throw new Error(`rg --files exited with code ${exitCode}`);
-        }
-      } finally {
-        lease.dispose();
+      const { exitCode, killed } = await this.runRgLines(rgBinary, args, signal, (line) => {
+        handleLine(line, ignored);
+      });
+      if (!killed && exitCode !== 0 && exitCode !== 1) {
+        throw new Error(`rg --files exited with code ${exitCode}`);
       }
     };
 
@@ -1584,9 +1541,9 @@ export class WorkspaceFsService implements IProjectFsService {
         ? this.path.resolve(reported)
         : this.path.resolve(this.workDir, reported),
     );
-    await this.runRg(args, rgPath, signal, (line, kill) => {
+    await this.runRgLines(rgPath, args, signal, (line, stop) => {
       acc.feed(line);
-      if (acc.capped) kill();
+      if (acc.capped) stop();
     });
 
     return acc.finish(signal.aborted, Date.now() - startedAt);

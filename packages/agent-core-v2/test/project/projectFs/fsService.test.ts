@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, jest, spyOn } from 'bun:test';
 import { win32 as win32Path } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 
@@ -29,6 +29,8 @@ import { IProjectFsService } from '#/project/projectFs/fs';
 import { WorkspaceFsService } from '#/project/projectFs/fsService';
 import { IProjectGitService } from '#/project/projectGit/projectGit';
 import { WorkspaceGitService } from '#/project/projectGit/projectGitService';
+
+import { advanceTimersByTimeAsync } from '../../helpers/waitFor';
 
 const WORK_DIR = '/repo';
 
@@ -2362,6 +2364,104 @@ describe('WorkspaceFsService.grep', () => {
     expect(streaming?.wasKilled()).toBe(true);
     expect(streaming?.yieldedLines()).toBeLessThan(TOTAL);
   });
+
+  for (const spec of [
+    {
+      method: 'grep',
+      deadlineMs: 30_000,
+      call: (fs: IProjectFsService) =>
+        fs.grep({
+          pattern: 'hello',
+          regex: false,
+          case_sensitive: true,
+          follow_gitignore: true,
+          max_files: 200,
+          max_matches_per_file: 50,
+          max_total_matches: 5000,
+          context_lines: 0,
+        }),
+    },
+    {
+      method: 'suggest',
+      deadlineMs: 10_000,
+      call: (fs: IProjectFsService) =>
+        fs.suggest({ query: 'foo', limit: 50, follow_gitignore: true, show_hidden: false }),
+    },
+  ]) {
+    it(`kills rg when the ${spec.method} deadline aborts it`, async () => {
+      jest.useFakeTimers();
+      try {
+        let killed = false;
+        let markSpawned!: () => void;
+        const spawned = new Promise<void>((resolve) => {
+          markSpawned = resolve;
+        });
+        let markKilled!: () => void;
+        const killedDone = new Promise<void>((resolve) => {
+          markKilled = resolve;
+        });
+        const runner: IHostProcessService = {
+          _serviceBrand: undefined,
+          spawn: async (_command, args) => {
+            if (args?.[0] === '--version') return fakeProcess('ripgrep 15.0.0', '', 0);
+            markSpawned();
+            const stdout = new Readable({ read() {} });
+            let exit: (code: number) => void = () => {};
+            const exited = new Promise<number>((resolve) => {
+              exit = resolve;
+            });
+            return {
+              _serviceBrand: undefined,
+              stdin: new Writable({
+                write(_c, _e, cb) {
+                  cb();
+                },
+              }),
+              stdout,
+              stderr: Readable.from(['']),
+              pid: 1,
+              exitCode: null,
+              wait: () => exited,
+              kill: async () => {
+                killed = true;
+                markKilled();
+                stdout.push(null);
+                exit(137);
+              },
+              dispose: () => undefined,
+            };
+          },
+        };
+        const fs = makeSession(
+          { 'src/foo.ts': 'hello\n' },
+          emptyHandler,
+          [],
+          defaultGitStub(),
+          [],
+          runner,
+        );
+        Object.defineProperty(fs, 'rgResolution', { value: { path: 'rg' } });
+        const settled = spec.call(fs).then(
+          () => undefined,
+          () => undefined,
+        );
+        await spawned;
+
+        await advanceTimersByTimeAsync(
+          (ms) => {
+            jest.advanceTimersByTime(ms);
+          },
+          spec.deadlineMs,
+        );
+
+        await killedDone;
+        expect(killed).toBe(true);
+        await settled;
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+  }
 });
 
 function rejectionOf(promise: Promise<unknown>): Promise<unknown> {
