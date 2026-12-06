@@ -1,4 +1,4 @@
-import { timeoutOutcome } from '@moonshot-ai/agent-core-v2/_base/utils/promise';
+import { timeoutOutcome } from '@moonshot-ai/agent-core-v2';
 import {
   applyManagedKimiCodeConfig,
   applyManagedKimiCodeLogoutConfig,

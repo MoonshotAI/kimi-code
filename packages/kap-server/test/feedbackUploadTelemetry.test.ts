@@ -6,7 +6,7 @@ import { join } from 'node:path';
 
 import { Error2, ErrorCodes } from '@moonshot-ai/agent-core-v2';
 import { UploadPartHttpError, UploadPartMissingEtagError, UploadPartTimeoutError } from '@moonshot-ai/agent-core-v2/app/auth/feedback/upload';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, jest, mock } from 'bun:test';
 
 import { advanceTimersByTimeAsync } from './helpers/waitFor';
 
@@ -161,7 +161,7 @@ describe('feedback upload telemetry classification', () => {
       await writeFile(archivePath, 'session');
       const file = await readFeedbackFile('session.zip', archivePath);
       const feedbackUrl = 'https://feedback.example.test/feedback';
-      const complete = vi.fn<() => void>();
+      const complete = mock<() => void>();
       globalThis.fetch = ((input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
         const url = String(input instanceof Request ? input.url : input);
         if (url.startsWith(`${feedbackUrl}/`) && init?.method === 'POST' && typeof init.body === 'string') {
@@ -179,7 +179,7 @@ describe('feedback upload telemetry classification', () => {
         }
         return Promise.resolve(new Response('', { status: 200 }));
       }) as typeof fetch;
-      vi.useFakeTimers();
+      jest.useFakeTimers();
 
       const gateway = new FeedbackGateway(new URL(feedbackUrl), 'sk-example-token');
       const settled = gateway.upload(3, file).then(
@@ -194,7 +194,7 @@ describe('feedback upload telemetry classification', () => {
       for (let round = 0; round < 64; round += 1) {
         if (settledAlready) break;
         await advanceTimersByTimeAsync((ms) => {
-          vi.advanceTimersByTime(ms);
+          jest.advanceTimersByTime(ms);
         }, 250);
       }
       const failure = await settled;
@@ -204,7 +204,7 @@ describe('feedback upload telemetry classification', () => {
       expect(JSON.stringify(failure)).not.toContain('signed.example.test');
     } finally {
       globalThis.fetch = originalFetch;
-      vi.useRealTimers();
+      jest.useRealTimers();
       await rm(dir, { recursive: true, force: true });
     }
   });

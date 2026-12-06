@@ -878,7 +878,7 @@ export const WIRE_RENDERERS: RendererMap = {
         'span',
         { className: 'flex items-center gap-2 min-w-0' },
         createElement(Mono, null, `${r.tools.length} tool${r.tools.length === 1 ? '' : 's'}`),
-        createElement(Dim, null, 'loop baseline'),
+        createElement(Dim, null, t('wireRenderer.loopBaseline')),
       ),
     }),
   },

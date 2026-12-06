@@ -1,5 +1,5 @@
 /* oxlint-disable jest/no-conditional-in-test, typescript/no-confusing-void-expression -- ported upstream suite; the fork's frozen test rules differ. */
-import { afterEach, beforeEach, describe, expect, it, jest, spyOn } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import {
   appendFile,
   type FileHandle,
@@ -607,13 +607,11 @@ describe('sessionExport', () => {
       throw Object.assign(new Error('transient lock'), { code, path });
     };
 
-    jest.useFakeTimers();
     try {
       const pending = exportSessionDirectory({
         request: { sessionId: 'ses_transient_lock', outputPath, version: '1.0.0-test' },
         summary: { id: 'ses_transient_lock', sessionDir },
       });
-      await jest.runAllTimers();
       const result = await pending;
 
       expect(result.entries).toEqual(['manifest.json', 'agents/main/wire.jsonl', 'media/image.png', 'state.json']);
@@ -622,7 +620,6 @@ describe('sessionExport', () => {
       await expect(readZipEntry(outputPath, 'media/image.png')).resolves.toEqual(Buffer.from('png-bytes'));
     } finally {
       fsOpenHook.afterOpen = undefined;
-      jest.useRealTimers();
       await rm(tmp, { recursive: true, force: true });
     }
   });
@@ -650,13 +647,11 @@ describe('sessionExport', () => {
       throw Object.assign(new Error('persistently locked'), { code: 'EACCES', path });
     };
 
-    jest.useFakeTimers();
     try {
       const pending = exportSessionDirectory({
         request: { sessionId: 'ses_locked_extras', outputPath, version: '1.0.0-test' },
         summary: { id: 'ses_locked_extras', sessionDir },
       });
-      await jest.runAllTimers();
       const result = await pending;
 
       expect(result.entries).toEqual(['manifest.json', 'agents/main/wire.jsonl', 'state.json']);
@@ -672,7 +667,6 @@ describe('sessionExport', () => {
       );
     } finally {
       fsOpenHook.afterOpen = undefined;
-      jest.useRealTimers();
       await rm(tmp, { recursive: true, force: true });
     }
   });
@@ -708,7 +702,6 @@ describe('sessionExport', () => {
       throw Object.assign(new Error('media locked'), { code: 'EBUSY', path });
     };
 
-    jest.useFakeTimers();
     try {
       const pending = exportSessionDirectory({
         request: { sessionId: 'ses_locked_media_with_logs', outputPath, includeGlobalLog: true, version: '1.0.0-test' },
@@ -716,7 +709,6 @@ describe('sessionExport', () => {
         globalLogPath,
         desktopLogPath,
       });
-      await jest.runAllTimers();
       const result = await pending;
 
       expect(result.entries).toEqual([
@@ -744,7 +736,6 @@ describe('sessionExport', () => {
       }
     } finally {
       fsOpenHook.afterOpen = undefined;
-      jest.useRealTimers();
       await rm(tmp, { recursive: true, force: true });
     }
   });
@@ -778,14 +769,12 @@ describe('sessionExport', () => {
       }
     };
 
-    jest.useFakeTimers();
     try {
       const pending = exportSessionDirectory({
         request: { sessionId: 'ses_retry_locked_global', outputPath, includeGlobalLog: true, version: '1.0.0-test' },
         summary: { id: 'ses_retry_locked_global', sessionDir },
         globalLogPath,
       });
-      await jest.runAllTimers();
       const result = await pending;
 
       expect(scratchLockFailures).toBe(1);
@@ -802,7 +791,6 @@ describe('sessionExport', () => {
       await expect(readZipEntry(outputPath, 'logs/kimi-code.log')).resolves.toEqual(Buffer.from('session log\n'));
     } finally {
       fsOpenHook.afterOpen = undefined;
-      jest.useRealTimers();
       await rm(tmp, { recursive: true, force: true });
     }
   });
@@ -826,19 +814,15 @@ describe('sessionExport', () => {
       throw Object.assign(new Error('core locked'), { code, path });
     };
 
-    jest.useFakeTimers();
     try {
       const pending = exportSessionDirectory({
         request: { sessionId: 'ses_locked_core', outputPath, version: '1.0.0-test' },
         summary: { id: 'ses_locked_core', sessionDir },
       });
-      const rejection = expect(pending).rejects.toMatchObject({ code });
-      await jest.runAllTimers();
-      await rejection;
+      await expect(pending).rejects.toMatchObject({ code });
       await expect(stat(outputPath)).rejects.toMatchObject({ code: 'ENOENT' });
     } finally {
       fsOpenHook.afterOpen = undefined;
-      jest.useRealTimers();
       await rm(tmp, { recursive: true, force: true });
     }
   });
@@ -876,19 +860,15 @@ describe('sessionExport', () => {
     };
 
     const stats: Array<{ skippedFiles?: number; lockRetries?: number }> = [];
-    jest.useFakeTimers();
     try {
       const pending = ix.get(ISessionExportService).export(
         { sessionId: 'ses_failed_stats', outputPath, version: '1.0.0-test' },
         { onStats: (next) => { stats.push(next); } },
       );
-      const rejection = expect(pending).rejects.toMatchObject({ code: 'EBUSY' });
-      await jest.runAllTimers();
-      await rejection;
+      await expect(pending).rejects.toMatchObject({ code: 'EBUSY' });
       expect(stats.at(-1)).toEqual({ skippedFiles: 1, lockRetries: 6 });
     } finally {
       fsOpenHook.afterOpen = undefined;
-      jest.useRealTimers();
       await rm(tmp, { recursive: true, force: true });
     }
   });

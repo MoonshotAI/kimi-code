@@ -10,9 +10,9 @@ import {
   IProjectTrustStore,
   type Scope,
   type Project,
+  normalizeDir,
   workspaceRootKey,
 } from '@moonshot-ai/agent-core-v2';
-import { normalizeDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';

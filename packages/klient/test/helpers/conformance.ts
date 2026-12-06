@@ -1,13 +1,11 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+/* oxlint-disable typescript/no-confusing-void-expression -- ported upstream suite; bun:test types the resolved and rejected matchers as void, so awaiting them reads as a void expression. */
+import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { Service } from '@moonshot-ai/agent-core-v2/_base/di/service';
 import { CommandContribution } from '@moonshot-ai/agent-core-v2/agent/command/commandContribution';
-import { ToolResultEvent } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
-import { IBootstrapService } from '@moonshot-ai/agent-core-v2/app/bootstrap/bootstrap';
-import { IEventBus } from '@moonshot-ai/agent-core-v2/app/event/eventBus';
 import { IFeatureManager } from '@moonshot-ai/agent-core-v2/app/feature/featureManager';
 import {
   resetModelsDevUpstreamForTest,
@@ -16,7 +14,13 @@ import {
 import { getLiveSessionById } from '@moonshot-ai/agent-core-v2/app/sessionManager/sessionLookup';
 
 import { IAgentLifecycleService } from '@moonshot-ai/agent-core-v2/session/agentLifecycle/agentLifecycle';
-import { IAgentContextMemoryService, IAgentLoopService } from '@moonshot-ai/agent-core-v2';
+import {
+  IAgentContextMemoryService,
+  IAgentLoopService,
+  IBootstrapService,
+  IEventBus,
+  ToolResultEvent,
+} from '@moonshot-ai/agent-core-v2';
 import { IWireService } from '@moonshot-ai/agent-core-v2/wire/wire';
 import { deferred } from '@moonshot-ai/testkit/fixtures';
 
@@ -101,7 +105,7 @@ export function defineKlientConformance(
       try {
         expect(created).toMatchObject({
           title: 'conformance session',
-          cwd: process.cwd(),
+          cwd: process.cwd().replaceAll('\\', '/'),
           archived: false,
         });
         expect(created.id.length).toBeGreaterThan(0);

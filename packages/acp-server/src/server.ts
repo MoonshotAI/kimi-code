@@ -56,8 +56,7 @@ import {
   type SetSessionModeRequest,
   type SetSessionModeResponse,
 } from '@agentclientprotocol/sdk';
-import { ErrorCodes, isError2 } from '@moonshot-ai/agent-core-v2';
-import { sameDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
+import { ErrorCodes, isError2, sameDir } from '@moonshot-ai/agent-core-v2';
 import type {
   AgentHandle,
   Klient,

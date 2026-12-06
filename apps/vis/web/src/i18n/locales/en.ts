@@ -356,6 +356,7 @@ export default {
     goal: 'goal',
     more: '+{{count}} more',
     toolsCount: '{{count}} tools',
+    loopBaseline: 'loop baseline',
     enabled: 'enabled',
     toolCallsCount: '{{count}} tool_call(s)',
     partsCount: '({{count}} part(s))',

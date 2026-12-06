@@ -243,7 +243,7 @@ describe('uploadArchive', () => {
 
       expect(resolveDispatcher).toHaveBeenCalledTimes(2);
       expect(resolveDispatcher).toHaveBeenCalledWith('https://example.test/part1', expect.any(AbortSignal));
-      expect(onPartRetry).toHaveBeenCalledOnce();
+      expect(onPartRetry).toHaveBeenCalledTimes(1);
       expect(onPartRetry).toHaveBeenCalledWith(1, 1);
       for (const [, init] of fetchMock.mock.calls as unknown as [string, RequestInit & { dispatcher?: unknown }][]) {
         expect(init.dispatcher as unknown).toBe(dispatcher);

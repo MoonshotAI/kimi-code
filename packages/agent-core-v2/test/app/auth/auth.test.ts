@@ -1409,8 +1409,8 @@ describe('OAuthService', () => {
       provider: OAUTH_PROVIDER,
       trigger: 'user',
     });
-    expect(telemetryFlush).toHaveBeenCalledOnce();
-    expect(toolkit.logout).toHaveBeenCalledOnce();
+    expect(telemetryFlush).toHaveBeenCalledTimes(1);
+    expect(toolkit.logout).toHaveBeenCalledTimes(1);
   });
 
   it('marks revocation-triggered logout and skips logout telemetry when no token is cached', async () => {

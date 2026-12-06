@@ -356,6 +356,7 @@ export default {
     goal: '目标',
     more: '+{{count}} 更多',
     toolsCount: '{{count}} 个工具',
+    loopBaseline: '循环基线',
     enabled: '已启用',
     toolCallsCount: '{{count}} 次工具调用',
     partsCount: '（{{count}} 个部分）',

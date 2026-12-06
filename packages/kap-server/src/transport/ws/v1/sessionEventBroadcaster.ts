@@ -1,5 +1,4 @@
-import { IConfigService } from '@moonshot-ai/agent-core-v2/app/config/config';
-import { isInstantiationServiceDisposedError } from '@moonshot-ai/agent-core-v2';
+import { IConfigService, isInstantiationServiceDisposedError } from '@moonshot-ai/agent-core-v2';
 import type {
   ApprovalRequest,
   ApprovalResponse,
