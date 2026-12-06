@@ -155,17 +155,6 @@ export function mediaNameOf(part: ContentPart): string | undefined {
   return undefined;
 }
 
-export function stripMediaParts<T extends { readonly content: readonly ContentPart[] }>(
-  messages: readonly T[],
-): readonly T[] {
-  return messages.map((message) => {
-    const content = message.content.filter(
-      (part) => part.type !== 'image_url' && part.type !== 'audio_url' && part.type !== 'video_url',
-    );
-    return content.length === message.content.length ? message : { ...message, content };
-  });
-}
-
 export {
   buildMediaOpenTag,
   buildMediaPathTag,
