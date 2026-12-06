@@ -712,7 +712,7 @@ export class TowerSpawnOp implements ExecutableTool<TowerSpawnInput> {
       (targetMission?.kind === 'artifact'
         ? `1. Submit your verdict via tower.review (inside TowerExec) with target (string: "${target}"), status ("clean" | "p1-Nitems" | "p2-Nitems"), merge ("merge" | "fix-then-merge" | "hold"), findings (string — Markdown body of ## Findings, NOT an array; pass "None" when clean), checks (optional string[] of verified checklist items), and decision (string — Markdown body of ## Decision). This independent review is advisory only: it cannot replace artifact acceptance recorded by reviewer=tower on the exact branch tip. Standard review-result notifications are stored automatically — do not send a second manual tower.send.\n`
         : `1. Submit your verdict via tower.review (inside TowerExec) with target (string: "${target}"), status ("clean" | "p1-Nitems" | "p2-Nitems"), merge ("merge" | "fix-then-merge" | "hold"), findings (string — Markdown body of ## Findings, NOT an array; pass "None" when clean), checks (optional string[] of verified checklist items), and decision (string — Markdown body of ## Decision). Only a clean review with merge verdict "merge" on the exact branch tip lets the tower merge. Standard review-result notifications are stored automatically — do not send a second manual tower.send.\n`) +
-      'Then finish with a structured summary of the review.' +
+      'Before submitting status "clean", wait for every background verification process you launched to finish and confirm its exit result — tower.review refuses "clean" while your background tasks are still running. Then finish with a structured summary of the review.' +
       extra
     );
   }

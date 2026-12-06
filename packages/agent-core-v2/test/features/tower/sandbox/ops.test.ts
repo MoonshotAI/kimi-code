@@ -240,6 +240,20 @@ function statusToolExecutor(): IAgentToolExecutorService {
   } as unknown as IAgentToolExecutorService;
 }
 
+function backgroundProcessHandler(taskId: string, command: string, status = 'running') {
+  return {
+    snapshot: () => ({
+      taskId,
+      detached: true,
+      status,
+      timing: { execute: { startedAt: 0, endedAt: null }, total: { startedAt: 0, endedAt: null } },
+      fields: {
+        task: { kind: 'process', description: command, command, pid: 4242, exitCode: null },
+      },
+    }),
+  };
+}
+
 function readStatus() {
   return readTowerStatus({
     active: towerActive,
@@ -1688,6 +1702,20 @@ describe('TowerCompleteOp', () => {
     return { store, mission: mission! };
   }
 
+  it('allows a worker to complete while a dev server runs in the background', async () => {
+    await setupCompletable();
+    ix.stub(IAgentToolExecutorService, {
+      handlers: () => [backgroundProcessHandler('task-dev', 'npm run dev')],
+    } as unknown as IAgentToolExecutorService);
+
+    const result = await run(ix.createInstance(TowerCompleteOp), {
+      report: 'implemented the engine; dev server left running on port 3000',
+    });
+
+    expect(result.isError).toBeFalsy();
+    expect(result.output).toContain('mission M1 persisted as completed');
+  });
+
   it('completes a build mission and stores one review-request with mission metadata', async () => {
     const { store } = await setupCompletable();
 
@@ -1967,6 +1995,50 @@ describe('TowerReviewOp', () => {
     expect(result.output).not.toContain('resume w1');
   });
 
+  it('refuses a clean review while the reviewer still has background tasks running', async () => {
+    const store = await setupReviewableBranch();
+    let testStatus = 'running';
+    ix.stub(IAgentToolExecutorService, {
+      handlers: () => [
+        backgroundProcessHandler('task-test-04', 'pytest -k test_04', testStatus),
+        { snapshot: () => ({ status: 'running', fields: {} }) },
+      ],
+    } as unknown as IAgentToolExecutorService);
+
+    const refused = await run(ix.createInstance(TowerReviewOp), {
+      target: 'feat/build-engine',
+      status: 'clean',
+      merge: 'merge',
+      findings: 'none',
+      decision: 'test_04 still running in background',
+    });
+    expect(refused.isError).toBe(true);
+    expect(refused.output).toContain('cannot submit a clean review');
+    expect(refused.output).toContain('1 background task(s) are still running');
+    expect(refused.output).toContain('task-test-04: pytest -k test_04');
+    expect(await store.latestReview('feat/build-engine')).toBeUndefined();
+
+    const earlyHold = await run(ix.createInstance(TowerReviewOp), {
+      target: 'feat/build-engine',
+      status: 'p1-1items',
+      merge: 'hold',
+      findings: 'missing guard',
+      decision: 'reporting defect without waiting',
+    });
+    expect(earlyHold.isError).toBeFalsy();
+
+    testStatus = 'success';
+    const accepted = await run(ix.createInstance(TowerReviewOp), {
+      target: 'feat/build-engine',
+      status: 'clean',
+      merge: 'merge',
+      findings: 'none',
+      decision: 'test_04 exited 0',
+    });
+    expect(accepted.isError).toBeFalsy();
+    expect(accepted.output).toContain('next: feat/build-engine is merge-ready');
+  });
+
   it('distinguishes advisory artifact review from tower-recorded human acceptance', async () => {
     const store = await setupArtifactMission();
     await store.registerAgent({
@@ -1989,6 +2061,7 @@ describe('TowerReviewOp', () => {
     expect(advisory.output).toContain('still waiting for mission-matching artifact acceptance');
     expect(advisory.output).not.toContain('is merge-ready —');
 
+    liveAgentTaskIds.push('agent-w-busy');
     currentAgentId = 'main';
     const accepted = await run(ix.createInstance(TowerReviewOp), {
       target: 'feat/artifact-engine',

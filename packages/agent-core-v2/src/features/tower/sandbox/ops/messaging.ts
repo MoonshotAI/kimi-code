@@ -1,9 +1,10 @@
 import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import { agentTaskInfo } from '#/agent/task/handler';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { ISessionEventBus } from '#/app/event/eventBus';
-import { BROADCAST_NAME, TOWER_NAME } from '#/features/tower/protocol/index';
+import { BROADCAST_NAME, TOWER_NAME, TowerProtocolError } from '#/features/tower/protocol/index';
 import type { TowerSendResult, TowerState } from '#/features/tower/protocol/index';
 import { TowerInboxSent } from '#/features/tower/towerOps';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
@@ -185,6 +186,24 @@ export class TowerReviewOp implements ExecutableTool<TowerReviewInput> {
           const store = newTowerStore(this.sessionContext);
           const state = await store.load();
           const caller = callerName(this.scopeContext.agentId, store, state);
+          if (caller !== TOWER_NAME && args.status === 'clean') {
+            const pending = this.tasks.handlers().flatMap((handler) => {
+              const snapshot = handler.snapshot();
+              if (snapshot.status !== 'running' && snapshot.status !== 'stopping') return [];
+              if (snapshot.fields.task === undefined) return [];
+              const info = agentTaskInfo(handler);
+              if (info.kind !== 'process' && info.kind !== 'agent') return [];
+              const detail = (info.kind === 'process' ? info.command : info.description)
+                .replaceAll(/\s+/g, ' ')
+                .slice(0, 120);
+              return [`${info.taskId}: ${detail}`];
+            });
+            if (pending.length > 0) {
+              throw new TowerProtocolError(
+                `cannot submit a clean review for "${args.target}" while ${String(pending.length)} background task(s) are still running (${pending.join('; ')}) — wait for verification tasks to finish (WaitFor / TaskOutput) and confirm their exit codes, or stop tasks you no longer need (TaskStop), then retry tower.review`,
+              );
+            }
+          }
           const artifactMission = state.missions.find(
             (mission) =>
               mission.branch === args.target &&
