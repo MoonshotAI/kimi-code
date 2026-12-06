@@ -521,9 +521,9 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
       success: {
         data: z.union([
           refreshProviderModelsResponseSchema,
-          fetchProviderModelsResponseSchema,
           importCatalogProviderResponseSchema,
           importCustomRegistryResponseSchema,
+          fetchProviderModelsResponseSchema,
         ]),
       },
       errors: {

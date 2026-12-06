@@ -33,7 +33,7 @@ function asPreventSleepState(value: unknown): PreventSleepState {
 
 function asProviderModelsFetchResult(v: unknown): ProviderModelsFetchResult | null {
   if (!v || typeof v !== 'object') return null;
-  const c = v as Record<string, unknown>;
+  const c = v as { ok?: unknown; status?: unknown; body?: unknown; kind?: unknown; detail?: unknown };
   if (c.ok === true && Number.isInteger(c.status) && typeof c.body === 'string') {
     return { ok: true, status: c.status as number, body: c.body };
   }
