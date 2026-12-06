@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import {
   resetModelsDevUpstreamForTest,
   setModelsDevUpstreamForTest,
-} from '@moonshot-ai/agent-core-v2/app/kosongConfig/modelsDevUpstream';
+} from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/modelsDevUpstream';
 
 import {
   handleCatalogAdd,

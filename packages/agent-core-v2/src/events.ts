@@ -19,7 +19,7 @@ import type {
 import type { AgentStatusUpdatedEvent } from '#/features/usage/agent/usageEvents';
 import type { CapabilityChangedEvent } from '#/app/capability/capabilityEvents';
 import type { ConfigChangedEvent, ConfigWarningEvent } from '#/app/config/configEvents';
-import type { ModelCatalogChangedEvent } from '#/app/kosongConfig/discovery';
+import type { ModelCatalogChangedEvent } from '#/features/providerCatalog/config/discovery';
 import type { PluginChangedEvent } from '#/app/plugin/pluginEvents';
 import type { SessionCreatedEvent, SessionStatusChangedEvent, SessionWorkChangedEvent } from '#/app/sessionLegacy/sessionProtocol';
 import type { ProjectCreatedEvent, ProjectDeletedEvent, ProjectUpdatedEvent } from '#/app/project/projectProtocol';

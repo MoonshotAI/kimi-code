@@ -4,6 +4,8 @@ import { dirname, join, relative, sep } from 'node:path';
 
 export const PRODUCT_RECORD_MAX_BYTES = 16 * 1024 * 1024;
 
+export const UNUSUAL_PATH_PART = ' 测';
+
 const SESSION_FOLDERS_LEFT_OUT = new Set(['file-history', 'presence']);
 
 export interface TestHome {
@@ -15,7 +17,7 @@ export interface TestHome {
 }
 
 export async function createTestHome(prefix = 'testkit'): Promise<TestHome> {
-  const root = await mkdtemp(join(await realpath(tmpdir()), `${prefix}-`));
+  const root = await mkdtemp(join(await realpath(tmpdir()), `${prefix}${UNUSUAL_PATH_PART}-`));
   const home = join(root, 'home');
   const dataDir = join(root, 'kimi-code-home');
   const workspace = join(root, 'workspace');

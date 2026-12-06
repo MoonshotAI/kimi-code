@@ -8,18 +8,12 @@ import {
   TASK_AGENT_ROLE_PREFIX,
 } from '#/app/agentProfileCatalog/profile-shared';
 
-import { TOWER_WORKER_PROFILE } from './tower';
+import { TOWER_WORKER_EXECUTION_TOOL_NAMES, TOWER_WORKER_PROFILE } from './tower';
 import TOWER_WORKER_ROLE_OVERLAY from './tower-worker-overlay.md?raw';
 
 const TOWER_WORKER_TOOLS = [
   'Bash',
-  'TowerComplete',
-  'TowerFinding',
-  'TowerInbox',
-  'TowerMission',
-  'TowerReview',
-  'TowerSend',
-  'TowerStatus',
+  ...TOWER_WORKER_EXECUTION_TOOL_NAMES,
   'CronCreate',
   'CronDelete',
   'CronList',
@@ -53,7 +47,7 @@ const TOWER_WORKER_ROLE = `${CODER_ROLE}\n\n${TOWER_WORKER_ROLE_OVERLAY.trim()}`
 export const TOWER_WORKER_PROFILE_DEF: AgentProfile = normalizeAgentProfile({
   name: TOWER_WORKER_PROFILE,
   description:
-    'Tower worker/reviewer agent — executes one tower mission in its own git worktree (or reviews one branch), coordinating only through Tower* tools. Spawned via the TowerSpawn tool.',
+    'Tower worker/reviewer agent — executes one tower mission in its own git worktree (or reviews one branch), coordinating through the TowerExec sandbox API. Spawned via tower.spawn.',
   whenToUse:
     'Use this agent for non-trivial software engineering work that may require reading files, editing code, running commands, and returning a compact but technically complete summary to the parent agent.',
   tools: TOWER_WORKER_TOOLS,

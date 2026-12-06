@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 
 import { readMcpLeftChildren, readMcpStarts } from '@moonshot-ai/testkit/fixtures';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import type { EnvironmentLease, EnvironmentStatus } from '#/environment/environment';
 import { EnvironmentError, environmentIsReady } from '#/environment/environmentRegistry';
@@ -673,6 +673,10 @@ describe('StdioMcpClient', () => {
   });
 
   it('does not hang when the process outlives its closed stdout', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     const stdout = new PassThrough();
     stdout.end();
     const fakeProc: IHostProcess = {
@@ -710,7 +714,20 @@ describe('StdioMcpClient', () => {
         defaultCwd: process.cwd(),
       },
     );
-    await expect(client.connect()).rejects.toThrow(/Connection closed/);
+    try {
+      let settled = false;
+      const connecting = client.connect().finally(() => {
+        settled = true;
+      });
+      const rejected = expect(connecting).rejects.toThrow(/Connection closed/);
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(999);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await rejected;
+    } finally {
+      await vi.runAllTimersAsync();
+    }
   }, 10000);
 
   function stubServerProcess(): { readonly process: IHostProcess; readonly signals: (NodeJS.Signals | undefined)[] } {

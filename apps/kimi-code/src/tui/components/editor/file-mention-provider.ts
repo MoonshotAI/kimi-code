@@ -690,7 +690,7 @@ function toMentionItem(candidate: FsMentionCandidate, isQuotedPrefix: boolean): 
   return {
     value,
     label,
-    description: candidate.absolutePath,
+    description: candidate.path,
   };
 }
 

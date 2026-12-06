@@ -12,12 +12,27 @@ import {
   type TurnRuntime,
 } from '@moonshot-ai/core/loop/index';
 import { requesterContents } from '@moonshot-ai/core/llm/requester';
-import { createMockProviderRequester } from '../../../harness/scripted-generate';
+import { held, say, type Step } from '@moonshot-ai/testkit/model';
+import { testkitRequester, useTestkitModels } from '../../../harness';
 import { createTestLoop as createLoop } from './factory';
 import { successfulExecutor } from './executor';
 
+const newModel = useTestkitModels({ checkCalls: false });
+
+function scriptedRequester(...steps: readonly Step[]) {
+  const model = newModel();
+  model.script(...steps);
+  return testkitRequester(model);
+}
+
 function echoRequester() {
-  return createMockProviderRequester(() => ({ parts: [{ type: 'text', text: 'done' }] }));
+  const model = newModel();
+  model.lane('main').unscripted({ reply: say('done') });
+  return testkitRequester(model);
+}
+
+function pendingUntilAborted(name: string) {
+  return held(name, say(['pending', ' never sent']), 1);
 }
 
 function deferredRequester(generate: FullLoopLlmRequester['generate']): FullLoopLlmRequester {
@@ -149,19 +164,11 @@ describe('loop.wait', () => {
   });
 
   it('marks continuation on an aborted turn according to whether follow-up work is queued', async () => {
-    let call = 0;
-    const requester = createMockProviderRequester((_request, signal) => {
-      call += 1;
-      if (call > 2) return { parts: [{ type: 'text', text: 'done' }] };
-      return {
-        parts: [{ type: 'text', text: 'pending' }],
-        error: signal.aborted
-          ? new Error('aborted')
-          : new Promise<never>((_resolve, reject) => {
-              signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
-            }),
-      };
-    });
+    const requester = scriptedRequester(
+      pendingUntilAborted('first'),
+      pendingUntilAborted('second'),
+      say('done'),
+    );
     const loop = createLoop({ requester, executor: noopExecutor, abortGraceMs: 5 });
     const turnEnds: Extract<LoopEmitted, { type: 'turn.ended' }>[] = [];
     loop.subscribe((event) => {
@@ -210,14 +217,7 @@ describe('loop.wait', () => {
     await expect(pending).rejects.toThrow('stop-waiting');
     await loop.close();
 
-    const never = createMockProviderRequester((_request, signal) => ({
-      parts: [{ type: 'text', text: 'pending' }],
-      error: signal.aborted
-        ? signal.reason
-        : new Promise<never>((_resolve, reject) => {
-            signal.addEventListener('abort', () => reject(signal.reason), { once: true });
-          }),
-    }));
+    const never = scriptedRequester(pendingUntilAborted('graceful'), pendingUntilAborted('forced'));
     const aborting = createLoop({
       requester: never,
       executor: noopExecutor,

@@ -23,7 +23,7 @@ import {
   type ReadMediaFileInput,
 } from '#/agent/tools/read-media-file/read-media-file';
 import { ReadMediaFileTool } from '#/agent/tools/read-media-file/readMediaFileTool';
-import type { VideoUploader } from '#/provider-catalog/model/media';
+import type { VideoUploader } from '#/features/providerCatalog/catalog/model/media';
 import {
   MAX_IMAGE_DECODE_BYTES,
   setConfiguredReadImageByteBudget,
@@ -49,13 +49,13 @@ import {
 } from '#/tool/toolContract';
 import { EventBusService } from '#/app/event/eventBusService';
 import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
-import type { Model } from '#/provider-catalog/model/catalog';
+import type { Model } from '#/features/providerCatalog/catalog/model/catalog';
 import type { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import type { WorkspaceConfig } from '#/tool/path-access';
 import { sniffImageDimensions } from '#/agent/media/file-type';
 import { stubAgentContext } from '../../agentContext/stubs';
 import { stubFlag } from '../../../app/flag/stubs';
-import { ProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { ProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 const WORKSPACE: WorkspaceConfig = { workspaceDir: '/workspace', additionalDirs: [] };
 

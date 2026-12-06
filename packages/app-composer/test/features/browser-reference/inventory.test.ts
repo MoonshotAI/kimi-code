@@ -20,7 +20,7 @@ const capture: BrowserCapture = {
 };
 
 function initialState(): EditorState {
-  return EditorState.create({ schema: composerSchema, doc: textToDoc(''), plugins: composerPlugins() });
+  return EditorState.create({ schema: composerSchema, doc: textToDoc(''), plugins: composerPlugins([], () => undefined) });
 }
 
 function removeReference(state: EditorState, id: string): EditorState {
@@ -137,7 +137,7 @@ describe('browser reference editor inventory', () => {
   });
 
   it('replaces only the requested @ token and refuses to reuse or mutate identities', () => {
-    let state = EditorState.create({ doc: textToDoc('before @save after'), plugins: composerPlugins() });
+    let state = EditorState.create({ doc: textToDoc('before @save after'), plugins: composerPlugins([], () => undefined) });
     state = state.apply(insertBrowserReferenceTransaction(state, capture, { id: 'ref-a', captureId: capture.id }, { start: 7, end: 12 }));
     expect(docToText(state.doc)).toMatch(/^before \[按钮：保存\].* after$/);
     expect(() => insertBrowserReferenceTransaction(state, capture, { id: 'ref-a', captureId: capture.id })).toThrow('identity');
@@ -152,7 +152,7 @@ it('retains the native binding when a pasted capture conflicts with a local reco
   const copied = buildComposerClipboardCopy(Slice.maxOpen(source.doc.content), () => undefined, browserReferenceInventory(source))!;
   let destination = initialState();
   destination = destination.apply(insertBrowserReferenceTransaction(destination, { ...capture, label: 'Existing label' }, { id: 'existing-ref', captureId: capture.id }));
-  const paste = buildAttachmentClipboardPaste(destination, copied.flavor);
+  const paste = buildAttachmentClipboardPaste(destination, copied.flavor, { entries: [], upsert: () => {} });
   expect(paste).not.toBeNull();
   destination = destination.apply(paste!);
   const remapped = [...browserReferenceInventory(destination).captures.values()].find((entry) => entry.id !== capture.id);

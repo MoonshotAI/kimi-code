@@ -14,7 +14,7 @@ import { WarningIssued } from '#/agent/profile/profileOps';
 import { IFileService } from '#/app/file/fileService';
 import { LifecycleScope } from '#/app/scopes';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { ImageUploadUnsupportedError } from '#/provider-catalog/errors';
+import { ImageUploadUnsupportedError } from '#/features/providerCatalog/catalog/errors';
 import {
   isMediaPart,
   mediaKindOfPart,
@@ -27,7 +27,7 @@ import {
 } from '@moonshot-ai/core/llm/message';
 import { inlineMediaOf, mediaFileIdOf, mediaUrlOf } from '@moonshot-ai/core/llm/protocol/kit/media';
 import { MediaUploadFailedError, type LlmRequest } from '@moonshot-ai/core/llm/request';
-import { requestModelOf, type RequestModel } from '#/provider-catalog/requester';
+import { requestModelOf, type RequestModel } from '#/features/providerCatalog/catalog/requester';
 import { runWithCredentialRecovery } from '@moonshot-ai/core/llm/policy/credentials';
 import {
   imageUploaderFor,
@@ -41,7 +41,7 @@ import {
   type ImageUploader,
   type MediaKindSupport,
   type MediaPosition,
-} from '#/provider-catalog/model/media';
+} from '#/features/providerCatalog/catalog/model/media';
 import { IBlobStore } from '#/persistence/interface/blobStore';
 
 import { detectFileType, MEDIA_SNIFF_BYTES } from './file-type';

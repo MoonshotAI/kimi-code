@@ -47,10 +47,10 @@
 //   goal.clear                         (none)                                                     src/features/goal/goalOps.ts
 //   goal.create                        (none)                                                     src/features/goal/goalOps.ts
 //   goal.update                        (none)                                                     src/features/goal/goalOps.ts
-//   interaction.request                (none)                                                     src/agent/interaction/interactionOps.ts
-//   interaction.resolved               (none)                                                     src/agent/interaction/interactionOps.ts
-//   interruptionReminder.recorded      interruptionReminder                                       src/agent/interruptionReminder/interruptionReminderOps.ts
-//   interruptionReminder.requested     interruptionReminder                                       src/agent/interruptionReminder/interruptionReminderOps.ts
+//   interaction.request                (none)                                                     src/features/interaction/interactionOps.ts
+//   interaction.resolved               (none)                                                     src/features/interaction/interactionOps.ts
+//   interruptionReminder.recorded      interruptionReminder                                       src/features/interruptionReminder/interruptionReminderOps.ts
+//   interruptionReminder.requested     interruptionReminder                                       src/features/interruptionReminder/interruptionReminderOps.ts
 //   llm.request                        llm.requestTrace                                           src/agent/loop/llmRequestOps.ts
 //   llm.tools_snapshot                 llm.requestTrace                                           src/agent/loop/llmRequestOps.ts
 //   mcp.server_failed                  mcp.failures                                               src/agent/mcp/mcpFailureOps.ts
@@ -419,7 +419,7 @@ interface GoalUpdatePayload {
 
 /**
  * states: (none)
- * owner: src/agent/interaction/interactionOps.ts
+ * owner: src/features/interaction/interactionOps.ts
  */
 interface InteractionRequestPayload {
   _name: 'interaction.request';
@@ -432,7 +432,7 @@ interface InteractionRequestPayload {
 
 /**
  * states: (none)
- * owner: src/agent/interaction/interactionOps.ts
+ * owner: src/features/interaction/interactionOps.ts
  */
 interface InteractionResolvedPayload {
   _name: 'interaction.resolved';
@@ -443,7 +443,7 @@ interface InteractionResolvedPayload {
 
 /**
  * states: interruptionReminder
- * owner: src/agent/interruptionReminder/interruptionReminderOps.ts
+ * owner: src/features/interruptionReminder/interruptionReminderOps.ts
  */
 interface InterruptionReminderRecordedPayload {
   _name: 'interruptionReminder.recorded';
@@ -453,7 +453,7 @@ interface InterruptionReminderRecordedPayload {
 
 /**
  * states: interruptionReminder
- * owner: src/agent/interruptionReminder/interruptionReminderOps.ts
+ * owner: src/features/interruptionReminder/interruptionReminderOps.ts
  */
 interface InterruptionReminderRequestedPayload {
   _name: 'interruptionReminder.requested';

@@ -6,7 +6,7 @@ import {
   APIStatusError,
   APITimeoutError,
   ChatProviderError,
-} from '@moonshot-ai/agent-core-v2/provider-catalog/errors';
+} from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/errors';
 
 export const ErrorCodes = {
   CONFIG_INVALID: 'config.invalid',
