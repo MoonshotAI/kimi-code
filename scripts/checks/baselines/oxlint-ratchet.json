@@ -4240,7 +4240,7 @@
     "packages/agent-core-v2/src/agent/knowledge/knowledgeLearner.ts": 1,
     "packages/agent-core-v2/src/agent/loop/loopService.ts": 8,
     "packages/agent-core-v2/src/agent/loop/turnProjection.ts": 2,
-    "packages/agent-core-v2/src/agent/modeMutex/modeMutexService.ts": 5,
+    "packages/agent-core-v2/src/agent/modeMutex/modeMutexService.ts": 2,
     "packages/agent-core-v2/src/agent/permissionPolicy/policies/bash-read-only.ts": 23,
     "packages/agent-core-v2/src/agent/task/taskService.ts": 1,
     "packages/agent-core-v2/src/agent/toolDedupe/toolDedupeService.ts": 1,

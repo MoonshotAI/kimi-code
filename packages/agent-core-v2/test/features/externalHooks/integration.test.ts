@@ -923,10 +923,7 @@ describe('IExternalHooksRunnerService integration', () => {
             sessionDir: '/tmp/session-1',
             metaScope: 'sessions/workspace-1/session-1',
             cwd: '/tmp',
-            scope: (subKey?: string) =>
-              subKey === undefined || subKey === ''
-                ? 'sessions/workspace-1/session-1'
-                : `sessions/workspace-1/session-1/${subKey}`,
+            scope: sessionScopeOf('sessions/workspace-1/session-1'),
           });
           reg.definePartialInstance(ISessionManager, stubSessionLifecycle().service);
           reg.defineInstance(ISessionMetadata, stubSessionMetadata());
@@ -2157,3 +2154,7 @@ describe('AgentExternalHooksService fire-and-forget', () => {
     }
   });
 });
+
+function sessionScopeOf(base: string): (subKey?: string) => string {
+  return (subKey) => (subKey === undefined || subKey === '' ? base : `${base}/${subKey}`);
+}
