@@ -10,6 +10,7 @@ import { IFlagService } from '#/app/flag/flag';
 import type { PredictionGeneratedEvent } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAgentPlanService } from '#/features/plan/plan';
+import { stripMediaParts } from '#/agent/media/mediaRef';
 import { createUserMessage, type Message } from '@moonshot-ai/core/llm/message';
 import type { LlmOutcome, LlmTiming } from '@moonshot-ai/core/llm/response';
 import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
@@ -143,7 +144,10 @@ export class SessionPromptPredictionService extends Disposable implements ISessi
           responseFormat: PROMPT_PREDICTION_RESPONSE_FORMAT,
         },
         content: {
-          messages: [...contextSnapshot, createUserMessage(PROMPT_PREDICTION_INSTRUCTION)],
+          messages: [
+            ...stripMediaParts(contextSnapshot),
+            createUserMessage(PROMPT_PREDICTION_INSTRUCTION),
+          ],
         },
         attributes: { kind: 'prediction', turnId: active.expectedTurnId },
         policy: { retry: { maxAttemptsPerStep: 1 } },
