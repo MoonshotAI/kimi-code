@@ -1225,4 +1225,33 @@ describe('server-v2 /api/v1 provider write endpoints', () => {
       max_context_size: 200000,
     });
   });
+
+  it('persists, returns, updates, and clears provider ca_cert across config.toml and API', async () => {
+    await boot(KEEP_DEFAULT_TOML);
+    const created = await postJson<{ ca_cert?: string }>('/api/v1/providers', {
+      ...CREATE_BODY,
+      ca_cert: '  /etc/ssl/corp-ca.pem  ',
+    });
+    expect(created.status).toBe(201);
+    expect(created.body.data.ca_cert).toBe('/etc/ssl/corp-ca.pem');
+
+    const fetched = await getJson<{ ca_cert?: string }>('/api/v1/providers/my-openai');
+    expect(fetched.body.data.ca_cert).toBe('/etc/ssl/corp-ca.pem');
+
+    const onDisk = await readConfigToml();
+    expect((onDisk['providers'] as Record<string, Record<string, unknown>>)['my-openai']?.['ca_cert']).toBe(
+      '/etc/ssl/corp-ca.pem',
+    );
+
+    const cleared = await putJson<{ provider: { ca_cert?: string } }>('/api/v1/providers/my-openai', {
+      type: 'openai',
+      ca_cert: '',
+      models: [{ model: 'gpt-4.1', max_context_size: 1047576 }],
+    });
+    expect(cleared.body.data.provider.ca_cert).toBeUndefined();
+    const afterClear = await readConfigToml();
+    expect(
+      (afterClear['providers'] as Record<string, Record<string, unknown>>)['my-openai'],
+    ).not.toHaveProperty('ca_cert');
+  });
 });

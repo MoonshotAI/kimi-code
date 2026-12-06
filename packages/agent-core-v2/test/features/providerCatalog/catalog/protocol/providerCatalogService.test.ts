@@ -1,4 +1,7 @@
 import { APIError as RawOpenAISDKAPIError } from 'openai/error';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { contentsOf } from '@moonshot-ai/core/llm/requester';
@@ -47,6 +50,7 @@ const requesterFactory = new ProviderCatalogService();
 function modelWith(spec: {
   readonly protocol: Model['protocol'];
   readonly providerType?: string;
+  readonly providerName?: string;
   readonly providerOptions?: Model['providerOptions'];
   readonly reasoningKey?: string;
   readonly supportEfforts?: readonly string[];
@@ -74,7 +78,7 @@ function modelWith(spec: {
     },
     endpoint: { headers: {} },
     providerType: spec.providerType,
-    providerName: spec.providerType ?? spec.protocol,
+    providerName: spec.providerName ?? spec.providerType ?? spec.protocol,
     reasoningKey: spec.reasoningKey,
     providerOptions: spec.providerOptions,
   };
@@ -305,6 +309,60 @@ describe('ProviderCatalogService routes', () => {
       supportEfforts: ['low', 'high'],
       adaptiveThinking: true,
     });
+  });
+
+  it('wires provider caCert into the requester fetch dispatcher', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kimi-pcs-ca-'));
+    try {
+      const caPath = join(dir, 'ca.pem');
+      writeFileSync(
+        caPath,
+        [
+          '-----BEGIN CERTIFICATE-----',
+          'MIIDDzCCAfegAwIBAgIUKJGXYcO30Vyes2cnm8xymrhmjQswDQYJKoZIhvcNAQEL',
+          'BQAwFzEVMBMGA1UEAwwMVGVzdCBDb3JwIENBMB4XDTI2MTIwNjEzMDUzN1oXDTM2',
+          'MTIwMzEzMDUzN1owFzEVMBMGA1UEAwwMVGVzdCBDb3JwIENBMIIBIjANBgkqhkiG',
+          '9w0BAQEFAAOCAQ8AMIIBCgKCAQEA3yyH2kjUvq4f5ezFqOo2MwWCuD3cGi8APSLl',
+          'PVxGO7VD5ic3EahhWu1paBmHuNy+K/6S8IvGkoz6p0VRAvTUBB/WCZR7EIFxmKoY',
+          '7Vw85ms68hNE55iLfZQyw+lz/t2kuGRPVahmuu5Tbr2dJP2IrGY9O4Fn3zQj4kYD',
+          'gnMoxY1ivN3isv82ZAiuqDx5OdB86pVomsTyPt28+3rxrc45z6INI6HZZzncTm3L',
+          'Xr9meADFc6bBy5NKG7has0FUhPEKgx+BAvzIT8dZ3ccJclgUYWGwqsFG3kznIg8F',
+          'I+HfhEq4D76VG4TUdbS2yjYXF2/0yHAADh6c0oYi2/yMkqFjTwIDAQABo1MwUTAd',
+          'BgNVHQ4EFgQUbETcB7l+6kyM/Rub9m7L+mkWwOcwHwYDVR0jBBgwFoAUbETcB7l+',
+          '6kyM/Rub9m7L+mkWwOcwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOC',
+          'AQEApUO3hvzSAyqoJsngsD6pId5f+HO7ttjYt/2vVeFFrawEq+0Gtc7vtsbOjqK8',
+          'Sko3WHDH/cR3FK7PuLyI59Knzg653xzQxqgNyZlpHC8rb1oXtiSKmKmLESguHoP6',
+          'FMSk8MIt424wC0JGjIdNC2X55DVIo1ya0Wjkdk1w9cRacmZmJvMreDr9gcqJEhI4',
+          'P5Ul4BWjQciuJXHOFUnjFsfCo9Ut4aGK6heWFH7XszM4dlM5BH0r1eO4ZgpmIa6r',
+          'oe93OGLQ6OaaXcz8Bj/H9pILbQmznz+BtYVc2bNHdIBatZLoYK+7RM8JSdlHFe11',
+          'ztwAe05WYEDZiTHd10EsJD7Vtg==',
+          '-----END CERTIFICATE-----',
+        ].join('\n'),
+        'utf8',
+      );
+      const svc = new ProviderCatalogService();
+      svc.loadProviderConfigs(
+        { corp: { type: 'openai', baseUrl: 'https://llm.corp.internal/v1', caCert: caPath } },
+        undefined,
+      );
+      const fetchStub = vi.fn(async (_input: Parameters<typeof fetch>[0], _init?: RequestInit) =>
+        new Response('{"error":"ok"}', { status: 400 }),
+      );
+      vi.stubGlobal('fetch', fetchStub);
+
+      const resolved = svc.createRequester(
+        modelWith({ protocol: 'openai', providerName: 'corp' }),
+      );
+      await contentsOf(resolved).endpoint?.fetch?.('https://llm.corp.internal/v1/chat/completions', {
+        method: 'POST',
+      });
+      expect(fetchStub.mock.calls[0]?.[1]).toMatchObject({
+        method: 'POST',
+        dispatcher: expect.any(Object),
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

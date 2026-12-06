@@ -277,6 +277,9 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
         if (credential.apiKey !== undefined) provider.apiKey = credential.apiKey;
         if (credential.apiKeyEnv !== undefined) provider.apiKeyEnv = credential.apiKeyEnv;
         if (req.body.base_url !== undefined) provider.baseUrl = req.body.base_url;
+        if (req.body.ca_cert !== undefined && req.body.ca_cert !== '') {
+          provider.caCert = req.body.ca_cert;
+        }
         if (req.body.default_model !== undefined) {
           provider.defaultModel = `${id}/${req.body.default_model}`;
         }
@@ -390,6 +393,9 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
         provider.apiKey = credential.apiKey;
         provider.apiKeyEnv = credential.apiKeyEnv;
         provider.baseUrl = req.body.base_url;
+        if (req.body.ca_cert !== undefined) {
+          provider.caCert = req.body.ca_cert === '' ? undefined : req.body.ca_cert;
+        }
         if (req.body.display_name !== undefined) {
           provider.displayName = req.body.display_name === '' ? undefined : req.body.display_name;
         }

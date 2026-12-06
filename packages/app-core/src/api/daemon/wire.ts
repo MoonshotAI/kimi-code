@@ -583,6 +583,7 @@ export interface WireProvider {
   display_name?: string;
   type: string;
   base_url?: string;
+  ca_cert?: string;
   default_model?: string;
   has_api_key: boolean;
   status: 'connected' | 'error' | 'unconfigured';
@@ -621,6 +622,7 @@ export interface WireCreateProviderRequest {
   type: string;
   api_key?: string;
   base_url?: string;
+  ca_cert?: string;
   default_model?: string;
   models: WireCreateProviderModel[];
 }
@@ -630,6 +632,7 @@ export interface WireUpdateProviderRequest {
   type: string;
   api_key?: string;
   base_url?: string;
+  ca_cert?: string;
   default_model?: string;
   models: WireCreateProviderModel[];
 }

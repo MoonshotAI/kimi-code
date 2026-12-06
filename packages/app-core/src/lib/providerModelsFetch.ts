@@ -20,6 +20,7 @@ export type ModelsFetchImpl = (req: {
   url: string;
   headers: Record<string, string>;
   timeoutMs: number;
+  caCert?: string;
 }) => Promise<{ status: number; body: string }>;
 
 export const FETCH_MODELS_TIMEOUT_MS = 15000;
@@ -134,8 +135,11 @@ interface ProviderModelsFetchBridge {
     url: string;
     headers: Record<string, string>;
     timeoutMs: number;
+    caCert?: string;
   }) => Promise<
-    { ok: true; status: number; body: string } | { ok: false; kind: 'timeout' | 'network' } | null
+    | { ok: true; status: number; body: string }
+    | { ok: false; kind: 'timeout' | 'network'; detail?: string }
+    | null
   >;
 }
 
@@ -148,9 +152,9 @@ function desktopBridgeImpl(): ModelsFetchImpl | undefined {
     const res = await fetchProviderModels(req);
     if (res !== null && res.ok) return { status: res.status, body: res.body };
     if (res !== null && res.kind === 'timeout') {
-      throw new DOMException('desktop bridge fetch timed out', 'TimeoutError');
+      throw new DOMException(res.detail ?? 'desktop bridge fetch timed out', 'TimeoutError');
     }
-    throw new Error('desktop bridge fetch failed');
+    throw new Error(res?.detail ?? 'desktop bridge fetch failed');
   };
 }
 
@@ -179,6 +183,7 @@ export async function fetchProviderModels(input: {
   type: string;
   baseUrl: string;
   apiKey: string;
+  caCert?: string;
   impl?: ModelsFetchImpl;
   timeoutMs?: number;
 }): Promise<FetchProviderModelsResult> {
@@ -187,11 +192,15 @@ export async function fetchProviderModels(input: {
   const headers = buildModelsRequestHeaders(input.type, input.apiKey);
   const impl = input.impl ?? defaultModelsFetchImpl();
   const timeoutMs = input.timeoutMs ?? FETCH_MODELS_TIMEOUT_MS;
+  const trimmedCaCert = input.caCert?.trim();
+  const caCert = trimmedCaCert !== undefined && trimmedCaCert !== '' ? trimmedCaCert : undefined;
 
   for (const url of candidates) {
     let res: { status: number; body: string };
     try {
-      res = await impl({ url, headers, timeoutMs });
+      res = await impl(
+        caCert !== undefined ? { url, headers, timeoutMs, caCert } : { url, headers, timeoutMs },
+      );
     } catch (err) {
       return {
         ok: false,

@@ -351,4 +351,26 @@ describe('fetchProviderModels', () => {
     const result = await fetchProviderModels(input);
     expect(result).toEqual({ ok: true, models: [{ id: 'm-1' }] });
   });
+
+  it('forwards caCert and surfaces desktop bridge error details', async () => {
+    const bridgeSpy = vi.fn().mockResolvedValue({
+      ok: false,
+      kind: 'network',
+      detail: 'TLS certificate verification failed (UNABLE_TO_VERIFY_LEAF_SIGNATURE).',
+    });
+    vi.stubGlobal('window', { kimiDesktop: { fetchProviderModels: bridgeSpy } });
+
+    const result = await fetchProviderModels({ ...input, caCert: ' /etc/ssl/corp-ca.pem ' });
+    expect(bridgeSpy).toHaveBeenCalledWith({
+      url: 'https://api.example.com/v1/models',
+      headers: { authorization: 'Bearer sk-test' },
+      timeoutMs: 15000,
+      caCert: '/etc/ssl/corp-ca.pem',
+    });
+    expect(result).toEqual({
+      ok: false,
+      kind: 'network',
+      detail: 'TLS certificate verification failed (UNABLE_TO_VERIFY_LEAF_SIGNATURE).',
+    });
+  });
 });

@@ -45,6 +45,8 @@ export default {
   hideApiKey: '隐藏 API Key',
   fieldBaseUrl: 'Base URL',
   baseUrlPlaceholder: 'https://api.example.com/v1',
+  fieldCaCert: 'CA 证书路径',
+  caCertPlaceholder: '/path/to/ca-bundle.pem',
   fieldModels: '模型',
   colModelId: '模型 ID',
   colContext: '上下文',

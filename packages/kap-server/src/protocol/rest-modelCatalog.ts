@@ -89,6 +89,7 @@ const providerFormFields = {
   api_key: z.string().optional(),
   api_key_env: z.string().optional(),
   base_url: z.string().trim().optional(),
+  ca_cert: z.string().trim().optional(),
   default_model: z.string().min(1).optional(),
   models: z.array(createProviderModelSchema).min(1),
 };

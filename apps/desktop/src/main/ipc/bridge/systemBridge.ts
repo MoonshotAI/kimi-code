@@ -35,7 +35,13 @@ function asProviderModelsFetchResult(value: unknown): ProviderModelsFetchResult 
   if (typeof value !== 'object' || value === null) {
     return null;
   }
-  const candidate = value as { ok?: unknown; status?: unknown; body?: unknown; kind?: unknown };
+  const candidate = value as {
+    ok?: unknown;
+    status?: unknown;
+    body?: unknown;
+    kind?: unknown;
+    detail?: unknown;
+  };
   if (candidate.ok === true) {
     if (typeof candidate.status !== 'number' || !Number.isInteger(candidate.status)) {
       return null;
@@ -46,7 +52,13 @@ function asProviderModelsFetchResult(value: unknown): ProviderModelsFetchResult 
     return { ok: true, status: candidate.status, body: candidate.body };
   }
   if (candidate.ok === false && (candidate.kind === 'timeout' || candidate.kind === 'network')) {
-    return { ok: false, kind: candidate.kind };
+    return {
+      ok: false,
+      kind: candidate.kind,
+      ...(typeof candidate.detail === 'string' && candidate.detail !== ''
+        ? { detail: candidate.detail }
+        : {}),
+    };
   }
   return null;
 }
@@ -135,6 +147,7 @@ export type SystemBridge = Omit<NativeTerminalBridge, 'inspectNativeTerminals'> 
     url: string;
     headers: Record<string, string>;
     timeoutMs: number;
+    caCert?: string;
   }) => Promise<ProviderModelsFetchResult | null>;
 };
 

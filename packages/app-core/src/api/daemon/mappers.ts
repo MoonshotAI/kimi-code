@@ -968,6 +968,7 @@ export function toAppProvider(wire: WireProvider): AppProvider {
     displayName: wire.display_name,
     type: wire.type,
     baseUrl: wire.base_url,
+    ...(wire.ca_cert !== undefined ? { caCert: wire.ca_cert } : {}),
     defaultModel: wire.default_model,
     hasApiKey: wire.has_api_key,
     status: wire.status,

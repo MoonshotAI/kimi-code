@@ -25,6 +25,7 @@ export const providerCatalogItemSchema = z.object({
   id: z.string(),
   type: z.string(),
   base_url: z.string().optional(),
+  ca_cert: z.string().optional(),
   default_model: z.string().optional(),
   api_key_env: z.string().optional(),
   has_api_key: z.boolean(),

@@ -72,6 +72,21 @@ describe('asProviderModelsFetchRequest', () => {
     ).toBe(30000);
   });
 
+  it('accepts optional trimmed caCert and rejects non-string values', () => {
+    expect(
+      asProviderModelsFetchRequest({
+        url: 'https://api.example.com/v1/models',
+        caCert: ' /etc/ssl/corp.pem ',
+      }),
+    ).toEqual({
+      url: 'https://api.example.com/v1/models',
+      headers: {},
+      timeoutMs: 30000,
+      caCert: '/etc/ssl/corp.pem',
+    });
+    expect(asProviderModelsFetchRequest({ url: 'https://a.com', caCert: 123 })).toBeNull();
+  });
+
   it('defaults headers to an empty map', () => {
     expect(asProviderModelsFetchRequest({ url: 'https://a.com' })?.headers).toEqual({});
   });
@@ -124,5 +139,40 @@ describe('fetchProviderModelsViaNet', () => {
       timeoutMs: 15000,
     });
     expect(result).toEqual({ ok: false, kind: 'timeout' });
+  });
+
+  it('surfaces TLS certificate error codes from net.fetch instead of generic failure', async () => {
+    const tlsErr = new TypeError('fetch failed', {
+      cause: Object.assign(new Error('self signed certificate in certificate chain'), {
+        code: 'SELF_SIGNED_CERT_IN_CHAIN',
+      }),
+    });
+    netFetchMock.mockRejectedValue(tlsErr);
+    const result = await fetchProviderModelsViaNet({
+      url: 'https://api.example.com/v1/models',
+      headers: {},
+      timeoutMs: 15000,
+    });
+    expect(result).toEqual({
+      ok: false,
+      kind: 'network',
+      detail:
+        'TLS certificate verification failed (SELF_SIGNED_CERT_IN_CHAIN). Configure CA Certificate Path or NODE_EXTRA_CA_CERTS.',
+    });
+  });
+
+  it('returns an actionable error detail when caCert cannot be read', async () => {
+    const result = await fetchProviderModelsViaNet({
+      url: 'https://api.example.com/v1/models',
+      headers: {},
+      timeoutMs: 15000,
+      caCert: '/nonexistent/path/ca.pem',
+    });
+    expect(result.ok).toBe(false);
+    expect(result).toMatchObject({
+      ok: false,
+      kind: 'network',
+      detail: expect.stringContaining('ENOENT'),
+    });
   });
 });
