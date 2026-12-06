@@ -45,8 +45,11 @@ export class TowerMergeOp implements ExecutableTool<TowerMergeInput> {
       execute: () =>
         runTowerTool(async () => {
           const store = newTowerStore(this.sessionContext);
+          const state = await store.load();
+          const merge = () =>
+            store.merge(args.branch, { activeAgentIds: () => runningTowerAgentIds(this.tasks) });
           const result = await this.tower.withBranchLease(args.branch, () =>
-            store.merge(args.branch, { activeAgentIds: () => runningTowerAgentIds(this.tasks) }),
+            args.branch === state.base ? merge() : this.tower.withBranchLease(state.base, merge),
           );
           const {
             status,

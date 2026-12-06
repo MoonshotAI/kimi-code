@@ -198,7 +198,8 @@ export class TowerExecTool implements ITowerExecTool {
       return { output: TOWER_MODE_USER_ENABLED_ONLY, isError: true };
     }
     const inflight = new Set<AgentToolExecutionHandler>();
-    const step = (ctx as ExecutableToolContext & { readonly step?: number }).step;
+    const callerStep = (ctx as ExecutableToolContext & { readonly step?: number }).step;
+    const step = callerStep === undefined ? -1 : -(callerStep + 1);
     let ops = 0;
     let sequence = 0;
 

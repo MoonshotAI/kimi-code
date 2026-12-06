@@ -299,7 +299,7 @@ describe('TowerExecTool', () => {
     });
   });
 
-  it('delegates mutations to internal ops with observable calls, propagated batch step, and payload isolation', async (context) => {
+  it('delegates mutations to internal ops in a separate scheduler batch from the parent tool call, with observable calls and payload isolation', async (context) => {
     await withTowerAgent(context, async (agent, repo) => {
       const started: string[] = [];
       const finished: string[] = [];
@@ -354,11 +354,147 @@ describe('TowerExecTool', () => {
         expect(JSON.parse(outputText(batched))).toEqual([true, true]);
         const innerContexts = spy.mock.calls.map(([, callContext]) => callContext);
         expect(innerContexts).toHaveLength(2);
-        expect(innerContexts.every((callContext) => callContext.step === 7)).toBe(true);
+        expect(innerContexts.every((callContext) => callContext.step === -8)).toBe(true);
       } finally {
         sub1.dispose();
         sub2.dispose();
       }
+    });
+  });
+
+  it('runs sandbox actions through the real tool executor without deadlocking on the parent batch lease', async (context) => {
+    await withTowerAgent(context, async (agent, repo) => {
+      const toolExecutor = agent.get(IAgentToolExecutorService);
+      const executor = toolExecutor.executor;
+      const controller = new AbortController();
+      const handler = executor.execute(
+        {
+          type: 'function',
+          id: 'loop-tower-exec-1',
+          name: 'TowerExec',
+          arguments: JSON.stringify({
+            code: `
+              const init = await tower.init({});
+              const plan = await tower.plan({ missions: [
+                { title: 'Core module', scope: ['src/core/**'] },
+                { title: 'UI module', scope: ['src/ui/**'] },
+              ] });
+              const findings = await Promise.all([
+                tower.finding({ type: 'idea', title: 'f1', summary: 's', details: 'd', suggested_fix: 'f' }),
+                tower.finding({ type: 'improve', title: 'f2', summary: 's', details: 'd', suggested_fix: 'f' }),
+              ]);
+              const sent = await tower.send({ to: 'all', subject: 'notice', body: 'hello' });
+              const status = await tower.status();
+              const gates = await tower.gate();
+              console.log(JSON.stringify({
+                init: init.ok,
+                plan: plan.ok,
+                findings: findings.map((f) => f.ok),
+                sent: sent.ok,
+                open: status.missions.length,
+                gates: gates.length,
+              }));
+            `,
+          }),
+        },
+        { origin: 'loop', turnId: 9, step: 2 },
+      );
+      controller.signal.addEventListener('abort', () => { void handler.stop(controller.signal.reason); }, { once: true });
+      const watchdog = setTimeout(() => controller.abort('test watchdog: tool executor deadlocked'), 5_000);
+      let response;
+      try {
+        response = await handler.wait();
+      } finally {
+        clearTimeout(watchdog);
+        toolExecutor.release(handler.taskId);
+      }
+      expect(controller.signal.aborted).toBe(false);
+      expect(response.outcome.type).toBe('success');
+      const text = response.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
+      expect(JSON.parse(text)).toEqual({
+        init: true,
+        plan: true,
+        findings: [true, true],
+        sent: true,
+        open: 2,
+        gates: 2,
+      });
+      const commFiles = await readdir(join(repo, '.tower/comms'));
+      expect(commFiles).not.toContain('state.json.lock');
+      expect(commFiles).not.toContain('inbox.lock');
+    }, { initialize: false });
+  });
+
+  it('fails fast on a leased branch and leaves no protocol locks behind after abort', async (context) => {
+    await withTowerAgent(context, async (agent, repo) => {
+      const tower = agent.get(IAgentTowerService);
+      const toolExecutor = agent.get(IAgentToolExecutorService);
+      const executor = toolExecutor.executor;
+      const store = new TowerStore(repo);
+      await store.plan([{ title: 'Core module', scope: ['src/core/**'] }]);
+      await execFileAsync('git', ['branch', 'feat/core-module'], { cwd: repo });
+
+      let releaseLease!: () => void;
+      const leaseHeld = new Promise<void>((resolve) => { releaseLease = resolve; });
+      let markLeased!: () => void;
+      const leased = new Promise<void>((resolve) => { markLeased = resolve; });
+      const leaseOwner = tower.withBranchLease('feat/core-module', async () => {
+        markLeased();
+        await leaseHeld;
+      });
+      try {
+        await leased;
+        const blocked = executor.execute(
+          {
+            type: 'function',
+            id: 'loop-tower-exec-leased',
+            name: 'TowerExec',
+            arguments: JSON.stringify({
+              code: `
+                const r = await tower.merge({ branch: 'feat/core-module' });
+                console.log(JSON.stringify({ ok: r.ok, output: r.output }));
+              `,
+            }),
+          },
+          { origin: 'loop', turnId: 10, step: 0 },
+        );
+        try {
+          const blockedResponse = await blocked.wait();
+          const text = blockedResponse.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
+          const parsed = JSON.parse(text) as { ok: boolean; output: string };
+          expect(parsed.ok).toBe(false);
+          expect(parsed.output).toContain('leased by another tower merge/rebase');
+        } finally {
+          toolExecutor.release(blocked.taskId);
+        }
+      } finally {
+        releaseLease();
+        await leaseOwner;
+      }
+
+      const controller = new AbortController();
+      const running = executor.execute(
+        {
+          type: 'function',
+          id: 'loop-tower-exec-abort',
+          name: 'TowerExec',
+          arguments: JSON.stringify({
+            code: `
+              await tower.send({ to: 'all', subject: 'before abort', body: 'x' });
+              await sleep(5000);
+            `,
+          }),
+        },
+        { origin: 'loop', turnId: 11, step: 0 },
+      );
+      controller.signal.addEventListener('abort', () => { void running.stop(controller.signal.reason); }, { once: true });
+      setTimeout(() => controller.abort('user cancel'), 100).unref();
+      const abortedResponse = await running.wait();
+      toolExecutor.release(running.taskId);
+      expect(abortedResponse.outcome.type).not.toBe('success');
+      const commFiles = await readdir(join(repo, '.tower/comms'));
+      expect(commFiles).not.toContain('state.json.lock');
+      expect(commFiles).not.toContain('inbox.lock');
     });
   });
 
@@ -619,6 +755,124 @@ describe('TowerExecTool', () => {
         ...execContext('exec_gate_idle'),
       });
       expect(JSON.parse(outputText(settledGate))).not.toContain('worker-busy');
+    });
+  });
+
+  it('spawns multiple workers via Promise.all in real executor batches without holding the batch lease past detach', async (context) => {
+    await withTowerAgent(context, async (agent, repo) => {
+      const store = new TowerStore(repo);
+      await store.plan([
+        { title: 'Alpha module', scope: ['src/alpha/**'] },
+        { title: 'Beta module', scope: ['src/beta/**'] },
+      ]);
+      const handles = new Map<string, unknown>();
+      let createdSeq = 0;
+      const runResolvers = new Map<string, (value: { summary: string }) => void>();
+      const runPromises = new Map<string, Promise<{ summary: string }>>();
+      const mainHandle = {
+        id: 'main',
+        accessor: {
+          get: (token: unknown) => {
+            if (token === IEventBus) return agent.get(IEventBus);
+            if (token === IEventDispatcher) return agent.get(IEventDispatcher);
+            if (token === IAgentLifecycleService) return lifecycleAdapter;
+            return undefined;
+          },
+        },
+      } as never;
+      const lifecycleAdapter = {
+        list: () => [],
+        handleOf: (agentId: string) => (agentId === 'main' ? mainHandle : handles.get(agentId)),
+        create: async () => {
+          createdSeq += 1;
+          const agentId = `agent-fleet-${String(createdSeq)}`;
+          const promise = new Promise<{ summary: string }>((resolve) => {
+            runResolvers.set(agentId, resolve);
+          });
+          void promise.catch(() => {});
+          runPromises.set(agentId, promise);
+          handles.set(agentId, {
+            id: agentId,
+            accessor: {
+              get: (token: unknown) => {
+                if (token === IAgentPermissionModeService) return { setMode: () => {} };
+                if (token === IAgentLoopService) {
+                  return { getEffectiveThinkingLevel: () => 'off', republishStatus: () => {} };
+                }
+                if (token === IAgentScopeContext) {
+                  return { agentId, agentContext: stubAgentContext(agentId, 1) };
+                }
+                return undefined;
+              },
+            },
+          });
+          return stubAgentContext(agentId, 1);
+        },
+      };
+      const execIx = agent.get(IInstantiationService).createChild(new ServiceCollection(
+        [IAgentLifecycleService, lifecycleAdapter],
+        [ISessionSubagentService, {
+          run: async (created: { agentId: string }) =>
+            ({
+              agentId: created.agentId,
+              turn: undefined,
+              completion: runPromises.get(created.agentId)!,
+            }) as unknown as AgentRunHandle,
+        }],
+      ));
+      void execIx.createInstance(TowerExecTool);
+      const toolExecutor = agent.get(IAgentToolExecutorService);
+      const controller = new AbortController();
+      const handler = toolExecutor.executor.execute(
+        {
+          type: 'function',
+          id: 'loop-fleet-spawn',
+          name: 'TowerExec',
+          arguments: JSON.stringify({
+            code: `
+              const rs = await Promise.all([
+                tower.spawn({ name: 'w-alpha', kind: 'worker', mission_id: 'M1' }),
+                tower.spawn({ name: 'w-beta', kind: 'worker', mission_id: 'M2' }),
+              ]);
+              const gates = await tower.gate();
+              console.log(JSON.stringify({
+                spawns: rs.map((r) => ({ detached: r.detached, agent: r.fields.task?.agentId })),
+                gates: gates.map((g) => ({ id: g.missionId, busy: g.blocks.some((b) => b.reason === 'worker-busy') })),
+              }));
+            `,
+          }),
+        },
+        { origin: 'loop', turnId: 12, step: 0 },
+      );
+      controller.signal.addEventListener('abort', () => { void handler.stop(controller.signal.reason); }, { once: true });
+      const watchdog = setTimeout(() => controller.abort('fleet spawn deadlocked'), 5_000);
+      try {
+        const response = await handler.wait();
+        expect(controller.signal.aborted).toBe(false);
+        expect(response.outcome.type).toBe('success');
+        const text = response.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
+        const parsed = JSON.parse(text) as {
+          spawns: Array<{ detached: boolean; agent?: string }>;
+          gates: Array<{ id: string; busy: boolean }>;
+        };
+        expect(parsed.spawns, text).toEqual([
+          { detached: true, agent: 'agent-fleet-1' },
+          { detached: true, agent: 'agent-fleet-2' },
+        ]);
+        expect(parsed.gates).toEqual([
+          { id: 'M1', busy: true },
+          { id: 'M2', busy: true },
+        ]);
+      } finally {
+        clearTimeout(watchdog);
+        for (const resolve of runResolvers.values()) resolve({ summary: 'done' });
+        await vi.waitFor(() => {
+          expect(
+            toolExecutor.handlers().some((h) => h.snapshot().fields.task?.kind === 'agent'),
+          ).toBe(false);
+        });
+        toolExecutor.release(handler.taskId);
+      }
     });
   });
 
