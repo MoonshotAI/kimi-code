@@ -39,7 +39,11 @@ export class WebFetchService extends Disposable implements IWebFetchService {
       cacheDir !== undefined && cacheDir.trim().length > 0
         ? new WebCache({ dbPath: join(cacheDir, 'web-cache.sqlite') })
         : undefined;
-    this.localFetcher = new LocalFetchURLProvider({ cache: this.cache });
+    this.localFetcher = this.createLocalFetcher();
+  }
+
+  protected createLocalFetcher(): UrlFetcher {
+    return new LocalFetchURLProvider({ cache: this.cache });
   }
 
   override dispose(): void {

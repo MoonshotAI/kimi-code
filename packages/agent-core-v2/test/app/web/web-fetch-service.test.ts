@@ -14,7 +14,7 @@ import { IConfigService } from '#/app/config/config';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import { LocalFetchURLProvider } from '#/app/web/providers/local-fetch-url';
 import { MoonshotFetchURLProvider } from '#/app/web/providers/moonshot-fetch-url';
-import { IWebFetchService } from '#/app/web/web';
+import { IWebFetchService, type UrlFetcher } from '#/app/web/web';
 import { WebFetchService } from '#/app/web/webService';
 import { IProviderService, type ProviderConfig } from '#/llm-adapter/provider/provider';
 import { setGlobal, restoreGlobals } from '#test/helpers/stubs';
@@ -82,6 +82,77 @@ describe('WebFetchService', () => {
     providers = { [NON_OAUTH_PROVIDER]: { type: 'openai', apiKey: 'sk-test' } };
     expect(fetcher()).toBeInstanceOf(LocalFetchURLProvider);
     expect(resolveTokenProvider).not.toHaveBeenCalled();
+  });
+
+  function hostServiceWith(fetcher: UrlFetcher): typeof WebFetchService {
+    return class HostWebFetchService extends WebFetchService {
+      protected override createLocalFetcher(): UrlFetcher {
+        return fetcher;
+      }
+    };
+  }
+
+  const localOverrideCase = {
+    servicesConfig: undefined as ServicesConfig | undefined,
+    providers: {} as Record<string, ProviderConfig>,
+    remoteCalls: 0,
+    isLocal: true,
+  };
+  const servicesConfigOverrideCase = {
+    servicesConfig: {
+      moonshotFetch: { baseUrl: 'https://fetch.example.com/fetch', apiKey: 'fetch-key' },
+    } as ServicesConfig,
+    providers: {} as Record<string, ProviderConfig>,
+    remoteCalls: 1,
+    isLocal: false,
+  };
+  const managedOauthOverrideCase = {
+    servicesConfig: undefined as ServicesConfig | undefined,
+    providers: {
+      [OAUTH_PROVIDER]: {
+        type: 'kimi',
+        baseUrl: 'https://api.example.com/v1',
+        oauth: { storage: 'file', key: 'oauth/kimi-code' },
+      },
+    } as Record<string, ProviderConfig>,
+    remoteCalls: 1,
+    isLocal: false,
+  };
+
+  async function expectOverriddenLocalFetcher(testCase: typeof localOverrideCase): Promise<void> {
+    const localFetch = mock<UrlFetcher['fetch']>().mockResolvedValue({
+      content: 'local',
+      kind: 'passthrough',
+    });
+    const localFetcher: UrlFetcher = { fetch: localFetch };
+    servicesConfig = testCase.servicesConfig;
+    providers = { ...testCase.providers };
+    const remoteFetch = mock<typeof fetch>().mockResolvedValue(
+      new Response('unavailable', { status: 503 }),
+    );
+    setGlobal('fetch', remoteFetch);
+    const service = ix.createInstance(hostServiceWith(localFetcher));
+    const options = { toolCallId: 'fetch-call', signal: new AbortController().signal };
+
+    const result = await service.getUrlFetcher().fetch('https://example.com/page', options);
+
+    expect(result).toEqual({ content: 'local', kind: 'passthrough' });
+    expect(localFetch).toHaveBeenCalledTimes(1);
+    expect(localFetch).toHaveBeenCalledWith('https://example.com/page', options);
+    expect(remoteFetch).toHaveBeenCalledTimes(testCase.remoteCalls);
+    expect(service.getUrlFetcher() === localFetcher).toBe(testCase.isLocal);
+  }
+
+  it('uses the overridden local fetcher for local requests', async () => {
+    await expectOverriddenLocalFetcher(localOverrideCase);
+  });
+
+  it('uses the overridden local fetcher for services config requests', async () => {
+    await expectOverriddenLocalFetcher(servicesConfigOverrideCase);
+  });
+
+  it('uses the overridden local fetcher for managed oauth requests', async () => {
+    await expectOverriddenLocalFetcher(managedOauthOverrideCase);
   });
 
   it('yields the local fetcher when the managed provider is not an OAuth kimi provider', () => {
