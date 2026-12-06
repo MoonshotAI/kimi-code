@@ -28,6 +28,7 @@ import {
 import { type ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
 import { IAgentLoopService, type AfterStepContext } from '#/agent/loop/loop';
+import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
 import { TurnStarted } from '#/agent/loop/turnEvents';
 import { TurnEnded } from '#/agent/loop/turnOps';
 import { IAgentPermissionGate } from '#/agent/permissionGate/permissionGate';
@@ -48,6 +49,7 @@ import { AgentEventBusView, EventBusService } from '#/app/event/eventBusService'
 import { IPluginService } from '#/app/plugin/plugin';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
+import { WorkspaceFilesChanged } from '#/session/workspaceContext/workspaceEvents';
 import { IAgentExternalHooksService } from '#/features/externalHooks/agent/agentExternalHooks';
 import { AgentExternalHooksService } from '#/features/externalHooks/agent/agentExternalHooksService';
 import { IExternalHooksRunnerService } from '#/features/externalHooks/app/externalHooksRunner';
@@ -2066,6 +2068,92 @@ describe('AgentExternalHooksService fire-and-forget', () => {
     } finally {
       resetUnexpectedErrorHandler();
       service.dispose();
+    }
+  });
+
+  it('forwards WorkspaceFilesChanged notifications with activeModes context', async () => {
+    const fired: Array<{
+      readonly event: string;
+      readonly matcherValue: unknown;
+      readonly inputData: Record<string, unknown>;
+    }> = [];
+    const runner = stubHookRunner({
+      fireAndForgetTrigger: (
+        event: string,
+        opts?: { readonly matcherValue?: unknown; readonly inputData?: Record<string, unknown> },
+      ) => {
+        fired.push({
+          event,
+          matcherValue: opts?.matcherValue,
+          inputData: opts?.inputData ?? {},
+        });
+        return Promise.resolve([]);
+      },
+    } as unknown);
+    const sessionBus = new EventBusService();
+    const hookSlot = { register: () => ({ dispose: () => undefined }) };
+    const unit = {
+      registerHook: () => ({ dispose: () => undefined }),
+      hooks: {
+        onDidExecuteTool: hookSlot,
+        onBeforeSubmitPrompt: hookSlot,
+        onDidFinishStep: hookSlot,
+        onWillCompact: hookSlot,
+        onWillBeginStep: hookSlot,
+      },
+    };
+    const services = new Map<unknown, unknown>([
+      [ISessionEventBus, sessionBus],
+      [IAgentModeMutexService, { activeModes: () => ['plan', 'swarm'] }],
+    ]);
+    const service = new AgentExternalHooksService(
+      runner,
+      stubContextMemory(),
+      { subscribe: () => ({ dispose: () => undefined }) } as unknown as IEventBus,
+      {
+        invokeFunction: (fn: (accessor: { get: (id: unknown) => unknown }) => unknown) =>
+          fn({ get: (id: unknown) => services.get(id) ?? unit }),
+      } as unknown as IInstantiationService,
+      { sessionId: 'session-1' } as unknown as ISessionContext,
+      stubSessionMetadata(),
+      { agentId: MAIN_AGENT_ID } as unknown as IAgentScopeContext,
+      { dispatch: () => Promise.resolve() } as unknown as IEventDispatcher,
+      {
+        truncateForModel: (input: { result: unknown }) => Promise.resolve(input.result),
+      } as unknown as IAgentToolResultTruncationService,
+      stubAgentWire(),
+      {
+        _serviceBrand: undefined,
+        takeSessionStartContext: () => undefined,
+      },
+    );
+
+    try {
+      sessionBus.publish(
+        new WorkspaceFilesChanged({
+          kind: 'merge',
+          workspaceRoot: '/repo',
+        }),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 10));
+
+      expect(fired).toEqual([
+        {
+          event: 'Notification',
+          matcherValue: 'workspace_merge',
+          inputData: {
+            sessionTitle: undefined,
+            activeModes: ['plan', 'swarm'],
+            sink: 'workspace',
+            notificationType: 'workspace_merge',
+            kind: 'merge',
+            workspaceRoot: '/repo',
+          },
+        },
+      ]);
+    } finally {
+      service.dispose();
+      sessionBus.dispose();
     }
   });
 });

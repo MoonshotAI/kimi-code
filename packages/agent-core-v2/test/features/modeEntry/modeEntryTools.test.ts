@@ -40,6 +40,7 @@ function mutex(): {
   const service: IAgentModeMutexService = {
     _serviceBrand: undefined,
     activeMode: () => holder.active,
+    activeModes: () => (holder.active === null ? [] : [holder.active]),
     switchTo: holder.switchTo as unknown as IAgentModeMutexService['switchTo'],
     leave: holder.leave as unknown as IAgentModeMutexService['leave'],
   };

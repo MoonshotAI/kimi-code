@@ -8,7 +8,7 @@ import type {
   SnapshotPruneResult,
   SnapshotRecord,
   SnapshotRecordInput,
-} from '#/features/snapshot/snapshot';
+} from '#/session/snapshot/snapshotStore';
 
 import {
   OperationLogError,

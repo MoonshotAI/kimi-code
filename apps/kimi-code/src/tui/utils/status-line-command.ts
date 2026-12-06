@@ -58,6 +58,7 @@ export function runStatusLineCommand(
         // Own process group on POSIX so a timeout can drop the whole tree,
         // not just the shell wrapper.
         detached: !isWin,
+        windowsHide: true,
         windowsVerbatimArguments: isWin,
       });
     } catch {
@@ -72,6 +73,7 @@ export function runStatusLineCommand(
           Bun.spawn({
             cmd: ['taskkill', '/pid', String(pid), '/T', '/F'],
             stdio: ['ignore', 'ignore', 'ignore'],
+            windowsHide: true,
           });
         } catch {
           // best effort

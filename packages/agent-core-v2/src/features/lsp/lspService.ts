@@ -1,8 +1,11 @@
 import { extname } from 'pathe';
 
 import { toDisposable, type IDisposable } from '#/_base/di/lifecycle';
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { Service } from '#/_base/di/service';
+import { ISessionEventBus } from '#/app/event/eventBus';
 import { Error2, ErrorCodes } from '#/errors';
+import { WorkspaceFilesChanged } from '#/session/workspaceContext/workspaceEvents';
 
 import {
   type ILspService as ILspServiceType,
@@ -16,6 +19,23 @@ export class LspService extends Service implements ILspServiceType {
 
   private readonly providers = new Map<string, LspProvider>();
   private readonly extensionToProvider = new Map<string, string>();
+
+  constructor(@ISessionEventBus sessionBus?: ISessionEventBus) {
+    super();
+    if (sessionBus !== undefined) {
+      this._register(
+        sessionBus.subscribe(WorkspaceFilesChanged, (event) => {
+          const roots =
+            event.kind === 'worktree_disposed'
+              ? (event.worktreeRoots ?? [])
+              : [event.workspaceRoot];
+          for (const root of roots) {
+            void this.invalidateWorkspace(root).catch(onUnexpectedError);
+          }
+        }),
+      );
+    }
+  }
 
   registerProvider(provider: LspProvider): IDisposable {
     const extensions = Object.keys(provider.extensionToLanguage);
@@ -74,6 +94,17 @@ export class LspService extends Service implements ILspServiceType {
       );
     }
     return provider.query({ ...request, languageId }, signal);
+  }
+
+  async invalidateWorkspace(workspaceRoot: string): Promise<void> {
+    const tasks: Promise<void>[] = [];
+    for (const provider of this.providers.values()) {
+      const task = provider.invalidateWorkspace?.(workspaceRoot);
+      if (task !== undefined) tasks.push(task);
+    }
+    if (tasks.length > 0) {
+      await Promise.all(tasks);
+    }
   }
 }
 

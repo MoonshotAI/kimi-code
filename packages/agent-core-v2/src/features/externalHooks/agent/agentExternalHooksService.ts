@@ -1,10 +1,11 @@
 /* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
-import { IInstantiationService } from '#/_base/di/instantiation';
+import { IInstantiationService, type ServiceIdentifier } from '#/_base/di/instantiation';
 import { Service } from '#/_base/di/service';
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { isPlainRecord } from '#/_base/utils/canonical-args';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import { USER_PROMPT_ORIGIN, type ContextMessage } from '#/agent/contextMemory/types';
+import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
 import {
   IAgentFullCompactionService,
   type FullCompactionTask,
@@ -35,11 +36,12 @@ import {
 } from '#/agent/toolExecutor/legacyHooks';
 import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
 import { AgentEvent2 } from '#/app/event/event2';
-import { IEventBus } from '#/app/event/eventBus';
+import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 import { toKimiErrorPayload } from '#/errors';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
+import { WorkspaceFilesChanged } from '#/session/workspaceContext/workspaceEvents';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
 import type { ExecutableToolResult } from '#/tool/toolContract';
@@ -155,8 +157,25 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
 
   private hookFailureWarned = false;
 
+  private tryGetService<T>(id: ServiceIdentifier<T>): T | undefined {
+    try {
+      return this.instantiation.invokeFunction((accessor) => accessor.get(id));
+    } catch {
+      return undefined;
+    }
+  }
+
   private withSessionFacts(inputData: Record<string, unknown>): Record<string, unknown> {
-    return { sessionTitle: this.sessionTitle, ...inputData };
+    const mutex = this.tryGetService(IAgentModeMutexService);
+    const activeModes =
+      mutex !== undefined && typeof mutex.activeModes === 'function'
+        ? mutex.activeModes()
+        : undefined;
+    return {
+      sessionTitle: this.sessionTitle,
+      ...(activeModes !== undefined && activeModes.length > 0 ? { activeModes } : {}),
+      ...inputData,
+    };
   }
 
   private async hookCwd(): Promise<string> {
@@ -228,6 +247,36 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
 
     this.registerTaskHooks(
       this.instantiation.invokeFunction((accessor) => accessor.get(IAgentTaskService)),
+    );
+
+    this.registerWorkspaceHooks();
+  }
+
+  private registerWorkspaceHooks(): void {
+    const sessionBus = this.tryGetService(ISessionEventBus);
+    if (
+      sessionBus === undefined ||
+      typeof sessionBus.subscribe !== 'function' ||
+      this.scopeContext.agentId !== MAIN_AGENT_ID
+    ) {
+      return;
+    }
+    this._register(
+      sessionBus.subscribe(WorkspaceFilesChanged, (event) => {
+        const matcherValue = `workspace_${event.kind}`;
+        this.fireAndForget(
+          'Notification',
+          {
+            sink: 'workspace',
+            notificationType: matcherValue,
+            kind: event.kind,
+            workspaceRoot: event.workspaceRoot,
+            ...(event.worktreeRoots !== undefined ? { worktreeRoots: event.worktreeRoots } : {}),
+          },
+          matcherValue,
+          new AbortController().signal,
+        );
+      }),
     );
   }
 

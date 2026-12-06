@@ -290,6 +290,7 @@ export class AntigravityChatProvider {
         env: buildAntigravityEnv(),
         stdout: 'pipe',
         stderr: 'pipe',
+        windowsHide: true,
       });
       const stdout = Readable.fromWeb(
         bunChild.stdout as unknown as Parameters<typeof Readable.fromWeb>[0],

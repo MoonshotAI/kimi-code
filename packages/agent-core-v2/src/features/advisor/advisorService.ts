@@ -5,14 +5,14 @@ import { createPolicyRegistry } from '@moonshot-ai/core/llm/policy/registry';
 import { estimateTokens } from '@moonshot-ai/core/llm/tokens';
 import type { FullLoopLlmRequester } from '@moonshot-ai/core/loop/request';
 
+import { IInstantiationService, type ServiceIdentifier } from '#/_base/di/instantiation';
 import { Disposable } from '#/_base/di/lifecycle';
 import { ILogService } from '#/_base/log/log';
 import { createDeadlineAbortSignal } from '#/_base/utils/abort';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { TurnStarted } from '#/agent/loop/turnEvents';
-import { registerAgentMediaPolicy } from '#/agent/loop/mediaPolicy';
 import { runOperationRequest } from '#/agent/loop/operationRequest';
-import { IAgentMediaResolverService } from '#/agent/media/mediaResolver';
+import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
 import { IAgentProfileService } from '#/agent/profile/profile';
 import {
   ProfileBind,
@@ -28,7 +28,9 @@ import {
 } from '#/agent/toolRegistry/toolRegistry';
 import { IConfigService } from '#/app/config/config';
 import { IEventBus } from '#/app/event/eventBus';
-import { fromLlmModelSpec } from '#/provider-catalog/capability';
+import { IAgentGoalService } from '#/features/goal/goalService';
+import { IAgentPlanService } from '#/features/plan/plan';
+import { IAgentSpecService } from '#/features/spec/spec';
 import {
   ChatProviderError,
   CONTEXT_OVERFLOW_ERROR_CODE,
@@ -45,9 +47,13 @@ import type { ThinkingEffort } from '#human/llm/thinking';
 import { usageFromCore, type TokenUsage } from '#human/llm/usage';
 
 import {
+  ADVISOR_BUDGET_SAFETY_DENOMINATOR,
+  ADVISOR_BUDGET_SAFETY_NUMERATOR,
   ADVISOR_CALL_TIMEOUT_MS,
   ADVISOR_ELAPSED_REVEAL_MS,
   ADVISOR_LIMIT_HINT_MS,
+  ADVISOR_MAX_OUTPUT_RESERVE_NO_THINKING,
+  ADVISOR_MAX_OUTPUT_RESERVE_WITH_THINKING,
   ADVISOR_SECTION,
   ADVISOR_SYSTEM_PROMPT,
   ADVISOR_TOOL_NAME,
@@ -60,6 +66,7 @@ import { AdvisorTool } from './advisorTool';
 import { serializeAdvisorTranscript } from './advisorTranscript';
 
 const ASK_USER_TOOL_NAME = 'AskUserQuestion';
+const ADVISOR_MAX_RETRY_ATTEMPTS = 3;
 const UNAVAILABLE_TEXT =
   'The advisor model selected for this session is currently unavailable. Continue with your own judgement.';
 const OVERFLOW_TEXT =
@@ -85,12 +92,12 @@ export class AgentAdvisorService extends Disposable implements IAdvisorService {
     @IAgentToolRegistryService private readonly toolRegistry: IAgentToolRegistryService,
     @IProviderCatalogService private readonly providerCatalog: IProviderCatalogService,
     @IAgentLoopService private readonly loopService: IAgentLoopService,
-    @IAgentMediaResolverService private readonly mediaResolver: IAgentMediaResolverService,
     @ISessionUsageService private readonly sessionUsage: ISessionUsageService,
     @ISessionContext private readonly sessionContext: ISessionContext,
     @IConfigService private readonly config: IConfigService,
     @IEventBus eventBus: IEventBus,
     @ILogService private readonly logger: ILogService,
+    @IInstantiationService private readonly instantiation: IInstantiationService,
   ) {
     super();
     this._register(
@@ -106,17 +113,20 @@ export class AgentAdvisorService extends Disposable implements IAdvisorService {
       }),
     );
     this._register(
-      eventBus.subscribe(ProfileBind, () => {
+      eventBus.subscribe(ProfileBind, (event) => {
+        if (event.agentId !== this.scopeContext.agentId) return;
         this.syncRegistration();
       }),
     );
     this._register(
-      eventBus.subscribe(ToolsSetActiveTools, () => {
+      eventBus.subscribe(ToolsSetActiveTools, (event) => {
+        if (event.agentId !== this.scopeContext.agentId) return;
         this.syncRegistration();
       }),
     );
     this._register(
-      eventBus.subscribe(ToolsResetActiveTools, () => {
+      eventBus.subscribe(ToolsResetActiveTools, (event) => {
+        if (event.agentId !== this.scopeContext.agentId) return;
         this.syncRegistration();
       }),
     );
@@ -171,20 +181,26 @@ export class AgentAdvisorService extends Disposable implements IAdvisorService {
     }
 
     const preview = this.loopService.previewRequestContent();
-    const canAskUser = preview.tools.some((tool) => tool.name === ASK_USER_TOOL_NAME);
-    const supportsImages = this.supportsImages(resolved.model);
+    const canAskUser =
+      preview.tools.some((tool) => tool.name === ASK_USER_TOOL_NAME) &&
+      this.toolPolicy.isToolActive(ASK_USER_TOOL_NAME, 'builtin');
+    const sessionContext = await this.buildSessionContextSummary();
     const maxOutputTokens = resolveMaxOutputTokens({
       maxOutputSize: resolved.model.maxOutputSize,
     });
-    const budgetMaxTokens = this.transcriptBudgetTokens(resolved.model, maxOutputTokens);
+    const budgetMaxTokens = this.transcriptBudgetTokens(
+      resolved.model,
+      maxOutputTokens,
+      resolved.effort,
+    );
     const transcript = serializeAdvisorTranscript(
       {
         systemPrompt: preview.systemPrompt,
         messages: preview.messages,
         canAskUser,
+        sessionContext,
       },
       {
-        supportsImages,
         budget: budgetMaxTokens > 0 ? { maxTokens: budgetMaxTokens } : undefined,
       },
     );
@@ -194,11 +210,10 @@ export class AgentAdvisorService extends Disposable implements IAdvisorService {
     const sources: AbortSignal[] = [input.signal];
     if (input.steerSignal !== undefined) sources.push(input.steerSignal);
     const deadline = createDeadlineAbortSignal(AbortSignal.any(sources), timeoutMs);
-    const stopProgress = this.startProgressUpdates(startedAtMs, timeoutMs, input.onUpdate);
+    const stopProgress = this.startProgressUpdates(startedAtMs, timeoutMs, alias, input.onUpdate);
 
     const policy = createPolicyRegistry();
     const removeCredentialRecovery = policy.addRecovery(credentialRecovery);
-    const removeMediaPolicy = registerAgentMediaPolicy(policy, this.mediaResolver);
 
     try {
       const requester = resolved.requester.with({
@@ -211,6 +226,7 @@ export class AgentAdvisorService extends Disposable implements IAdvisorService {
           profile: { systemPrompt: ADVISOR_SYSTEM_PROMPT, tools: [] },
           maxOutputTokens,
           attributes: { kind: 'advisor' },
+          retry: { maxAttemptsPerStep: ADVISOR_MAX_RETRY_ATTEMPTS },
         },
         { signal: deadline.signal },
       );
@@ -223,7 +239,7 @@ export class AgentAdvisorService extends Disposable implements IAdvisorService {
       if (advice.length === 0) {
         const reason =
           outcome.finish?.finishReason === 'truncated'
-            ? 'the advisor model reached its output limit before writing advice'
+            ? 'the advisor model used its output limit before writing advice (try a lower advisor effort)'
             : 'the advisor model returned an empty response';
         return {
           outcome: 'provider_error',
@@ -292,9 +308,49 @@ export class AgentAdvisorService extends Disposable implements IAdvisorService {
     } finally {
       stopProgress();
       deadline.clear();
-      removeMediaPolicy();
       removeCredentialRecovery();
     }
+  }
+
+  private tryGetService<T>(id: ServiceIdentifier<T>): T | undefined {
+    try {
+      return this.instantiation.invokeFunction((accessor) => accessor.get(id));
+    } catch {
+      return undefined;
+    }
+  }
+
+  private async buildSessionContextSummary(): Promise<string | undefined> {
+    const lines: string[] = [];
+    const activeModes = this.tryGetService(IAgentModeMutexService)?.activeModes() ?? [];
+    if (activeModes.length > 0) {
+      lines.push(`Active modes: ${activeModes.join(', ')}`);
+    }
+    try {
+      const plan = await this.tryGetService(IAgentPlanService)?.status();
+      if (plan !== undefined && plan !== null) {
+        const planSummary = plan.content.trim().length > 0 ? 'non-empty' : 'empty';
+        lines.push(`Active plan: ${plan.id} (${plan.path ?? 'in-memory'}, ${planSummary})`);
+      }
+    } catch {}
+    try {
+      const spec = await this.tryGetService(IAgentSpecService)?.status();
+      if (spec !== undefined && spec !== null) {
+        const missing = spec.missing.length > 0 ? spec.missing.join(', ') : 'none';
+        lines.push(`Active spec: ${spec.id} (stage=${spec.stage}, dir=${spec.dir}, missing=${missing})`);
+      }
+    } catch {}
+    try {
+      const goal = this.tryGetService(IAgentGoalService)?.getGoal().goal;
+      if (goal !== undefined && goal !== null) {
+        const tokenCap = goal.budget.tokenBudget === null ? 'unlimited' : String(goal.budget.tokenBudget);
+        const turnCap = goal.budget.turnBudget === null ? 'unlimited' : String(goal.budget.turnBudget);
+        lines.push(
+          `Goal (${goal.status}): ${goal.objective} [tokens ${goal.budget.inputTokensUsed + goal.budget.outputTokensUsed}/${tokenCap}, turns ${goal.turnsUsed}/${turnCap}]`,
+        );
+      }
+    } catch {}
+    return lines.length > 0 ? lines.join('\n') : undefined;
   }
 
   private syncRegistration(): void {
@@ -334,12 +390,17 @@ export class AgentAdvisorService extends Disposable implements IAdvisorService {
 
   private resolveAdvisorModel(
     alias: string,
-  ): { readonly model: Model; readonly requester: FullLoopLlmRequester } | undefined {
+  ):
+    | {
+        readonly model: Model;
+        readonly requester: FullLoopLlmRequester;
+        readonly effort: ThinkingEffort | undefined;
+      }
+    | undefined {
     try {
       const model = this.providerCatalog.get(alias);
       const cfg = this.config.get<AdvisorConfig>(ADVISOR_SECTION);
-      const effort =
-        normalizeEffort(cfg?.effort) ?? normalizeEffort(model.spec.thinking?.defaultEffort);
+      const effort = resolveEffortForModel(cfg?.effort, model, this.logger);
       const execution = createLlmRequesterExecution();
       const requester = this.providerCatalog.createRequester(
         model,
@@ -351,7 +412,7 @@ export class AgentAdvisorService extends Disposable implements IAdvisorService {
         },
         execution,
       );
-      return { model, requester: requester as FullLoopLlmRequester };
+      return { model, requester: requester as FullLoopLlmRequester, effort };
     } catch (error) {
       this.logger.warn('advisor model resolution failed', {
         alias,
@@ -361,26 +422,22 @@ export class AgentAdvisorService extends Disposable implements IAdvisorService {
     }
   }
 
-  private supportsImages(model: Model): boolean {
-    const specCap = fromLlmModelSpec(model.spec);
-    if (specCap.image_in) return true;
-    const resolved = this.providerCatalog.resolveCapability(
-      model.protocol,
-      model.spec.name,
-      model.providerType,
-    );
-    return resolved?.image_in === true;
-  }
-
   private transcriptBudgetTokens(
     model: Model,
     maxOutputTokens: number | 'none' | undefined,
+    effort: ThinkingEffort | undefined,
   ): number {
     const contextLimit = model.spec.maxInputSize ?? model.spec.maxContextSize;
     if (contextLimit === undefined || contextLimit <= 0) return 0;
-    const outputReserve = typeof maxOutputTokens === 'number' ? maxOutputTokens : 0;
+    const reserveCap =
+      effort === undefined || effort === 'off'
+        ? ADVISOR_MAX_OUTPUT_RESERVE_NO_THINKING
+        : ADVISOR_MAX_OUTPUT_RESERVE_WITH_THINKING;
+    const outputReserve =
+      typeof maxOutputTokens === 'number' ? Math.min(maxOutputTokens, reserveCap) : reserveCap;
     const systemTokens = estimateTokens(ADVISOR_SYSTEM_PROMPT);
-    return Math.max(0, contextLimit - outputReserve - systemTokens);
+    const raw = Math.max(0, contextLimit - outputReserve - systemTokens);
+    return Math.floor((raw * ADVISOR_BUDGET_SAFETY_NUMERATOR) / ADVISOR_BUDGET_SAFETY_DENOMINATOR);
   }
 
   private async recordUsage(
@@ -403,9 +460,11 @@ export class AgentAdvisorService extends Disposable implements IAdvisorService {
   private startProgressUpdates(
     startedAtMs: number,
     timeoutMs: number,
+    alias: string,
     onUpdate?: (update: ToolUpdate) => void,
   ): () => void {
     if (onUpdate === undefined) return () => {};
+    onUpdate({ kind: 'status', text: `Consulting advisor (${alias})...`, replace: true });
     let revealed = false;
     let hinted = false;
     const interval = setInterval(() => {
@@ -424,6 +483,7 @@ export class AgentAdvisorService extends Disposable implements IAdvisorService {
         : `Consulting advisor (${elapsedSec}s)...`;
       onUpdate({ kind: 'status', text, replace: true });
     }, 5_000);
+    interval.unref?.();
     return () => {
       clearInterval(interval);
     };
@@ -434,6 +494,39 @@ function normalizeEffort(value: string | undefined): ThinkingEffort | undefined 
   const trimmed = value?.trim().toLowerCase();
   if (trimmed === undefined || trimmed.length === 0) return undefined;
   return trimmed as ThinkingEffort;
+}
+
+function resolveEffortForModel(
+  configured: string | undefined,
+  model: Model,
+  logger: ILogService,
+): ThinkingEffort | undefined {
+  const normalized = normalizeEffort(configured);
+  if (model.spec.capability?.thinking === false) {
+    if (normalized !== undefined && normalized !== 'off') {
+      logger.warn('advisor model does not support thinking; ignoring effort', {
+        model: model.id,
+        effort: normalized,
+      });
+    }
+    return undefined;
+  }
+  const defaultEffort = normalizeEffort(model.spec.thinking?.defaultEffort);
+  if (normalized === undefined) return defaultEffort;
+  if (normalized === 'off' || normalized === 'on') return normalized;
+  const supported =
+    model.spec.thinking?.supportEfforts
+      ?.map((entry) => entry.trim().toLowerCase())
+      .filter((entry) => entry.length > 0) ?? [];
+  if (supported.length > 0 && !supported.includes(normalized)) {
+    logger.warn('advisor effort is not supported by model; falling back to default', {
+      model: model.id,
+      effort: normalized,
+      supportedEfforts: supported,
+    });
+    return defaultEffort;
+  }
+  return normalized;
 }
 
 function providerFailureText(reason: string): string {

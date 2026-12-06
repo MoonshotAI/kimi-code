@@ -96,6 +96,7 @@ export function spawnSuperAgentDaemon(input: {
       detached: true,
       stdio: ['ignore', 'ignore', log],
       env: { ...input.env, [SUPERAGENT_ENV]: '1' },
+      windowsHide: true,
     });
     child.on('error', () => {});
     child.unref();

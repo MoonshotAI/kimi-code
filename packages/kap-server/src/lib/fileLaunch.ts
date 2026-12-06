@@ -119,6 +119,7 @@ function commandExists(command: string, platform: NodeJS.Platform): boolean {
         ? Bun.spawnSync({
             cmd: ['cmd', '/c', 'where', command],
             stdio: ['ignore', 'ignore', 'ignore'],
+            windowsHide: true,
           })
         : Bun.spawnSync({
             cmd: [
@@ -238,6 +239,7 @@ export async function launchDetached(cmd: LaunchCommand): Promise<void> {
     cmd: argv,
     detached: true,
     stdio: ['ignore', 'ignore', 'ignore'],
+    windowsHide: true,
     windowsVerbatimArguments: shellWrapped ? true : cmd.windowsVerbatimArguments,
   });
   child.unref();

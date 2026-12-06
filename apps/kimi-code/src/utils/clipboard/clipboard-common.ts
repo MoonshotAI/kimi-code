@@ -57,6 +57,7 @@ export const SYSTEM_COMMAND_SPAWN: CommandSpawn = (command, args, options) => {
       stdin: 'ignore',
       stdout: 'pipe',
       stderr: 'ignore',
+      windowsHide: true,
       ...(options.env === undefined ? {} : { env: options.env }),
     });
   } catch {
@@ -144,6 +145,7 @@ export function runCommand(
       stderr: 'ignore',
       timeout: options?.timeoutMs ?? DEFAULT_LIST_TIMEOUT_MS,
       maxBuffer: DEFAULT_MAX_BUFFER_BYTES,
+      windowsHide: true,
       ...(options?.env === undefined ? {} : { env: options.env }),
     });
     if (result.exitCode !== 0) {

@@ -31,6 +31,7 @@ function mutex(spec: IAgentSpecService): IAgentModeMutexService {
   return {
     _serviceBrand: undefined,
     activeMode: () => active,
+    activeModes: () => (active === null ? [] : [active]),
     switchTo: async (target) => {
       if (target === 'spec') await spec.enter();
       active = target;

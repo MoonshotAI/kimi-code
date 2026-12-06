@@ -617,7 +617,7 @@ function runDetached(
               env: { ...process.env, ...options.env },
               ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
             })
-          : spawn(command, args, { detached: true, stdio: 'ignore' });
+          : spawn(command, args, { detached: true, stdio: 'ignore', windowsHide: true });
     } catch (error) {
       resolve({ error: error instanceof Error ? error.message : String(error) });
       return;

@@ -13,6 +13,8 @@ import {
 export class AdvisorInjection extends Service implements IAdvisorInjection {
   declare readonly _serviceBrand: undefined;
 
+  private rearmOnReactivate = false;
+
   constructor(
     @IAgentReminderService injector: IAgentReminderService,
     @IAdvisorService private readonly advisorService: IAdvisorService,
@@ -21,8 +23,13 @@ export class AdvisorInjection extends Service implements IAdvisorInjection {
     super();
     this._register(
       injector.register(ADVISOR_INJECTION_VARIANT, ({ injectedPositions }) => {
-        if (!this.advisorService.isActive()) return;
-        if (hasInjectedInActiveSegment(injectedPositions, this.context.get())) return;
+        const hasPrevious = hasInjectedInActiveSegment(injectedPositions, this.context.get());
+        if (!this.advisorService.isActive()) {
+          if (hasPrevious) this.rearmOnReactivate = true;
+          return;
+        }
+        if (hasPrevious && !this.rearmOnReactivate) return;
+        this.rearmOnReactivate = false;
         return ADVISOR_SYSTEM_PROMPT_GUIDANCE;
       }),
     );

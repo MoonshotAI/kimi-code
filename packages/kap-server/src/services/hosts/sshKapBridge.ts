@@ -446,7 +446,7 @@ export class SshKapBridge {
           this.entry.host,
           remoteKimiCommand(this.entry.remoteBin, 'server ensure-daemon'),
         ],
-        { stdio: ['pipe', 'pipe', 'pipe'], env: this.env },
+        { stdio: ['pipe', 'pipe', 'pipe'], env: this.env, windowsHide: true },
       );
       this.track(child);
       if (this.disposed) {
@@ -590,7 +590,11 @@ export class SshKapBridge {
 
   private collect(args: readonly string[], timeoutMs: number): Promise<SshResult> {
     return new Promise((resolve) => {
-      const child = spawn(this.sshProgram, args, { stdio: ['ignore', 'pipe', 'pipe'], env: this.env });
+      const child = spawn(this.sshProgram, args, {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: this.env,
+        windowsHide: true,
+      });
       this.track(child);
       let stdout = '';
       let stderr = '';

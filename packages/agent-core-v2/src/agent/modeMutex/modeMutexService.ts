@@ -35,6 +35,8 @@ const CONFLICTS: Record<ExclusiveReviewMode, readonly ExclusiveReviewMode[]> = {
 export class AgentModeMutexService extends Disposable implements IAgentModeMutexService {
   declare readonly _serviceBrand: undefined;
 
+  private transitionChain: Promise<void> = Promise.resolve();
+
   constructor(
     @IAgentPlanService private readonly plan: IAgentPlanService,
     @IAgentSpecService private readonly spec: IAgentSpecService,
@@ -72,64 +74,87 @@ export class AgentModeMutexService extends Disposable implements IAgentModeMutex
     this._register(
       eventBus.subscribe(TowerModeEnter, () => {
         this.evictConflictsOf('tower');
-        if (this.goal?.getGoal().goal?.status === 'active') {
-          void this.goal
-            .pauseGoal({ reason: 'Paused after tower mode entered' }, 'system')
-            .catch((error: unknown) => this.reportFailure('pause the active goal', error));
-        }
+        this.pauseActiveGoal('Paused after tower mode entered');
       }),
     );
     this._register(
       eventBus.subscribe(SuperAgentModeEnter, () => {
         this.evictConflictsOf('superagent');
+        this.pauseActiveGoal('Paused after superagent mode entered');
       }),
     );
     this._register(
       eventBus.subscribe(GoalUpdated, (event) => {
         if (event.snapshot?.status !== 'active') return;
-        if (!this.tower.isActive) return;
-        void this.dispatcher
-          .dispatch(
-            new AgentStatusUpdated({
-              agentId: event.agentId,
-              towerMode: false,
-              towerExitReason: 'mode-mutex',
-            }),
-          )
-          .catch((error: unknown) => this.reportFailure('publish the tower exit status', error));
-        void this.tower
-          .exit('mode-mutex')
-          .catch((error: unknown) => this.reportFailure('exit tower mode', error));
+        if (this.tower.isActive) {
+          void this.dispatcher
+            .dispatch(
+              new AgentStatusUpdated({
+                agentId: event.agentId,
+                towerMode: false,
+                towerExitReason: 'mode-mutex',
+              }),
+            )
+            .catch((error: unknown) => {
+              this.reportFailure('publish the tower exit status', error);
+            });
+          void this.tower
+            .exit('mode-mutex')
+            .catch((error: unknown) => {
+              this.reportFailure('exit tower mode', error);
+            });
+        }
+        if (this.superAgent.isActive) {
+          void this.superAgent
+            .exit()
+            .catch((error: unknown) => {
+              this.reportFailure('exit superagent mode', error);
+            });
+        }
       }),
     );
   }
 
   activeMode(): ExclusiveReviewMode | null {
-    if (this.superAgent.isActive) return 'superagent';
-    if (this.agentState.get(planKey).active) return 'plan';
-    if (this.agentState.get(specKey).active) return 'spec';
-    if (this.swarm.isActive) return 'swarm';
-    if (this.helloWorld.isActive) return 'hello-world';
-    if (this.tower.isActive) return 'tower';
-    return null;
+    return this.activeModes()[0] ?? null;
   }
 
-  async switchTo(target: ExclusiveReviewMode): Promise<void> {
-    const previous = this.activeMode();
-    if (previous === target) return;
+  activeModes(): readonly ExclusiveReviewMode[] {
+    const active: ExclusiveReviewMode[] = [];
+    if (this.superAgent.isActive) active.push('superagent');
+    if (this.agentState.get(planKey).active) active.push('plan');
+    if (this.agentState.get(specKey).active) active.push('spec');
+    if (this.swarm.isActive) active.push('swarm');
+    if (this.helloWorld.isActive) active.push('hello-world');
+    if (this.tower.isActive) active.push('tower');
+    return active;
+  }
 
-    if (previous !== null && !isAllowedPair(previous, target)) {
-      await this.leave(previous);
+  switchTo(target: ExclusiveReviewMode): Promise<void> {
+    const run = this.transitionChain.then(() => this.runSwitchTo(target));
+    this.transitionChain = run.catch(() => {});
+    return run;
+  }
+
+  private async runSwitchTo(target: ExclusiveReviewMode): Promise<void> {
+    const previous = this.activeModes();
+    const toLeave = previous.filter((mode) => mode !== target && !isAllowedPair(mode, target));
+    if (previous.includes(target) && toLeave.length === 0) return;
+
+    for (const mode of toLeave) {
+      await this.leave(mode);
     }
+
+    if (previous.includes(target)) return;
 
     try {
       await this.enter(target);
     } catch (error) {
-      if (previous !== null) {
+      for (const mode of toLeave) {
         try {
-          await this.enter(previous);
+          await this.enter(mode);
         } catch (restoreError) {
-          this.reportFailure(`restore the previous mode ${previous}`, restoreError);
+          this.reportFailure(`restore the previous mode ${mode}`, restoreError);
         }
       }
       throw error;
@@ -217,6 +242,15 @@ export class AgentModeMutexService extends Disposable implements IAgentModeMutex
           break;
       }
     }
+  }
+
+  private pauseActiveGoal(reason: string): void {
+    if (this.goal?.getGoal().goal?.status !== 'active') return;
+    void this.goal
+      .pauseGoal({ reason }, 'system')
+      .catch((error: unknown) => {
+        this.reportFailure('pause the active goal', error);
+      });
   }
 
   private reportFailure(what: string, error: unknown): void {
