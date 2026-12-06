@@ -1,4 +1,4 @@
-import { mkdir, readFile, stat, unlink } from 'node:fs/promises';
+import { mkdir, stat, unlink } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
 import {
@@ -63,7 +63,7 @@ interface LockInspection {
 
 /** Read the lock file's content and mtime; null when it is gone/unreadable. */
 async function inspectLockFile(filePath: string): Promise<LockInspection | null> {
-  const content = await readFile(filePath, 'utf-8').catch(() => null);
+  const content = await Bun.file(filePath).text().catch(() => null);
   if (content === null) return null;
   const info = await stat(filePath).catch(() => null);
   if (info === null) return null;
@@ -144,7 +144,7 @@ async function createLockFile(
   await createFileIfAbsent(filePath, content);
   // A racing stale-takeover may have removed our just-published lock and
   // published its own; only the survivor may proceed.
-  const published = await readFile(filePath, 'utf-8').catch(() => null);
+  const published = await Bun.file(filePath).text().catch(() => null);
   if (published !== content) return null;
 
   return {
@@ -153,7 +153,7 @@ async function createLockFile(
     release: async (): Promise<void> => {
       // Release only the lock instance we own: a stale takeover may have
       // replaced the file since we published it.
-      const current = await readFile(filePath, 'utf-8').catch(() => null);
+      const current = await Bun.file(filePath).text().catch(() => null);
       if (current !== content) return;
       await unlink(filePath).catch((error: unknown) => {
         if (!isNotFound(error)) throw error;
@@ -247,7 +247,7 @@ async function publishTakeoverMarker(target: string): Promise<boolean> {
   // of pathname-only locking — there is no conditional-delete syscall; its
   // worst case is a duplicated download cycle, never a corrupt install,
   // because swap claims guard the executable independently.)
-  const published = await readFile(target, 'utf-8').catch(() => null);
+  const published = await Bun.file(target).text().catch(() => null);
   return published === marker;
 }
 
@@ -263,7 +263,7 @@ export async function readUpdateInstallLockVersion(
 ): Promise<string | undefined> {
   let raw: string;
   try {
-    raw = await readFile(filePath, 'utf-8');
+    raw = await Bun.file(filePath).text();
   } catch {
     return undefined;
   }

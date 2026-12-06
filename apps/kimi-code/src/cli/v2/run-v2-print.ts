@@ -16,7 +16,6 @@
  * Selected by `runPrompt`, which has no other engine path.
  */
 
-import { readFile } from 'node:fs/promises';
 
 import {
   IAgentCronService,
@@ -452,7 +451,7 @@ async function resolveNativeSession(
     );
     let agentFileText: string;
     try {
-      agentFileText = await readFile(agentFilePath, 'utf8');
+      agentFileText = await Bun.file(agentFilePath).text();
     } catch (error) {
       throw new Error(
         t('tui.statusMessages.agentFileReadFailed', {

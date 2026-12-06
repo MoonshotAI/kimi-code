@@ -4,7 +4,6 @@ import {
   link,
   mkdir,
   open,
-  readFile,
   rename,
   stat,
   unlink,
@@ -47,7 +46,7 @@ export async function readJsonFile<T>(
 ): Promise<T> {
   let raw: string;
   try {
-    raw = await readFile(filePath, 'utf-8');
+    raw = await Bun.file(filePath).text();
   } catch (error) {
     if (isNotFound(error)) return fallback;
     throw error;
@@ -113,7 +112,7 @@ export interface JsonlLimits {
 }
 
 async function readTail(filePath: string, maxBytes?: number): Promise<string> {
-  if (maxBytes === undefined) return readFile(filePath, 'utf-8');
+  if (maxBytes === undefined) return Bun.file(filePath).text();
   const handle = await open(filePath, 'r');
   try {
     const { size } = await handle.stat();

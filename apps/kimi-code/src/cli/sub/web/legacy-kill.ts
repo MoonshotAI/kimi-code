@@ -24,7 +24,7 @@
  * never signaled.
  */
 
-import { readFile, unlink } from 'node:fs/promises';
+import { unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { Command } from 'commander';
@@ -267,7 +267,7 @@ export function legacyLockPath(homeDir: string): string {
 export async function readLegacyLock(lockPath: string): Promise<LegacyServerLock | undefined> {
   let raw: string;
   try {
-    raw = await readFile(lockPath, 'utf8');
+    raw = await Bun.file(lockPath).text();
   } catch {
     return undefined;
   }

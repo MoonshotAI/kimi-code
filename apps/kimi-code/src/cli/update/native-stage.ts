@@ -13,7 +13,6 @@ import {
   chmod,
   mkdir,
   open,
-  readFile,
   readdir,
   rename,
   rm,
@@ -137,7 +136,7 @@ export async function readStagedNativeUpdate(
 ): Promise<StagedNativeUpdate | null> {
   let raw: string;
   try {
-    raw = await readFile(filePath, 'utf-8');
+    raw = await Bun.file(filePath).text();
   } catch {
     return null;
   }
@@ -282,7 +281,7 @@ async function cleanupStagingOrphans(stagingDir: string): Promise<void> {
       continue;
     }
     keep.add(entry);
-    const raw = await readFile(join(stagingDir, entry), 'utf-8').catch(() => null);
+    const raw = await Bun.file(join(stagingDir, entry)).text().catch(() => null);
     if (raw === null) continue;
     try {
       const exeFileName: unknown = (JSON.parse(raw) as { exeFileName?: unknown }).exeFileName;

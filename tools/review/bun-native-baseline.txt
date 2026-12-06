@@ -28,18 +28,6 @@ apps/kimi-code/scripts/native/smoke.mjs:readFile 1
 apps/kimi-code/scripts/native/web-assets.mjs:readFile 1
 apps/kimi-code/scripts/plugin-manifest-version.mjs:readFile 1
 apps/kimi-code/scripts/smoke.mjs:readFile 1
-apps/kimi-code/src/cli/agent-selection.ts:readFile 1
-apps/kimi-code/src/cli/sub/doctor.ts:readFile 1
-apps/kimi-code/src/cli/sub/web/legacy-kill.ts:readFile 1
-apps/kimi-code/src/cli/update/install-lock.ts:readFile 5
-apps/kimi-code/src/cli/update/native-stage.ts:readFile 2
-apps/kimi-code/src/cli/update/native-swap.ts:readFile 4
-apps/kimi-code/src/cli/v2/run-v2-print.ts:readFile 1
-apps/kimi-code/src/tui/config.ts:readFile 3
-apps/kimi-code/src/tui/controllers/editor-keyboard.ts:readFile 1
-apps/kimi-code/src/tui/goal-queue-store.ts:readFile 1
-apps/kimi-code/src/tui/theme/custom-theme-loader.ts:readFile 1
-apps/kimi-code/src/utils/persistence.ts:readFile 2
 # `migration-legacy` runs in the VS Code extension host, which is Node:
 # `apps/vscode/src/migration/legacy-migration.manager.ts` calls
 # `detectMigration` and `runMigration` in-process, and every module below is

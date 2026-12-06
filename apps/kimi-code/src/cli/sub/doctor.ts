@@ -1,5 +1,4 @@
 import { existsSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 
 import type { Command } from 'commander';
@@ -123,7 +122,7 @@ function resolveDeps(deps: Partial<DoctorDeps> | DoctorDeps | undefined): Resolv
     stderr: deps?.stderr ?? process.stderr,
     exit: deps?.exit ?? ((code) => process.exit(code)),
     fileExists: deps?.fileExists ?? existsSync,
-    readTextFile: deps?.readTextFile ?? ((path) => readFile(path, 'utf-8')),
+    readTextFile: deps?.readTextFile ?? ((path) => Bun.file(path).text()),
     validateConfigToml:
       deps?.validateConfigToml ??
       (async (text, filePath) => {

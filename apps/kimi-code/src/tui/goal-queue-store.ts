@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 import { ErrorCodes, KimiError } from '@moonshot-ai/kimi-code-sdk';
@@ -142,7 +142,7 @@ async function readQueueFile(session: GoalQueueSession): Promise<GoalQueueFile> 
   const filePath = goalQueuePath(session);
   let raw: string;
   try {
-    raw = await readFile(filePath, 'utf-8');
+    raw = await Bun.file(filePath).text();
   } catch (error) {
     if (isErrno(error, 'ENOENT')) return emptyQueueFile();
     throw error;

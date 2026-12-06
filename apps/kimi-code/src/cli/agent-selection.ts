@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 
 import { parseAgentFileText, resolveAgentPath } from '@moonshot-ai/kimi-code-sdk';
@@ -18,7 +17,7 @@ export async function resolveAgentProfileSelection(
   const path = resolveAgentPath(agentFile, workDir, homedir());
   let text: string;
   try {
-    text = await readFile(path, 'utf8');
+    text = await Bun.file(path).text();
   } catch (error) {
     throw new Error(
       t('tui.statusMessages.agentFileReadFailed', {

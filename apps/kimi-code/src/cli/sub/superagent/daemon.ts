@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { closeSync, mkdirSync, openSync } from 'node:fs';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 import { t } from '#/i18n';
@@ -111,7 +111,7 @@ export async function readLogTail(logPath: string, lines: number): Promise<strin
   if (lines <= 0) return '';
   let text: string;
   try {
-    text = await readFile(logPath, 'utf8');
+    text = await Bun.file(logPath).text();
   } catch {
     return;
   }
@@ -123,7 +123,7 @@ export async function readLogTail(logPath: string, lines: number): Promise<strin
 export async function readDaemonRecord(homeDir: string): Promise<DaemonRecord | undefined> {
   let raw: string;
   try {
-    raw = await readFile(daemonPidPath(homeDir), 'utf8');
+    raw = await Bun.file(daemonPidPath(homeDir)).text();
   } catch {
     return;
   }

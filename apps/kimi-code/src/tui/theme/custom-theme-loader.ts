@@ -3,7 +3,7 @@
  */
 
 import { readdirSync } from 'node:fs';
-import { readFile, readdir } from 'node:fs/promises';
+import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { z } from 'zod';
@@ -49,7 +49,7 @@ export interface MergedCustomTheme {
 
 async function readCustomTheme(name: string): Promise<ParsedCustomTheme | null> {
   try {
-    const content = await readFile(join(getCustomThemesDir(), `${name}.json`), 'utf-8');
+    const content = await Bun.file(join(getCustomThemesDir(), `${name}.json`)).text();
     const parsed = CustomThemeSchema.parse(JSON.parse(content));
 
     // Invalid hex values are dropped (the token falls back to the base

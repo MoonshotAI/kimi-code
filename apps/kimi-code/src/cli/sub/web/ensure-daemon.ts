@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { closeSync, mkdirSync, openSync, renameSync, rmSync, statSync, truncateSync } from 'node:fs';
-import { mkdir, readFile, rename, rm, symlink } from 'node:fs/promises';
+import { mkdir, rename, rm, symlink } from 'node:fs/promises';
 import { createConnection } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -94,12 +94,12 @@ export async function acquireLock(
       // not been written yet.
       await createFileIfAbsent(lockPath, owner);
       return async () => {
-        const current = await readFile(lockPath, 'utf8').catch(() => undefined);
+        const current = await Bun.file(lockPath).text().catch(() => undefined);
         if (current === owner) await rm(lockPath, { force: true });
       };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      const raw = await readFile(lockPath, 'utf8').catch(() => '');
+      const raw = await Bun.file(lockPath).text().catch(() => '');
       const holder = Number.parseInt(raw, 10);
       const stale = Number.isNaN(holder) ? attempt > 0 : !pidAlive(holder);
       if (stale) {
@@ -122,7 +122,7 @@ async function stealStaleLock(lockPath: string, expected: string): Promise<void>
   } catch {
     return;
   }
-  const current = await readFile(parked, 'utf8').catch(() => '');
+  const current = await Bun.file(parked).text().catch(() => '');
   if (current.trim() === expected) {
     await rm(parked, { force: true });
     return;

@@ -17,7 +17,7 @@
  */
 
 import { spawn } from 'node:child_process';
-import { readdir, readFile, rename, rmdir, stat, unlink, utimes } from 'node:fs/promises';
+import { readdir, rename, rmdir, stat, unlink, utimes } from 'node:fs/promises';
 import { constants as osConstants } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 
@@ -235,7 +235,7 @@ async function claimStagedUpdate(exePath: string): Promise<ClaimedStaged | null>
   const { parseStagedNativeUpdate, readStagedNativeUpdate } = await loadNativeStage();
   const staged = await readStagedNativeUpdate(exePath, claimedPath);
   if (staged === null) {
-    const raw = await readFile(claimedPath, 'utf-8').catch(() => null);
+    const raw = await Bun.file(claimedPath).text().catch(() => null);
     const wellFormed = raw !== null && parseStagedNativeUpdate(raw) !== null;
     if (!wellFormed && youngAtClaim) {
       // Possible in-flight publish: put the SAME inode back so the writer's
@@ -266,7 +266,7 @@ async function claimStagedUpdate(exePath: string): Promise<ClaimedStaged | null>
  * sweep retries the restore on a later launch.
  */
 async function restoreClaimedUpdate(exePath: string, claimedPath: string): Promise<void> {
-  const content = await readFile(claimedPath, 'utf-8').catch(() => null);
+  const content = await Bun.file(claimedPath).text().catch(() => null);
   if (content === null) {
     // Nothing readable to restore — drop the residue.
     await unlink(claimedPath).catch(() => {});
@@ -335,12 +335,12 @@ async function acquireSwapMutex(stagingDir: string): Promise<SwapMutexHandle | n
     }
     // The stale sweep races this publish; only the survivor proceeds (same
     // irreducible residual as the install lock's takeover marker).
-    const published = await readFile(mutexPath, 'utf-8').catch(() => null);
+    const published = await Bun.file(mutexPath).text().catch(() => null);
     if (published !== marker) return null;
     return {
       release: async (): Promise<void> => {
         // Release only the mutex instance we own.
-        const current = await readFile(mutexPath, 'utf-8').catch(() => null);
+        const current = await Bun.file(mutexPath).text().catch(() => null);
         if (current !== marker) return;
         await unlink(mutexPath).catch(() => {});
       },

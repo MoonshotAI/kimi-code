@@ -1,5 +1,4 @@
 import { readFileSync, statSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 
 import type { FileMeta, KimiHarness, Session } from '@moonshot-ai/kimi-code-sdk';
@@ -987,7 +986,7 @@ export class EditorKeyboardController {
     if (harness === undefined) return undefined;
     let bytes: Uint8Array;
     try {
-      bytes = await readFile(sourcePath);
+      bytes = await Bun.file(sourcePath).bytes();
     } catch {
       // The source (e.g. a clipboard temp file) vanished before the upload
       // could read it — same outcome as a failed upload.

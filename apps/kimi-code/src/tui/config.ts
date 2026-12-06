@@ -7,7 +7,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 import { MAX_ANIMATION_FRAME_RATE, type WheelScrollLines } from '@moonshot-ai/pi-tui';
@@ -378,7 +378,7 @@ export async function loadTuiConfig(
   }
 
   try {
-    const text = await readFile(filePath, 'utf-8');
+    const text = await Bun.file(filePath).text();
     const shape = parseTuiConfigShape(text);
     return normalizeTuiConfig(shape, warn);
   } catch {
@@ -401,7 +401,7 @@ export async function saveTuiConfig(
 ): Promise<void> {
   let legacyValue = config.disableFeedbackSurvey;
   if (legacyValue === undefined && existsSync(filePath)) {
-    const source = await readFile(filePath, 'utf-8');
+    const source = await Bun.file(filePath).text();
     try {
       const value = parseToml(source)['disable_feedback_survey'];
       if (typeof value === 'boolean') legacyValue = value;
@@ -423,7 +423,7 @@ export async function saveTuiConfig(
 export async function removeLegacySurveySetting(
   filePath: string = getTuiConfigPath(),
 ): Promise<void> {
-  const lines = (await readFile(filePath, 'utf-8')).split('\n');
+  const lines = (await Bun.file(filePath).text()).split('\n');
   let inTable = false;
   let removed = false;
   const kept = lines.filter((line) => {
