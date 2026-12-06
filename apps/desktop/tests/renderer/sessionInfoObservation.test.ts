@@ -31,7 +31,7 @@ beforeEach(() => {
     api: () =>
       new Proxy(
         {},
-        { get: () => async () => ({ kind: 'ok', workspaces: [], trusted: true }) },
+        { get: () => () => Promise.resolve({ kind: 'ok', workspaces: [], trusted: true }) },
       ) as never,
     t: (key) => key,
   });

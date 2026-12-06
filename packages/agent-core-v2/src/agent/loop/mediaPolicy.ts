@@ -81,6 +81,9 @@ const MEDIA_UPLOAD_FAILED = 'media-upload-failed';
 const PROVIDER_INVALID_REQUEST_MESSAGE = 'Invalid request Error';
 
 function isUploadedMediaRequestError(error: LlmErrorMessage, rawError: unknown): boolean {
+  if (/invalid param:\s*image url must be (?:http\(s\)|https?):\/\/|data:/i.test(error.message)) {
+    return true;
+  }
   if (error.kind !== 'status' || error.statusCode !== 400) return false;
   if (/failed to validate image_url content:\s*blob ID \S+ does not exist\b/i.test(error.message)) {
     return true;

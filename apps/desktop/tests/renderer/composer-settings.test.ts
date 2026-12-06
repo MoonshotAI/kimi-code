@@ -42,8 +42,10 @@ async function mountSettings() {
   i18n.global.locale.value = 'zh';
   setKimiClientDeps({
     api: () => ({
-      setConfig: vi.fn().mockResolvedValue({ providers: {} }),
-      getMeta: vi.fn().mockResolvedValue(null),
+      setConfig: vi
+        .fn<() => Promise<{ providers: Record<string, unknown> }>>()
+        .mockResolvedValue({ providers: {} }),
+      getMeta: vi.fn<() => Promise<null>>().mockResolvedValue(null),
     }),
     t: (key: string) => key,
   } as never);
