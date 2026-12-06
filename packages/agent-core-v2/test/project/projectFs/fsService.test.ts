@@ -2391,61 +2391,21 @@ describe('WorkspaceFsService.grep', () => {
     it(`kills rg when the ${spec.method} deadline aborts it`, async () => {
       jest.useFakeTimers();
       try {
-        let killed = false;
-        let markSpawned!: () => void;
-        const spawned = new Promise<void>((resolve) => {
-          markSpawned = resolve;
-        });
-        let markKilled!: () => void;
-        const killedDone = new Promise<void>((resolve) => {
-          markKilled = resolve;
-        });
-        const runner: IHostProcessService = {
-          _serviceBrand: undefined,
-          spawn: async (_command, args) => {
-            if (args?.[0] === '--version') return fakeProcess('ripgrep 15.0.0', '', 0);
-            markSpawned();
-            const stdout = new Readable({ read() {} });
-            let exit: (code: number) => void = () => {};
-            const exited = new Promise<number>((resolve) => {
-              exit = resolve;
-            });
-            return {
-              _serviceBrand: undefined,
-              stdin: new Writable({
-                write(_c, _e, cb) {
-                  cb();
-                },
-              }),
-              stdout,
-              stderr: Readable.from(['']),
-              pid: 1,
-              exitCode: null,
-              wait: () => exited,
-              kill: async () => {
-                killed = true;
-                markKilled();
-                stdout.push(null);
-                exit(137);
-              },
-              dispose: () => undefined,
-            };
-          },
-        };
+        const abortable = makeAbortableRgRunner();
         const fs = makeSession(
           { 'src/foo.ts': 'hello\n' },
           emptyHandler,
           [],
           defaultGitStub(),
           [],
-          runner,
+          abortable.runner,
         );
         Object.defineProperty(fs, 'rgResolution', { value: { path: 'rg' } });
         const settled = spec.call(fs).then(
           () => undefined,
           () => undefined,
         );
-        await spawned;
+        await abortable.spawned;
 
         await advanceTimersByTimeAsync(
           (ms) => {
@@ -2454,8 +2414,8 @@ describe('WorkspaceFsService.grep', () => {
           spec.deadlineMs,
         );
 
-        await killedDone;
-        expect(killed).toBe(true);
+        await abortable.killedDone;
+        expect(abortable.wasKilled()).toBe(true);
         await settled;
       } finally {
         jest.useRealTimers();
@@ -2463,6 +2423,57 @@ describe('WorkspaceFsService.grep', () => {
     });
   }
 });
+
+function makeAbortableRgRunner(): {
+  readonly runner: IHostProcessService;
+  readonly spawned: Promise<void>;
+  readonly killedDone: Promise<void>;
+  readonly wasKilled: () => boolean;
+} {
+  let killed = false;
+  let markSpawned!: () => void;
+  const spawned = new Promise<void>((resolve) => {
+    markSpawned = resolve;
+  });
+  let markKilled!: () => void;
+  const killedDone = new Promise<void>((resolve) => {
+    markKilled = resolve;
+  });
+  const runner: IHostProcessService = {
+    _serviceBrand: undefined,
+    spawn: (_command, args) => {
+      if (args?.[0] === '--version') return Promise.resolve(fakeProcess('ripgrep 15.0.0', '', 0));
+      markSpawned();
+      const stdout = new Readable({ read() {} });
+      let exit: (code: number) => void = () => {};
+      const exited = new Promise<number>((resolve) => {
+        exit = resolve;
+      });
+      return Promise.resolve({
+        _serviceBrand: undefined,
+        stdin: new Writable({
+          write(_c, _e, cb) {
+            cb();
+          },
+        }),
+        stdout,
+        stderr: Readable.from(['']),
+        pid: 1,
+        exitCode: null,
+        wait: () => exited,
+        kill: () => {
+          killed = true;
+          markKilled();
+          stdout.push(null);
+          exit(137);
+          return Promise.resolve();
+        },
+        dispose: () => undefined,
+      });
+    },
+  };
+  return { runner, spawned, killedDone, wasKilled: () => killed };
+}
 
 function rejectionOf(promise: Promise<unknown>): Promise<unknown> {
   return promise.then(

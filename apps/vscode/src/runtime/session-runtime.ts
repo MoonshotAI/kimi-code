@@ -12,13 +12,13 @@ import { Events } from '../../shared/bridge';
 import {
   describeCaughtRuntimeError,
   formatBusinessMembershipRevokedMessage,
-  getUserMessage,
   isBusinessMembershipRevoked,
 } from '../../shared/errors';
 import type { ErrorPhase, UIStreamEvent } from '../../shared/types';
 import {
   adaptSdkEvent,
   createEventAdapterState,
+  turnOutcomeEvent,
   type EventAdapterState,
   type TurnTerminalMetadata,
 } from './event-adapter';
@@ -565,45 +565,20 @@ export class SessionRuntime {
     if (this.terminalKeys.has(terminal.key)) return;
     this.terminalKeys.add(terminal.key);
     this.turnStreamClosed = true;
+    const outcome = turnOutcomeEvent(terminal, terminal.sessionId);
 
-    if (terminal.reason === 'completed') {
-      this.emitStreamEvent({
-        type: 'stream_complete',
-        result: { status: 'finished' },
-        _sessionId: terminal.sessionId,
-      });
-      this.settlePrompt({ status: 'finished' });
+    if (outcome.type === 'stream_complete') {
+      if (terminal.reason === 'cancelled') this.reverseRpc.cancelAll('Turn cancelled');
+      this.emitStreamEvent(outcome);
+      this.settlePrompt({ status: terminal.reason === 'cancelled' ? 'cancelled' : 'finished' });
       return;
     }
 
-    if (terminal.reason === 'cancelled') {
-      this.reverseRpc.cancelAll('Turn cancelled');
-      this.emitStreamEvent({
-        type: 'stream_complete',
-        result: { status: 'cancelled' },
-        _sessionId: terminal.sessionId,
-      });
-      this.settlePrompt({ status: 'cancelled' });
-      return;
-    }
-
-    const outcome = {
-      type: 'error' as const,
-      code: terminal.error?.code ?? `turn.${terminal.reason}`,
-      message: getUserMessage(
-        terminal.error?.code ?? `turn.${terminal.reason}`,
-        terminal.error?.message ?? `Turn ended with reason: ${terminal.reason}`,
-      ),
-      detail: terminal.error?.message ?? `Turn ended with reason: ${terminal.reason}`,
-      phase: 'runtime' as const,
-      _sessionId: terminal.sessionId,
-    };
     this.reverseRpc.cancelAll('Turn ended');
     const terminalProviderCode = terminal.error?.details?.['providerErrorCode'];
-    let emittedOutcome = outcome;
-    if (isBusinessMembershipRevoked(terminalProviderCode, outcome.detail)) {
-      emittedOutcome = { ...outcome, message: this.notifyBusinessMembershipRevoked() };
-    }
+    const emittedOutcome = isBusinessMembershipRevoked(terminalProviderCode, outcome.detail)
+      ? { ...outcome, message: this.notifyBusinessMembershipRevoked() }
+      : outcome;
     this.log('Session turn failed', new Error(`${outcome.code}: ${outcome.detail}`));
     this.emitStreamEvent(emittedOutcome);
     if (terminal.error !== undefined) {
