@@ -146,7 +146,10 @@ describe('workspacesStore workspace trust', () => {
       requestId: 'req-trust-network',
       status: 503,
     });
-    const getWorkspaceTrust = vi.fn().mockRejectedValue(failure);
+    const getWorkspaceTrust = vi
+      .fn()
+      .mockRejectedValueOnce(failure)
+      .mockResolvedValue({ trusted: false });
     getKimiWebApiMock.mockReturnValue({ getWorkspaceTrust });
     const store = workspacesStore();
 
@@ -170,7 +173,10 @@ describe('workspacesStore workspace trust', () => {
       code: 50001,
       requestId: 'req-trust-write',
     });
-    const trustWorkspace = vi.fn().mockRejectedValue(failure);
+    const trustWorkspace = vi
+      .fn()
+      .mockRejectedValueOnce(failure)
+      .mockResolvedValue({ trusted: true });
     getKimiWebApiMock.mockReturnValue({ trustWorkspace });
     const store = workspacesStore();
 
@@ -291,7 +297,8 @@ describe('workspacesStore workspace trust', () => {
     );
     const getWorkspaceTrust = vi.fn()
       .mockRejectedValueOnce(failure('first cause'))
-      .mockRejectedValueOnce(failure('second cause'));
+      .mockRejectedValueOnce(failure('second cause'))
+      .mockResolvedValue({ trusted: false });
     getKimiWebApiMock.mockReturnValue({ getWorkspaceTrust });
     const store = workspacesStore();
 
