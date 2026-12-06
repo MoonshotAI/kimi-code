@@ -72,12 +72,7 @@ class DispatcherStub implements IEventDispatcher {
 
   attach(participant: DurableAgentRuntimeParticipant): IDisposable {
     this.participant = participant;
-    return { dispose: () => {} };
-  }
-
-  async attachLate(participant: DurableAgentRuntimeParticipant): Promise<IDisposable> {
-    this.participant = participant;
-    this.replayRecords(this.persisted);
+    if (this.restorePhase !== 'new') this.replayRecords(this.persisted);
     return { dispose: () => {} };
   }
 

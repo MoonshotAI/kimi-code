@@ -1016,7 +1016,8 @@ describe('orphan turns', () => {
 });
 
 const passThroughBlobs = {
-  offloadParts: async (parts: readonly ContentPart[]) => parts,
+  dehydrateParts: (parts: readonly ContentPart[]) => ({ parts, blobs: [] }),
+  writeBlobs: async () => {},
   loadParts: async (parts: readonly ContentPart[]) => parts,
   isBlobRef: (url: string) => url.startsWith('blobref:'),
 } as unknown as IAgentBlobService;
@@ -1047,25 +1048,29 @@ function feedHarness(records: readonly WireRecord[], blobs: IAgentBlobService = 
     appendRecord: (entry: WireRecord) => {
       journal.push(entry);
     },
-    flush: async () => {},
-    readRestoreChains: async () => {
+    ensureOpened: async () => {},
+    flush: async () => {
       const held = hold;
       hold = undefined;
       if (held !== undefined) {
         held.reach();
         await held.released;
       }
+    },
+    readRestoreChains: () => {
       if (failReplay) {
         failReplay = false;
         throw new Error('wire read failed');
       }
       return { restorable: [...journal], journal: [...journal] };
     },
+    readRestorableChain: () => [...journal],
+    readJournalChain: () => [...journal],
   } as unknown as IWireService;
   const scope = makeAgentScopeContext({ agentId: 'main', agentScope: 'agents/main' });
   const bus = new EventBusService();
   bus.activateAgent(scope.agentContext);
-  const dispatcher = new EventDispatcherService(wire, bus, scope, blobs, new AgentStateService(), logger, emptyView(), emptyView());
+  const dispatcher = new EventDispatcherService(wire, bus, scope, new AgentStateService(), logger, emptyView(), emptyView());
   const services = new Map<unknown, unknown>([
     [IEventBus, bus],
     [IEventDispatcher, dispatcher],

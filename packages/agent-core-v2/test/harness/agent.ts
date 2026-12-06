@@ -1017,6 +1017,7 @@ class PersistenceAppendLogStore implements IAppendLogStore {
   declare readonly _serviceBrand: undefined;
   readonly onDidWrite: IAppendLogStore['onDidWrite'] = Event.None as IAppendLogStore['onDidWrite'];
   private divertedTo: WireRecord[] | undefined;
+  private readonly extraLogs = new Map<string, InMemoryWireRecordPersistence>();
 
   constructor(
     private readonly persistence: WireRecordPersistence,
@@ -1024,10 +1025,21 @@ class PersistenceAppendLogStore implements IAppendLogStore {
     private readonly onRead: (event: WireRecord) => void,
   ) { }
 
-  append<R>(_scope: string, _key: string, record: R): void {
+  private logFor(scope: string, key: string): WireRecordPersistence {
+    if (scope === '' || scope.endsWith('/agents/main')) return this.persistence;
+    const id = `${scope}\0${key}`;
+    let extra = this.extraLogs.get(id);
+    if (extra === undefined) {
+      extra = new InMemoryWireRecordPersistence();
+      this.extraLogs.set(id, extra);
+    }
+    return extra;
+  }
+
+  append<R>(scope: string, key: string, record: R): void {
     const event = record as WireRecord;
     this.onAppend(event);
-    if (this.divertedTo === undefined) this.persistence.append(event);
+    if (this.divertedTo === undefined) this.logFor(scope, key).append(event);
     else this.divertedTo.push(cloneRecord(event));
   }
 
@@ -1035,15 +1047,15 @@ class PersistenceAppendLogStore implements IAppendLogStore {
     this.divertedTo = records;
   }
 
-  async *read<R>(_scope: string, _key: string): AsyncIterable<R> {
-    for await (const event of this.persistence.read()) {
+  async *read<R>(scope: string, key: string): AsyncIterable<R> {
+    for await (const event of this.logFor(scope, key).read()) {
       this.onRead(event);
       yield event as R;
     }
   }
 
-  rewrite<R>(_scope: string, _key: string, records: readonly R[]): Promise<void> {
-    this.persistence.rewrite(records as readonly WireRecord[]);
+  rewrite<R>(scope: string, key: string, records: readonly R[]): Promise<void> {
+    this.logFor(scope, key).rewrite(records as readonly WireRecord[]);
     return Promise.resolve();
   }
 
@@ -1524,7 +1536,7 @@ export class AgentTestContext {
     if (options.autoStart !== false && persistence.records.length === 0) {
       const restoreAfterWrites = () => {
         if (this.closed) return;
-        this.persistedRestored ??= this.wire.flush().then(() => this.dispatcher.restore());
+        this.persistedRestored ??= this.wire.open().then(() => this.dispatcher.restore());
         return this.restorePersisted();
       };
       const submit = loop.submit.bind(loop);
@@ -1663,7 +1675,11 @@ export class AgentTestContext {
   }
 
   private async startPersisted(): Promise<void> {
-    this.persistedRestored ??= this.dispatcher.restore();
+    this.persistedRestored ??= (async () => {
+      await this.wire.seal();
+      await this.wire.open();
+      await this.dispatcher.restore();
+    })();
     await this.persistedRestored;
     await this.context.start();
     if (this.context.snapshot().state === 'idle') this.context.flushReminders();
@@ -1676,6 +1692,7 @@ export class AgentTestContext {
     const scopeContext = this.get(IAgentScopeContext);
     const log = this.get(IAppendLogStore);
     await log.rewrite(scopeContext.scope(), AGENT_WIRE_RECORD_KEY, records);
+    await this.wire.open();
     const loop = this.context as IAgentLoopService & { resetLoop(): Promise<void> };
     const configured = loop.data();
     this.persistedRestored = this.dispatcher.restore().then(async () => {
@@ -2736,7 +2753,7 @@ function resumeStateSnapshot(ctx: AgentTestContext): ResumeStateSnapshot {
       ctx
         .get(IAgentStateService)
         .replayableKeys()
-        .filter((key) => key.replayable.undoable !== undefined)
+        .filter((key) => key.replayable.undoable)
         .map((key) => [key.name, ctx.get(IAgentStateService).get(key)]),
     ),
     todos: ctx.get(IAgentTodoService).get(),
