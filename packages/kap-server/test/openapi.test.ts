@@ -1,9 +1,27 @@
 import { describe, expect, it } from 'bun:test';
 
+import { inlineSchemaRefs } from '@moonshot-ai/testkit/contract';
+
 import { sharedAuthHeaders, sharedServer } from './helpers/sharedServer';
+
+function collectSchemaRefs(value: unknown, references: Set<string>): void {
+  if (Array.isArray(value)) {
+    for (const item of value) collectSchemaRefs(item, references);
+    return;
+  }
+  if (typeof value === 'object' && value !== null) {
+    const reference = (value as Record<string, unknown>)['$ref'];
+    if (typeof reference === 'string') references.add(reference);
+    for (const child of Object.values(value)) collectSchemaRefs(child, references);
+  }
+}
 
 describe('server OpenAPI', () => {
   async function fetchOpenApi(): Promise<Record<string, unknown>> {
+    return inlineSchemaRefs(await fetchPublishedOpenApi());
+  }
+
+  async function fetchPublishedOpenApi(): Promise<Record<string, unknown>> {
     const res = await fetch(`${sharedServer().base}/openapi.json`, {
       headers: sharedAuthHeaders(),
     } as never);
@@ -19,6 +37,17 @@ describe('server OpenAPI', () => {
     const info = asRecord(doc['info']);
     expect(info['title']).toBe('Kimi Code Server API');
     expect(typeof info['version']).toBe('string');
+  });
+
+  it('publishes each shared schema once and references it from every use', async () => {
+    const doc = await fetchPublishedOpenApi();
+    const schemas = asRecord(asRecord(doc['components'])['schemas']);
+    const references = new Set<string>();
+    collectSchemaRefs(doc, references);
+
+    expect([...references].filter((reference) => schemas[reference.replace('#/components/schemas/', '')] === undefined)).toEqual([]);
+    expect(Object.keys(schemas).filter((name) => !references.has(`#/components/schemas/${name}`))).toEqual([]);
+    expect(Object.keys(schemas)).toEqual(expect.arrayContaining(['Session', 'MessageContent', 'ErrorSessionNotFound']));
   });
 
   it('covers the core /api/v1 routes', async () => {

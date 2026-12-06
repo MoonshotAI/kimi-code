@@ -98,6 +98,35 @@ describe('contract summary', () => {
   });
 });
 
+function withSharedEnvelope(openapiDoc: unknown, envelopeSchema: unknown): unknown {
+  const document = structuredClone(openapiDoc) as {
+    paths: Record<string, Record<string, { responses: Record<string, { content: Record<string, { schema: unknown }> }> }>>;
+    components?: unknown;
+  };
+  for (const item of Object.values(document.paths)) {
+    for (const operation of Object.values(item)) {
+      for (const response of Object.values(operation.responses)) {
+        const media = response.content['application/json']!;
+        if (JSON.stringify(media.schema) === JSON.stringify(envelopeSchema)) {
+          media.schema = { $ref: '#/components/schemas/Envelope' };
+        }
+      }
+    }
+  }
+  document.components = { schemas: { Envelope: envelopeSchema } };
+  return document;
+}
+
+describe('shared schemas', () => {
+  it('summarizes and digests a document that references shared schemas like the inlined one', () => {
+    const shared = withSharedEnvelope(openapi(), envelope);
+    expect(JSON.stringify(shared)).toContain('#/components/schemas/Envelope');
+    expect(summarizeContract(shared, asyncapi()).lines).toEqual(summarizeContract(openapi(), asyncapi()).lines);
+    const inlined = { ...(openapi() as Record<string, unknown>), components: { schemas: {} } };
+    expect(contractDigest(shared, asyncapi())).toBe(contractDigest(inlined, asyncapi()));
+  });
+});
+
 describe('contract digest', () => {
   const labels = (valueType: string, extra: Record<string, unknown> = {}): unknown => ({
     openapi: '3.1.0',
