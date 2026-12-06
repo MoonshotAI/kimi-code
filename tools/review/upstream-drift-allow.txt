@@ -314,3 +314,6 @@ tests/e2e/self-test/compact.spec.ts
 tests/AGENTS.md
 tests/protected.yaml
 tests/quarantine.yaml
+
+# Upstream #5150 Playwright feedback spec this fork does not carry.
+apps/desktop/e2e/desktop-feedback.spec.ts
