@@ -1,4 +1,4 @@
-import { readFile, stat } from 'node:fs/promises';
+import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { Hono } from 'hono';
@@ -90,7 +90,7 @@ export function blobsRoute(home: string = KIMI_CODE_HOME, maxBlobBytes = MAX_BLO
     }
     let content: Buffer;
     try {
-      content = await readFile(blobPath);
+      content = Buffer.from(await Bun.file(blobPath).arrayBuffer());
     } catch {
       return c.json({ error: 'blob not found', code: 'NOT_FOUND' }, 404);
     }

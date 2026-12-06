@@ -40,12 +40,6 @@ apps/kimi-code/src/tui/controllers/editor-keyboard.ts:readFile 1
 apps/kimi-code/src/tui/goal-queue-store.ts:readFile 1
 apps/kimi-code/src/tui/theme/custom-theme-loader.ts:readFile 1
 apps/kimi-code/src/utils/persistence.ts:readFile 2
-apps/vis/server/src/app.ts:readFile 2
-apps/vis/server/src/lib/cron-store.ts:readFile 1
-apps/vis/server/src/lib/import-store.ts:readFile 2
-apps/vis/server/src/lib/session-store.ts:readFile 3
-apps/vis/server/src/lib/task-store.ts:readFile 1
-apps/vis/server/src/routes/blobs.ts:readFile 1
 # `migration-legacy` runs in the VS Code extension host, which is Node:
 # `apps/vscode/src/migration/legacy-migration.manager.ts` calls
 # `detectMigration` and `runMigration` in-process, and every module below is

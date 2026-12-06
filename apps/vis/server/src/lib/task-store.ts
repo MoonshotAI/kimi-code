@@ -12,7 +12,7 @@
 //   - the same legacy snake_case → current camelCase normalization, so old
 //     sessions list identically to how the CLI would list them.
 
-import { open, readdir, readFile } from 'node:fs/promises';
+import { open, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 
@@ -88,7 +88,7 @@ async function listBackgroundTasksAt(
     if (!entry.isFile()) continue;
     let parsed: unknown;
     try {
-      parsed = JSON.parse(await readFile(join(dir, entry.name), 'utf8'));
+      parsed = JSON.parse(await Bun.file(join(dir, entry.name)).text());
     } catch {
       continue;
     }

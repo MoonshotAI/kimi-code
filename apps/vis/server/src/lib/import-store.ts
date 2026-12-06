@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { ImportInfo, ImportManifest } from './agent-record-types';
@@ -82,7 +82,7 @@ export async function listImportedIds(home: string): Promise<string[]> {
 
 export async function readImportMeta(home: string, importId: string): Promise<ImportInfo | null> {
   try {
-    const raw = await readFile(join(importedDirOf(home, importId), META_FILE), 'utf8');
+    const raw = await Bun.file(join(importedDirOf(home, importId), META_FILE)).text();
     const meta = JSON.parse(raw) as ImportInfo;
     return { ...meta, manifest: meta.manifest ? sanitizeManifest(meta.manifest) : null };
   } catch {
@@ -100,7 +100,7 @@ export async function deleteImported(home: string, importId: string): Promise<bo
 
 async function readManifest(dir: string): Promise<ImportManifest | null> {
   try {
-    return sanitizeManifest(JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8')));
+    return sanitizeManifest(JSON.parse(await Bun.file(join(dir, 'manifest.json')).text()));
   } catch {
     return null;
   }

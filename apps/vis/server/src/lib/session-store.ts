@@ -1,5 +1,5 @@
 import { createReadStream } from 'node:fs';
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { readdir, stat } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 import { createInterface } from 'node:readline';
 
@@ -307,7 +307,7 @@ async function readSessionIndex(home: string): Promise<Map<string, SessionIndexE
   const out = new Map<string, SessionIndexEntry>();
   let raw: string;
   try {
-    raw = await readFile(join(home, 'session_index.jsonl'), 'utf8');
+    raw = await Bun.file(join(home, 'session_index.jsonl')).text();
   } catch {
     return out;
   }
@@ -388,7 +388,7 @@ async function readState(sessionDir: string): Promise<StateJson | null> {
     join(sessionDir, 'session-meta', 'state.json'),
   ]) {
     try {
-      return JSON.parse(await readFile(candidate, 'utf8')) as StateJson;
+      return JSON.parse(await Bun.file(candidate).text()) as StateJson;
     } catch {
       /* try the next candidate */
     }
@@ -405,7 +405,7 @@ async function findSessionDir(home: string, sessionId: string): Promise<string |
   // This blocks stale/poisoned index lines from redirecting reads to
   // unrelated directories.
   try {
-    const indexLines = (await readFile(join(home, 'session_index.jsonl'), 'utf8')).split(/\r?\n/);
+    const indexLines = (await Bun.file(join(home, 'session_index.jsonl')).text()).split(/\r?\n/);
     for (const line of indexLines) {
       if (!line.trim()) continue;
       const entry = JSON.parse(line) as { sessionId?: string; sessionDir?: string };

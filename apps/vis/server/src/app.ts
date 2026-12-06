@@ -1,5 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
-import { readFile, stat } from 'node:fs/promises';
+import { stat } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 
 import { Hono } from 'hono';
@@ -198,8 +198,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Hono> {
         try {
           const s = await stat(resolved);
           if (s.isFile()) {
-            const buf = await readFile(resolved);
-            const body = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+            const body = await Bun.file(resolved).bytes();
             return new Response(body, {
               headers: {
                 'content-type': mimeFor(resolved),
@@ -209,8 +208,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Hono> {
           }
         } catch {}
         try {
-          const indexHtml = await readFile(join(publicDir, 'index.html'));
-          const body = new Uint8Array(indexHtml.buffer, indexHtml.byteOffset, indexHtml.byteLength);
+          const body = await Bun.file(join(publicDir, 'index.html')).bytes();
           return new Response(body, {
             headers: { 'content-type': 'text/html; charset=utf-8' },
           });

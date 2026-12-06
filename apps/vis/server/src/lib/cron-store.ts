@@ -1,5 +1,5 @@
 import { createReadStream, type ReadStream } from 'node:fs';
-import { readdir, readFile } from 'node:fs/promises';
+import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface, type Interface } from 'node:readline';
 
@@ -39,7 +39,7 @@ async function listCronTaskFiles(agentDir: string): Promise<CronTask[]> {
     if (!VALID_CRON_ID.test(id)) continue;
     let parsed: unknown;
     try {
-      parsed = JSON.parse(await readFile(join(dir, entry.name), 'utf8'));
+      parsed = JSON.parse(await Bun.file(join(dir, entry.name)).text());
     } catch {
       continue;
     }
