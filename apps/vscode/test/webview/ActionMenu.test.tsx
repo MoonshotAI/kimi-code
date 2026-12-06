@@ -12,6 +12,7 @@ import type {
 
 import { ActionMenu } from '@/components/ActionMenu';
 import { BusinessMembershipRevokedDialog } from '@/components/BusinessMembershipRevokedDialog';
+import { t } from '@/i18n';
 import { DEFAULT_EXTENSION_CONFIG, useSettingsStore } from '@/stores/settings.store';
 
 const bridgeMock = {
@@ -128,7 +129,7 @@ describe('ActionMenu and BusinessMembershipRevokedDialog', () => {
     });
     expect(screen.queryByText('Workspace')).toBeNull();
     expect(screen.queryByTestId('account-identity-row')).toBeNull();
-    expect(screen.getByText('Sign out')).toBeTruthy();
+    expect(screen.getByText(t('actionMenu.signOut'))).toBeTruthy();
   });
 
   it('renders Workspace section and Account plan row for business accounts and switches silently', async () => {
@@ -155,8 +156,8 @@ describe('ActionMenu and BusinessMembershipRevokedDialog', () => {
     await waitFor(() => {
       expect(screen.getByText('Workspace')).toBeTruthy();
     });
-    expect(screen.getByText('Personal workspace')).toBeTruthy();
-    expect(screen.getByText('Business workspace')).toBeTruthy();
+    expect(screen.getByText(t('actionMenu.personalWorkspace'))).toBeTruthy();
+    expect(screen.getByText(t('actionMenu.businessWorkspace'))).toBeTruthy();
     expect(screen.getByTestId('account-identity-row').textContent).toContain('Go');
 
     const acmeBtn = workspaceButton('Acme AI');
@@ -245,11 +246,11 @@ describe('ActionMenu and BusinessMembershipRevokedDialog', () => {
     const viewAllBtn = await screen.findByText('View all workspaces');
     fireEvent.click(viewAllBtn.closest('button')!);
 
-    const searchInput = await screen.findByPlaceholderText('Search workspaces…');
-    expect(screen.getByText('Disabled · Contact admin')).toBeTruthy();
+    const searchInput = await screen.findByPlaceholderText(t('actionMenu.searchWorkspaces'));
+    expect(screen.getByText(t('actionMenu.disabledContactAdmin'))).toBeTruthy();
     const disabledBtn = screen.getByText('Archived Corp').closest('button') as HTMLButtonElement;
     expect(disabledBtn.disabled).toBe(true);
-    expect(screen.getAllByText('Business workspace')).toHaveLength(3);
+    expect(screen.getAllByText(t('actionMenu.businessWorkspace'))).toHaveLength(3);
     expect(screen.queryByText(/#ab0/)).toBeNull();
 
     fireEvent.change(searchInput, { target: { value: 'biz_lab01' } });
@@ -330,6 +331,6 @@ describe('ActionMenu and BusinessMembershipRevokedDialog', () => {
     const expectedFallback =
       'You have been removed from your business workspace. Sign in to another workspace, or contact your workspace administrator.';
     expect(await screen.findByText(expectedFallback)).toBeTruthy();
-    expect(screen.queryByText(/Personal workspace/)).toBeNull();
+    expect(screen.queryByText(new RegExp(t('actionMenu.personalWorkspace')))).toBeNull();
   });
 });

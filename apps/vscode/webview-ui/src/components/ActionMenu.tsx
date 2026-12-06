@@ -18,6 +18,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
+import { t } from "@/i18n";
 import { useSettingsStore } from "@/stores";
 import { bridge } from "@/services";
 import { toast } from "@/components/ui/sonner";
@@ -147,7 +148,7 @@ function WorkspaceRow({
   onSelect: (workspace: ManagedWorkspaceItem) => void;
 }) {
   const tooltip = workspace.disabled
-    ? `${workspace.name} · Workspace disabled (contact your workspace administrator)`
+    ? t('actionMenu.workspaceDisabledNamed', { name: workspace.name })
     : `${workspace.name} · ${subtitle}`;
 
   return (
@@ -244,9 +245,9 @@ export function ActionMenu({ className, onAuthAction }: ActionMenuProps) {
   }, [workspaces, searchQuery]);
 
   const formatWorkspaceSubtitle = (ws: ManagedWorkspaceItem): string => {
-    if (ws.kind === "personal") return "Personal workspace";
-    if (ws.disabled) return "Disabled · Contact admin";
-    return "Business workspace";
+    if (ws.kind === "personal") return t('actionMenu.personalWorkspace');
+    if (ws.disabled) return t('actionMenu.disabledContactAdmin');
+    return t('actionMenu.businessWorkspace');
   };
 
   const handleSelectWorkspace = async (ws: ManagedWorkspaceItem) => {
@@ -377,7 +378,7 @@ export function ActionMenu({ className, onAuthAction }: ActionMenuProps) {
               <Input
                 value={searchQuery}
                 onChange={(event) => { setSearchQuery(event.target.value); }}
-                placeholder="Search workspaces…"
+                placeholder={t('actionMenu.searchWorkspaces')}
                 autoFocus
                 className="h-7 text-xs"
               />
@@ -479,11 +480,11 @@ export function ActionMenu({ className, onAuthAction }: ActionMenuProps) {
                 >
                   <IdentityAvatar
                     src={accountProfile.avatar}
-                    name={accountProfile.nickname || "Kimi User"}
+                    name={accountProfile.nickname || t('actionMenu.kimiUser')}
                     shape="circle"
                   />
                   <span className="flex-1 min-w-0 truncate text-xs text-foreground">
-                    {accountProfile.nickname || "Kimi User"}
+                    {accountProfile.nickname || t('actionMenu.kimiUser')}
                   </span>
                   {accountProfile.userLevelName && (
                     <Badge variant="secondary" className="h-5 px-2 text-[11px] font-medium">
@@ -507,7 +508,7 @@ export function ActionMenu({ className, onAuthAction }: ActionMenuProps) {
                   <IconLogin className="size-4 text-muted-foreground" />
                 )}
                 <span className="flex-1">
-                  {loading ? "Processing…" : isLoggedIn ? "Sign out" : "Sign in"}
+                  {loading ? t('actionMenu.processing') : isLoggedIn ? t('actionMenu.signOut') : t('actionMenu.signIn')}
                 </span>
               </MenuItem>
             </MenuSection>

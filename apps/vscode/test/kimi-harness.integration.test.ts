@@ -1180,7 +1180,7 @@ describe('VS Code Kimi harness integration (shares one in-process SDK home)', ()
 
     expect(resumed.legacyApprovalFlags).toEqual({ yolo: false, afk: false });
     expect(rig.logs).toContainEqual({
-      message: 'Unable to restore legacy session approval settings',
+      message: 'runtime.legacyApproval.restoreFailed',
       error: expect.any(SyntaxError),
     });
   });

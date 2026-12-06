@@ -25,6 +25,7 @@ import type {
 import { setTelemetryContext, track, withTelemetryContext } from '@moonshot-ai/kimi-telemetry';
 
 import { Events } from '../shared/bridge';
+import { t } from '../src/i18n';
 import { KimiRuntime, type OpenSessionOptions } from '../src/runtime/kimi-runtime';
 
 // Bun runs this factory while `../src/runtime/kimi-runtime` is imported, i.e.
@@ -782,7 +783,7 @@ describe('Kimi runtime (owns shared SDK sessions for Webviews)', () => {
     const foreign = sdk.addSession('foreign-1', '/other-workspace');
 
     await expect(runtime.openSession(openOptions({ sessionId: 'foreign-1' }))).rejects.toThrow(
-      'The selected session belongs to a different working directory.',
+      t('runtime.sessionWorkDirMismatch'),
     );
 
     expect(runtime.getSession('foreign-1')).toBeUndefined();

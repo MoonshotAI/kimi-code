@@ -23,6 +23,7 @@ import type {
   SwitchWorkspaceResponse,
   WorkspaceTarget,
 } from '../../shared/types';
+import { t } from '../i18n';
 import { updateLoginContext } from '../utils/context';
 import { readPersistedKimiOAuthRef, resolveExtensionRegion } from '../utils/region';
 import type { Handler } from './types';
@@ -179,15 +180,15 @@ export const authHandlers: Record<string, Handler<any, any>> = {
         try {
           resolveExtensionRegion({ homeDir: ctx.harness.homeDir ?? resolveKimiHome(), refresh: true });
         } catch (regionError) {
-          ctx.logError("Unable to refresh region after login", regionError);
+          ctx.logError("auth.region.refresh.afterLogin", regionError);
         }
         await ctx.runtime.syncActiveSessionsModel();
         ctx.broadcast(Events.ModelCatalogChanged, {});
         return { success: true };
       } catch (error) {
-        ctx.logError("Kimi login failed", error);
+        ctx.logError("auth.login.failed", error);
         await updateLoginContext(ctx.harness).catch((statusError: unknown) => {
-          ctx.logError("Unable to refresh login status after a failed login", statusError);
+          ctx.logError("auth.login.statusRefreshFailed", statusError);
         });
         const message = error instanceof Error ? error.message : String(error);
         return {
@@ -209,15 +210,15 @@ export const authHandlers: Record<string, Handler<any, any>> = {
         try {
           resolveExtensionRegion({ homeDir: ctx.harness.homeDir ?? resolveKimiHome(), refresh: true });
         } catch (regionError) {
-          ctx.logError("Unable to refresh region after logout", regionError);
+          ctx.logError("auth.region.refresh.afterLogout", regionError);
         }
         await ctx.runtime.syncActiveSessionsModel();
         ctx.broadcast(Events.ModelCatalogChanged, {});
         return { success: true };
       } catch (error) {
-        ctx.logError("Kimi logout failed", error);
+        ctx.logError("auth.logout.failed", error);
         await updateLoginContext(ctx.harness).catch((statusError: unknown) => {
-          ctx.logError("Unable to refresh login status after a failed logout", statusError);
+          ctx.logError("auth.logout.statusRefreshFailed", statusError);
         });
         return {
           success: false,
@@ -265,7 +266,7 @@ export const authHandlers: Record<string, Handler<any, any>> = {
         profile: snapshot,
       };
     } catch (error) {
-      ctx.logError("Failed to fetch account profile", error);
+      ctx.logError("auth.accountProfile.fetchFailed", error);
       return mapManagedAuthFailure(error, () =>
         ctx.runtime.handleBusinessMembershipRevoked({ expectedGeneration: generation }),
       );
@@ -280,7 +281,7 @@ export const authHandlers: Record<string, Handler<any, any>> = {
       if (await ctx.runtime.hasBusyManagedSession()) {
         return {
           kind: "error",
-          message: "Finish or stop the active response before switching workspaces.",
+          message: t('auth.switchWorkspace.busy'),
         };
       }
       const targetBusinessName =
@@ -295,7 +296,7 @@ export const authHandlers: Record<string, Handler<any, any>> = {
           ctx.runtime.clearKnownWorkspaces();
           return {
             kind: "error",
-            message: "Not logged in to Kimi Code.",
+            message: t('auth.switchWorkspace.notLoggedIn'),
           };
         }
         if (switched.profile !== undefined) {
@@ -311,7 +312,7 @@ export const authHandlers: Record<string, Handler<any, any>> = {
         try {
           resolveExtensionRegion({ homeDir: ctx.harness.homeDir ?? resolveKimiHome(), refresh: true });
         } catch (regionError) {
-          ctx.logError("Unable to refresh region after workspace switch", regionError);
+          ctx.logError("auth.region.refresh.afterWorkspaceSwitch", regionError);
         }
         await ctx.runtime.syncActiveSessionsModel();
         ctx.broadcast(Events.ModelCatalogChanged, {});
@@ -327,7 +328,7 @@ export const authHandlers: Record<string, Handler<any, any>> = {
         if (error instanceof OAuthWorkspaceSwitchError && error.committed) {
           ctx.runtime.bumpAuthGeneration();
         }
-        ctx.logError("Kimi workspace switch failed", error);
+        ctx.logError("auth.workspaceSwitch.failed", error);
         return mapManagedAuthFailure(error, () => {
           if (
             error instanceof OAuthWorkspaceSwitchError &&

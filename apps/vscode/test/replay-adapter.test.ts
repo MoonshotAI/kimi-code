@@ -20,6 +20,7 @@ import {
   replaySessionToWebviewEvents,
   replayToWebviewEvents,
 } from '../src/runtime/replay-adapter';
+import { t } from '../src/i18n';
 
 type ReplayMessage = Extract<AgentReplayRecord, { type: 'message' }>['message'];
 
@@ -516,8 +517,8 @@ describe('replay adapter (renders the public SDK resume state for the Webview)',
     expect(events.at(-1)).toEqual({
       type: 'error',
       code: 'turn.blocked',
-      message: 'Turn ended with reason: blocked',
-      detail: 'Turn ended with reason: blocked',
+      message: t('turn.endedWithReason', { reason: 'blocked' }),
+      detail: t('turn.endedWithReason', { reason: 'blocked' }),
       phase: 'runtime',
       _sessionId: 'session-1',
     });

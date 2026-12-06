@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 
 import { Events } from '../shared/bridge';
 import { onSettingsChange, VSCodeSettings } from './config/vscode-settings';
+import { setLocaleFromVsCodeLanguage } from './i18n';
 import { KimiWebviewProvider } from './KimiWebviewProvider';
 import {
   LegacyMigrationManager,
@@ -19,6 +20,9 @@ const LEGACY_REAUTH_NOTICE_KEY = 'kimi.legacyMigration.reauthNotice.v1';
 const LEGACY_WARNING_NOTICE_KEY = 'kimi.legacyMigration.warningNotice.v1';
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
+  if (!process.env['KIMI_LANG']) {
+    setLocaleFromVsCodeLanguage(vscode.env.language);
+  }
   outputChannel = vscode.window.createOutputChannel('Kimi Code');
   const remoteInfo = vscode.env.remoteName ? ` (remote: ${vscode.env.remoteName})` : '';
   const version = VSCodeSettings.getExtensionConfig().version;

@@ -22,6 +22,7 @@ import {
 import { Events, Methods } from '../shared/bridge';
 import { BUSINESS_MEMBERSHIP_REVOKED_MESSAGE } from '../shared/errors';
 import { BridgeHandler } from '../src/bridge-handler';
+import { t } from '../src/i18n';
 import { waitFor } from './helpers';
 import { installVscode } from './vscode-host';
 
@@ -42,16 +43,18 @@ const host = (() => {
     setConfig: mock(async () => undefined),
     listSessions: mock(async () => []),
     listWorkspaceSkills: mock(),
-    refreshProviderModels: mock(() => ({ changed: [], failed: [] })),
+    refreshProviderModels: mock(() => Promise.resolve({ changed: [], failed: [] })),
     createSession: mock(),
     resumeSession: mock(),
     forkSession: mock(),
     deleteSession: mock(async () => undefined),
     auth: {
-      status: mock(() => ({
-        providers: [{ providerName: 'managed:kimi-code', hasToken: true }],
-      })),
-      logout: mock(() => ({ providerName: 'managed:kimi-code', ok: true })),
+      status: mock(() =>
+        Promise.resolve({
+          providers: [{ providerName: 'managed:kimi-code', hasToken: true }],
+        }),
+      ),
+      logout: mock(() => Promise.resolve({ providerName: 'managed:kimi-code', ok: true })),
       getAccountProfile: mock(),
       switchWorkspace: mock(),
     },
@@ -1422,7 +1425,7 @@ describe("Enterprise workspace RPC and membership revocation", () => {
       id: "rpc-switch-busy",
       result: {
         kind: "error",
-        message: "Finish or stop the active response before switching workspaces.",
+        message: t('auth.switchWorkspace.busy'),
       },
     });
     expect(host.harness.auth.switchWorkspace).not.toHaveBeenCalled();

@@ -10,6 +10,7 @@ import type {
   TurnBegin,
 } from '../../shared/legacy-sdk';
 import type { ErrorPhase, StreamError, UIStreamEvent } from '../../shared/types';
+import { t } from '../i18n';
 import { toLegacyDisplay } from './tool-display';
 
 const DEFAULT_MAIN_AGENT_ID = 'main';
@@ -192,7 +193,7 @@ export function turnOutcomeEvent({ reason, error }: TurnOutcome, sessionId: stri
     case 'failed':
     case 'blocked': {
       const code = error?.code ?? `turn.${reason}`;
-      const detail = error?.message ?? `Turn ended with reason: ${reason}`;
+      const detail = error?.message ?? t('turn.endedWithReason', { reason });
       return {
         type: 'error',
         code,

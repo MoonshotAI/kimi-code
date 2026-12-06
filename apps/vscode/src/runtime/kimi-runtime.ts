@@ -16,6 +16,7 @@ import {
   withTelemetryContext,
 } from '@moonshot-ai/kimi-telemetry';
 
+import { t } from '../i18n';
 import { areSameFsPath } from '../utils/fs-path';
 import { Events } from '../../shared/bridge';
 import { formatBusinessMembershipRevokedMessage } from '../../shared/errors';
@@ -348,7 +349,7 @@ export class KimiRuntime {
         }
       }
     } catch (error) {
-      this.log("Unable to inspect busy session model before workspace switch", error);
+      this.log("runtime.workspaceSwitch.busySessionModelInspectFailed", error);
       return true;
     }
     return false;
@@ -372,7 +373,7 @@ export class KimiRuntime {
         [...this.sessions.values()].map((runtime) => this.syncSingleSessionModel(runtime, config)),
       );
     } catch (error) {
-      this.log("Unable to reload config after workspace switch", error);
+      this.log("runtime.workspaceSwitch.configReloadFailed", error);
     }
   }
 
@@ -387,7 +388,7 @@ export class KimiRuntime {
         const config = await this.harness.getConfig({ reload: true });
         await this.syncSingleSessionModel(runtime, config);
       } catch (error) {
-        this.log("Unable to reload config after deferred session turn settled", error);
+        this.log("runtime.deferredTurn.configReloadFailed", error);
       }
     })();
   }
@@ -422,7 +423,7 @@ export class KimiRuntime {
         );
       }
     } catch (error) {
-      this.log("Unable to sync session model after workspace switch", error);
+      this.log("runtime.workspaceSwitch.sessionModelSyncFailed", error);
     }
   }
 
@@ -512,12 +513,12 @@ export class KimiRuntime {
       this.lastRevokedWorkspaceName = workspaceName;
       await this.harness.auth?.logout?.();
     } catch (error) {
-      this.log("Failed to clear credentials after business membership revocation", error);
+      this.log("runtime.membershipRevoked.credentialClearFailed", error);
     }
     try {
       await this.onAuthChanged?.();
     } catch (error) {
-      this.log("Failed to refresh login state after business membership revocation", error);
+      this.log("runtime.membershipRevoked.loginStateRefreshFailed", error);
     }
     await this.syncActiveSessionsModel();
     this.broadcast(Events.ModelCatalogChanged, {});
@@ -563,7 +564,7 @@ export class KimiRuntime {
         return;
       }
     } catch (error) {
-      this.log("Unable to inspect model provider during membership revocation check", error);
+      this.log("runtime.membershipRevoked.modelProviderInspectFailed", error);
       return;
     }
     await this.handleBusinessMembershipRevoked({ expectedGeneration });
@@ -575,7 +576,7 @@ export class KimiRuntime {
       const status = await session.getStatus();
       await this.handleModelBusinessMembershipRevoked(status.model, expectedGeneration);
     } catch (error) {
-      this.log("Unable to inspect session model during membership revocation check", error);
+      this.log("runtime.membershipRevoked.sessionModelInspectFailed", error);
     }
   }
 
@@ -612,13 +613,13 @@ export class KimiRuntime {
     try {
       return await readMigratedLegacyApprovalFlags(metadata);
     } catch (error) {
-      this.log('Unable to restore legacy session approval settings', error);
+      this.log('runtime.legacyApproval.restoreFailed', error);
       return undefined;
     }
   }
 
   private ensureOpen(): void {
-    if (this.closed) throw new Error('Kimi runtime is closed.');
+    if (this.closed) throw new Error(t('runtime.closed'));
   }
 }
 
@@ -657,6 +658,6 @@ function firstNonEmpty(...values: readonly (string | undefined)[]): string | und
 
 function assertSessionWorkDir(session: Pick<Session, "workDir">, expectedWorkDir: string): void {
   if (!areSameFsPath(session.workDir, expectedWorkDir)) {
-    throw new Error('The selected session belongs to a different working directory.');
+    throw new Error(t('runtime.sessionWorkDirMismatch'));
   }
 }
