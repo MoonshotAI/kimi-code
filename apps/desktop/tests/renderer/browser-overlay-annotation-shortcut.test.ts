@@ -14,7 +14,9 @@ let app: App | undefined;
 let host: HTMLDivElement | undefined;
 const submitForm = vi.fn();
 
-async function mountAnnotationDialog(platform: string): Promise<HTMLElement> {
+async function mountAnnotationDialog(
+  platform: 'MacIntel' | 'Win32' | 'Linux x86_64',
+): Promise<HTMLElement> {
   vi.spyOn(navigator, 'platform', 'get').mockReturnValue(platform);
   let pushConfig: (config: unknown) => void = () => {};
   Object.assign(window, {

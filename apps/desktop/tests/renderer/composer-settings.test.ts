@@ -21,8 +21,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   const { configStore } = await import('@moonshot-ai/app-client/stores');
   configStore().resetConfig();
-  const { resetClientApi, resetKimiClientDeps } = await import('@moonshot-ai/app-client/client');
-  resetClientApi();
+  const { resetKimiClientDeps } = await import('@moonshot-ai/app-client/client');
   resetKimiClientDeps();
 });
 
@@ -34,15 +33,20 @@ async function mountSettings() {
   vi.stubGlobal('kimiDesktop', undefined);
   const { IconResolverKey } = await import('@moonshot-ai/app-ui');
   const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
-  const { initClientApi, setKimiClientDeps } = await import('@moonshot-ai/app-client/client');
+  const { setKimiClientDeps } = await import('@moonshot-ai/app-client/client');
   const { clientPinia } = await import('@moonshot-ai/app-client/stores');
   const { default: i18n } = await import('../../src/renderer/i18n');
   const { default: SettingsDialog } = await import(
     '../../src/renderer/components/settings/SettingsDialog.vue'
   );
   i18n.global.locale.value = 'zh';
-  initClientApi({ setConfig: vi.fn<() => void>().mockResolvedValue({ providers: {} }), getMeta: vi.fn<() => void>().mockResolvedValue(null) } as never);
-  setKimiClientDeps({ t: (key: string) => key } as never);
+  setKimiClientDeps({
+    api: () => ({
+      setConfig: vi.fn().mockResolvedValue({ providers: {} }),
+      getMeta: vi.fn().mockResolvedValue(null),
+    }),
+    t: (key: string) => key,
+  } as never);
 
   const host = document.createElement('div');
   document.body.append(host);

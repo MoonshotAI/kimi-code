@@ -24,6 +24,17 @@ let app: App | undefined;
 let host: HTMLDivElement | undefined;
 
 beforeEach(() => {
+  // Seeding the session store starts a workspace observation before the test
+  // installs its own api stub, and the default deps throw when nothing is
+  // installed. A permissive stub keeps that path from rejecting unhandled.
+  setKimiClientDeps({
+    api: () =>
+      new Proxy(
+        {},
+        { get: () => async () => ({ kind: 'ok', workspaces: [], trusted: true }) },
+      ) as never,
+    t: (key) => key,
+  });
   sessionsStore().setSessions([{ id: 's1', cwd: '/repo/a' } as AppSession]);
 });
 

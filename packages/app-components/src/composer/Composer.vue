@@ -16,7 +16,7 @@ import { measureNaturalWidth, prepareWithSegments } from '@chenglou/pretext';
 import { v4 as randomUUID } from 'uuid';
 import { computed, inject, nextTick, onMounted, onUnmounted, ref, shallowRef, useId, watch, watchEffect } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { analyzeLeadingSlashCommand, basename, buildSlashItems, formatShortcutText, formatTokens, providerDisplayName, type SlashCommand } from '@moonshot-ai/app-core/lib';
+import { analyzeLeadingSlashCommand, basename, buildSlashItems, formatShortcutText, formatTokens, levelDeclaredBy, providerDisplayName, type SlashCommand } from '@moonshot-ai/app-core/lib';
 import { placeholderText } from '@moonshot-ai/app-core/lib';
 import { MANAGED_KIMI_CODE_PROVIDER_ID } from '@moonshot-ai/app-core/api';
 import type { AppModel, ReadRequestOptions, SessionContextSummary, ThinkingLevel } from '@moonshot-ai/app-core/api';
@@ -35,7 +35,7 @@ import {
   resolveEffortDescription,
   thinkingLevelForModelSwitch,
 } from '@moonshot-ai/app-core/lib';
-import { openAgentSettings, openHostSettings, slashMenuQuery, useInlineSlashTrigger, useInputHistory, useIsMobile, usePlugins, useRunningSendMode, useSlashMenu } from '@moonshot-ai/app-client/composables';
+import { openAgentSettings, openHostSettings, useInlineSlashTrigger, useInputHistory, useIsMobile, usePlugins, useRunningSendMode, useSlashMenu } from '@moonshot-ai/app-client/composables';
 import { useMentionMenu, type MentionEntry } from '@moonshot-ai/app-client/composables';
 import { useComposerDraft } from '@moonshot-ai/app-client/composables';
 import { useAttachmentUpload, usePasteImageAutoMention } from '@moonshot-ai/app-client/composables';
@@ -3232,6 +3232,7 @@ function syncModelMenuSnapshots(catalog: readonly AppModel[], anchorModelId: str
 watch(models, (catalog) => {
   if (!dropdownOpen.value) return;
   const nextCatalog = catalog ?? [];
+  const menuAnchorModelId = status.value?.modelId;
   if (menuProvider.value === '' || !nextCatalog.some((model) => model.provider === menuProvider.value)) {
     menuProvider.value =
       nextCatalog.find((model) => model.id === menuAnchorModelId)?.provider ||

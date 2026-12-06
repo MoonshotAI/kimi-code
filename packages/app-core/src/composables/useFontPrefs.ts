@@ -210,7 +210,7 @@ function startDomSync(): void {
     watch(fontPrefs, applyFontPrefs, { immediate: true });
   });
   globalThis.addEventListener?.('storage', (event) => {
-    if (event.key === KEY_FONT_PREFS) fontPrefs.value = loadFontPrefs();
+    if ((event as StorageEvent).key === KEY_FONT_PREFS) fontPrefs.value = loadFontPrefs();
   });
 }
 

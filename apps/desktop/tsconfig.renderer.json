@@ -9,7 +9,7 @@
     // covers `~icons/*?raw`). Most strict flags (`strict`,
     // `noUncheckedIndexedAccess`, …) are inherited from tsconfig.base.json.
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
-    "types": ["vite/client", "unplugin-icons/types/vue"],
+    "types": ["vite/client", "unplugin-icons/types/vue", "bun-types"],
     "noPropertyAccessFromIndexSignature": false,
     "noEmit": true
   },

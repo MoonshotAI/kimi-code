@@ -2010,6 +2010,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
       advisor: 'advisor',
       telemetry: 'telemetry',
       disableFeedbackSurvey: 'disable_feedback_survey',
+      warnings: 'warnings',
       raw: 'raw',
     };
     for (const [key, value] of Object.entries(patch)) {

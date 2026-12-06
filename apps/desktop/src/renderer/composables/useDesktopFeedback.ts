@@ -295,7 +295,7 @@ export function useDesktopFeedback(deps: {
           info.kind === 'ok' ? info.userInfo.userId : undefined);
         if (userId !== undefined && userId === await deps.hostUserId(host)) return hostSignal;
       };
-      showFeedbackReceipt(id, attachments, signal, handleLoginError, { hostId: host, authorizeSession, globalFeedback: true });
+      showFeedbackReceipt(id, attachments, signal, handleLoginError, { hostId: host, authorizeSession });
       track('feedback_submit_result', { ...base(), outcome: 'succeeded', feedback_id: id });
       return id;
     } catch (error) {
