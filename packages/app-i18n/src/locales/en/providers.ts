@@ -45,6 +45,8 @@ export default {
   hideApiKey: 'Hide API key',
   fieldBaseUrl: 'Base URL',
   baseUrlPlaceholder: 'https://api.example.com/v1',
+  fieldCaCert: 'CA Certificate Path',
+  caCertPlaceholder: '/path/to/ca-bundle.pem',
   fieldModels: 'Models',
   colModelId: 'Model ID',
   colContext: 'Context',

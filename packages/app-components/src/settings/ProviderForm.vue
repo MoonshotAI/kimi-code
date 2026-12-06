@@ -8,6 +8,7 @@ import {
   buildAddProviderInput,
   buildUpdateProviderInput,
   catalogModelToRow,
+  defaultModelsFetchImpl,
   emptyModelRow,
   fetchProviderModels,
   importedProviderDisplayName,
@@ -92,6 +93,7 @@ const form = reactive<ProviderFormState>({
   type: 'openai',
   apiKey: '',
   baseUrl: '',
+  caCert: '',
   models: [emptyModelRow()],
 });
 
@@ -133,6 +135,7 @@ function fill(): void {
     form.displayName = presetName.value;
     form.type = override?.type ?? entry?.wireType ?? 'openai';
     form.baseUrl = override?.baseUrl ?? entry?.baseUrl ?? '';
+    form.caCert = '';
     form.apiKey = '';
     form.models = entry !== undefined && entry.models.length > 0
       ? entry.models.map(catalogModelToRow)
@@ -144,6 +147,7 @@ function fill(): void {
     form.type = p.type;
     form.apiKey = '';
     form.baseUrl = p.baseUrl ?? '';
+    form.caCert = p.caCert ?? '';
     const rows = providerModelRows(p, client.config.value?.models);
     form.models = rows.length > 0 ? rows : [emptyModelRow()];
   } else {
@@ -152,6 +156,7 @@ function fill(): void {
     form.type = 'openai';
     form.apiKey = '';
     form.baseUrl = '';
+    form.caCert = '';
     form.models = [emptyModelRow()];
   }
   contentTouched.value = false;
@@ -224,7 +229,7 @@ const canFetchModels = computed(
 );
 
 watch(
-  () => [form.type, form.baseUrl, form.apiKey],
+  () => [form.type, form.baseUrl, form.apiKey, form.caCert],
   () => {
     fetchSeq += 1;
     fetchingModels.value = false;
@@ -246,10 +251,13 @@ async function runFetchModels(): Promise<void> {
   const seq = ++fetchSeq;
   fetchingModels.value = true;
   try {
+    const caCert = form.caCert?.trim() ?? '';
     const result = await fetchProviderModels({
       type: form.type,
       baseUrl: form.baseUrl,
       apiKey: form.apiKey,
+      ...(caCert !== '' ? { caCert } : {}),
+      impl: defaultModelsFetchImpl(client),
     });
     if (seq !== fetchSeq) return;
     if (!result.ok) {
@@ -259,6 +267,7 @@ async function runFetchModels(): Promise<void> {
           result.kind === 'http'
             ? t('providers.fetchModels.error.http', { status: result.status ?? 0 })
             : t(`providers.fetchModels.error.${result.kind}`),
+        ...(result.detail !== undefined && result.detail !== '' ? { message: result.detail } : {}),
       });
       return;
     }
@@ -487,6 +496,22 @@ const persistedModelCount = computed(() => {
         v-model="form.baseUrl"
         size="sm"
         :placeholder="t('providers.baseUrlPlaceholder')"
+        :disabled="managed"
+        autocomplete="off"
+        spellcheck="false"
+        @input="contentTouched = true"
+      />
+    </div>
+
+    <div class="pf-field">
+      <label class="pf-label">
+        {{ t('providers.fieldCaCert') }}
+        <span class="pf-hint-inline">{{ t('providers.optional') }}</span>
+      </label>
+      <Input
+        v-model="form.caCert"
+        size="sm"
+        :placeholder="t('providers.caCertPlaceholder')"
         :disabled="managed"
         autocomplete="off"
         spellcheck="false"

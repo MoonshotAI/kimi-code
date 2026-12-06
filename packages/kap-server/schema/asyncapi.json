@@ -3425,6 +3425,9 @@
                           "base_url": {
                             "type": "string"
                           },
+                          "ca_cert": {
+                            "type": "string"
+                          },
                           "default_model": {
                             "type": "string"
                           },
@@ -3436,8 +3439,8 @@
                           }
                         },
                         "required": [
-                          "type",
-                          "has_api_key"
+                          "has_api_key",
+                          "type"
                         ],
                         "type": "object"
                       },

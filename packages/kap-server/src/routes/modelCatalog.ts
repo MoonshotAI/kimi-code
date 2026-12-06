@@ -13,6 +13,7 @@ import {
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
 import { reconcileProviderCredentialUpdate } from '@moonshot-ai/kimi-code-oauth/provider-credential';
+import { createLlmHeadersTimeoutFetch, findTlsCertificateError } from '@moonshot-ai/core/llm/transport/headers-timeout';
 import { setDefaultModelResponseSchema } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/model/catalog';
 import { refreshProviderModelsResponseSchema } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/discovery';
 import {
@@ -29,6 +30,7 @@ import { ErrorCode } from '../protocol/error-codes';
 import {
   createProviderRequestSchema,
   createProviderResponseSchema,
+  fetchProviderModelsResponseSchema,
   getCatalogProviderResponseSchema,
   getProviderResponseSchema,
   importCatalogProviderResponseSchema,
@@ -277,6 +279,9 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
         if (credential.apiKey !== undefined) provider.apiKey = credential.apiKey;
         if (credential.apiKeyEnv !== undefined) provider.apiKeyEnv = credential.apiKeyEnv;
         if (req.body.base_url !== undefined) provider.baseUrl = req.body.base_url;
+        if (req.body.ca_cert !== undefined && req.body.ca_cert !== '') {
+          provider.caCert = req.body.ca_cert;
+        }
         if (req.body.default_model !== undefined) {
           provider.defaultModel = `${id}/${req.body.default_model}`;
         }
@@ -390,6 +395,9 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
         provider.apiKey = credential.apiKey;
         provider.apiKeyEnv = credential.apiKeyEnv;
         provider.baseUrl = req.body.base_url;
+        if (req.body.ca_cert !== undefined) {
+          provider.caCert = req.body.ca_cert === '' ? undefined : req.body.ca_cert;
+        }
         if (req.body.display_name !== undefined) {
           provider.displayName = req.body.display_name === '' ? undefined : req.body.display_name;
         }
@@ -515,6 +523,7 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
           refreshProviderModelsResponseSchema,
           importCatalogProviderResponseSchema,
           importCustomRegistryResponseSchema,
+          fetchProviderModelsResponseSchema,
         ]),
       },
       errors: {
@@ -883,14 +892,84 @@ type ProviderCollectionActionCtx = ProviderCollectionActionExtra & {
 };
 
 const providerCollectionActions: ActionTable<
-  'refresh_oauth' | 'refresh' | 'import_catalog' | 'import_registry',
+  'refresh_oauth' | 'refresh' | 'import_catalog' | 'import_registry' | 'fetch_models',
   ProviderCollectionActionExtra
 > = {
   refresh_oauth: { handle: refreshOAuthProvidersAction },
   refresh: { handle: refreshProvidersAction },
   import_catalog: { handle: importCatalogProviderAction },
   import_registry: { handle: importRegistryProviderAction },
+  fetch_models: { handle: fetchProviderModelsAction },
 };
+
+const FETCH_MODELS_DEFAULT_TIMEOUT_MS = 15_000;
+const FETCH_MODELS_MAX_BODY_LENGTH = 1_048_576;
+
+async function fetchProviderModelsAction(ctx: ProviderCollectionActionCtx): Promise<void> {
+  const body = ctx.req.body;
+  const rawUrl = body?.url;
+  if (rawUrl === undefined) {
+    ctx.reply.send(
+      errEnvelope(ErrorCode.VALIDATION_FAILED, 'url is required for :fetch_models', ctx.req.id),
+    );
+    return;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    ctx.reply.send(errEnvelope(ErrorCode.VALIDATION_FAILED, 'url must be a valid URL', ctx.req.id));
+    return;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    ctx.reply.send(
+      errEnvelope(ErrorCode.VALIDATION_FAILED, 'url must use http or https protocol', ctx.req.id),
+    );
+    return;
+  }
+  const trimmedCaCert = body?.ca_cert?.trim();
+  const caCert = trimmedCaCert !== undefined && trimmedCaCert !== '' ? trimmedCaCert : undefined;
+  const timeoutMs = body?.timeout_ms ?? FETCH_MODELS_DEFAULT_TIMEOUT_MS;
+  try {
+    const fetchImpl = createLlmHeadersTimeoutFetch(process.env, { caCert });
+    const response = await fetchImpl(parsed.toString(), {
+      method: 'GET',
+      headers: body?.headers ?? {},
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const text = (await response.text()).slice(0, FETCH_MODELS_MAX_BODY_LENGTH);
+    ctx.reply.send(okEnvelope({ ok: true, status: response.status, body: text }, ctx.req.id));
+  } catch (error) {
+    if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
+      ctx.reply.send(okEnvelope({ ok: false, kind: 'timeout' as const }, ctx.req.id));
+      return;
+    }
+    const tls = findTlsCertificateError(error);
+    if (tls !== undefined) {
+      ctx.reply.send(
+        okEnvelope(
+          {
+            ok: false,
+            kind: 'network' as const,
+            detail: `TLS certificate verification failed (${tls.code}). Configure CA Certificate Path or NODE_EXTRA_CA_CERTS.`,
+          },
+          ctx.req.id,
+        ),
+      );
+      return;
+    }
+    ctx.reply.send(
+      okEnvelope(
+        {
+          ok: false,
+          kind: 'network' as const,
+          ...(caCert !== undefined && error instanceof Error ? { detail: error.message } : {}),
+        },
+        ctx.req.id,
+      ),
+    );
+  }
+}
 
 async function refreshOAuthProvidersAction(ctx: ProviderCollectionActionCtx): Promise<void> {
   const result = await (await loadOAuth(ctx.core)).refreshOAuthProviderModels();

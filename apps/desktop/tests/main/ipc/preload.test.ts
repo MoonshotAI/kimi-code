@@ -503,6 +503,12 @@ describe('kimiDesktop preload bridge', () => {
     expect(invoke).toHaveBeenCalledWith('kimi:provider-models-fetch', modelsReq);
     invoke.mockResolvedValueOnce({ ok: false, kind: 'timeout' });
     await expect(exposed.fetchProviderModels(modelsReq)).resolves.toEqual({ ok: false, kind: 'timeout' });
+    invoke.mockResolvedValueOnce({ ok: false, kind: 'network', detail: 'TLS error' });
+    await expect(exposed.fetchProviderModels(modelsReq)).resolves.toEqual({
+      ok: false,
+      kind: 'network',
+      detail: 'TLS error',
+    });
     invoke.mockResolvedValueOnce('junk');
     await expect(exposed.fetchProviderModels(modelsReq)).resolves.toBeNull();
 

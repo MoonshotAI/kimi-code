@@ -49,6 +49,7 @@ export const ProviderConfigSchema = z.object({
   modelSource: ModelSourceSchema.optional(),
 
   baseUrl: z.string().optional(),
+  caCert: z.string().optional(),
   searchUrl: z.string().optional(),
   feedbackUrl: z.string().optional(),
   customHeaders: StringRecordSchema.optional(),

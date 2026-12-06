@@ -132,6 +132,7 @@ export function toConfigResponse(
 interface ProviderLike {
   readonly type?: unknown;
   readonly baseUrl?: unknown;
+  readonly caCert?: unknown;
   readonly defaultModel?: unknown;
   readonly apiKey?: unknown;
   readonly apiKeyEnv?: unknown;
@@ -146,6 +147,7 @@ function toProviderResponses(value: unknown): Record<string, ProviderResponse> {
     result[id] = {
       type: typeof provider.type === 'string' ? provider.type : '',
       base_url: nonEmpty(provider.baseUrl),
+      ca_cert: nonEmpty(provider.caCert),
       default_model: nonEmpty(provider.defaultModel),
       api_key_env: nonEmpty(provider.apiKeyEnv),
       has_api_key: hasProviderCredential(provider),

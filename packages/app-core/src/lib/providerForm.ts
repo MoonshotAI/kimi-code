@@ -30,6 +30,7 @@ export interface ProviderFormState {
   type: string;
   apiKey: string;
   baseUrl: string;
+  caCert?: string;
   models: ModelRow[];
 }
 
@@ -178,6 +179,7 @@ export function buildAddProviderInput(state: ProviderFormState): AddProviderInpu
   const displayName = (state.displayName ?? '').trim();
   const apiKey = state.apiKey.trim();
   const baseUrl = state.baseUrl.trim();
+  const caCert = (state.caCert ?? '').trim();
   return {
     id,
     ...(displayName === '' || displayName === id ? {} : { displayName }),
@@ -185,6 +187,7 @@ export function buildAddProviderInput(state: ProviderFormState): AddProviderInpu
     models: buildModels(state.models),
     ...(apiKey === '' ? {} : { apiKey }),
     ...(baseUrl === '' ? {} : { baseUrl }),
+    ...(caCert === '' ? {} : { caCert }),
   };
 }
 
@@ -197,6 +200,8 @@ export function buildUpdateProviderInput(
   const displayName = (state.displayName ?? '').trim();
   const apiKey = state.apiKey.trim();
   const baseUrl = state.baseUrl.trim();
+  const caCert = (state.caCert ?? '').trim();
+  const hadCaCert = existing?.caCert !== undefined && existing.caCert !== '';
   const configuredDefault = opts?.existingDefaultModel?.trim() ?? '';
   const bareDefault =
     configuredDefault.indexOf('/') >= 0
@@ -210,6 +215,7 @@ export function buildUpdateProviderInput(
     models,
     ...(apiKey === '' && opts?.includeBlankApiKey !== true ? {} : { apiKey }),
     ...(baseUrl === '' ? {} : { baseUrl }),
+    ...(caCert === '' ? (hadCaCert ? { caCert: '' } : {}) : { caCert }),
     ...(bareDefault !== '' && models.some((m) => m.model === bareDefault)
       ? { defaultModel: bareDefault }
       : {}),

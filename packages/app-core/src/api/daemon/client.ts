@@ -27,6 +27,8 @@ import type {
   ImportCatalogProviderResult,
   ImportCustomRegistryInput,
   ImportCustomRegistryResult,
+  ProviderModelsFetchInput,
+  ProviderModelsFetchResult,
   ProviderRefreshResult,
   AppCapabilityStatus,
   AppCapabilityInstallOptions,
@@ -1971,6 +1973,16 @@ export class DaemonKimiWebApi implements KimiWebApi {
     };
   }
 
+  async fetchProviderModels(input: ProviderModelsFetchInput): Promise<ProviderModelsFetchResult> {
+    const trimmedCaCert = input.caCert?.trim();
+    return this.http.post<ProviderModelsFetchResult>('/providers:fetch_models', {
+      url: input.url,
+      headers: input.headers,
+      timeout_ms: input.timeoutMs,
+      ...(trimmedCaCert !== undefined && trimmedCaCert !== '' ? { ca_cert: trimmedCaCert } : {}),
+    });
+  }
+
   async refreshProvider(id: string): Promise<ProviderRefreshResult> {
     const data = await this.http.post<WireProviderRefreshResult>(
       `/providers/${encodeURIComponent(id)}:refresh`,
@@ -2411,12 +2423,13 @@ export class DaemonKimiWebApi implements KimiWebApi {
 }
 
 function toWireProviderFields(
-  input: Pick<UpdateProviderInput, 'displayName' | 'apiKey' | 'baseUrl' | 'defaultModel'>,
-): Pick<WireUpdateProviderRequest, 'display_name' | 'api_key' | 'base_url' | 'default_model'> {
-  const fields: Pick<WireUpdateProviderRequest, 'display_name' | 'api_key' | 'base_url' | 'default_model'> = {};
+  input: Pick<UpdateProviderInput, 'displayName' | 'apiKey' | 'baseUrl' | 'caCert' | 'defaultModel'>,
+): Pick<WireUpdateProviderRequest, 'display_name' | 'api_key' | 'base_url' | 'ca_cert' | 'default_model'> {
+  const fields: Pick<WireUpdateProviderRequest, 'display_name' | 'api_key' | 'base_url' | 'ca_cert' | 'default_model'> = {};
   if (input.displayName !== undefined) fields.display_name = input.displayName;
   if (input.apiKey !== undefined) fields.api_key = input.apiKey;
   if (input.baseUrl !== undefined) fields.base_url = input.baseUrl;
+  if (input.caCert !== undefined) fields.ca_cert = input.caCert;
   if (input.defaultModel !== undefined) fields.default_model = input.defaultModel;
   return fields;
 }

@@ -794,13 +794,16 @@ export class ProviderCatalogService extends Disposable implements IProviderCatal
         };
       }
     }
+    const caCert = this.providerInfo(model.providerName)?.caCert;
+    const normalizedCaCert = caCert !== undefined && caCert.trim() !== '' ? caCert.trim() : undefined;
     const endpoint: LlmEndpoint = {
       ...base.endpoint,
       ...model.endpoint,
       fetch:
-        protocolBase.usesEndpointFetch === false
+        protocolBase.usesEndpointFetch === false && normalizedCaCert === undefined
           ? undefined
-          : (input, init) => createLlmHeadersTimeoutFetch()(input, init),
+          : (input, init) =>
+              createLlmHeadersTimeoutFetch(process.env, { caCert: normalizedCaCert })(input, init),
     };
     const initialized = createCoreRequester(execution).with(route.requester).with({
       protocol: {

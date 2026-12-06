@@ -369,6 +369,7 @@ merge_all_available_skills = true
   # display_name: string
   # model_source: "static" | "discover" | "oauth-catalog"
   # base_url: string
+  # ca_cert: string
   # search_url: string
   # feedback_url: string
   # custom_headers: record<string, string>

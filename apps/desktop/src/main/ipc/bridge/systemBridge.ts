@@ -31,22 +31,16 @@ function asPreventSleepState(value: unknown): PreventSleepState {
   };
 }
 
-function asProviderModelsFetchResult(value: unknown): ProviderModelsFetchResult | null {
-  if (typeof value !== 'object' || value === null) {
-    return null;
+function asProviderModelsFetchResult(v: unknown): ProviderModelsFetchResult | null {
+  if (!v || typeof v !== 'object') return null;
+  const c = v as { ok?: unknown; status?: unknown; body?: unknown; kind?: unknown; detail?: unknown };
+  if (c.ok === true && Number.isInteger(c.status) && typeof c.body === 'string') {
+    return { ok: true, status: c.status as number, body: c.body };
   }
-  const candidate = value as { ok?: unknown; status?: unknown; body?: unknown; kind?: unknown };
-  if (candidate.ok === true) {
-    if (typeof candidate.status !== 'number' || !Number.isInteger(candidate.status)) {
-      return null;
-    }
-    if (typeof candidate.body !== 'string') {
-      return null;
-    }
-    return { ok: true, status: candidate.status, body: candidate.body };
-  }
-  if (candidate.ok === false && (candidate.kind === 'timeout' || candidate.kind === 'network')) {
-    return { ok: false, kind: candidate.kind };
+  if (c.ok === false && (c.kind === 'timeout' || c.kind === 'network')) {
+    return typeof c.detail === 'string' && c.detail
+      ? { ok: false, kind: c.kind, detail: c.detail }
+      : { ok: false, kind: c.kind };
   }
   return null;
 }
@@ -135,6 +129,7 @@ export type SystemBridge = Omit<NativeTerminalBridge, 'inspectNativeTerminals'> 
     url: string;
     headers: Record<string, string>;
     timeoutMs: number;
+    caCert?: string;
   }) => Promise<ProviderModelsFetchResult | null>;
 };
 
@@ -281,10 +276,6 @@ export const systemBridge: SystemBridge = {
     ipcRenderer.on('kimi:terminal-exit', listener);
     return () => ipcRenderer.removeListener('kimi:terminal-exit', listener);
   },
-  fetchProviderModels: async (request) => {
-    const result = asProviderModelsFetchResult(
-      await ipcRenderer.invoke('kimi:provider-models-fetch', request),
-    );
-    return result;
-  },
+  fetchProviderModels: async (request) =>
+    asProviderModelsFetchResult(await ipcRenderer.invoke('kimi:provider-models-fetch', request)),
 };
