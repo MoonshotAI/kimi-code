@@ -4104,6 +4104,8 @@ setWorkspacesHooks({
 
 setSessionListHooks({
   pushOperationFailure,
+  onSessionArchiveStart: (id) => quotaAutoResumeController.cancelSession(id),
+  onSessionDeleteStart: (id) => quotaAutoResumeController.cancelSession(id),
   onSessionsArchivedLocally: async (ids) => {
     const idSet = new Set(ids);
     for (const id of ids) forgetSession(id);
@@ -4140,6 +4142,9 @@ setSessionListHooks({
 const sessionAdmin = useSessionAdmin({
   pushOperationFailure,
   applySessionsArchivedLocally: sessionListStore().applySessionsArchivedLocally,
+  onSessionsArchiveStart: (ids) => {
+    for (const id of ids) quotaAutoResumeController.cancelSession(id);
+  },
 });
 watch(
   () => rawState.mainView,

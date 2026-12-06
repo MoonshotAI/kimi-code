@@ -1832,6 +1832,45 @@ describe('useKimiWebClient quota auto-resume wiring', () => {
     expect(deleted.submitPrompt).not.toHaveBeenCalled();
   });
 
+  it('cancels an armed quota resume synchronously when archive or delete starts', async () => {
+    for (const action of ['archive', 'delete'] as const) {
+      const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+      const h = await bootClient({
+        enabled: true,
+        usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      });
+      h.startLiveTurn('s1', 't1');
+      h.failLiveTurn('s1', 't1');
+      await flushAsync();
+      expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).not.toBeNull();
+
+      let releaseLifecycle!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        releaseLifecycle = resolve;
+      });
+      const archiveSession = vi.fn(async () => {
+        await gate;
+        return { archived: true as const };
+      });
+      const deleteSession = vi.fn(async () => {
+        await gate;
+        return { deleted: true };
+      });
+      clientApiMock.archiveSession = archiveSession;
+      clientApiMock.deleteSession = deleteSession;
+
+      const lifecycle =
+        action === 'archive' ? h.client.archiveSession('s1') : h.client.deleteSession('s1');
+      expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+      expect(action === 'archive' ? archiveSession : deleteSession).toHaveBeenCalledWith('s1');
+
+      releaseLifecycle();
+      await lifecycle;
+      await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+      expect(h.submitPrompt).not.toHaveBeenCalled();
+    }
+  });
+
   it('skips auto-resume when Plan mode is armed before or during the resume check', async () => {
     const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
     const h = await bootClient({
@@ -8331,5 +8370,107 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
       suspendedTab.clearAll();
       vi.clearAllTimers();
     }
+  });
+
+  it('does not recreate or dispatch a reservation cancelled in another tab right before submit', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    let sentRequest = false;
+    const cleanupResume = vi.fn(async () => false);
+    const onGiveUp = vi.fn();
+    const submitResume = vi.fn(
+      async (
+        _sid: string,
+        _input: { turnId: string; resetAt: string | null; promptId: string },
+        options?: { isCancelled?: () => boolean; recheckReady?: () => Promise<boolean>; onBeforeSubmit?: () => void },
+      ) => {
+        if (options?.isCancelled?.() === true) return false;
+        if (options?.recheckReady !== undefined && !(await options.recheckReady())) return false;
+        tabB.cancelSession('s1');
+        expect(storedPending()).toBeNull();
+        options?.onBeforeSubmit?.();
+        sentRequest = true;
+        return true;
+      },
+    );
+    const tabA = createQuotaAutoResume({
+      enabled: () => true,
+      isManagedKimiSession: () => true,
+      getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      checkSessionReady: async () => true,
+      submitResume,
+      cleanupResume,
+      onGiveUp,
+      random: () => 0,
+    });
+    const tabB = createQuotaAutoResume({
+      enabled: () => true,
+      isManagedKimiSession: () => true,
+      getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      checkSessionReady: async () => true,
+      submitResume: async () => true,
+      random: () => 0,
+    });
+    tabA.handleTurnFailed('s1', 't1', QUOTA_403);
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    await flushAsync();
+
+    expect(submitResume).toHaveBeenCalledTimes(1);
+    expect(sentRequest).toBe(false);
+    expect(storedPending()).toBeNull();
+    expect(onGiveUp).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_GRACE_MS);
+    await flushAsync();
+    expect(submitResume).toHaveBeenCalledTimes(1);
+    expect(cleanupResume).not.toHaveBeenCalled();
+    expect(storedPending()).toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('refuses dispatch when the grace window expires during the final readiness recheck', async () => {
+    let currentNow = BASE_MS;
+    let readyCalls = 0;
+    const submitResume = vi.fn(
+      async (
+        _sid: string,
+        _input: { turnId: string; resetAt: string | null; promptId: string },
+        options?: { isCancelled?: () => boolean; recheckReady?: () => Promise<boolean>; onBeforeSubmit?: () => void },
+      ) => {
+        if (options?.isCancelled?.() === true) return false;
+        if (options?.recheckReady !== undefined && !(await options.recheckReady())) return false;
+        options?.onBeforeSubmit?.();
+        return true;
+      },
+    );
+    const controller = createQuotaAutoResume({
+      enabled: () => true,
+      isManagedKimiSession: () => true,
+      getUsage: async () => quotaOk({ limit5h: { usedRatio: 0.2 } }),
+      checkSessionReady: async () => {
+        readyCalls += 1;
+        if (readyCalls === 2) {
+          currentNow = BASE_MS + QUOTA_AUTO_RESUME_GRACE_MS + 10_000;
+          safeSetJson(STORAGE_KEYS.quotaAutoResumePending, {
+            ...storedPending(),
+            recoveredAt: undefined,
+            updatedAt: currentNow,
+          });
+        }
+        return true;
+      },
+      submitResume,
+      now: () => currentNow,
+      random: () => 0,
+    });
+    controller.handleTurnFailed('s1', 't1', QUOTA_403);
+    await flushAsync();
+    currentNow = BASE_MS + QUOTA_AUTO_RESUME_MIN_JITTER_MS;
+    await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    await flushAsync();
+
+    expect(readyCalls).toBe(2);
+    expect(submitResume).toHaveBeenCalledTimes(1);
+    expect(storedPending()).toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

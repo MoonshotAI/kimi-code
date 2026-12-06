@@ -93,6 +93,7 @@ export interface UseSessionAdminDeps {
     opts?: { title?: string; message?: string; sessionId?: string },
   ) => void;
   applySessionsArchivedLocally: (ids: string[], archived: boolean) => Promise<void>;
+  onSessionsArchiveStart?: (ids: string[]) => void;
 }
 
 export interface SessionAdminBatchOutcome {
@@ -312,6 +313,7 @@ export function useSessionAdmin(deps: UseSessionAdminDeps) {
     archived: boolean,
     call: (ids: string[]) => Promise<BatchSessionResponse>,
   ): Promise<SessionAdminBatchOutcome> {
+    if (archived && ids.length > 0) deps.onSessionsArchiveStart?.(ids);
     const okIds: string[] = [];
     let succeeded = 0;
     let failed = 0;

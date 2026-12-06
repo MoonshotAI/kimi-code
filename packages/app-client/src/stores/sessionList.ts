@@ -38,6 +38,8 @@ const FLAT_LOAD_MORE_MAX_PAGES = 5;
 
 export interface SessionListHooks {
   pushOperationFailure: OperationFailureReporter;
+  onSessionArchiveStart?: (id: string) => void;
+  onSessionDeleteStart?: (id: string) => void;
   onSessionsArchivedLocally?: (ids: string[]) => Promise<void>;
   onSessionDeletedLocally?: (id: string) => Promise<void>;
   notify?: (warning: AppWarning) => void;
@@ -227,6 +229,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
 
   async function archiveSession(id: string): Promise<void> {
     sessionRatingStore().endSession(id);
+    sessionListHooks?.onSessionArchiveStart?.(id);
     try {
       const api = getClientApi();
       archiveConfirmedIds.delete(id);
@@ -273,6 +276,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
 
   async function deleteSessionWithOptions(id: string, input?: DeleteSessionInput): Promise<DeleteSessionResult | null> {
     sessionRatingStore().endSession(id);
+    sessionListHooks?.onSessionDeleteStart?.(id);
     try {
       const api = getClientApi();
       const result = input === undefined ? await api.deleteSession(id) : await api.deleteSession(id, input);

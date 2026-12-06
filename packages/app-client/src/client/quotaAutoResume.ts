@@ -1210,9 +1210,22 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     const stillEligible = (): boolean =>
       !task.cancelled &&
       host.enabled() &&
+      !isExpired(task, now()) &&
       !reservationRevoked(task) &&
       !(task.resetAtMs !== null && isConsumedWindow(task.resetAtMs)) &&
       !(task.resetAtMs === null && isNullResetCoolingDown(now()));
+    const persistPreSubmitDispatch = (): 'ok' | 'ineligible' | 'storage_failed' => {
+      if (!stillEligible()) return 'ineligible';
+      if (host.cleanupResume === undefined || task.consumptionSettled || !task.hasStoredReservation) return 'ok';
+      task.dispatchedAtMs ??= now();
+      if (refreshStoredReservation(task) || refreshStoredReservation(task)) return 'ok';
+      if (reservationRevoked(task)) {
+        task.dispatchedAtMs = undefined;
+        return 'ineligible';
+      }
+      retainUnsettledDispatch(task);
+      return 'storage_failed';
+    };
     try {
       await withLock(async () => {
         if (task.cancelled || !host.enabled() || reservationRevoked(task)) return;
@@ -1291,7 +1304,11 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
                 return stillEligible();
               },
               onBeforeSubmit: () => {
-                if (!persistAmbiguousDispatch(task)) {
+                const persisted = persistPreSubmitDispatch();
+                if (persisted === 'ineligible') {
+                  throw new QuotaAutoResumeTerminalError('Quota auto-resume is no longer eligible');
+                }
+                if (persisted === 'storage_failed') {
                   throw new QuotaAutoResumeUnsentDispatchError('Failed to persist quota auto-resume dispatch intent');
                 }
               },

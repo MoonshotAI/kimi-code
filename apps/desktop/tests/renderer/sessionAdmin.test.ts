@@ -832,6 +832,33 @@ describe('session admin batch chunking (>5000 ids)', () => {
     expect(applySessionsArchivedLocally.mock.calls[0]?.[0]).toHaveLength(6000);
   });
 
+  it('notifies archive start before the batch request and skips restore', async () => {
+    const listSessions = vi.fn().mockResolvedValue(page([row('s1')]));
+    const archiveSessions = vi
+      .fn()
+      .mockImplementation((ids: string[]) => Promise.resolve(okResults(ids)));
+    const restoreSessions = vi
+      .fn()
+      .mockImplementation((ids: string[]) => Promise.resolve(okResults(ids)));
+    initClientApi(createFakeKimiWebApi({ listSessions, archiveSessions, restoreSessions } as never));
+    const onSessionsArchiveStart = vi.fn();
+    const admin = useSessionAdmin({
+      pushOperationFailure: vi.fn(),
+      applySessionsArchivedLocally: vi.fn().mockResolvedValue(undefined),
+      onSessionsArchiveStart,
+    });
+
+    await admin.archiveSessions(['s1', 's2']);
+    expect(onSessionsArchiveStart).toHaveBeenCalledWith(['s1', 's2']);
+    expect(onSessionsArchiveStart.mock.invocationCallOrder[0]!).toBeLessThan(
+      archiveSessions.mock.invocationCallOrder[0]!,
+    );
+
+    onSessionsArchiveStart.mockClear();
+    await admin.restoreSessions(['s1']);
+    expect(onSessionsArchiveStart).not.toHaveBeenCalled();
+  });
+
   it('a thrown chunk aborts the rest; everything unexecuted counts as failed', async () => {
     const listSessions = vi.fn().mockResolvedValue(page([row('s1')]));
     const archiveSessions = vi.fn().mockRejectedValue(new Error('boom'));
