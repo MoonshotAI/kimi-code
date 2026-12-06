@@ -225,10 +225,11 @@ tests/e2e/surfaces/tui.ts
 packages/agent-core-v2/test/program/programMcpSets.test.ts
 # The fork's check toolchain does not carry upstream's fixed-waits baseline.
 scripts/checks/baselines/fixed-waits.json
-# The fork lint baseline is oxlint-ratchet.json; upstream test-doubles baseline
-# belongs to a check this fork does not carry (#5538, #5254, #5202, #5240,
-# #5272, #5422, #5385).
+# The fork lint baseline is oxlint-ratchet.json; upstream test-doubles and
+# app-boundaries baselines belong to checks this fork does not carry (#5538,
+# #5254, #5202, #5240, #5272, #5422, #5385, #5548).
 scripts/checks/baselines/test-doubles.json
+scripts/checks/baselines/app-boundaries.json
 # Upstream Playwright e2e suite is not carried (see the entry above); these
 # specs belong to it (#5403, #5333).
 tests/e2e/scenarios/approval/approval-shows-what-will-run.spec.ts

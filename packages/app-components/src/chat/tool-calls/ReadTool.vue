@@ -7,7 +7,7 @@ import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import type { ToolCall } from '@moonshot-ai/app-core/client/types';
 import { basename } from '@moonshot-ai/app-core/lib';
 import { parseReadOutput } from '@moonshot-ai/app-core/lib';
-import { argFallbackText, argFilePath, num, parseArgRecord } from '@moonshot-ai/app-components';
+import { argFallbackText, argFilePath, num, parseArgRecord } from './toolArgs';
 import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';
 import HighlightedCode from '../../HighlightedCode.vue';

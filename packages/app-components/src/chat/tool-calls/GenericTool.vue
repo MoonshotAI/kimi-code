@@ -3,7 +3,7 @@ import { useHistoryState } from '../historyState';
 import { computed, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { ToolCall } from '@moonshot-ai/app-core/client/types';
-import { computerUseArgFields, toolChip, toolGlyph, toolLabel, toolSummary } from '@moonshot-ai/app-components';
+import { computerUseArgFields, toolChip, toolGlyph, toolLabel, toolSummary } from '../../lib/toolMeta';
 import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';
 import OutputPanel from './OutputPanel.vue';
