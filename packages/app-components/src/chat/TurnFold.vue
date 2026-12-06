@@ -229,24 +229,24 @@ function isRunLive(block: { items: { sourceIndex: number }[] }): boolean {
 .tf-head {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-1);
   width: 100%;
-  min-height: 20px;
+  min-height: var(--tool-row-line-height);
   padding: 0;
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--color-text-muted);
+  color: var(--color-text-faint);
   font-family: var(--font-ui);
-  font-size: var(--text-base);
-  line-height: 20px;
+  font-size: var(--tool-row-font-size);
+  line-height: var(--tool-row-line-height);
   text-align: left;
   cursor: pointer;
   user-select: none;
   transition: color var(--duration-base) var(--ease-out);
 }
 .tf-head:hover {
-  color: var(--color-text);
+  color: var(--color-text-muted);
 }
 .tf-head:focus-visible {
   outline: none;
@@ -261,7 +261,7 @@ function isRunLive(block: { items: { sourceIndex: number }[] }): boolean {
   font-weight: var(--weight-regular);
 }
 .tf-car {
-  color: var(--color-text-faint);
+  color: inherit;
   flex: none;
   width: 12px;
   height: 12px;
@@ -269,6 +269,9 @@ function isRunLive(block: { items: { sourceIndex: number }[] }): boolean {
 }
 .turn-fold.open .tf-car {
   transform: rotate(90deg);
+}
+.turn-fold:not(.open) .tf-car {
+  display: none;
 }
 
 .tf-body {

@@ -8,7 +8,7 @@ const props = withDefaults(defineProps<{
   itemKey: (item: T, index: number) => string;
   enabled?: boolean;
   scope?: string;
-  gap?: (item: T, index: number) => number;
+  gap?: (item: T, index: number) => number | string;
 }>(), { enabled: false, scope: 'items' });
 
 const parentState = inject(HistoryStateKey, undefined);
@@ -25,6 +25,12 @@ function rowState(key: string): Map<string, unknown> {
   }
   return state;
 }
+
+function rowGapStyle(item: T, index: number): { paddingTop: string } | undefined {
+  if (!props.gap) return undefined;
+  const value = props.gap(item, index);
+  return { paddingTop: typeof value === 'number' ? `${value}px` : value };
+}
 </script>
 
 <template>
@@ -38,7 +44,7 @@ function rowState(key: string): Map<string, unknown> {
       role="listitem"
       :aria-posinset="index + 1"
       :aria-setsize="items.length"
-      :style="gap ? `padding-top: ${gap(item, index)}px` : undefined"
+      :style="rowGapStyle(item, index)"
     >
       <slot :item="item" :index="index" />
     </HistoryRow>

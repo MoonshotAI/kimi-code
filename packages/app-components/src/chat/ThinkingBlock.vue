@@ -100,7 +100,7 @@ function onHeadClick(): void {
 
 <style scoped>
 .think {
-  --think-gutter: 20px;
+  --think-gutter: var(--tool-row-line-height);
   --think-gap: var(--space-2);
   margin: 0;
   transition: margin-top var(--duration-base) var(--ease-out);
@@ -115,9 +115,9 @@ function onHeadClick(): void {
   padding: 0;
   border: none;
   background: transparent;
-  color: var(--color-text-muted);
+  color: var(--color-text-faint);
   font-family: var(--font-ui);
-  font-size: var(--text-base);
+  font-size: var(--tool-row-font-size);
   line-height: var(--think-gutter);
   text-align: left;
   cursor: pointer;
@@ -125,7 +125,7 @@ function onHeadClick(): void {
   transition: color var(--duration-base) var(--ease-out);
 }
 .think-head:hover {
-  color: var(--color-text);
+  color: var(--color-text-muted);
 }
 .think-head:focus-visible {
   outline: none;
@@ -138,13 +138,13 @@ function onHeadClick(): void {
   align-items: center;
   justify-content: center;
   flex: none;
-  width: var(--think-gutter);
+  width: var(--tool-row-icon-size);
   height: var(--think-gutter);
-  color: var(--color-text-faint);
+  color: inherit;
 }
 .think-ic :deep(.kw-icon) {
-  width: 18px;
-  height: 18px;
+  width: var(--tool-row-icon-size);
+  height: var(--tool-row-icon-size);
 }
 
 .think-title {
@@ -171,7 +171,7 @@ function onHeadClick(): void {
 }
 
 .think-car {
-  color: var(--color-text-faint);
+  color: inherit;
   flex: none;
   width: 12px;
   height: 12px;
@@ -179,6 +179,9 @@ function onHeadClick(): void {
 }
 .think.open .think-car {
   transform: rotate(90deg);
+}
+.think:not(.open) .think-car {
+  display: none;
 }
 
 .think-body {

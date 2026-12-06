@@ -1120,6 +1120,15 @@ watch([() => numberedDiffs.size, segments], async () => {
 .md :deep(.node-slot:has(> .node-content > hr)) {
   padding-top: var(--markdown-divider-space-before);
 }
+.md :deep(.markdown-renderer > .node-slot:has(> .node-content > :is(h1, h2, h3, h4, h5, h6)) + .node-slot) {
+  padding-top: var(--markdown-heading-space-after);
+}
+.md :deep(.markdown-renderer > .node-slot:has(> .node-content > :is(ul, ol, .table-node-wrapper, .md-table-scroll-host)) + .node-slot) {
+  padding-top: var(--markdown-group-space-after);
+}
+.md :deep(.markdown-renderer > .node-slot:has(> .node-content > :is(ul, ol, .table-node-wrapper, .md-table-scroll-host)) + .node-slot:has(> .node-content > :is(h1, h2, h3, h4, h5, h6))) {
+  padding-top: var(--markdown-heading-space-before);
+}
 .md :deep(:is(li, blockquote, td, th) .markdown-renderer > .node-slot:first-child),
 .md :deep(li .markdown-renderer > .node-slot:has(> .node-content > :is(ul, ol))) {
   padding-top: 0;
@@ -1372,12 +1381,12 @@ watch([() => numberedDiffs.size, segments], async () => {
   font-size: var(--markdown-quote-font-size);
   line-height: var(--markdown-quote-line-height);
   border-left: none;
-  color: var(--markdown-text-color);
+  color: var(--markdown-quote-text-color);
 }
 .md :deep(blockquote)::before {
   content: '';
   position: absolute;
-  left: calc((var(--markdown-quote-gutter) - var(--markdown-quote-rule-width)) / 2);
+  left: 0;
   top: var(--markdown-quote-rule-inset);
   bottom: var(--markdown-quote-rule-inset);
   width: var(--markdown-quote-rule-width);
@@ -1461,14 +1470,15 @@ watch([() => numberedDiffs.size, segments], async () => {
   max-width: var(--table-cell-cap);
   background: transparent;
 }
-.md :deep(table :is(th, td):first-child) { padding-left: var(--markdown-table-radius); }
+.md :deep(table :is(th, td):first-child) { padding-left: var(--markdown-table-edge-padding-inline); }
+.md :deep(table :is(th, td):last-child) { padding-right: var(--markdown-table-edge-padding-inline); }
 .md :deep(table :is(th, td):not(:first-child)) { border-left: var(--markdown-table-column-border-width) solid var(--markdown-border-color); }
 .md :deep(table :is(th, td):nth-child(2)) { border-left-width: var(--markdown-table-header-column-border-width); }
 .md :deep(table:has(> colgroup) :is(th, td)) { overflow-wrap: anywhere; }
 .md :deep(table thead th) {
   border-bottom-width: var(--markdown-table-header-border-width);
-  font-weight: var(--markdown-font-weight-emphasis);
-  background: transparent;
+  font-weight: var(--markdown-table-header-font-weight);
+  background: var(--markdown-table-header-background);
 }
 .md :deep(table tbody tr:last-child td) { border-bottom: 0; }
 .md :deep(table tbody tr:nth-child(n)) { background: transparent; }

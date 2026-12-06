@@ -1242,7 +1242,7 @@ function historyTurnKind(turn: ChatTurn): string {
   return turn.role;
 }
 function historyTurnEstimate(turn: ChatTurn): number {
-  return estimateTurnHeight(turn) + (turn.role === 'assistant' ? 10 : 16);
+  return estimateTurnHeight(turn) + (turn.role === 'assistant' ? 12 : 24);
 }
 const historyList = computed<{ is: Component; key: string; props: Record<string, unknown> }>(() => transcriptList
   ? {
@@ -2123,16 +2123,17 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 .chat {
   text-autospace: normal;
   --markdown-image-max-height: 22.5rem;
-  --chat-turn-gap: 16px;
-  --chat-assistant-gap: 10px;
-  --chat-block-gap: 10px;
-  --chat-strip-gap: 12px;
-  --chat-group-gap: 6px;
-  --chat-strip-tight: 4px;
+  --chat-turn-gap: calc(24px + var(--ui-shift));
+  --chat-assistant-gap: calc(12px + var(--ui-shift));
+  --chat-block-gap: var(--markdown-block-space-before);
+  --chat-strip-gap: var(--markdown-block-space-before);
+  --chat-group-gap: calc(6px + var(--ui-shift) * 0.5);
+  --chat-strip-tight: var(--tool-row-item-gap);
+  --chat-group-space-after: var(--markdown-group-space-after);
   display: flex;
   flex-direction: column;
   gap: 0;
-  padding: 16px 14px 20px;
+  padding: var(--space-6) var(--space-5);
   flex: 1;
   min-height: 0;
   position: relative;
@@ -2171,7 +2172,9 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   margin-top: 0;
 }
 
-.chat > .sending-placeholder,
+.chat > .sending-placeholder {
+  margin-top: var(--chat-assistant-gap);
+}
 .chat > :deep(.activity-notice) {
   margin-top: var(--chat-turn-gap);
 }
@@ -2203,8 +2206,8 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   color: var(--color-text);
   border-radius: var(--radius-lg);
   padding: 10px 12px;
-  font-size: var(--content-font-size);
-  line-height: var(--leading-normal);
+  font-size: var(--markdown-body-font-size);
+  line-height: var(--markdown-body-line-height);
 }
 .u-meta {
   align-self: flex-end;
@@ -2525,7 +2528,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   justify-content: flex-start;
   align-items: center;
   gap: 6px;
-  height: auto;
+  min-height: 20px;
   margin-top: 6px;
   overflow: visible;
   user-select: none;
@@ -2561,6 +2564,23 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   color: var(--color-text-muted);
   line-height: 20px;
 }
+@media (hover: hover) {
+  .u-meta :is(.u-copy, .u-edit-wrap, .msg-time),
+  .a-msg-ft .a-msg-meta {
+    opacity: 0;
+    transition: opacity var(--duration-fast) var(--ease-out);
+  }
+  .u-turn:is(:hover, :focus-within) .u-meta :is(.u-copy, .u-edit-wrap, .msg-time),
+  .a-msg:is(:hover, :focus-within) .a-msg-ft .a-msg-meta {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .u-meta :is(.u-copy, .u-edit-wrap, .msg-time),
+  .a-msg-ft .a-msg-meta {
+    transition: none;
+  }
+}
 
 .a-cpbtn svg {
   display: block;
@@ -2581,7 +2601,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   font-size: var(--text-base);
   line-height: var(--leading-prose);
   color: var(--color-text);
-  font-weight: 500;
+  font-weight: var(--weight-regular);
 }
 .a-msg .msg :deep(p) { margin: 0; }
 .a-msg .msg :deep(p + p) { margin-top: 8px; }
@@ -2620,6 +2640,10 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 .a-msg > .msg + :deep(.ntf-list),
 .a-msg > :deep(.block-list > .history-row:has(> .msg) + .history-row > .ntf-list) {
   margin-top: var(--chat-strip-gap);
+}
+.a-msg > .msg:has(.markdown-renderer > .node-slot:last-child > .node-content > :is(ul, ol, .table-node-wrapper, .md-table-scroll-host)) + :deep(.turn-files),
+.a-msg > :deep(.block-list:has(> .history-row:last-child > .msg .markdown-renderer > .node-slot:last-child > .node-content > :is(ul, ol, .table-node-wrapper, .md-table-scroll-host)) + .turn-files) {
+  margin-top: var(--chat-group-space-after);
 }
 .a-msg > :deep(.tool-line + .tool-line),
 .a-msg > :deep(.block-list > .history-row:has(> .tool-line) + .history-row > .tool-line),
@@ -2731,7 +2755,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 
 .sending-placeholder {
   align-self: flex-start;
-  padding: var(--space-4) 0 10px;
+  padding: 0;
   user-select: none;
 }
 
@@ -2866,7 +2890,12 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 .chat { background: transparent; }
 .chat {
   gap: 0;
-  padding: 22px 20px 26px;
+  padding: var(--space-6) var(--space-5);
+}
+@media (max-width: 640px) {
+  .chat {
+    padding: 14px max(12px, var(--safe-right)) 18px max(12px, var(--safe-left));
+  }
 }
 .u-bub {
   background: var(--color-user-bubble-bg);

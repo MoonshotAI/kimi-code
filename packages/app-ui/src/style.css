@@ -727,10 +727,15 @@ html[data-color-scheme="dark"] {
 /* Font-scale steps — the only state the type system switches on. :root doubles
    as the Medium fallback, so an unknown/missing value degrades to Medium. */
 :root,
-html[data-font-scale="medium"]  { --base-font: 14px; }
-html[data-font-scale="small"]   { --base-font: 12px; }
-html[data-font-scale="large"]   { --base-font: 16px; }
-html[data-font-scale="xlarge"]  { --base-font: 18px; }
+html[data-font-scale="medium"]  { --base-font: 14px; --tool-row-font-size: 14px; }
+html[data-font-scale="small"]   { --base-font: 12px; --tool-row-font-size: 12px; }
+html[data-font-scale="large"]   { --base-font: 16px; --tool-row-font-size: 15px; }
+html[data-font-scale="xlarge"]  { --base-font: 18px; --tool-row-font-size: 16px; }
+:root {
+  --tool-row-line-height: calc(20px + var(--ui-shift));
+  --tool-row-icon-size: calc(14px + var(--ui-shift) * 0.5);
+  --tool-row-item-gap: max(4px, calc(4px + var(--ui-shift) * 0.5));
+}
 
 /* Type-scale utility classes: font-size from the token, line-height locked to
    an integer px via round(size × ratio). UI group is for
