@@ -2704,6 +2704,9 @@
                     "base_url": {
                       "type": "string"
                     },
+                    "ca_cert": {
+                      "type": "string"
+                    },
                     "default_model": {
                       "type": "string"
                     },
@@ -2715,8 +2718,8 @@
                     }
                   },
                   "required": [
-                    "type",
-                    "has_api_key"
+                    "has_api_key",
+                    "type"
                   ],
                   "type": "object"
                 },
@@ -5291,6 +5294,10 @@
             "type": "string"
           },
           "base_url": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "ca_cert": {
             "minLength": 1,
             "type": "string"
           },
@@ -12962,6 +12969,9 @@
                   "base_url": {
                     "type": "string"
                   },
+                  "ca_cert": {
+                    "type": "string"
+                  },
                   "default_model": {
                     "minLength": 1,
                     "type": "string"
@@ -13138,6 +13148,10 @@
                               "minLength": 1,
                               "type": "string"
                             },
+                            "ca_cert": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
                             "default_model": {
                               "minLength": 1,
                               "type": "string"
@@ -13240,6 +13254,9 @@
                     "type": "string"
                   },
                   "base_url": {
+                    "type": "string"
+                  },
+                  "ca_cert": {
                     "type": "string"
                   },
                   "default_model": {
@@ -13431,6 +13448,9 @@
                   "base_url": {
                     "type": "string"
                   },
+                  "ca_cert": {
+                    "type": "string"
+                  },
                   "catalog_id": {
                     "minLength": 1,
                     "type": "string"
@@ -13438,9 +13458,23 @@
                   "display_name": {
                     "type": "string"
                   },
+                  "headers": {
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
                   "id": {
                     "pattern": "^[\\p{L}\\p{N}][\\p{L}\\p{N}\\-_ ]*$",
                     "type": "string"
+                  },
+                  "timeout_ms": {
+                    "maximum": 30000,
+                    "minimum": 1,
+                    "type": "integer"
                   },
                   "url": {
                     "minLength": 1,
@@ -13512,6 +13546,36 @@
                               "required": [
                                 "providers",
                                 "models_imported"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "body": {
+                                  "type": "string"
+                                },
+                                "detail": {
+                                  "type": "string"
+                                },
+                                "kind": {
+                                  "enum": [
+                                    "timeout",
+                                    "network"
+                                  ],
+                                  "type": "string"
+                                },
+                                "ok": {
+                                  "type": "boolean"
+                                },
+                                "status": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": -9007199254740991,
+                                  "type": "integer"
+                                }
+                              },
+                              "required": [
+                                "ok"
                               ],
                               "type": "object"
                             }
