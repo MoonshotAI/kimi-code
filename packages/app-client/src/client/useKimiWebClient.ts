@@ -3990,6 +3990,7 @@ export function useKimiWebClient() {
     loadCatalogProviders: modelProvider.loadCatalogProviders,
     importCatalogProvider: modelProvider.importCatalogProvider,
     importCustomRegistry: modelProvider.importCustomRegistry,
+    fetchProviderModels: modelProvider.fetchProviderModels,
 
     modelsReady,
     presetCatalogProviders,

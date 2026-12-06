@@ -555,6 +555,15 @@ export function useModelProviderState(
     }
   }
 
+  function fetchProviderModels(input: {
+    url: string;
+    headers: Record<string, string>;
+    timeoutMs: number;
+    caCert?: string;
+  }) {
+    return api().fetchProviderModels(input);
+  }
+
   async function startOAuthLogin(region?: OAuthRegion): Promise<OAuthLoginStartResult | { error: string }> {
     try {
       return await api().startOAuthLogin(region);
@@ -629,6 +638,7 @@ export function useModelProviderState(
     loadCatalogProviders,
     importCatalogProvider,
     importCustomRegistry,
+    fetchProviderModels,
     refreshProvider,
     refreshAllProviders,
     refreshOAuthProviderModels,
