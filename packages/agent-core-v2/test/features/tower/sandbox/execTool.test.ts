@@ -758,6 +758,124 @@ describe('TowerExecTool', () => {
     });
   });
 
+  it('spawns multiple workers via Promise.all in real executor batches without holding the batch lease past detach', async (context) => {
+    await withTowerAgent(context, async (agent, repo) => {
+      const store = new TowerStore(repo);
+      await store.plan([
+        { title: 'Alpha module', scope: ['src/alpha/**'] },
+        { title: 'Beta module', scope: ['src/beta/**'] },
+      ]);
+      const handles = new Map<string, unknown>();
+      let createdSeq = 0;
+      const runResolvers = new Map<string, (value: { summary: string }) => void>();
+      const runPromises = new Map<string, Promise<{ summary: string }>>();
+      const mainHandle = {
+        id: 'main',
+        accessor: {
+          get: (token: unknown) => {
+            if (token === IEventBus) return agent.get(IEventBus);
+            if (token === IEventDispatcher) return agent.get(IEventDispatcher);
+            if (token === IAgentLifecycleService) return lifecycleAdapter;
+            return undefined;
+          },
+        },
+      } as never;
+      const lifecycleAdapter = {
+        list: () => [],
+        handleOf: (agentId: string) => (agentId === 'main' ? mainHandle : handles.get(agentId)),
+        create: async () => {
+          createdSeq += 1;
+          const agentId = `agent-fleet-${String(createdSeq)}`;
+          const promise = new Promise<{ summary: string }>((resolve) => {
+            runResolvers.set(agentId, resolve);
+          });
+          void promise.catch(() => {});
+          runPromises.set(agentId, promise);
+          handles.set(agentId, {
+            id: agentId,
+            accessor: {
+              get: (token: unknown) => {
+                if (token === IAgentPermissionModeService) return { setMode: () => {} };
+                if (token === IAgentLoopService) {
+                  return { getEffectiveThinkingLevel: () => 'off', republishStatus: () => {} };
+                }
+                if (token === IAgentScopeContext) {
+                  return { agentId, agentContext: stubAgentContext(agentId, 1) };
+                }
+                return undefined;
+              },
+            },
+          });
+          return stubAgentContext(agentId, 1);
+        },
+      };
+      const execIx = agent.get(IInstantiationService).createChild(new ServiceCollection(
+        [IAgentLifecycleService, lifecycleAdapter],
+        [ISessionSubagentService, {
+          run: async (created: { agentId: string }) =>
+            ({
+              agentId: created.agentId,
+              turn: undefined,
+              completion: runPromises.get(created.agentId)!,
+            }) as unknown as AgentRunHandle,
+        }],
+      ));
+      void execIx.createInstance(TowerExecTool);
+      const toolExecutor = agent.get(IAgentToolExecutorService);
+      const controller = new AbortController();
+      const handler = toolExecutor.executor.execute(
+        {
+          type: 'function',
+          id: 'loop-fleet-spawn',
+          name: 'TowerExec',
+          arguments: JSON.stringify({
+            code: `
+              const rs = await Promise.all([
+                tower.spawn({ name: 'w-alpha', kind: 'worker', mission_id: 'M1' }),
+                tower.spawn({ name: 'w-beta', kind: 'worker', mission_id: 'M2' }),
+              ]);
+              const gates = await tower.gate();
+              console.log(JSON.stringify({
+                spawns: rs.map((r) => ({ detached: r.detached, agent: r.fields.task?.agentId })),
+                gates: gates.map((g) => ({ id: g.missionId, busy: g.blocks.some((b) => b.reason === 'worker-busy') })),
+              }));
+            `,
+          }),
+        },
+        { origin: 'loop', turnId: 12, step: 0 },
+      );
+      controller.signal.addEventListener('abort', () => { void handler.stop(controller.signal.reason); }, { once: true });
+      const watchdog = setTimeout(() => controller.abort('fleet spawn deadlocked'), 5_000);
+      try {
+        const response = await handler.wait();
+        expect(controller.signal.aborted).toBe(false);
+        expect(response.outcome.type).toBe('success');
+        const text = response.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
+        const parsed = JSON.parse(text) as {
+          spawns: Array<{ detached: boolean; agent?: string }>;
+          gates: Array<{ id: string; busy: boolean }>;
+        };
+        expect(parsed.spawns, text).toEqual([
+          { detached: true, agent: 'agent-fleet-1' },
+          { detached: true, agent: 'agent-fleet-2' },
+        ]);
+        expect(parsed.gates).toEqual([
+          { id: 'M1', busy: true },
+          { id: 'M2', busy: true },
+        ]);
+      } finally {
+        clearTimeout(watchdog);
+        for (const resolve of runResolvers.values()) resolve({ summary: 'done' });
+        await vi.waitFor(() => {
+          expect(
+            toolExecutor.handlers().some((h) => h.snapshot().fields.task?.kind === 'agent'),
+          ).toBe(false);
+        });
+        toolExecutor.release(handler.taskId);
+      }
+    });
+  });
+
   it('enforces TowerExec execution gates and the script operation budget', async (context) => {
     await withTowerAgent(context, async (agent) => {
       const runaway = await executeTool(agent.get(ITowerExecTool), {
