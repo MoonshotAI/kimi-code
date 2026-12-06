@@ -2,10 +2,13 @@ import { loopUserEntry } from '#/agent/loop/userEntry';
 import { createControlledPromise } from '@antfu/utils';
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 
-import type { ToolCall } from '@moonshot-ai/core/llm/message';
+import type { Message, ToolCall } from '@moonshot-ai/core/llm/message';
+import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import type { LoopRecordedEvent } from '#/agent/contextMemory/loopEventFold';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { LOOP_CONTROL_SECTION } from '#/agent/loop/configSection';
+import { CoreLoopEvent, onCoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { LoopJournal, restoreLoopJournal } from '#/agent/loop/journal';
 import { IConfigService } from '#/app/config/config';
 import { IAgentConversationUndoService } from '#/agent/undo/undo';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
@@ -18,11 +21,16 @@ import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/
 import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
 import { IAgentTaskService } from '#/agent/task/task';
 import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
-import { IEventBus } from '#/app/event/eventBus';
-import { restoreLoopJournal } from '#/agent/loop/journal';
+import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 import { IWireService } from '#/wire/wire';
 import { TOOLS_SECTION } from '#/agent/toolPolicy/configSection';
-import { TurnStarted } from '#/agent/loop/turnEvents';
+import {
+  TurnStarted,
+  TurnStepCompleted,
+  TurnStepRetrying,
+  TurnStepStarted,
+  TurnStepStreamReset,
+} from '#/agent/loop/turnEvents';
 import { TurnEnded } from '#/agent/loop/turnOps';
 import { PromptCompleted, PromptStarted, PromptSubmitted } from '#/agent/prompt/promptEvents';
 import type { ExecutableTool } from '#/tool/toolContract';
@@ -37,6 +45,85 @@ import {
 } from '../../harness';
 import { submitPromptTurn } from './stubs';
 import { waitForAssertion } from '#test/helpers/waitFor';
+
+function makeStaticPairTool(name: string): ExecutableTool<{ value: string }> {
+  return {
+    name,
+    description: `${name} test tool`,
+    parameters: {
+      type: 'object',
+      properties: { value: { type: 'string' } },
+      required: ['value'],
+      additionalProperties: false,
+    },
+    resolveExecution: ({ value }) => ({
+      approvalRule: name,
+      execute: () => Promise.resolve({ output: `${name}:${value}`, note: `${name} note` }),
+    }),
+  };
+}
+
+function rejectBeforeExecuteHook(rejectedName: string) {
+  return {
+    beforeExecute: (hookCtx: { call: { name: string } }) => {
+      if (hookCtx.call.name === rejectedName) {
+        throw new Error(`${rejectedName} rejected before execute`);
+      }
+    },
+  };
+}
+
+const CORE_BACKBONE_EVENT_TYPES = new Set<string>([
+  'turn.started',
+  'step.started',
+  'llm.started',
+  'llm.requested',
+  'llm.ended',
+  'step.ended',
+  'turn.ended',
+]);
+
+function subscribeCoreLoopObservations(
+  bus: { readonly subscribe: (token: typeof CoreLoopEvent, fn: (envelope: CoreLoopEvent) => void) => unknown },
+  agentId: string,
+  journalSpy: { mock: { calls: Array<[LoopEmitted, ...unknown[]]> } },
+  wireAppendSpy: { mock: { calls: Array<[unknown, ...unknown[]]> } },
+  wireAppendRecordSpy: { mock: { calls: Array<[unknown, ...unknown[]]> } },
+) {
+  const observed: Array<{
+    readonly type: LoopEmitted['type'];
+    readonly journalCalls: number;
+    readonly wireCalls: number;
+    readonly journaledTypes: readonly LoopEmitted['type'][];
+    readonly wireJson: string;
+  }> = [];
+  const turnStarted: Array<Extract<LoopEmitted, { type: 'turn.started' }>> = [];
+  const stepStarted: Array<Extract<LoopEmitted, { type: 'step.started' }>> = [];
+  bus.subscribe(CoreLoopEvent, (envelope) => {
+    expect(envelope.agentId).toBe(agentId);
+    observed.push({
+      type: envelope.event.type,
+      journalCalls: journalSpy.mock.calls.length,
+      wireCalls: wireAppendSpy.mock.calls.length + wireAppendRecordSpy.mock.calls.length,
+      journaledTypes: journalSpy.mock.calls.map(([event]) => event.type),
+      wireJson: JSON.stringify([
+        ...wireAppendSpy.mock.calls.map(([record]) => record),
+        ...wireAppendRecordSpy.mock.calls.map(([record]) => record),
+      ]),
+    });
+    if (envelope.event.type === 'turn.started') turnStarted.push(envelope.event);
+    if (envelope.event.type === 'step.started') stepStarted.push(envelope.event);
+  });
+  return { observed, turnStarted, stepStarted };
+}
+
+function messageToolCallIds(message: Message | { toolCalls?: readonly ToolCall[] } | undefined): string[] {
+  if (message === undefined) return [];
+  if ('role' in message && message.role !== 'assistant') return [];
+  return 'toolCalls' in message && Array.isArray(message.toolCalls)
+    ? message.toolCalls.map((entry) => entry.id)
+    : [];
+}
 
 describe('core LoopService integration', () => {
   let ctx: TestAgentContext;
@@ -1222,6 +1309,240 @@ describe('loop settled baseline tools', () => {
       expect(persistence.records.filter((record) => record.type === 'tools.settled')).toHaveLength(1);
     } finally {
       await resumed?.dispose();
+      await agent.dispose();
+    }
+  });
+
+  it('aligns history, request preview, and the next turn request after a partially answered tool batch fails', async () => {
+    const agent = createTestAgent();
+    await agent.restorePersisted();
+    await agent.rpc.setPermission({ mode: 'yolo' });
+    const loop = agent.get(IAgentLoopService);
+    agent.get(IAgentToolRegistryService).register(makeStaticPairTool('PairOk'));
+    agent.get(IAgentToolRegistryService).register(makeStaticPairTool('PairFail'));
+    loop.addActiveTool('PairOk');
+    loop.addActiveTool('PairFail');
+    const hook = agent.get(IAgentToolExecutorService).registerHook(rejectBeforeExecuteHook('PairFail'));
+    try {
+      agent.mockNextResponse(
+        { type: 'text', text: 'Running both.' },
+        { type: 'function', id: 'call_pair_ok', name: 'PairOk', arguments: '{"value":"kept"}' },
+        { type: 'function', id: 'call_pair_dangling', name: 'PairFail', arguments: '{"value":"dangling"}' },
+      );
+      await agent.rpc.prompt({ input: [{ type: 'text', text: 'run pair' }] });
+      expect(await agent.untilTurnEnd()).toContainEqual(
+        expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ reason: 'failed' }) }),
+      );
+
+      const raw = loop.rawHistory();
+      const assistantIndex = raw.findIndex((message) => message.role === 'assistant');
+      expect(assistantIndex).toBeGreaterThanOrEqual(1);
+      expect(raw.slice(assistantIndex).map((message) => message.role)).toEqual(['assistant', 'tool']);
+      expect(messageToolCallIds(raw[assistantIndex])).toEqual(['call_pair_ok', 'call_pair_dangling']);
+
+      const history = loop.history();
+      expect(loop.history()).toBe(history);
+      expect(history[assistantIndex]?.toolCalls?.map((entry) => entry.id)).toEqual(['call_pair_ok']);
+      expect(history[assistantIndex + 1]).toMatchObject({
+        role: 'tool',
+        toolCallId: 'call_pair_ok',
+        note: 'PairOk note',
+        durationMs: expect.any(Number),
+      });
+
+      const preview = loop.previewRequestContent().messages;
+      expect(preview).toHaveLength(raw.length);
+      expect(preview[assistantIndex]).not.toBe(raw[assistantIndex]);
+      expect(messageToolCallIds(preview[assistantIndex])).toEqual(['call_pair_ok']);
+      expect(preview[assistantIndex + 1]).toBe(raw[assistantIndex + 1]);
+
+      agent.mockNextResponse({ type: 'text', text: 'continued after failed batch' });
+      await agent.rpc.prompt({ input: [{ type: 'text', text: 'continue' }] });
+      await agent.untilTurnEnd();
+
+      const nextMessages = agent.llmCalls[1]!.history;
+      const nextAssistantIndex = nextMessages.findIndex((message) => message.role === 'assistant');
+      expect(nextAssistantIndex).toBeGreaterThanOrEqual(1);
+      expect(nextMessages.slice(nextAssistantIndex).map((message) => message.role)).toEqual([
+        'assistant',
+        'tool',
+        'user',
+      ]);
+      expect(nextMessages[nextAssistantIndex]?.toolCalls?.map((entry) => entry.id)).toEqual(['call_pair_ok']);
+      expect(nextMessages[nextAssistantIndex + 1]).toMatchObject({ role: 'tool', toolCallId: 'call_pair_ok' });
+      expect(nextMessages.some((message) => message.toolCallId === 'call_pair_dangling')).toBe(false);
+      expect(loop.rawHistory()[assistantIndex]).toBe(raw[assistantIndex]);
+      expect(loop.history()[assistantIndex]?.toolCalls?.map((entry) => entry.id)).toEqual(['call_pair_ok']);
+    } finally {
+      hook.dispose();
+      await agent.dispose();
+    }
+  });
+
+  it('publishes enriched core loop events synchronously on the agent bus before journal append and wire writes', async () => {
+    const agent = createTestAgent();
+    await agent.restorePersisted();
+    const bus = agent.get(IEventBus);
+    const sessionBus = agent.get(ISessionEventBus);
+    const wire = agent.get(IWireService);
+    const agentId = agent.get(IAgentScopeContext).agentId;
+    const originalAppend = LoopJournal.prototype.append;
+    const journalSpy = spyOn(LoopJournal.prototype, 'append').mockImplementation(function (
+      this: LoopJournal,
+      event: LoopEmitted,
+    ) {
+      originalAppend.call(this, event);
+    });
+    const wireAppendSpy = spyOn(wire, 'append');
+    const wireAppendRecordSpy = spyOn(wire, 'appendRecord');
+    const sessionObserved: CoreLoopEvent[] = [];
+    const ended: Array<Extract<LoopEmitted, { type: 'turn.ended' }>> = [];
+    try {
+      const { observed, turnStarted, stepStarted } = subscribeCoreLoopObservations(
+        bus,
+        agentId,
+        journalSpy,
+        wireAppendSpy,
+        wireAppendRecordSpy,
+      );
+      sessionBus.onAgent(agent.agentContext, CoreLoopEvent, (envelope) => {
+        sessionObserved.push(envelope);
+      });
+      onCoreLoopEvent(bus, 'turn.ended', (event, envelope) => {
+        expect(envelope.agentId).toBe(agentId);
+        ended.push(event);
+      });
+
+      agent.mockNextProviderResponse({
+        parts: [{ type: 'text', text: 'hello' }, { type: 'text', text: ' world' }],
+        usage: { inputOther: 12, output: 4 },
+      });
+      await agent.rpc.prompt({ input: [{ type: 'text', text: 'hi core bus' }] });
+      await agent.untilTurnEnd();
+
+      const types = observed.map((entry) => entry.type);
+      expect(types).toEqual(sessionObserved.map((envelope) => envelope.event.type));
+      const backbone = types.filter((type) => CORE_BACKBONE_EVENT_TYPES.has(type));
+      expect(backbone).toEqual([
+        'turn.started',
+        'step.started',
+        'llm.started',
+        'llm.requested',
+        'llm.ended',
+        'step.ended',
+        'turn.ended',
+      ]);
+
+      for (const [index, entry] of observed.entries()) {
+        expect(entry.journaledTypes).toEqual(types.slice(0, index));
+      }
+      expect(observed[0]).toMatchObject({ type: 'prompt.submitted', journalCalls: 0, wireCalls: 0 });
+      const stepObservation = observed.find((entry) => entry.type === 'step.started')!;
+      expect(stepObservation.wireJson).not.toContain('"step.begin"');
+      const endedObservation = observed.find((entry) => entry.type === 'turn.ended')!;
+      expect(endedObservation.journaledTypes).not.toContain('turn.ended');
+      expect(endedObservation.wireJson).not.toContain('"turn.ended"');
+
+      expect(turnStarted).toHaveLength(1);
+      expect(turnStarted[0]!.message?.content).toEqual([{ type: 'text', text: 'hi core bus' }]);
+      expect(stepStarted).toHaveLength(1);
+      expect(ended).toHaveLength(1);
+      expect(ended[0]).toMatchObject({
+        turnId: 0,
+        outcome: { type: 'done' },
+        durationMs: expect.any(Number),
+      });
+      expect(Object.hasOwn(ended[0]!, 'requestId')).toBe(true);
+      expect(Object.hasOwn(ended[0]!, 'stopReason')).toBe(true);
+    } finally {
+      journalSpy.mockRestore();
+      wireAppendSpy.mockRestore();
+      wireAppendRecordSpy.mockRestore();
+      await agent.dispose();
+    }
+  });
+
+  it('aligns retry stepId across core event, projection events, and wire journal retries', async () => {
+    const agent = createTestAgent();
+    await agent.restorePersisted();
+    const bus = agent.get(IEventBus);
+    const coreSteps: Array<Extract<LoopEmitted, { type: 'step.started' }>> = [];
+    const projectionSteps: TurnStepStarted[] = [];
+    const resets: TurnStepStreamReset[] = [];
+    const retries: TurnStepRetrying[] = [];
+    const completed: TurnStepCompleted[] = [];
+    onCoreLoopEvent(bus, 'step.started', (event) => coreSteps.push(event));
+    bus.subscribe(TurnStepStarted, (event) => projectionSteps.push(event));
+    bus.subscribe(TurnStepStreamReset, (event) => resets.push(event));
+    bus.subscribe(TurnStepRetrying, (event) => retries.push(event));
+    bus.subscribe(TurnStepCompleted, (event) => completed.push(event));
+    try {
+      agent.mockNextProviderResponse({
+        parts: [{ type: 'text', text: 'partial-429' }],
+        httpError: { statusCode: 429, message: 'rate limited', retryAfterMs: 1 },
+      });
+      agent.mockNextProviderResponse({
+        httpError: { statusCode: 503, message: 'unavailable', retryAfterMs: 1 },
+      });
+      agent.mockNextResponse({ type: 'text', text: 'recovered after retries' });
+      await agent.rpc.prompt({ input: [{ type: 'text', text: 'retry please' }] });
+      await agent.untilTurnEnd();
+      await agent.get(IWireService).flush();
+
+      expect(coreSteps).toHaveLength(1);
+      const stepId = coreSteps[0]!.stepId;
+      expect(stepId).toEqual(expect.any(String));
+      expect(projectionSteps.map((event) => event.stepId)).toEqual([stepId, stepId, stepId]);
+      expect(resets.map((event) => event.stepId)).toEqual([stepId, stepId]);
+      expect(retries.map((event) => event.stepId)).toEqual([stepId, stepId]);
+      expect(completed.map((event) => event.stepId)).toEqual([stepId]);
+
+      const records = await agent.persistedWireRecords();
+      const loopEvents = records
+        .filter((record) => record.type === 'context.append_loop_event')
+        .map((record) => record['event'] as LoopRecordedEvent);
+      const begins = loopEvents.filter((event) => event.type === 'step.begin');
+      const ends = loopEvents.filter((event) => event.type === 'step.end');
+      const parts = loopEvents.filter((event) => event.type === 'content.part');
+
+      expect(begins).toHaveLength(3);
+      expect(begins[0]!.uuid).toBe(stepId);
+      expect(begins[1]!.uuid).not.toBe(stepId);
+      expect(begins[2]!.uuid).not.toBe(stepId);
+      expect(new Set(begins.map((event) => event.uuid)).size).toBe(3);
+      expect(ends).toMatchObject([
+        { uuid: stepId, finishReason: 'error' },
+        { uuid: begins[1]!.uuid, finishReason: 'error' },
+        { uuid: begins[2]!.uuid, finishReason: 'end_turn' },
+      ]);
+      expect(parts).toMatchObject([
+        { stepUuid: stepId, part: { text: 'partial-429' } },
+        { stepUuid: begins[2]!.uuid, part: { text: 'recovered after retries' } },
+      ]);
+    } finally {
+      await agent.dispose();
+    }
+  });
+
+  it('does not publish CoreLoopEvent after the agent context is deactivated while still journaling', async () => {
+    const agent = createTestAgent();
+    await agent.restorePersisted();
+    const loop = agent.get(IAgentLoopService);
+    const sessionBus = agent.get(ISessionEventBus);
+    const published: string[] = [];
+    sessionBus.subscribe(CoreLoopEvent, (event) => { published.push(event.event.type); });
+    const inactive = spyOn(sessionBus, 'isAgentActive').mockReturnValue(false);
+    try {
+      loop.remind({ role: 'user', content: [{ type: 'text', text: 'late reminder' }] });
+      loop.flushReminders();
+
+      expect(published).toEqual([]);
+      expect(JSON.stringify(loop.history())).toContain('late reminder');
+      await agent.get(IWireService).flush();
+      const records = await agent.persistedWireRecords();
+      expect(records.some((record) => record.type === 'context.append_message')).toBe(true);
+    } finally {
+      inactive.mockRestore();
       await agent.dispose();
     }
   });

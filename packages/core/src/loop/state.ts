@@ -35,6 +35,7 @@ export interface LoopState {
   readonly turn?: LoopTurn;
   readonly calls: readonly LoopToolCall[];
   readonly completionPending: boolean;
+  readonly danglingToolCallIds: ReadonlySet<string>;
 }
 
 export interface TurnCompletion {
@@ -75,6 +76,7 @@ export interface StepCall {
 }
 
 export interface StepState {
+  readonly id: string;
   readonly scope: AbortScope;
   steerRequested: boolean;
   toolCallStreaming: boolean;

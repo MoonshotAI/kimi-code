@@ -74,9 +74,10 @@ import { applyPromptMetadataUpdate } from "#/session/sessionMetadata/promptMetad
 import { promptMetadataTextFromContentParts } from "#/agent/prompt/promptMetadataText";
 import { ITelemetryService } from "#/app/telemetry/telemetry";
 import { IEventDispatcher } from "#/state/eventDispatcher";
-import { IEventBus } from "#/app/event/eventBus";
+import { IEventBus, ISessionEventBus } from "#/app/event/eventBus";
 import { IWireService } from "#/wire/wire";
 import { LOOP_CONTROL_SECTION, type LoopControl } from "./configSection";
+import { CoreLoopEvent } from "./coreLoopEvent";
 import { TurnCancel, turnKey } from "./turnOps";
 import { createLoopHookRegistry } from "@moonshot-ai/core/hook/loop/registry";
 import { LoopJournal, type LoopJournalSnapshot } from "./journal";
@@ -95,7 +96,7 @@ import { requesterContents, type InitializedLlmRequester, type InitializedLlmReq
 import { createLlmRequesterExecution } from "@moonshot-ai/core/llm/policy/policy";
 import { IAgentLoopService, type LoopCancelTarget, type LoopDetachedTask, type LoopErrorHandler, type LoopErrorHandlerRegistrationOptions, type LoopNotify, type LoopNotifyMessage, type LoopNotifyHandle, type LoopRequestContent, type LoopSnapshot, type LoopSubmitOptions, type LoopSubmitResult, type PromptHandle, type PromptLaunchResult, type PromptPayload, type PromptSubmitContext, type SteerResult, type TurnResult } from "./loop";
 import { EMPTY_LOOP_PROMPT, contextFromHistoryEntry, historyFromContext, historyFromContextPreservingToolNotes } from "./history";
-import { createLoop, createMaxStepsHook, normalizeLlmOutcome, outcomeForError, type Loop, type LoopEmitted, type FullLoopLlmRequester, type LoopHooks, type MessageAppendingEvent, type TurnStartingEvent } from "@moonshot-ai/core/loop/index";
+import { createLoop, createMaxStepsHook, normalizeLlmOutcome, outcomeForError, pairedRequestMessages, type Loop, type LoopEmitted, type FullLoopLlmRequester, type LoopHooks, type MessageAppendingEvent, type TurnStartingEvent } from "@moonshot-ai/core/loop/index";
 
 export type LoopInterruptReason = 'aborted' | 'max_steps' | 'error' | 'steered';
 
@@ -155,6 +156,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     @IConfigService private readonly config: IConfigService,
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
     @IEventBus private readonly events: IEventBus,
+    @ISessionEventBus private readonly sessionBus: ISessionEventBus,
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @ISessionMetadata private readonly metadata: ISessionMetadata,
@@ -636,7 +638,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   }
 
   history(): readonly ContextMessage[] {
-    return this.turns.history(this.rawHistory());
+    return this.turns.history(this.rawHistory(), this.loop?.state.danglingToolCallIds);
   }
 
   rawHistory(): readonly Message[] {
@@ -667,7 +669,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
         this.managedPolicy?.instructions ?? '',
       ),
       tools: this.baselineTools(),
-      messages: this.rawHistory(),
+      messages: pairedRequestMessages(this.rawHistory(), this.loop?.state.danglingToolCallIds),
     };
   }
 
@@ -897,6 +899,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
         }));
       }
       const enriched = this.turns.enrich(event, this.toolExecutor);
+      this.publishCoreEvent(enriched);
       this.notifications.project(event);
       if (event.type === 'llm.retry') this.journal.append(enriched);
       this.turns.project(enriched, loop);
@@ -987,6 +990,11 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
         : current;
     void this.dispatcher.dispatch(new TaskTerminated({ agentId: this.scopeContext.agentId, info }));
     if (this.suppressedTaskNotifications.delete(info.taskId)) this.dropTaskNotification(info.taskId);
+  }
+
+  private publishCoreEvent(enriched: LoopEmitted): void {
+    if (!this.sessionBus.isAgentActive(this.scopeContext.agentContext)) return;
+    this.events.publish(new CoreLoopEvent({ agentId: this.scopeContext.agentId, event: enriched }));
   }
 
   private dropTaskNotification(taskId: string): void {

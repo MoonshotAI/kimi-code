@@ -171,6 +171,8 @@ describe('loop record', () => {
       'turn.ended',
       'turn.started',
     ]);
+    expect(after[0]).toMatchObject({ type: 'tool.ended', turnId: 2, step: 1, toolCallId: 'call-bg' });
+    expect(after[2]).toMatchObject({ type: 'tool.ended', turnId: 2, step: 1, toolCallId: 'call-slow' });
     expect(after[4]).toMatchObject({ turnId: 2, outcome: { type: 'aborted', reason: { reason: 'crashed' } } });
     expect(after[6]).toMatchObject({ type: 'turn.started' });
     const resumed = fold([...prefix, ...after]);

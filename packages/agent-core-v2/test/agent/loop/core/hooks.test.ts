@@ -33,6 +33,14 @@ function once(loop: Loop, match: (event: LoopEmitted) => boolean): Promise<void>
   });
 }
 
+function collectStepStarts(loop: Loop): Extract<LoopEmitted, { type: 'step.started' }>[] {
+  const stepStarts: Extract<LoopEmitted, { type: 'step.started' }>[] = [];
+  loop.subscribe((event) => {
+    if (event.type === 'step.started') stepStarts.push(event);
+  });
+  return stepStarts;
+}
+
 const prompt = (text: string) => createUserMessage(text);
 const done = (text: string, toolCalls: ToolCall[] = []): MockProviderResponse => ({
   parts: [{ type: 'text', text }, ...toolCalls],
@@ -58,8 +66,15 @@ describe('step.starting', () => {
       ],
     });
     loop.setSystemPrompt('sp');
+    const stepStarts = collectStepStarts(loop);
     const entry = prompt('hello');
     expect((await loop.runTurn(entry)).type).toBe('done');
+    expect(stepStarts.map((event) => [event.turnId, event.step])).toEqual([
+      [0, 1],
+      [0, 2],
+    ]);
+    expect(stepStarts.every((event) => event.stepId.length > 0)).toBe(true);
+    expect(stepStarts[0]?.stepId).not.toBe(stepStarts[1]?.stepId);
     expect(seen.map((event) => [event.turnId, event.step])).toEqual([
       [0, 1],
       [0, 2],
@@ -236,10 +251,14 @@ describe('tool.batch-starting', () => {
     const ended = events.filter((event) => event.type === 'tool.ended');
     expect(ended).toHaveLength(2);
     expect(ended[0]).toMatchObject({
+      turnId: 0,
+      step: 1,
       toolCallId: 'c1',
       outcome: { type: 'blocked', cause: { by: 'swarm', reason: 'denied' } },
     });
     expect(ended[1]).toMatchObject({
+      turnId: 0,
+      step: 1,
       toolCallId: 'c2',
       outcome: { type: 'blocked', cause: { by: 'swarm', reason: 'denied' } },
     });
@@ -594,6 +613,8 @@ describe('hook failure policies', () => {
     expect(ended).toHaveLength(2);
     for (const event of ended) {
       expect(event).toMatchObject({
+        turnId: 0,
+        step: 1,
         outcome: { type: 'blocked', cause: { by: 'batch-strict', reason: 'hook_failed' } },
       });
     }

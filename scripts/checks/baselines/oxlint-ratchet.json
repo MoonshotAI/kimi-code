@@ -2384,7 +2384,7 @@
     "packages/agent-core-v2/test/agent/loop/machineTools.test.ts": 3,
     "packages/agent-core-v2/test/agent/loop/projectionRetention.test.ts": 3,
     "packages/agent-core-v2/test/agent/loop/sessionHeader.test.ts": 1,
-    "packages/agent-core-v2/test/agent/loop/toolAdapter.test.ts": 18,
+    "packages/agent-core-v2/test/agent/loop/toolAdapter.test.ts": 16,
     "packages/agent-core-v2/test/agent/loop/turn-lifecycle.test.ts": 5,
     "packages/agent-core-v2/test/agent/mcp/mcp.test.ts": 6,
     "packages/agent-core-v2/test/agent/mcp/output.test.ts": 18,

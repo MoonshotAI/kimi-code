@@ -66,13 +66,11 @@ function endTool(
 }
 
 function internals(projection: AgentTurnProjection): {
-  openTurnEntries: Map<number, unknown>;
   publishedPromptTurns: Set<number>;
   toolNotes: Map<string, string>;
   toolDurations: Map<string, number>;
 } {
   return projection as unknown as {
-    openTurnEntries: Map<number, unknown>;
     publishedPromptTurns: Set<number>;
     toolNotes: Map<string, string>;
     toolDurations: Map<string, number>;
@@ -95,7 +93,6 @@ describe('loop projection retention', () => {
 
     const after = projection.history([tool]);
     expect(after).toEqual(before);
-    expect(internals(projection).openTurnEntries.size).toBe(0);
     expect(internals(projection).publishedPromptTurns.size).toBe(0);
   });
 
@@ -109,17 +106,17 @@ describe('loop projection retention', () => {
     } as unknown as Message;
 
     append(projection, 2, assistant, 'llm');
-    const failed = projection.history([assistant]);
-    expect(failed[0]?.role === 'assistant' ? failed[0].toolCalls : []).toHaveLength(1);
+    const live = projection.history([assistant], new Set());
+    expect(live[0]?.role === 'assistant' ? live[0].toolCalls : []).toHaveLength(1);
 
     projection.project(
       { type: 'turn.ended', turnId: 2, outcome: { type: 'failed', error: new Error('boom') } } as never,
       loop,
     );
 
-    const after = projection.history([assistant]);
+    const after = projection.history([assistant], new Set(['call_2']));
     expect(after[0]?.role === 'assistant' ? after[0].toolCalls : undefined).toEqual([]);
-    expect(internals(projection).openTurnEntries.size).toBe(0);
+    expect(internals(projection).publishedPromptTurns.size).toBe(0);
   });
 
   it('bounds the id-keyed tool metadata while live entries keep projecting', () => {

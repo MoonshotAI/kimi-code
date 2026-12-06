@@ -1,3 +1,4 @@
+import { v4 as randomUUID } from 'uuid';
 import type { AssistantMessage, ContentPart, Message, ToolDescription, UserMessage } from '@moonshot-ai/core/llm/message';
 import type { LlmOutcome } from '@moonshot-ai/core/llm/response';
 import { createPolicyRegistry, type PolicyRegistry } from '@moonshot-ai/core/llm/policy/registry';
@@ -35,6 +36,7 @@ import {
 } from '#/hook/loop/run';
 import {
   isFullLoopRequester,
+  pairedRequestMessages,
   runLoopRequest,
   type FullLoopLlmRequester,
   type LoopLlmRequester,
@@ -396,7 +398,7 @@ class LoopActor implements Loop {
         if (!isFullLoopRequester(base)) throw new Error('loop has no full core requester');
         return base;
       },
-      () => this.durable.messages,
+      () => pairedRequestMessages(this.durable.messages),
       () => this.durable.profile,
       () => this.policy.asPolicy(),
     );
@@ -406,7 +408,7 @@ class LoopActor implements Loop {
   }
 
   get state(): LoopState {
-    const { profile, messages, nextTurnId, unfinished } = this.durable;
+    const { profile, messages, nextTurnId, unfinished, danglingToolCallIds } = this.durable;
     const current = this.turn ?? (unfinished === undefined ? undefined : {
       id: unfinished.turnId,
       trigger: unfinished.trigger,
@@ -421,6 +423,7 @@ class LoopActor implements Loop {
       profile,
       messages,
       nextTurnId,
+      danglingToolCallIds,
       completionPending: this.hasPendingCompletions,
       ...(current === undefined ? {} : { turn: { id: current.id, trigger: current.trigger, step: current.step, bypassMaxSteps: current.bypassMaxSteps } }),
       calls: Array.from(this.tools.values(), (slot) => ({
@@ -1410,6 +1413,7 @@ class LoopActor implements Loop {
       return;
     }
     const step: StepState = {
+      id: randomUUID(),
       scope: withAbort(turn.scope.signal),
       steerRequested: false,
       toolCallStreaming: false,
@@ -1425,7 +1429,7 @@ class LoopActor implements Loop {
       this.post({ type: 'step.finish', turn, step });
       return;
     }
-    this.record({ type: 'step.started', turnId: turn.id, step: turn.step });
+    this.record({ type: 'step.started', turnId: turn.id, step: turn.step, stepId: step.id });
     this.post({ type: 'step.hooks', turn, step });
   }
 
@@ -1538,7 +1542,7 @@ class LoopActor implements Loop {
       {
         turnId: turn.id,
         step: turn.step,
-        messages: [...this.durable.messages],
+        messages: this.durable.messages,
         profile,
         policy: this.policy.asPolicy(),
         signal: step.scope.signal,
@@ -1566,7 +1570,7 @@ class LoopActor implements Loop {
       }
     }
     if (turn.outcome?.type === 'aborted') {
-      if (event.type === 'llm.delta.part') this.record(event);
+      if (event.type === 'llm.delta.part') this.record({ ...event, turnId: turn.id, step: turn.step });
       return;
     }
     if (event.type === 'llm.retry') {
@@ -1576,7 +1580,7 @@ class LoopActor implements Loop {
         step.partialMessage = message;
       }
     }
-    this.record(event);
+    this.record({ ...event, turnId: turn.id, step: turn.step });
   }
 
   private completeRequest(turn: LiveTurn, step: StepState, outcome: LlmOutcome): void {
@@ -1587,7 +1591,7 @@ class LoopActor implements Loop {
     step.calls.push(
       ...toolCalls.map((toolCall, index) => ({ key: `${turn.id}:${turn.step}:${index}`, toolCall })),
     );
-    this.record({ type: 'llm.ended', outcome });
+    this.record({ type: 'llm.ended', turnId: turn.id, step: turn.step, outcome });
     const message = outcome.message;
     if (outcome.type === 'aborted') {
       const preserved = step.partialMessage ?? message;
@@ -1656,7 +1660,7 @@ class LoopActor implements Loop {
       for (const { key, toolCall } of step.calls) {
         const outcome = blockedToolOutcome(toolCall, blocked.cause, blocked.result);
         this.record({ type: 'tool.started', turnId: turn.id, step: turn.step, toolCall });
-        this.record({ type: 'tool.ended', toolCallId: toolCall.id, outcome, detached: false });
+        this.record({ type: 'tool.ended', turnId: turn.id, step: turn.step, toolCallId: toolCall.id, outcome, detached: false });
         step.settled[key] = outcome.message;
       }
     }
@@ -1750,7 +1754,7 @@ class LoopActor implements Loop {
         outcome: { type: 'failed', error },
       };
       const outcome = { type: 'failed' as const, message: toolOutcomeMessage(call.toolCall, result), error };
-      this.record({ type: 'tool.ended', toolCallId: call.toolCall.id, outcome, detached: false });
+      this.record({ type: 'tool.ended', turnId: turn.id, step: turn.step, toolCallId: call.toolCall.id, outcome, detached: false });
       settle(step, call.key, outcome);
       call = this.nextToolCall(step);
     }
@@ -1827,6 +1831,8 @@ class LoopActor implements Loop {
       this.record({
         type: 'tool.ended',
         taskId: slot.handler.taskId,
+        turnId: slot.turnId,
+        step: slot.step,
         toolCallId: slot.toolCall.id,
         outcome,
         detached: true,
@@ -1837,6 +1843,8 @@ class LoopActor implements Loop {
       this.record({
         type: 'tool.ended',
         taskId: slot.handler.taskId,
+        turnId: slot.turnId,
+        step: slot.step,
         toolCallId: slot.toolCall.id,
         outcome,
         detached: false,
@@ -1934,7 +1942,7 @@ class LoopActor implements Loop {
       slot.completionPending = false;
       this.notifyTool(slot);
       const shouldQueue = this.shouldQueueTaskNotification?.(slot.handler.taskId) ?? true;
-      this.record({ type: 'tool.async_ended', taskId: slot.handler.taskId, toolCallId: slot.toolCall.id, outcome, message });
+      this.record({ type: 'tool.async_ended', taskId: slot.handler.taskId, turnId: slot.turnId, step: slot.step, toolCallId: slot.toolCall.id, outcome, message });
       if (shouldQueue) {
         this.record({ type: 'prompt.notified', message });
         if (this.turn !== undefined) this.completionHandoff = true;
@@ -1981,7 +1989,7 @@ class LoopActor implements Loop {
       if (step.settled[call.key] !== undefined || this.tools.has(call.key)) continue;
       this.record({ type: 'tool.started', turnId: turn.id, step: turn.step, toolCall: call.toolCall });
       const outcome = abortedToolOutcome(call.toolCall, reason);
-      this.record({ type: 'tool.ended', toolCallId: call.toolCall.id, outcome, detached: false });
+      this.record({ type: 'tool.ended', turnId: turn.id, step: turn.step, toolCallId: call.toolCall.id, outcome, detached: false });
       settle(step, call.key, outcome);
     }
   }
@@ -2003,7 +2011,7 @@ class LoopActor implements Loop {
         this.notifyTool(slot);
       }
       const outcome = abortedToolOutcome(call.toolCall, reason);
-      this.record({ type: 'tool.ended', toolCallId: call.toolCall.id, outcome, detached: false });
+      this.record({ type: 'tool.ended', turnId: turn.id, step: turn.step, toolCallId: call.toolCall.id, outcome, detached: false });
       settle(step, call.key, outcome);
     }
   }
@@ -2188,7 +2196,7 @@ class LoopActor implements Loop {
     const { turnId, step } = unfinished;
     for (const toolCall of trailingCalls(this.durable.messages).unresolved) {
       const result = abortedToolOutcome(toolCall, CRASHED);
-      this.record({ type: 'tool.ended', toolCallId: toolCall.id, outcome: result, detached: false });
+      this.record({ type: 'tool.ended', turnId, step, toolCallId: toolCall.id, outcome: result, detached: false });
       this.record({ type: 'message.appended', turnId, step, source: 'tool', message: result.message });
     }
     if (unfinished.stepUnfinished) this.record({ type: 'step.ended', turnId, step, outcome });
@@ -2266,7 +2274,7 @@ class LoopActor implements Loop {
     if (turn.phase === 'requesting' && step !== undefined) {
       const outcome: LlmOutcome = { type: 'aborted', message: null, usage: undefined, reason: undefined };
       step.llm = outcome;
-      this.record({ type: 'llm.ended', outcome });
+      this.record({ type: 'llm.ended', turnId: turn.id, step: turn.step, outcome });
       const message = outcome.message;
       if (message !== undefined && message !== null) {
         this.record({ type: 'message.appended', turnId: turn.id, step: turn.step, source: 'llm', message });
@@ -2360,7 +2368,7 @@ class LoopActor implements Loop {
       if (this.tools.get(slot.key) !== slot) continue;
       this.tools.delete(slot.key);
       slot.completionPending = false;
-      this.record({ type: 'tool.async_ended', taskId: slot.handler.taskId, toolCallId: slot.toolCall.id, outcome, message });
+      this.record({ type: 'tool.async_ended', taskId: slot.handler.taskId, turnId: slot.turnId, step: slot.step, toolCallId: slot.toolCall.id, outcome, message });
       this.notifyTool(slot);
     }
     this.closePending = Array.from(this.tools.values()).some((slot) => slot.detached);
