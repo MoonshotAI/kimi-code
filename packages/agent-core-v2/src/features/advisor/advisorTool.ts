@@ -49,30 +49,14 @@ export class AdvisorTool implements AgentTool<Record<string, never>> {
       steerSignal: ctx.steerSignal,
       onUpdate: ctx.onUpdate,
     });
-    ctx.set?.({
-      advisor: {
-        outcome: result.outcome,
-        modelAlias: result.modelAlias,
-        durationMs: result.durationMs,
-        inputTokens: result.inputTokens,
-        outputTokens: result.outputTokens,
-        omittedMessages: result.omittedMessages,
-      },
-    });
-    const note =
-      result.omittedMessages !== undefined && result.omittedMessages > 0
-        ? `${result.omittedMessages} earlier message${result.omittedMessages === 1 ? '' : 's'} omitted from advisor context`
-        : undefined;
     if (FAILURE_OUTCOMES.has(result.outcome)) {
       return {
         isError: true,
         output: result.text,
-        note,
       };
     }
     return {
       output: result.text,
-      note,
     };
   }
 }

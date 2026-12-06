@@ -1,4 +1,4 @@
-import { normalize, relative, isAbsolute } from 'pathe';
+import { normalize } from 'pathe';
 
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import { toDisposable } from '#/_base/di/lifecycle';
@@ -60,25 +60,6 @@ export class LspStdioProvider implements LspProvider {
       }
       throw error;
     }
-  }
-
-  async invalidateWorkspace(workspaceRoot: string): Promise<void> {
-    const target = normalizeWorkspaceKey(workspaceRoot);
-    const matchingKeys: string[] = [];
-    for (const key of this.instances.keys()) {
-      if (matchesWorkspaceRoot(key, target)) {
-        matchingKeys.push(key);
-      }
-    }
-    const disposedInstances: LspInstance[] = [];
-    for (const key of matchingKeys) {
-      const instance = this.instances.get(key);
-      this.instances.delete(key);
-      if (instance !== undefined) disposedInstances.push(instance);
-    }
-    await Promise.all(
-      disposedInstances.map((instance) => instance.dispose().catch(onUnexpectedError)),
-    );
   }
 
   async dispose(): Promise<void> {
@@ -155,12 +136,6 @@ export const ILspStdioProviderService: ServiceIdentifier<LspStdioProviderService
 
 function normalizeWorkspaceKey(workspaceRoot: string): string {
   return normalize(workspaceRoot);
-}
-
-function matchesWorkspaceRoot(candidate: string, target: string): boolean {
-  if (candidate === target) return true;
-  const rel = relative(target, candidate);
-  return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel);
 }
 
 function isRecoverableTransportError(error: unknown): boolean {

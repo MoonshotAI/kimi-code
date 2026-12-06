@@ -35,7 +35,6 @@ export async function git(
         timeout: GIT_TIMEOUT_MS,
         maxBuffer: 16 * 1024 * 1024,
         env: options.env === undefined ? process.env : { ...process.env, ...options.env },
-        windowsHide: true,
       },
       (error, stdout, stderr) => {
         if (error !== null) {

@@ -107,7 +107,7 @@ function execFileText(
     execFile(
       platform === 'win32' ? `"${command}"` : command,
       [...args],
-      { encoding: 'utf-8', shell: platform === 'win32' ? true : undefined, windowsHide: true },
+      { encoding: 'utf-8', shell: platform === 'win32' ? true : undefined },
       (error, stdout) => {
         if (error) {
           reject(error);

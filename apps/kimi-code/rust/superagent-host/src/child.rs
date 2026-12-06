@@ -25,19 +25,14 @@ pub struct ChildHost {
 
 impl ChildHost {
     pub fn spawn(command: &str, args: &[String], cwd: &str) -> io::Result<Self> {
-        let mut cmd = Command::new(command);
-        cmd.args(args)
+        let mut child = Command::new(command)
+            .args(args)
             .current_dir(cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
-            .kill_on_drop(true);
-        #[cfg(windows)]
-        {
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            cmd.creation_flags(CREATE_NO_WINDOW);
-        }
-        let mut child = cmd.spawn()?;
+            .kill_on_drop(true)
+            .spawn()?;
         let stdin = child
             .stdin
             .take()

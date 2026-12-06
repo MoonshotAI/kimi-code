@@ -1,13 +1,9 @@
-import { join } from 'pathe';
-
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { ISessionEventBus } from '#/app/event/eventBus';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
-import { resolveTowerRepoRoot, TowerProtocolError } from '#/features/tower/protocol/index';
+import { TowerProtocolError } from '#/features/tower/protocol/index';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
-import { WorkspaceFilesChanged } from '#/session/workspaceContext/workspaceEvents';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { ToolSideEffects, type ToolExecution } from '#/tool/toolContract';
 
@@ -31,7 +27,6 @@ export class TowerTeardownTool implements ITowerTeardownTool {
     @ISessionManager private readonly sessions: ISessionManager,
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
     @IAgentToolExecutorService private readonly tasks: IAgentToolExecutorService,
-    @ISessionEventBus private readonly sessionBus?: ISessionEventBus,
   ) {}
 
   resolveExecution(args: TowerTeardownToolInput): ToolExecution {
@@ -74,21 +69,6 @@ export class TowerTeardownTool implements ITowerTeardownTool {
             dryRun: args.dry_run,
             liveAgentIds,
           });
-          if (args.dry_run !== true) {
-            const repoRoot = resolveTowerRepoRoot(this.sessionContext.cwd);
-            const removedWorktrees = report
-              .filter((line) => line.startsWith('removed '))
-              .map((line) => join(repoRoot, line.slice('removed '.length)));
-            if (removedWorktrees.length > 0) {
-              this.sessionBus?.publish(
-                new WorkspaceFilesChanged({
-                  kind: 'worktree_disposed',
-                  workspaceRoot: repoRoot,
-                  worktreeRoots: removedWorktrees,
-                }),
-              );
-            }
-          }
           return {
             output: [
               args.dry_run === true

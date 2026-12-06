@@ -71,11 +71,7 @@ function resolveLimits(limits: ScanCodebaseOptions['limits']): ScanCodebaseLimit
 
 async function isInsideGitWorkTree(root: string): Promise<boolean> {
   try {
-    const { stdout } = await execFileAsync(
-      'git',
-      ['-C', root, 'rev-parse', '--is-inside-work-tree'],
-      { windowsHide: true },
-    );
+    const { stdout } = await execFileAsync('git', ['-C', root, 'rev-parse', '--is-inside-work-tree']);
     return stdout.trim() === 'true';
   } catch {
     return false;
@@ -90,7 +86,7 @@ async function scanWithGit(
   const { stdout } = await execFileAsync(
     'git',
     ['-C', root, 'ls-files', '-co', '--exclude-standard', '-z'],
-    { encoding: 'buffer', maxBuffer: 1024 * 1024 * 64, signal, windowsHide: true },
+    { encoding: 'buffer', maxBuffer: 1024 * 1024 * 64, signal },
   );
 
   throwIfAborted(signal);

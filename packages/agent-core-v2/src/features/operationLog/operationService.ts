@@ -7,12 +7,10 @@ import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
 import { IConfigService } from '#/app/config/config';
-import { ISessionEventBus } from '#/app/event/eventBus';
 import { IFlagService } from '#/app/flag/flag';
 import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
 import { IHostClock } from '#/os/interface/hostClock';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
-import { WorkspaceFilesChanged } from '#/session/workspaceContext/workspaceEvents';
 
 import { resolveOperationLogRetention } from './configSection';
 import { OPERATION_LOG_FLAG_ID } from './flag';
@@ -54,7 +52,6 @@ export class AgentOperationService extends Service implements IAgentOperationSer
     @IFlagService private readonly flags: IFlagService,
     @IHostClock private readonly clock: IHostClock,
     @IConfigService private readonly configuration: IConfigService,
-    @ISessionEventBus private readonly sessionBus?: ISessionEventBus,
   ) {
     super();
     this._register(
@@ -111,9 +108,7 @@ export class AgentOperationService extends Service implements IAgentOperationSer
       };
       await backend.restoreView(expected, targetView);
       try {
-        const record = await store.restoreBefore(target.id, input);
-        this.publishFilesChanged('restore_before_turn', repoRoot);
-        return record;
+        return await store.restoreBefore(target.id, input);
       } catch (error) {
         await backend.restoreView(targetView, expected);
         throw error;
@@ -245,20 +240,11 @@ export class AgentOperationService extends Service implements IAgentOperationSer
     }
     await backend.restoreView(expected, targetView);
     try {
-      const record = await append();
-      this.publishFilesChanged(kind, repoRoot);
-      return record;
+      return await append();
     } catch (error) {
       await backend.restoreView(targetView, expected);
       throw error;
     }
-  }
-
-  private publishFilesChanged(
-    kind: 'undo' | 'redo' | 'restore' | 'restore_before_turn',
-    workspaceRoot: string,
-  ): void {
-    this.sessionBus?.publish(new WorkspaceFilesChanged({ kind, workspaceRoot }));
   }
 
   private importExternalChanges(

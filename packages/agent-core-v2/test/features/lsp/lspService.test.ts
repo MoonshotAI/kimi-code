@@ -1,10 +1,8 @@
 import { describe, expect, it } from 'bun:test';
 
-import { EventBusService } from '#/app/event/eventBusService';
 import { Error2, ErrorCodes } from '#/errors';
 import type { LspProvider, LspQueryResult } from '#/features/lsp/lsp';
 import { finalExtension, LspService } from '#/features/lsp/lspService';
-import { WorkspaceFilesChanged } from '#/session/workspaceContext/workspaceEvents';
 
 function stubProvider(
   id: string,
@@ -180,38 +178,5 @@ describe('LspService', () => {
       controller.signal,
     );
     expect(seenSignal).toBe(controller.signal);
-  });
-
-  it('invalidates matching provider workspaces on WorkspaceFilesChanged events', async () => {
-    const bus = new EventBusService();
-    const service = new LspService(bus);
-    const invalidated: string[] = [];
-    service.registerProvider({
-      id: 'typescript',
-      extensionToLanguage: { ts: 'typescript' },
-      query: () => Promise.resolve({ kind: 'hover', hover: null }),
-      invalidateWorkspace: (root) => {
-        invalidated.push(root);
-        return Promise.resolve();
-      },
-    });
-
-    bus.publish(new WorkspaceFilesChanged({ kind: 'undo', workspaceRoot: '/ws' }));
-    bus.publish(
-      new WorkspaceFilesChanged({
-        kind: 'worktree_disposed',
-        workspaceRoot: '/ws',
-        worktreeRoots: ['/ws/.tower/worktrees/wt-1', '/ws/.tower/worktrees/wt-2'],
-      }),
-    );
-    await new Promise((resolve) => setTimeout(resolve, 0));
-
-    expect(invalidated).toEqual([
-      '/ws',
-      '/ws/.tower/worktrees/wt-1',
-      '/ws/.tower/worktrees/wt-2',
-    ]);
-    service.dispose();
-    bus.dispose();
   });
 });

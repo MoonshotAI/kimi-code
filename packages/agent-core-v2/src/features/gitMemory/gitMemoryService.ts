@@ -10,7 +10,6 @@ import { latestUserPromptText } from '#/agent/contextMemory/conversationTime';
 import { WarningIssued } from '#/agent/profile/profileOps';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { ISessionEventBus } from '#/app/event/eventBus';
 import { IFlagService } from '#/app/flag/flag';
 import { IMemoryRepo } from '#/app/memory/memoryRepo';
 import { IMemoryStore } from '#/app/memory/memoryStore';
@@ -18,7 +17,6 @@ import { LifecycleScope } from '#/app/scopes';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { IHostProcessService } from '#/os/interface/hostProcess';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
-import { WorkspaceFilesChanged } from '#/session/workspaceContext/workspaceEvents';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 
 import { GIT_MEMORY_FLAG_ID } from './flag';
@@ -84,7 +82,6 @@ export class GitMemoryService extends Disposable implements IGitMemoryService {
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
     @ISessionContext private readonly session: ISessionContext,
-    @ISessionEventBus sessionBus?: ISessionEventBus,
   ) {
     super();
     this.indexLoader = this.createIndexLoader();
@@ -92,15 +89,6 @@ export class GitMemoryService extends Disposable implements IGitMemoryService {
     this.reminders.register('git_memory_signal', ({ isNewTurn }) =>
       isNewTurn ? this.signalBlock(this.lastUserText()) : undefined,
     );
-    if (sessionBus !== undefined) {
-      this._register(
-        sessionBus.subscribe(WorkspaceFilesChanged, (event) => {
-          if (event.kind === 'worktree_disposed') return;
-          this.indexLoader.invalidate();
-          this.renderState.clear();
-        }),
-      );
-    }
   }
 
   protected createIndexLoader(): GitMemoryIndexLoader {

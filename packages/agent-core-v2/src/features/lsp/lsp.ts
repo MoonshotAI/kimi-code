@@ -24,7 +24,6 @@ export interface LspProvider {
   readonly id: string;
   readonly extensionToLanguage: Readonly<Record<string, string>>;
   query(request: LspProviderQuery, signal?: AbortSignal): Promise<LspQueryResult>;
-  invalidateWorkspace?(workspaceRoot: string): Promise<void>;
 }
 
 export interface ILspService {
@@ -33,8 +32,6 @@ export interface ILspService {
   registerProvider(provider: LspProvider): IDisposable;
 
   query(request: LspQueryRequest, signal?: AbortSignal): Promise<LspQueryResult>;
-
-  invalidateWorkspace?(workspaceRoot: string): Promise<void>;
 }
 
 export const ILspService: ServiceIdentifier<ILspService> =

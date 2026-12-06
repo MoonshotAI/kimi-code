@@ -1,7 +1,5 @@
 import { describe, expect, it, jest, mock } from 'bun:test';
 
-import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
-import { IAgentGoalService } from '#/features/goal/goalService';
 import { advanceTimersByTimeAsync } from '#test/helpers/waitFor';
 
 async function waitFor(assert: () => void, timeoutMs = 2000): Promise<void> {
@@ -333,105 +331,5 @@ describe('SessionPromptPredictionService', () => {
       reason: 'disposed',
     }));
     expect(service.cancel('dispose')).toBe(false);
-  });
-
-  it('suppresses prediction when another structured mode or active goal is present', async () => {
-    const modeState = {
-      activeModes: [] as readonly string[],
-      goal: null as { status: string } | null,
-    };
-    let requestCount = 0;
-    const requester = {
-      [requesterContents]: contentsOf(createRequester() as FullLoopLlmRequester),
-      with: () => requester,
-      request: () => {
-        requestCount += 1;
-        throw new Error('should not request');
-      },
-      generate: () => {
-        requestCount += 1;
-        throw new Error('should not generate');
-      },
-    } as unknown as FullLoopLlmRequester;
-    const serviceMap = new Map<unknown, unknown>([
-      [
-        IAgentLoopService,
-        {
-          requester,
-          resolveMaxOutputTokens: (n?: number) => n,
-          rawHistory: () => [
-            { role: 'user', content: [{ type: 'text', text: 'hello' }], toolCalls: [] },
-          ],
-          snapshot: () => ({
-            state: 'idle',
-            queue: [],
-            notificationCount: 0,
-            paused: false,
-            hasPendingRequests: false,
-          }),
-        },
-      ],
-      [
-        IAgentStateService,
-        { get: () => ({ lastEnded: { turnId: 0, reason: 'completed' } }) },
-      ],
-      [IAgentPlanService, { status: () => Promise.resolve(null) }],
-      [IAgentScopeContext, { agentContext: { agentId: MAIN_AGENT_ID } }],
-      [IAgentModeMutexService, { activeModes: () => modeState.activeModes }],
-      [
-        IAgentGoalService,
-        {
-          getGoal: () => ({
-            goal: modeState.goal,
-          }),
-        },
-      ],
-    ]);
-    const track2 = mock(() => {});
-    serviceMap.set(ITelemetryService, { track2 });
-    const handle = {
-      id: MAIN_AGENT_ID,
-      accessor: {
-        get: (token: unknown) => serviceMap.get(token),
-      },
-    };
-    const lifecycle = {
-      handleOf: () => handle,
-      onWillClose: new Emitter<never>().event,
-      onDidCreateScope: new Emitter<never>().event,
-      onDidClose: new Emitter<never>().event,
-    } as unknown as IAgentLifecycleService;
-    const activity = {
-      state: () => ({
-        busy: false,
-        mainTurnActive: false,
-        pendingInteraction: 'none',
-        lastTurnReason: 'completed',
-      }),
-      onDidChange: new Emitter<SessionActivityChangedEvent>().event,
-    } as unknown as ISessionActivityView;
-    const logInfo = mock(() => {});
-    const service = new SessionPromptPredictionService(
-      lifecycle,
-      activity,
-      { enabled: () => true } as unknown as IFlagService,
-      { info: logInfo } as unknown as ILogService,
-    );
-
-    modeState.activeModes = ['spec'];
-    const specResult = await service.predict({
-      predictionId: 'spec-active',
-      expectedTurnId: 0,
-    });
-    expect(specResult).toBeNull();
-
-    modeState.activeModes = [];
-    modeState.goal = { status: 'active' };
-    const goalResult = await service.predict({
-      predictionId: 'goal-active',
-      expectedTurnId: 1,
-    });
-    expect(goalResult).toBeNull();
-    expect(requestCount).toBe(0);
   });
 });

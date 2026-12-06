@@ -52,15 +52,6 @@ export class GitMemoryIndexLoader {
     return this.prefixValue;
   }
 
-  invalidate(): void {
-    this.index = undefined;
-    this.indexLoaded = false;
-    this.indexFailure = undefined;
-    this.headValue = undefined;
-    this.headLoaded = false;
-    this.headFailure = undefined;
-  }
-
   async ensureIndex(): Promise<GitMemoryIndex | undefined> {
     if (this.indexLoaded) return this.index;
     if (

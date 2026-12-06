@@ -39,7 +39,6 @@ function installWithBun(cwd: string): Promise<void> {
         timeout: INSTALL_TIMEOUT_MS,
         maxBuffer: 16 * 1024 * 1024,
         env: process.env,
-        windowsHide: true,
       },
       (error, _stdout, stderr) => {
         if (error === null) {

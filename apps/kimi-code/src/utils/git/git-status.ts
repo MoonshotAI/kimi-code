@@ -124,7 +124,6 @@ interface BunRuntime {
       env?: Record<string, string | undefined>;
       timeout?: number;
       maxBuffer?: number;
-      windowsHide?: boolean;
     },
   ): BunSubprocess;
 }
@@ -155,7 +154,6 @@ const DEFAULT_DEPS: GitStatusDeps = {
         env: options.env ?? process.env,
         timeout: options.timeout,
         maxBuffer: options.maxBuffer,
-        windowsHide: true,
       });
       const stdout = await proc.stdout.text();
       const code = await proc.exited;

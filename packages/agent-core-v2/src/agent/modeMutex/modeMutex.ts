@@ -7,8 +7,6 @@ export interface IAgentModeMutexService {
 
   activeMode(): ExclusiveReviewMode | null;
 
-  activeModes(): readonly ExclusiveReviewMode[];
-
   switchTo(target: ExclusiveReviewMode): Promise<void>;
 
   leave(target: ExclusiveReviewMode): Promise<void>;
