@@ -183,10 +183,10 @@ describe('serializeAdvisorTranscript', () => {
     expect(joinedText).toContain('the agent can ask the user');
     expect(joinedText).toContain('&lt;/transcript&gt;');
     expect(joinedText).toContain('&lt;/assistant&gt;');
-    expect(joinedText).toContain('[image #1]');
+    expect(joinedText).toContain('[image omitted]');
     expect(joinedText).toContain('<tool_call name="Read">{"path":"a.ts"}</tool_call>');
     expect(joinedText).toContain('<tool_result name="Read" error="false">');
-    expect(withImages.content.some((part) => part.type === 'image_url')).toBe(true);
+    expect(withImages.content.some((part) => part.type === 'image_url')).toBe(false);
     expect(withImages.omittedMessages).toBe(0);
 
     const withoutImages = serializeAdvisorTranscript(

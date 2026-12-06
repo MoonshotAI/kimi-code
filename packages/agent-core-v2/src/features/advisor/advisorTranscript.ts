@@ -47,12 +47,12 @@ export function serializeAdvisorTranscript(
 ): AdvisorTranscriptResult {
   const count = input.messages.length;
   const kept = options.budget
-    ? keepWithinBudget(input, options.supportsImages, options.budget.maxTokens)
+    ? keepWithinBudget(input, options.budget.maxTokens)
     : { headStart: 0, headEnd: count, tailStart: count };
   const omittedMessages = kept.headStart + kept.tailStart - kept.headEnd;
   const markerAt = kept.tailStart > kept.headEnd ? kept.headEnd : 0;
   const toolNames = collectToolNames(input.messages);
-  const writer = new TranscriptWriter(options.supportsImages);
+  const writer = new TranscriptWriter();
   writeOpening(writer, input);
   input.messages.forEach((message, index) => {
     if (index === markerAt && omittedMessages > 0) {
@@ -102,15 +102,14 @@ function omissionMarker(count: number): string {
 
 function keepWithinBudget(
   input: AdvisorTranscriptInput,
-  supportsImages: boolean,
   maxTokens: number,
 ): { headStart: number; headEnd: number; tailStart: number } {
-  const frame = new TranscriptWriter(supportsImages);
+  const frame = new TranscriptWriter();
   writeOpening(frame, input);
   writeClosing(frame);
   const fixed = contentTokens(frame.finish());
   const toolNames = collectToolNames(input.messages);
-  const costs = input.messages.map((message) => messageTokens(message, supportsImages, toolNames));
+  const costs = input.messages.map((message) => messageTokens(message, toolNames));
   const total = costs.reduce((sum, cost) => sum + cost, fixed);
   if (total <= maxTokens) {
     return { headStart: 0, headEnd: costs.length, tailStart: costs.length };
@@ -166,10 +165,9 @@ function pickHead(
 
 function messageTokens(
   message: Message,
-  supportsImages: boolean,
   toolNames: ReadonlyMap<string, string>,
 ): number {
-  const writer = new TranscriptWriter(supportsImages);
+  const writer = new TranscriptWriter();
   writer.line('');
   writeMessage(writer, message, toolNames);
   return contentTokens(writer.finish());
@@ -264,23 +262,13 @@ function writeBlocks(writer: TranscriptWriter, blocks: readonly ContentPart[]): 
 class TranscriptWriter {
   private readonly parts: ContentPart[] = [];
   private lines: string[] = [];
-  private imageCount = 0;
-
-  constructor(private readonly supportsImages: boolean) {}
 
   line(text: string): void {
     this.lines.push(text);
   }
 
-  image(part: ImageURLPart): void {
-    if (!this.supportsImages || part.omitted !== undefined) {
-      this.lines.push('[image omitted]');
-      return;
-    }
-    this.imageCount += 1;
-    this.lines.push(`[image #${this.imageCount}]`);
-    this.flush();
-    this.parts.push(part);
+  image(_part: ImageURLPart): void {
+    this.lines.push('[image omitted]');
   }
 
   finish(): ContentPart[] {
