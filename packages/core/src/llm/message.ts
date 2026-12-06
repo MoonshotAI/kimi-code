@@ -534,7 +534,7 @@ export function createMessageAccumulator(): MessageAccumulator {
   const toolCallIndexMap = new Map<number | string, number>();
   let pending: StreamedMessagePart | null = null;
   let pendingBlock: number | undefined;
-  let deferredThink: ThinkPart | null = null;
+  const deferredThinks: ThinkPart[] = [];
   const open = (part: StreamedMessagePart) => {
     const opened = structuredClone(part);
     pending = opened;
@@ -563,35 +563,34 @@ export function createMessageAccumulator(): MessageAccumulator {
       }
       pending = null;
     }
-    if (deferredThink !== null) {
-      message.content.push(deferredThink);
-      deferredThink = null;
-    }
+    message.content.push(...deferredThinks.splice(0));
   };
+  const routeToolArguments = (part: ToolCallPart): boolean => {
+    if (part.index === undefined || (pending?.type === 'function' && pending._streamIndex === part.index)) {
+      return false;
+    }
+    const ordinal = toolCallIndexMap.get(part.index);
+    if (ordinal === undefined) return false;
+    const target = message.toolCalls[ordinal];
+    if (target !== undefined && part.argumentsPart !== null) {
+      target.arguments = (target.arguments ?? '') + part.argumentsPart;
+    }
+    return true;
+  };
+
   return {
     push(part: StreamedMessagePart) {
-      if (
-        isToolCallPart(part) &&
-        part.index !== undefined &&
-        !(pending !== null && isToolCall(pending) && pending._streamIndex === part.index)
-      ) {
-        const arrayIndex = toolCallIndexMap.get(part.index);
-        if (arrayIndex !== undefined) {
-          const target = message.toolCalls[arrayIndex];
-          if (target !== undefined && part.argumentsPart !== null) {
-            target.arguments =
-              target.arguments === null
-                ? part.argumentsPart
-                : target.arguments + part.argumentsPart;
-          }
-          return { part, block: undefined };
-        }
+      if (isToolCallPart(part) && routeToolArguments(part)) {
+        return { part, block: undefined };
       }
-      if (part.type === 'text') deferredThink = null;
+      if (part.type === 'text') deferredThinks.length = 0;
       if (pending === null) return open(part);
       if (pending.type === 'text' && part.type === 'think' && isVacuousContentPart(part)) {
-        deferredThink = structuredClone(part);
-        return { part: deferredThink, block: undefined };
+        const deferred = structuredClone(part);
+        const sameKey = deferredThinks.findIndex((think) => think.reasoningKey === part.reasoningKey);
+        if (sameKey === -1) deferredThinks.push(deferred);
+        else deferredThinks[sameKey] = deferred;
+        return { part: deferred, block: undefined };
       }
       if (!mergeInPlace(pending, part)) {
         flush();
