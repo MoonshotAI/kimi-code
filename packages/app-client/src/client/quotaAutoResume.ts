@@ -453,9 +453,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
 
   function keepsUnverifiedReservation(record: QuotaAutoResumePendingRecord, currentNow: number): boolean {
     return retainedConsumptionTasks().some(
-      (retained) =>
-        !isExpired(retained, currentNow) &&
-        isSameReservation(record, retained.sessionId, retained.failedTurnId),
+      (retained) => !isExpired(retained, currentNow) && isSameDispatch(record, retained),
     );
   }
 
@@ -559,11 +557,46 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     return active === null || !isSameReservation(active, task.sessionId, task.failedTurnId);
   }
 
+  function dropExpiredPending(task: PendingResume): void {
+    if (!task.hasStoredReservation || pending !== task) {
+      dropPending(task, { release: false });
+      return;
+    }
+    if (adoptStoredSchedule(task)) return;
+    const stored = readActiveReservation();
+    if (stored === null || !isSameReservation(stored, task.sessionId, task.failedTurnId)) {
+      dropPending(task);
+      return;
+    }
+    if (stored.consumedAt !== undefined) {
+      dropPending(task, { release: false });
+      return;
+    }
+    syncStoredPromptId(task, stored);
+    if (stored.dispatchedAt !== undefined) {
+      task.dispatchedAtMs = parseResetMs(stored.dispatchedAt) ?? undefined;
+      pending = undefined;
+      clearTaskTimer(task);
+      retainUnsettledDispatch(task);
+      maybeStopWatchdog();
+      return;
+    }
+    task.resetAt = null;
+    task.resetAtMs = null;
+    task.recoveredAtMs =
+      stored.recoveredAt === undefined ? undefined : (parseResetMs(stored.recoveredAt) ?? undefined);
+    if (task.recoveredAtMs !== undefined) {
+      scheduleAt(task, null, null, now() + jitterMs());
+      return;
+    }
+    dropPending(task, { release: false });
+  }
+
   function pruneStalePending(): void {
     const task = pending;
     if (task === undefined || !task.hasStoredReservation) return;
     if (isExpired(task, now())) {
-      dropPending(task);
+      dropExpiredPending(task);
     } else if (reservationRevoked(task)) {
       dropPending(task, { release: false });
     }
@@ -960,9 +993,9 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
       dropPending(task);
       return true;
     }
-    if (stored.recoveredAt !== undefined) {
-      task.recoveredAtMs = parseResetMs(stored.recoveredAt) ?? undefined;
-    }
+    task.resetAt = stored.resetAt;
+    task.resetAtMs = resetAtMs;
+    task.recoveredAtMs = stored.recoveredAt === undefined ? undefined : (parseResetMs(stored.recoveredAt) ?? undefined);
     const currentNow = now();
     if (currentNow >= resetAtMs && task.recoveredAtMs === undefined) {
       task.recoveredAtMs = currentNow;
@@ -997,6 +1030,9 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
   function scheduleAt(task: PendingResume, resetAt: string | null, resetAtMs: number | null, dueAtMs: number): void {
     task.resetAt = resetAt;
     task.resetAtMs = resetAtMs;
+    if (resetAtMs !== null && resetAtMs > now()) {
+      task.recoveredAtMs = undefined;
+    }
     task.dueAtMs = dueAtMs;
     task.pollDueAtMs = null;
     if (!persistRefreshedSchedule(task)) return;
@@ -1162,7 +1198,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
       return;
     }
     if (isExpired(task, currentNow)) {
-      dropPending(task);
+      dropExpiredPending(task);
       return;
     }
     clearTaskTimer(task);
@@ -1185,13 +1221,21 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
           return;
         }
         if (task.dispatchedAtMs !== undefined && host.cleanupResume !== undefined) {
-          const launched = await host.cleanupResume(task.sessionId, {
-            turnId: task.failedTurnId,
-            resetAt: task.resetAt,
-            promptId: task.promptId,
-          });
+          const launched = await host.cleanupResume(
+            task.sessionId,
+            {
+              turnId: task.failedTurnId,
+              resetAt: task.resetAt,
+              promptId: task.promptId,
+            },
+            { mayBeInFlight: true },
+          );
           if (launched) {
             settleConsumption(task);
+            return;
+          }
+          if (!stillEligible() || unsettledDispatch === task) {
+            releaseAndStop();
             return;
           }
           task.dispatchedAtMs = undefined;
@@ -1268,6 +1312,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
             return;
           }
           if (err instanceof QuotaAutoResumeTerminalError) {
+            if (unsettledDispatch === task) return;
             clearDispatchIntent(task);
             if (!stillEligible()) return;
             const rotated = rotatePromptId(task);
@@ -1333,6 +1378,11 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
           settleConsumption(task);
           return;
         }
+        if (unsettledDispatch === task) {
+          unsettledDispatch = undefined;
+          task.dueAtMs = null;
+          clearTaskTimer(task);
+        }
         clearDispatchIntent(task);
         releaseAndStop();
       });
@@ -1388,7 +1438,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
       return;
     }
     if (isExpired(task, currentNow)) {
-      dropPending(task);
+      dropExpiredPending(task);
       return;
     }
     if (task.dueAtMs !== null && currentNow >= task.dueAtMs) {
@@ -1521,13 +1571,20 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     maybeStopWatchdog();
   }
 
+  function cancelRunning(task: PendingResume): void {
+    task.cancelled = true;
+    if (task.dispatchedAtMs === undefined || task.consumptionSettled || host.cleanupResume === undefined) {
+      releaseStoredReservation(task);
+      return;
+    }
+    if (running === task) running = undefined;
+    retainUnsettledDispatch(task);
+  }
+
   function cancelSession(sessionId: string): void {
     checkingSessions.delete(sessionId);
     if (pending?.sessionId === sessionId) dropPending(pending);
-    if (running?.sessionId === sessionId) {
-      running.cancelled = true;
-      releaseStoredReservation(running);
-    }
+    if (running?.sessionId === sessionId) cancelRunning(running);
     releaseMatchingStoredReservation((record) => record.sessionId === sessionId);
   }
 
@@ -1536,10 +1593,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
       if (shouldClear(sessionId)) checkingSessions.delete(sessionId);
     }
     if (pending !== undefined && shouldClear(pending.sessionId)) dropPending(pending);
-    if (running !== undefined && shouldClear(running.sessionId)) {
-      running.cancelled = true;
-      releaseStoredReservation(running);
-    }
+    if (running !== undefined && shouldClear(running.sessionId)) cancelRunning(running);
     if (!host.enabled()) {
       releaseMatchingStoredReservation((record) => shouldClear(record.sessionId));
     }
