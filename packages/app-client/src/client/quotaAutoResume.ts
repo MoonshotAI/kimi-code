@@ -559,6 +559,16 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     return active === null || !isSameReservation(active, task.sessionId, task.failedTurnId);
   }
 
+  function pruneStalePending(): void {
+    const task = pending;
+    if (task === undefined || !task.hasStoredReservation) return;
+    if (isExpired(task, now())) {
+      dropPending(task);
+    } else if (reservationRevoked(task)) {
+      dropPending(task, { release: false });
+    }
+  }
+
   async function reclaimStoredReservation(task: PendingResume): Promise<boolean> {
     if (!task.hasStoredReservation || !isCurrent(task)) return isCurrent(task);
     const stored = parseStoredReservation(safeGetString(STORAGE_KEYS.quotaAutoResumePending));
@@ -698,7 +708,10 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
   }
 
   function finishVerifiedConsumption(task: PendingResume): void {
-    if (unverifiedConsumptions.delete(task)) maybeStopWatchdog();
+    if (unverifiedConsumptions.delete(task)) {
+      adoptStoredUnsettledDispatch();
+      maybeStopWatchdog();
+    }
   }
 
   function flushConsumption(task: PendingResume): void {
@@ -1393,7 +1406,9 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     error: ConversationError | undefined,
     endedAt?: string,
   ): boolean {
-    if (!host.enabled() || pending !== undefined || running !== undefined) return false;
+    if (!host.enabled()) return false;
+    pruneStalePending();
+    if (pending !== undefined || running !== undefined) return false;
     if (!isManagedQuotaError(error)) return false;
     const currentNow = now();
     const parsedEndedAt = endedAt === undefined ? NaN : Date.parse(endedAt);
@@ -1429,7 +1444,12 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
         return;
       }
       checkingSessions.delete(sessionId);
-      if ((!managed && !lookupFailed) || !host.enabled() || pending !== undefined || running !== undefined) {
+      if (!host.enabled() || (!managed && !lookupFailed)) {
+        settleAdmission(false);
+        return;
+      }
+      pruneStalePending();
+      if (pending !== undefined || running !== undefined) {
         settleAdmission(false);
         return;
       }
