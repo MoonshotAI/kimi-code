@@ -1,50 +1,33 @@
-import { afterEach, beforeEach, describe, expect, it, mock, spyOn, type Mock } from 'bun:test';
-import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
-
-import { KIMI_CODE_PROVIDER_NAME, KimiOAuthToolkit } from '@moonshot-ai/kimi-code-oauth';
-
-import {
-  ScopeActivation,
-  _clearScopedRegistryForTests,
-  registerScopedService,
-} from '#/_base/di/scope';
-import {
-  createScopedTestHost,
-  SILENT_TEST_LOGGER,
-  stubPair,
-  type ScopedTestHost,
-} from '#/_base/di/test';
-import { ILogService } from '#/_base/log/log';
-import type { FetchLike } from '#/_base/utils/fetchLike';
-import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { pluginAvailabilitySourceKey } from '#/app/plugin/availability';
-import {
-  PluginMarketplaceService,
-  type MarketplacePluginInstall,
-} from '#/app/plugin/marketplaceService';
-import { IPluginService } from '#/app/plugin/plugin';
-import { installResolvedMarketplacePlugin, PluginService } from '#/app/plugin/pluginService';
-import * as pluginStore from '#/app/plugin/store';
-import type { InstalledFile, InstalledRecord } from '#/app/plugin/store';
-import type { PluginMutationSummary, ReloadSummary } from '#/app/plugin/types';
-import { IRegionService } from '#/app/region/region';
-import { LifecycleScope } from '#/app/scopes';
-import {
-  ITelemetryService,
-  noopTelemetryService,
-  type TelemetryAppenderRecord,
-} from '#/app/telemetry/telemetry';
-import { TelemetryService } from '#/app/telemetry/telemetryService';
-import { ISkillDiscovery } from '#/features/skill/catalog/skillDiscovery';
-import { IProviderService, type ProviderConfig } from '#/llm-adapter/provider/provider';
-import { setGlobal, restoreGlobals } from '#test/helpers/stubs';
-
-import { stubBootstrap } from '../bootstrap/stubs';
-import { stubProviderService } from '../provider/stubs';
-import { createZipFromDir } from './zip-helper';
+import { afterEach, beforeEach, describe, expect, it, mock, spyOn, type Mock } from "bun:test";
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { KIMI_CODE_PROVIDER_NAME, KimiOAuthToolkit } from "@moonshot-ai/kimi-code-oauth";
+import { ScopeActivation, _clearScopedRegistryForTests, registerScopedService } from "#/_base/di/scope";
+import { createScopedTestHost, SILENT_TEST_LOGGER, stubPair, type ScopedTestHost } from "#/_base/di/test";
+import { ILogService } from "#/_base/log/log";
+import { IBootstrapService } from "#/app/bootstrap/bootstrap";
+import { IManagedPolicyService } from "#/app/managedPolicy/managedPolicy";
+import type { FetchLike } from "#/_base/utils/fetchLike";
+import { pluginAvailabilitySourceKey } from "#/app/plugin/availability";
+import { PluginMarketplaceService, type MarketplacePluginInstall } from "#/app/plugin/marketplaceService";
+import { IPluginService } from "#/app/plugin/plugin";
+import { installResolvedMarketplacePlugin, PluginService } from "#/app/plugin/pluginService";
+import * as pluginStore from "#/app/plugin/store";
+import type { InstalledFile, InstalledRecord } from "#/app/plugin/store";
+import type { PluginMutationSummary, ReloadSummary } from "#/app/plugin/types";
+import { IRegionService } from "#/app/region/region";
+import { LifecycleScope } from "#/app/scopes";
+import { ITelemetryService, noopTelemetryService, type TelemetryAppenderRecord } from "#/app/telemetry/telemetry";
+import { TelemetryService } from "#/app/telemetry/telemetryService";
+import { ISkillDiscovery } from "#/features/skill/catalog/skillDiscovery";
+import { IProviderService, type ProviderConfig } from "#/llm-adapter/provider/provider";
+import { setGlobal, restoreGlobals } from "#test/helpers/stubs";
+import { stubBootstrap } from "../bootstrap/stubs";
+import { stubManagedPolicyService } from "../managedPolicy/stubs";
+import { stubProviderService } from "../provider/stubs";
+import { createZipFromDir } from "./zip-helper";
 
 let readInstalled: Mock<typeof pluginStore.readInstalled>;
 let writeInstalled: Mock<typeof pluginStore.writeInstalled>;
@@ -58,6 +41,7 @@ function makeHost(
 ): ScopedTestHost {
   return createScopedTestHost([
     stubPair(IBootstrapService, stubBootstrap(homeDir, env)),
+    stubPair(IManagedPolicyService, stubManagedPolicyService()),
     stubPair(IProviderService, providers),
     stubPair(IRegionService, {
       _serviceBrand: undefined,

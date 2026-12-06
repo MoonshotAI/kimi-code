@@ -1,10 +1,13 @@
 import type { PluginSummary } from '@moonshot-ai/kimi-code-sdk';
 
+import { t } from '#/i18n';
+
 export const OFFICIAL_BADGE = 'official';
 export const CURATED_BADGE = 'curated';
 export const THIRD_PARTY_BADGE = 'third-party';
+export const MANAGED_BADGE = 'managed';
 
-export type PluginTrustLabel = 'official' | 'curated' | 'third-party';
+export type PluginTrustLabel = 'official' | 'curated' | 'third-party' | 'managed';
 
 // Trusted plugin hosts come in .com / .ai region pairs: code.kimi.* is the
 // per-region marketplace CDN (cdnBase), cdn.kimi.* the content CDN. Both
@@ -17,11 +20,13 @@ const CONTENT_CDN_HOSTS = new Set(['cdn.kimi.com', 'cdn.kimi.ai']);
  * Human-readable provenance label for a plugin, suitable for inline display
  * in `/plugins` overviews and lists.
  *
+ * - organization-managed → the localized managed-source label
  * - github source → `github <owner>/<repo>@<ref>`
  * - zip-url with parseable URL → `via <host[:port]>`
  * - everything else → raw source kind (`local-path`, `zip-url`)
  */
 export function formatPluginSourceLabel(plugin: PluginSummary): string {
+  if (plugin.managed === true) return t('tui.pluginSource.managed');
   if (plugin.source === 'github' && plugin.github !== undefined) {
     return `github ${plugin.github.owner}/${plugin.github.repo}@${plugin.github.ref.value}`;
   }
@@ -33,10 +38,12 @@ export function formatPluginSourceLabel(plugin: PluginSummary): string {
 }
 
 /**
- * Returns one of three trust labels for a plugin. Only Kimi-hosted plugin zip
- * paths receive official or curated badges. Everything else is third-party.
+ * Returns one of four trust labels for a plugin. An organization-managed plugin
+ * is always `managed`; otherwise only Kimi-hosted plugin zip paths receive
+ * official or curated badges. Everything else is third-party.
  */
 export function pluginTrustLabel(plugin: PluginSummary): PluginTrustLabel {
+  if (plugin.managed === true) return MANAGED_BADGE;
   if (plugin.source !== 'zip-url' || plugin.originalSource === undefined) {
     return 'third-party';
   }

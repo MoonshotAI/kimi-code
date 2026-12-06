@@ -57,8 +57,7 @@ import {
   type SessionSummary,
   wrapSystemReminder,
 } from '@moonshot-ai/agent-core-v2';
-import { sameDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
-import { ISessionLockService } from '@moonshot-ai/agent-core-v2';
+import { ISessionLockService, sameDir } from '@moonshot-ai/agent-core-v2';
 import { historyEntryFromContext } from '@moonshot-ai/agent-core-v2/agent/loop/history';
 import { SessionMetaUpdated } from '@moonshot-ai/agent-core-v2';
 import { z } from 'zod';
@@ -926,17 +925,18 @@ export function registerSessionsRoutes(
       }
       try {
         const agent = await ensureMainAgent(session);
-        const agentsMdWarning = agent.accessor.get(IAgentProfileService).getAgentsMdWarning();
-        const warnings =
-          agentsMdWarning === undefined
+        const profile = agent.accessor.get(IAgentProfileService);
+        const agentsMdWarning = profile.getAgentsMdWarning();
+        const warnings = [
+          ...(agentsMdWarning === undefined
             ? []
-            : [
-                {
-                  code: 'agents-md-oversized',
-                  message: agentsMdWarning,
-                  severity: 'warning' as const,
-                },
-              ];
+            : [{ code: 'agents-md-oversized', message: agentsMdWarning, severity: 'warning' as const }]),
+          ...profile.getManagedFallbackWarnings().map((message) => ({
+            code: 'managed-policy-fallback',
+            message,
+            severity: 'warning' as const,
+          })),
+        ];
         reply.send(okEnvelope({ warnings }, req.id));
       } catch (error) {
         sendMappedError(reply, req, error);

@@ -1,27 +1,21 @@
-import { Disposable } from '#/_base/di/lifecycle';
-import { onUnexpectedError } from '#/_base/errors/unexpectedError';
-import { IConfigService } from '#/app/config/config';
-import {
-  hiddenFromModelPatterns,
-  isHiddenFromModel,
-  SKILLS_SECTION,
-  subSkillPatterns,
-} from '#/features/skill/catalog/configSection';
-import { Emitter, type Event } from '#/_base/event';
-import { IBuiltinSkillSource } from '#/features/skill/catalog/builtinSkillSource';
-import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
-import type { ISkillSource, SkillContribution } from '#/features/skill/catalog/skillSource';
-import type { SkillCatalog } from '#/features/skill/catalog/types';
-import { IUserFileSkillSource } from '#/features/skill/catalog/userFileSkillSource';
-import type { ISessionSkillCatalogData } from '#/features/skill/session/skillCatalogData';
-import { defineState } from '#/state/state';
-import { IProjectStateService } from '#/project/state/projectState';
-
-import { IExplicitFileSkillSource } from './explicitFileSkillSource';
-import { IExtraFileSkillSource } from './extraFileSkillSource';
-import { IPluginSkillSource } from './pluginSkillSource';
-import { IProjectRootSkillSource } from './rootFileSkillSource';
-import { IProjectSkillCatalog } from './projectSkillCatalog';
+import { Disposable } from "#/_base/di/lifecycle";
+import { onUnexpectedError } from "#/_base/errors/unexpectedError";
+import { IConfigService } from "#/app/config/config";
+import { Emitter, type Event } from "#/_base/event";
+import { IBuiltinSkillSource } from "#/features/skill/catalog/builtinSkillSource";
+import { InMemorySkillCatalog } from "#/features/skill/catalog/registry";
+import type { ISkillSource, SkillContribution } from "#/features/skill/catalog/skillSource";
+import type { SkillCatalog } from "#/features/skill/catalog/types";
+import { IUserFileSkillSource } from "#/features/skill/catalog/userFileSkillSource";
+import type { ISessionSkillCatalogData } from "#/features/skill/session/skillCatalogData";
+import { defineState } from "#/state/state";
+import { IProjectStateService } from "#/project/state/projectState";
+import { IExplicitFileSkillSource } from "./explicitFileSkillSource";
+import { IExtraFileSkillSource } from "./extraFileSkillSource";
+import { IPluginSkillSource } from "./pluginSkillSource";
+import { IProjectRootSkillSource } from "./rootFileSkillSource";
+import { IProjectSkillCatalog } from "./projectSkillCatalog";
+import { hiddenFromModelPatterns, isHiddenFromModel, SKILLS_SECTION, subSkillPatterns } from "#/features/skill/catalog/configSection";
 
 export const workspaceSkillCatalogContributionsKey = defineState<
   Map<string, { readonly c: SkillContribution; readonly priority: number }>
@@ -50,13 +44,20 @@ export class WorkspaceSkillCatalogService extends Disposable implements IProject
     @IPluginSkillSource plugin: IPluginSkillSource,
     @IProjectStateService private readonly states: IProjectStateService,
     @IConfigService private readonly config: IConfigService,
+    managedPlugin?: ISkillSource,
   ) {
     super();
     this.states.contributeState(workspaceSkillCatalogContributionsKey);
     this.states.contributeState(workspaceSkillCatalogMergedKey);
-    this.sources = [builtin, user, explicit, extra, workspace, plugin].toSorted(
-      (a, b) => a.priority - b.priority,
-    );
+    this.sources = [
+      builtin,
+      user,
+      explicit,
+      extra,
+      workspace,
+      plugin,
+      ...(managedPlugin === undefined ? [] : [managedPlugin]),
+    ].toSorted((a, b) => a.priority - b.priority);
     for (const s of this.sources) {
       if (s.onDidChange) this._register(s.onDidChange(() => this.queueSourceChange(s)));
     }

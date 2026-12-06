@@ -486,9 +486,13 @@ async function localityFixture(options: { readonly remoteCwd?: string } = {}): P
       configStore: { onDidWrite: () => ({ dispose: () => {} }) },
       plugins: {
         enabledMcpServers: async () => ({}),
+        enabledManagedMcpServers: () => Promise.resolve({}),
+        mcpServerEntries: () => Promise.resolve([]),
         onDidReload: () => ({ dispose: () => {} }),
         pluginAgentRoots: async () => [],
         pluginSkillRoots: async () => [],
+        managedPluginAgentRoots: () => Promise.resolve([]),
+        managedPluginSkillRoots: () => Promise.resolve([]),
       },
       sessionManager: { current: undefined, onDidChange: Event.None },
       agentProfiles: {

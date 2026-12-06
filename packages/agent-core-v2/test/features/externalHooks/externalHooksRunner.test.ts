@@ -1,20 +1,19 @@
-import { describe, expect, it, spyOn } from 'bun:test';
-import { randomUUID } from 'node:crypto';
-import { realpathSync } from 'node:fs';
-import { writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-
-import { Emitter } from '#/_base/event';
-import type { ConfigSectionChangedEvent, IConfigService } from '#/app/config/config';
-import type { PluginReloadEvent } from '#/app/plugin/types';
-import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { HOOKS_SECTION } from '#/features/externalHooks/configSection';
-import type { HookDef } from '#/features/externalHooks/internal/types';
-import type { ContentPart } from '#human/llm/message';
-
-import { waitForAssertion } from '../../helpers/waitFor';
-import { makeHookRunner } from './runner-stub';
+import { describe, expect, it, spyOn } from "bun:test";
+import { randomUUID } from "node:crypto";
+import { realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Emitter, Event } from "#/_base/event";
+import type { ConfigSectionChangedEvent, IConfigService } from "#/app/config/config";
+import type { PluginReloadEvent } from "#/app/plugin/types";
+import type { ContentPart } from "@moonshot-ai/core/llm/message";
+import { EMPTY_MANAGED_POLICY, type IManagedPolicyService } from "#/app/managedPolicy/managedPolicy";
+import { ITelemetryService } from "#/app/telemetry/telemetry";
+import { HOOKS_SECTION } from "#/features/externalHooks/configSection";
+import type { HookDef } from "#/features/externalHooks/internal/types";
+import { waitForAssertion } from "../../helpers/waitFor";
+import { stubManagedPolicyService } from "../../app/managedPolicy/stubs";
+import { makeHookRunner } from "./runner-stub";
 
 const HOOK_BIN = process.execPath;
 
@@ -643,5 +642,45 @@ describe('ExternalHooksRunnerService', () => {
       sectionChanges.dispose();
       pluginReload.dispose();
     }
+  });
+
+  it('orders managed hooks before managed plugin hooks and keeps both under allow_managed_only', async () => {
+    const echoHook = (label: string) => ({
+      event: 'PreToolUse' as const,
+      matcher: 'Read',
+      command: nodeCommand(`process.stdout.write(${JSON.stringify(label)});`),
+      timeout: 5,
+    });
+    const managedPolicy: IManagedPolicyService = stubManagedPolicyService({
+      managedHooks: [echoHook('managed')],
+      policy: EMPTY_MANAGED_POLICY,
+      onDidReload: Event.None as Event<void>,
+    });
+    const hookCwd = realpathSync(tmpdir());
+    const allRunner = makeHookRunner([echoHook('user')], {
+      pluginHooks: [{ ...echoHook('user-plugin'), cwd: hookCwd }],
+      managedPluginHooks: [{ ...echoHook('managed-plugin'), cwd: hookCwd }],
+      managedPolicy,
+    });
+    const all = await allRunner.trigger('PreToolUse', { matcherValue: 'Read', inputData: {} });
+    expect(all.map((result) => result.stdout)).toEqual([
+      'managed',
+      'managed-plugin',
+      'user',
+      'user-plugin',
+    ]);
+
+    const onlyRunner = makeHookRunner([echoHook('user')], {
+      pluginHooks: [{ ...echoHook('user-plugin'), cwd: hookCwd }],
+      managedPluginHooks: [{ ...echoHook('managed-plugin'), cwd: hookCwd }],
+      managedPolicy: stubManagedPolicyService({
+        managedHooks: [echoHook('managed')],
+        policy: { ...EMPTY_MANAGED_POLICY, hooks: { allowManagedOnly: true } },
+      }),
+    });
+    await onlyRunner.ready;
+    expect(onlyRunner.summary).toEqual({ PreToolUse: 2 });
+    const only = await onlyRunner.trigger('PreToolUse', { matcherValue: 'Read', inputData: {} });
+    expect(only.map((result) => result.stdout)).toEqual(['managed', 'managed-plugin']);
   });
 });

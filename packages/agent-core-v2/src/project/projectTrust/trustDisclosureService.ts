@@ -1,33 +1,24 @@
-import { isAbsolute, relative } from 'pathe';
-
-import type { ILogService } from '#/_base/log/log';
-import type { IAgentProfileRegistry } from '#/app/agentProfileCatalog/agentProfileRegistry';
-import { BUILTIN_AGENT_PROFILE_SOURCE_ID } from '#/app/agentProfileCatalog/builtinAgentProfileLoader';
-import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import type { IConfigService } from '#/app/config/config';
-import { findGitWorkTree } from '#/app/git/workTree';
-import { loadMcpServersDetailed, resolveMcpJsonPaths } from '#/app/mcpConfig/configLoader';
-import type { IProjectLocalConfigService } from '#/app/projectLocalConfig/projectLocalConfig';
-import {
-  MERGE_ALL_AVAILABLE_SKILLS_SECTION,
-  type MergeAllAvailableSkillsConfig,
-} from '#/features/skill/catalog/configSection';
-import { projectRootsForDirs } from '#/features/skill/catalog/skillRoots';
-import type { IProjectSkillCatalog } from '#/features/skill/project/projectSkillCatalog';
-import type { McpServerConfig } from '#/mcpCore/config-schema';
-import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
-import type { IProjectAgentProfileLoader } from '#/project/projectAgentProfileLoader/projectAgentProfileLoader';
-import type { IProjectContext } from '#/project/projectContext/projectContext';
-import type { IProjectDirs } from '#/project/projectDirs/projectDirs';
-import type { IProjectInstructionsService } from '#/project/projectInstructions/projectInstructions';
-
-import type {
-  IProjectTrustDisclosure,
-  TrustGatedActivation,
-  TrustGatedInstructionSources,
-  TrustGatedMcpServer,
-} from './trustDisclosure';
-import type { IProjectTrust } from './projectTrust';
+import { isAbsolute, relative } from "pathe";
+import type { ILogService } from "#/_base/log/log";
+import type { IAgentProfileRegistry } from "#/app/agentProfileCatalog/agentProfileRegistry";
+import { BUILTIN_AGENT_PROFILE_SOURCE_ID } from "#/app/agentProfileCatalog/builtinAgentProfileLoader";
+import type { IBootstrapService } from "#/app/bootstrap/bootstrap";
+import type { IConfigService } from "#/app/config/config";
+import type { IManagedPolicyService } from "#/app/managedPolicy/managedPolicy";
+import { findGitWorkTree } from "#/app/git/workTree";
+import { loadMcpServersDetailed, resolveMcpJsonPaths } from "#/app/mcpConfig/configLoader";
+import type { IProjectLocalConfigService } from "#/app/projectLocalConfig/projectLocalConfig";
+import { projectRootsForDirs } from "#/features/skill/catalog/skillRoots";
+import type { IProjectSkillCatalog } from "#/features/skill/project/projectSkillCatalog";
+import type { McpServerConfig } from "#/mcpCore/config-schema";
+import type { IHostFileSystem } from "#/os/interface/hostFileSystem";
+import type { IProjectAgentProfileLoader } from "#/project/projectAgentProfileLoader/projectAgentProfileLoader";
+import type { IProjectContext } from "#/project/projectContext/projectContext";
+import type { IProjectDirs } from "#/project/projectDirs/projectDirs";
+import type { IProjectInstructionsService } from "#/project/projectInstructions/projectInstructions";
+import type { IProjectTrust } from "./projectTrust";
+import { MERGE_ALL_AVAILABLE_SKILLS_SECTION, type MergeAllAvailableSkillsConfig } from "#/features/skill/catalog/configSection";
+import type { IProjectTrustDisclosure, TrustGatedActivation, TrustGatedInstructionSources, TrustGatedMcpServer } from "./trustDisclosure";
 
 const EMPTY_INSTRUCTION_SOURCES: TrustGatedInstructionSources = {
   agentsMdPaths: [],
@@ -62,6 +53,7 @@ export class WorkspaceTrustDisclosureService implements IProjectTrustDisclosure 
     private readonly agentProfilesRegistry: IAgentProfileRegistry,
     private readonly instructions: IProjectInstructionsService,
     private readonly log: ILogService,
+    private readonly managedPolicy?: IManagedPolicyService,
   ) {}
 
   async describeGatedActivation(
@@ -111,7 +103,17 @@ export class WorkspaceTrustDisclosureService implements IProjectTrustDisclosure 
     const homeDir = this.bootstrap.homeDir;
     const [paths, loaded] = await Promise.all([
       resolveMcpJsonPaths({ fs: this.fs, cwd, homeDir }),
-      loadMcpServersDetailed({ fs: this.fs, cwd, homeDir, includeProject: true }),
+      loadMcpServersDetailed({
+        fs: this.fs,
+        cwd,
+        homeDir,
+        includeProject: true,
+        managed:
+          this.managedPolicy?.mcpPath === undefined
+            ? undefined
+            : { path: this.managedPolicy.mcpPath, servers: this.managedPolicy.mcpServers },
+        policy: this.managedPolicy?.policy.mcp,
+      }),
     ]);
     const projectPaths = new Set([paths.projectRoot, paths.project]);
     const servers = Object.entries(loaded.servers)

@@ -1,6 +1,6 @@
-import type { IWaitUntil } from '#/_base/event';
-import type { HookDefConfig } from '#/features/externalHooks/configSection';
-import type { McpServerConfig } from '#/mcpCore/config-schema';
+import type { IWaitUntil } from "#/_base/event";
+import type { HookDefConfig } from "#/features/externalHooks/configSection";
+import type { McpServerConfig } from "#/mcpCore/config-schema";
 
 export type PluginDiagnosticSeverity = 'error' | 'warn' | 'info';
 
@@ -106,6 +106,7 @@ export interface PluginMcpServerEntry {
   readonly config: McpServerConfig;
   readonly pluginId: string;
   readonly serverName: string;
+  readonly managed?: boolean;
 }
 
 export interface PluginCommandDef {
@@ -161,10 +162,12 @@ export interface PluginRecord {
   readonly manifestPath?: string;
   readonly shadowedManifestPath?: string;
   readonly diagnostics: readonly PluginDiagnostic[];
+  readonly managed?: boolean;
 }
 
 export interface PluginSummary {
   readonly id: string;
+  readonly managed?: boolean;
   readonly displayName: string;
   readonly description?: string;
   readonly shortDescription?: string;

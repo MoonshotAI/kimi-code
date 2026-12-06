@@ -1,42 +1,43 @@
-import { CoreErrors } from '#/_base/errors/codes';
-import type { KimiErrorPayload } from '#/_base/errors/serialize';
-import { FullCompactionErrors } from '#/agent/fullCompaction/errors';
-import { LoopErrors } from '#/agent/loop/errors';
-import { ProfileErrors } from '#/agent/profile/errors';
-import { PromptErrors } from '#/agent/prompt/errors';
-import { TaskErrors } from '#/agent/task/errors';
-import { UsageErrors } from '#/agent/usage/errors';
-import { AuthErrors } from '#/app/auth/errors';
-import { CapabilityErrors } from '#/app/capability/errors';
-import { ConfigErrors } from '#/app/config/errors';
-import { EventErrors } from '#/app/event/errors';
-import { FileErrors } from '#/app/file/fileService';
-import { ModelsDevImportErrors } from '#/app/kosongConfig/errors';
-import { PluginErrors } from '#/app/plugin/errors';
-import { SessionExportErrors } from '#/app/sessionExport/errors';
-import { WebErrors } from '#/app/web/errors';
-import { ProjectErrors } from '#/app/project/errors';
-import { DebugErrors } from '#/debug/errors';
-import { AttachmentErrors } from '#/features/attachment/errors';
-import { CronErrors } from '#/features/cron/errors';
-import { GoalErrors } from '#/features/goal/errors';
-import { LspErrors } from '#/features/lsp/errors';
-import { PromptOptimizerErrors } from '#/features/promptOptimizer/errors';
-import { SessionQueryErrors } from '#/features/sessionQuery/errors';
-import { SkillErrors } from '#/features/skill/catalog/errors';
-import { SpecErrors } from '#/features/spec/errors';
-import { ModelCatalogErrors } from '#/llm-adapter/model/errors';
-import { ProtocolErrors } from '#/llm-adapter/protocol/errors';
-import { McpErrors } from '#/mcpCore/errors';
-import { OsFsErrors } from '#/os/interface/hostFsErrors';
-import { OsProcessErrors } from '#/os/interface/hostProcess';
-import { StorageErrors } from '#/persistence/interface/storage';
-import { AgentLifecycleErrors } from '#/session/agentLifecycle/errors';
-import { SessionErrors } from '#/session/errors';
-import { StateErrors } from '#/state/errors';
-import { WireErrors } from '#/wire/errors';
-import { FsErrors } from '#/project/projectFs/internal/errors';
-import { WorktreeErrors } from '#/app/worktree/errors';
+import { CoreErrors } from "#/_base/errors/codes";
+import type { KimiErrorPayload } from "#/_base/errors/serialize";
+import { FullCompactionErrors } from "#/agent/fullCompaction/errors";
+import { LoopErrors } from "#/agent/loop/errors";
+import { ManagedPolicyErrors } from "#/app/managedPolicy/errors";
+import { ProfileErrors } from "#/agent/profile/errors";
+import { PromptErrors } from "#/agent/prompt/errors";
+import { TaskErrors } from "#/agent/task/errors";
+import { UsageErrors } from "#/agent/usage/errors";
+import { AuthErrors } from "#/app/auth/errors";
+import { CapabilityErrors } from "#/app/capability/errors";
+import { ConfigErrors } from "#/app/config/errors";
+import { EventErrors } from "#/app/event/errors";
+import { FileErrors } from "#/app/file/fileService";
+import { ModelsDevImportErrors } from "#/app/kosongConfig/errors";
+import { PluginErrors } from "#/app/plugin/errors";
+import { SessionExportErrors } from "#/app/sessionExport/errors";
+import { WebErrors } from "#/app/web/errors";
+import { ProjectErrors } from "#/app/project/errors";
+import { DebugErrors } from "#/debug/errors";
+import { AttachmentErrors } from "#/features/attachment/errors";
+import { CronErrors } from "#/features/cron/errors";
+import { GoalErrors } from "#/features/goal/errors";
+import { LspErrors } from "#/features/lsp/errors";
+import { PromptOptimizerErrors } from "#/features/promptOptimizer/errors";
+import { SessionQueryErrors } from "#/features/sessionQuery/errors";
+import { SkillErrors } from "#/features/skill/catalog/errors";
+import { SpecErrors } from "#/features/spec/errors";
+import { ModelCatalogErrors } from "#/llm-adapter/model/errors";
+import { ProtocolErrors } from "#/llm-adapter/protocol/errors";
+import { McpErrors } from "#/mcpCore/errors";
+import { OsFsErrors } from "#/os/interface/hostFsErrors";
+import { OsProcessErrors } from "#/os/interface/hostProcess";
+import { StorageErrors } from "#/persistence/interface/storage";
+import { AgentLifecycleErrors } from "#/session/agentLifecycle/errors";
+import { SessionErrors } from "#/session/errors";
+import { StateErrors } from "#/state/errors";
+import { WireErrors } from "#/wire/errors";
+import { FsErrors } from "#/project/projectFs/internal/errors";
+import { WorktreeErrors } from "#/app/worktree/errors";
 
 export * from '#/_base/errors/codes';
 export * from '#/_base/errors/errorMessage';
@@ -61,6 +62,7 @@ export { FsErrors } from '#/project/projectFs/internal/errors';
 export { FullCompactionErrors } from '#/agent/fullCompaction/errors';
 export { GoalErrors } from '#/features/goal/errors';
 export { LoopErrors } from '#/agent/loop/errors';
+export { ManagedPolicyErrors } from '#/app/managedPolicy/errors';
 export { McpErrors } from '#/mcpCore/errors';
 export { ModelCatalogErrors } from '#/llm-adapter/model/errors';
 export { OsFsErrors } from '#/os/interface/hostFsErrors';
@@ -101,6 +103,7 @@ export const ErrorCodes = {
   ...FullCompactionErrors.codes,
   ...GoalErrors.codes,
   ...LoopErrors.codes,
+  ...ManagedPolicyErrors.codes,
   ...McpErrors.codes,
   ...ModelCatalogErrors.codes,
   ...OsFsErrors.codes,
@@ -164,6 +167,8 @@ export type KimiErrorCode =
   | 'capability.install_in_progress'
   | 'capability.not_found'
   | 'capability.unsupported'
+  | 'managed_policy.invalid'
+  | 'managed_policy.blocked'
   | 'compaction.failed'
   | 'compaction.unable'
   | 'config.invalid'
@@ -367,5 +372,4 @@ export interface WarningEvent {
   readonly message: string;
   readonly code?: string;
 }
-
 

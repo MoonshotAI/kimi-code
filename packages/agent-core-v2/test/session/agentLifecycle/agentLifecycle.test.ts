@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
 
 import { waitForAssertion } from '#test/helpers/waitFor';
+import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
+import { IKosongConfigService } from '#/app/kosongConfig/kosongConfig';
+import { stubManagedPolicyService } from '../../app/managedPolicy/stubs';
 
 async function viWaitFor(fn: () => void | Promise<void>, opts?: { timeout?: number }): Promise<void> {
   const deadline = Date.now() + (opts?.timeout ?? 1000);
@@ -230,6 +233,10 @@ function recordingAppendLog(initial: readonly WireRecord[] = []): {
   };
 }
 
+function restorePhaseOf(svc: IAgentLifecycleService, agentId: string) {
+  return svc.handleOf(agentId)?.accessor.get(IEventDispatcher).restorePhase;
+}
+
 describe('AgentLifecycleService', () => {
   let disposables: DisposableStore;
   let ix: TestInstantiationService;
@@ -252,6 +259,7 @@ describe('AgentLifecycleService', () => {
     _clearAgentToolContributionsForTests();
     disposables = new DisposableStore();
     ix = disposables.add(new TestInstantiationService());
+    ix.stub(IManagedPolicyService, stubManagedPolicyService());
     ix.set(ISessionStateService, new SessionStateService());
     ix.set(IAgentStateService, new AgentStateService());
     ix.stub(IAgentEnvironmentOverlay, {
@@ -633,6 +641,27 @@ describe('AgentLifecycleService', () => {
     loopStart.mockClear();
     await svc.create({ agentId: 'with-tools', initialTools: [] });
     expect(loopStart).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for the kosong config bridge before restoring an agent', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    ix.stub(IKosongConfigService, { _serviceBrand: undefined, ready: gate });
+
+    const svc = ix.get(IAgentLifecycleService);
+    const creating = svc.create({ agentId: 'main' });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(restorePhaseOf(svc, 'main')).toBe('new');
+    expect(loopStart).not.toHaveBeenCalled();
+
+    release();
+    const main = await creating;
+    expect(main.agentId).toBe('main');
+    expect(restorePhaseOf(svc, 'main')).toBe('ready');
   });
 
   it('remove flushes the agent wire journal before disposal', async () => {

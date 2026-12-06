@@ -1,165 +1,101 @@
-import { randomUUID } from 'node:crypto';
-
-import { Disposable, toDisposable, type IDisposable } from '#/_base/di/lifecycle';
-import { IInstantiationService } from '#/_base/di/instantiation';
-import { ILogService } from '#/_base/log/log';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
-import { defineState } from '#/state/state';
-import { abortError, isUserCancellation, userCancellationReason } from '#/_base/utils/abort';
-import { toErrorMessage } from '#/_base/errors/errorMessage';
-import { parseBooleanEnv } from '#/_base/utils/env';
-import { timeoutOutcome } from '#/_base/utils/promise';
-import { AgentLoopRequestObserver } from './requestObservation';
-import { registerAgentMediaPolicy, registerAgentMediaTools } from './mediaPolicy';
-import type { RequestConfigSnapshot } from './requesterContract';
-import { AgentLoopProjector } from './projector';
-import { createStructureRecovery, createStructureResolver } from './projectionPolicy';
-import { createToolSelectResolver } from './toolSelectPolicy';
-import { RequestMetadataTracker, createRequestMetadataResolver } from './requestMetadata';
-import { IAgentMediaResolverService } from '#/agent/media/mediaResolver';
-import { ISessionTokenCountingService } from '#/session/tokenCounting/sessionTokenCounting';
-import { IAgentToolSelectService } from '#/agent/toolSelect/toolSelect';
-
-import { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
-import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { credentialRecovery } from '@moonshot-ai/core/llm/policy/credentials';
-import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { ToolCallStarted, ToolResultEvent } from '#/agent/toolExecutor/toolExecutorEvents';
-import { agentTaskInfo } from '#/agent/task/handler';
-import { IAgentTaskService } from '#/agent/task/task';
-import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
-import { TaskStarted, TaskTerminated } from '#/agent/task/taskOps';
-import { TERMINAL_STATUSES } from '#/agent/task/types';
-import { IAgentTaskOutputService, taskNotificationId } from '#/agent/task/taskOutput';
-import { restoreTaskCompletions } from '#/agent/task/completionRestore';
-import { completionMessage as coreCompletionMessage, type ToolCompletionInput } from '@moonshot-ai/core/loop/tool/outcome';
-import { IConfigService } from '#/app/config/config';
-import { DEFAULT_MCP_STARTUP_WAIT_MS, MCP_SECTION, type McpSection } from '#/app/mcpConfig/configSection';
-import {
-  createUserMessage,
-  type ContentPart,
-  type Message,
-  type SystemMessage,
-  type ToolDescription as Tool,
-  type UserMessage,
-} from '@moonshot-ai/core/llm/message';
-import { BugIndicatingError, ErrorCodes, Error2, isError2 } from '#/errors';
-import { OrderedHookSlot } from '#/hooks';
-import { ContextSpliced } from '#/agent/contextMemory/contextEvents';
-import { foldSettle } from '#/agent/contextMemory/loopEventFold';
-import { newMessageId } from '#/agent/contextMemory/messageId';
-import { type ContextMessage, type PromptOrigin } from '#/agent/contextMemory/types';
-import { toCorePart } from '#/llm-adapter/contract/message';
-import { gateImageFormatParts } from '#/agent/media/image-compress';
-import { daemonFileRefFromPart } from '#/agent/media/mediaRef';
-import { materializePromptDaemonRefs } from '#/agent/media/promptMediaIntake';
-import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
-import {
-  IAgentProfileService,
-  type ApplyProfileOptions,
-  type BindAgentInput,
-  type ProfileBindingSnapshot,
-  type ProfileData,
-  type ProfileModelContext,
-  type ProfileSetModelResult,
-  type ProfileUpdateData,
-  type ResolvedAgentProfile,
-  type SystemPromptContext,
-} from '#/agent/profile/profile';
-import type {
-  LlmRequest,
-  LlmRequestModel,
-  ThinkingEffort,
-} from '@moonshot-ai/core/llm/request';
-import type { ModelCapability } from '#/provider-catalog/capability';
-import {
-  requesterContents,
-  type InitializedLlmRequester,
-  type InitializedLlmRequestPart,
-  type LlmRequestPart,
-} from '@moonshot-ai/core/llm/requester';
-import {
-  createLlmRequesterExecution,
-} from '@moonshot-ai/core/llm/policy/policy';
-import { createPolicyRegistry, type PolicyRegistry } from '@moonshot-ai/core/llm/policy/registry';
-import type { LlmOutcome } from '@moonshot-ai/core/llm/response';
-import { resolveMaxOutputTokens } from '#/provider-catalog/model/completion-budget';
-import type { ModelOverrides } from '#/provider-catalog/model/model.types';
-import { getProviderDefinition } from '#/provider-catalog/provider/provider-definition';
-import { THINKING_SECTION } from '#/app/kosongConfig/configSection';
-import { IProviderDiscoveryService } from '#/app/kosongConfig/discovery';
-import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
-import { IAgentInterruptionReminderService } from '#/agent/interruptionReminder/interruptionReminder';
-import { IAgentMicroCompactionService } from '#/agent/microCompaction/microCompaction';
-import { IAgentCacheBreakService } from '#/agent/usage/cacheBreak';
-import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
-import { AgentSpaceImpl } from '#/agent/agentContext/agentSpace';
-import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { IAgentStateService } from '#/agent/state/agentState';
-import { IFileService } from '#/app/file/fileService';
-import { IEventService } from '#/app/event/event';
-import { IPluginService } from '#/app/plugin/plugin';
-import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
-import { ISessionRunGate } from '#/session/sessionActivity/sessionRunGate';
-import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
-import { ISessionContext } from '#/session/sessionContext/sessionContext';
-import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
-import { applyPromptMetadataUpdate } from '#/session/sessionMetadata/promptMetadata';
-import { promptMetadataTextFromContentParts } from '#/agent/prompt/promptMetadataText';
-import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { IEventDispatcher } from '#/state/eventDispatcher';
-import { IEventBus } from '#/app/event/eventBus';
-import { IWireService } from '#/wire/wire';
-import { LOOP_CONTROL_SECTION, type LoopControl } from './configSection';
-import {
-  IAgentLoopService,
-  type LoopCancelTarget,
-  type LoopDetachedTask,
-  type LoopErrorHandler,
-  type LoopErrorHandlerRegistrationOptions,
-  type LoopNotify,
-  type LoopNotifyMessage,
-  type LoopNotifyHandle,
-  type LoopRequestContent,
-  type LoopSnapshot,
-  type LoopSubmitOptions,
-  type LoopSubmitResult,
-  type PromptHandle,
-  type PromptLaunchResult,
-  type PromptPayload,
-  type PromptSubmitContext,
-  type SteerResult,
-  type TurnResult,
-} from './loop';
-import { TurnCancel, turnKey } from './turnOps';
-import {
-  EMPTY_LOOP_PROMPT,
-  contextFromHistoryEntry,
-  historyFromContext,
-  historyFromContextPreservingToolNotes,
-} from './history';
-import {
-  createLoop,
-  createMaxStepsHook,
-  normalizeLlmOutcome,
-  outcomeForError,
-  type Loop,
-  type LoopEmitted,
-  type FullLoopLlmRequester,
-  type LoopHooks,
-  type MessageAppendingEvent,
-  type TurnStartingEvent,
-} from '@moonshot-ai/core/loop/index';
-import { createLoopHookRegistry } from '@moonshot-ai/core/hook/loop/registry';
-import { LoopJournal, type LoopJournalSnapshot } from './journal';
-import { AgentPromptProjection } from './promptProjection';
-import { AgentTurnProjection, loopLastRequestIdKey } from './turnProjection';
-import { AgentNotificationProjection } from './notificationProjection';
-import { AgentLoopProfileAdapter } from './profileAdapter';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
-import { requestModelOf } from '#/provider-catalog/requester';
-import { sessionHeaderEntries } from '#/provider-catalog/session-header';
+import { randomUUID } from "node:crypto";
+import { Disposable, toDisposable, type IDisposable } from "#/_base/di/lifecycle";
+import { IInstantiationService } from "#/_base/di/instantiation";
+import { ILogService } from "#/_base/log/log";
+import { LifecycleScope } from "#/app/scopes";
+import { ScopeActivation, registerScopedService } from "#/_base/di/scope";
+import { defineState } from "#/state/state";
+import { abortError, isUserCancellation, userCancellationReason } from "#/_base/utils/abort";
+import { toErrorMessage } from "#/_base/errors/errorMessage";
+import { parseBooleanEnv } from "#/_base/utils/env";
+import { timeoutOutcome } from "#/_base/utils/promise";
+import { AgentLoopRequestObserver } from "./requestObservation";
+import { registerAgentMediaPolicy, registerAgentMediaTools } from "./mediaPolicy";
+import type { RequestConfigSnapshot } from "./requesterContract";
+import { AgentLoopProjector } from "./projector";
+import { createStructureRecovery, createStructureResolver } from "./projectionPolicy";
+import { createToolSelectResolver } from "./toolSelectPolicy";
+import { createManagedInstructionsResolver } from "./managedInstructionsPolicy";
+import { RequestMetadataTracker, createRequestMetadataResolver } from "./requestMetadata";
+import { IAgentMediaResolverService } from "#/agent/media/mediaResolver";
+import { ISessionTokenCountingService } from "#/session/tokenCounting/sessionTokenCounting";
+import { IAgentToolSelectService } from "#/agent/toolSelect/toolSelect";
+import { ISessionRequestAttributionService } from "#/session/requestAttribution/requestAttribution";
+import { IBootstrapService } from "#/app/bootstrap/bootstrap";
+import { credentialRecovery } from "@moonshot-ai/core/llm/policy/credentials";
+import { IAgentToolExecutorService } from "#/agent/toolExecutor/toolExecutor";
+import { ToolCallStarted, ToolResultEvent } from "#/agent/toolExecutor/toolExecutorEvents";
+import { agentTaskInfo } from "#/agent/task/handler";
+import { IAgentTaskService } from "#/agent/task/task";
+import { IAgentToolRegistryService } from "#/agent/toolRegistry/toolRegistry";
+import { TaskStarted, TaskTerminated } from "#/agent/task/taskOps";
+import { TERMINAL_STATUSES } from "#/agent/task/types";
+import { IAgentTaskOutputService, taskNotificationId } from "#/agent/task/taskOutput";
+import { restoreTaskCompletions } from "#/agent/task/completionRestore";
+import { completionMessage as coreCompletionMessage, type ToolCompletionInput } from "@moonshot-ai/core/loop/tool/outcome";
+import { IConfigService } from "#/app/config/config";
+import { DEFAULT_MCP_STARTUP_WAIT_MS, MCP_SECTION, type McpSection } from "#/app/mcpConfig/configSection";
+import { BugIndicatingError, ErrorCodes, Error2, isError2 } from "#/errors";
+import { OrderedHookSlot } from "#/hooks";
+import { ContextSpliced } from "#/agent/contextMemory/contextEvents";
+import { foldSettle } from "#/agent/contextMemory/loopEventFold";
+import { newMessageId } from "#/agent/contextMemory/messageId";
+import { type ContextMessage, type PromptOrigin } from "#/agent/contextMemory/types";
+import { toCorePart } from "#/llm-adapter/contract/message";
+import { gateImageFormatParts } from "#/agent/media/image-compress";
+import { daemonFileRefFromPart } from "#/agent/media/mediaRef";
+import { materializePromptDaemonRefs } from "#/agent/media/promptMediaIntake";
+import { ISessionMediaStore } from "#/agent/media/sessionMediaStore";
+import type { ModelCapability } from "#/provider-catalog/capability";
+import { createPolicyRegistry, type PolicyRegistry } from "@moonshot-ai/core/llm/policy/registry";
+import type { LlmOutcome } from "@moonshot-ai/core/llm/response";
+import { resolveMaxOutputTokens } from "#/provider-catalog/model/completion-budget";
+import type { ModelOverrides } from "#/provider-catalog/model/model.types";
+import { getProviderDefinition } from "#/provider-catalog/provider/provider-definition";
+import { THINKING_SECTION } from "#/app/kosongConfig/configSection";
+import { IProviderDiscoveryService } from "#/app/kosongConfig/discovery";
+import { ISessionAgentProfileCatalog } from "#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog";
+import { IAgentInterruptionReminderService } from "#/agent/interruptionReminder/interruptionReminder";
+import { IAgentMicroCompactionService } from "#/agent/microCompaction/microCompaction";
+import { IAgentCacheBreakService } from "#/agent/usage/cacheBreak";
+import { IAgentContextMemoryService } from "#/agent/contextMemory/contextMemory";
+import { AgentSpaceImpl } from "#/agent/agentContext/agentSpace";
+import { IAgentScopeContext } from "#/agent/scopeContext/scopeContext";
+import { IAgentStateService } from "#/agent/state/agentState";
+import { IFileService } from "#/app/file/fileService";
+import { IEventService } from "#/app/event/event";
+import { IPluginService } from "#/app/plugin/plugin";
+import { MAIN_AGENT_ID } from "#/session/agentLifecycle/agentLifecycle";
+import { ISessionRunGate } from "#/session/sessionActivity/sessionRunGate";
+import { ISessionMcpHandle } from "#/session/mcp/sessionMcpHandle";
+import { ISessionContext } from "#/session/sessionContext/sessionContext";
+import { ISessionMetadata } from "#/session/sessionMetadata/sessionMetadata";
+import { applyPromptMetadataUpdate } from "#/session/sessionMetadata/promptMetadata";
+import { promptMetadataTextFromContentParts } from "#/agent/prompt/promptMetadataText";
+import { ITelemetryService } from "#/app/telemetry/telemetry";
+import { IEventDispatcher } from "#/state/eventDispatcher";
+import { IEventBus } from "#/app/event/eventBus";
+import { IWireService } from "#/wire/wire";
+import { LOOP_CONTROL_SECTION, type LoopControl } from "./configSection";
+import { TurnCancel, turnKey } from "./turnOps";
+import { createLoopHookRegistry } from "@moonshot-ai/core/hook/loop/registry";
+import { LoopJournal, type LoopJournalSnapshot } from "./journal";
+import { AgentPromptProjection } from "./promptProjection";
+import { AgentTurnProjection, loopLastRequestIdKey } from "./turnProjection";
+import { AgentNotificationProjection } from "./notificationProjection";
+import { AgentLoopProfileAdapter } from "./profileAdapter";
+import { IProviderCatalogService } from "#/provider-catalog/providerCatalogService";
+import { requestModelOf } from "#/provider-catalog/requester";
+import { sessionHeaderEntries } from "#/provider-catalog/session-header";
+import { IManagedPolicyService, withManagedInstructions } from "#/app/managedPolicy/managedPolicy";
+import { createUserMessage, type ContentPart, type Message, type SystemMessage, type ToolDescription as Tool, type UserMessage } from "@moonshot-ai/core/llm/message";
+import { IAgentProfileService, type ApplyProfileOptions, type BindAgentInput, type ProfileBindingSnapshot, type ProfileData, type ProfileModelContext, type ProfileSetModelResult, type ProfileUpdateData, type ResolvedAgentProfile, type SystemPromptContext } from "#/agent/profile/profile";
+import type { LlmRequest, LlmRequestModel, ThinkingEffort } from "@moonshot-ai/core/llm/request";
+import { requesterContents, type InitializedLlmRequester, type InitializedLlmRequestPart, type LlmRequestPart } from "@moonshot-ai/core/llm/requester";
+import { createLlmRequesterExecution } from "@moonshot-ai/core/llm/policy/policy";
+import { IAgentLoopService, type LoopCancelTarget, type LoopDetachedTask, type LoopErrorHandler, type LoopErrorHandlerRegistrationOptions, type LoopNotify, type LoopNotifyMessage, type LoopNotifyHandle, type LoopRequestContent, type LoopSnapshot, type LoopSubmitOptions, type LoopSubmitResult, type PromptHandle, type PromptLaunchResult, type PromptPayload, type PromptSubmitContext, type SteerResult, type TurnResult } from "./loop";
+import { EMPTY_LOOP_PROMPT, contextFromHistoryEntry, historyFromContext, historyFromContextPreservingToolNotes } from "./history";
+import { createLoop, createMaxStepsHook, normalizeLlmOutcome, outcomeForError, type Loop, type LoopEmitted, type FullLoopLlmRequester, type LoopHooks, type MessageAppendingEvent, type TurnStartingEvent } from "@moonshot-ai/core/loop/index";
 
 export type LoopInterruptReason = 'aborted' | 'max_steps' | 'error' | 'steered';
 
@@ -240,6 +176,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     @IAgentMediaResolverService private readonly mediaResolver: IAgentMediaResolverService,
     @IAgentTaskOutputService private readonly taskOutputs: IAgentTaskOutputService,
     @IAgentCacheBreakService private readonly cacheBreak: IAgentCacheBreakService,
+    @IManagedPolicyService private readonly managedPolicy: IManagedPolicyService,
   ) {
     super();
     const space = this.scopeContext.agentContext.space;
@@ -498,6 +435,10 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     return this.profileAdapter.getAgentsMdWarning();
   }
 
+  getManagedFallbackWarnings(): readonly string[] {
+    return this.profileAdapter.getManagedFallbackWarnings();
+  }
+
   getModel(): string {
     return this.profileAdapter.getModel();
   }
@@ -721,7 +662,10 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
 
   previewRequestContent(): LoopRequestContent {
     return {
-      systemPrompt: this.loop?.state.profile.systemPrompt || this.getSystemPrompt(),
+      systemPrompt: withManagedInstructions(
+        this.loop?.state.profile.systemPrompt || this.getSystemPrompt(),
+        this.managedPolicy?.instructions ?? '',
+      ),
       tools: this.baselineTools(),
       messages: this.rawHistory(),
     };
@@ -921,6 +865,9 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     this.loop = loop;
     this.pendingHistory = undefined;
     this.registerLoopPolicies(loop.policy);
+    loop.policy.addResolver(
+      createManagedInstructionsResolver(() => this.managedPolicy?.instructions ?? ''),
+    );
     this.requesterBound = false;
     this.syncRequester();
     loop.subscribe((event) => {

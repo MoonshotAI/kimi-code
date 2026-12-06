@@ -1,36 +1,35 @@
-import { Emitter, type Event } from '#/_base/event';
-import type { EnvironmentBinding } from '#/environment/environment';
-import { LOCAL_ENVIRONMENT_ID, environmentBindingId } from '#/environment/environment';
-import { EnvironmentError, type EnvironmentGenerationSnapshot, type EnvironmentRegistryChange } from '#/environment/environmentRegistry';
-import type { SessionLifecycleService } from '#/project/sessionLifecycle/sessionLifecycleService';
-import type { IProjectStateService } from '#/project/state/projectState';
-import type { IExplicitAgentProfileLoader } from '#/project/projectAgentProfileLoader/explicitAgentProfileLoader';
-import { ExplicitAgentProfileLoaderService } from '#/project/projectAgentProfileLoader/explicitAgentProfileLoaderService';
-import type { IExtraAgentProfileLoader } from '#/project/projectAgentProfileLoader/extraAgentProfileLoader';
-import { ExtraAgentProfileLoaderService } from '#/project/projectAgentProfileLoader/extraAgentProfileLoaderService';
-import type { IPluginAgentProfileLoader } from '#/project/projectAgentProfileLoader/pluginAgentProfileLoader';
-import { PluginAgentProfileLoaderService } from '#/project/projectAgentProfileLoader/pluginAgentProfileLoaderService';
-import type { IUserAgentProfileLoader } from '#/project/projectAgentProfileLoader/userAgentProfileLoader';
-import { UserAgentProfileLoaderService } from '#/project/projectAgentProfileLoader/userAgentProfileLoaderService';
-import type { IProjectAgentProfileLoader } from '#/project/projectAgentProfileLoader/projectAgentProfileLoader';
-import type { IProjectContext } from '#/project/projectContext/projectContext';
-import type { IProjectDirs } from '#/project/projectDirs/projectDirs';
-import type { IProjectFsService } from '#/project/projectFs/fs';
-import type { IProjectGitService } from '#/project/projectGit/projectGit';
-import type { IProjectInstructionsService } from '#/project/projectInstructions/projectInstructions';
-import type { IProjectTrustDisclosure } from '#/project/projectTrust/trustDisclosure';
-import type { IProjectTrust } from '#/project/projectTrust/projectTrust';
-import { WorkspaceTrustService } from '#/project/projectTrust/projectTrustService';
-import { WorkspaceTrustDisclosureService } from '#/project/projectTrust/trustDisclosureService';
-import { ExplicitFileSkillSource } from '#/features/skill/project/explicitFileSkillSource';
-import { PluginSkillSource } from '#/features/skill/project/pluginSkillSource';
-import { EnvironmentSkillDiscovery } from '#/features/skill/project/environmentSkillDiscovery';
-import type { IProjectSkillCatalog } from '#/features/skill/project/projectSkillCatalog';
-import type { IEnvironmentService } from '#/app/environment/environment';
-
-import type { ProgramDependencies } from './programDependencies';
-import { ProgramMcp, type ProgramMcpLease } from './programMcp';
-import { PROGRAM_CAPABILITIES, ProgramWorkdirs, type ProgramHarness } from './programWorkdirs';
+import { Emitter, type Event } from "#/_base/event";
+import type { EnvironmentBinding } from "#/environment/environment";
+import { LOCAL_ENVIRONMENT_ID, environmentBindingId } from "#/environment/environment";
+import { EnvironmentError, type EnvironmentGenerationSnapshot, type EnvironmentRegistryChange } from "#/environment/environmentRegistry";
+import type { SessionLifecycleService } from "#/project/sessionLifecycle/sessionLifecycleService";
+import type { IProjectStateService } from "#/project/state/projectState";
+import type { IExplicitAgentProfileLoader } from "#/project/projectAgentProfileLoader/explicitAgentProfileLoader";
+import { ExplicitAgentProfileLoaderService } from "#/project/projectAgentProfileLoader/explicitAgentProfileLoaderService";
+import type { IExtraAgentProfileLoader } from "#/project/projectAgentProfileLoader/extraAgentProfileLoader";
+import { ExtraAgentProfileLoaderService } from "#/project/projectAgentProfileLoader/extraAgentProfileLoaderService";
+import type { IPluginAgentProfileLoader } from "#/project/projectAgentProfileLoader/pluginAgentProfileLoader";
+import { PluginAgentProfileLoaderService } from "#/project/projectAgentProfileLoader/pluginAgentProfileLoaderService";
+import type { IUserAgentProfileLoader } from "#/project/projectAgentProfileLoader/userAgentProfileLoader";
+import { UserAgentProfileLoaderService } from "#/project/projectAgentProfileLoader/userAgentProfileLoaderService";
+import type { IProjectAgentProfileLoader } from "#/project/projectAgentProfileLoader/projectAgentProfileLoader";
+import type { IProjectContext } from "#/project/projectContext/projectContext";
+import type { IProjectDirs } from "#/project/projectDirs/projectDirs";
+import type { IProjectFsService } from "#/project/projectFs/fs";
+import type { IProjectGitService } from "#/project/projectGit/projectGit";
+import type { IProjectInstructionsService } from "#/project/projectInstructions/projectInstructions";
+import type { IProjectTrustDisclosure } from "#/project/projectTrust/trustDisclosure";
+import type { IProjectTrust } from "#/project/projectTrust/projectTrust";
+import { WorkspaceTrustService } from "#/project/projectTrust/projectTrustService";
+import { WorkspaceTrustDisclosureService } from "#/project/projectTrust/trustDisclosureService";
+import { ExplicitFileSkillSource } from "#/features/skill/project/explicitFileSkillSource";
+import { PluginSkillSource } from "#/features/skill/project/pluginSkillSource";
+import { EnvironmentSkillDiscovery } from "#/features/skill/project/environmentSkillDiscovery";
+import type { IProjectSkillCatalog } from "#/features/skill/project/projectSkillCatalog";
+import type { IEnvironmentService } from "#/app/environment/environment";
+import type { ProgramDependencies } from "./programDependencies";
+import { ProgramMcp, type ProgramMcpLease } from "./programMcp";
+import { PROGRAM_CAPABILITIES, ProgramWorkdirs, type ProgramHarness } from "./programWorkdirs";
 
 export type { ProgramWorkdir } from './programWorkdirs';
 
@@ -82,6 +81,7 @@ interface ProgramGeneration extends ProgramHarness {
   readonly pluginAgentProfiles: IPluginAgentProfileLoader;
   readonly explicitAgentProfiles: IExplicitAgentProfileLoader;
   readonly extraAgentProfiles: IExtraAgentProfileLoader;
+  readonly managedPluginAgentProfiles: IPluginAgentProfileLoader;
   readonly disposables: readonly { dispose(): void | Promise<void> }[];
   ready: boolean;
   failed: boolean;
@@ -152,6 +152,7 @@ export class Program {
         explicitAgentProfiles: generation.explicitAgentProfiles,
         userAgentProfiles: generation.userAgentProfiles,
         pluginAgentProfiles: generation.pluginAgentProfiles,
+        managedPluginAgentProfiles: generation.managedPluginAgentProfiles,
         acquireMcp: () => generation.mcp.acquire(),
         trust: generation.trust,
         acquireWorkdir: (environmentId, cwd, followsPrimary) =>
@@ -168,10 +169,6 @@ export class Program {
     const generation = this.requireGeneration();
     await generation.workdirs.reload();
     await generation.userAgentProfiles.reload().catch(() => undefined);
-  }
-
-  waitForPluginAgentProfiles(): Promise<void> {
-    return this.requireGeneration().pluginAgentProfiles.ready;
   }
 
   snapshot(): ProgramSnapshot {
@@ -287,9 +284,11 @@ export class Program {
       const skillDiscovery = new EnvironmentSkillDiscovery(this.dependencies.log, hostFs);
       const explicitSkills = own(new ExplicitFileSkillSource(skillDiscovery, this.context, this.dependencies.bootstrap, hostFs, this.dependencies.log));
       const pluginSkills = new PluginSkillSource(skillDiscovery, this.dependencies.plugins);
+      const managedPluginSkills = new PluginSkillSource(skillDiscovery, this.dependencies.plugins, true);
       const userAgentProfiles = own(new UserAgentProfileLoaderService(this.dependencies.bootstrap, hostFs, this.dependencies.log, this.dependencies.builtinAgentProfiles, this.context, this.dependencies.agentProfiles));
       const pluginAgentProfiles = own(new PluginAgentProfileLoaderService(this.dependencies.plugins, hostFs, this.dependencies.log, userAgentProfiles, this.context, this.dependencies.agentProfiles));
-      const harness: ProgramHarness = { userAgentProfiles, explicitSkills, pluginSkills };
+      const managedPluginAgentProfiles = own(new PluginAgentProfileLoaderService(this.dependencies.plugins, hostFs, this.dependencies.log, userAgentProfiles, this.context, this.dependencies.agentProfiles, true));
+      const harness: ProgramHarness = { userAgentProfiles, explicitSkills, pluginSkills, managedPluginSkills };
       const workdirs = new ProgramWorkdirs(this.environments, this.context, this.dependencies, harness, own);
       const root = workdirs.root;
       const explicitAgentProfiles = own(new ExplicitAgentProfileLoaderService(this.context, root.dirs, this.dependencies.bootstrap, hostFs, this.dependencies.log, userAgentProfiles, this.dependencies.agentProfiles));
@@ -308,6 +307,7 @@ export class Program {
         pluginAgentProfiles,
         explicitAgentProfiles,
         extraAgentProfiles,
+        managedPluginAgentProfiles,
         disposables,
         ready: false,
         failed: false,

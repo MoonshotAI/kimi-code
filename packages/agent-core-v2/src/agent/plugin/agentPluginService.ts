@@ -1,25 +1,24 @@
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
-import { Service } from '#/_base/di/service';
-import { ILogService } from '#/_base/log/log';
-import { escapeXmlAttr } from '#/_base/utils/xml-escape';
-import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
-import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { IAgentStateService } from '#/agent/state/agentState';
-import { IPluginService } from '#/app/plugin/plugin';
-import type { EnabledPluginSessionStart, PluginMutation } from '#/app/plugin/types';
-import { LifecycleScope } from '#/app/scopes';
-import { IAgentReminderService } from '#/features/reminder/reminderService';
-import { systemReminderContent } from '#/features/reminder/systemReminder';
-import type { ContextInjectionContext } from '#/features/reminder/types';
-import { PLUGIN_SKILL_SOURCE_ID } from '#/features/skill/catalog/skillSource';
-import type { SkillCatalog, SkillDefinition } from '#/features/skill/catalog/types';
-import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
-import { ISessionContext } from '#/session/sessionContext/sessionContext';
-import { IEventDispatcher } from '#/state/eventDispatcher';
-import { defineState } from '#/state/state';
-
-import { IAgentPluginService } from './agentPlugin';
-import { PluginSessionStartEvent, pluginSessionStartSnapshotKey } from './agentPluginOps';
+import { ScopeActivation, registerScopedService } from "#/_base/di/scope";
+import { Service } from "#/_base/di/service";
+import { ILogService } from "#/_base/log/log";
+import { escapeXmlAttr } from "#/_base/utils/xml-escape";
+import { IAgentContextMemoryService } from "#/agent/contextMemory/contextMemory";
+import { IAgentScopeContext } from "#/agent/scopeContext/scopeContext";
+import { IAgentStateService } from "#/agent/state/agentState";
+import { IPluginService } from "#/app/plugin/plugin";
+import type { EnabledPluginSessionStart, PluginMutation } from "#/app/plugin/types";
+import { LifecycleScope } from "#/app/scopes";
+import { IAgentReminderService } from "#/features/reminder/reminderService";
+import { systemReminderContent } from "#/features/reminder/systemReminder";
+import type { ContextInjectionContext } from "#/features/reminder/types";
+import { PLUGIN_SKILL_SOURCE_ID, MANAGED_PLUGIN_SKILL_SOURCE_ID } from "#/features/skill/catalog/skillSource";
+import type { SkillCatalog, SkillDefinition } from "#/features/skill/catalog/types";
+import { ISessionSkillCatalog } from "#/features/skill/session/skillCatalog";
+import { ISessionContext } from "#/session/sessionContext/sessionContext";
+import { IEventDispatcher } from "#/state/eventDispatcher";
+import { defineState } from "#/state/state";
+import { IAgentPluginService } from "./agentPlugin";
+import { PluginSessionStartEvent, pluginSessionStartSnapshotKey } from "./agentPluginOps";
 
 const SESSION_START_INJECTION_VARIANT = 'plugin_session_start';
 
@@ -81,7 +80,9 @@ export class AgentPluginService extends Service implements IAgentPluginService {
     );
     this._register(
       this.skillCatalog.onDidChange((sourceId) => {
-        if (sourceId !== PLUGIN_SKILL_SOURCE_ID) return;
+        if (sourceId !== PLUGIN_SKILL_SOURCE_ID && sourceId !== MANAGED_PLUGIN_SKILL_SOURCE_ID) {
+          return;
+        }
         if (this.pendingMutationCatalogChanges > 0) {
           this.pendingMutationCatalogChanges--;
           return;

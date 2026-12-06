@@ -1633,6 +1633,23 @@
                           },
                           "type": "object"
                         },
+                        "warnings": {
+                          "items": {
+                            "properties": {
+                              "domain": {
+                                "type": "string"
+                              },
+                              "message": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "message"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
                         "yolo": {
                           "type": "boolean"
                         }

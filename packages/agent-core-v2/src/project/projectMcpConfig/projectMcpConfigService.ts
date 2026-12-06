@@ -1,42 +1,30 @@
-import { dirname } from 'pathe';
-
-import { Disposable, type IDisposable } from '#/_base/di/lifecycle';
-import { AsyncEmitter, Emitter } from '#/_base/event';
-import { ILogService } from '#/_base/log/log';
-import { subtreeWatchFilter } from '#/_base/utils/paths';
-import { TimeoutTimer } from '#/_base/utils/timer';
-import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { IConfigService } from '#/app/config/config';
-import {
-  loadMcpConfigLayers,
-  mergeMcpServerEntries,
-  resolveMcpJsonPaths,
-} from '#/app/mcpConfig/configLoader';
-import { MCP_SECTION, mcpTunablesFromSection, type McpSection } from '#/app/mcpConfig/configSection';
-import { IMcpConfigStore } from '#/app/mcpConfig/configStore';
-import { IPluginService } from '#/app/plugin/plugin';
-import type { McpServerConfig } from '#/mcpCore/config-schema';
-import type { McpServerConfigEntry } from '#/mcpCore/config-override';
-import { IHostFileSystem } from '#/os/interface/hostFileSystem';
-import { IProjectDirs } from '#/project/projectDirs/projectDirs';
-import { IProjectTrust } from '#/project/projectTrust/projectTrust';
-import { watch, watchCandidates } from '#human/utils/watch';
-
-import {
-  IProjectMcpConfigService,
-  MCP_PROJECT_SOURCE_IDS,
-  type McpProjectSourceId,
-  type McpServersChangeEvent,
-  type McpSourceServersChangeEvent,
-  type McpTunables,
-} from './projectMcpConfig';
+import { dirname } from "pathe";
+import { Disposable, type IDisposable } from "#/_base/di/lifecycle";
+import { AsyncEmitter, Emitter } from "#/_base/event";
+import { ILogService } from "#/_base/log/log";
+import { subtreeWatchFilter } from "#/_base/utils/paths";
+import { TimeoutTimer } from "#/_base/utils/timer";
+import { IBootstrapService } from "#/app/bootstrap/bootstrap";
+import { IConfigService } from "#/app/config/config";
+import { MANAGED_MCP_SOURCE_ID } from "#/app/managedPolicy/managedPolicy";
+import { MCP_SECTION, mcpTunablesFromSection, type McpSection } from "#/app/mcpConfig/configSection";
+import { IMcpConfigStore } from "#/app/mcpConfig/configStore";
+import { IPluginService } from "#/app/plugin/plugin";
+import type { McpServerConfig } from "#/mcpCore/config-schema";
+import type { McpServerConfigEntry } from "#/mcpCore/config-override";
+import { IHostFileSystem } from "#/os/interface/hostFileSystem";
+import { IProjectDirs } from "#/project/projectDirs/projectDirs";
+import { IProjectTrust } from "#/project/projectTrust/projectTrust";
+import { watch, watchCandidates } from "#human/utils/watch";
+import { loadMcpConfigLayers, mergeMcpServerEntries, resolveMcpJsonPaths } from "#/app/mcpConfig/configLoader";
+import { IProjectMcpConfigService, MCP_PROJECT_SOURCE_IDS, type McpProjectSourceId, type McpServersChangeEvent, type McpSourceServersChangeEvent, type McpTunables } from "./projectMcpConfig";
 
 const WATCH_DEBOUNCE_MS = 200;
 
-type SourceEntriesMap = Record<McpProjectSourceId, Record<string, McpServerConfigEntry>>;
+type SourceEntriesMap = Record<McpProjectSourceId, Readonly<Record<string, McpServerConfigEntry>>>;
 
 function emptySourceEntries(): SourceEntriesMap {
-  return { plugin: {}, user: {}, 'project-root': {}, workspace: {} };
+  return { plugin: {}, user: {}, 'project-root': {}, workspace: {}, 'managed-plugin': {} };
 }
 
 export class WorkspaceMcpConfigService extends Disposable implements IProjectMcpConfigService {
@@ -158,7 +146,9 @@ export class WorkspaceMcpConfigService extends Disposable implements IProjectMcp
     });
     const next = emptySourceEntries();
     next.plugin = this.layers.plugin;
+    next['managed-plugin'] = this.layers['managed-plugin'];
     for (const layer of fileLayers) {
+      if (layer.sourceId === MANAGED_MCP_SOURCE_ID) continue;
       next[layer.sourceId] = layer.servers;
     }
     return next;
@@ -167,11 +157,13 @@ export class WorkspaceMcpConfigService extends Disposable implements IProjectMcp
   private async initialize(publish = false): Promise<void> {
     await this.config.ready;
     const trusted = await this.trust.get();
-    const [layers, pluginServers] = await Promise.all([
+    const [layers, pluginServers, managedPluginServers] = await Promise.all([
       this.loadLayers(trusted),
       this.plugins.enabledMcpServers(),
+      this.plugins.enabledManagedMcpServers(),
     ]);
     layers.plugin = pluginServers;
+    layers['managed-plugin'] = managedPluginServers;
     this.initializationComplete = true;
     if (publish) {
       await this.publishIfChanged(layers);
@@ -269,8 +261,15 @@ export class WorkspaceMcpConfigService extends Disposable implements IProjectMcp
   private async reloadPluginServers(): Promise<void> {
     await this.ready;
     await this.mutate(async () => {
-      const fresh = await this.plugins.enabledMcpServers();
-      const layers: SourceEntriesMap = { ...this.layers, plugin: fresh };
+      const [fresh, managedFresh] = await Promise.all([
+        this.plugins.enabledMcpServers(),
+        this.plugins.enabledManagedMcpServers(),
+      ]);
+      const layers: SourceEntriesMap = {
+        ...this.layers,
+        plugin: fresh,
+        'managed-plugin': managedFresh,
+      };
       await this.publishIfChanged(layers);
     });
   }

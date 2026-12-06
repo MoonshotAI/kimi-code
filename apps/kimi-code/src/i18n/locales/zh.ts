@@ -5,6 +5,8 @@ export default {
     // ── errorCodes: generated skeleton ───────────────────────────────────────────
     sessionOccupied: '该会话正在另一个客户端中打开，请先在那里关闭，或等待它释放会话。',
     sessionStale: '该会话在另一个客户端中被更新，已重新加载后再试。',
+    managedPolicyBlocked: '已被组织策略拦截',
+    managedPolicyInvalid: '组织策略无效',
     // agent.already_exists
     agentAlreadyExists: '智能体 "{{agentId}}" 已存在',
     // goal.already_exists
@@ -1382,6 +1384,9 @@ export default {
 
       massWriteToHome: '写入工作区之外',
     },
+    pluginSource: {
+      managed: '组织托管',
+    },
     dialogs: {
       modelSwitchConfirm: {
         title: '切换模型？',
@@ -2079,6 +2084,7 @@ export default {
         marketplaceTierCurated: '精选插件',
         marketplaceTierUnknown: '插件',
         mcpNavHint: ' ↑↓ 导航 · Enter/Space 启用/禁用 · Esc 取消',
+        mcpNavHintManaged: ' ↑↓ 导航 · 由组织托管（只读） · Esc 取消',
         actionsSection: '操作',
         tabInstalled: '已安装',
         tabOfficial: '官方',
@@ -2092,9 +2098,11 @@ export default {
           '⚠️ 这是 Kimi 未审核的第三方插件。它可能捆绑 MCP 服务器、技能或可运行代码并访问工作区的文件。仅在信任来源时安装。',
         mcpEnable: 'Enter/Space 启用',
         mcpDisable: 'Enter/Space 禁用',
+        mcpManaged: '由组织托管',
         webBridgeDescription: '从 Kimi Code 控制你的真实浏览器——导航、点击、输入和截图',
         statusEnabled: '已启用',
         statusDisabled: '已禁用',
+        statusManaged: '组织托管',
         panelTitle: '插件',
         mcpServersTitle: 'MCP 服务器 · {{name}}',
         mcpServersSection: 'MCP 服务器（{{enabled}}/{{total}} 已启用）',
@@ -2103,6 +2111,8 @@ export default {
         countInstalled: '已安装 {{count}} 个',
         tabHintInstalled:
           ' Tab 切换 · Space 开关 · D 删除 · M MCP · {{enterAction}} · I 详情 · R 重载 · Esc 取消',
+        tabHintInstalledManaged:
+          ' Tab 切换 · ↑↓ 导航 · Enter 详情 · M MCP · I 详情 · R 重载 · Esc 取消',
         tabHintCustom: ' Tab 切换 · Enter 安装 · Esc 取消',
         tabHintMarketplace: ' Tab 切换 · ↑↓ 导航 · Enter 打开/安装 · Esc 取消',
         loadingMarketplace: '正在加载市场…',
@@ -3430,11 +3440,13 @@ export default {
         installHint: '运行 /plugins 安装一个。',
         enabled: '已启用',
         disabled: '已禁用',
+        managed: '组织托管',
         status: '状态：',
         statePrefix: ' | 状态：',
         trust: '信任：',
         officialDescription: '（Kimi 构建并维护）',
         curatedDescription: '（Kimi 审核，上游维护）',
+        managedDescription: '（组织托管，只读）',
         source: '来源：',
         root: '根目录：',
         github: 'GitHub：',
@@ -3451,6 +3463,7 @@ export default {
         skills: '技能（{{count}}）：',
         mcpServers: 'MCP 服务器（{{enabled}}/{{total}} 已启用）：',
         mcpHint: '默认已启用；使用 /plugins mcp disable {{id}} <server> 禁用。',
+        mcpHintManaged: '由你的组织托管；MCP 服务器无法开关。',
         skillsLabel: '技能：',
         mcpCount: '{{enabled}}/{{total}} mcp',
         diagnostics: '诊断：',

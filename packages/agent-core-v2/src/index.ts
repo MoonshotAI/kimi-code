@@ -1,3 +1,4 @@
+import '#/app/managedPolicy/managedPolicyService';
 export * from '#/_base/di/descriptors';
 export * from '#/_base/di/errors';
 export * from '#/_base/di/graph';
@@ -321,6 +322,9 @@ export * from '#/app/plugin/pluginService';
 export * from '#/app/capability/capability';
 export * from '#/app/capability/capabilityEvents';
 export * from '#/app/capability/capabilityService';
+export * from '#/app/managedPolicy/managedPolicy';
+export * from '#/app/managedPolicy/errors';
+export * from '#/app/managedPolicy/trust';
 export * from '#/app/capability/errors';
 export * from '#/app/capability/types';
 export * from '#/app/feature/featureManager';

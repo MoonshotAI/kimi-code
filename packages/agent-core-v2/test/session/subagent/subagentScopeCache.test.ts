@@ -44,6 +44,7 @@ import { EventBusService } from '#/app/event/eventBusService';
 import { IFlagService } from '#/app/flag/flag';
 import { IProviderDiscoveryService } from '#/app/kosongConfig/discovery';
 import { createMcpOAuthStore } from '#/app/mcpConfig/oauthStore';
+import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { IPluginService } from '#/app/plugin/plugin';
 import { LifecycleScope } from '#/app/scopes';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
@@ -108,6 +109,7 @@ import { restoreEnvs, setEnv } from '#test/helpers/stubs';
 import { waitForAssertion, waitUntil } from '#test/helpers/waitFor';
 
 import { stubAgentContext } from '../../agent/agentContext/stubs';
+import { stubManagedPolicyService } from '../../app/managedPolicy/stubs';
 import { stubProviderDiscovery } from '../../stubs';
 
 const noopLog = {
@@ -425,6 +427,7 @@ describe('SessionSubagentScopeCacheService', () => {
       setWorkDir: () => {},
     } as unknown as ISessionWorkspaceContext);
     ix.stub(IPluginService, pluginServiceStub);
+    ix.stub(IManagedPolicyService, stubManagedPolicyService());
     ix.stub(IProviderDiscoveryService, stubProviderDiscovery());
     ix.stub(IConfigService, {
       ready: Promise.resolve(),

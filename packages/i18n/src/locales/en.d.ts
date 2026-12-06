@@ -1,6 +1,8 @@
 export declare const en: {
   readonly errors: {
     readonly configInvalid: 'Invalid configuration';
+    readonly managedPolicyBlocked: 'Blocked by organization policy';
+    readonly managedPolicyInvalid: 'Invalid organization policy';
     readonly sessionNotFound: 'Session not found';
     readonly sessionAlreadyExists: 'Session already exists';
     readonly sessionIdInvalid: 'Invalid session id';

@@ -1,6 +1,6 @@
-import { createDecorator } from '#/_base/di/instantiation';
-import type { Event } from '#/_base/event';
-import type { PermissionMode } from '#/agent/permissionPolicy/types';
+import { createDecorator } from "#/_base/di/instantiation";
+import type { Event } from "#/_base/event";
+import type { PermissionMode } from "#/agent/permissionPolicy/types";
 
 export interface PermissionModeChangedContext {
   readonly mode: PermissionMode;
@@ -11,6 +11,7 @@ export interface IAgentPermissionModeService {
   readonly _serviceBrand: undefined;
 
   readonly mode: PermissionMode;
+  alignMode?(configuredDefault?: PermissionMode): void;
   setMode(mode: PermissionMode): void;
   setModeAndBroadcast(mode: PermissionMode): void;
 

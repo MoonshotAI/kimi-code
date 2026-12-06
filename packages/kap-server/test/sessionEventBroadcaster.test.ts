@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, jest, spyOn } from 'bun:test';
-import { IConfigService } from '@moonshot-ai/agent-core-v2/app/config/config';
 import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -25,6 +24,7 @@ import {
   IAgentScopeContext,
   IAgentTodoService,
   IAgentToolPolicyService,
+  IConfigService,
   IEventBus,
   IEventService,
   ITelemetryService,

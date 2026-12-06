@@ -13,6 +13,7 @@ import { Event } from '#/_base/event';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import { IFeatureManager } from '#/app/feature/featureManager';
+import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { FeatureManagerService } from '#/app/feature/featureManagerService';
 import { IPluginService } from '#/app/plugin/plugin';
 import { LifecycleScope } from '#/app/scopes';
@@ -63,6 +64,10 @@ describe('ExternalHooksFeature — assembly (src/features/externalHooks)', () =>
       [
         IPluginService,
         { _serviceBrand: undefined, enabledHooks: async () => [], onDidReload: Event.None },
+      ],
+      [
+        IManagedPolicyService,
+        { _serviceBrand: undefined, ready: Promise.resolve(), onDidReload: Event.None, managedHooks: [] },
       ],
       [IHostProcessService, { _serviceBrand: undefined }],
       [ITelemetryService, noopTelemetryService],

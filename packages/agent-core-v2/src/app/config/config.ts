@@ -1,7 +1,6 @@
-import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
-import type { Event } from '#/_base/event';
-
-import { isPlainObject } from './configPure';
+import { createDecorator, type ServiceIdentifier } from "#/_base/di/instantiation";
+import type { Event } from "#/_base/event";
+import { isPlainObject } from "./configPure";
 
 export interface ConfigSchema<T> {
   parse(value: unknown): T;
@@ -195,6 +194,7 @@ export interface ConfigInspectValue<T = unknown> {
   readonly envValue: T | undefined;
   readonly userValue: T | undefined;
   readonly memoryValue: T | undefined;
+  readonly managedValue?: T;
 }
 
 export interface ConfigReplaceSectionsOptions {

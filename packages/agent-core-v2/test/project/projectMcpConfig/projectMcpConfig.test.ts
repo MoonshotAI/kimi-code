@@ -113,6 +113,16 @@ describe('WorkspaceMcpConfigService', () => {
         reg.defineInstance(IProjectDirs, primaryDirs);
         reg.definePartialInstance(IPluginService, {
           enabledMcpServers: async () => pluginServers,
+          enabledManagedMcpServers: () => Promise.resolve({}),
+          mcpServerEntries: () =>
+            Promise.resolve(
+              Object.entries(pluginServers).map(([name, config]) => ({
+                name,
+                config,
+                pluginId: 'plugin',
+                serverName: name,
+              })),
+            ),
           onDidReload: pluginReloads.event,
         });
         reg.defineInstance(ILogService, log);

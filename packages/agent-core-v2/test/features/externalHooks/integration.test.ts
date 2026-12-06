@@ -44,6 +44,7 @@ import {
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { type ConfigSectionChangedEvent, IConfigService } from '#/app/config/config';
+import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 import { AgentEventBusView, EventBusService } from '#/app/event/eventBusService';
 import { IPluginService } from '#/app/plugin/plugin';
@@ -1011,8 +1012,10 @@ describe('IExternalHooksRunnerService integration', () => {
           });
           reg.definePartialInstance(IPluginService, {
             enabledHooks: async () => [],
+            enabledManagedHooks: () => Promise.resolve([]),
             onDidReload: Event.None as IPluginService['onDidReload'],
           });
+          reg.definePartialInstance(IManagedPolicyService, {});
           reg.defineInstance(IAgentContextMemoryService, context);
           reg.defineInstance(IAgentLoopService, loop);
           registerAgentEventBus(reg);
@@ -1332,9 +1335,11 @@ describe('IExternalHooksRunnerService integration', () => {
           });
           reg.definePartialInstance(IPluginService, {
             enabledHooks: async () => [],
+            enabledManagedHooks: () => Promise.resolve([]),
             onDidReload: Event.None as IPluginService['onDidReload'],
           });
           reg.defineInstance(IHostTimers, createFakeHostTimers());
+          reg.definePartialInstance(IManagedPolicyService, {});
           reg.defineInstance(IBootstrapService, stubBootstrap());
           reg.define(IHostProcessService, HostProcessService);
         },
@@ -1535,9 +1540,11 @@ describe('IExternalHooksRunnerService integration', () => {
           });
           reg.definePartialInstance(IPluginService, {
             enabledHooks: async () => [],
+            enabledManagedHooks: () => Promise.resolve([]),
             onDidReload: Event.None as IPluginService['onDidReload'],
           });
           reg.defineInstance(IHostTimers, createFakeHostTimers());
+          reg.definePartialInstance(IManagedPolicyService, {});
           reg.defineInstance(IBootstrapService, stubBootstrap());
           reg.define(IHostProcessService, HostProcessService);
         },

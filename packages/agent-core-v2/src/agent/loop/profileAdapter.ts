@@ -1,35 +1,15 @@
-import type { IEventDispatcher } from '#/state/eventDispatcher';
-import type { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import type { ITelemetryService } from '#/app/telemetry/telemetry';
-import type { IProviderDiscoveryService } from '#/app/kosongConfig/discovery';
-import type { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
-import type { ThinkingEffort } from '@moonshot-ai/core/llm/request';
-import type { ModelCapability } from '#/provider-catalog/capability';
-import type { InitializedLlmRequestPart } from '@moonshot-ai/core/llm/requester';
-import { DEFAULT_AGENT_PROFILE_NAME } from '#/app/agentProfileCatalog/agentProfileCatalog';
-import {
-  EMPTY_LOOP_PROFILE,
-  ProfileBind,
-  ConfigUpdate,
-  ToolsSetActiveTools,
-  reduceLoopActiveTools,
-  reduceLoopConfigUpdate,
-  reduceLoopProfileBind,
-} from '#/agent/profile/profileOps';
-import {
-  IAgentProfileService,
-  type ApplyProfileOptions,
-  type BindAgentInput,
-  type EffectiveProfileReader,
-  type ProfileBindingSnapshot,
-  type ProfileData,
-  type ProfileModelContext,
-  type ProfileSetModelResult,
-  type ProfileUpdateData,
-  type ResolvedAgentProfile,
-  type SystemPromptContext,
-} from '#/agent/profile/profile';
-import type { LoopJournalSnapshot } from './journal';
+import type { IEventDispatcher } from "#/state/eventDispatcher";
+import type { IAgentScopeContext } from "#/agent/scopeContext/scopeContext";
+import type { ITelemetryService } from "#/app/telemetry/telemetry";
+import type { IProviderDiscoveryService } from "#/app/kosongConfig/discovery";
+import type { ISessionAgentProfileCatalog } from "#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog";
+import type { ThinkingEffort } from "@moonshot-ai/core/llm/request";
+import type { ModelCapability } from "#/provider-catalog/capability";
+import type { InitializedLlmRequestPart } from "@moonshot-ai/core/llm/requester";
+import { DEFAULT_AGENT_PROFILE_NAME } from "#/app/agentProfileCatalog/agentProfileCatalog";
+import type { LoopJournalSnapshot } from "./journal";
+import { EMPTY_LOOP_PROFILE, ProfileBind, ConfigUpdate, ToolsSetActiveTools, reduceLoopActiveTools, reduceLoopConfigUpdate, reduceLoopProfileBind } from "#/agent/profile/profileOps";
+import { IAgentProfileService, type ApplyProfileOptions, type BindAgentInput, type EffectiveProfileReader, type ProfileBindingSnapshot, type ProfileData, type ProfileModelContext, type ProfileSetModelResult, type ProfileUpdateData, type ResolvedAgentProfile, type SystemPromptContext } from "#/agent/profile/profile";
 
 export class AgentLoopProfileAdapter implements EffectiveProfileReader {
   private state: { readonly profile?: ProfileBindingSnapshot; readonly bound: boolean } = { bound: false };
@@ -63,6 +43,10 @@ export class AgentLoopProfileAdapter implements EffectiveProfileReader {
 
   getAgentsMdWarning(): string | undefined {
     return this.profile.getAgentsMdWarning();
+  }
+
+  getManagedFallbackWarnings(): readonly string[] {
+    return this.profile.getManagedFallbackWarnings();
   }
 
   getModel(): string {
@@ -251,6 +235,16 @@ export class AgentLoopProfileAdapter implements EffectiveProfileReader {
   }
 
   async afterRestore(): Promise<void> {
+    const restoredAlias = this.state.profile?.modelAlias;
+    if (restoredAlias !== undefined) {
+      const aligned = this.profile.alignRestoredModel(restoredAlias);
+      if (aligned.violation !== undefined && aligned.modelAlias !== restoredAlias) {
+        this.profile.warnManagedFallback(
+          `Restored model "${restoredAlias}" is blocked by managed policy (${aligned.violation}); using "${aligned.modelAlias}".`,
+        );
+        await this.setModel(aligned.modelAlias);
+      }
+    }
     const modelAlias = this.state.profile?.modelAlias;
     const replacement = modelAlias === undefined ? undefined : this.discovery.retiredModelReplacement(modelAlias);
     if (replacement !== undefined) await this.setModel(replacement).catch(() => {});

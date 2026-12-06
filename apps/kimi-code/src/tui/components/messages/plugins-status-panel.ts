@@ -5,6 +5,7 @@ import { currentTheme } from '#/tui/theme';
 
 import {
   CURATED_BADGE,
+  MANAGED_BADGE,
   OFFICIAL_BADGE,
   THIRD_PARTY_BADGE,
   type PluginTrustLabel,
@@ -31,15 +32,19 @@ export function buildPluginsListLines(input: PluginsListPanelInput): readonly st
     ];
   }
   const renderTrustBadge = (label: PluginTrustLabel): string => {
+    if (label === 'managed') return primary(`[${MANAGED_BADGE}]`);
     if (label === 'official') return success(`[${OFFICIAL_BADGE}]`);
     if (label === 'curated') return primary(`[${CURATED_BADGE}]`);
     return muted(`[${THIRD_PARTY_BADGE}]`);
   };
   const lines: string[] = [];
   for (const plugin of input.plugins) {
-    const enabled = plugin.enabled
-      ? success(t('tui.messages.pluginsStatusPanel.enabled'))
-      : muted(t('tui.messages.pluginsStatusPanel.disabled'));
+    const enabled =
+      plugin.managed === true
+        ? primary(t('tui.messages.pluginsStatusPanel.managed'))
+        : plugin.enabled
+          ? success(t('tui.messages.pluginsStatusPanel.enabled'))
+          : muted(t('tui.messages.pluginsStatusPanel.disabled'));
     const state = plugin.state === 'ok' ? '' : ` [${plugin.state}]`;
     const version = plugin.version ?? '-';
     const diagnostics = plugin.hasErrors
@@ -81,6 +86,9 @@ export function buildPluginsInfoLines(input: PluginsInfoPanelInput): readonly st
     : muted(t('tui.messages.pluginsStatusPanel.disabled'));
   const trustLine = (() => {
     const label = pluginTrustLabel(info);
+    if (label === 'managed') {
+      return `${muted(t('tui.messages.pluginsStatusPanel.trust'))}  ${primary(MANAGED_BADGE)} ${muted(t('tui.messages.pluginsStatusPanel.managedDescription'))}`;
+    }
     if (label === 'official') {
       return `${muted(t('tui.messages.pluginsStatusPanel.trust'))}  ${success(OFFICIAL_BADGE)} ${muted(t('tui.messages.pluginsStatusPanel.officialDescription'))}`;
     }
@@ -165,7 +173,15 @@ export function buildPluginsInfoLines(input: PluginsInfoPanelInput): readonly st
         }),
       ),
     );
-    lines.push(muted(`  ${t('tui.messages.pluginsStatusPanel.mcpHint', { id: info.id })}`));
+    lines.push(
+      muted(
+        `  ${
+          info.managed === true
+            ? t('tui.messages.pluginsStatusPanel.mcpHintManaged')
+            : t('tui.messages.pluginsStatusPanel.mcpHint', { id: info.id })
+        }`,
+      ),
+    );
     for (const server of info.mcpServers) {
       const enabled = server.enabled
         ? success(t('tui.messages.pluginsStatusPanel.enabled'))

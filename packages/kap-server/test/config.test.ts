@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'bun:test';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmodSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -12,6 +13,10 @@ import {
   IConfigRegistry,
   IConfigService,
   IEventService,
+  IManagedPolicyOptions,
+  IManagedPolicyService,
+  IManagedPolicyTrustChecker,
+  createPosixTrustChecker,
   type ConfigSectionChangedEvent,
   type Event2,
   type Scope,
@@ -44,6 +49,25 @@ interface Envelope<T> {
 function configWarningMessages(event: Event2<unknown>): readonly string[] {
   if (!(event instanceof ConfigWarning)) return [];
   return event.payload.warnings.map((warning) => warning.message);
+}
+
+function currentUid(): number {
+  return typeof process.getuid === 'function' ? process.getuid() : 0;
+}
+
+async function readManagedConfig(server: RunningServer): Promise<ConfigResponse> {
+  const res = await authedFetch(server, `http://127.0.0.1:${server.port}`, '/api/v1/config');
+  expect(res.status).toBe(200);
+  const body = (await res.json()) as Envelope<ConfigResponse>;
+  return configResponseSchema.parse(body.data);
+}
+
+function warningMessageText(warnings: ConfigResponse['warnings']): string {
+  return (warnings ?? []).map((warning) => warning.message).join('\n');
+}
+
+async function closeServer(server: RunningServer | undefined): Promise<void> {
+  await server?.close();
 }
 
 describe('server-v2 /api/v1/config', () => {
@@ -524,6 +548,58 @@ describe('server-v2 config changed WS notifications', () => {
     expect(frames.filter((frame) => frame.payload.warnings !== undefined)).toEqual([]);
   });
 
+  it.skipIf(process.platform === 'win32')(
+    'returns startup managed diagnostics in GET /config for clients that connect after startup',
+    async () => {
+      const root = await mkdtemp(join(tmpdir(), 'kimi-server-v2-config-managed-'));
+      const managedDir = join(root, 'managed');
+      const homeDir = join(root, 'home');
+      let managedServer: RunningServer | undefined;
+      try {
+        await mkdir(managedDir, { recursive: true, mode: 0o755 });
+        await mkdir(homeDir, { recursive: true });
+        chmodSync(managedDir, 0o755);
+        const policyPath = join(managedDir, 'policy.toml');
+        await writeFile(policyPath, '[models]\nallowd_models = ["typo"]\n', { mode: 0o644 });
+        chmodSync(policyPath, 0o644);
+
+        managedServer = await startServer({
+          hostIdentity: TEST_HOST_IDENTITY,
+          host: '127.0.0.1',
+          port: 0,
+          homeDir,
+          logLevel: 'silent',
+          seeds: [
+            [IManagedPolicyOptions, { _serviceBrand: undefined, rootDir: managedDir }],
+            [IManagedPolicyTrustChecker, createPosixTrustChecker(currentUid())],
+          ],
+        });
+        await managedServer.core.accessor.get(IConfigService).ready;
+
+        const initial = await readManagedConfig(managedServer);
+        expect(initial.warnings).toHaveLength(1);
+        const initialMessage = warningMessageText(initial.warnings);
+        expect(initialMessage).toContain('Ignoring unknown keys in managed policy file');
+        expect(initialMessage).toContain('models.allowd_models');
+
+        await writeFile(policyPath, '[tools]\ndisabled = ["FetchURL"]\n', { mode: 0o644 });
+        chmodSync(policyPath, 0o644);
+        await managedServer.core.accessor.get(IManagedPolicyService).reload();
+        await waitForAssertion(
+          async () => {
+            expect(
+              (await readManagedConfig(managedServer as RunningServer)).warnings,
+            ).toBeUndefined();
+          },
+          { timeout: 10000 },
+        );
+      } finally {
+        await closeServer(managedServer);
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+
   it('closes the config publisher before the app, so a pending change is never delivered during shutdown', async () => {
     await boot();
     const published: string[] = [];
@@ -730,6 +806,7 @@ describe('POST /config persistence failure reporting (a18/F2)', () => {
         applied.push(domain);
       },
       getAll: (): Record<string, unknown> => ({ defaultPermissionMode: 'auto' }),
+      diagnostics: (): readonly { domain?: string; message: string }[] => [],
     };
     const core = {
       accessor: {

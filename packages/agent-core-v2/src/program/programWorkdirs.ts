@@ -1,40 +1,40 @@
-import type { LiveRef } from '#/_base/di/instantiation';
-import { Event } from '#/_base/event';
-import type { IEnvironmentService } from '#/app/environment/environment';
-import type { IGitService } from '#/app/git/git';
-import { GitService } from '#/app/git/gitService';
-import { LOCAL_ENVIRONMENT_ID, environmentBindingId } from '#/environment/environment';
-import type { IExplicitFileSkillSource } from '#/features/skill/project/explicitFileSkillSource';
-import { ExtraFileSkillSource } from '#/features/skill/project/extraFileSkillSource';
-import type { IPluginSkillSource } from '#/features/skill/project/pluginSkillSource';
-import { WorkspaceRootSkillSource } from '#/features/skill/project/rootFileSkillSource';
-import { EnvironmentSkillDiscovery } from '#/features/skill/project/environmentSkillDiscovery';
-import type { IProjectSkillCatalog } from '#/features/skill/project/projectSkillCatalog';
-import { WorkspaceSkillCatalogService } from '#/features/skill/project/projectSkillCatalogService';
-import type { HostEnvironmentInfo } from '#/os/interface/hostEnvironment';
-import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
-import { FileProjectLocalConfigService } from '#/persistence/backends/node-fs/projectLocalConfigService';
-import { WorkspaceStateService } from '#/project/state/projectStateService';
-import type { IProjectStateService } from '#/project/state/projectState';
-import type { IProjectContext } from '#/project/projectContext/projectContext';
-import type { IProjectDirs } from '#/project/projectDirs/projectDirs';
-import { WorkspaceDirsService } from '#/project/projectDirs/projectDirsService';
-import type { IProjectFsService } from '#/project/projectFs/fs';
-import { WorkspaceFsService } from '#/project/projectFs/fsService';
-import type { IProjectGitService } from '#/project/projectGit/projectGit';
-import { WorkspaceGitService } from '#/project/projectGit/projectGitService';
-import type { IProjectInstructionsService } from '#/project/projectInstructions/projectInstructions';
-import { WorkspaceInstructionsService } from '#/project/projectInstructions/projectInstructionsService';
-import type { IUserAgentProfileLoader } from '#/project/projectAgentProfileLoader/userAgentProfileLoader';
-import type { IProjectAgentProfileLoader } from '#/project/projectAgentProfileLoader/projectAgentProfileLoader';
-import { WorkspaceAgentProfileLoaderService } from '#/project/projectAgentProfileLoader/projectAgentProfileLoaderService';
-
-import type { ProgramDependencies } from './programDependencies';
+import type { LiveRef } from "#/_base/di/instantiation";
+import { Event } from "#/_base/event";
+import type { IEnvironmentService } from "#/app/environment/environment";
+import type { IGitService } from "#/app/git/git";
+import { GitService } from "#/app/git/gitService";
+import { LOCAL_ENVIRONMENT_ID, environmentBindingId } from "#/environment/environment";
+import type { IExplicitFileSkillSource } from "#/features/skill/project/explicitFileSkillSource";
+import { ExtraFileSkillSource } from "#/features/skill/project/extraFileSkillSource";
+import type { IPluginSkillSource } from "#/features/skill/project/pluginSkillSource";
+import { WorkspaceRootSkillSource } from "#/features/skill/project/rootFileSkillSource";
+import { EnvironmentSkillDiscovery } from "#/features/skill/project/environmentSkillDiscovery";
+import type { IProjectSkillCatalog } from "#/features/skill/project/projectSkillCatalog";
+import { WorkspaceSkillCatalogService } from "#/features/skill/project/projectSkillCatalogService";
+import type { HostEnvironmentInfo } from "#/os/interface/hostEnvironment";
+import type { IHostFileSystem } from "#/os/interface/hostFileSystem";
+import { FileProjectLocalConfigService } from "#/persistence/backends/node-fs/projectLocalConfigService";
+import { WorkspaceStateService } from "#/project/state/projectStateService";
+import type { IProjectStateService } from "#/project/state/projectState";
+import type { IProjectContext } from "#/project/projectContext/projectContext";
+import type { IProjectDirs } from "#/project/projectDirs/projectDirs";
+import { WorkspaceDirsService } from "#/project/projectDirs/projectDirsService";
+import type { IProjectFsService } from "#/project/projectFs/fs";
+import { WorkspaceFsService } from "#/project/projectFs/fsService";
+import type { IProjectGitService } from "#/project/projectGit/projectGit";
+import { WorkspaceGitService } from "#/project/projectGit/projectGitService";
+import type { IProjectInstructionsService } from "#/project/projectInstructions/projectInstructions";
+import { WorkspaceInstructionsService } from "#/project/projectInstructions/projectInstructionsService";
+import type { IUserAgentProfileLoader } from "#/project/projectAgentProfileLoader/userAgentProfileLoader";
+import type { IProjectAgentProfileLoader } from "#/project/projectAgentProfileLoader/projectAgentProfileLoader";
+import { WorkspaceAgentProfileLoaderService } from "#/project/projectAgentProfileLoader/projectAgentProfileLoaderService";
+import type { ProgramDependencies } from "./programDependencies";
 
 export interface ProgramHarness {
   readonly userAgentProfiles: IUserAgentProfileLoader;
   readonly explicitSkills: IExplicitFileSkillSource;
   readonly pluginSkills: IPluginSkillSource;
+  readonly managedPluginSkills: IPluginSkillSource;
 }
 
 export interface ProgramView {
@@ -198,6 +198,7 @@ export class ProgramWorkdirs {
         userAgentProfiles: this.harness.userAgentProfiles,
         explicitSkills: this.harness.explicitSkills,
         pluginSkills: this.harness.pluginSkills,
+        managedPluginSkills: this.harness.managedPluginSkills,
       });
     } finally {
       lease.dispose();
@@ -217,7 +218,7 @@ export class ProgramWorkdirs {
     const discovery = new EnvironmentSkillDiscovery(this.dependencies.log, input.hostFs);
     const extraSkills = own(new ExtraFileSkillSource(discovery, this.dependencies.config, input.context, this.dependencies.bootstrap, dirs, input.hostFs, this.dependencies.log));
     const workspaceSkills = own(new WorkspaceRootSkillSource(discovery, input.context, this.dependencies.config, this.dependencies.bootstrap, dirs, input.hostFs, input.watch));
-    const skills = own(new WorkspaceSkillCatalogService(this.dependencies.builtinSkills, this.dependencies.userSkills, input.explicitSkills, extraSkills, workspaceSkills, input.pluginSkills, state, this.dependencies.config));
+    const skills = own(new WorkspaceSkillCatalogService(this.dependencies.builtinSkills, this.dependencies.userSkills, input.explicitSkills, extraSkills, workspaceSkills, input.pluginSkills, state, this.dependencies.config, input.managedPluginSkills));
     return { state, localConfig, dirs, git, fs, instructions, skills, agentProfiles };
   }
 }

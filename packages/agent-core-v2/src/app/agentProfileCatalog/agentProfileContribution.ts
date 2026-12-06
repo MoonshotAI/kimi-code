@@ -1,5 +1,5 @@
-import { collection } from '#/_base/di/collection';
-import type { AgentProfile } from './agentProfileCatalog';
+import { collection } from "#/_base/di/collection";
+import type { AgentProfile } from "./agentProfileCatalog";
 
 export interface SkippedAgentFile {
   readonly path: string;
@@ -29,4 +29,5 @@ export const AGENT_PROFILE_SOURCE_PRIORITY = {
   extra: 20,
   workspace: 30,
   explicit: 40,
+  managedPlugin: 50,
 } as const;

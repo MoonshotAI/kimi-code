@@ -29,6 +29,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setConfigHooks(null);
   resetKimiClientDeps();
 });
 

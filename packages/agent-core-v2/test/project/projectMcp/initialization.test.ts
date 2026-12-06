@@ -88,6 +88,8 @@ describe('Workspace MCP initialization', () => {
         });
         reg.definePartialInstance(IPluginService, {
           enabledMcpServers: async () => ({}),
+          enabledManagedMcpServers: () => Promise.resolve({}),
+          mcpServerEntries: () => Promise.resolve([]),
           onDidReload: Event.None as Event<PluginReloadEvent>,
         });
         oauthService = new McpOAuthService({ store: createMemoryMcpOAuthStore() });

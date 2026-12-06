@@ -1,46 +1,36 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { mkdtempSync } from 'node:fs';
-import { rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-
-import { join } from 'pathe';
-
-import { DisposableStore } from '#/_base/di/lifecycle';
-import { createServices } from '#/_base/di/test';
-import { Emitter } from '#/_base/event';
-import { encodeWorkDirKey } from '#/_base/utils/workdir-slug';
-import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { IConfigService } from '#/app/config/config';
-import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
-import { JsonAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
-import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
-import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
-import { IProjectStateService } from '#/project/state/projectState';
-import { IProjectDirs } from '#/project/projectDirs/projectDirs';
-import { WORKSPACE_TRUST_SECTION } from '#/project/projectTrust/configSection';
-import {
-  deleteProjectTrust,
-  readProjectTrust,
-  writeProjectTrust,
-} from '#/project/projectTrust/trustRecord';
-import {
-  IProjectTrust,
-  type WorkspaceTrustChange,
-} from '#/project/projectTrust/projectTrust';
-import {
-  TRUST_WORKSPACE_ENV,
-  WorkspaceTrustService,
-  workspaceTrustTrustedKey,
-} from '#/project/projectTrust/projectTrustService';
-import {
-  IProjectTrustStore,
-  WorkspaceTrustStore,
-} from '#/project/projectTrust/projectTrustStore';
-import { waitForAssertion } from '#test/helpers/waitFor';
-
-import { stubBootstrap } from '../../app/bootstrap/stubs';
-import { stubConfigService } from '../../app/config/stubs';
-import { registerStateServices } from '../../state/stubs';
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "pathe";
+import { DisposableStore } from "#/_base/di/lifecycle";
+import { createServices } from "#/_base/di/test";
+import { Emitter } from "#/_base/event";
+import { encodeWorkDirKey } from "#/_base/utils/workdir-slug";
+import { IBootstrapService } from "#/app/bootstrap/bootstrap";
+import { IConfigService } from "#/app/config/config";
+import { ITelemetryService, noopTelemetryService } from "#/app/telemetry/telemetry";
+import { JsonAtomicDocumentStore } from "#/persistence/backends/node-fs/atomicDocumentStore";
+import { FileStorageService } from "#/persistence/backends/node-fs/fileStorageService";
+import { IAtomicDocumentStore } from "#/persistence/interface/atomicDocumentStore";
+import { IProjectStateService } from "#/project/state/projectState";
+import { IProjectDirs } from "#/project/projectDirs/projectDirs";
+import { WORKSPACE_TRUST_SECTION } from "#/project/projectTrust/configSection";
+import { deleteProjectTrust, readProjectTrust, writeProjectTrust } from "#/project/projectTrust/trustRecord";
+import { IProjectTrust, type WorkspaceTrustChange } from "#/project/projectTrust/projectTrust";
+import { TRUST_WORKSPACE_ENV, WorkspaceTrustService, workspaceTrustTrustedKey } from "#/project/projectTrust/projectTrustService";
+import { IProjectTrustStore, WorkspaceTrustStore } from "#/project/projectTrust/projectTrustStore";
+import { waitForAssertion } from "#test/helpers/waitFor";
+import { EMPTY_MANAGED_POLICY } from "#/app/managedPolicy/managedPolicy";
+import { InMemorySkillCatalog } from "#/features/skill/catalog/registry";
+import type { IProjectContext } from "#/project/projectContext/projectContext";
+import { HostFileSystem } from "#/os/backends/host/hostFsService";
+import { WorkspaceTrustDisclosureService } from "#/project/projectTrust/trustDisclosureService";
+import { stubLog } from "../../_base/log/stubs";
+import { stubBootstrap } from "../../app/bootstrap/stubs";
+import { stubConfigService } from "../../app/config/stubs";
+import { stubManagedPolicyService } from "../../app/managedPolicy/stubs";
+import { registerStateServices } from "../../state/stubs";
 
 describe('WorkspaceTrustService', () => {
   let homeDir: string;
@@ -522,5 +512,67 @@ describe('WorkspaceTrustService', () => {
     expect(entry.isTrusted()).toBe(true);
     expect(await entry.get()).toBe(true);
     expect(entry.isPersistedTrusted()).toBe(false);
+  });
+
+  it('excludes project MCP servers shadowed by managed policy or suppressed by allow_managed_only from trust disclosure', async () => {
+    await mkdir(join(cwd, '.git'), { recursive: true });
+    await writeFile(
+      join(cwd, '.mcp.json'),
+      JSON.stringify({
+        mcpServers: {
+          shadowed: { transport: 'stdio', command: 'project-shadowed' },
+          gated: { transport: 'stdio', command: 'project-gated' },
+          blocked: { transport: 'stdio', command: 'project-blocked' },
+        },
+      }),
+      'utf8',
+    );
+    const fs = new HostFileSystem();
+    const disclosureWith = (managedPolicy: ReturnType<typeof stubManagedPolicyService>) =>
+      new WorkspaceTrustDisclosureService(
+        { workspaceId: 'wm_test' } as unknown as IProjectContext,
+        fs,
+        stubBootstrap(homeDir),
+        { get: () => true } as never,
+        {
+          readAdditionalDirs: () =>
+            Promise.resolve({
+              projectRoot: cwd,
+              configPath: join(cwd, '.kimi-code', 'local.toml'),
+              additionalDirs: [],
+            }),
+          resolveAdditionalDirs: (_baseDir: string, dirs: readonly string[]) => Promise.resolve([...dirs]),
+        } as never,
+        { ready: Promise.resolve(), primary: cwd, sharedAdditionalDirs: [] } as never,
+        { ready: Promise.resolve(), get: () => Promise.resolve(false) } as never,
+        {
+          ready: Promise.resolve(),
+          catalog: new InMemorySkillCatalog(),
+          reloadSources: () => Promise.resolve(),
+        } as never,
+        { ready: Promise.resolve() } as never,
+        { entries: () => [] } as never,
+        { ready: Promise.resolve(), snapshot: { agentsMdPaths: [] } } as never,
+        stubLog(),
+        managedPolicy,
+      );
+
+    const filtered = await disclosureWith(
+      stubManagedPolicyService({
+        mcpPath: '/etc/kimi/code/mcp.json',
+        mcpServers: { shadowed: { transport: 'stdio', command: 'managed-shadowed' } },
+        policy: { ...EMPTY_MANAGED_POLICY, mcp: { deniedServers: ['blocked'] } },
+      }),
+    ).describeGatedActivation();
+    expect(filtered.mcpServers.map((server) => server.name)).toEqual(['gated']);
+
+    const managedOnly = await disclosureWith(
+      stubManagedPolicyService({
+        mcpPath: '/etc/kimi/code/mcp.json',
+        mcpServers: { shadowed: { transport: 'stdio', command: 'managed-shadowed' } },
+        policy: { ...EMPTY_MANAGED_POLICY, mcp: { allowManagedOnly: true } },
+      }),
+    ).describeGatedActivation();
+    expect(managedOnly.mcpServers).toEqual([]);
   });
 });

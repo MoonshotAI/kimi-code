@@ -18,6 +18,12 @@ export const providerConfigResponseSchema = z.object({
 });
 export type ProviderConfigResponse = z.infer<typeof providerConfigResponseSchema>;
 
+export const configWarningItemSchema = z.object({
+  domain: z.string().optional(),
+  message: z.string(),
+});
+export type ConfigWarningItemResponse = z.infer<typeof configWarningItemSchema>;
+
 export const configResponseSchema = z
   .object({
     providers: z.record(z.string(), providerConfigResponseSchema).default({}),
@@ -69,6 +75,7 @@ export const configResponseSchema = z
     disable_feedback_survey: z.boolean().optional(),
     default_workspace: z.unknown().optional(),
     raw: z.record(z.string(), z.unknown()).optional(),
+    warnings: z.array(configWarningItemSchema).optional(),
   })
   .passthrough();
 export type ConfigResponse = z.infer<typeof configResponseSchema>;

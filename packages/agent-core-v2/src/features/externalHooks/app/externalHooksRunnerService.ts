@@ -1,21 +1,17 @@
-import { Disposable } from '#/_base/di/lifecycle';
-import { Emitter, type Event } from '#/_base/event';
-import { ILogService } from '#/_base/log/log';
-import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { IConfigService } from '#/app/config/config';
-import { IPluginService } from '#/app/plugin/plugin';
-import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
-import { IHostProcessService } from '#/os/interface/hostProcess';
-
-import { HOOKS_SECTION, type HookDefConfig } from '../configSection';
-import {
-  type HookExecutionError,
-  IExternalHooksRunnerService,
-  type ExternalHooksRunnerTriggerArgs,
-} from './externalHooksRunner';
-import { blockDecision, indexHooks, runMatchedHooks } from '../internal/matchHooks';
-import type { HookRunCallbacks } from '../internal/matchHooks';
-import type { HookBlockDecision, HookDef, HookResult } from '../internal/types';
+import { Disposable } from "#/_base/di/lifecycle";
+import { Emitter, type Event } from "#/_base/event";
+import { ILogService } from "#/_base/log/log";
+import { IBootstrapService } from "#/app/bootstrap/bootstrap";
+import { IConfigService } from "#/app/config/config";
+import { IManagedPolicyService } from "#/app/managedPolicy/managedPolicy";
+import { IPluginService } from "#/app/plugin/plugin";
+import { ITelemetryService, noopTelemetryService } from "#/app/telemetry/telemetry";
+import { IHostProcessService } from "#/os/interface/hostProcess";
+import { HOOKS_SECTION, type HookDefConfig } from "../configSection";
+import { blockDecision, indexHooks, runMatchedHooks } from "../internal/matchHooks";
+import type { HookRunCallbacks } from "../internal/matchHooks";
+import type { HookBlockDecision, HookDef, HookResult } from "../internal/types";
+import { type HookExecutionError, IExternalHooksRunnerService, type ExternalHooksRunnerTriggerArgs } from "./externalHooksRunner";
 
 export class ExternalHooksRunnerService extends Disposable implements IExternalHooksRunnerService {
   declare readonly _serviceBrand: undefined;
@@ -36,6 +32,7 @@ export class ExternalHooksRunnerService extends Disposable implements IExternalH
     @IBootstrapService private readonly bootstrap: IBootstrapService,
     @IHostProcessService private readonly hostProcess: IHostProcessService,
     @ILogService private readonly log: ILogService,
+    @IManagedPolicyService private readonly managedPolicy: IManagedPolicyService,
     @ITelemetryService private readonly telemetry: ITelemetryService = noopTelemetryService,
     private readonly callbacks: HookRunCallbacks = {},
   ) {
@@ -51,6 +48,13 @@ export class ExternalHooksRunnerService extends Disposable implements IExternalH
       this._register(
         this.config.onDidSectionChange((event) => {
           if (event.domain !== HOOKS_SECTION) return;
+          void this.reloadSafe();
+        }),
+      );
+    }
+    if (this.managedPolicy?.onDidReload !== undefined) {
+      this._register(
+        this.managedPolicy.onDidReload(() => {
           void this.reloadSafe();
         }),
       );
@@ -169,6 +173,7 @@ export class ExternalHooksRunnerService extends Disposable implements IExternalH
   }
 
   private async loadSafe(): Promise<void> {
+    await this.managedPolicy?.ready;
     try {
       await this.load();
     } catch {}
@@ -180,10 +185,28 @@ export class ExternalHooksRunnerService extends Disposable implements IExternalH
   }
 
   private async load(): Promise<void> {
+    await this.managedPolicy?.ready;
     await this.config.ready;
+    const policy = this.managedPolicy?.policy?.hooks;
+    const disabled = new Set(policy?.disabled ?? []);
+    const managedHooks = (this.managedPolicy?.managedHooks ?? []).filter(
+      (hook) => !disabled.has(hook.event),
+    );
+    const managedPluginHooks = (await this.plugins.enabledManagedHooks()).filter(
+      (hook) => !disabled.has(hook.event),
+    );
+    const managedLayer = [...managedHooks, ...managedPluginHooks];
+    if (policy?.allowManagedOnly === true) {
+      this.byEvent = indexHooks(managedLayer);
+      this._onDidReload.fire();
+      return;
+    }
     const configured = this.config.get(HOOKS_SECTION) as readonly HookDefConfig[] | undefined;
     const pluginHooks = await this.plugins.enabledHooks();
-    this.byEvent = indexHooks([...(configured ?? []), ...pluginHooks]);
+    const userAndPlugin = [...(configured ?? []), ...pluginHooks].filter(
+      (hook) => !disabled.has(hook.event),
+    );
+    this.byEvent = indexHooks([...managedLayer, ...userAndPlugin]);
     this._onDidReload.fire();
   }
 }

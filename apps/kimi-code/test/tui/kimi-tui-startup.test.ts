@@ -715,6 +715,40 @@ describe('KimiTUI startup', () => {
     expect(driver.state.appState.permissionMode).toBe('yolo');
   });
 
+  it('shows managed policy rejections for startup overrides on resume without aborting startup', async () => {
+    const session = makeSession({
+      id: 'ses-latest',
+      getResumeState: mock(() => createResumeState()),
+      setPermission: mock(() =>
+        Promise.reject(
+          new Error('Blocked by managed policy: permission mode is pinned to "manual"'),
+        ),
+      ),
+      setModel: mock(() =>
+        Promise.reject(new Error('Blocked by managed policy: model is pinned to "k2"')),
+      ),
+    });
+    const harness = makeHarness(session, {
+      listSessions: mock(() => Promise.resolve([{ id: 'ses-latest' }])),
+    });
+    const driver = makeDriver(
+      harness,
+      makeStartupInput({ continue: true, yolo: true, model: 'other-model' }),
+    );
+
+    const started = await driver.init();
+    expect(started).toBe(true);
+
+    expect(session.setPermission).toHaveBeenCalledWith('yolo');
+    expect(session.setModel).toHaveBeenCalledWith('other-model');
+    const rendered = driver.state.transcriptContainer.children
+      .flatMap((child) => child.render(80))
+      .join('\n');
+    expect(rendered).toContain('Blocked by managed policy: permission mode is pinned to "manual"');
+    expect(rendered).toContain('Blocked by managed policy: model is pinned to "k2"');
+    expect(driver.state.appState.permissionMode).toBe('manual');
+  });
+
   it('applies --plan mode when resuming a session via --continue', async () => {
     let planMode = false;
     const session = makeSession({

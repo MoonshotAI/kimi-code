@@ -1,51 +1,28 @@
-import { KIMI_CODE_PROVIDER_NAME } from '@moonshot-ai/kimi-code-oauth';
-
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
-import { Service } from '#/_base/di/service';
-import { AsyncEmitter, Emitter, type Event } from '#/_base/event';
-import { ILogService } from '#/_base/log/log';
-import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { IRegionService } from '#/app/region/region';
-import { LifecycleScope } from '#/app/scopes';
-import type { PluginToggleEvent } from '#/app/telemetry/events';
-import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { BugIndicatingError, Error2, ErrorCodes, PluginErrors } from '#/errors';
-import type { HookDef } from '#/features/externalHooks/internal/types';
-import { ISkillDiscovery } from '#/features/skill/catalog/skillDiscovery';
-import type { SkillRoot } from '#/features/skill/catalog/types';
-import { IProviderService } from '#/llm-adapter/provider/provider';
-import type { McpServerConfig } from '#/mcpCore/config-schema';
-
-import { PluginAvailabilityStore, pluginAvailabilitySourceKey } from './availability';
-import { PluginManager } from './manager';
-import { pluginClientForIdentity, type PluginClient, type PluginMarketplace } from './marketplace';
-import { PluginMarketplaceService } from './marketplaceService';
-import type { MarketplacePluginInstall } from './marketplaceService';
-import {
-  type GetPluginInfoInput,
-  type InstallPluginInput,
-  type PreviewPluginInput,
-  IPluginService,
-  type RemovePluginInput,
-  type SetPluginEnabledInput,
-  type SetPluginMcpServerEnabledInput,
-} from './plugin';
-import { normalizePluginId } from './types';
-import type {
-  EnabledPluginSessionStart,
-  EnabledPluginSystemPrompt,
-  PluginCapabilities,
-  PluginCommandDef,
-  PluginInfo,
-  PluginAgentRoot,
-  PluginMcpServerEntry,
-  PluginMutation,
-  PluginMutationSummary,
-  PluginReloadEvent,
-  PluginSummary,
-  PluginUpdateStatus,
-  ReloadSummary,
-} from './types';
+import { KIMI_CODE_PROVIDER_NAME } from "@moonshot-ai/kimi-code-oauth";
+import { ScopeActivation, registerScopedService } from "#/_base/di/scope";
+import { Service } from "#/_base/di/service";
+import { AsyncEmitter, Emitter, type Event } from "#/_base/event";
+import { ILogService } from "#/_base/log/log";
+import { IBootstrapService } from "#/app/bootstrap/bootstrap";
+import { IManagedPolicyService } from "#/app/managedPolicy/managedPolicy";
+import { IRegionService } from "#/app/region/region";
+import { LifecycleScope } from "#/app/scopes";
+import type { PluginToggleEvent } from "#/app/telemetry/events";
+import { ITelemetryService } from "#/app/telemetry/telemetry";
+import { BugIndicatingError, Error2, ErrorCodes, PluginErrors } from "#/errors";
+import type { HookDef } from "#/features/externalHooks/internal/types";
+import { ISkillDiscovery } from "#/features/skill/catalog/skillDiscovery";
+import type { SkillRoot } from "#/features/skill/catalog/types";
+import { IProviderService } from "#/llm-adapter/provider/provider";
+import type { McpServerConfig } from "#/mcpCore/config-schema";
+import { PluginAvailabilityStore, pluginAvailabilitySourceKey } from "./availability";
+import { PluginManager } from "./manager";
+import { pluginClientForIdentity, type PluginClient, type PluginMarketplace } from "./marketplace";
+import { PluginMarketplaceService } from "./marketplaceService";
+import type { MarketplacePluginInstall } from "./marketplaceService";
+import { normalizePluginId } from "./types";
+import { type GetPluginInfoInput, type InstallPluginInput, type PreviewPluginInput, IPluginService, type RemovePluginInput, type SetPluginEnabledInput, type SetPluginMcpServerEnabledInput } from "./plugin";
+import type { EnabledPluginSessionStart, EnabledPluginSystemPrompt, PluginCapabilities, PluginCommandDef, PluginInfo, PluginAgentRoot, PluginMcpServerEntry, PluginMutation, PluginMutationSummary, PluginReloadEvent, PluginSummary, PluginUpdateStatus, ReloadSummary } from "./types";
 
 const KIMI_CODE_BASE_URL_ENV = 'KIMI_CODE_BASE_URL';
 const KIMI_CODE_OAUTH_HOST_ENV = 'KIMI_CODE_OAUTH_HOST';
@@ -97,27 +74,42 @@ export class PluginService extends Service implements IPluginService {
     @IRegionService regions: IRegionService,
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @ILogService private readonly log: ILogService,
+    @IManagedPolicyService private readonly managedPolicy?: IManagedPolicyService,
   ) {
     super();
     this.homeDir = bootstrap.homeDir;
     this.envBaseUrl = bootstrap.getEnv(KIMI_CODE_BASE_URL_ENV);
     this.envOAuthHost =
       bootstrap.getEnv(KIMI_CODE_OAUTH_HOST_ENV) ?? bootstrap.getEnv(KIMI_OAUTH_HOST_ENV);
-    this.manager = new PluginManager({
-      kimiHomeDir: this.homeDir,
-      discoverSkills: (roots) => discovery.discover(roots),
-      log: this.log,
-      pluginNodeRunner: bootstrap.args.pluginNodeRunner,
-    });
     this.availability = new PluginAvailabilityStore(this.homeDir);
     this.client = pluginClientForIdentity(bootstrap.clientIdentity.platform);
     this.platform = bootstrap.platform;
+    this.manager = new PluginManager({
+      kimiHomeDir: this.homeDir,
+      client: this.client,
+      platform: this.platform,
+      availability: this.availability,
+      discoverSkills: (roots) => discovery.discover(roots),
+      log: this.log,
+      pluginNodeRunner: bootstrap.args.pluginNodeRunner,
+      managedPlugins: () => this.managedPolicy?.managedPlugins ?? [],
+      pluginsPolicy: () => this.managedPolicy?.policy.plugins ?? {},
+    });
     this.marketplace = new PluginMarketplaceService(
       bootstrap,
       providers,
       regions,
       this.availability,
     );
+    if (this.managedPolicy !== undefined) {
+      this._register(
+        this.managedPolicy.onDidReload(() => {
+          void this.reloadPlugins().catch((error: unknown) => {
+            this.log.warn(`plugin reload after managed policy change failed: ${String(error)}`);
+          });
+        }),
+      );
+    }
   }
 
   listPlugins(): Promise<readonly PluginSummary[]> {
@@ -375,8 +367,20 @@ export class PluginService extends Service implements IPluginService {
     return this.runConsumptionRead([], async () => this.manager.pluginSkillRoots());
   }
 
+  managedPluginSkillRoots(): Promise<readonly SkillRoot[]> {
+    return this.runConsumptionRead([], () =>
+      Promise.resolve(this.manager.managedPluginSkillRoots()),
+    );
+  }
+
   pluginAgentRoots(): Promise<readonly PluginAgentRoot[]> {
     return this.runConsumptionRead([], async () => this.manager.pluginAgentRoots());
+  }
+
+  managedPluginAgentRoots(): Promise<readonly PluginAgentRoot[]> {
+    return this.runConsumptionRead([], () =>
+      Promise.resolve(this.manager.managedPluginAgentRoots()),
+    );
   }
 
   enabledSessionStarts(): Promise<readonly EnabledPluginSessionStart[]> {
@@ -388,17 +392,25 @@ export class PluginService extends Service implements IPluginService {
   }
 
   enabledMcpServers(): Promise<Record<string, McpServerConfig>> {
-    return this.runConsumptionRead({}, async () => {
-      const pluginServers = this.manager.enabledMcpServers();
+    return this.runConsumptionRead({}, () => this.pluginMcpServers(false));
+  }
+
+  enabledManagedMcpServers(): Promise<Record<string, McpServerConfig>> {
+    return this.runConsumptionRead({}, () => this.pluginMcpServers(true));
+  }
+
+  private async pluginMcpServers(managed: boolean): Promise<Record<string, McpServerConfig>> {
+    const pluginServers = this.manager.enabledMcpServers(managed);
+    if (!managed) {
       for (const entry of this.manager.mcpServerEntries()) {
         if (this.mcpSuspensions.has(entry.pluginId)) delete pluginServers[entry.name];
       }
-      if (!Object.values(pluginServers).some((server) => server.transport === 'stdio')) {
-        return pluginServers;
-      }
-      const managedEnv = await this.managedKimiCodeEnvForPlugins();
-      return withManagedKimiPluginEnv(pluginServers, managedEnv);
-    });
+    }
+    if (!Object.values(pluginServers).some((server) => server.transport === 'stdio')) {
+      return pluginServers;
+    }
+    const managedEnv = await this.managedKimiCodeEnvForPlugins();
+    return withManagedKimiPluginEnv(pluginServers, managedEnv);
   }
 
   mcpServerEntries(): Promise<readonly PluginMcpServerEntry[]> {
@@ -420,6 +432,10 @@ export class PluginService extends Service implements IPluginService {
 
   enabledHooks(): Promise<readonly HookDef[]> {
     return this.runConsumptionRead([], async () => this.manager.enabledHooks());
+  }
+
+  enabledManagedHooks(): Promise<readonly HookDef[]> {
+    return this.runConsumptionRead([], () => Promise.resolve(this.manager.enabledManagedHooks()));
   }
 
   hasLoadedSnapshot(): boolean {

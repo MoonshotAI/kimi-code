@@ -115,6 +115,11 @@ export class WarningIssued extends AgentEvent2<WarningIssuedPayload> {
 }
 export interface WarningIssued extends WarningIssuedPayload {}
 
+export const profileManagedFallbackWarningsKey = defineState<Set<string>>(
+  'profile.managedFallbackWarnings',
+  () => new Set<string>(),
+);
+
 export const EMPTY_LOOP_PROFILE: ProfileBindingSnapshot = {
   thinkingLevel: 'off',
   systemPrompt: '',

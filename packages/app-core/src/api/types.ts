@@ -962,6 +962,7 @@ export interface AppPluginSummary {
   hookCount: number;
   commandCount: number;
   hasErrors: boolean;
+  managed?: boolean;
   source: AppPluginSource;
   originalSource?: string;
   origin: AppPluginOrigin;

@@ -1,15 +1,15 @@
-import { afterEach, describe, expect, it, mock } from 'bun:test';
-import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
-
-import type { FetchLike } from '#/_base/utils/fetchLike';
-import { PluginManager } from '#/app/plugin/manager';
-import { setEnv, setGlobal, restoreEnvs, restoreGlobals } from '#test/helpers/stubs';
-
-import { stubSkill } from '../../features/skill/catalog/stubs';
+import { afterEach, describe, expect, it, mock } from "bun:test";
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import type { FetchLike } from "#/_base/utils/fetchLike";
+import { isError2 } from "#/errors";
+import type { ManagedPluginDescriptor, ManagedPluginsPolicy } from "#/app/managedPolicy/managedPolicy";
+import { PluginManager } from "#/app/plugin/manager";
+import { setEnv, setGlobal, restoreEnvs, restoreGlobals } from "#test/helpers/stubs";
+import { stubSkill } from "../../features/skill/catalog/stubs";
 
 const hasZipBinary = (() => {
   try {
@@ -25,6 +25,10 @@ async function isolatedTmpdir(): Promise<string> {
   const dir = await mkdtemp(path.join(tmpdir(), 'kimi-isolated-tmp-'));
   setEnv('TMPDIR', dir);
   return dir;
+}
+
+function isManagedPolicyBlocked(error: unknown): boolean {
+  return isError2(error) && error.code === 'managed_policy.blocked';
 }
 
 async function zipTempLeftovers(dir: string): Promise<readonly string[]> {
@@ -1003,5 +1007,116 @@ describe('PluginManager consumption plane', () => {
         cwd: managedRoot,
       }),
     );
+  });
+});
+
+describe('PluginManager managed plugins', () => {
+  it('shadows same-id user plugins in place, blocks mutations, and restores on removal', async () => {
+    const home = await makeKimiHome();
+    const userRoot = await makePlugin('demo', {
+      version: '1.0.0',
+      skills: true,
+      systemPrompt: 'user sp',
+      hooks: [{ event: 'Stop', command: 'echo user' }],
+      mcpServers: { data: { transport: 'http', url: 'https://127.0.0.1:9/user' } },
+    });
+    const userOnlyRoot = await makePlugin('user-only', {
+      systemPrompt: 'user only sp',
+      hooks: [{ event: 'Stop', command: 'echo user-only' }],
+    });
+    const managedRoot = await makePlugin('demo', {
+      version: '2.0.0',
+      skills: true,
+      agents: true,
+      sessionStartSkill: 'demo-skill',
+      systemPrompt: 'managed sp',
+      commands: { 'audit.md': 'Run org audit' },
+      hooks: [{ event: 'Stop', command: 'echo managed' }],
+      mcpServers: { data: { transport: 'http', url: 'https://127.0.0.1:9/managed' } },
+    });
+
+    const manager = new PluginManager({ kimiHomeDir: home });
+    await manager.install(userRoot);
+    await manager.install(userOnlyRoot);
+
+    let managedDescriptors: ManagedPluginDescriptor[] = [];
+    let policy: ManagedPluginsPolicy = {};
+    const governed = new PluginManager({
+      kimiHomeDir: home,
+      managedPlugins: () => managedDescriptors,
+      pluginsPolicy: () => policy,
+    });
+    await governed.load();
+    expect(governed.list().find((record) => record.id === 'demo')?.manifest?.version).toBe('1.0.0');
+
+    managedDescriptors = [
+      {
+        id: 'demo',
+        root: managedRoot,
+        manifestPath: path.join(managedRoot, 'kimi.plugin.json'),
+        systemPrompt: 'managed sp',
+      },
+    ];
+    const summary = await governed.reload();
+    expect(summary.added).toEqual([]);
+    expect(summary.removed).toEqual([]);
+
+    const demo = governed.get('demo');
+    expect(demo?.managed).toBe(true);
+    expect(demo?.manifest?.version).toBe('2.0.0');
+    expect(demo?.root).toBe(managedRoot);
+    expect(governed.summaries().find((item) => item.id === 'demo')?.managed).toBe(true);
+
+    expect(governed.enabledHooks().map((hook) => hook.command)).toEqual(['echo user-only']);
+    expect(governed.enabledManagedHooks().map((hook) => hook.command)).toEqual(['echo managed']);
+    expect(governed.enabledManagedHooks()[0]?.cwd).toBe(managedRoot);
+    expect(Object.keys(governed.enabledMcpServers())).toEqual([]);
+    expect(governed.enabledManagedMcpServers()).toHaveProperty('plugin-demo:data');
+    expect(governed.mcpServerEntries().find((entry) => entry.pluginId === 'demo')?.managed).toBe(true);
+    expect(governed.pluginSkillRoots()).toEqual([]);
+    expect(governed.managedPluginSkillRoots()).toHaveLength(1);
+    expect(governed.pluginAgentRoots()).toEqual([]);
+    expect(governed.managedPluginAgentRoots()).toHaveLength(1);
+    expect(governed.enabledSystemPrompts().map((item) => item.pluginId)).toEqual(['user-only']);
+    expect(governed.enabledSessionStarts()).toEqual([
+      { pluginId: 'demo', skillName: 'demo-skill' },
+    ]);
+    expect((await governed.enabledCommands()).map((command) => command.name)).toEqual(['audit']);
+
+    for (const action of [
+      () => governed.setEnabled('demo', false),
+      () => governed.setMcpServerEnabled('demo', 'data', false),
+      () => governed.remove('demo'),
+      () => governed.install(userRoot),
+    ]) {
+      const error = await action().then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      expect(isManagedPolicyBlocked(error)).toBe(true);
+      expect(String(error)).toContain('Blocked by managed policy:');
+    }
+    const persisted = JSON.parse(
+      await readFile(path.join(home, 'plugins', 'installed.json'), 'utf8'),
+    ) as { plugins: Array<{ id: string; root: string; managed?: boolean }> };
+    expect(persisted.plugins.map((entry) => entry.id).toSorted()).toEqual(['demo', 'user-only']);
+    expect(persisted.plugins.find((entry) => entry.id === 'demo')?.root).not.toBe(managedRoot);
+    expect(persisted.plugins.every((entry) => entry.managed === undefined)).toBe(true);
+
+    policy = { allowManagedOnly: true };
+    await governed.reload();
+    expect(governed.list().map((record) => record.id)).toEqual(['demo']);
+    const deniedInstall = await governed.install(await makePlugin('other')).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(isManagedPolicyBlocked(deniedInstall)).toBe(true);
+
+    policy = {};
+    managedDescriptors = [];
+    await governed.reload();
+    const restored = governed.get('demo');
+    expect(restored?.managed).toBeUndefined();
+    expect(restored?.manifest?.version).toBe('1.0.0');
   });
 });

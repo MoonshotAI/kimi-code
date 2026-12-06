@@ -1,21 +1,21 @@
-import { Disposable } from '#/_base/di/lifecycle';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
-import { IAgentProfileService, ProfileError, ProfileErrors } from '#/agent/profile/profile';
-import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { TurnStarted } from '#/agent/loop/turnEvents';
-import { TurnEnded } from '#/agent/loop/turnOps';
-import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { SELECT_TOOLS_TOOL_NAME } from '#/agent/toolSelect/toolSelect';
-import { IConfigService } from '#/app/config/config';
-import { IEventBus } from '#/app/event/eventBus';
-import { LifecycleScope } from '#/app/scopes';
-import { ISessionToolPolicy } from '#/session/sessionToolPolicy/sessionToolPolicy';
-import { ISessionToolPolicyGate } from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
-import { isMcpToolName, type ToolSource } from '#/tool/toolContract';
-
-import { TOOLS_SECTION, type ToolsConfig } from './configSection';
-import { isToolActive, isToolActiveComposed, type ToolActivationPolicy } from './evaluate';
-import { IAgentToolPolicyService } from './toolPolicy';
+import { Disposable } from "#/_base/di/lifecycle";
+import { ScopeActivation, registerScopedService } from "#/_base/di/scope";
+import { IAgentProfileService, ProfileError, ProfileErrors } from "#/agent/profile/profile";
+import { IAgentScopeContext } from "#/agent/scopeContext/scopeContext";
+import { TurnStarted } from "#/agent/loop/turnEvents";
+import { TurnEnded } from "#/agent/loop/turnOps";
+import { IAgentToolExecutorService } from "#/agent/toolExecutor/toolExecutor";
+import { SELECT_TOOLS_TOOL_NAME } from "#/agent/toolSelect/toolSelect";
+import { IConfigService } from "#/app/config/config";
+import { IEventBus } from "#/app/event/eventBus";
+import { LifecycleScope } from "#/app/scopes";
+import { blockedErrorMessage, IManagedPolicyService } from "#/app/managedPolicy/managedPolicy";
+import { ISessionToolPolicy } from "#/session/sessionToolPolicy/sessionToolPolicy";
+import { ISessionToolPolicyGate } from "#/session/sessionToolPolicyGate/sessionToolPolicyGate";
+import { isMcpToolName, type ToolSource } from "#/tool/toolContract";
+import { TOOLS_SECTION, type ToolsConfig } from "./configSection";
+import { isToolActive, isToolActiveComposed, type ToolActivationPolicy } from "./evaluate";
+import { IAgentToolPolicyService } from "./toolPolicy";
 
 export class AgentToolPolicyService extends Disposable implements IAgentToolPolicyService {
   declare readonly _serviceBrand: undefined;
@@ -33,6 +33,7 @@ export class AgentToolPolicyService extends Disposable implements IAgentToolPoli
     @IAgentToolExecutorService toolExecutor: IAgentToolExecutorService,
     @IEventBus eventBus: IEventBus,
     @IAgentScopeContext scopeContext: IAgentScopeContext,
+    @IManagedPolicyService private readonly managedPolicy: IManagedPolicyService,
   ) {
     super();
     this.globalPolicy = this.config.get<ToolsConfig | undefined>(TOOLS_SECTION);
@@ -54,6 +55,9 @@ export class AgentToolPolicyService extends Disposable implements IAgentToolPoli
     );
     this._register(
       toolExecutor.registerToolCallGuard(({ name, source }) => {
+        if (this.isManagedDisabled(name, source)) {
+          return blockedErrorMessage(`tool "${name}" is disabled`);
+        }
         const active =
           name === SELECT_TOOLS_TOOL_NAME
             ? this.isToolActiveForDisclosure(name, source)
@@ -63,7 +67,13 @@ export class AgentToolPolicyService extends Disposable implements IAgentToolPoli
     );
   }
 
+  private isManagedDisabled(name: string, source: ToolSource): boolean {
+    const disabled = this.managedPolicy?.policy?.tools?.disabled;
+    return disabled !== undefined && !isToolActive({ disallowedTools: disabled }, name, source);
+  }
+
   isToolActive(name: string, source: ToolSource = 'builtin'): boolean {
+    if (this.isManagedDisabled(name, source)) return false;
     const policy = this.activePolicy();
     return this.isToolActiveForProfile(
       {
@@ -83,6 +93,7 @@ export class AgentToolPolicyService extends Disposable implements IAgentToolPoli
       list !== undefined && !isToolActive({ disallowedTools: list }, name, source);
     const sessionAllowed = this.sessionToolPolicy.allowedTools();
     return (
+      deniedBy(this.managedPolicy?.policy?.tools?.disabled) ||
       deniedBy(this.toolPolicyGate.disabledTools) ||
       deniedBy(this.profile.data().disallowedTools) ||
       deniedBy(this.globalPolicy?.disabled) ||
@@ -95,6 +106,7 @@ export class AgentToolPolicyService extends Disposable implements IAgentToolPoli
     const policy = this.activePolicy();
     return JSON.stringify(
       [
+        this.managedPolicy?.policy?.tools?.disabled,
         this.toolPolicyGate.disabledTools,
         policy.activeToolNames,
         policy.disallowedTools,
@@ -107,6 +119,7 @@ export class AgentToolPolicyService extends Disposable implements IAgentToolPoli
   }
 
   isToolActiveForDisclosure(name: string, source: ToolSource = 'builtin'): boolean {
+    if (this.isManagedDisabled(name, source)) return false;
     const policy = this.activePolicy();
     return isToolActiveComposed(
       {
@@ -126,6 +139,7 @@ export class AgentToolPolicyService extends Disposable implements IAgentToolPoli
     name: string,
     source: ToolSource = 'builtin',
   ): boolean {
+    if (this.isManagedDisabled(name, source)) return false;
     return isToolActiveComposed(
       {
         workspaceDisabledTools: this.toolPolicyGate.disabledTools,

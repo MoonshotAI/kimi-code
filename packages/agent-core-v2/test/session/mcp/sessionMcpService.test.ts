@@ -1,56 +1,38 @@
-import { mkdtempSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-
-import { join } from 'pathe';
-import { afterEach, beforeEach, describe, expect, it, mock, spyOn, type Mock } from 'bun:test';
-
-import { DisposableStore } from '#/_base/di/lifecycle';
-import { createServices } from '#/_base/di/test';
-import { AsyncEmitter, Emitter } from '#/_base/event';
-import { ILogService } from '#/_base/log/log';
-import type { IConfigService } from '#/app/config/config';
-import { IEnvironmentService } from '#/app/environment/environment';
-import { IMcpOAuthService } from '#/app/mcpConfig/oauthService';
-import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
-import { FakeEnvironment } from '#/environment/fakeEnvironment';
-import type { McpServerConfig } from '#/mcpCore/config-schema';
-import {
-  McpConnectionManager,
-  type McpConnectionView,
-  type McpServerEntry,
-} from '#/mcpCore/connection-manager';
-import { McpOAuthService } from '#/mcpCore/oauth/service';
-import { RefCountedMcpServerPool } from '#/mcpCore/refCountedPool';
-import { HostProcessService } from '#/os/backends/host/hostProcessService';
-import type { IHostProcess } from '#/os/interface/hostProcess';
-import { IProjectContext } from '#/project/projectContext/projectContext';
-import { IProjectDirs } from '#/project/projectDirs/projectDirs';
-import { IProjectMcpService } from '#/project/projectMcp/projectMcp';
-import { WorkspaceMcpService } from '#/project/projectMcp/projectMcpService';
-import {
-  IProjectMcpConfigService,
-  type McpServersChangeEvent,
-  type McpSourceServersChangeEvent,
-  type McpTunables,
-} from '#/project/projectMcpConfig/projectMcpConfig';
-import {
-  MCP_SOURCE_PRIORITY,
-  type McpSource,
-} from '#/session/mcp/mcpSource';
-import { MergedMcpConnectionView } from '#/session/mcp/mergedConnectionView';
-import { SessionMcpService } from '#/session/mcp/sessionMcpService';
-import { makeSessionContext } from '#/session/sessionContext/sessionContext';
-
-import { stubLog } from '../../_base/log/stubs';
-import { registerAgentIdentityStub, stubAgentIdentity } from '../../app/agentIdentity/stubs';
-import { waitForAssertion } from '#test/helpers/waitFor';
-import {
-  createMemoryMcpOAuthStore,
-  ManualMcpOAuthScheduler,
-  mockStdioServer,
-  startEchoHttpMcpServer,
-} from '../../mcpCore/stubs';
+import { mkdtempSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "pathe";
+import { afterEach, beforeEach, describe, expect, it, mock, spyOn, type Mock } from "bun:test";
+import { DisposableStore } from "#/_base/di/lifecycle";
+import { createServices } from "#/_base/di/test";
+import { AsyncEmitter, Emitter } from "#/_base/event";
+import { ILogService } from "#/_base/log/log";
+import type { IConfigService } from "#/app/config/config";
+import { IEnvironmentService } from "#/app/environment/environment";
+import { EMPTY_MANAGED_POLICY, MANAGED_MCP_SOURCE_ID, MANAGED_PLUGIN_MCP_SOURCE_ID, type IManagedPolicyService, type ManagedPolicy } from "#/app/managedPolicy/managedPolicy";
+import { IMcpOAuthService } from "#/app/mcpConfig/oauthService";
+import { ITelemetryService, noopTelemetryService } from "#/app/telemetry/telemetry";
+import { FakeEnvironment } from "#/environment/fakeEnvironment";
+import type { McpServerConfig } from "#/mcpCore/config-schema";
+import { McpConnectionManager, type McpConnectionView, type McpServerEntry } from "#/mcpCore/connection-manager";
+import { McpOAuthService } from "#/mcpCore/oauth/service";
+import { RefCountedMcpServerPool } from "#/mcpCore/refCountedPool";
+import { HostProcessService } from "#/os/backends/host/hostProcessService";
+import type { IHostProcess } from "#/os/interface/hostProcess";
+import { IProjectContext } from "#/project/projectContext/projectContext";
+import { IProjectDirs } from "#/project/projectDirs/projectDirs";
+import { IProjectMcpService } from "#/project/projectMcp/projectMcp";
+import { WorkspaceMcpService } from "#/project/projectMcp/projectMcpService";
+import { IProjectMcpConfigService, type McpServersChangeEvent, type McpSourceServersChangeEvent, type McpTunables } from "#/project/projectMcpConfig/projectMcpConfig";
+import { MCP_SOURCE_PRIORITY, type McpSource } from "#/session/mcp/mcpSource";
+import { MergedMcpConnectionView } from "#/session/mcp/mergedConnectionView";
+import { SessionMcpService } from "#/session/mcp/sessionMcpService";
+import { makeSessionContext } from "#/session/sessionContext/sessionContext";
+import { stubLog } from "../../_base/log/stubs";
+import { registerAgentIdentityStub, stubAgentIdentity } from "../../app/agentIdentity/stubs";
+import { waitForAssertion } from "#test/helpers/waitFor";
+import { stubManagedPolicyService } from "../../app/managedPolicy/stubs";
+import { createMemoryMcpOAuthStore, ManualMcpOAuthScheduler, mockStdioServer, startEchoHttpMcpServer } from "../../mcpCore/stubs";
 
 function stdioCommand(): { command: string; args: string[] } {
   return { ...mockStdioServer() };
@@ -759,18 +741,23 @@ describe('SessionMcpService pre-connect arbitration', () => {
     };
   }
 
-  function openSession(sources: readonly McpSource[], ephemeral: Record<string, McpServerConfig> = {}): SessionMcpService {
+  function openSession(
+    sources: readonly McpSource[],
+    ephemeral: Record<string, McpServerConfig> = {},
+    options: { disabledSources?: readonly string[]; managedPolicy?: IManagedPolicyService } = {},
+  ): SessionMcpService {
     const sessionId = `arb-${sessions.length}`;
     const session = new SessionMcpService(
       makeSessionContext({ sessionId, workspaceId: 'ws', sessionDir: cwd, sessionScope: 'ws', cwd }),
       ephemeral,
       sources,
-      [],
+      options.disabledSources ?? [],
       { ready: Promise.resolve(), get: () => undefined } as unknown as IConfigService,
       oauthService,
       environmentServices,
       stubAgentIdentity(),
       stubLog(),
+      options.managedPolicy,
     );
     sessions.push(session);
     return session;
@@ -860,6 +847,211 @@ describe('SessionMcpService pre-connect arbitration', () => {
     });
     expect(spawn).toHaveBeenCalledTimes(3);
     expect(session.connectionManager.get('shared')?.status).toBe('connected');
+  }, 20000);
+
+  it('registers the managed source in the startup baseline above caller and shadows lower sources without spawning them', async () => {
+    const workspace = leasedSource('workspace', MCP_SOURCE_PRIORITY.workspace, {
+      shared: stdioServer(),
+      'workspace-only': stdioServer(),
+    });
+    const managedPolicy = stubManagedPolicyService({
+      mcpPath: '/etc/kimi/code/mcp.json',
+      mcpServers: { shared: stdioServer(), 'org-only': stdioServer() },
+    });
+    const spawn = spyOn(HostProcessService.prototype, 'spawn');
+
+    const session = openSession(
+      [workspace],
+      { shared: stdioServer(), 'caller-only': stdioServer() },
+      { managedPolicy },
+    );
+    await session.ready;
+
+    expect(spawn).toHaveBeenCalledTimes(4);
+    expect(workspace.view.get('shared')).toBeUndefined();
+    expect(workspace.view.get('workspace-only')?.status).toBe('connected');
+    expect(session.connectionManager.get('shared')?.status).toBe('connected');
+    expect(session.connectionManager.get('org-only')?.status).toBe('connected');
+    expect(session.connectionManager.get('caller-only')?.status).toBe('connected');
+    expect(session.isBaselineServer('shared')).toBe(true);
+    expect(session.isBaselineServer('org-only')).toBe(true);
+    expect(session.listSources().at(-1)).toEqual({
+      id: MANAGED_MCP_SOURCE_ID,
+      priority: MCP_SOURCE_PRIORITY.managed,
+      enabled: true,
+    });
+  }, 20000);
+
+  it('refuses to disable or replace the managed source', async () => {
+    const managedPolicy = stubManagedPolicyService({
+      mcpServers: { org: stdioServer() },
+    });
+    const session = openSession(
+      [],
+      {},
+      { disabledSources: [MANAGED_MCP_SOURCE_ID], managedPolicy },
+    );
+    await session.ready;
+
+    expect(session.isSourceEnabled(MANAGED_MCP_SOURCE_ID)).toBe(true);
+    expect(session.connectionManager.get('org')?.status).toBe('connected');
+    expect(() => {
+      session.setSourceEnabled(MANAGED_MCP_SOURCE_ID, false);
+    }).toThrow('Blocked by managed policy');
+    expect(() =>
+      session.registerSource(
+        leasedSource(MANAGED_MCP_SOURCE_ID, MCP_SOURCE_PRIORITY.managed + 1, {}),
+      ),
+    ).toThrow('Blocked by managed policy');
+    expect(session.isSourceEnabled(MANAGED_MCP_SOURCE_ID)).toBe(true);
+  }, 20000);
+
+  it('suppresses non-managed sources and hot-reloads allow_managed_only without leaking processes', async () => {
+    const managedOnly: ManagedPolicy = { ...EMPTY_MANAGED_POLICY, mcp: { allowManagedOnly: true } };
+    const reloadEmitter = disposables.add(new Emitter<void>());
+    const managedPolicy = stubManagedPolicyService({
+      policy: managedOnly,
+      mcpServers: { org: stdioServer() },
+      onDidReload: reloadEmitter.event,
+    });
+    const workspace = leasedSource('workspace', MCP_SOURCE_PRIORITY.workspace, { ws: stdioServer() });
+    const dynamic = leasedSource('dynamic', MCP_SOURCE_PRIORITY.workspace + 10, { dyn: stdioServer() });
+    const spawn = spyOn(HostProcessService.prototype, 'spawn');
+
+    const session = openSession([workspace], { caller: stdioServer() }, { managedPolicy });
+    session.registerSource(dynamic);
+    await session.ready;
+
+    expect(spawn).toHaveBeenCalledTimes(1);
+    expect(session.connectionManager.get('org')?.status).toBe('connected');
+    expect(session.connectionManager.get('ws')).toBeUndefined();
+    expect(session.connectionManager.get('caller')).toBeUndefined();
+    expect(session.connectionManager.get('dyn')).toBeUndefined();
+    expect(session.isBaselineServer('org')).toBe(true);
+    expect(session.isBaselineServer('ws')).toBe(false);
+    expect(session.isBaselineServer('caller')).toBe(false);
+    expect(session.isSourceEnabled('workspace')).toBe(false);
+    const blockedUpsert = await session.upsertServer('extra', stdioServer()).catch((error: unknown) => error);
+    expect(blockedUpsert).toBeInstanceOf(Error);
+    expect((blockedUpsert as Error).message).toMatch('Blocked by managed policy');
+
+    (managedPolicy as { policy: ManagedPolicy }).policy = EMPTY_MANAGED_POLICY;
+    reloadEmitter.fire();
+    await waitForAssertion(() => {
+      expect(session.connectionManager.get('ws')?.status).toBe('connected');
+      expect(session.connectionManager.get('caller')?.status).toBe('connected');
+      expect(session.connectionManager.get('dyn')?.status).toBe('connected');
+    });
+    expect(spawn).toHaveBeenCalledTimes(4);
+
+    (managedPolicy as { policy: ManagedPolicy }).policy = managedOnly;
+    reloadEmitter.fire();
+    await waitForAssertion(() => {
+      expect(workspace.view.get('ws')).toBeUndefined();
+      expect(dynamic.view.get('dyn')).toBeUndefined();
+      expect(session.connectionManager.get('org')?.status).toBe('connected');
+    });
+    expect(spawn).toHaveBeenCalledTimes(4);
+  }, 20000);
+
+  it('filters all sources by allowed_servers and denied_servers before connecting', async () => {
+    const managedPolicy = stubManagedPolicyService({
+      policy: {
+        ...EMPTY_MANAGED_POLICY,
+        mcp: { allowedServers: ['org-*', 'allowed-*'], deniedServers: ['*-blocked'] },
+      },
+      mcpServers: { 'org-ok': stdioServer(), 'org-blocked': stdioServer(), other: stdioServer() },
+    });
+    const workspace = leasedSource('workspace', MCP_SOURCE_PRIORITY.workspace, {
+      'allowed-ws': stdioServer(),
+      'allowed-blocked': stdioServer(),
+      'other-ws': stdioServer(),
+    });
+    const spawn = spyOn(HostProcessService.prototype, 'spawn');
+
+    const session = openSession([workspace], {}, { managedPolicy });
+    await session.ready;
+
+    expect(spawn).toHaveBeenCalledTimes(2);
+    expect(session.connectionManager.get('org-ok')?.status).toBe('connected');
+    expect(session.connectionManager.get('allowed-ws')?.status).toBe('connected');
+    expect(session.connectionManager.get('org-blocked')).toBeUndefined();
+    expect(session.connectionManager.get('allowed-blocked')).toBeUndefined();
+    expect(session.connectionManager.get('other')).toBeUndefined();
+    expect(session.connectionManager.get('other-ws')).toBeUndefined();
+    expect(session.isBaselineServer('org-blocked')).toBe(false);
+  }, 20000);
+
+  it('treats a managed partial enabled:false entry as a cross-source veto', async () => {
+    const managedPolicy = stubManagedPolicyService({
+      mcpServers: { shared: { enabled: false } },
+    });
+    const workspace = leasedSource('workspace', MCP_SOURCE_PRIORITY.workspace, { shared: stdioServer() });
+    const spawn = spyOn(HostProcessService.prototype, 'spawn');
+
+    const session = openSession([workspace], { shared: stdioServer() }, { managedPolicy });
+    await session.ready;
+
+    expect(spawn).not.toHaveBeenCalled();
+    expect(session.connectionManager.get('shared')?.status).toBe('disabled');
+  }, 20000);
+
+  it('lets managed definitions override lower-priority partial enabled:false vetoes', async () => {
+    const user: McpSource = {
+      ...leasedSource('user', MCP_SOURCE_PRIORITY.user, {}),
+      entries: () => ({ shared: { enabled: false } }),
+    };
+    const workspace: McpSource = {
+      ...leasedSource('workspace', MCP_SOURCE_PRIORITY.workspace, {}),
+      entries: () => ({ shared: { enabled: false }, 'ws-only': { enabled: false } }),
+    };
+    const managedPolicy = stubManagedPolicyService({
+      mcpServers: { shared: stdioServer() },
+    });
+    const spawn = spyOn(HostProcessService.prototype, 'spawn');
+
+    const session = openSession([user, workspace], {}, { managedPolicy });
+    await session.ready;
+
+    expect(spawn).toHaveBeenCalledTimes(1);
+    expect(session.connectionManager.get('shared')?.status).toBe('connected');
+    expect(session.connectionManager.resolved('shared')).toBeDefined();
+  }, 20000);
+
+  it('treats managed-plugin as a protected managed source between caller and managed', async () => {
+    const managedPlugin = leasedSource(MANAGED_PLUGIN_MCP_SOURCE_ID, MCP_SOURCE_PRIORITY['managed-plugin'], {
+      'plugin-acme:audit': stdioServer(),
+      'caller-clash': stdioServer(),
+      'org-clash': stdioServer(),
+    });
+    const managedPolicy = stubManagedPolicyService({
+      policy: { ...EMPTY_MANAGED_POLICY, mcp: { allowManagedOnly: true } },
+      mcpServers: { 'org-clash': stdioServer() },
+    });
+    const spawn = spyOn(HostProcessService.prototype, 'spawn');
+
+    const session = openSession(
+      [managedPlugin],
+      { 'caller-clash': stdioServer(), 'caller-only': stdioServer() },
+      { disabledSources: [MANAGED_PLUGIN_MCP_SOURCE_ID], managedPolicy },
+    );
+    await session.ready;
+
+    expect(spawn).toHaveBeenCalledTimes(3);
+    expect(session.connectionManager.get('plugin-acme:audit')?.status).toBe('connected');
+    expect(session.connectionManager.get('caller-clash')?.status).toBe('connected');
+    expect(session.connectionManager.get('org-clash')?.status).toBe('connected');
+    expect(session.connectionManager.get('caller-only')).toBeUndefined();
+    expect(session.isBaselineServer('plugin-acme:audit')).toBe(true);
+    expect(session.isSourceEnabled(MANAGED_PLUGIN_MCP_SOURCE_ID)).toBe(true);
+    expect(() => {
+      session.setSourceEnabled(MANAGED_PLUGIN_MCP_SOURCE_ID, false);
+    }).toThrow('Blocked by managed policy');
+    expect(() =>
+      session.registerSource(
+        leasedSource(MANAGED_PLUGIN_MCP_SOURCE_ID, MCP_SOURCE_PRIORITY['managed-plugin'] + 1, {}),
+      ),
+    ).toThrow('Blocked by managed policy');
   }, 20000);
 });
 

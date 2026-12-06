@@ -1,66 +1,47 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
-import * as win32Path from 'node:path/win32';
-
-import { DisposableStore } from '#/_base/di/lifecycle';
-import {
-  createShellPathBridge,
-  REMOTE_SHELL_PATH_BRIDGE,
-  type ShellPathBridge,
-} from '#/_base/execEnv/shellPathBridge';
-import { createServices, type TestInstantiationService } from '#/_base/di/test';
-import { IAgentGuardianService } from '#/agent/guardian/guardianService';
-import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
-import {
-  IAgentPermissionPolicyService,
-  type PermissionPolicyEvaluation,
-} from '#/agent/permissionPolicy/permissionPolicy';
-import { AgentPermissionPolicyService } from '#/agent/permissionPolicy/permissionPolicyService';
-import { analyzeBashReadOnly } from '#/agent/permissionPolicy/policies/bash-read-only';
-import type { PermissionMode } from '#/agent/permissionPolicy/types';
-import { PERMISSION_SECTION } from '#/agent/permissionRules/configSection';
-import {
-  IAgentPermissionRulesService,
-  type IAgentPermissionRulesService as PermissionRulesServiceContract,
-  type PermissionRule,
-} from '#/agent/permissionRules/permissionRules';
-import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
-import { IAgentPermissionGate } from '#/agent/permissionGate/permissionGate';
-import { AgentPermissionGate } from '#/agent/permissionGate/permissionGateService';
-import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
-import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
-import { EnvironmentError } from '#/environment/environmentRegistry';
-import { IConfigService } from '#/app/config/config';
-import { IBashParserService } from '#/app/bashParser/bashParser';
-import { BashParserService } from '#/app/bashParser/bashParserService';
-import { IBootstrapService, type HostArgs } from '#/app/bootstrap/bootstrap';
-import { IGitService } from '#/app/git/git';
-import { findGitWorkTree } from '#/app/git/workTree';
-import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { HostFileSystem } from '#/os/backends/host/hostFsService';
-import {
-  IHostEnvironment,
-  type IHostEnvironment as HostEnvironmentService,
-} from '#/os/interface/hostEnvironment';
-import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
-import {
-  literalRulePattern,
-  matchesGlobRuleSubject,
-  matchesPathRuleSubject,
-} from '#/tool/rule-match';
-import { ToolAccesses, type ToolAccesses as ToolAccessList } from '#/tool/toolContract';
-import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
-import type { ToolCall } from '#human/llm/message';
-
-import { type ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
-import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
-import { stubPermissionModeService } from '../permissionMode/stubs';
-import { stubToolExecutorEvents } from '../toolExecutor/stubs';
-import { SYMLINKS } from '../../_support/symlinkSupport';
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
+import * as win32Path from "node:path/win32";
+import { DisposableStore } from "#/_base/di/lifecycle";
+import { createShellPathBridge, REMOTE_SHELL_PATH_BRIDGE, type ShellPathBridge } from "#/_base/execEnv/shellPathBridge";
+import { createServices, type TestInstantiationService } from "#/_base/di/test";
+import { IAgentGuardianService } from "#/agent/guardian/guardianService";
+import { IAgentPermissionModeService } from "#/agent/permissionMode/permissionMode";
+import { IAgentPermissionPolicyService, type PermissionPolicyEvaluation } from "#/agent/permissionPolicy/permissionPolicy";
+import { IManagedPolicyService } from "#/app/managedPolicy/managedPolicy";
+import type { PermissionMode } from "#/agent/permissionPolicy/types";
+import { AgentPermissionPolicyService } from "#/agent/permissionPolicy/permissionPolicyService";
+import { analyzeBashReadOnly } from "#/agent/permissionPolicy/policies/bash-read-only";
+import { PERMISSION_SECTION } from "#/agent/permissionRules/configSection";
+import { IAgentPermissionRulesService, type IAgentPermissionRulesService as PermissionRulesServiceContract, type PermissionRule } from "#/agent/permissionRules/permissionRules";
+import { IAgentScopeContext, makeAgentScopeContext } from "#/agent/scopeContext/scopeContext";
+import { IAgentContextMemoryService } from "#/agent/contextMemory/contextMemory";
+import { IAgentPermissionGate } from "#/agent/permissionGate/permissionGate";
+import { AgentPermissionGate } from "#/agent/permissionGate/permissionGateService";
+import { IAgentToolApprovalService } from "#/agent/toolApproval/toolApproval";
+import { IAgentToolExecutorService } from "#/agent/toolExecutor/toolExecutor";
+import { IAgentEnvironmentService } from "#/agent/environmentBinding/agentEnvironment";
+import { EnvironmentError } from "#/environment/environmentRegistry";
+import { IConfigService } from "#/app/config/config";
+import { IBashParserService } from "#/app/bashParser/bashParser";
+import { BashParserService } from "#/app/bashParser/bashParserService";
+import { IBootstrapService, type HostArgs } from "#/app/bootstrap/bootstrap";
+import { IGitService } from "#/app/git/git";
+import { findGitWorkTree } from "#/app/git/workTree";
+import { ITelemetryService } from "#/app/telemetry/telemetry";
+import { HostFileSystem } from "#/os/backends/host/hostFsService";
+import { IHostEnvironment, type IHostEnvironment as HostEnvironmentService } from "#/os/interface/hostEnvironment";
+import { ISessionWorkspaceContext } from "#/session/workspaceContext/workspaceContext";
+import { literalRulePattern, matchesGlobRuleSubject, matchesPathRuleSubject } from "#/tool/rule-match";
+import { ToolAccesses, type ToolAccesses as ToolAccessList } from "#/tool/toolContract";
+import type { ToolInputDisplay } from "#/tool/toolInputDisplay";
+import type { ToolCall } from "#human/llm/message";
+import { type ResolvedToolExecutionHookContext } from "#/agent/toolExecutor/toolHooks";
+import { recordingTelemetry, type TelemetryRecord } from "../../app/telemetry/stubs";
+import { stubPermissionModeService } from "../permissionMode/stubs";
+import { stubToolExecutorEvents } from "../toolExecutor/stubs";
+import { SYMLINKS } from "../../_support/symlinkSupport";
 
 const signal = new AbortController().signal;
 
@@ -170,6 +151,7 @@ describe('AgentPermissionPolicyService chain', () => {
           }),
         });
         reg.define(IBashParserService, BashParserService);
+        reg.definePartialInstance(IManagedPolicyService, {});
         reg.define(IAgentPermissionPolicyService, AgentPermissionPolicyService);
       },
       strict: true,
@@ -958,6 +940,7 @@ describe('AgentPermissionPolicyService git cwd write approval', () => {
           }),
         });
         reg.define(IBashParserService, BashParserService);
+        reg.definePartialInstance(IManagedPolicyService, {});
         reg.define(IAgentPermissionPolicyService, AgentPermissionPolicyService);
       },
       strict: true,
@@ -1526,6 +1509,7 @@ describe('AgentPermissionPolicyService with Windows Git Bash paths', () => {
           }),
         });
         reg.define(IBashParserService, BashParserService);
+        reg.definePartialInstance(IManagedPolicyService, {});
         reg.define(IAgentPermissionPolicyService, AgentPermissionPolicyService);
       },
       strict: true,

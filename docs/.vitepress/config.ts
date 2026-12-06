@@ -89,6 +89,7 @@ const config = withMermaid(
               text: '配置',
               items: [
                 { text: '配置文件', link: '/zh/configuration/config-files' },
+                { text: '组织受管策略', link: '/zh/configuration/managed-policy' },
                 { text: '平台与模型', link: '/zh/configuration/providers' },
                 { text: '配置覆盖', link: '/zh/configuration/overrides' },
                 { text: '环境变量', link: '/zh/configuration/env-vars' },
@@ -183,6 +184,7 @@ const config = withMermaid(
               text: 'Configuration',
               items: [
                 { text: 'Config Files', link: '/en/configuration/config-files' },
+                { text: 'Organization-Managed Policy', link: '/en/configuration/managed-policy' },
                 { text: 'Providers and Models', link: '/en/configuration/providers' },
                 { text: 'Config Overrides', link: '/en/configuration/overrides' },
                 { text: 'Environment Variables', link: '/en/configuration/env-vars' },

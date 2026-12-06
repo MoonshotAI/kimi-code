@@ -4,6 +4,8 @@ export const en = {
   // ============================================================================
   errors: {
     configInvalid: 'Invalid configuration',
+    managedPolicyBlocked: 'Blocked by organization policy',
+    managedPolicyInvalid: 'Invalid organization policy',
     sessionNotFound: 'Session not found',
     sessionAlreadyExists: 'Session already exists',
     sessionIdInvalid: 'Invalid session id',

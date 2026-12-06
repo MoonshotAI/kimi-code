@@ -7,6 +7,8 @@ type DeepPartial<T> = T extends string
 export const zh: DeepPartial<typeof import('./en').default> = {
   errors: {
     configInvalid: '配置无效',
+    managedPolicyBlocked: '已被组织策略拦截',
+    managedPolicyInvalid: '组织策略无效',
     sessionNotFound: '未找到会话',
     sessionAlreadyExists: '会话已存在',
     sessionIdInvalid: '会话 ID 无效',

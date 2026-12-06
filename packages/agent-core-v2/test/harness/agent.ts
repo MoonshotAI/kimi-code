@@ -15,6 +15,7 @@ import type { Promisable, PromisifyMethods } from '#/_base/utils/types';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
 import { IAgentBlobService } from '#/agent/blob/agentBlobService';
 import { AgentBlobServiceImpl } from '#/agent/blob/agentBlobServiceImpl';
+import { IManagedPolicyOptions } from '#/app/managedPolicy/managedPolicy';
 import type { AgentCommandInfo } from '#/agent/command/agentCommand';
 import { IAgentCommandService } from '#/agent/command/agentCommand';
 import type { ContextMessage } from '#/agent/contextMemory/types';
@@ -297,20 +298,10 @@ const DATE_CHANGE_MUTED_CWD = '/__harness_date_change_muted__';
 
 interface KimiConfig {
   readonly providers: Record<string, ProviderConfigForConfig>;
-  readonly models?: Record<string, ModelConfigForConfig>;
+  readonly models?: ModelsSection;
   readonly defaultProvider?: string;
   readonly defaultModel?: string;
   readonly [domain: string]: unknown;
-}
-
-interface ModelConfigForConfig {
-  readonly provider: string;
-  readonly model: string;
-  readonly maxContextSize: number;
-  readonly maxOutputSize?: number;
-  readonly capabilities?: readonly string[];
-  readonly supportEfforts?: readonly string[];
-  readonly defaultEffort?: string;
 }
 
 interface ProviderConfigForConfig {
@@ -479,6 +470,7 @@ interface ConfigureOptions {
   readonly tools?: readonly string[] | undefined;
   readonly provider?: TestProviderConfig | undefined;
   readonly modelCapabilities?: ModelCapability | undefined;
+  readonly preserveProfile?: boolean | undefined;
 }
 
 export type TestAgentContext = AgentTestContext;
@@ -1336,6 +1328,10 @@ export class AgentTestContext {
             IGoalDeadlineScheduler,
             new SyncDescriptor(GoalDeadlineSchedulerService),
           );
+          reg.defineInstance(IManagedPolicyOptions, {
+            _serviceBrand: undefined,
+            rootDir: `${TEST_HOME_DIR}/managed-policy`,
+          });
           if (options.telemetry !== undefined) {
             reg.defineInstance(ITelemetryService, options.telemetry);
           }
@@ -1600,6 +1596,7 @@ export class AgentTestContext {
           baseUrl: options.model!.baseUrl,
           model: options.model?.model ?? 'testkit-model',
         },
+        preserveProfile: options.autoConfigure === false,
       });
     } else if (options.autoConfigure !== false) {
       this.configure();
@@ -1840,8 +1837,13 @@ export class AgentTestContext {
     tools = [],
     provider = MOCK_PROVIDER,
     modelCapabilities,
+    preserveProfile = false,
   }: ConfigureOptions = {}): void {
-    this.configureRuntimeModel(provider, modelCapabilities);
+    this.configureRuntimeModel(provider, modelCapabilities, preserveProfile);
+    if (preserveProfile) {
+      this.snapshots.drain();
+      return;
+    }
     const profile = this.get(IAgentProfileService);
     profile.update({
       modelAlias: provider.model,
@@ -1860,9 +1862,11 @@ export class AgentTestContext {
   configureRuntimeModel(
     provider: TestProviderConfig,
     modelCapabilities?: ModelCapability | undefined,
+    preserveProfile = false,
   ): void {
     this.kimiConfig = configWithProvider(this.kimiConfig, provider, modelCapabilities);
     (this.get(IModelCatalog) as ModelCatalog).notifyConfigChanged();
+    if (preserveProfile) return;
     const profile = this.get(IAgentProfileService);
     profile.update({ modelAlias: provider.model });
   }

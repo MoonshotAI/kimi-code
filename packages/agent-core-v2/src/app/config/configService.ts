@@ -1,60 +1,26 @@
-import { readFileSync } from 'node:fs';
-
-import { join, normalize } from 'pathe';
-import { parse as parseToml } from 'smol-toml';
-
-import { type CollectionView } from '#/_base/di/collection';
-import { Disposable } from '#/_base/di/lifecycle';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
-import { Emitter, type Event } from '#/_base/event';
-import { ILogService } from '#/_base/log/log';
-import { TimeoutTimer } from '#/_base/utils/timer';
-import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { LifecycleScope } from '#/app/scopes';
-import { WATCH_SECTION, type WatchConfig } from '#/app/watch/configSection';
-import { BugIndicatingError, Error2, ErrorCodes, onUnexpectedError } from '#/errors';
-import { IAtomicTomlDocumentStore } from '#/persistence/interface/atomicDocumentStore';
-import { setWatchEnabled, watchCandidates } from '#human/utils/watch';
-
-import {
-  type AnyEnvBindings,
-  type ConfigChangedEvent,
-  type ConfigDiagnostic,
-  type ConfigSectionChangedEvent,
-  type ConfigEffectiveOverlay,
-  type ConfigInspectValue,
-  type ConfigMerge,
-  type ConfigOverlayRegisteredEvent,
-  type ConfigReplaceSectionsOptions,
-  type ConfigSchema,
-  type ConfigSection,
-  type ConfigSectionRegisteredEvent,
-  type ConfigChangeSource,
-  type EnvBinding,
-  type RegisterSectionOptions,
-  type ResolvedConfig,
-  ConfigScope,
-  ConfigTarget,
-  IConfigRegistry,
-  IConfigService,
-} from './config';
-import { getConfigOverlayContributions } from './configOverlayContributions';
-import { deepEqual, deepMerge, describeUnknownError, isPlainObject } from './configPure';
-import {
-  ConfigSectionContribution,
-  getConfigSectionContributions,
-} from './configSectionContributions';
-import { collectKeyDeprecations } from './deprecations';
-import {
-  applySectionToToml,
-  camelToSnake,
-  cloneRecord,
-  describeInvalidSection,
-  describeTomlSyntaxError,
-  TomlError,
-  transformTomlData,
-} from './toml';
-import { planConfigWriteback } from './tomlWriteback';
+import { readFileSync } from "node:fs";
+import { join, normalize } from "pathe";
+import { parse as parseToml } from "smol-toml";
+import { type CollectionView } from "#/_base/di/collection";
+import { Disposable } from "#/_base/di/lifecycle";
+import { ScopeActivation, registerScopedService } from "#/_base/di/scope";
+import { Emitter, type Event } from "#/_base/event";
+import { TimeoutTimer } from "#/_base/utils/timer";
+import { BugIndicatingError, Error2, ErrorCodes, onUnexpectedError } from "#/errors";
+import { IBootstrapService } from "#/app/bootstrap/bootstrap";
+import { IManagedPolicyService } from "#/app/managedPolicy/managedPolicy";
+import { ILogService } from "#/_base/log/log";
+import { LifecycleScope } from "#/app/scopes";
+import { WATCH_SECTION, type WatchConfig } from "#/app/watch/configSection";
+import { IAtomicTomlDocumentStore } from "#/persistence/interface/atomicDocumentStore";
+import { setWatchEnabled, watchCandidates } from "#human/utils/watch";
+import { getConfigOverlayContributions } from "./configOverlayContributions";
+import { deepEqual, deepMerge, describeUnknownError, isPlainObject } from "./configPure";
+import { collectKeyDeprecations } from "./deprecations";
+import { planConfigWriteback } from "./tomlWriteback";
+import { type AnyEnvBindings, type ConfigChangedEvent, type ConfigDiagnostic, type ConfigSectionChangedEvent, type ConfigEffectiveOverlay, type ConfigInspectValue, type ConfigMerge, type ConfigOverlayRegisteredEvent, type ConfigReplaceSectionsOptions, type ConfigSchema, type ConfigSection, type ConfigSectionRegisteredEvent, type ConfigChangeSource, type EnvBinding, type RegisterSectionOptions, type ResolvedConfig, ConfigScope, ConfigTarget, IConfigRegistry, IConfigService } from "./config";
+import { ConfigSectionContribution, getConfigSectionContributions } from "./configSectionContributions";
+import { applySectionToToml, camelToSnake, cloneRecord, describeInvalidSection, describeTomlSyntaxError, TomlError, transformTomlData } from "./toml";
 
 const CONFIG_SCOPE = '';
 const WATCH_DEBOUNCE_MS = 150;
@@ -371,12 +337,20 @@ export class ConfigService extends Disposable implements IConfigService {
     @IBootstrapService private readonly bootstrap: IBootstrapService,
     @ILogService private readonly log: ILogService,
     @IAtomicTomlDocumentStore private readonly documentStore: IAtomicTomlDocumentStore,
+    @IManagedPolicyService private readonly managedPolicy: IManagedPolicyService,
   ) {
     super();
     this.configKey = this.bootstrap.configKey;
     this._register(this.registry.onDidRegisterSection((e) => this.revalidateDomain(e.domain)));
     this._register(this.registry.onDidUnregisterSection((e) => this.devalidateDomain(e.domain)));
     this._register(this.registry.onDidRegisterOverlay(() => this.reapplyOverlays()));
+    if (this.managedPolicy?.onDidReload !== undefined) {
+      this._register(
+        this.managedPolicy.onDidReload(() => {
+          this.reapplyManaged();
+        }),
+      );
+    }
     const { configKey } = this;
     const { homeDir } = this.bootstrap;
     this.seedInitialLoad();
@@ -396,7 +370,13 @@ export class ConfigService extends Disposable implements IConfigService {
   }
 
   get<T = unknown>(domain: string): T {
-    if (Object.prototype.hasOwnProperty.call(this.memory, domain)) {
+    const managed = this.managedPolicy?.managedConfig;
+    const hasMemory = Object.prototype.hasOwnProperty.call(this.memory, domain);
+    if (managed !== undefined && Object.prototype.hasOwnProperty.call(managed, domain)) {
+      const base = hasMemory ? this.memory[domain] : this.freshEffective()[domain];
+      return this.registry.merge(domain, base as T, managed[domain]);
+    }
+    if (hasMemory) {
       return this.memory[domain] as T;
     }
     return this.freshEffective()[domain] as T;
@@ -415,12 +395,14 @@ export class ConfigService extends Disposable implements IConfigService {
         envValue = undefined;
       }
     }
+    const managedValue = this.managedPolicy?.managedConfig?.[domain] as T | undefined;
     return {
       value: this.get<T>(domain),
       defaultValue: this.registry.defaultValue<T>(domain),
       envValue,
       userValue: this.raw[domain] as T | undefined,
       memoryValue,
+      managedValue,
     };
   }
 
@@ -446,7 +428,29 @@ export class ConfigService extends Disposable implements IConfigService {
   }
 
   getAll(): ResolvedConfig {
-    return { ...this.freshEffective(), ...this.memory };
+    return this.withManagedLayer({ ...this.freshEffective(), ...this.memory });
+  }
+
+  private withManagedLayer(base: ResolvedConfig): ResolvedConfig {
+    const managed = this.managedPolicy?.managedConfig;
+    if (managed === undefined) return base;
+    let next = base;
+    for (const [domain, patch] of Object.entries(managed)) {
+      if (next === base) next = { ...base };
+      next[domain] = this.registry.merge(domain, next[domain], patch);
+    }
+    return next;
+  }
+
+  private reapplyManaged(): void {
+    const domains = new Set([
+      ...Object.keys(this.effective),
+      ...Object.keys(this.memory),
+      ...Object.keys(this.delivered),
+      ...Object.keys(this.managedPolicy?.managedConfig ?? {}),
+    ]);
+    this.commit('reload', [...domains]);
+    this.emitDiagnosticsIfChanged();
   }
 
   private freshEffective(): ResolvedConfig {
@@ -457,7 +461,11 @@ export class ConfigService extends Disposable implements IConfigService {
   }
 
   diagnostics(): readonly ConfigDiagnostic[] {
-    return [...this.diagnosticsList];
+    const managed = this.managedPolicy?.diagnostics ?? [];
+    return [
+      ...this.diagnosticsList,
+      ...managed.map((item) => ({ severity: item.severity, message: item.message })),
+    ];
   }
 
   private pushDiagnostic(diagnostic: ConfigDiagnostic): void {
@@ -471,10 +479,11 @@ export class ConfigService extends Disposable implements IConfigService {
   }
 
   private emitDiagnosticsIfChanged(): void {
-    const snapshot = JSON.stringify(this.diagnosticsList);
+    const diagnostics = this.diagnostics();
+    const snapshot = JSON.stringify(diagnostics);
     if (snapshot === this.lastDiagnosticsSnapshot) return;
     this.lastDiagnosticsSnapshot = snapshot;
-    this._onDidChangeDiagnostics.fire(this.diagnostics());
+    this._onDidChangeDiagnostics.fire(diagnostics);
   }
 
   async set(
@@ -746,9 +755,7 @@ export class ConfigService extends Disposable implements IConfigService {
   }
 
   private deliveredValue(domain: string): unknown {
-    return Object.prototype.hasOwnProperty.call(this.memory, domain)
-      ? this.memory[domain]
-      : this.effective[domain];
+    return this.get(domain);
   }
 
   private commit(source: ConfigChangeSource, domains: readonly string[]): void {

@@ -1,44 +1,44 @@
-import { IInstantiationService, ref, type LiveRef } from '#/_base/di/instantiation';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
-import { Emitter } from '#/_base/event';
-import { ILogService } from '#/_base/log/log';
-import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
-import { IBuiltinAgentProfileLoader } from '#/app/agentProfileCatalog/builtinAgentProfileLoader';
-import { IAgentProfileRegistry } from '#/app/agentProfileCatalog/agentProfileRegistry';
-import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { IConfigService } from '#/app/config/config';
-import { IEventService } from '#/app/event/event';
-import { IFlagService } from '#/app/flag/flag';
-import { IGitService } from '#/app/git/git';
-import { IMcpOAuthService } from '#/app/mcpConfig/oauthService';
-import type { McpOAuthService } from '#/mcpCore/oauth/service';
-import { IMcpConfigStore } from '#/app/mcpConfig/configStore';
-import { IPluginService } from '#/app/plugin/plugin';
-import { ISessionIndex, ISessionIndexMirror } from '#/app/sessionIndex/sessionIndex';
-import { ISessionManager } from '#/app/sessionManager/sessionManager';
-import { IBuiltinSkillSource } from '#/features/skill/catalog/builtinSkillSource';
-import { IUserFileSkillSource } from '#/features/skill/catalog/userFileSkillSource';
-import { IAppStateService } from '#/app/state/appState';
-import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { LifecycleScope } from '#/app/scopes';
-import { IProjectService, type Project } from '#/app/project/project';
-import { IProjectPersistence } from '#/app/project/projectPersistence';
-import { IModelService } from '#/llm-adapter/model/model';
-import { IProviderService } from '#/llm-adapter/provider/provider';
-import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
-import { ISessionLockService } from '#/persistence/interface/sessionLock';
-import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
-import { IFileSystemStorageService } from '#/persistence/interface/storage';
-import { Error2, ErrorCodes } from '#/errors';
-import { IHostEnvironment } from '#/os/interface/hostEnvironment';
-import { IHostFileSystem } from '#/os/interface/hostFileSystem';
-import { IEnvironmentService } from '#/app/environment/environment';
-import { canonicalProjectRoot } from '#/_base/utils/paths';
-import { SessionLifecycleService } from '#/project/sessionLifecycle/sessionLifecycleService';
-import { IProjectTrustStore } from '#/project/projectTrust/projectTrustStore';
-
-import { ProjectInstance } from './projectInstance';
-import { IProjectInstanceManager, type WorkspaceInstanceLease, type WorkspaceInstanceRef } from './projectInstanceManager';
+import { IInstantiationService, ref, type LiveRef } from "#/_base/di/instantiation";
+import { ScopeActivation, registerScopedService } from "#/_base/di/scope";
+import { Emitter } from "#/_base/event";
+import { ILogService } from "#/_base/log/log";
+import { IAgentIdentity } from "#/app/agentIdentity/agentIdentity";
+import { IBuiltinAgentProfileLoader } from "#/app/agentProfileCatalog/builtinAgentProfileLoader";
+import { IAgentProfileRegistry } from "#/app/agentProfileCatalog/agentProfileRegistry";
+import { IBootstrapService } from "#/app/bootstrap/bootstrap";
+import { IConfigService } from "#/app/config/config";
+import { IEventService } from "#/app/event/event";
+import { IFlagService } from "#/app/flag/flag";
+import { IGitService } from "#/app/git/git";
+import { IManagedPolicyService } from "#/app/managedPolicy/managedPolicy";
+import { IMcpOAuthService } from "#/app/mcpConfig/oauthService";
+import type { McpOAuthService } from "#/mcpCore/oauth/service";
+import { IMcpConfigStore } from "#/app/mcpConfig/configStore";
+import { IPluginService } from "#/app/plugin/plugin";
+import { ISessionIndex, ISessionIndexMirror } from "#/app/sessionIndex/sessionIndex";
+import { ISessionManager } from "#/app/sessionManager/sessionManager";
+import { IBuiltinSkillSource } from "#/features/skill/catalog/builtinSkillSource";
+import { IUserFileSkillSource } from "#/features/skill/catalog/userFileSkillSource";
+import { IAppStateService } from "#/app/state/appState";
+import { ITelemetryService } from "#/app/telemetry/telemetry";
+import { LifecycleScope } from "#/app/scopes";
+import { IProjectService, type Project } from "#/app/project/project";
+import { IProjectPersistence } from "#/app/project/projectPersistence";
+import { IModelService } from "#/llm-adapter/model/model";
+import { IProviderService } from "#/llm-adapter/provider/provider";
+import { IAppendLogStore } from "#/persistence/interface/appendLogStore";
+import { ISessionLockService } from "#/persistence/interface/sessionLock";
+import { IAtomicDocumentStore } from "#/persistence/interface/atomicDocumentStore";
+import { IFileSystemStorageService } from "#/persistence/interface/storage";
+import { Error2, ErrorCodes } from "#/errors";
+import { IHostEnvironment } from "#/os/interface/hostEnvironment";
+import { IHostFileSystem } from "#/os/interface/hostFileSystem";
+import { IEnvironmentService } from "#/app/environment/environment";
+import { canonicalProjectRoot } from "#/_base/utils/paths";
+import { SessionLifecycleService } from "#/project/sessionLifecycle/sessionLifecycleService";
+import { IProjectTrustStore } from "#/project/projectTrust/projectTrustStore";
+import { ProjectInstance } from "./projectInstance";
+import { IProjectInstanceManager, type WorkspaceInstanceLease, type WorkspaceInstanceRef } from "./projectInstanceManager";
 
 export class ProjectInstanceManager implements IProjectInstanceManager {
   declare readonly _serviceBrand: undefined;
@@ -85,6 +85,7 @@ export class ProjectInstanceManager implements IProjectInstanceManager {
     @IEnvironmentService private readonly environments: IEnvironmentService,
     @IProjectPersistence private readonly workspaceStore: IProjectPersistence,
     @IProjectTrustStore private readonly trustStore: IProjectTrustStore,
+    @IManagedPolicyService private readonly managedPolicy?: IManagedPolicyService,
   ) {
     this.workspaceStoreSubscription = this.workspaceStore.onDidChange(() => {
       for (const instance of this.instances.values()) {
@@ -276,6 +277,7 @@ export class ProjectInstanceManager implements IProjectInstanceManager {
         workspaces: this.workspaces,
         workspaceStore: this.workspaceStore,
         trustStore: this.trustStore,
+        managedPolicy: this.managedPolicy,
         createSessionController: (input) => new SessionLifecycleService(
           this.instantiation,
           input.context,
@@ -303,6 +305,7 @@ export class ProjectInstanceManager implements IProjectInstanceManager {
           input.trust,
           input.acquireWorkdir,
           input.onDispose,
+          input.managedPluginAgentProfiles,
         ),
       },
     );

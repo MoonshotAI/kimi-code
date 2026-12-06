@@ -4,6 +4,8 @@ export default {
     sessionOccupied:
       'This session is open in another client. Close it there, or wait for it to release the session.',
     sessionStale: 'This session changed in another client, so it was reloaded before retrying.',
+    managedPolicyBlocked: 'Blocked by your organization policy',
+    managedPolicyInvalid: 'Invalid organization policy',
     // agent.already_exists
     agentAlreadyExists: 'Agent "{{agentId}}" already exists',
     // goal.already_exists
@@ -1438,6 +1440,9 @@ export default {
       historyRewrite: 'rewrites git history',
       massWriteToHome: 'writes outside the workspace',
     },
+    pluginSource: {
+      managed: 'organization-managed',
+    },
     dialogs: {
       modelSwitchConfirm: {
         title: 'Switch model?',
@@ -2165,6 +2170,7 @@ export default {
         marketplaceTierCurated: 'Curated plugin',
         marketplaceTierUnknown: 'Plugin',
         mcpNavHint: ' ↑↓ navigate · Enter/Space enable/disable · Esc cancel',
+        mcpNavHintManaged: ' ↑↓ navigate · Managed by organization (read-only) · Esc cancel',
         actionsSection: 'Actions',
         tabInstalled: 'Installed',
         tabOfficial: 'Official',
@@ -2178,10 +2184,12 @@ export default {
           '⚠️ This is a third-party plugin that Kimi has not reviewed. It can bundle MCP servers, skills, or files that run code and access your workspace. Install it only if you trust the source.',
         mcpEnable: 'Enter/Space enable',
         mcpDisable: 'Enter/Space disable',
+        mcpManaged: 'Managed by organization',
         webBridgeDescription:
           'Control your real browser from Kimi Code — navigate, click, and screenshot',
         statusEnabled: 'enabled',
         statusDisabled: 'disabled',
+        statusManaged: 'managed',
         panelTitle: 'Plugins',
         mcpServersTitle: 'MCP servers · {{name}}',
         mcpServersSection: 'MCP servers ({{enabled}}/{{total}} enabled)',
@@ -2190,6 +2198,8 @@ export default {
         countInstalled: '{{count}} installed',
         tabHintInstalled:
           ' Tab switch · Space toggle · D remove · M MCP · {{enterAction}} · I details · R reload · Esc cancel',
+        tabHintInstalledManaged:
+          ' Tab switch · ↑↓ navigate · Enter details · M MCP · I details · R reload · Esc cancel',
         tabHintCustom: ' Tab switch · Enter install · Esc cancel',
         tabHintMarketplace: ' Tab switch · ↑↓ navigate · Enter open/install · Esc cancel',
         loadingMarketplace: 'Loading marketplace…',
@@ -3564,11 +3574,13 @@ export default {
         installHint: 'Run /plugins to install one.',
         enabled: 'enabled',
         disabled: 'disabled',
+        managed: 'managed',
         status: 'Status:',
         statePrefix: ' | state: ',
         trust: 'Trust:',
         officialDescription: '(Kimi-built and -maintained)',
         curatedDescription: '(Kimi-reviewed, upstream-maintained)',
+        managedDescription: '(organization-managed, read-only)',
         source: 'Source:',
         root: 'Root:',
         github: 'GitHub:',
@@ -3585,6 +3597,7 @@ export default {
         skills: 'Skills ({{count}}):',
         mcpServers: 'MCP servers ({{enabled}}/{{total}} enabled):',
         mcpHint: 'Enabled by default; disable with /plugins mcp disable {{id}} <server>.',
+        mcpHintManaged: 'Managed by your organization; MCP servers cannot be toggled.',
         skillsLabel: 'skills:',
         mcpCount: '{{enabled}}/{{total}} mcp',
         diagnostics: 'Diagnostics:',

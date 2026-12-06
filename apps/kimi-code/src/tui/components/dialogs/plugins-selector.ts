@@ -144,7 +144,7 @@ export class PluginMcpSelectorComponent extends Container implements Focusable {
       const serverName = mcpItemServerName(chosen);
       if (serverName === undefined) return;
       const server = this.opts.info.mcpServers.find((item) => item.name === serverName);
-      if (server === undefined) return;
+      if (server === undefined || this.opts.info.managed === true) return;
       this.opts.onSelect({
         kind: 'toggle',
         pluginId: this.opts.info.id,
@@ -159,12 +159,16 @@ export class PluginMcpSelectorComponent extends Container implements Focusable {
     const colors = currentTheme.palette;
     const serverItems = this.items.filter((item) => item.kind === 'plugin');
     const actionItems = this.items.filter((item) => item.kind === 'action');
+    const hint =
+      info.managed === true
+        ? t('tui.dialogs.pluginsSelector.mcpNavHintManaged')
+        : t('tui.dialogs.pluginsSelector.mcpNavHint');
     const lines: string[] = [
       chalk.hex(colors.primary)('─'.repeat(width)),
       chalk
         .hex(colors.primary)
         .bold(` ${t('tui.dialogs.pluginsSelector.mcpServersTitle', { name: info.displayName })}`),
-      mutedHintLine(t('tui.dialogs.pluginsSelector.mcpNavHint'), colors),
+      mutedHintLine(hint, colors),
       '',
       sectionLabel(
         t('tui.dialogs.pluginsSelector.mcpServersSection', {
@@ -362,6 +366,7 @@ function overviewPluginDescription(plugin: PluginSummary): string {
 
 function pluginStatus(plugin: PluginSummary): string | undefined {
   if (plugin.state !== 'ok') return plugin.state;
+  if (plugin.managed === true) return 'managed';
   return plugin.enabled ? 'enabled' : 'disabled';
 }
 
@@ -371,6 +376,8 @@ function pluginStatusLabel(status: string): string {
       return t('tui.dialogs.pluginsSelector.statusEnabled');
     case 'disabled':
       return t('tui.dialogs.pluginsSelector.statusDisabled');
+    case 'managed':
+      return t('tui.dialogs.pluginsSelector.statusManaged');
     default:
       return status;
   }
@@ -676,13 +683,15 @@ export class PluginsPanelComponent extends Container implements Focusable {
     // sequences (e.g. VS Code's integrated terminal); `matchesKey(Key.space)`
     // alone misses those and the toggle silently stops working.
     if (matchesKey(data, Key.space) || ch === ' ') {
-      if (plugin !== undefined) {
+      if (plugin !== undefined && plugin.managed !== true) {
         this.opts.onSelect({ kind: 'toggle', id: plugin.id, enabled: !plugin.enabled });
       }
       return;
     }
     if (ch === 'd' || ch === 'D') {
-      if (plugin !== undefined) this.opts.onSelect({ kind: 'remove', id: plugin.id });
+      if (plugin !== undefined && plugin.managed !== true) {
+        this.opts.onSelect({ kind: 'remove', id: plugin.id });
+      }
       return;
     }
     if (ch === 'm' || ch === 'M') {
@@ -917,6 +926,9 @@ export class PluginsPanelComponent extends Container implements Focusable {
 
   private installedHint(): string {
     const plugin = this.opts.installed[this.selectedIndex];
+    if (plugin?.managed === true) {
+      return t('tui.dialogs.pluginsSelector.tabHintInstalledManaged');
+    }
     const hasUpdate = plugin !== undefined && this.installedUpdateStatus(plugin) !== undefined;
     const enterAction = hasUpdate
       ? t('tui.dialogs.pluginsSelector.enterUpdate')
@@ -927,6 +939,7 @@ export class PluginsPanelComponent extends Container implements Focusable {
   private installedUpdateStatus(
     plugin: PluginSummary,
   ): { entry: PluginMarketplaceEntry; local: string; latest: string } | undefined {
+    if (plugin.managed === true) return undefined;
     if (this.market.status !== 'loaded') return undefined;
     const entry = this.market.entries.find(
       (candidate) =>
@@ -1140,7 +1153,7 @@ function buildMcpItems(info: PluginInfo): PluginsOverviewItem[] {
       statusLabel: t(
         `tui.dialogs.pluginsSelector.status${status.charAt(0).toUpperCase() + status.slice(1)}`,
       ),
-      description: mcpServerDescription(server),
+      description: mcpServerDescription(server, info.managed === true),
     };
   });
   items.push({
@@ -1152,10 +1165,12 @@ function buildMcpItems(info: PluginInfo): PluginsOverviewItem[] {
   return items;
 }
 
-function mcpServerDescription(server: PluginMcpServerInfo): string {
-  const action = server.enabled
-    ? t('tui.dialogs.pluginsSelector.mcpDisable')
-    : t('tui.dialogs.pluginsSelector.mcpEnable');
+function mcpServerDescription(server: PluginMcpServerInfo, managed: boolean): string {
+  const action = managed
+    ? t('tui.dialogs.pluginsSelector.mcpManaged')
+    : server.enabled
+      ? t('tui.dialogs.pluginsSelector.mcpDisable')
+      : t('tui.dialogs.pluginsSelector.mcpEnable');
   if (server.transport === 'http' || server.transport === 'sse') {
     return t('tui.dialogs.pluginsSelector.mcpServerTransportHint', {
       action,
@@ -1280,7 +1295,9 @@ function sectionLabel(label: string, colors: ColorPalette): string {
 function statusStyle(item: PluginsOverviewItem, colors: ColorPalette): (text: string) => string {
   if (item.kind === 'action') return chalk.hex(colors.textDim);
   if (item.status === 'enabled' || item.status === 'installed') return chalk.hex(colors.success);
-  if (item.status?.startsWith('install')) return chalk.hex(colors.primary);
+  if (item.status === 'managed' || item.status?.startsWith('install')) {
+    return chalk.hex(colors.primary);
+  }
   if (item.status === 'disabled') return chalk.hex(colors.textDim);
   if (item.status !== undefined && /^\d/.test(item.status)) return chalk.hex(colors.textDim);
   return chalk.hex(colors.warning);

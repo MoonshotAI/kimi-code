@@ -1609,7 +1609,11 @@ export class KimiTUI {
       if (session !== undefined && shouldReplayHistory) {
         await this.applyStartupModesToResumedSession(session);
         if (startup.model !== undefined) {
-          await session.setModel(startup.model);
+          try {
+            await session.setModel(startup.model);
+          } catch (error) {
+            this.showError(formatErrorMessage(error));
+          }
         }
       }
     } catch (error) {
@@ -4221,22 +4225,31 @@ export class KimiTUI {
     return `${environment.type}:${environment.environmentId}`;
   }
 
+  private readonly rejectedStartupModes = { permission: false, plan: false };
+
   // Apply --auto/--yolo/--plan startup flags to a resumed session. The resumed
   // session may already be in plan mode from its persisted records, and
   // re-entering plan mode throws, so only enable it when it is not active yet.
-  // setPermission is idempotent and needs no such guard.
+  // A flag the session refuses is recorded so the footer does not claim it.
   async applyStartupModesToResumedSession(session: Session): Promise<void> {
     const { startup } = this.options;
-    if (startup.auto) {
-      await session.setPermission('auto');
-    } else if (startup.yolo) {
-      await session.setPermission('yolo');
+    if (startup.auto || startup.yolo) {
+      try {
+        await session.setPermission(startup.auto ? 'auto' : 'yolo');
+      } catch (error) {
+        this.rejectedStartupModes.permission = true;
+        this.showError(formatErrorMessage(error));
+      }
     }
-    if (startup.plan) {
+    if (!startup.plan) return;
+    try {
       const status = await session.getStatus();
       if (!status.planMode) {
         await session.setPlanMode(true);
       }
+    } catch (error) {
+      this.rejectedStartupModes.plan = true;
+      this.showError(formatErrorMessage(error));
     }
   }
 
@@ -4245,12 +4258,14 @@ export class KimiTUI {
   // values, so this guarantees the footer reflects the CLI intent.
   applyStartupPermissionAndPlanToAppState(): void {
     const { startup } = this.options;
-    if (startup.auto) {
-      this.setAppState({ permissionMode: 'auto' });
-    } else if (startup.yolo) {
-      this.setAppState({ permissionMode: 'yolo' });
+    if (!this.rejectedStartupModes.permission) {
+      if (startup.auto) {
+        this.setAppState({ permissionMode: 'auto' });
+      } else if (startup.yolo) {
+        this.setAppState({ permissionMode: 'yolo' });
+      }
     }
-    if (startup.plan) {
+    if (startup.plan && !this.rejectedStartupModes.plan) {
       this.setAppState({ planMode: true });
     }
   }

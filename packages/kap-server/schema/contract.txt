@@ -222,6 +222,10 @@ GET /api/v1/config response 200.data.tools.disabled[]: string
 GET /api/v1/config response 200.data.tools.enabled: array optional
 GET /api/v1/config response 200.data.tools.enabled[]: string
 GET /api/v1/config response 200.data.tools: object closed optional
+GET /api/v1/config response 200.data.warnings: array optional
+GET /api/v1/config response 200.data.warnings[].domain: string optional
+GET /api/v1/config response 200.data.warnings[].message: string
+GET /api/v1/config response 200.data.warnings[]: object closed
 GET /api/v1/config response 200.data.yolo: boolean optional
 GET /api/v1/config response 200.data: object
 GET /api/v1/config response 200.data{*}: any optional
@@ -623,6 +627,7 @@ GET /api/v1/plugins response 200.data.plugins[].hookCount: number
 GET /api/v1/plugins response 200.data.plugins[].id: string
 GET /api/v1/plugins response 200.data.plugins[].installedAt: string
 GET /api/v1/plugins response 200.data.plugins[].longDescription: string optional
+GET /api/v1/plugins response 200.data.plugins[].managed: boolean optional
 GET /api/v1/plugins response 200.data.plugins[].mcpServerCount: number
 GET /api/v1/plugins response 200.data.plugins[].origin: enum "custom"|"marketplace"|"unknown"
 GET /api/v1/plugins response 200.data.plugins[].originalSource: string optional
@@ -717,6 +722,7 @@ GET /api/v1/plugins/{tail} response 200<code=0>.data.hookCount: number
 GET /api/v1/plugins/{tail} response 200<code=0>.data.id: string
 GET /api/v1/plugins/{tail} response 200<code=0>.data.installedAt: string
 GET /api/v1/plugins/{tail} response 200<code=0>.data.longDescription: string optional
+GET /api/v1/plugins/{tail} response 200<code=0>.data.managed: boolean optional
 GET /api/v1/plugins/{tail} response 200<code=0>.data.manifestKind: enum "kimi-plugin-dir"|"kimi-plugin-root" optional
 GET /api/v1/plugins/{tail} response 200<code=0>.data.manifestPath: string optional
 GET /api/v1/plugins/{tail} response 200<code=0>.data.mcpServerCount: number
@@ -2794,6 +2800,10 @@ POST /api/v1/config response 200<code=0>.data.tools.disabled[]: string
 POST /api/v1/config response 200<code=0>.data.tools.enabled: array optional
 POST /api/v1/config response 200<code=0>.data.tools.enabled[]: string
 POST /api/v1/config response 200<code=0>.data.tools: object closed optional
+POST /api/v1/config response 200<code=0>.data.warnings: array optional
+POST /api/v1/config response 200<code=0>.data.warnings[].domain: string optional
+POST /api/v1/config response 200<code=0>.data.warnings[].message: string
+POST /api/v1/config response 200<code=0>.data.warnings[]: object closed
 POST /api/v1/config response 200<code=0>.data.yolo: boolean optional
 POST /api/v1/config response 200<code=0>.data: object
 POST /api/v1/config response 200<code=0>.data{*}: any optional
@@ -3390,6 +3400,7 @@ POST /api/v1/plugins response 200<code=0>.data.hookCount: number
 POST /api/v1/plugins response 200<code=0>.data.id: string
 POST /api/v1/plugins response 200<code=0>.data.installedAt: string
 POST /api/v1/plugins response 200<code=0>.data.longDescription: string optional
+POST /api/v1/plugins response 200<code=0>.data.managed: boolean optional
 POST /api/v1/plugins response 200<code=0>.data.mcpServerCount: number
 POST /api/v1/plugins response 200<code=0>.data.origin: enum "custom"|"marketplace"|"unknown"
 POST /api/v1/plugins response 200<code=0>.data.originalSource: string optional
@@ -5671,6 +5682,10 @@ ws server message session_event.payload<event.config.changed>.config.tools.disab
 ws server message session_event.payload<event.config.changed>.config.tools.enabled: array optional
 ws server message session_event.payload<event.config.changed>.config.tools.enabled[]: string
 ws server message session_event.payload<event.config.changed>.config.tools: object optional
+ws server message session_event.payload<event.config.changed>.config.warnings: array optional
+ws server message session_event.payload<event.config.changed>.config.warnings[].domain: string optional
+ws server message session_event.payload<event.config.changed>.config.warnings[].message: string
+ws server message session_event.payload<event.config.changed>.config.warnings[]: object
 ws server message session_event.payload<event.config.changed>.config.yolo: boolean optional
 ws server message session_event.payload<event.config.changed>.config: object
 ws server message session_event.payload<event.config.changed>.config{*}: any optional

@@ -62,6 +62,8 @@ export const ERROR_CODE_UNION = [
   'lsp.unavailable',
   'lsp.unsupported_operation',
   'lsp.workspace_required',
+  'managed_policy.blocked',
+  'managed_policy.invalid',
   'mcp.oauth_failed',
   'mcp.server_disabled',
   'mcp.server_not_found',

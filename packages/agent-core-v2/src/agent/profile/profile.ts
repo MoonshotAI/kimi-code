@@ -119,6 +119,7 @@ export interface IAgentProfileService {
   configure(options: ProfileServiceOptions): void;
   update(changed: ProfileUpdateData): void;
   applyBindingSnapshot(snapshot: ProfileBindingSnapshot): ProfileBindingSnapshot;
+  alignRestoredModel(alias: string): { readonly modelAlias: string; readonly violation?: string };
   bind(input: BindAgentInput): Promise<ProfileBindingSnapshot>;
   setModel(model: string): Promise<ProfileSetModelResult>;
   setThinking(level: string): void;
@@ -127,6 +128,8 @@ export interface IAgentProfileService {
   useProfile(profile: ResolvedAgentProfile, context: SystemPromptContext): ProfileUpdateData;
   applyProfile(profile: ResolvedAgentProfile, options?: ApplyProfileOptions): Promise<ProfileUpdateData>;
   getAgentsMdWarning(snapshot?: ProfileBindingSnapshot): string | undefined;
+  getManagedFallbackWarnings(): readonly string[];
+  warnManagedFallback(message: string): void;
   data(snapshot?: ProfileBindingSnapshot): ProfileData;
   getEffectiveThinkingLevel(snapshot?: ProfileBindingSnapshot): ThinkingEffort;
   resolveModelContext(snapshot?: ProfileBindingSnapshot): ProfileModelContext;
@@ -172,5 +175,6 @@ export interface EffectiveProfileReader {
   getSystemPrompt(): string;
   getActiveToolNames(): readonly string[] | undefined;
   getAgentsMdWarning(): string | undefined;
+  getManagedFallbackWarnings(): readonly string[];
   republishStatus(): void;
 }

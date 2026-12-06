@@ -1,18 +1,14 @@
-import { dirname, join, normalize } from 'pathe';
-
-import { isRecord } from '#/_base/utils/guards';
-import { resolvePath } from '#/_base/utils/paths';
-import { resolveKimiHome } from '#/app/bootstrap/bootstrap';
-import { findGitWorkTree } from '#/app/git/workTree';
-import { ErrorCodes, Error2 } from '#/errors';
-import type { McpServerConfig } from '#/mcpCore/config-schema';
-import {
-  McpServerConfigEntrySchema,
-  isMcpServerConfig,
-  type McpServerConfigEntry,
-} from '#/mcpCore/config-override';
-import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
-import { OsFsErrors, HostFsError } from '#/os/interface/hostFsErrors';
+import { dirname, join, normalize } from "pathe";
+import { isRecord } from "#/_base/utils/guards";
+import { resolvePath } from "#/_base/utils/paths";
+import { resolveKimiHome } from "#/app/bootstrap/bootstrap";
+import { findGitWorkTree } from "#/app/git/workTree";
+import { ErrorCodes, Error2 } from "#/errors";
+import type { McpServerConfig } from "#/mcpCore/config-schema";
+import type { IHostFileSystem } from "#/os/interface/hostFileSystem";
+import { OsFsErrors, HostFsError } from "#/os/interface/hostFsErrors";
+import { isMcpServerAllowedByPolicy, MANAGED_MCP_SOURCE_ID, type ManagedMcpPolicy } from "#/app/managedPolicy/managedPolicy";
+import { McpServerConfigEntrySchema, isMcpServerConfig, type McpServerConfigEntry } from "#/mcpCore/config-override";
 
 export interface McpJsonPaths {
   readonly user: string;
@@ -37,11 +33,18 @@ export async function resolveMcpJsonPaths(input: ResolveMcpJsonPathsInput): Prom
   };
 }
 
+export interface ManagedMcpLayer {
+  readonly path: string;
+  readonly servers: Readonly<Record<string, McpServerConfigEntry>>;
+}
+
 export interface LoadMcpServersInput {
   readonly fs: IHostFileSystem;
   readonly cwd: string;
   readonly homeDir?: string;
   readonly includeProject?: boolean;
+  readonly managed?: ManagedMcpLayer;
+  readonly policy?: ManagedMcpPolicy;
 }
 
 export interface LoadMcpServersDetailedResult {
@@ -55,24 +58,34 @@ export async function loadMcpServers(
   return (await loadMcpServersDetailed(input)).servers;
 }
 
-export type McpFileSourceId = 'user' | 'project-root' | 'workspace';
+export type McpFileSourceId = 'user' | 'project-root' | 'workspace' | typeof MANAGED_MCP_SOURCE_ID;
 
 export interface McpConfigLayer {
   readonly sourceId: McpFileSourceId;
   readonly origin: string;
-  readonly servers: Record<string, McpServerConfigEntry>;
+  readonly servers: Readonly<Record<string, McpServerConfigEntry>>;
 }
 
 export async function loadMcpConfigLayers(
   input: LoadMcpServersInput,
 ): Promise<readonly McpConfigLayer[]> {
   const paths = await resolveMcpJsonPaths(input);
+  const managedLayers: readonly McpConfigLayer[] =
+    input.managed === undefined
+      ? []
+      : [
+          {
+            sourceId: MANAGED_MCP_SOURCE_ID,
+            origin: input.managed.path,
+            servers: input.managed.servers,
+          },
+        ];
   const user: McpConfigLayer = {
     sourceId: 'user',
     origin: paths.user,
     servers: await readMcpJson(input.fs, paths.user),
   };
-  if (input.includeProject === false) return [user];
+  if (input.includeProject === false) return [user, ...managedLayers];
   const [projectRoot, project] = await Promise.all([
     readMcpJson(input.fs, paths.projectRoot, { stdioCwdBase: dirname(paths.projectRoot) }),
     readMcpJson(input.fs, paths.project),
@@ -81,6 +94,7 @@ export async function loadMcpConfigLayers(
     user,
     { sourceId: 'project-root', origin: paths.projectRoot, servers: projectRoot },
     { sourceId: 'workspace', origin: paths.project, servers: project },
+    ...managedLayers,
   ];
 }
 
@@ -105,7 +119,16 @@ export function mergeMcpServerEntries(
 export async function loadMcpServersDetailed(
   input: LoadMcpServersInput,
 ): Promise<LoadMcpServersDetailedResult> {
-  const layers = await loadMcpConfigLayers(input);
+  const policy = input.policy ?? {};
+  const layers = (await loadMcpConfigLayers(input)).flatMap((layer) => {
+    const isManaged = layer.sourceId === MANAGED_MCP_SOURCE_ID;
+    const servers = Object.fromEntries(
+      Object.entries(layer.servers).filter(([name]) =>
+        isMcpServerAllowedByPolicy(policy, name, isManaged),
+      ),
+    );
+    return Object.keys(servers).length === 0 ? [] : [{ ...layer, servers }];
+  });
   const servers: Record<string, McpServerConfig> = Object.create(null);
   const origins: Record<string, string> = Object.create(null);
   for (const layer of layers) {
@@ -116,6 +139,7 @@ export async function loadMcpServersDetailed(
   const merged = mergeMcpServerEntries(layers.map((layer) => layer.servers));
   for (const [name, config] of Object.entries(merged)) {
     servers[name] = config;
+    origins[name] ??= layers[0]?.origin ?? '';
   }
   return { servers, origins };
 }
