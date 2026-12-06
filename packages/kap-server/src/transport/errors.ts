@@ -10,6 +10,17 @@ export class TimeoutError extends Error {
   }
 }
 
+export class ProtocolError extends Error {
+  constructor(
+    readonly code: ErrorCode,
+    message: string,
+    readonly details?: unknown,
+  ) {
+    super(message);
+    this.name = 'ProtocolError';
+  }
+}
+
 export function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   if (ms <= 0) return promise;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -61,6 +72,8 @@ const KIMI_TO_PROTOCOL: Record<string, ErrorCode> = {
   [ErrorCodes.STORAGE_LOCKED]: ErrorCode.PERSISTENCE_FAILURE,
   [ErrorCodes.WIRE_VERSION_TOO_LOW]: ErrorCode.WIRE_VERSION_TOO_LOW,
   [ErrorCodes.SESSION_TOWER_MODE_INVALID]: ErrorCode.TOWER_MODE_INVALID,
+  [ErrorCodes.AGENT_NOT_CLOSABLE]: ErrorCode.AGENT_NOT_CLOSABLE,
+  [ErrorCodes.TURN_NOT_CONTINUABLE]: ErrorCode.TURN_NOT_CONTINUABLE,
   [ErrorCodes.AUTH_PROVISIONING_REQUIRED]: ErrorCode.AUTH_PROVISIONING_REQUIRED,
   [ErrorCodes.AUTH_TOKEN_MISSING]: ErrorCode.AUTH_TOKEN_MISSING,
   [ErrorCodes.AUTH_MODEL_NOT_RESOLVED]: ErrorCode.AUTH_MODEL_NOT_RESOLVED,
@@ -79,6 +92,9 @@ export function mapError(err: unknown, requestId: string): ReturnType<typeof err
     const code = KIMI_TO_PROTOCOL[err.code] ?? ErrorCode.INTERNAL_ERROR;
     const details = PUBLIC_DETAIL_CODES.has(err.code) ? err.details : undefined;
     return errEnvelope(code, err.message, requestId, details);
+  }
+  if (err instanceof ProtocolError) {
+    return errEnvelope(err.code, err.message, requestId, err.details);
   }
   if (err instanceof TimeoutError) {
     return errEnvelope(ErrorCode.INTERNAL_ERROR, err.message, requestId);

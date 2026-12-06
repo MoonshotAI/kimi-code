@@ -7,13 +7,15 @@ import { mediaUrlOf } from '@moonshot-ai/core/llm/protocol/kit/media';
 import { Jimp } from 'jimp';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { Emitter } from '#/_base/event';
+import { Emitter, Event } from '#/_base/event';
 import { OrderedHookSlot } from '#/hooks';
 import type { IEventDispatcher } from '#/state/eventDispatcher';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import type { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import type { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
-import type { Environment } from '#/environment/environment';
+import { LOCAL_ENVIRONMENT_ID, type Environment } from '#/environment/environment';
+import type { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
+import { AgentBlobServiceImpl } from '#/agent/blob/agentBlobServiceImpl';
 import { stubAgentEnvironment } from '../../../environment/stubs';
 import type { ITelemetryService, TelemetryProperties } from '#/app/telemetry/telemetry';
 import {
@@ -21,7 +23,7 @@ import {
   type ReadMediaFileInput,
 } from '#/agent/tools/read-media-file/read-media-file';
 import { ReadMediaFileTool } from '#/agent/tools/read-media-file/readMediaFileTool';
-import type { VideoUploader } from '#/llm-adapter/model/media';
+import type { VideoUploader } from '#/features/providerCatalog/catalog/model/media';
 import {
   MAX_IMAGE_DECODE_BYTES,
   setConfiguredReadImageByteBudget,
@@ -34,7 +36,6 @@ import { AgentMediaResolverService } from '#/agent/media/mediaResolverService';
 import type { IFileService } from '#/app/file/fileService';
 import type { IBlobStore } from '#/persistence/interface/blobStore';
 import { makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { ProtocolAdapterRegistry } from '#/llm-adapter/protocol/protocolAdapterRegistry';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { JsonAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
 import { makeSessionContext } from '#/session/sessionContext/sessionContext';
@@ -47,12 +48,14 @@ import {
   type ToolExecution,
 } from '#/tool/toolContract';
 import { EventBusService } from '#/app/event/eventBusService';
-import { AgentStatusUpdated } from '#/agent/usage/usageEvents';
-import type { Model } from '#/llm-adapter/model/catalog';
+import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
+import type { Model } from '#/features/providerCatalog/catalog/model/catalog';
 import type { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import type { WorkspaceConfig } from '#/tool/path-access';
 import { sniffImageDimensions } from '#/agent/media/file-type';
 import { stubAgentContext } from '../../agentContext/stubs';
+import { stubFlag } from '../../../app/flag/stubs';
+import { ProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 const WORKSPACE: WorkspaceConfig = { workspaceDir: '/workspace', additionalDirs: [] };
 
@@ -368,8 +371,9 @@ describe('ReadMediaFileTool', () => {
     expect(systemText).toContain('2200x2200');
     expect(systemText).toContain(`${String(big.length)} bytes`);
     expect(systemText).toMatch(/The attached image was downsampled to 2000x2000/);
-    expect(systemText).toMatch(/fine detail/i);
-    expect(systemText).toContain('region');
+    expect(systemText).toMatch(/fine detail may be lost/i);
+    expect(systemText).not.toContain('region');
+    expect(systemText).not.toContain('ReadMediaFile');
 
     const stored = await store.get(mediaUrl(outputParts(result)[1]));
     expect(stored?.mimeType).toMatch(/^image\//);
@@ -391,7 +395,7 @@ describe('ReadMediaFileTool', () => {
         'Image is too large to send safely after compression (262168 bytes; limit 262144 bytes and 2000px on the longest edge). ' +
         'The original image was not sent to the model. Do not retry the same file unchanged. ' +
         'Use Bash or an available image-processing tool to create a smaller copy within both limits, ' +
-        'then call ReadMediaFile on the smaller copy.',
+        'then read the smaller copy.',
     });
   });
 
@@ -407,7 +411,7 @@ describe('ReadMediaFileTool', () => {
         'Image is too large to send safely after compression (24 bytes; limit 262144 bytes and 2000px on the longest edge). ' +
         'The original image was not sent to the model. Do not retry the same file unchanged. ' +
         'Use Bash or an available image-processing tool to create a smaller copy within both limits, ' +
-        'then call ReadMediaFile on the smaller copy.',
+        'then read the smaller copy.',
     });
   });
 
@@ -425,7 +429,7 @@ describe('ReadMediaFileTool', () => {
         'Image is too large to send safely after compression (67108865 bytes; limit 262144 bytes and 2000px on the longest edge). ' +
         'The original image was not sent to the model. Do not retry the same file unchanged. ' +
         'Use Bash or an available image-processing tool to create a smaller copy within both limits, ' +
-        'then call ReadMediaFile on the smaller copy.',
+        'then read the smaller copy.',
     });
     expect(vi.mocked(fs.readBytes)).toHaveBeenCalledOnce();
     expect(vi.mocked(fs.readBytes)).toHaveBeenCalledWith('/workspace/huge.png', 512);
@@ -462,7 +466,7 @@ describe('ReadMediaFileTool', () => {
         'Image is too large to process safely for region or full_resolution (67108865 bytes; safe decode limit 67108864 bytes). ' +
         'The original image was not sent to the model. Do not retry the same file unchanged. ' +
         'Use Bash or an available image-processing tool to create a smaller copy or crop the needed ' +
-        'region into a separate image, then call ReadMediaFile on the resulting file.',
+        'region into a separate image, then read the resulting file.',
     });
     expect(vi.mocked(fs.readBytes)).toHaveBeenCalledOnce();
     expect(vi.mocked(fs.readBytes)).toHaveBeenCalledWith('/workspace/huge.png', 512);
@@ -566,7 +570,7 @@ describe('ReadMediaFileTool', () => {
         'Image is too large to process safely for region or full_resolution (67108865 bytes; safe decode limit 67108864 bytes). ' +
         'The original image was not sent to the model. Do not retry the same file unchanged. ' +
         'Use Bash or an available image-processing tool to create a smaller copy or crop the needed ' +
-        'region into a separate image, then call ReadMediaFile on the resulting file.',
+        'region into a separate image, then read the resulting file.',
     });
     expect(vi.mocked(fs.readBytes)).toHaveBeenCalledOnce();
     expect(vi.mocked(fs.readBytes)).toHaveBeenCalledWith('/workspace/huge.png', 512);
@@ -787,17 +791,31 @@ describe('ReadMediaFileTool', () => {
     };
     const resolver = new AgentMediaResolverService(
       {} as IFileService,
-      { get: async () => undefined, put: async () => {} } as unknown as IBlobStore,
+      { get: async () => undefined, put: async () => {}, has: async () => false } as unknown as IBlobStore,
       telemetry,
       new AgentStateService(),
       store,
       { dispatch: async () => {} } as unknown as IEventDispatcher,
       makeAgentScopeContext({ agentId: 'main', agentScope: '' }),
+      {
+        _serviceBrand: undefined,
+        current: { environmentId: LOCAL_ENVIRONMENT_ID },
+        onDidChange: Event.None,
+        bind: () => {
+          throw new Error('unused');
+        },
+        rebindLocalWorkDir: async () => {
+          throw new Error('unused');
+        },
+      } as IAgentEnvironmentBindingService,
+      new AgentBlobServiceImpl(
+        { get: async () => undefined, put: async () => {}, has: async () => false } as unknown as IBlobStore,
+        makeAgentScopeContext({ agentId: 'main', agentScope: '' }),
+      ),
     );
     const resolved = await resolver.resolve(
-      [{ role: 'user', content: outputParts(result) }],
-      model,
-      new ProtocolAdapterRegistry().request(model).with({ endpoint: { files } }),
+      [{ role: 'tool', toolCallId: 'call_media', content: outputParts(result) }],
+      new ProviderCatalogService().createRequester(model).with({ endpoint: { files } }).request({ content: { messages: [] } }),
     );
 
     expect(upload).toHaveBeenCalledOnce();
@@ -943,6 +961,8 @@ describe('AgentMediaToolsRegistrar', () => {
       recordingTelemetry([]),
       new AgentStateService(),
       attachmentStore ?? testMediaStore(),
+      { _serviceBrand: undefined, merged: () => false },
+      stubFlag(),
       undefined,
     );
     const bindModel = (alias: string, caps: ModelCapability | undefined): void => {
@@ -1234,7 +1254,8 @@ describe('createVideoUploader', () => {
 
     expect(result.isError).toBeFalsy();
     const stored = await store.get(mediaUrl(outputParts(result)[1]));
-    expect(Buffer.from(stored!.bytes)).toEqual(heic);
+    expect(stored!.bytes.byteLength).toBe(heic.byteLength);
+    expect(Buffer.compare(Buffer.from(stored!.bytes), heic)).toBe(0);
   });
 
   it('preserves a HEIC above the former provider inline budget', async () => {
@@ -1246,7 +1267,8 @@ describe('createVideoUploader', () => {
 
     expect(result.isError).toBeFalsy();
     const stored = await store.get(mediaUrl(outputParts(result)[1]));
-    expect(Buffer.from(stored!.bytes)).toEqual(heic);
+    expect(stored!.bytes.byteLength).toBe(heic.byteLength);
+    expect(Buffer.compare(Buffer.from(stored!.bytes), heic)).toBe(0);
   });
 
   it('puts AVIF for capability and format handling during resolution', async () => {

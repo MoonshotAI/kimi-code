@@ -3,7 +3,7 @@ import {
   type KimiConfig,
   type ModelAlias,
   type ThinkingEffort,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 
 import type { SlashCommandHost } from '../commands/dispatch';
 import { defaultThinkingEffortFor, modelDisplayName } from '../components/dialogs/model-selector';
@@ -49,6 +49,18 @@ export function lazyModelSelection(
 }
 
 export type { ModelSwitchPersistence } from '../types';
+
+export function hasUnavailableSessionModel(
+  host: Pick<SlashCommandHost, 'session' | 'state' | 'showError'>,
+): boolean {
+  if (host.session === undefined) return false;
+  const { model, availableModels } = host.state.appState;
+  if (model.trim().length === 0 || availableModels[model] !== undefined) return false;
+  host.showError(
+    `Model "${model}" is not configured in config.toml. Use /model to select an available model.`,
+  );
+  return true;
+}
 
 function currentTurnSentRequest(host: SlashCommandHost): boolean {
   const { turnId, step } = host.streamingUI.getTurnContext();

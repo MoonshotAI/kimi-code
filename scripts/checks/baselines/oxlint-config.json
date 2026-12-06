@@ -15,7 +15,7 @@
   "globals": {},
   "ignorePatterns": [
     "dist/",
-    "dist-web/",
+    "web-dist/",
     "coverage/",
     "node_modules/",
     "apps/*/scripts/",
@@ -23,10 +23,72 @@
     "packages/pi-tui/",
     "*.generated.ts"
   ],
+  "jsPlugins": [
+    "./apps/desktop/scripts/e2e-lint-plugin.mjs",
+    "./scripts/no-crypto-random-uuid-lint-plugin.mjs"
+  ],
   "options": {
     "typeAware": true
   },
   "overrides": [
+    {
+      "env": null,
+      "files": [
+        "apps/desktop/e2e/*.spec.ts",
+        "apps/desktop/test/e2e/**/*.spec.ts"
+      ],
+      "globals": null,
+      "plugins": null,
+      "rules": {
+        "kimi-e2e/user-visible-only": "deny",
+        "no-restricted-globals": [
+          "deny",
+          "localStorage",
+          "sessionStorage"
+        ],
+        "no-restricted-imports": [
+          "deny",
+          {
+            "patterns": [
+              "../src/*",
+              "../src/**",
+              "**/known-bug"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "env": null,
+      "files": [
+        "apps/desktop/e2e/fixtures/*.ts"
+      ],
+      "globals": null,
+      "plugins": null,
+      "rules": {
+        "kimi-e2e/user-visible-only": "deny",
+        "no-restricted-imports": [
+          "deny",
+          {
+            "patterns": [
+              "**/known-bug"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "env": null,
+      "files": [
+        "apps/desktop/e2e/turn-reconnect.spec.ts",
+        "apps/desktop/e2e/fixtures/lifecycle.ts"
+      ],
+      "globals": null,
+      "plugins": null,
+      "rules": {
+        "kimi-e2e/user-visible-only": "allow"
+      }
+    },
     {
       "env": null,
       "files": [
@@ -42,27 +104,6 @@
     {
       "env": null,
       "files": [
-        "packages/minidb/src/worker/**/*.ts",
-        "packages/minidb/src/codec.ts",
-        "packages/minidb/src/crc32.ts",
-        "packages/minidb/src/trigram.ts",
-        "packages/minidb/src/text-postings.ts",
-        "packages/minidb/src/text-index/tokenize.ts",
-        "packages/minidb/src/gen-codec.ts",
-        "packages/kap-server/src/search/worker/**/*.ts",
-        "packages/kap-server/src/search/indexCore.ts",
-        "packages/kap-server/src/search/match.ts"
-      ],
-      "globals": null,
-      "plugins": null,
-      "rules": {
-        "import/extensions": "allow"
-      }
-    },
-    {
-      "env": null,
-      "files": [
-        "packages/minidb/**",
         "packages/klient/**",
         "packages/migration-legacy/**",
         "packages/acp-server/test/_helpers/scriptedProvider.ts"
@@ -170,6 +211,49 @@
         "vitest/valid-expect-in-promise": "deny",
         "vitest/warn-todo": "allow"
       }
+    },
+    {
+      "env": null,
+      "files": [
+        "apps/desktop/**/*",
+        "packages/app-*/**/*",
+        "scripts/**/*.mjs"
+      ],
+      "globals": null,
+      "plugins": null,
+      "rules": {
+        "accessor-pairs": "allow",
+        "eqeqeq": "allow",
+        "import/default": "allow",
+        "import/extensions": "allow",
+        "import/namespace": "allow",
+        "import/no-cycle": "allow",
+        "import/no-duplicates": "allow",
+        "import/no-empty-named-blocks": "allow",
+        "no-setter-return": "allow",
+        "no-unneeded-ternary": "allow",
+        "no-unused-vars": "allow",
+        "no-var": "allow",
+        "prefer-spread": "allow",
+        "promise/no-return-in-finally": "allow",
+        "typescript/await-thenable": "allow",
+        "typescript/no-base-to-string": "allow",
+        "typescript/no-confusing-non-null-assertion": "allow",
+        "typescript/no-extraneous-class": "allow",
+        "typescript/no-floating-promises": "allow",
+        "typescript/no-implied-eval": "allow",
+        "typescript/no-misused-promises": "allow",
+        "typescript/no-misused-spread": "allow",
+        "typescript/no-this-alias": "allow",
+        "typescript/only-throw-error": "allow",
+        "typescript/restrict-plus-operands": "allow",
+        "typescript/restrict-template-expressions": "allow",
+        "typescript/return-await": "allow",
+        "unicorn/no-new-array": "allow",
+        "unicorn/no-this-assignment": "allow",
+        "unicorn/no-useless-spread": "allow",
+        "unicorn/require-module-specifiers": "allow"
+      }
     }
   ],
   "plugins": [
@@ -203,6 +287,7 @@
     "import/no-duplicates": "deny",
     "import/no-empty-named-blocks": "deny",
     "import/no-self-import": "deny",
+    "kimi/no-crypto-random-uuid": "deny",
     "no-array-constructor": "deny",
     "no-async-promise-executor": "deny",
     "no-caller": "deny",
@@ -335,6 +420,7 @@
     "typescript/no-unnecessary-type-arguments": "deny",
     "typescript/no-unnecessary-type-assertion": "allow",
     "typescript/no-unnecessary-type-constraint": "deny",
+    "typescript/no-unsafe-class-instance-assignment": "allow",
     "typescript/no-unsafe-declaration-merging": "deny",
     "typescript/no-unsafe-enum-assignment": "deny",
     "typescript/no-unsafe-type-assertion": "allow",

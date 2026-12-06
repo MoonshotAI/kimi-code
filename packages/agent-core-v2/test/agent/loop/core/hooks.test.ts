@@ -1,26 +1,32 @@
 import { describe, expect, it } from 'vitest';
 
-import { createUserMessage, extractText, type Message, type ToolCall, type ToolMessage } from '@moonshot-ai/core/llm/message';
+import { createUserMessage, extractText, type ToolCall, type ToolMessage } from '@moonshot-ai/core/llm/message';
+import { batch, call, held, say, type Step } from '@moonshot-ai/testkit/model';
 import type {
   Loop,
   LoopEmitted,
-  LoopLlmRequester,
+  FullLoopLlmRequester,
   StepStartingEvent,
   ToolBatchStartingEvent,
+  TurnHooks,
 } from '@moonshot-ai/core/loop/index';
-import { createMockProviderRequester, type MockProviderResponse } from '../../../harness/scripted-generate';
-import { createTestLoop as createLoop } from './factory';
+import { createTurnHookRegistry } from '@moonshot-ai/core/loop/index';
+import { testkitRequester, useTestkitModels } from '../../../harness';
+import { createTestLoop as createLoop, loopHookRegistry } from './factory';
 import type { LoopToolContext } from '@moonshot-ai/core/loop/create-loop';
 import type { ToolExecuteContext, ToolExecutorHook, ToolReturn } from '#/tool/executor';
 import { executorFrom, successfulExecutor } from './executor';
 
-function requester(responses: MockProviderResponse[], onGenerate?: () => void): LoopLlmRequester {
-  return createMockProviderRequester(() => {
-    onGenerate?.();
-    const next = responses.shift();
-    if (next === undefined) throw new Error('boom');
-    return next;
-  });
+const newModel = useTestkitModels({ checkCalls: false });
+
+function scriptedModel(...steps: readonly Step[]) {
+  const model = newModel();
+  model.script(...steps);
+  return model;
+}
+
+function requester(...steps: readonly Step[]): FullLoopLlmRequester {
+  return testkitRequester(scriptedModel(...steps));
 }
 
 function once(loop: Loop, match: (event: LoopEmitted) => boolean): Promise<void> {
@@ -34,16 +40,18 @@ function once(loop: Loop, match: (event: LoopEmitted) => boolean): Promise<void>
 }
 
 const prompt = (text: string) => createUserMessage(text);
-const done = (text: string, toolCalls: ToolCall[] = []): MockProviderResponse => ({
-  parts: [{ type: 'text', text }, ...toolCalls],
-});
-const call = (id: string, name: string): ToolCall => ({ type: 'function', id, name, arguments: '{}' });
+const callTool = (id: string, name: string) => call(name, {}, { id });
 
 describe('step.starting', () => {
-  it('fires once per step with the current messages and profile', async () => {
+  it('fires once per step with current input and awaits blocking hooks in order', async () => {
     const tool = { name: 'lookup', description: 'Find things', parameters: { type: 'object', properties: {} } };
     const seen: StepStartingEvent[] = [];
-    const scripted = requester([done('', [call('c1', 'lookup')]), done('end')]);
+    const order: string[] = [];
+    let announceFirst!: () => void;
+    const firstStarted = new Promise<void>((resolve) => { announceFirst = resolve; });
+    let releaseFirst!: () => void;
+    const firstRelease = new Promise<void>((resolve) => { releaseFirst = resolve; });
+    const scripted = requester(callTool('c1', 'lookup'), say('end'));
     const loop = createLoop({
       requester: scripted,
       executor: successfulExecutor(['lookup']),
@@ -51,15 +59,42 @@ describe('step.starting', () => {
       hooks: [
         {
           point: 'step.starting',
-          hook: (event) => {
+          id: 'first',
+          hook: async (event) => {
             seen.push(event);
+            order.push(`first:${event.step}`);
+            if (event.step !== 1) return;
+            announceFirst();
+            await firstRelease;
+          },
+        },
+        {
+          point: 'step.starting',
+          id: 'second',
+          hook: (event) => {
+            order.push(`second:${event.step}`);
           },
         },
       ],
     });
     loop.setSystemPrompt('sp');
+    const stepStarts: Extract<LoopEmitted, { type: 'step.started' }>[] = [];
+    loop.subscribe((event) => {
+      if (event.type === 'step.started') stepStarts.push(event);
+    });
     const entry = prompt('hello');
-    expect((await loop.runTurn(entry)).type).toBe('done');
+    const running = loop.runTurn(entry);
+    await firstStarted;
+    expect(order).toEqual(['first:1']);
+    releaseFirst();
+    expect((await running).type).toBe('done');
+    expect(order).toEqual(['first:1', 'second:1', 'first:2', 'second:2']);
+    expect(stepStarts.map((event) => [event.turnId, event.step])).toEqual([
+      [0, 1],
+      [0, 2],
+    ]);
+    expect(stepStarts.every((event) => typeof event.stepId === 'string' && event.stepId.length > 0)).toBe(true);
+    expect(stepStarts[0]?.stepId).not.toBe(stepStarts[1]?.stepId);
     expect(seen.map((event) => [event.turnId, event.step])).toEqual([
       [0, 1],
       [0, 2],
@@ -73,7 +108,7 @@ describe('step.starting', () => {
   it('also fires for the next step of a resumed turn', async () => {
     const seen: StepStartingEvent[] = [];
     const events: LoopEmitted[] = [];
-    const scripted = requester([done('resumed')]);
+    const scripted = requester(say('resumed'));
     const loop = createLoop({
       requester: scripted,
       executor: successfulExecutor(['lookup', 'alpha', 'beta', 'work'], ''),
@@ -101,68 +136,31 @@ describe('step.starting', () => {
     await loop.close();
   });
 
-  it('applies history rewrites during step start and an in-flight request', async () => {
-    let sent: Message[] = [];
-    const capturing = createMockProviderRequester((request) => {
-      sent = [...request.content.messages];
-      return done('ok');
-    });
-    const rewritten = prompt('rewritten');
-    const events: LoopEmitted[] = [];
-    const loop = createLoop({
-      requester: capturing,
-      executor: successfulExecutor(['lookup', 'alpha', 'beta', 'work'], ''),
-      hooks: [
-        {
-          point: 'step.starting',
-          id: 'compaction',
-          hook: (event) => ({ messages: [...event.messages.slice(0, -1), rewritten] }),
-        },
-      ],
-    });
-    loop.subscribe((event) => events.push(event));
-    expect((await loop.runTurn(prompt('original'))).type).toBe('done');
-    const settled = events.find((event) => event.type === 'context.settled');
-    expect(settled).toMatchObject({ messages: [rewritten], reason: 'compaction' });
-    expect(sent.map((message) => extractText(message))).toEqual(['rewritten']);
-    expect(loop.state.messages[0]).toBe(rewritten);
-    await loop.close();
-
-    let requestStarted!: () => void;
-    const started = new Promise<void>((resolve) => { requestStarted = resolve; });
-    let finishRequest!: () => void;
-    const finish = new Promise<void>((resolve) => { finishRequest = resolve; });
-    const pending = createMockProviderRequester(async () => {
-      requestStarted();
-      await finish;
-      return done('late answer');
-    });
-    const active = createLoop({ requester: pending, executor: successfulExecutor(['lookup', 'alpha', 'beta', 'work'], '') });
+  it('applies history replacement during an in-flight request', async () => {
+    const model = scriptedModel(held('late', say('late answer')));
+    const active = createLoop({ requester: testkitRequester(model), executor: successfulExecutor(['lookup', 'alpha', 'beta', 'work'], '') });
     const running = active.runTurn(prompt('stale context'));
-    await started;
+    await model.hold('late').reached();
     expect(active.setContext([], 'clear')?.type).toBe('context.settled');
     expect(active.state.messages).toEqual([]);
-    finishRequest();
+    model.hold('late').release();
     expect((await running).type).toBe('done');
     expect(active.state.messages.map((entry) => extractText(entry))).toEqual(['late answer']);
     await active.close();
   });
 
   it('ends the turn blocked at step.starting when a hook blocks', async () => {
-    let generates = 0;
-    const scripted = requester([done('never')], () => {
-      generates += 1;
-    });
+    const model = scriptedModel();
     const events: LoopEmitted[] = [];
     const loop = createLoop({
-      requester: scripted,
+      requester: testkitRequester(model),
       executor: successfulExecutor(['lookup', 'alpha', 'beta', 'work'], ''),
       hooks: [{ point: 'step.starting', id: 'guard', hook: () => ({ blocked: { reason: 'no' } }) }],
     });
     loop.subscribe((event) => events.push(event));
     const outcome = await loop.runTurn(prompt('hello'));
     expect(outcome).toEqual({ type: 'blocked', at: 'step.starting', cause: { by: 'guard', reason: 'no' } });
-    expect(generates).toBe(0);
+    expect(model.requests()).toHaveLength(0);
     expect(events.find((event) => event.type === 'step.ended')).toMatchObject({
       outcome: { type: 'blocked', at: 'step.starting', cause: { by: 'guard', reason: 'no' } },
     });
@@ -198,7 +196,7 @@ describe('tool.batch-starting', () => {
         return { content: [] };
       },
     );
-    const scripted = requester([done('', [call('c1', 'alpha'), call('c2', 'beta')]), done('final')]);
+    const scripted = requester(batch(callTool('c1', 'alpha'), callTool('c2', 'beta')), say('final'));
     const loop = createLoop({
       requester: scripted,
       executor: tools,
@@ -236,10 +234,14 @@ describe('tool.batch-starting', () => {
     const ended = events.filter((event) => event.type === 'tool.ended');
     expect(ended).toHaveLength(2);
     expect(ended[0]).toMatchObject({
+      turnId: 0,
+      step: 1,
       toolCallId: 'c1',
       outcome: { type: 'blocked', cause: { by: 'swarm', reason: 'denied' } },
     });
     expect(ended[1]).toMatchObject({
+      turnId: 0,
+      step: 1,
       toolCallId: 'c2',
       outcome: { type: 'blocked', cause: { by: 'swarm', reason: 'denied' } },
     });
@@ -274,7 +276,7 @@ describe('tool.batch-starting', () => {
         return { content: [{ type: 'text' as const, text: 'ok' }] };
       },
     );
-    const scripted = requester([done('', [call('c1', 'alpha'), call('c2', 'beta')]), done('final')]);
+    const scripted = requester(batch(callTool('c1', 'alpha'), callTool('c2', 'beta')), say('final'));
     const loop = createLoop({
       requester: scripted,
       executor: tools,
@@ -323,7 +325,7 @@ describe('tool.permitting', () => {
         return { content: [{ type: 'text' as const, text: 'ok' }] };
       },
     );
-    const scripted = requester([done('', [call('c1', 'alpha')]), done('final')]);
+    const scripted = requester(callTool('c1', 'alpha'), say('final'));
     const loop = createLoop({ requester: scripted, executor: tools });
     loop.subscribe((event) => events.push(event));
     expect((await loop.runTurn(prompt('work'))).type).toBe('done');
@@ -360,7 +362,7 @@ describe('tool.permitting', () => {
         return { content: [] };
       },
     );
-    const scripted = requester([done('', [call('c1', 'alpha')]), done('final')]);
+    const scripted = requester(callTool('c1', 'alpha'), say('final'));
     const loop = createLoop({ requester: scripted, executor: tools });
     loop.subscribe((event) => events.push(event));
     expect((await loop.runTurn(prompt('work'))).type).toBe('done');
@@ -392,7 +394,7 @@ describe('tool.permitting', () => {
         return { content: [] };
       },
     );
-    const scripted = requester([done('', [call('c1', 'alpha')]), done('final')]);
+    const scripted = requester(callTool('c1', 'alpha'), say('final'));
     const loop = createLoop({ requester: scripted, executor: tools });
     loop.subscribe((event) => events.push(event));
     expect((await loop.runTurn(prompt('work'))).type).toBe('done');
@@ -419,7 +421,7 @@ describe('tool.permitting', () => {
         return { content: [] };
       },
     );
-    const scripted = requester([done('', [call('c1', 'alpha')]), done('final')]);
+    const scripted = requester(callTool('c1', 'alpha'), say('final'));
     const loop = createLoop({ requester: scripted, executor: tools });
     loop.subscribe((event) => events.push(event));
     expect((await loop.runTurn(prompt('work'))).type).toBe('done');
@@ -444,7 +446,7 @@ describe('tool.permitting', () => {
       },
       async () => ({ content: [{ type: 'text' as const, text: 'ok' }] }),
     );
-    const scripted = requester([done('', [call('c1', 'alpha')]), done('final')]);
+    const scripted = requester(callTool('c1', 'alpha'), say('final'));
     const loop = createLoop({ requester: scripted, executor: tools });
     loop.subscribe((event) => events.push(event));
     expect((await loop.runTurn(prompt('work'))).type).toBe('done');
@@ -456,7 +458,7 @@ describe('tool.permitting', () => {
     const failedTools = createExecutor({}, async () => {
       throw new Error('boom');
     });
-    const failedScript = requester([done('', [call('c1', 'alpha')]), done('final')]);
+    const failedScript = requester(callTool('c1', 'alpha'), say('final'));
     const failedLoop = createLoop({ requester: failedScript, executor: failedTools });
     const failedEvents: LoopEmitted[] = [];
     failedLoop.subscribe((event) => failedEvents.push(event));
@@ -470,13 +472,10 @@ describe('tool.permitting', () => {
 
 describe('hook failure policies', () => {
   it('suspends a throwing step.starting hook with the pause policy and continues', async () => {
-    let generates = 0;
-    const scripted = requester([done('one'), done('two')], () => {
-      generates += 1;
-    });
+    const model = scriptedModel(say('one'), say('two'));
     const events: LoopEmitted[] = [];
     const loop = createLoop({
-      requester: scripted,
+      requester: testkitRequester(model),
       executor: successfulExecutor(['lookup', 'alpha', 'beta', 'work'], ''),
       hooks: [
         {
@@ -496,14 +495,14 @@ describe('hook failure policies', () => {
     const failed = events.filter((event) => event.type === 'hook.failed');
     expect(failed).toHaveLength(1);
     expect(failed[0]).toMatchObject({ point: 'step.starting', hookId: 'flaky', paused: true });
-    expect(loop.hooks.list().find((hook) => hook.id === 'flaky')?.paused).toBe(true);
-    expect(generates).toBe(2);
+    expect(loopHookRegistry(loop).list().find((hook) => hook.id === 'flaky')?.paused).toBe(true);
+    expect(model.requests()).toHaveLength(2);
     await loop.close();
   });
 
-  it('converts a throwing step.starting hook with the block policy into a blocked turn', async () => {
+  it('converts throwing step hooks with the block policy into blocked turns', async () => {
     let thrown = false;
-    const scripted = requester([done('after')]);
+    const scripted = requester(say('after'));
     const events: LoopEmitted[] = [];
     const loop = createLoop({
       requester: scripted,
@@ -534,12 +533,42 @@ describe('hook failure policies', () => {
     expect(failed).toHaveLength(1);
     expect(failed[0]).toMatchObject({ point: 'step.starting', hookId: 'strict', paused: false });
     await loop.close();
+
+    let stopThrown = false;
+    const stoppingEvents: LoopEmitted[] = [];
+    const stoppingLoop = createLoop({
+      requester: requester(say('before stop'), say('after notification')),
+      executor: successfulExecutor(['lookup', 'alpha', 'beta', 'work'], ''),
+      hooks: [
+        {
+          point: 'step.stopping',
+          id: 'strict-stopping',
+          onFailure: 'block',
+          hook: () => {
+            if (stopThrown) return;
+            stopThrown = true;
+            throw new Error('stop');
+          },
+        },
+      ],
+    });
+    stoppingLoop.subscribe((event) => stoppingEvents.push(event));
+    const stoppingFollowup = once(stoppingLoop, (event) => event.type === 'turn.ended' && event.turnId === 1);
+    const stoppingOutcome = await stoppingLoop.runTurn(prompt('hello'));
+    expect(stoppingOutcome).toEqual({
+      type: 'blocked',
+      at: 'step.stopping',
+      cause: { by: 'strict-stopping', reason: 'hook_failed', message: '[hook failed] step.stopping: stop' },
+    });
+    await stoppingFollowup;
+    expect(stoppingEvents.filter((event) => event.type === 'hook.failed')).toHaveLength(1);
+    await stoppingLoop.close();
   });
 
   it('applies a tool.batch-starting block-policy failure to every call', async () => {
     const executed: string[] = [];
     const events: LoopEmitted[] = [];
-    const scripted = requester([done('', [call('c1', 'alpha'), call('c2', 'beta')]), done('final')]);
+    const scripted = requester(batch(callTool('c1', 'alpha'), callTool('c2', 'beta')), say('final'));
     const loop = createLoop({
       requester: scripted,
       executor: executorFrom(['alpha', 'beta'], async (context) => {
@@ -564,6 +593,8 @@ describe('hook failure policies', () => {
     expect(ended).toHaveLength(2);
     for (const event of ended) {
       expect(event).toMatchObject({
+        turnId: 0,
+        step: 1,
         outcome: { type: 'blocked', cause: { by: 'batch-strict', reason: 'hook_failed' } },
       });
     }
@@ -575,6 +606,7 @@ describe('hook failure policies', () => {
       '[hook failed] tool.batch-starting: bang',
       '[hook failed] tool.batch-starting: bang',
     ]);
+    await loop.waitForIdle();
     await loop.close();
   });
 });
@@ -582,7 +614,7 @@ describe('hook failure policies', () => {
 describe('notify turn handoff', () => {
   it('ends the current turn after a tool step and consumes notify in a new turn', async () => {
     const events: LoopEmitted[] = [];
-    const scripted = requester([done('', [call('c1', 'alpha')]), done('notified'), done('after reset')]);
+    const scripted = requester(callTool('c1', 'alpha'), say('notified'), say('after reset'));
     const loop = createLoop({
       requester: scripted,
       executor: createExecutor({}),
@@ -624,7 +656,7 @@ describe('notify turn handoff', () => {
     await resetting;
     loop.start();
     await afterReset;
-    expect(loop.hooks.list()).toHaveLength(1);
+    expect(loopHookRegistry(loop).list()).toHaveLength(1);
     expect(events.filter((event) => event.type === 'step.started').map((event) => [event.turnId, event.step])).toEqual([
       [0, 1],
       [1, 1],
@@ -641,7 +673,7 @@ describe('notify turn handoff', () => {
   it('hands each steered entry to its own turn without changing identity', async () => {
     const events: LoopEmitted[] = [];
     const starting: number[] = [];
-    const scripted = requester([done('', [call('c1', 'alpha')]), done('second')]);
+    const scripted = requester(callTool('c1', 'alpha'), say('second'));
     const first = createUserMessage('first', { promptId: 'first' });
     const second = createUserMessage('second', { promptId: 'second' });
     const loop = createLoop({
@@ -660,8 +692,8 @@ describe('notify turn handoff', () => {
             if (event.turnId !== 0) return;
             loop.submit(first);
             loop.submit(second);
-            loop.sendNow(['second', 'first']);
-            loop.sendNow(['first']);
+            loop.sendNowQueued(['second', 'first']);
+            loop.sendNowQueued(['first']);
           },
         },
       ],
@@ -691,7 +723,7 @@ describe('notify turn handoff', () => {
 
   it('appends reminders immediately before the next request without splitting the turn', async () => {
     const events: LoopEmitted[] = [];
-    const scripted = requester([done('', [call('c1', 'alpha')]), done('final')]);
+    const scripted = requester(callTool('c1', 'alpha'), say('final'));
     const loop = createLoop({
       requester: scripted,
       executor: createExecutor({}),
@@ -715,10 +747,43 @@ describe('notify turn handoff', () => {
     await loop.close();
   });
 
+  it('keeps recorded notifications parked until later intake releases them', async () => {
+    const events: LoopEmitted[] = [];
+    const loop = createLoop({
+      requester: requester(say('first'), say('queued')),
+      executor: createExecutor({}),
+    });
+    loop.subscribe((event) => events.push(event));
+    try {
+      expect((await loop.runTurn(prompt('first'))).type).toBe('done');
+      expect(loop.state.held).toBe(false);
+
+      loop.recordNotification(prompt('restored'));
+
+      expect(loop.state.turn).toBeUndefined();
+      expect(events.filter((event) => event.type === 'turn.started').map((event) => event.turnId)).toEqual([0]);
+
+      const followup = once(loop, (event) => event.type === 'turn.ended' && event.turnId === 2);
+      loop.submit(prompt('queued'));
+      await followup;
+
+      expect(events.filter((event) => event.type === 'turn.started').map((event) => [event.turnId, event.trigger])).toEqual([
+        [0, 'normal'],
+        [1, 'normal'],
+        [2, 'notify'],
+      ]);
+      expect(events.find((event) => event.type === 'turn.ended' && event.turnId === 2)).toMatchObject({
+        outcome: { type: 'done', cause: { by: 'loop', reason: 'prompt_only' } },
+      });
+    } finally {
+      await loop.close();
+    }
+  });
+
   it('resumes interrupted and queued turns before a prompt-only notification', async () => {
     const events: LoopEmitted[] = [];
     const starting: number[] = [];
-    const scripted = requester([done('queued')]);
+    const scripted = requester(say('queued'));
     const loop = createLoop({
       requester: scripted,
       executor: createExecutor({}),
@@ -754,7 +819,7 @@ describe('notify turn handoff', () => {
 
     const ordinaryEvents: LoopEmitted[] = [];
     const ordinary = createLoop({
-      requester: requester([done('ordinary')]),
+      requester: requester(say('ordinary')),
       executor: createExecutor({}),
       input: { inbox: { normal: [prompt('queued')] } },
     });
@@ -773,7 +838,7 @@ describe('notify turn handoff', () => {
 
     const executableEvents: LoopEmitted[] = [];
     const executable = createLoop({
-      requester: requester([done('ordinary')]),
+      requester: requester(say('ordinary')),
       executor: createExecutor({}),
       input: { inbox: { notify: [prompt('ordinary')] } },
     });
@@ -789,5 +854,89 @@ describe('notify turn handoff', () => {
       outcome: { type: 'done', cause: { by: 'loop', reason: 'prompt_only' } },
     });
     await executable.close();
+  });
+
+  it('interrupts an in-flight text response for sendNow and consumes it in a new turn', async () => {
+    const events: LoopEmitted[] = [];
+    const model = scriptedModel(held('partial', say(['partial', ' never sent']), 1), say('notified'));
+    const loop = createLoop({
+      requester: testkitRequester(model),
+      executor: createExecutor({}),
+    });
+    loop.subscribe((event) => events.push(event));
+    const firstRequest = once(loop, (event) => event.type === 'llm.delta.part');
+    const followup = once(loop, (event) => event.type === 'turn.ended' && event.turnId === 1);
+    const first = loop.runTurn(prompt('work'));
+    await firstRequest;
+
+    loop.sendNow(prompt('new input'));
+
+    expect(await first).toMatchObject({ type: 'done', cause: { by: 'loop', reason: 'steered' } });
+    await followup;
+    expect(model.requests().map((request) => request.state)).toEqual(['aborted', 'finished']);
+    expect(events.filter((event) => event.type === 'turn.started').map((event) => event.turnId)).toEqual([0, 1]);
+    expect(events.find((event) => event.type === 'message.appended' && event.source === 'notify')).toMatchObject({
+      turnId: 1,
+      step: 0,
+      message: prompt('new input'),
+    });
+    await loop.close();
+  });
+
+  it('delivers turn.ended after the loop settles and keeps scheduling afterwards', async () => {
+    const settled: Array<{ status: string; activeTurn: number | undefined }> = [];
+    const failures: unknown[] = [];
+    const loop = createLoop({
+      requester: requester(say('one'), say('two')),
+      executor: createExecutor({}),
+      onListenerError: (error) => failures.push(error),
+    });
+    loop.subscribe((event) => {
+      if (event.type !== 'turn.ended') return;
+      settled.push({ status: loop.state.status, activeTurn: loop.state.turn?.id });
+      throw new Error('listener boom');
+    });
+    expect((await loop.runTurn(prompt('one'))).type).toBe('done');
+    expect(settled).toEqual([{ status: 'idle', activeTurn: undefined }]);
+    expect(failures).toHaveLength(1);
+    expect(loop.state.status).toBe('idle');
+    expect((await loop.runTurn(prompt('two'))).type).toBe('done');
+    expect(settled).toHaveLength(2);
+    expect(failures).toHaveLength(2);
+    await loop.close();
+
+    const events: LoopEmitted[] = [];
+    const queued = createLoop({
+      requester: requester(say('first'), say('second')),
+      executor: createExecutor({}),
+    });
+    queued.subscribe((event) => events.push(event));
+    queued.subscribe((event) => {
+      if (event.type === 'turn.started' && event.turnId === 0) queued.submit(prompt('next'));
+    });
+    const followup = once(queued, (event) => event.type === 'turn.ended' && event.turnId === 1);
+    expect((await queued.runTurn(prompt('work'))).type).toBe('done');
+    await followup;
+    const terminal = events.findIndex((event) => event.type === 'turn.ended' && event.turnId === 0);
+    const restarted = events.findIndex((event) => event.type === 'turn.started' && event.turnId === 1);
+    expect(terminal).toBeGreaterThanOrEqual(0);
+    expect(restarted).toBeGreaterThan(terminal);
+    await queued.close();
+  });
+});
+
+describe('turn host hooks', () => {
+  it('registers once and rejects any further registration', () => {
+    const registry = createTurnHookRegistry();
+    const hooks: TurnHooks = {
+      starting: async () => undefined,
+      requesting: async () => undefined,
+      continuing: async () => undefined,
+      ending: async () => undefined,
+    };
+    registry.registerTurnHooks(hooks);
+    expect(registry.list()).toHaveLength(4);
+    expect(() => registry.registerTurnHooks(hooks)).toThrow('turn hooks already registered');
+    expect(registry.list()).toHaveLength(4);
   });
 });

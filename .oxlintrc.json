@@ -14,7 +14,10 @@
     "nursery": "off"
   },
   "plugins": ["typescript", "import", "unicorn", "promise", "node", "oxc"],
+  "jsPlugins": ["./apps/desktop/scripts/e2e-lint-plugin.mjs", "./scripts/no-crypto-random-uuid-lint-plugin.mjs"],
   "rules": {
+    "kimi/no-crypto-random-uuid": "error",
+
     // ESLint core.
     "eslint/accessor-pairs": "error",
     "eslint/block-scoped-var": "error",
@@ -93,7 +96,7 @@
     "eslint/use-isnan": "error",
     "eslint/valid-typeof": "error",
 
-    // typescript-eslint; the type-aware rules run through tsgolint.
+    // typescript-eslint; the type-aware rules run through tsrs.
     "typescript/await-thenable": "error",
     "typescript/ban-ts-comment": ["error", { "minimumDescriptionLength": 10 }],
     "typescript/consistent-type-assertions": "error",
@@ -235,6 +238,11 @@
     // It flags most downcasts, including idioms such as `(error as NodeJS.ErrnoException).code`,
     // and pushes code toward hand-written type guards or disable directives.
     "typescript/no-unsafe-type-assertion": "off",
+    // Its 60 findings outside tests were casts down to a class (the idiom above), values of
+    // Electron, ts-morph and DI-registered classes that it misjudges, such as a BrowserWindow
+    // returned as a BaseWindow, one hand-built scope in a test helper, and one pair of
+    // same-named error classes that is deliberate. The other 319 were test doubles.
+    "typescript/no-unsafe-class-instance-assignment": "off",
     // Many of its findings guard runtime states the types do not model, such as abort flags
     // and external JSON; deleting those checks would be a bug.
     "typescript/no-unnecessary-condition": "off",
@@ -255,33 +263,30 @@
   },
   "overrides": [
     {
-      "files": ["**/examples/**/*.ts", "**/examples/**/*.tsx"],
+      "files": ["apps/desktop/e2e/*.spec.ts", "apps/desktop/test/e2e/**/*.spec.ts"],
       "rules": {
-        "eslint/no-console": "off"
+        "no-restricted-globals": ["error", "localStorage", "sessionStorage"],
+        "no-restricted-imports": ["error", { "patterns": ["../src/*", "../src/**", "**/known-bug"] }],
+        "kimi-e2e/user-visible-only": "error"
       }
     },
     {
-      // The worker closures: these modules (and everything
-      // packages/minidb/src/worker/ and
-      // packages/kap-server/src/search/worker/ pull in) are loaded by a bare
-      // node:worker_threads Worker under Node's native type stripping with
-      // `execArgv: ['--experimental-transform-types']`, which requires
-      // explicit `.ts` import specifiers (the strip loader does not remap
-      // `.js` -> `.ts`). Keep the exception scoped to exactly those closures.
-      "files": [
-        "packages/minidb/src/worker/**/*.ts",
-        "packages/minidb/src/codec.ts",
-        "packages/minidb/src/crc32.ts",
-        "packages/minidb/src/trigram.ts",
-        "packages/minidb/src/text-postings.ts",
-        "packages/minidb/src/text-index/tokenize.ts",
-        "packages/minidb/src/gen-codec.ts",
-        "packages/kap-server/src/search/worker/**/*.ts",
-        "packages/kap-server/src/search/indexCore.ts",
-        "packages/kap-server/src/search/match.ts"
-      ],
+      "files": ["apps/desktop/e2e/fixtures/*.ts"],
       "rules": {
-        "import/extensions": "off"
+        "no-restricted-imports": ["error", { "patterns": ["**/known-bug"] }],
+        "kimi-e2e/user-visible-only": "error"
+      }
+    },
+    {
+      "files": ["apps/desktop/e2e/turn-reconnect.spec.ts", "apps/desktop/e2e/fixtures/lifecycle.ts"],
+      "rules": {
+        "kimi-e2e/user-visible-only": "off"
+      }
+    },
+    {
+      "files": ["**/examples/**/*.ts", "**/examples/**/*.tsx"],
+      "rules": {
+        "eslint/no-console": "off"
       }
     },
     {
@@ -289,7 +294,6 @@
       // not report. The packages build with tsdown, so the build does not need
       // the specifiers; dropping them is left to a separate change.
       "files": [
-        "packages/minidb/**",
         "packages/klient/**",
         "packages/migration-legacy/**",
         "packages/acp-server/test/_helpers/scriptedProvider.ts"
@@ -383,11 +387,51 @@
         "vitest/valid-expect": "off",
         "vitest/warn-todo": "off"
       }
+    },
+    {
+      // Imported from code-app: legacy findings are grandfathered into the
+      // ratchet baseline (scripts/checks/baselines/oxlint-ratchet.json), which
+      // re-enables these rules for these paths and only lets the counts shrink.
+      "files": ["apps/desktop/**/*", "packages/app-*/**/*", "scripts/**/*.mjs"],
+      "rules": {
+        "eslint/accessor-pairs": "off",
+        "eslint/eqeqeq": "off",
+        "eslint/no-setter-return": "off",
+        "eslint/no-unneeded-ternary": "off",
+        "eslint/no-unused-vars": "off",
+        "eslint/no-var": "off",
+        "eslint/prefer-spread": "off",
+        "import/default": "off",
+        "import/extensions": "off",
+        "import/namespace": "off",
+        "import/no-cycle": "off",
+        "import/no-duplicates": "off",
+        "import/no-empty-named-blocks": "off",
+        "promise/no-return-in-finally": "off",
+        "typescript/await-thenable": "off",
+        "typescript/no-base-to-string": "off",
+        "typescript/no-confusing-non-null-assertion": "off",
+        "typescript/no-extraneous-class": "off",
+        "typescript/no-floating-promises": "off",
+        "typescript/no-implied-eval": "off",
+        "typescript/no-misused-promises": "off",
+        "typescript/no-misused-spread": "off",
+        "typescript/no-this-alias": "off",
+        "typescript/only-throw-error": "off",
+        "typescript/return-await": "off",
+        "typescript/restrict-plus-operands": "off",
+        "typescript/restrict-template-expressions": "off",
+        "unicorn/no-new-array": "off",
+        "unicorn/no-this-assignment": "off",
+        "unicorn/no-useless-spread": "off",
+        "unicorn/require-module-specifiers": "off",
+        "vitest/no-standalone-expect": "off"
+      }
     }
   ],
   "ignorePatterns": [
     "dist/",
-    "dist-web/",
+    "web-dist/",
     "coverage/",
     "node_modules/",
     "apps/*/scripts/",

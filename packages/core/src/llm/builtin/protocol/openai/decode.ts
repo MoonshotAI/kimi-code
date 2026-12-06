@@ -4,9 +4,9 @@ import {
   APIError as RawOpenAISDKAPIError,
   OpenAIError as RawOpenAISDKError,
 } from 'openai';
+import { v4 as randomUUID } from 'uuid';
 
 import { headersToRecord, parseRetryAfterMs } from '#/llm/protocol/kit/http';
-import { isAbortError, toLlmErrorMessage } from '#/llm/protocol/errors';
 import {
   isTransientHttpStatus,
   toLlmStatusErrorMessage,
@@ -233,7 +233,7 @@ export function createDecoder(
   let seenReasoningContent = false;
   const emittedThinkKeys = new Set<string>();
   let textPending = false;
-  let deferredEmptyKey: string | undefined;
+  const deferredEmptyKeys = new Set<string>();
 
   const notePending = (part: StreamedMessagePart): void => {
     if (part.type === 'text') {
@@ -257,16 +257,21 @@ export function createDecoder(
       !defersEmpty &&
       part.type !== 'text' &&
       !(part.type === 'tool_call_part' && part.index !== undefined);
-    const deferredKey = flushesDeferred ? deferredEmptyKey : undefined;
     notePending(part);
     sink.onDelta(part);
     if (part.type === 'text') {
-      deferredEmptyKey = undefined;
-    } else if (defersEmpty) {
-      deferredEmptyKey = part.think.length === 0 ? part.reasoningKey : undefined;
-    } else if (deferredKey !== undefined) {
-      emittedThinkKeys.add(deferredKey);
-      deferredEmptyKey = undefined;
+      deferredEmptyKeys.clear();
+    } else if (defersEmpty && part.reasoningKey !== undefined) {
+      if (part.think.length === 0) {
+        deferredEmptyKeys.add(part.reasoningKey);
+      } else {
+        deferredEmptyKeys.delete(part.reasoningKey);
+      }
+    } else if (flushesDeferred) {
+      for (const key of deferredEmptyKeys) {
+        emittedThinkKeys.add(key);
+      }
+      deferredEmptyKeys.clear();
     }
   };
 
@@ -295,7 +300,7 @@ export function createDecoder(
         return [
           {
             type: 'function',
-            id: toolCall.id ?? crypto.randomUUID(),
+            id: toolCall.id ?? randomUUID(),
             name: functionName,
             arguments: functionArguments ?? null,
             extras: toolCall.extras,
@@ -333,7 +338,7 @@ export function createDecoder(
       return [
         {
           type: 'function',
-          id: buffered.id ?? toolCall.id ?? crypto.randomUUID(),
+          id: buffered.id ?? toolCall.id ?? randomUUID(),
           name: functionName,
           arguments: initialArguments,
           extras: buffered.extras,
@@ -529,6 +534,7 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
         statusCode,
         message,
         retryable: isTransientHttpStatus(statusCode),
+        code,
         ...statusInfo,
       });
     }
@@ -540,6 +546,7 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
         businessCode: error.status,
         message,
         retryable: error.status === undefined || isTransientHttpStatus(error.status),
+        code,
         ...statusInfo,
       });
     }
@@ -566,18 +573,4 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
     return toLlmTransportErrorMessage(error.message);
   }
   return { kind: 'unknown', message: String(error), retryable: false };
-}
-
-export function convertOpenAIError(
-  error: unknown,
-  classifyErrorHook?: (error: unknown) => LlmRemoteErrorMessage | undefined,
-): LlmRemoteErrorMessage {
-  if (isAbortError(error)) {
-    return toLlmErrorMessage(error);
-  }
-  const hooked = classifyErrorHook?.(error);
-  if (hooked !== undefined) {
-    return hooked;
-  }
-  return decodeError(error);
 }

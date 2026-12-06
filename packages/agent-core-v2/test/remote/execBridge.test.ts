@@ -32,16 +32,12 @@ describe('ExecBridge spawn environment', () => {
 
   it('uses options.env verbatim instead of merging the host environment', async () => {
     vi.stubEnv('REMOTE_EXEC_TEST_HOST_ONLY', 'host-secret');
-    try {
-      const bridge = ExecBridge.spawn({
-        program: process.execPath,
-        args: ['-e', 'process.stdout.write(process.env["REMOTE_EXEC_TEST_HOST_ONLY"] ?? "<absent>")'],
-        env: { PATH: process.env['PATH'] ?? '' },
-      });
-      expect(await captureStdout(bridge)).toBe('<absent>');
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    const bridge = ExecBridge.spawn({
+      program: process.execPath,
+      args: ['-e', 'process.stdout.write(process.env["REMOTE_EXEC_TEST_HOST_ONLY"] ?? "<absent>")'],
+      env: { PATH: process.env['PATH'] ?? '' },
+    });
+    expect(await captureStdout(bridge)).toBe('<absent>');
   });
 });
 

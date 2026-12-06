@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
+import { abortable } from '#/_base/utils/abort';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IBlobStore } from '#/persistence/interface/blobStore';
 import {
@@ -12,6 +13,7 @@ import { ByteLruCache } from './byteLruCache';
 const DEFAULT_THRESHOLD = 4096;
 const DEFAULT_MAX_CACHE_SIZE = 50 * 1024 * 1024;
 const DATA_URI_HEADER_RE = /^data:([^;]+);base64,/;
+const BLOBREF_HASH_RE = /^[0-9a-f]{64}$/;
 
 export class AgentBlobServiceImpl implements IAgentBlobService {
   declare readonly _serviceBrand: undefined;
@@ -45,11 +47,13 @@ export class AgentBlobServiceImpl implements IAgentBlobService {
     return changed ? out : parts;
   }
 
-  async loadParts(parts: readonly ContentPart[]): Promise<readonly ContentPart[]> {
+  async loadParts(parts: readonly ContentPart[], signal?: AbortSignal): Promise<readonly ContentPart[]> {
     let changed = false;
     const out: ContentPart[] = [];
     for (const part of parts) {
-      const next = await this.loadContentPart(part);
+      signal?.throwIfAborted();
+      const next = await this.loadContentPart(part, signal);
+      signal?.throwIfAborted();
       if (next !== part) changed = true;
       out.push(next);
     }
@@ -60,10 +64,10 @@ export class AgentBlobServiceImpl implements IAgentBlobService {
     return this.rewriteMediaUrls(part, (url) => this.maybeOffloadString(url));
   }
 
-  private loadContentPart(part: ContentPart): Promise<ContentPart> {
+  private loadContentPart(part: ContentPart, signal?: AbortSignal): Promise<ContentPart> {
     return this.rewriteMediaUrls(part, async (url) => {
       if (!this.isBlobRef(url)) return url;
-      return (await this.loadBlobRefUrl(url)) ?? MISSING_MEDIA_PLACEHOLDER;
+      return (await this.loadBlobRefUrl(url, signal)) ?? MISSING_MEDIA_PLACEHOLDER;
     });
   }
 
@@ -88,21 +92,24 @@ export class AgentBlobServiceImpl implements IAgentBlobService {
     return updated === undefined ? part : (updated as unknown as ContentPart);
   }
 
-  private async loadBlobRefUrl(url: string): Promise<string | undefined> {
+  private async loadBlobRefUrl(url: string, signal?: AbortSignal): Promise<string | undefined> {
     const ref = parseBlobRef(url);
     if (ref === undefined) return undefined;
 
-    const payload = await this.readBlob(ref.hash);
+    const payload = await this.readBlob(ref.hash, signal);
     if (payload === undefined) return undefined;
 
     return formatDataUri(ref.mimeType, payload);
   }
 
-  private async readBlob(hash: string): Promise<Buffer | undefined> {
+  private async readBlob(hash: string, signal?: AbortSignal): Promise<Buffer | undefined> {
+    signal?.throwIfAborted();
     const cached = this.cache.get(hash);
     if (cached !== undefined) return cached;
 
-    const payload = await this.blobs.get(this.storageScope, hash).catch(() => undefined);
+    const read = this.blobs.get(this.storageScope, hash).catch(() => undefined);
+    const payload = signal === undefined ? await read : await abortable(read, signal);
+    signal?.throwIfAborted();
     if (payload === undefined) return undefined;
 
     const buffer = Buffer.from(payload);
@@ -140,9 +147,9 @@ function parseBlobRef(url: string): { mimeType: string; hash: string } | undefin
   if (!url.startsWith(BLOBREF_PROTOCOL)) return undefined;
   const rest = url.slice(BLOBREF_PROTOCOL.length);
   const semiIdx = rest.indexOf(';');
-  if (semiIdx === -1) return undefined;
+  if (semiIdx <= 0) return undefined;
   const hash = rest.slice(semiIdx + 1);
-  if (hash.length === 0) return undefined;
+  if (!BLOBREF_HASH_RE.test(hash)) return undefined;
   return { mimeType: rest.slice(0, semiIdx), hash };
 }
 

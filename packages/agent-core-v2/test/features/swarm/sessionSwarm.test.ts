@@ -17,7 +17,7 @@ import type { ProfileData } from '#/agent/profile/profile';
 import { IAgentUserToolService } from '#/agent/userTool/userTool';
 import { IEventBus } from '#/app/event/eventBus';
 import type { Event2 } from '#/app/event/event2';
-import { APIProviderRateLimitError } from '#/llm-adapter/contract/errors';
+import { APIProviderRateLimitError } from '#/features/providerCatalog/catalog/errors';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import {
   IAgentLifecycleService,
@@ -1045,7 +1045,7 @@ describe('AgentRunBatch swarm item forwarding', () => {
       description: 'Review #1 (subagent)',
       swarmItem,
       runInBackground: false,
-      plan: { profileName: 'subagent', model: 'mock-model', thinking: 'off', fork: false },
+      plan: { profileName: 'subagent', model: 'mock-model', thinking: 'off' },
     };
   }
 
@@ -1205,7 +1205,7 @@ describe('SessionSwarmService metadata compatibility', () => {
 
     expect(spawnAgent).toHaveBeenCalledWith({
       callerAgentId: 'main',
-      plan: { profileName: 'coder', model: 'kimi-test', thinking: 'medium', fork: false },
+      plan: { profileName: 'coder', model: 'kimi-test', thinking: 'medium' },
       labels: { parentAgentId: 'main', swarmItem: 'src/a.ts' },
       prompt: 'Review the file',
     });
@@ -1272,7 +1272,7 @@ describe('SessionSwarmService metadata compatibility', () => {
     const spawnTask: SessionSwarmSpawnTask = {
       ...spawnSessionTask('src/a.ts'),
       kind: 'spawn',
-      plan: { profileName: 'coder', model: 'provider/pool', thinking: 'low', fork: false },
+      plan: { profileName: 'coder', model: 'provider/pool', thinking: 'low' },
     };
 
     await expect(
@@ -1284,7 +1284,7 @@ describe('SessionSwarmService metadata compatibility', () => {
 
     expect(spawnAgent).toHaveBeenCalledWith(
       expect.objectContaining({
-        plan: { profileName: 'coder', model: 'provider/pool', thinking: 'low', fork: false },
+        plan: { profileName: 'coder', model: 'provider/pool', thinking: 'low' },
       }),
     );
     expect(eventBus.publish).toHaveBeenCalledWith(
@@ -1588,61 +1588,53 @@ describe('SessionSwarmService metadata compatibility', () => {
 
   it('settles a stopped member that is still queued without waiting for a free slot', async () => {
     vi.stubEnv('KIMI_CODE_AGENT_SWARM_MAX_CONCURRENCY', '1');
-    try {
-      agents['agent-run'] = { labels: { parentAgentId: 'main' } };
-      agents['agent-queued'] = { labels: { parentAgentId: 'main' } };
-      handles.set('agent-run', agentHandle('agent-run', lifecycle, eventBus));
-      handles.set('agent-queued', agentHandle('agent-queued', lifecycle, eventBus));
-      const queued = new AbortController();
-      const running = createControlledPromise<{ summary: string }>();
-      runAgent.mockImplementation((agent, _request, options) => {
-        options?.onReady?.();
-        return { agentId: (agent as AgentContext).agentId, turn: {} as never, completion: running };
-      });
+    agents['agent-run'] = { labels: { parentAgentId: 'main' } };
+    agents['agent-queued'] = { labels: { parentAgentId: 'main' } };
+    handles.set('agent-run', agentHandle('agent-run', lifecycle, eventBus));
+    handles.set('agent-queued', agentHandle('agent-queued', lifecycle, eventBus));
+    const queued = new AbortController();
+    const running = createControlledPromise<{ summary: string }>();
+    runAgent.mockImplementation((agent, _request, options) => {
+      options?.onReady?.();
+      return { agentId: (agent as AgentContext).agentId, turn: {} as never, completion: running };
+    });
 
-      let settled = false;
-      const swarm = ix.get(ISessionSwarmService).run({
-        callerAgentId: 'main',
-        tasks: [
-          resumeSessionTask('agent-run'),
-          { ...resumeSessionTask('agent-queued'), signal: queued.signal },
-        ],
-      });
-      void swarm.then(() => {
-        settled = true;
-      });
-      await vi.waitFor(() => {
-        expect(runAgent).toHaveBeenCalledTimes(1);
-      });
-      queued.abort(userCancellationReason());
-      await new Promise((resolve) => setTimeout(resolve, 0));
+    let settled = false;
+    const swarm = ix.get(ISessionSwarmService).run({
+      callerAgentId: 'main',
+      tasks: [
+        resumeSessionTask('agent-run'),
+        { ...resumeSessionTask('agent-queued'), signal: queued.signal },
+      ],
+    });
+    void swarm.then(() => {
+      settled = true;
+    });
+    await vi.waitFor(() => {
       expect(runAgent).toHaveBeenCalledTimes(1);
-      expect(settled).toBe(false);
+    });
+    queued.abort(userCancellationReason());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(runAgent).toHaveBeenCalledTimes(1);
+    expect(settled).toBe(false);
 
-      running.resolve({ summary: 'done' });
-      const results = await swarm;
-      expect(results.map((result) => [result.status, result.state, result.error])).toEqual([
-        ['completed', undefined, undefined],
-        ['aborted', 'not_started', 'The user stopped this subagent.'],
-      ]);
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    running.resolve({ summary: 'done' });
+    const results = await swarm;
+    expect(results.map((result) => [result.status, result.state, result.error])).toEqual([
+      ['completed', undefined, undefined],
+      ['aborted', 'not_started', 'The user stopped this subagent.'],
+    ]);
   });
 
   it('rejects an invalid concurrency setting before starting any member', async () => {
     vi.stubEnv('KIMI_CODE_AGENT_SWARM_MAX_CONCURRENCY', 'many');
-    try {
-      expect(() =>
-        ix.get(ISessionSwarmService).run({
-          callerAgentId: 'main',
-          tasks: [resumeSessionTask('agent-one')],
-        }),
-      ).toThrow(/KIMI_CODE_AGENT_SWARM_MAX_CONCURRENCY/);
-      expect(runAgent).not.toHaveBeenCalled();
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    expect(() =>
+      ix.get(ISessionSwarmService).run({
+        callerAgentId: 'main',
+        tasks: [resumeSessionTask('agent-one')],
+      }),
+    ).toThrow(/KIMI_CODE_AGENT_SWARM_MAX_CONCURRENCY/);
+    expect(runAgent).not.toHaveBeenCalled();
   });
 
   it('emits subagent.cancelled for a rate-limit-suspended child when the batch is cancelled', async () => {
@@ -2283,7 +2275,7 @@ function spawnSessionTask(swarmItem?: string): SessionSwarmSpawnTask {
     swarmIndex: 1,
     swarmItem,
     runInBackground: false,
-    plan: { profileName: 'coder', model: 'kimi-test', thinking: 'medium', fork: false },
+    plan: { profileName: 'coder', model: 'kimi-test', thinking: 'medium' },
   };
 }
 
@@ -2356,7 +2348,6 @@ function subagentStub(
     planSpawn: vi.fn(async (input: SubagentSpawnPlanInput) => ({
       profileName: input.profileName ?? 'coder',
       model: input.model ?? 'kimi-test',
-      fork: input.fork === true,
     })),
     spawn: vi.fn(async (opts: SpawnSubagentOptions) => {
       const handle = agentHandle('agent-new', lifecycle, eventBus, {
@@ -2645,6 +2636,6 @@ function queuedAgentRunTask(index: number): QueuedAgentRunTask<number> {
     prompt: `Review item-${String(index)}`,
     description: `Review #${String(index)}`,
     runInBackground: false,
-    plan: { profileName: 'coder', model: 'mock-model', thinking: 'off', fork: false },
+    plan: { profileName: 'coder', model: 'mock-model', thinking: 'off' },
   };
 }

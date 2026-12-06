@@ -1,15 +1,17 @@
-import { isAbsolute } from 'node:path';
+import { isAbsolute, resolve } from 'node:path';
 
-import type {
-  AvailableCommand,
-  PlanEntry,
-  PlanEntryStatus,
-  SessionConfigOption,
-  SessionNotification,
-  ToolCallContent,
-  ToolCallLocation,
-  ToolKind,
+import {
+  type AvailableCommand,
+  type PlanEntry,
+  type PlanEntryStatus,
+  RequestError,
+  type SessionConfigOption,
+  type SessionNotification,
+  type ToolCallContent,
+  type ToolCallLocation,
+  type ToolKind,
 } from '@agentclientprotocol/sdk';
+import { isDaemonFileUrl } from '@moonshot-ai/agent-core-v2/agent/media/mediaRef';
 import type { ToolResultEvent } from '@moonshot-ai/agent-core-v2/events';
 import type {
   AssistantDeltaEvent,
@@ -39,20 +41,36 @@ export function assistantDeltaToSessionUpdate(
   };
 }
 
-export function turnEndReasonToStopReason(
-  reason: TurnEndReason,
-  error?: { readonly code: string },
-): AcpStopReason {
+const PROVIDER_FILTERED_CODE = 'provider.filtered';
+const INTERNAL_ERROR = -32603;
+
+export interface TurnEndError {
+  readonly code: string;
+  readonly message?: string;
+}
+
+export type TurnEndAnswer =
+  | { readonly stopReason: AcpStopReason }
+  | { readonly error: RequestError };
+
+export function answerForTurnEnd(reason: TurnEndReason, error?: TurnEndError): TurnEndAnswer {
   switch (reason) {
     case 'completed':
-      return 'end_turn';
+      return { stopReason: 'end_turn' };
     case 'cancelled':
-      return 'cancelled';
-    case 'failed':
-      if (error?.code === 'provider.filtered') return 'refusal';
-      return 'end_turn';
+      return { stopReason: 'cancelled' };
     case 'blocked':
-      return 'refusal';
+      return { stopReason: 'refusal' };
+    case 'failed':
+      if (error?.code === PROVIDER_FILTERED_CODE) return { stopReason: 'refusal' };
+      if (isAuthError(error)) return { error: RequestError.authRequired(undefined, error?.message) };
+      return {
+        error: new RequestError(
+          INTERNAL_ERROR,
+          error?.message ?? 'The turn failed.',
+          error === undefined ? undefined : { code: error.code },
+        ),
+      };
   }
 }
 
@@ -67,6 +85,54 @@ const AUTH_ERROR_CODES: ReadonlySet<string> = new Set([
 
 export function isAuthError(error?: { readonly code: string }): boolean {
   return error !== undefined && AUTH_ERROR_CODES.has(error.code);
+}
+
+export interface RetryProgress {
+  readonly failedAttempt: number;
+  readonly nextAttempt: number;
+  readonly maxAttempts: number;
+  readonly delayMs: number;
+  readonly errorName: string;
+  readonly errorMessage: string;
+  readonly statusCode?: number;
+}
+
+const RETRY_MESSAGE_MAX_CHARS = 240;
+
+export function retryingToSessionUpdate(
+  sessionId: string,
+  event: RetryProgress,
+  useNotice: boolean,
+): SessionNotification {
+  const title = `Model request failed; retrying (attempt ${event.nextAttempt})`;
+  const delay =
+    event.delayMs <= 0 ? 'immediately' : `in ${Math.ceil(event.delayMs / 1000)}s`;
+  const message = event.errorMessage.replaceAll(/\s+/g, ' ').trim();
+  const detail = [
+    delay,
+    event.errorName,
+    event.statusCode === undefined ? undefined : String(event.statusCode),
+    message,
+  ]
+    .filter((part): part is string => part !== undefined && part.length > 0)
+    .join(' · ');
+  const description =
+    detail.length > RETRY_MESSAGE_MAX_CHARS
+      ? `${detail.slice(0, RETRY_MESSAGE_MAX_CHARS - 1)}…`
+      : detail;
+  if (useNotice) {
+    return {
+      sessionId,
+      update: { sessionUpdate: 'notice', severity: 'warning', title, description },
+    };
+  }
+  return {
+    sessionId,
+    update: {
+      sessionUpdate: 'agent_message_chunk',
+      content: { type: 'text', text: `\n\n${title} · ${description}\n\n` },
+    },
+  };
 }
 
 export function acpToolCallId(turnId: number, toolCallId: string): string {
@@ -119,12 +185,22 @@ export function toolCallLocations(
   name: string,
   args: unknown,
   display: ToolInputDisplay | undefined,
+  cwd?: string,
 ): ToolCallLocation[] | undefined {
   const displayPath =
     display !== undefined && (display.kind === 'diff' || display.kind === 'file_io')
       ? display.path
       : undefined;
-  const path = [displayPath, argsPath(name, args)].find(
+  const requested = argsPath(name, args);
+  const argsLocation =
+    requested === undefined ||
+    cwd === undefined ||
+    isAbsolute(requested) ||
+    requested.startsWith('~') ||
+    isDaemonFileUrl(requested)
+      ? requested
+      : resolve(cwd, requested);
+  const path = [displayPath, argsLocation].find(
     (candidate): candidate is string => candidate !== undefined && isAbsolute(candidate),
   );
   if (path === undefined) return undefined;
@@ -258,6 +334,21 @@ export function toolUpdatedToSessionUpdate(
   return null;
 }
 
+export function liveToolOutputToSessionUpdate(
+  sessionId: string,
+  toolCallId: string,
+  text: string,
+): SessionNotification {
+  return {
+    sessionId,
+    update: {
+      sessionUpdate: 'tool_call_update',
+      toolCallId,
+      content: [{ type: 'content', content: { type: 'text', text } }],
+    },
+  };
+}
+
 export function thinkingDeltaToSessionUpdate(
   sessionId: string,
   event: ThinkingDeltaEvent,
@@ -291,10 +382,9 @@ export function toolResultToSessionUpdate(
 
 export function todoListToSessionUpdate(
   sessionId: string,
-  turnId: number,
+  _turnId: number,
   items: ReadonlyArray<{ title: string; status: string }>,
 ): SessionNotification | null {
-  void turnId;
   if (items.length === 0) return null;
   const entries: PlanEntry[] = items.map((item) => ({
     content: item.title,

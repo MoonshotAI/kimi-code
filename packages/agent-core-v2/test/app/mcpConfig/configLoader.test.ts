@@ -2,7 +2,7 @@ import { mkdtempSync } from 'node:fs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'pathe';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ErrorCodes, Error2 } from '#/errors';
 import { loadMcpServers, resolveMcpJsonPaths } from '#/app/mcpConfig/configLoader';
@@ -381,14 +381,8 @@ describe('loadMcpServers', () => {
     await writeJson(join(home, 'mcp.json'), {
       mcpServers: { from_env: { transport: 'stdio', command: 'env-cmd' } },
     });
-    const saved = process.env['KIMI_CODE_HOME'];
-    process.env['KIMI_CODE_HOME'] = home;
-    try {
-      const servers = await loadMcpServers({ fs, cwd });
-      expect(servers['from_env']).toEqual({ transport: 'stdio', command: 'env-cmd' });
-    } finally {
-      if (saved === undefined) delete process.env['KIMI_CODE_HOME'];
-      else process.env['KIMI_CODE_HOME'] = saved;
-    }
+    vi.stubEnv('KIMI_CODE_HOME', home);
+    const servers = await loadMcpServers({ fs, cwd });
+    expect(servers['from_env']).toEqual({ transport: 'stdio', command: 'env-cmd' });
   });
 });

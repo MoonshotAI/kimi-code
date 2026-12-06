@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
 
 import { describe, expect, it, vi } from 'vitest';
 
@@ -9,8 +10,9 @@ import { ErrorCode } from '../src/protocol/error-codes';
 import { listAllSessionsAcrossHosts, listSessionsAcrossHosts, type SessionsListOutcome } from '../src/routes/sessionsAcrossHosts';
 import type { ListSessionsQuery } from '../src/protocol/rest-session';
 import { HostBridgeManager } from '../src/services/hosts/hostBridgeManager';
-import { HostSourceError, type HostSources } from '../src/services/hosts/hostFanout';
+import { collectFromHosts, hostProjects, HostSourceError, type HostSources } from '../src/services/hosts/hostFanout';
 import type { HostHttpRequest, HostSession } from '../src/services/hosts/hostSession';
+import { StdioHostSession } from '../src/services/hosts/stdioHostSession';
 import { startServer } from '../src/start';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 
@@ -124,7 +126,7 @@ function localList(sessions: FakeSession[]): (query: Omit<ListSessionsQuery, 'ho
 }
 
 function sourcesOf(hosts: Array<{ id: string; session: HostSession | undefined }>): HostSources {
-  return { sources: () => hosts };
+  return { sources: () => hosts.map(({ id, session }) => ({ id, getSession: async () => session })) };
 }
 
 function ids(data: unknown): string[] {
@@ -213,9 +215,51 @@ describe('sessions across hosts', () => {
     expect(requests.filter((path) => path.startsWith('/api/v1/sessions'))).toEqual([]);
   });
 
+  it('forwards the caller client kind to remote workspace and session queries', async () => {
+    const seenHeaders: Array<Record<string, unknown>> = [];
+    const session: HostSession = {
+      request: async (req: HostHttpRequest) => {
+        seenHeaders.push(req.headers);
+        const { pathname, query } = parseQuery(req.path);
+        const data = pathname === '/api/v1/workspaces' ? { items: projects } : serve(remote, query);
+        return { status: 200, headers: {}, body: Buffer.from(JSON.stringify({ code: 0, msg: 'success', data })) };
+      },
+      openWebSocket: () => { throw new Error('unexpected websocket'); },
+    };
+    const outcome = await listSessionsAcrossHosts(
+      { hosts: 'include', page_size: 5 } as ListSessionsQuery,
+      sourcesOf([{ id: 'dev', session }]),
+      localList(local),
+      'desktop',
+    );
+    expect(outcome.ok).toBe(true);
+    expect(seenHeaders).toHaveLength(2);
+    expect(seenHeaders.every((h) => h['x-kimi-caller-client-kind'] === 'desktop')).toBe(true);
+  });
+
+  it('forwards the text query to the local listing and every host', async () => {
+    const requests: string[] = [];
+    const localQueries: Array<Omit<ListSessionsQuery, 'hosts'>> = [];
+    const hosts = sourcesOf([{ id: 'dev', session: fakeHost(projects, remote, requests) }]);
+    const outcome = await listSessionsAcrossHosts(
+      { hosts: 'include', page_size: 50, query: 'login' } as ListSessionsQuery,
+      hosts,
+      (query) => {
+        localQueries.push(query);
+        return localList(local)(query);
+      },
+    );
+
+    expect(outcome.ok).toBe(true);
+    expect(localQueries.map((query) => query.query)).toEqual(['login']);
+    const hostListings = requests.filter((path) => path.startsWith('/api/v1/sessions'));
+    expect(hostListings).not.toEqual([]);
+    expect(hostListings.map((path) => parseQuery(path).query['query'])).toEqual(hostListings.map(() => 'login'));
+  });
+
   it('reports hosts that are offline or failing and still answers with the rest', async () => {
-    const failing = { ...hosts.sources()[0]!.session!, request: async () => { throw new Error('tunnel closed'); } };
-    const unavailableHosts = sourcesOf([{ id: 'off', session: undefined }, { id: 'broken', session: failing }, ...hosts.sources()]);
+    const failing = { ...session, request: async () => { throw new Error('tunnel closed'); } };
+    const unavailableHosts = sourcesOf([{ id: 'off', session: undefined }, { id: 'broken', session: failing }, { id: 'dev', session }]);
 
     const page = await list({ page_size: 50 }, unavailableHosts, local);
 
@@ -334,6 +378,38 @@ describe('sessions across hosts', () => {
 });
 
 describe('projects across hosts', () => {
+  it('returns projects and session groups within five seconds even if an SSH host stops answering', async () => {
+    vi.useFakeTimers();
+    const transport = new PassThrough();
+    const stalled = new StdioHostSession(transport);
+    const project = { id: 'wm_healthy', kind: 'managed' } as const;
+    const hosts = sourcesOf([
+      { id: 'healthy', session: fakeHost([project], [{ id: 'remote', workspace: project.id, updated: 10 }]) },
+      { id: 'stalled', session: stalled },
+    ]);
+    const onProjects = vi.fn();
+    const onGroups = vi.fn();
+    try {
+      void collectFromHosts(hosts, hostProjects).then(onProjects);
+      void list({ view: 'by_workspace' }, hosts, [{ id: 'local', workspace: 'wm_local', updated: 20 }]).then(onGroups);
+
+      await vi.advanceTimersByTimeAsync(5_000);
+
+      expect(onProjects).toHaveBeenCalledWith({
+        items: [{ ...project, host_id: 'healthy' }],
+        unavailable: ['stalled'],
+      });
+      expect(onGroups).toHaveBeenCalledWith(expect.objectContaining({
+        groups: [expect.objectContaining({ workspace_id: 'wm_local' }), expect.objectContaining({ workspace_id: project.id })],
+        unavailable_hosts: ['stalled'],
+      }));
+    } finally {
+      stalled.close();
+      transport.destroy();
+      vi.useRealTimers();
+    }
+  });
+
   it('adds each host\'s app-created projects and names the hosts that cannot answer', async () => {
     const home = await mkdtemp(join(tmpdir(), 'kimi-host-projects-'));
     const project = {

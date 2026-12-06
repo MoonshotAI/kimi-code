@@ -15,6 +15,7 @@ import {
 } from '#/_base/di/scope';
 import { createServices } from '#/_base/di/test';
 import { IEventBus } from '#/app/event/eventBus';
+import { IFlagService } from '#/app/flag/flag';
 import { Emitter, Event } from '#/_base/event';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import type { ProfileData } from '#/agent/profile/profile';
@@ -33,29 +34,22 @@ import {
 } from '#/agent/toolRegistry/toolContribution';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
-import {
-  IAgentToolSelectService,
-  SELECT_TOOLS_TOOL_NAME,
-} from '#/agent/toolSelect/toolSelect';
+import { SELECT_TOOLS_TOOL_NAME } from '#/features/toolSelect/toolSelect';
 import { ISessionToolPolicyGate } from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
 import type { Environment, EnvironmentCapability } from '#/environment/environment';
 import type { AgentTool, ToolExecution } from '#/tool/toolContract';
 import '#/agent/tools/agent/agentTool';
-import '#/agent/tools/ask-user-question/askUserQuestionTool';
 import '#/agent/tools/edit/editTool';
-import '#/agent/tools/fetch-url/fetchUrlTool';
 import '#/agent/tools/os/bash/bashTool';
 import '#/agent/tools/os/glob/globTool';
 import '#/agent/tools/os/grep/grepTool';
 import '#/agent/tools/os/read/readTool';
 import '#/agent/tools/os/write/writeTool';
-import '#/agent/tools/select-tools/selectToolsTool';
 import '#/features/skill/tools/skillTool';
 import '#/agent/tools/task/task-list/taskListTool';
 import '#/agent/tools/task/task-output/taskOutputTool';
 import '#/agent/tools/task/task-stop/taskStopTool';
 import '#/features/todo/tools/todo-list/todoListTool';
-import '#/agent/tools/web-search/webSearchTool';
 
 class StubTool implements AgentTool {
   declare readonly _serviceBrand: undefined;
@@ -604,14 +598,12 @@ describe('AgentToolActivationService', () => {
     });
 
     it('feeds every built-in contribution through the App-scope assembly unchanged', async () => {
-      expect(savedContributions).toHaveLength(14);
+      expect(savedContributions).toHaveLength(10);
       for (const contribution of savedContributions) {
         registerAgentToolService(contribution.id, contribution.ctor, contribution.options);
       }
       profileData.activeToolNames = [];
-      const { app, agent } = createScopeTree([
-        [IAgentToolSelectService, {} as IAgentToolSelectService],
-      ]);
+      const { app, agent } = createScopeTree();
 
       const probe = app.accessor.get(ICollectionProbe);
       expect(probe.view.items).toHaveLength(savedContributions.length);
@@ -625,7 +617,67 @@ describe('AgentToolActivationService', () => {
 
       await agent.accessor.get(IAgentToolActivationService).activate();
       const registered = agent.accessor.get(IAgentToolRegistryService).list();
-      expect(registered.map((tool) => tool.name)).toEqual([SELECT_TOOLS_TOOL_NAME]);
+      expect(registered).toEqual([]);
+      app.dispose();
+    });
+
+    it('dynamically registers and unregisters reconcileOnFlagChange contributions when flags change', async () => {
+      let flagEnabled = false;
+      const flagChangeEmitter = new Emitter<void>();
+      registerAgentToolService(IGammaTool, GammaTool, {
+        name: 'Gamma',
+        when: (accessor) => accessor.get(IFlagService).enabled('wait_for'),
+        reconcileOnFlagChange: true,
+      });
+
+      const app = createAppScope({
+        seeds: [
+          [
+            IFlagService,
+            {
+              _serviceBrand: undefined,
+              onDidChangeFlags: flagChangeEmitter.event,
+              enabled: (id: string) => id === 'wait_for' && flagEnabled,
+            } as unknown as IFlagService,
+          ],
+        ],
+      });
+      const session = app.createChild(LifecycleScope.Session, 'session', {
+        seeds: [
+          [
+            ISessionToolPolicyGate,
+            {
+              _serviceBrand: undefined,
+              get disabledTools() {
+                return gateData.disabledTools;
+              },
+              onDidChange: Event.None as Event<void>,
+            } satisfies ISessionToolPolicyGate,
+          ],
+        ],
+      });
+      const agent = session.createChild(LifecycleScope.Agent, 'agent', {
+        seeds: agentSeeds(),
+      });
+
+      const registry = agent.accessor.get(IAgentToolRegistryService);
+      await agent.accessor.get(IAgentToolActivationService).activate();
+      expect(registry.resolve('Gamma')).toBeUndefined();
+
+      flagEnabled = true;
+      flagChangeEmitter.fire();
+      expect(registry.resolve('Gamma')).toBeInstanceOf(GammaTool);
+
+      flagEnabled = false;
+      flagChangeEmitter.fire();
+      expect(registry.resolve('Gamma')).toBeUndefined();
+      expect(registry.list().map((tool) => tool.name)).not.toContain('Gamma');
+
+      flagEnabled = true;
+      flagChangeEmitter.fire();
+      expect(registry.resolve('Gamma')).toBeInstanceOf(GammaTool);
+
+      flagChangeEmitter.dispose();
       app.dispose();
     });
   });

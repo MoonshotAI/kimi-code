@@ -3,21 +3,26 @@ import { createHash } from 'node:crypto';
 import {
   EnvironmentError,
   IEnvironmentService,
+  visibilityClientKind,
   ISessionIndex,
   ISessionIndexMirror,
-  IWorkspaceAliases,
+  IProjectAliases,
   environmentBindingId,
   LOCAL_ENVIRONMENT_ID,
   setSessionArchivedBatch,
   type Scope,
   type SessionSummary,
+  type VisibilityClientKind,
 } from '@moonshot-ai/agent-core-v2';
 import { IGitService, type FsPullRequest } from '@moonshot-ai/agent-core-v2/app/git/git';
 import { GitService } from '@moonshot-ai/agent-core-v2/app/git/gitService';
+import type { SessionWorktreeService } from '../services/worktrees/sessionWorktreeService';
+import { sessionWorkDir } from '@moonshot-ai/agent-core-v2/session/workspaceContext/workspaceRoots';
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
-import { defineRoute } from '../middleware/defineRoute';
+import { callerClientKind } from '../lib/requestClientKind';
+import { defineRoute, type GetRouteHost, type PostRouteHost } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import {
   batchSessionsRequestSchema,
@@ -40,24 +45,7 @@ import type { HostSources } from '../services/hosts/hostFanout';
 import { resolveSessionFacts, toWireSession, type SessionFacts } from './sessions';
 import { listAllSessionsAcrossHosts, listSessionsAcrossHosts, type SessionsListOutcome } from './sessionsAcrossHosts';
 
-interface SessionListRouteHost {
-  get(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> } | undefined,
-    handler: (
-      req: { id: string; query: unknown; params: unknown },
-      reply: { send(payload: unknown): unknown },
-    ) => Promise<void> | void,
-  ): unknown;
-  post(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> },
-    handler: (
-      req: { id: string; body: unknown; params: unknown; headers: Record<string, unknown> },
-      reply: { send(payload: unknown): unknown },
-    ) => Promise<void> | void,
-  ): unknown;
-}
+type SessionListRouteHost = GetRouteHost & PostRouteHost;
 
 const DEFAULT_PAGE_SIZE = 50;
 const DEFAULT_GROUP_PAGE_SIZE = 5;
@@ -83,6 +71,7 @@ interface NormalizedQuery {
   readonly updatedBefore?: number;
   readonly archived: SessionsArchivedFilter;
   readonly hasPrompt?: boolean;
+  readonly text?: string;
   readonly view: SessionsView;
   readonly groupPageSize: number;
   readonly sort: SessionsSort;
@@ -97,6 +86,13 @@ export function mapSessionActivity(facts: SessionFacts): SessionActivity {
   if (facts.mainTurnActive) return 'turn';
   if (facts.busy) return 'background';
   return 'idle';
+}
+
+function matchesText(summary: SessionSummary, text: string): boolean {
+  return (
+    summary.id.toLowerCase() === text ||
+    [summary.title, summary.lastPrompt].some((value) => value?.toLowerCase().includes(text) === true)
+  );
 }
 
 function sortKeyOf(sort: SessionsSort): (summary: SessionSummary) => number {
@@ -132,6 +128,7 @@ function queryFingerprint(query: NormalizedQuery): string {
     query.includeGit,
     query.pageSize,
     query.projection,
+    query.text ?? null,
   ];
   return createHash('sha256').update(JSON.stringify(canonical)).digest('base64url').slice(0, 16);
 }
@@ -305,9 +302,12 @@ async function runBatchArchive(
 
 async function listSessionsHere(
   core: Scope,
+  worktrees: Pick<SessionWorktreeService, 'refreshFacts'>,
   gitResolver: GitDomainResolver,
   raw: Omit<ListSessionsQuery, 'hosts'>,
+  clientKind: VisibilityClientKind | undefined,
 ): Promise<SessionsListOutcome> {
+      const text = raw.query?.trim().toLowerCase();
       const query: NormalizedQuery = {
         workspaceFilter: asArray(raw.workspace_id),
         busy: raw.busy,
@@ -316,6 +316,7 @@ async function listSessionsHere(
         updatedBefore: raw.updated_before === undefined ? undefined : Date.parse(raw.updated_before),
         archived: raw.archived ?? (raw.archived_only === true ? 'true' : raw.include_archive === true ? 'all' : 'false'),
         hasPrompt: raw.exclude_empty === true ? true : raw.has_prompt,
+        text: text === '' ? undefined : text,
         view: raw.view ?? 'flat',
         groupPageSize: raw.group_page_size ?? DEFAULT_GROUP_PAGE_SIZE,
         sort: raw.sort ?? 'updated_at_desc',
@@ -339,7 +340,7 @@ async function listSessionsHere(
 
       let workspaceIds: string[] | undefined;
       if (query.workspaceFilter !== undefined) {
-        const aliases = core.accessor.get(IWorkspaceAliases);
+        const aliases = core.accessor.get(IProjectAliases);
         const sets = await Promise.all(
           query.workspaceFilter.map((id) => aliases.resolveAliasIds(id)),
         );
@@ -347,11 +348,15 @@ async function listSessionsHere(
       }
 
       const { roots, registeredWorkspaceIds, visibleWorkspaceIds } =
-        await loadWorkspaceVisibility(core);
+        await loadWorkspaceVisibility(core, clientKind);
       const index = core.accessor.get(ISessionIndex);
       const page = await index.listRecent({
-        workspaceIds,
+        workspaceIds:
+          workspaceIds === undefined
+            ? [...visibleWorkspaceIds]
+            : workspaceIds.filter((id) => visibleWorkspaceIds.has(id)),
         includeArchived: query.archived !== 'false',
+        visibility: clientKind,
       });
 
       const factsById = new Map<string, SessionFacts>();
@@ -365,12 +370,11 @@ async function listSessionsHere(
       };
 
       const cwdOf = (summary: SessionSummary): string | undefined => {
-        const candidate = summary.cwd ?? roots.get(summary.workspaceId);
+        const candidate = sessionWorkDir(summary, roots.get(summary.workspaceId));
         return candidate !== undefined && candidate.length > 0 ? candidate : undefined;
       };
 
       const filtered = page.items.filter((summary) => {
-        if (!visibleWorkspaceIds.has(summary.workspaceId)) return false;
         if (cwdOf(summary) === undefined) return false;
         if (query.archived === 'true' && !summary.archived) return false;
         if (
@@ -379,6 +383,7 @@ async function listSessionsHere(
         ) {
           return false;
         }
+        if (query.text !== undefined && !matchesText(summary, query.text)) return false;
         if (query.updatedAfter !== undefined && summary.updatedAt < query.updatedAfter) {
           return false;
         }
@@ -404,13 +409,14 @@ async function listSessionsHere(
       const requiredCwdOf = (summary: SessionSummary): string => cwdOf(summary)!;
 
       const buildItems = async (summaries: readonly SessionSummary[]): Promise<Session[]> => {
+        await worktrees.refreshFacts(summaries);
         let gitBySession: ReadonlyMap<string, SessionGit> | undefined;
         if (query.includeGit) {
           gitBySession = await gitResolver.resolveAll(summaries, requiredCwdOf);
         }
         return summaries.map((summary) =>
           toWireSession(
-            summary,
+            { ...summary, workspaceRoot: roots.get(summary.workspaceId) },
             requiredCwdOf(summary),
             factsOf(summary.id),
             gitBySession === undefined
@@ -429,7 +435,7 @@ async function listSessionsHere(
           readonly rep: SessionSummary;
           readonly items: SessionSummary[];
         }
-        const aliasService = core.accessor.get(IWorkspaceAliases);
+        const aliasService = core.accessor.get(IProjectAliases);
         const canonicalById = new Map<string, string>();
         const canonicalIdOf = async (workspaceId: string): Promise<string> => {
           let canonical = canonicalById.get(workspaceId);
@@ -577,6 +583,7 @@ async function listSessionsHere(
 export function registerSessionListAndBatchRoutes(
   app: SessionListRouteHost,
   core: Scope,
+  worktrees: Pick<SessionWorktreeService, 'refreshFacts'>,
   hosts?: HostSources,
 ): void {
   const gitResolver = new GitDomainResolver(core);
@@ -592,17 +599,19 @@ export function registerSessionListAndBatchRoutes(
         [ErrorCode.HOST_UNAVAILABLE]: {},
       },
       description:
-        "List sessions with filtering, sorting, optional workspace grouping (view=by_workspace), optional git branch/PR metadata (include=git), or lightweight id projection (fields=id,archived; page_size ceiling relaxed to 10000). Paginate with page_token, 1-based page, or flat before_id/after_id cursors. hosts=include merges sessions from the app-created projects on every SSH host.",
+        "List sessions with filtering (query matches title or last prompt as a case-insensitive substring, or an exact session id), sorting, optional workspace grouping (view=by_workspace), optional git branch/PR metadata (include=git), or lightweight id projection (fields=id,archived; page_size ceiling relaxed to 10000). Paginate with page_token, 1-based page, or flat before_id/after_id cursors. hosts=include merges sessions from the app-created projects on every SSH host.",
       tags: ['sessions'],
     },
     async (req, reply) => {
       const raw = req.query;
       const { hosts: includeHosts, ...query } = raw;
-      const local = (next: Omit<ListSessionsQuery, 'hosts'>) => listSessionsHere(core, gitResolver, next);
+      const hostClientKind = callerClientKind(core, req.headers);
+      const view = visibilityClientKind(hostClientKind);
+      const local = (next: Omit<ListSessionsQuery, 'hosts'>) => listSessionsHere(core, worktrees, gitResolver, next, view);
       const outcome = includeHosts === 'include' && hosts !== undefined
         ? raw.view !== 'by_workspace' && raw.page_size === undefined && raw.page_token === undefined && raw.page === undefined && raw.before_id === undefined && raw.after_id === undefined
-          ? await listAllSessionsAcrossHosts(query, hosts, local)
-          : await listSessionsAcrossHosts(raw, hosts, local)
+          ? await listAllSessionsAcrossHosts(query, hosts, local, hostClientKind)
+          : await listSessionsAcrossHosts(raw, hosts, local, hostClientKind)
         : await local(query);
       reply.send(outcome.ok ? okEnvelope(outcome.data, req.id) : errEnvelope(outcome.code, outcome.message, req.id));
     },

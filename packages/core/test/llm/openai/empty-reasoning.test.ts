@@ -86,6 +86,28 @@ describe('openai empty reasoning deduplication and marker preservation', () => {
     ]);
   });
 
+  it('deduplicates both dialects when a tool header flushes their empty markers', () => {
+    const emptyReasoning = { reasoning_content: '', reasoning: '' };
+    const message = decodeDeltas([
+      { content: 'hello' },
+      {
+        ...emptyReasoning,
+        tool_calls: [
+          { index: 0, id: 'call_1', type: 'function', function: { name: 'lookup', arguments: '' } },
+        ],
+      },
+      {
+        ...emptyReasoning,
+        tool_calls: [{ index: 0, function: { arguments: '{}' } }],
+      },
+    ]);
+    expect(message.content).toEqual([
+      { type: 'text', text: 'hello' },
+      { type: 'think', think: '', reasoningKey: 'reasoning_content' },
+      { type: 'think', think: '', reasoningKey: 'reasoning' },
+    ]);
+  });
+
   it('keeps a replayed empty marker eligible when the same chunk only routes arguments', () => {
     const message = decodeDeltas([
       {

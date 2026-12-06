@@ -6,7 +6,8 @@ import {
   sessionMetadataSchema,
 } from '@moonshot-ai/agent-core-v2/app/sessionLegacy/sessionProtocol';
 
-import { workspaceIdSchema } from './workspace';
+import { clientKindSchema, visibilityClientKindSchema, workspaceIdSchema } from './workspace';
+import { sessionWorktreeSchema, worktreeSetupRequestSchema } from './worktree';
 
 export const sessionPendingInteractionSchema = z.enum(['none', 'approval', 'question']);
 export type SessionPendingInteraction = z.infer<typeof sessionPendingInteractionSchema>;
@@ -33,7 +34,10 @@ export type SessionLastTurnOutcome = z.infer<typeof sessionLastTurnOutcomeSchema
 export const sessionSchema = z.object({
   id: z.string().min(1),
   workspace_id: workspaceIdSchema,
-  cwd: z.string(),
+  workspace_root: z.string().optional(),
+  cwd: z.string().meta({ deprecated: true }),
+  environment_id: z.string().optional(),
+  environment_cwd: z.string().optional(),
   title: z.string(),
   created_at: isoDateTimeSchema,
   updated_at: isoDateTimeSchema,
@@ -45,7 +49,10 @@ export const sessionSchema = z.object({
   last_prompt: z.string().optional(),
   metadata: z.record(z.string(), z.unknown()).optional(),
   git: sessionGitSchema.optional(),
+  worktree: sessionWorktreeSchema.optional(),
   host_id: z.string().optional(),
+  client_kind: clientKindSchema.optional(),
+  visibility: z.array(visibilityClientKindSchema).optional(),
 });
 
 export type Session = z.infer<typeof sessionSchema>;
@@ -57,16 +64,25 @@ export const creationOnlyProfileSchema = z
 export const sessionCreateSchema = z
   .object({
     title: z.string().min(1).optional(),
-    cwd: z.string().min(1).optional(),
+    cwd: z.string().min(1).optional().meta({ deprecated: true }),
     metadata: sessionMetadataSchema.partial().optional(),
     agent_config: sessionAgentConfigPartialSchema
       .extend({ profile: z.string().min(1).optional() })
       .optional(),
     workspace_id: workspaceIdSchema.optional(),
+    workspace_root: z.string().min(1).optional(),
     environment_id: z.string().min(1).optional(),
     environment_cwd: z.string().min(1).optional(),
+    worktree: worktreeSetupRequestSchema.optional(),
   })
   .superRefine((value, ctx) => {
+    if (value.worktree !== undefined && value.environment_id !== undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'worktree cannot be combined with environment_id',
+        path: ['worktree'],
+      });
+    }
     if (value.environment_cwd !== undefined && value.environment_id === undefined) {
       ctx.addIssue({
         code: 'custom',

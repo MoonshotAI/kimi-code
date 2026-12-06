@@ -67,31 +67,6 @@ export function mediaExtensionForMime(mimeType: string): string | undefined {
   return VIDEO_EXT_BY_MIME[base] ?? IMAGE_EXT_BY_MIME[base] ?? AUDIO_EXT_BY_MIME[base];
 }
 
-function mediaSuffix(path: string): string {
-  const idx = path.lastIndexOf('.');
-  if (idx === -1) return '';
-  const lastSep = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
-  if (idx <= lastSep + 1) return '';
-  return path.slice(idx).toLowerCase();
-}
-
-export function mediaKindForPath(path: string): 'image' | 'video' | 'audio' | undefined {
-  const suffix = mediaSuffix(path);
-  if (suffix in IMAGE_MIME_BY_SUFFIX) return 'image';
-  if (suffix in VIDEO_MIME_BY_SUFFIX) return 'video';
-  if (suffix in AUDIO_MIME_BY_SUFFIX) return 'audio';
-  return undefined;
-}
-
-export function mediaKindForMime(mimeType: string): 'image' | 'video' | 'audio' | undefined {
-  const semi = mimeType.indexOf(';');
-  const base = (semi === -1 ? mimeType : mimeType.slice(0, semi)).trim().toLowerCase();
-  if (base.startsWith('image/')) return 'image';
-  if (base.startsWith('video/')) return 'video';
-  if (base.startsWith('audio/')) return 'audio';
-  return undefined;
-}
-
 export function mediaKindOfPart(part: ContentPart): 'image' | 'video' | 'audio' | undefined {
   if (part.type === 'image_url') return 'image';
   if (part.type === 'video_url') return 'video';
@@ -135,6 +110,12 @@ export function daemonFileRefFromPart(
   return undefined;
 }
 
+export function mediaNameOf(part: ContentPart): string | undefined {
+  if (part.type === 'image_url') return part.imageUrl.name;
+  if (part.type === 'video_url') return part.videoUrl.name;
+  return undefined;
+}
+
 export const SESSION_MEDIA_DIR = 'media';
 
 export function sessionMediaFilePath(sessionDir: string, fileId: string, ext: string): string {
@@ -166,8 +147,24 @@ export function unescapeMediaAttribute(value: string): string {
     .replaceAll('&amp;', '&');
 }
 
+export interface MediaLabel {
+  readonly name?: string;
+  readonly path?: string;
+}
+
+export function buildMediaOpenTag(kind: MediaKind, label: MediaLabel): string {
+  const nameAttr = label.name === undefined ? '' : ` name="${escapeMediaAttribute(label.name)}"`;
+  const pathAttr = label.path === undefined ? '' : ` path="${escapeMediaAttribute(label.path)}"`;
+  return `<${kind}${nameAttr}${pathAttr}>`;
+}
+
+export function buildMediaTag(kind: MediaKind, label: MediaLabel): string | undefined {
+  if (label.name === undefined && label.path === undefined) return undefined;
+  return `${buildMediaOpenTag(kind, label)}</${kind}>`;
+}
+
 export function buildMediaPathTag(kind: MediaKind, path: string): string {
-  return `<${kind} path="${escapeMediaAttribute(path)}"></${kind}>`;
+  return `${buildMediaOpenTag(kind, { path })}</${kind}>`;
 }
 
 export function matchMediaPathTags(text: string): MediaPathTag[] {

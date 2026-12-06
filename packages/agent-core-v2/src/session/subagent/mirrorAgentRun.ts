@@ -3,10 +3,10 @@ import { z } from 'zod';
 
 import type { IAgentScopeHandle } from '#/_base/di/scope';
 import { isAbortError, isUserCancellation, userCancellationReason } from '#/_base/utils/abort';
-import { ISessionTokenCountingService } from '#/session/tokenCounting/sessionTokenCounting';
+import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { tryAgentContextOf } from '#/agent/scopeContext/scopeContext';
-import { isProviderRateLimitError } from '#/llm-adapter/contract/errors';
+import { isProviderRateLimitError } from '#/features/providerCatalog/catalog/errors';
 import { type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import type { SubagentCreatedEvent } from '#/app/telemetry/events';
@@ -142,7 +142,6 @@ export interface AgentRunSpawnedMeta {
   readonly description?: string;
   readonly swarmIndex?: number;
   readonly runInBackground?: boolean;
-  readonly fork?: boolean;
   readonly model?: string;
   readonly modelSource?: SubagentModelSource;
   readonly taskId?: string;
@@ -187,7 +186,6 @@ export function emitAgentRunSpawned(
   const telemetryEvent: SubagentCreatedEvent = {
     subagent_name: meta.profileName,
     run_in_background: meta.runInBackground ?? false,
-    fork: meta.fork ?? false,
     agent_id: targetAgentId,
     parent_agent_id: requester.id,
     parent_tool_call_id: meta.parentToolCallId ?? '',
@@ -196,6 +194,10 @@ export function emitAgentRunSpawned(
   };
   requester.accessor.get(ITelemetryService)?.track2('subagent_created', telemetryEvent);
 }
+
+type MirrorSettlement =
+  | { readonly ok: true; readonly result: AgentRunCompletion }
+  | { readonly ok: false; readonly error: unknown };
 
 export async function mirrorAgentRun(
   requester: IAgentScopeHandle,
@@ -209,29 +211,19 @@ export async function mirrorAgentRun(
   if (options.deferStarted !== true) {
     void dispatcher?.dispatch(new SubagentStarted({ subagentId: run.agentId }));
   }
-  if (options.prompt !== undefined) {
-    const cancelAndRethrow = (reason: unknown): never => {
-      options.cancel?.(reason);
-      void run.completion.catch(() => {});
-      const event = terminalEventFor(run.agentId, reason, options);
+  let settled = false;
+  const settle = (outcome: MirrorSettlement): AgentRunCompletion => {
+    if (settled) {
+      if (outcome.ok) return outcome.result;
+      throw outcome.error;
+    }
+    settled = true;
+    if (!outcome.ok) {
+      const event = terminalEventFor(run.agentId, outcome.error, options);
       if (event !== undefined) emitTerminal(dispatcher, options, run.agentId, event);
-      throw reason;
-    };
-    try {
-      await subagents?.hooks.onWillStartAgentTask.run({
-        agentName: options.profileName,
-        prompt: options.prompt,
-        signal: options.signal,
-      });
-    } catch (error) {
-      cancelAndRethrow(error);
+      throw outcome.error;
     }
-    if (options.signal.aborted) {
-      cancelAndRethrow(options.signal.reason ?? userCancellationReason());
-    }
-  }
-  try {
-    const result = await run.completion;
+    const { result } = outcome;
     const contextTokens = childContextTokens(agentLifecycle, run.agentId);
     void dispatcher?.dispatch(
       new SubagentCompleted({
@@ -246,10 +238,36 @@ export async function mirrorAgentRun(
       response: result.summary,
     });
     return result;
+  };
+
+  try {
+    if (options.prompt !== undefined) {
+      let startFailed = false;
+      let startError: unknown;
+      try {
+        await subagents?.hooks.onWillStartAgentTask.run({
+          agentName: options.profileName,
+          prompt: options.prompt,
+          signal: options.signal,
+        });
+      } catch (error) {
+        startFailed = true;
+        startError = error;
+      }
+      if (!startFailed && options.signal.aborted) {
+        startFailed = true;
+        startError = options.signal.reason ?? userCancellationReason();
+      }
+      if (startFailed) {
+        options.cancel?.(startError);
+        void run.completion.catch(() => {});
+        throw startError;
+      }
+    }
+    const result = await run.completion;
+    return settle({ ok: true, result });
   } catch (error) {
-    const event = terminalEventFor(run.agentId, error, options);
-    if (event !== undefined) emitTerminal(dispatcher, options, run.agentId, event);
-    throw error;
+    return settle({ ok: false, error });
   }
 }
 

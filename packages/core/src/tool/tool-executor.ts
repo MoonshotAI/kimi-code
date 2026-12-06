@@ -1,8 +1,16 @@
 import { randomBytes } from 'node:crypto';
 
 import type { ContentPart } from '#/llm/message';
+import { isPromiseLike } from '#/hook/result';
 import { abortedToolOutput, isUserCancellation } from '#/utils/abort';
-import { parseToolCallArguments } from '#/tool/args';
+import { clock } from '#/utils/clock';
+import { log, type LogContext } from '#/utils/log';
+import { now } from '#/utils/now';
+import {
+  formatToolArgumentsIssue,
+  invalidToolArgsMessage,
+  parseToolCallArguments,
+} from '#/tool/args';
 
 import { memoryOutputStore } from './output-store';
 import { ToolTimeoutError } from './types';
@@ -39,6 +47,27 @@ import { toolArgsError } from './validate';
 type AnyTool<TContext> = ExecutableTool<any, TContext, any, any>;
 type AnyHandler = ToolExecutionHandler<any, any>;
 
+interface Deferred<T> {
+  readonly promise: Promise<T>;
+  resolve(value: T): void;
+}
+
+function deferred<T>(): Deferred<T> {
+  let resolve: (value: T) => void = () => undefined;
+  const promise = new Promise<T>((yes) => {
+    resolve = yes;
+  });
+  return { promise, resolve };
+}
+
+interface CallControlHost<TContext> {
+  readonly outputStore: ToolOutputStore;
+  readonly hook: ToolExecutorPolicy<TContext, any>['hook'];
+  resolveTool(name: string): AnyTool<TContext> | undefined;
+  renderError(call: ToolCall, error: ToolError): ContentPart[];
+  detachAck(snapshot: ToolExecutionSnapshot<any, any>, reason: unknown): ToolAcknowledgement;
+}
+
 export class ToolExecutor<TContext = unknown> {
   private readonly tools: Map<string, AnyTool<TContext>>;
   private readonly policy: ToolExecutorPolicy<TContext, any>;
@@ -69,205 +98,18 @@ export class ToolExecutor<TContext = unknown> {
   }
 
   execute(call: ToolCall, context: TContext): AnyHandler {
-    const hook = this.policy.hook;
-    const control = new CallControl<TContext>(
-      call,
-      generateTaskId(call.name),
-      this.outputStore,
-      { now: this.policy.now ?? defaultNow, tick: this.policy.tick ?? defaultTick },
-      (snapshot, reason) => this.detached(call, snapshot, reason),
-    );
-    const decisionContext = (): ToolDecisionContext<unknown, TContext, any> => ({
-      call,
-      taskId: control.taskId,
-      args: control.args,
-      context,
-      signal: control.signal,
-      prepared: control.prepared,
-    });
-    const decide = async <T extends ToolDecision | ToolStartingDecision>(
-      phase: ToolPhase,
-      decider: (
-        context: ToolDecisionContext<unknown, TContext, any>,
-      ) => T | void | Promise<T | void>,
-    ): Promise<T | void> => {
-      control.enter(phase);
-      const decision = await decider(decisionContext());
-      control.signal.throwIfAborted();
-      if (decision === undefined) return;
-      if ('reject' in decision) {
-        throw new ToolStop(rejected(phase, decision.reject, decision.data), decision.result);
-      }
-      if ('args' in decision) control.setArgs(decision.args);
-      return decision;
+    const host: CallControlHost<TContext> = {
+      outputStore: this.outputStore,
+      hook: this.policy.hook,
+      resolveTool: (name) => this.tools.get(name),
+      renderError: (toolCall, error) => this.renderError(toolCall, error),
+      detachAck: (snapshot, reason) => this.detached(call, snapshot, reason),
     };
-    const decideSync = <T extends ToolDecision>(
-      phase: ToolPhase,
-      decider: (
-        context: ToolDecisionContext<unknown, TContext, any>,
-      ) => T | void,
-    ): T | void => {
-      control.enter(phase);
-      const decision = decider(decisionContext());
-      if (decision === undefined) return;
-      if ('reject' in decision) {
-        throw new ToolStop(rejected(phase, decision.reject, decision.data), decision.result);
-      }
-      if ('args' in decision) control.setArgs(decision.args);
-      return decision;
-    };
-    const prepare = async (tool: AnyTool<TContext>): Promise<ToolReturn | undefined> => {
-      control.enter('validate');
-      const validation = toolArgsError(tool, control.args);
-      if (validation !== null) {
-        throw new ToolStop(rejected('validate', `Invalid args for tool "${tool.name}": ${validation}`));
-      }
-      control.enter('resolve');
-      const preparation = await tool.prepare?.({
-        call,
-        taskId: control.taskId,
-        args: control.args,
-        context,
-        signal: control.signal,
-      });
-      control.setPrepared(preparation?.prepared);
-      control.signal.throwIfAborted();
-      return preparation?.type === 'synthetic' ? preparation.result : undefined;
-    };
-
-    const run = async (): Promise<ToolResult> => {
-      try {
-        const tool = this.tools.get(call.name);
-        control.enter('parse');
-        const parsed = parseToolCallArguments(call.arguments);
-        if (parsed.parseFailed) {
-          throw new ToolStop(rejected(
-            'parse',
-            `Invalid args for tool "${call.name}": ${parsed.error ?? 'Malformed JSON'}`,
-            parsed.error,
-          ));
-        }
-        control.setArgs(parsed.data);
-        if (tool === undefined) {
-          throw new ToolStop(rejected('resolve', `Tool "${call.name}" not found`, undefined, 'resolve'));
-        }
-        decideSync('validate', (ctx) => hook?.validating?.(ctx));
-        const synthetic = await prepare(tool);
-        if (synthetic !== undefined) return control.returned(synthetic);
-        if (tool.execute === undefined) {
-          throw new ToolStop(rejected(
-            'resolve',
-            `Tool "${call.name}" has no execute function`,
-            undefined,
-            'resolve',
-          ));
-        }
-        const starting = await decide('starting', (ctx) => hook?.starting?.(ctx));
-        if (starting !== undefined && 'args' in starting) {
-          const rewritten = await prepare(tool);
-          if (rewritten !== undefined) return control.returned(rewritten);
-        }
-        if (starting === undefined || !('skipPermitting' in starting)) {
-          const permitting = await decide('permitting', (ctx) => hook?.permitting?.(ctx));
-          if (permitting !== undefined && 'args' in permitting) {
-            const rewritten = await prepare(tool);
-            if (rewritten !== undefined) return control.returned(rewritten);
-          }
-        }
-        control.enter('before-execute');
-        await hook?.beforeExecute?.(decisionContext());
-        control.signal.throwIfAborted();
-        control.startExecution();
-        control.use(tool);
-        const toolContext: ToolExecuteContext<unknown, TContext, any, any> = {
-          ...decisionContext(),
-          ...control.view,
-          detach: (reason, acknowledgement) => control.detach(reason, acknowledgement),
-          onDetach: (acknowledge) => control.onDetach(acknowledge),
-          write: (text) => control.write(text),
-          flush: () => control.flush(),
-          set: (fields) => control.set(fields),
-        };
-        let returned: ToolReturn;
-        try {
-          returned = await tool.execute(toolContext);
-        } finally {
-          control.settleExecution();
-        }
-        return control.returned(returned);
-      } catch (thrown) {
-        if (thrown instanceof ToolStop && thrown.result !== undefined) {
-          return control.returned(thrown.result, thrown.error);
-        }
-        const currentTool = this.tools.get(call.name);
-        if (control.wasStopped() && currentTool !== undefined) control.use(currentTool);
-        const error = control.wasStopped()
-          ? abortedError(control.call, control.phase, 'stopped', control.stopCause())
-          : toToolError(control, thrown);
-        if (isPreExecutionHookError(error)) throw preExecutionHookFailure(error);
-        return this.fail(control, error);
-      }
-    };
-
-    const completion = (async (): Promise<ToolResult> => {
-      try {
-        let result = await Promise.race([run(), control.abandonment]);
-        control.seal();
-        const outputError = await control.closeOutput();
-        if (outputError !== undefined && result.outcome.type !== 'aborted') {
-          result = this.fail(control, {
-            outcome: 'failed',
-            type: 'output',
-            phase: control.phase,
-            reason: `Tool "${call.name}" output failed: ${outputError}`,
-            data: outputError,
-          });
-        }
-        control.enter('after-execute');
-        try {
-          const hookContext: AfterExecuteHookContext<unknown, TContext, any> = {
-            ...decisionContext(),
-            get fields() {
-              return control.fields();
-            },
-            result,
-            set: (fields) => control.update(fields),
-          };
-          const replaced = await hook?.afterExecute?.(hookContext);
-          if (replaced !== undefined) result = reconcile(result, replaced, call.id);
-        } catch (thrown) {
-          const thrownError = toToolError(control, thrown);
-          const failed = this.fail(control, thrownError);
-          result = result.outcome.type === 'aborted'
-            ? { ...failed, outcome: result.outcome }
-            : failed;
-        }
-        return result;
-      } catch (thrown) {
-        const error = toToolError(control, thrown);
-        if (isPreExecutionHookError(error)) throw preExecutionHookFailure(error);
-        return control.errorResult(error, [{ type: 'text', text: error.reason }]);
-      }
-    })();
-
-    const handler = control.handle(completion);
-    if (hook?.observe !== undefined) {
-      const emit = (event: ToolExecutionEvent<any, any, any>): void => {
-        try {
-          hook.observe?.(event);
-        } catch {
-          return;
-        }
-      };
-      control.observe((event) => emit({ call, context, handler, ...event }));
-      emit({ call, context, handler, type: 'created' });
-    }
-    return handler;
+    return new CallControl(call, context, host).start();
   }
 
-  private fail(control: CallControl<TContext>, error: ToolError): ToolResult {
-    const content = this.policy.renderError?.(control.call, error) ?? [{ type: 'text', text: error.reason }];
-    return control.errorResult(error, content);
+  private renderError(call: ToolCall, error: ToolError): ContentPart[] {
+    return this.policy.renderError?.(call, error) ?? [{ type: 'text', text: error.reason }];
   }
 
   private detached(
@@ -304,19 +146,6 @@ export function textToolContent(text: string): ContentPart[] {
   return [{ type: 'text', text }];
 }
 
-export function defaultNow(): number {
-  return Date.now();
-}
-
-export function defaultTick(): number {
-  return performance.now();
-}
-
-interface ToolClock {
-  now(): number;
-  tick(): number;
-}
-
 const EMPTY_OUTPUT: ToolOutputSnapshot = {
   totalBytes: 0,
   preview: '',
@@ -324,17 +153,10 @@ const EMPTY_OUTPUT: ToolOutputSnapshot = {
 };
 
 class TimeSpan {
-  private readonly clock: ToolClock;
-  private readonly startedAt: number;
-  private readonly startedTick: number;
+  private readonly startedAt = now();
+  private readonly startedTick = clock();
   private endedAt: number | null = null;
   private elapsedMs: number | undefined;
-
-  constructor(clock: ToolClock) {
-    this.clock = clock;
-    this.startedAt = clock.now();
-    this.startedTick = clock.tick();
-  }
 
   get ended(): boolean {
     return this.endedAt !== null;
@@ -342,15 +164,15 @@ class TimeSpan {
 
   end(): void {
     if (this.endedAt !== null) return;
-    this.endedAt = this.clock.now();
-    this.elapsedMs = Math.max(0, this.clock.tick() - this.startedTick);
+    this.endedAt = now();
+    this.elapsedMs = Math.max(0, clock() - this.startedTick);
   }
 
   snapshot(): ToolTimeSpan {
     return {
       startedAt: this.startedAt,
       endedAt: this.endedAt,
-      elapsedMs: this.elapsedMs ?? Math.max(0, this.clock.tick() - this.startedTick),
+      elapsedMs: this.elapsedMs ?? Math.max(0, clock() - this.startedTick),
     };
   }
 }
@@ -362,8 +184,9 @@ class CallControl<TContext> {
   readonly view: ToolView<any, any>;
   readonly abandonment: Promise<ToolResult>;
   prepared: any;
+  private readonly context: TContext;
+  private readonly host: CallControlHost<TContext>;
   private readonly store: ToolOutputStore;
-  private readonly clock: ToolClock;
   private readonly abortController = new AbortController();
   private readonly total: TimeSpan;
   private execution: TimeSpan | undefined;
@@ -371,6 +194,7 @@ class CallControl<TContext> {
   private currentPhase: ToolPhase = 'resolve';
   private currentArgs: unknown;
   private outcome: ToolOutcome | undefined;
+  private settledResult: ToolResult | undefined;
   private structured: Record<string, unknown> = {};
   private stopping: ((reason: unknown) => void) | undefined;
   private responseSettled = false;
@@ -378,33 +202,20 @@ class CallControl<TContext> {
   private abandoned = false;
   private detachedAck: ToolDetachAck | undefined;
   private detachAck: ((reason: unknown) => ToolAcknowledgement) | undefined;
-  private readonly defaultDetachAck: (
-    snapshot: ToolExecutionSnapshot<any, any>,
-    reason: unknown,
-  ) => ToolAcknowledgement;
-  private acknowledge: ((result: ToolExecutionResponse) => void) | undefined;
+  private readonly detachment = deferred<ToolDetachAck>();
   private release: (result: ToolResult) => void = () => {};
   private readonly listeners = new Set<(event: ToolHandlerEvent<any, any>) => void>();
   private closeError: string | undefined;
   private hasPrepared = false;
 
-  constructor(
-    call: ToolCall,
-    taskId: string,
-    store: ToolOutputStore,
-    clock: ToolClock,
-    defaultDetachAck: (
-      snapshot: ToolExecutionSnapshot<any, any>,
-      reason: unknown,
-    ) => ToolAcknowledgement,
-  ) {
+  constructor(call: ToolCall, context: TContext, host: CallControlHost<TContext>) {
     this.call = call;
-    this.taskId = taskId;
-    this.store = store;
-    this.clock = clock;
-    this.defaultDetachAck = defaultDetachAck;
+    this.context = context;
+    this.host = host;
+    this.taskId = generateTaskId(call.name);
+    this.store = host.outputStore;
     this.signal = this.abortController.signal;
-    this.total = new TimeSpan(clock);
+    this.total = new TimeSpan();
     this.view = {
       snapshot: () => this.snapshot(),
       output: (maxPreviewBytes) => this.output(maxPreviewBytes),
@@ -413,6 +224,300 @@ class CallControl<TContext> {
     this.abandonment = new Promise((resolve) => {
       this.release = resolve;
     });
+  }
+
+  start(): AnyHandler {
+    const hook = this.host.hook;
+    log.info(this.logContext('tool.started'), 'tool event');
+    const completion = this.complete();
+    const response: Promise<ToolExecutionResponse> = Promise.race([completion, this.detachment.promise]);
+    const methods: Omit<AnyHandler, 'then'> = {
+      taskId: this.taskId,
+      wait: (timeoutMs, signal) => this.wait(completion, timeoutMs, signal),
+      stop: (reason) => {
+        if (this.outcome === undefined) this.requestStop(reason);
+        return completion;
+      },
+      detach: (reason, acknowledgement) => this.detach(reason, acknowledgement),
+      snapshot: () => this.snapshot(),
+      output: (maxPreviewBytes?: number) => this.output(maxPreviewBytes),
+      fields: () => this.fields(),
+      observe: (listener) => this.observe(listener),
+    };
+    const handler = Object.assign(response, methods);
+    if (hook?.observe !== undefined) {
+      const emit = (event: ToolExecutionEvent<any, any, any>): void => {
+        try {
+          hook.observe?.(event);
+        } catch (error) {
+          log.warn({
+            ...this.logContext('tool.observer_failed'),
+            source: 'policy',
+            eventType: event.type,
+            reason: errorMessage(error),
+          }, 'tool event');
+          return;
+        }
+      };
+      this.observe((event) => emit({ call: this.call, context: this.context, handler, ...event }));
+      emit({ call: this.call, context: this.context, handler, type: 'created' });
+    }
+    return handler;
+  }
+
+  private async complete(): Promise<ToolResult> {
+    let result: ToolResult;
+    try {
+      result = await Promise.race([this.run(), this.abandonment]);
+      this.seal();
+      const outputError = await this.closeOutput();
+      if (outputError !== undefined && result.outcome.type !== 'aborted') {
+        const failure = this.fail({
+          outcome: 'failed',
+          type: 'output',
+          phase: this.phase,
+          reason: `Tool "${this.call.name}" output failed: ${outputError}`,
+          data: outputError,
+        });
+        result = result.durationMs === undefined ? failure : { ...failure, durationMs: result.durationMs };
+      }
+      this.enter('after-execute');
+      try {
+        const fields = (): Readonly<Record<string, unknown>> => this.fields();
+        const hookContext: AfterExecuteHookContext<unknown, TContext, any> = {
+          ...this.decisionContext(),
+          get fields() {
+            return fields();
+          },
+          result,
+          set: (fields) => this.update(fields),
+        };
+        const replaced = await this.host.hook?.afterExecute?.(hookContext);
+        if (replaced !== undefined) result = reconcile(result, replaced, this.call.id);
+      } catch (thrown) {
+        const thrownError = toToolError(this, thrown);
+        const failed = this.fail(thrownError);
+        const settled = result.outcome.type === 'aborted' ? { ...failed, outcome: result.outcome } : failed;
+        result = result.durationMs === undefined ? settled : { ...settled, durationMs: result.durationMs };
+      }
+    } catch (thrown) {
+      const error = toToolError(this, thrown);
+      if (isPreExecutionHookError(error)) {
+        const failure = preExecutionHookFailure(error);
+        log.error({
+          ...this.logContext('tool.failed'),
+          reason: errorMessage(failure),
+        }, 'tool execution failed');
+        throw failure;
+      }
+      result = this.errorResult(error, [{ type: 'text', text: error.reason }]);
+    }
+    this.change(() => {
+      this.settledResult = result;
+      this.remember(result.outcome);
+      this.total.end();
+      this.execution?.end();
+    });
+    this.logResult(result);
+    return result;
+  }
+
+  private async run(): Promise<ToolResult> {
+    try {
+      const tool = this.host.resolveTool(this.call.name);
+      this.enter('parse');
+      if (this.call.argumentsError !== undefined) {
+        this.setArgs({});
+        throw new ToolStop(rejected(
+          'parse',
+          invalidToolArgsMessage(this.call.name, this.call.argumentsError),
+        ));
+      }
+      const parsed = parseToolCallArguments(this.call.arguments);
+      if (parsed.parseFailed) {
+        const issue = formatToolArgumentsIssue(
+          parsed.error ?? 'Malformed JSON',
+          this.call.arguments ?? '',
+        );
+        throw new ToolStop(rejected(
+          'parse',
+          invalidToolArgsMessage(this.call.name, issue),
+          parsed.error,
+        ));
+      }
+      this.setArgs(parsed.data);
+      if (tool === undefined) {
+        throw new ToolStop(rejected('resolve', `Tool "${this.call.name}" not found`, undefined, 'resolve'));
+      }
+      const validating = this.decide('validate', (ctx) => this.host.hook?.validating?.(ctx));
+      if (isPromiseLike(validating)) await validating;
+      const synthetic = await this.prepare(tool);
+      if (synthetic !== undefined) return this.returned(synthetic);
+      if (tool.execute === undefined) {
+        throw new ToolStop(rejected(
+          'resolve',
+          `Tool "${this.call.name}" has no execute function`,
+          undefined,
+          'resolve',
+        ));
+      }
+      const starting = await this.decide('starting', (ctx) => this.host.hook?.starting?.(ctx));
+      if (starting !== undefined && 'args' in starting) {
+        const rewritten = await this.prepare(tool);
+        if (rewritten !== undefined) return this.returned(rewritten);
+      }
+      if (starting !== undefined && 'skipPermitting' in starting) {
+        log.debug(this.logContext('tool.permitting_skipped'), 'tool event');
+      }
+      if (starting === undefined || !('skipPermitting' in starting)) {
+        const permitting = await this.decide('permitting', (ctx) => this.host.hook?.permitting?.(ctx));
+        if (permitting !== undefined && 'args' in permitting) {
+          const rewritten = await this.prepare(tool);
+          if (rewritten !== undefined) return this.returned(rewritten);
+        }
+      }
+      this.enter('before-execute');
+      await this.host.hook?.beforeExecute?.(this.decisionContext());
+      this.signal.throwIfAborted();
+      this.startExecution();
+      this.use(tool);
+      const toolContext: ToolExecuteContext<unknown, TContext, any, any> = {
+        ...this.decisionContext(),
+        ...this.view,
+        detach: (reason, acknowledgement) => this.detach(reason, acknowledgement),
+        onDetach: (acknowledge) => this.onDetach(acknowledge),
+        write: (text) => this.write(text),
+        flush: () => this.flush(),
+        set: (fields) => this.set(fields),
+      };
+      let returned: ToolReturn;
+      try {
+        returned = await tool.execute(toolContext);
+      } finally {
+        this.settleExecution();
+      }
+      return this.returned(returned);
+    } catch (thrown) {
+      if (thrown instanceof ToolStop && thrown.result !== undefined) {
+        return this.returned(thrown.result, thrown.error);
+      }
+      const currentTool = this.host.resolveTool(this.call.name);
+      if (this.wasStopped() && currentTool !== undefined) this.use(currentTool);
+      const error = this.wasStopped()
+        ? abortedError(this.call, this.phase, 'stopped', this.stopCause())
+        : toToolError(this, thrown);
+      if (isPreExecutionHookError(error)) throw preExecutionHookFailure(error);
+      return this.fail(error);
+    }
+  }
+
+  private decide<T extends ToolDecision | ToolStartingDecision>(
+    phase: ToolPhase,
+    decider: (
+      context: ToolDecisionContext<unknown, TContext, any>,
+    ) => T | void | Promise<T | void>,
+  ): T | void | Promise<T | void> {
+    this.enter(phase);
+    const returned = decider(this.decisionContext());
+    if (isPromiseLike(returned)) {
+      return (returned as Promise<T | void>).then((decision) => this.applyDecision<T>(phase, decision));
+    }
+    return this.applyDecision<T>(phase, returned as T | void);
+  }
+
+  private applyDecision<T extends ToolDecision | ToolStartingDecision>(
+    phase: ToolPhase,
+    decision: T | void,
+  ): T | void {
+    this.signal.throwIfAborted();
+    if (decision === undefined) return;
+    if ('reject' in decision) {
+      log.info({
+        ...this.logContext('tool.rejected'),
+        reason: decision.reject,
+        synthetic: decision.result !== undefined,
+      }, 'tool event');
+      throw new ToolStop(rejected(phase, decision.reject, decision.data), decision.result);
+    }
+    if ('args' in decision) {
+      log.debug(this.logContext('tool.args_rewritten'), 'tool event');
+      this.setArgs(decision.args);
+    }
+    return decision;
+  }
+
+  private validateArgs(tool: AnyTool<TContext>): void {
+    this.enter('validate');
+    const validation = toolArgsError(tool, this.args);
+    if (validation !== null) {
+      const received = JSON.stringify(this.args, null, 2) ?? String(this.args);
+      const issue = formatToolArgumentsIssue(validation, received);
+      throw new ToolStop(rejected('validate', invalidToolArgsMessage(tool.name, issue)));
+    }
+  }
+
+  private async prepare(tool: AnyTool<TContext>): Promise<ToolReturn | undefined> {
+    this.validateArgs(tool);
+    this.enter('resolve');
+    const preparation = await tool.prepare?.({
+      call: this.call,
+      taskId: this.taskId,
+      args: this.args,
+      context: this.context,
+      signal: this.signal,
+    });
+    this.setPrepared(preparation?.prepared);
+    this.signal.throwIfAborted();
+    if (preparation?.type !== 'synthetic') return undefined;
+    log.info(this.logContext('tool.synthetic'), 'tool event');
+    return preparation.result;
+  }
+
+  private logContext(type: string): LogContext {
+    return {
+      type,
+      taskId: this.taskId,
+      toolCallId: this.call.id,
+      name: this.call.name,
+      phase: this.currentPhase,
+    };
+  }
+
+  private logResult(result: ToolResult): void {
+    const details = {
+      ...this.logContext('tool.ended'),
+      outcome: result.outcome.type,
+      elapsedMs: this.total.snapshot().elapsedMs,
+      executeElapsedMs: this.execution?.snapshot().elapsedMs,
+    };
+    if (result.outcome.type === 'failed') {
+      log.error({
+        ...details,
+        error: {
+          type: result.outcome.error.type,
+          phase: result.outcome.error.phase,
+          reason: result.outcome.error.reason,
+        },
+      }, 'tool execution failed');
+      return;
+    }
+    log.info(details, 'tool event');
+  }
+
+  private decisionContext(): ToolDecisionContext<unknown, TContext, any> {
+    return {
+      call: this.call,
+      taskId: this.taskId,
+      args: this.args,
+      context: this.context,
+      signal: this.signal,
+      prepared: this.prepared,
+    };
+  }
+
+  private fail(error: ToolError): ToolResult {
+    const content = this.host.renderError(this.call, error);
+    return this.errorResult(error, content);
   }
 
   get phase(): ToolPhase {
@@ -432,9 +537,11 @@ class CallControl<TContext> {
 
   enter(phase: ToolPhase): void {
     if (this.currentPhase === phase) return;
+    const previousPhase = this.currentPhase;
     this.change(() => {
       this.currentPhase = phase;
     });
+    log.debug({ ...this.logContext('tool.phase'), previousPhase }, 'tool event');
   }
 
   setArgs(args: unknown): void {
@@ -453,8 +560,9 @@ class CallControl<TContext> {
   startExecution(): void {
     this.change(() => {
       this.currentPhase = 'execute';
-      this.execution = new TimeSpan(this.clock);
+      this.execution = new TimeSpan();
     });
+    log.info(this.logContext('tool.execute'), 'tool event');
   }
 
   write(text: string): number | undefined {
@@ -504,6 +612,10 @@ class CallControl<TContext> {
       await this.log.close();
     } catch (error) {
       this.closeError = errorMessage(error);
+      log.warn({
+        ...this.logContext('tool.output_close_failed'),
+        reason: this.closeError,
+      }, 'tool event');
     }
     return this.closeError ?? this.log.error();
   }
@@ -528,6 +640,7 @@ class CallControl<TContext> {
       detached: this.detachedAck !== undefined,
       fields: this.fields(),
       prepared: this.hasPrepared ? this.prepared : undefined,
+      ...(this.settledResult === undefined ? {} : { result: this.settledResult }),
       error,
       stopReason,
       outputError,
@@ -541,13 +654,17 @@ class CallControl<TContext> {
       this.stopping = (reason) => stopping({
         ...this.view,
         reason,
-        abandon: (result) => this.abandon(result),
+        abandon: (result, durationMs) => this.abandon(result, durationMs),
       });
     }
     if (!hadStopping && this.stopped !== undefined && this.stopping !== undefined) {
       try {
         this.stopping(this.stopped.reason);
-      } catch {
+      } catch (error) {
+        log.warn({
+          ...this.logContext('tool.stopping_failed'),
+          reason: errorMessage(error),
+        }, 'tool event');
       }
     }
   }
@@ -574,9 +691,11 @@ class CallControl<TContext> {
         type: 'aborted',
         error: abortedError(this.call, this.currentPhase, 'stopped', this.stopped.reason),
       };
-      return { toolCallId: this.call.id, content: value.content, outcome };
+      return { toolCallId: this.call.id, content: value.content, outcome, ...durationPart(value.durationMs) };
     }
-    if (cause !== undefined) return this.errorResult(cause, value.content);
+    if (cause !== undefined) {
+      return { ...this.errorResult(cause, value.content), ...durationPart(value.durationMs) };
+    }
     if (value.outcome === 'failed') {
       const error: ToolError = {
         outcome: 'failed',
@@ -585,9 +704,14 @@ class CallControl<TContext> {
         reason: value.reason,
         data: value.data,
       };
-      return { toolCallId: this.call.id, content: value.content, outcome: { type: 'failed', error } };
+      return {
+        toolCallId: this.call.id,
+        content: value.content,
+        outcome: { type: 'failed', error },
+        ...durationPart(value.durationMs),
+      };
     }
-    return { toolCallId: this.call.id, content: value.content, outcome: { type: 'success' } };
+    return { toolCallId: this.call.id, content: value.content, outcome: { type: 'success' }, ...durationPart(value.durationMs) };
   }
 
   errorResult(error: ToolError, content: ContentPart[]): ToolResult {
@@ -615,12 +739,20 @@ class CallControl<TContext> {
     this.change(() => {
       this.stopped = { reason };
     });
+    log.info({
+      ...this.logContext('tool.stopping'),
+      reason: stopReasonText(reason),
+    }, 'tool event');
     this.abortController.abort(reason);
     const stopping = this.stopping;
     if (stopping === undefined) return;
     try {
       stopping(reason);
-    } catch {
+    } catch (error) {
+      log.warn({
+        ...this.logContext('tool.stopping_failed'),
+        reason: errorMessage(error),
+      }, 'tool event');
       return;
     }
   }
@@ -629,7 +761,7 @@ class CallControl<TContext> {
     return this.abandoned || this.responseSettled || this.outcome !== undefined;
   }
 
-  private abandon(value?: ToolReturn): void {
+  private abandon(value?: ToolReturn, durationMs?: number): void {
     if (
       this.stopped === undefined ||
       this.stopping === undefined ||
@@ -637,10 +769,20 @@ class CallControl<TContext> {
       this.responseSettled
     ) return;
     this.abandoned = true;
+    log.warn({
+      ...this.logContext('tool.abandoned'),
+      reason: stopReasonText(this.stopped.reason),
+    }, 'tool event');
     const error = abortedError(this.call, this.currentPhase, 'abandoned', this.stopped.reason);
+    const measured = durationMs ?? value?.durationMs;
     const result = value === undefined
-      ? this.errorResult(error, [{ type: 'text', text: error.reason }])
-      : { toolCallId: this.call.id, content: value.content, outcome: { type: 'aborted', error } as ToolOutcome };
+      ? { ...this.errorResult(error, [{ type: 'text', text: error.reason }]), ...durationPart(measured) }
+      : {
+          toolCallId: this.call.id,
+          content: value.content,
+          outcome: { type: 'aborted', error } as ToolOutcome,
+          ...durationPart(measured),
+        };
     this.release(result);
   }
 
@@ -655,9 +797,13 @@ class CallControl<TContext> {
     }
     let acknowledgement: ToolAcknowledgement;
     try {
-      acknowledgement = provided ?? this.detachAck?.(reason) ?? this.defaultDetachAck(this.snapshot(), reason);
-    } catch {
-      acknowledgement = this.defaultDetachAck(this.snapshot(), reason);
+      acknowledgement = provided ?? this.detachAck?.(reason) ?? this.host.detachAck(this.snapshot(), reason);
+    } catch (error) {
+      log.warn({
+        ...this.logContext('tool.detach_ack_failed'),
+        reason: errorMessage(error),
+      }, 'tool event');
+      acknowledgement = this.host.detachAck(this.snapshot(), reason);
     }
     const detached: ToolDetachAck = {
       detached: true,
@@ -669,72 +815,47 @@ class CallControl<TContext> {
     this.change(() => {
       this.detachedAck = detached;
     });
-    this.acknowledge?.(detached);
+    log.info(this.logContext('tool.detached'), 'tool event');
+    this.detachment.resolve(detached);
     return detached;
   }
 
-  handle(completion: Promise<ToolResult>): AnyHandler {
-    const settled = (async (): Promise<ToolResult> => {
-      const result = await completion;
-      this.change(() => {
-        this.remember(result.outcome);
-        this.total.end();
-        this.execution?.end();
-      });
-      return result;
-    })();
-    const returned = new Promise<ToolExecutionResponse>((resolve, reject) => {
-      this.acknowledge = resolve;
-      if (this.detachedAck !== undefined) resolve(this.detachedAck);
-      settled.then(resolve, reject);
+  private wait(
+    completion: Promise<ToolResult>,
+    timeoutMs?: number,
+    signal?: AbortSignal,
+  ): Promise<ToolResult> {
+    if (timeoutMs === undefined && signal === undefined) return completion;
+    if (this.outcome !== undefined) return completion;
+    if (signal?.aborted === true) return Promise.reject(signal.reason);
+    const delay = timeoutMs !== undefined && Number.isFinite(timeoutMs)
+      ? Math.min(Math.max(0, timeoutMs), 2_147_483_647)
+      : undefined;
+    return new Promise<ToolResult>((resolve, reject) => {
+      let done = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const abortSignal = signal;
+      const cleanup = (): void => {
+        if (timer !== undefined) clearTimeout(timer);
+        abortSignal?.removeEventListener('abort', onAbort);
+      };
+      const finish = (complete: () => void): void => {
+        if (done) return;
+        done = true;
+        cleanup();
+        complete();
+      };
+      const onAbort = (): void => finish(() => reject(abortSignal?.reason));
+      if (delay !== undefined) {
+        timer = setTimeout(() => finish(() => reject(new ToolTimeoutError(delay))), delay);
+        timer.unref?.();
+      }
+      abortSignal?.addEventListener('abort', onAbort, { once: true });
+      completion.then(
+        (result) => finish(() => resolve(result)),
+        (error: unknown) => finish(() => reject(error)),
+      );
     });
-    const wait = (timeoutMs?: number, signal?: AbortSignal): Promise<ToolResult> => {
-      if (timeoutMs === undefined && signal === undefined) return settled;
-      if (this.outcome !== undefined) return settled;
-      if (signal?.aborted === true) return Promise.reject(signal.reason);
-      const delay = timeoutMs !== undefined && Number.isFinite(timeoutMs)
-        ? Math.min(Math.max(0, timeoutMs), 2_147_483_647)
-        : undefined;
-      return new Promise<ToolResult>((resolve, reject) => {
-        let done = false;
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const abortSignal = signal;
-        const cleanup = (): void => {
-          if (timer !== undefined) clearTimeout(timer);
-          abortSignal?.removeEventListener('abort', onAbort);
-        };
-        const finish = (complete: () => void): void => {
-          if (done) return;
-          done = true;
-          cleanup();
-          complete();
-        };
-        const onAbort = (): void => finish(() => reject(abortSignal?.reason));
-        if (delay !== undefined) {
-          timer = setTimeout(() => finish(() => reject(new ToolTimeoutError(delay))), delay);
-          timer.unref?.();
-        }
-        abortSignal?.addEventListener('abort', onAbort, { once: true });
-        settled.then(
-          (result) => finish(() => resolve(result)),
-          (error: unknown) => finish(() => reject(error)),
-        );
-      });
-    };
-    const handler: Omit<AnyHandler, 'then'> = {
-      taskId: this.taskId,
-      wait,
-      stop: (reason) => {
-        if (this.outcome === undefined) this.requestStop(reason);
-        return settled;
-      },
-      detach: (reason, acknowledgement) => this.detach(reason, acknowledgement),
-      snapshot: () => this.snapshot(),
-      output: (maxPreviewBytes?: number) => this.output(maxPreviewBytes),
-      fields: () => this.fields(),
-      observe: (listener) => this.observe(listener),
-    };
-    return Object.assign(returned, handler);
   }
 
   private change(apply: () => void): void {
@@ -748,10 +869,23 @@ class CallControl<TContext> {
   }
 
   private emit(event: ToolHandlerEvent<any, any>): void {
+    if (event.type === 'output') {
+      log.debug({
+        ...this.logContext('tool.output'),
+        offset: event.offset,
+        characters: event.text.length,
+      }, 'tool event');
+    }
     for (const listener of Array.from(this.listeners)) {
       try {
         listener(event);
-      } catch {
+      } catch (error) {
+        log.warn({
+          ...this.logContext('tool.observer_failed'),
+          source: 'handler',
+          eventType: event.type,
+          reason: errorMessage(error),
+        }, 'tool event');
         continue;
       }
     }
@@ -834,6 +968,10 @@ function reconcile(previous: ToolResult, replacement: ToolResult, toolCallId: st
     toolCallId,
     outcome: previous.outcome.type === 'aborted' ? previous.outcome : replacement.outcome,
   };
+}
+
+function durationPart(durationMs: number | undefined): { readonly durationMs?: number } {
+  return durationMs === undefined ? {} : { durationMs };
 }
 
 function describeAbort(call: ToolCall, reason: unknown): string {

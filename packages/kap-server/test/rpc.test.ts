@@ -15,8 +15,8 @@ import {
   ISessionIndex,
   ISessionManager,
   ISessionMetadata,
-  IWorkspaceInstanceManager,
-  IWorkspaceService,
+  IProjectInstanceManager,
+  IProjectService,
   getLiveSessionById,
 } from '@moonshot-ai/agent-core-v2';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -26,12 +26,13 @@ import { join } from 'node:path';
 import type {
   AgentEnvironmentBindingSnapshot,
   ServiceIdentifier,
-  SessionWorkspaceAssociationSnapshot,
-  WorkspaceInstanceSnapshot,
+  SessionProjectAssociationSnapshot,
+  ProjectInstanceSnapshot,
 } from '@moonshot-ai/agent-core-v2';
 import { FakeEnvironment } from '@moonshot-ai/agent-core-v2/environment/fakeEnvironment';
 import { HostFileSystem } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostFsService';
 import { HostProcessService } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostProcessService';
+import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { type RunningServer, startServer } from '../src/start';
@@ -225,19 +226,19 @@ describe('server-v2 /api/v1/debug RPC', () => {
     const cwd = home as string;
     const created = await call<{ id: string; root: string }>(
       'POST',
-      rpc('core', IWorkspaceService, 'createOrTouch'),
+      rpc('core', IProjectService, 'resolveImplicit'),
       cwd,
     );
     expect(created.body.code).toBe(0);
-    expect(created.body.data.root).toBe(cwd);
+    expect(created.body.data.root).toBe(slashPathOf(cwd));
 
     const got = await call<{ id: string; root: string }>(
       'GET',
-      rpc('core', IWorkspaceService, 'get'),
+      rpc('core', IProjectService, 'get'),
       created.body.data.id,
     );
     expect(got.body.code).toBe(0);
-    expect(got.body.data.root).toBe(cwd);
+    expect(got.body.data.root).toBe(slashPathOf(cwd));
   });
 
   it('exposes workspace, session association, and agent binding business snapshots', async () => {
@@ -247,12 +248,12 @@ describe('server-v2 /api/v1/debug RPC', () => {
     expect(summary).toBeDefined();
     const workspaceId = summary!.workspaceId;
 
-    const workspace = await call<WorkspaceInstanceSnapshot>(
+    const workspace = await call<ProjectInstanceSnapshot>(
       'GET',
       `/api/v1/debug/workspace/${workspaceId}/snapshot`,
     );
     expect(workspace.body.data).toMatchObject({
-      metadata: { id: workspaceId, root: home },
+      metadata: { id: workspaceId, root: slashPathOf(home as string) },
       lifecycle: 'active',
       program: {
         binding: { environmentId: 'local' },
@@ -261,14 +262,14 @@ describe('server-v2 /api/v1/debug RPC', () => {
     expect(workspace.body.data).not.toHaveProperty('accessor');
     expect(workspace.body.data).not.toHaveProperty('container');
 
-    const association = await call<SessionWorkspaceAssociationSnapshot>(
+    const association = await call<SessionProjectAssociationSnapshot>(
       'GET',
       `/api/v1/debug/session/${sessionId}/association`,
     );
     expect(association.body.data).toEqual({
       sessionId,
       workspaceId,
-      cwd: home,
+      cwd: slashPathOf(home as string),
     });
 
     const binding = await call<AgentEnvironmentBindingSnapshot>(
@@ -288,37 +289,37 @@ describe('server-v2 /api/v1/debug RPC', () => {
     expect(legacy.status).toBe(404);
   });
 
-  it('createOrTouch registers a missing root directory (validity deferred to first binding)', async () => {
+  it('resolveImplicit registers a missing root directory (validity deferred to first binding)', async () => {
     const missing = join(home as string, 'never-created');
     const created = await call<{ id: string; root: string }>(
       'POST',
-      rpc('core', IWorkspaceService, 'createOrTouch'),
+      rpc('core', IProjectService, 'resolveImplicit'),
       missing,
     );
     expect(created.body.code).toBe(0);
-    expect(created.body.data.root).toBe(missing);
+    expect(created.body.data.root).toBe(slashPathOf(missing));
 
     const got = await call<{ id: string; root: string }>(
       'GET',
-      rpc('core', IWorkspaceService, 'get'),
+      rpc('core', IProjectService, 'get'),
       created.body.data.id,
     );
     expect(got.body.code).toBe(0);
-    expect(got.body.data.root).toBe(missing);
+    expect(got.body.data.root).toBe(slashPathOf(missing));
   });
 
   it('renames a workspace via update', async () => {
     const cwd = home as string;
     const created = await call<{ id: string; name: string }>(
       'POST',
-      rpc('core', IWorkspaceService, 'createOrTouch'),
+      rpc('core', IProjectService, 'resolveImplicit'),
       cwd,
     );
     const id = created.body.data.id;
 
     const updated = await call<{ id: string; name: string }>(
       'POST',
-      rpc('core', IWorkspaceService, 'update'),
+      rpc('core', IProjectService, 'update'),
       [id, { name: 'renamed' }],
     );
     expect(updated.body.code).toBe(0);
@@ -326,7 +327,7 @@ describe('server-v2 /api/v1/debug RPC', () => {
 
     const got = await call<{ id: string; name: string }>(
       'GET',
-      rpc('core', IWorkspaceService, 'get'),
+      rpc('core', IProjectService, 'get'),
       id,
     );
     expect(got.body.data.name).toBe('renamed');
@@ -334,7 +335,7 @@ describe('server-v2 /api/v1/debug RPC', () => {
 
   it('counts active sessions', async () => {
     const cwd = home as string;
-    const created = await call<{ id: string }>('POST', rpc('core', IWorkspaceService, 'createOrTouch'), cwd);
+    const created = await call<{ id: string }>('POST', rpc('core', IProjectService, 'resolveImplicit'), cwd);
     await createSession(cwd);
     const { body } = await call<number>(
       'POST',

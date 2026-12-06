@@ -24,6 +24,8 @@ import { type ISessionContext, makeSessionContext } from '#/session/sessionConte
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
 import { type BashInput, BashInputSchema } from '#/agent/tools/os/bash/bash';
 import { BashTool } from '#/agent/tools/os/bash/bashTool';
+import { BashParserService } from '#/app/bashParser/bashParserService';
+import { isConcurrencySafe } from '#/tool/toolContract';
 import { AgentWorkspaceContextService } from '#/session/workspaceContext/agentWorkspaceContextService';
 import { SessionStateService } from '#/session/state/sessionStateService';
 import {
@@ -447,6 +449,71 @@ describe('BashTool', () => {
     await expect(service.wait(taskId!)).resolves.toMatchObject({ status: 'completed' });
   });
 
+  describe('concurrency safety', () => {
+    function classifiedSafety(command: string, env: IHostEnvironment = createTestEnv()): boolean {
+      const channel = createTaskChannel();
+      const backend = Object.assign(
+        new FakeEnvironment(
+          { environmentId: 'local', generation: 'test' },
+          { capabilities: ['process'], pathClass: env.pathClass },
+        ),
+        { host: env },
+      );
+      const ctx = createTestCtx();
+      const environment = stubAgentEnvironment(backend, { workDir: ctx.cwd });
+      const tool = new BashTool(
+        environment,
+        ctx,
+        stubWorkspaceContext(ctx.cwd),
+        channel.toolExecutor,
+        channel.outputs,
+        stubToolPolicy(),
+        stubConfig(),
+        new BashParserService(),
+      );
+      const execution = tool.resolveExecution({ command });
+      if (!('execute' in execution)) throw new Error('expected runnable execution');
+      return isConcurrencySafe(execution);
+    }
+
+    it.for([
+      'ls',
+      'ls -la src',
+      'cat package.json',
+      'sed -n "1,5p" package.json',
+      'git status',
+      'git diff --stat',
+      'ls && cat package.json',
+    ])('marks AST-proven read-only command %j as concurrency-safe', (command) => {
+      expect(classifiedSafety(command)).toBe(true);
+    });
+
+    it.for([
+      'npm test',
+      'node script.js',
+      'echo hi > out.txt',
+      'cat a.txt > b.txt',
+      'rm -f a.txt',
+      'ls &',
+      'cat $(whoami)',
+      'git commit -m "wip"',
+    ])('marks non-read-only command %j as an exclusive barrier', (command) => {
+      expect(classifiedSafety(command)).toBe(false);
+    });
+
+    it('falls back to exclusive when no bash parser is provided', () => {
+      const { runner } = createTestRunner(processWithOutput());
+      const execution = bashTool(runner).resolveExecution({ command: 'ls' });
+      if (!('execute' in execution)) throw new Error('expected runnable execution');
+      expect(isConcurrencySafe(execution)).toBe(false);
+    });
+
+    it('treats risky Windows UNC path arguments as exclusive on win32 only', () => {
+      expect(classifiedSafety('cat //server/share/a.txt', windowsBashEnv)).toBe(false);
+      expect(classifiedSafety('cat //server/share/a.txt', createTestEnv())).toBe(true);
+    });
+  });
+
   it('exposes current metadata and schema', () => {
     const { runner } = createTestRunner(processWithOutput());
     const tool = bashTool(runner);
@@ -540,6 +607,8 @@ describe('BashTool', () => {
       NO_COLOR: '1',
       TERM: 'dumb',
       GIT_TERMINAL_PROMPT: process.env['GIT_TERMINAL_PROMPT'] ?? '0',
+      KIMI_CODE_SESSION_ID: 's',
+      KIMI_CODE_WORKSPACE_ID: 'w',
     });
     expect(proc.stdin.end).toHaveBeenCalledTimes(1);
     expect(result).toMatchObject({
@@ -552,22 +621,12 @@ describe('BashTool', () => {
     const { runner, exec } = createTestRunner(processWithOutput({ stdout: 'ok\n' }));
     const tool = bashTool(runner);
     vi.stubEnv('GIT_TERMINAL_PROMPT', '1');
-    try {
-      await executeTool(tool, context({ command: 'git status', timeout: 60 }));
-      expect(exec.mock.calls[0]?.[2]?.env).toMatchObject({ GIT_TERMINAL_PROMPT: '1' });
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    await executeTool(tool, context({ command: 'git status', timeout: 60 }));
+    expect(exec.mock.calls[0]?.[2]?.env).toMatchObject({ GIT_TERMINAL_PROMPT: '1' });
     exec.mockClear();
-    const previous = process.env['GIT_TERMINAL_PROMPT'];
-    delete process.env['GIT_TERMINAL_PROMPT'];
-    try {
-      await executeTool(tool, context({ command: 'git status', timeout: 60 }));
-      expect(exec.mock.calls[0]?.[2]?.env).toMatchObject({ GIT_TERMINAL_PROMPT: '0' });
-    } finally {
-      if (previous === undefined) delete process.env['GIT_TERMINAL_PROMPT'];
-      else process.env['GIT_TERMINAL_PROMPT'] = previous;
-    }
+    vi.stubEnv('GIT_TERMINAL_PROMPT', undefined);
+    await executeTool(tool, context({ command: 'git status', timeout: 60 }));
+    expect(exec.mock.calls[0]?.[2]?.env).toMatchObject({ GIT_TERMINAL_PROMPT: '0' });
   });
 
   it('uses args.cwd when provided', async () => {
@@ -894,6 +953,37 @@ describe('BashTool', () => {
     expect(result.output).toContain('Interrupted by user');
   });
 
+  it('kills a command that was still starting when the user stopped it before reporting the stop', async () => {
+    let resolveWait: (code: number) => void = () => {};
+    const waitPromise = new Promise<number>((resolve) => {
+      resolveWait = resolve;
+    });
+    const proc = processWithOutput({
+      wait: async () => waitPromise,
+      kill: async () => {
+        resolveWait(143);
+      },
+    });
+    let finishStarting: (started: IHostProcess) => void = () => {};
+    const { runner, exec } = createTestRunner(vi.fn(() => new Promise<IHostProcess>((resolve) => {
+      finishStarting = resolve;
+    })));
+    const controller = new AbortController();
+    const tool = bashTool(runner);
+
+    const running = executeTool(tool, context({ command: 'sleep 20' }, controller.signal));
+    await vi.waitFor(() => {
+      expect(exec).toHaveBeenCalled();
+    });
+    controller.abort();
+    finishStarting(proc);
+    const result = await running;
+
+    expect(proc.kill).toHaveBeenCalledWith('SIGTERM');
+    expect(result).toMatchObject({ isError: true });
+    expect(result.output).toContain('Interrupted by user');
+  });
+
   it('caps retained output and reports the true total via spill when stdout exceeds the retention cap', async () => {
     const huge = Buffer.alloc(10 * 1024 * 1024 + 1, 'x');
     const { runner } = createTestRunner(processWithOutput({ stdout: huge }));
@@ -1029,19 +1119,14 @@ describe('BashTool', () => {
   });
 
   it('does not inject GIT_SSH_COMMAND into the spawn environment', async () => {
-    const previous = process.env['GIT_SSH_COMMAND'];
-    delete process.env['GIT_SSH_COMMAND'];
-    try {
-      const { runner, exec } = createTestRunner(processWithOutput({ stdout: 'ok\n' }));
-      const tool = bashTool(runner);
+    vi.stubEnv('GIT_SSH_COMMAND', undefined);
+    const { runner, exec } = createTestRunner(processWithOutput({ stdout: 'ok\n' }));
+    const tool = bashTool(runner);
 
-      await executeTool(tool, context({ command: 'true', timeout: 60 }));
+    await executeTool(tool, context({ command: 'true', timeout: 60 }));
 
-      const env = exec.mock.calls[0]?.[2]?.env as Record<string, string>;
-      expect(Object.prototype.hasOwnProperty.call(env, 'GIT_SSH_COMMAND')).toBe(false);
-    } finally {
-      if (previous !== undefined) process.env['GIT_SSH_COMMAND'] = previous;
-    }
+    const env = exec.mock.calls[0]?.[2]?.env as Record<string, string>;
+    expect(Object.prototype.hasOwnProperty.call(env, 'GIT_SSH_COMMAND')).toBe(false);
   });
 
   it('rewrites nul-redirect on Windows so the spawned argv has /dev/null', async () => {
@@ -1376,7 +1461,7 @@ describe('BashTool background mode', () => {
     });
   });
 
-  it('keeps task metadata independent when noisy foreground output is detached', async () => {
+  it('truncates noisy foreground output in the detach acknowledgement while keeping metadata and the full task log', async () => {
     const { proc, finish } = pendingProcess();
     const { runner } = createTestRunner(proc);
     const { service } = createTaskChannel();
@@ -1391,9 +1476,11 @@ describe('BashTool background mode', () => {
       expect((proc.stdout as PassThrough).listenerCount('data')).toBeGreaterThanOrEqual(1);
     });
 
-    (proc.stdout as PassThrough).write(
-      Array.from({ length: 6000 }, (_, index) => `noisy output line ${String(index)}\n`).join(''),
-    );
+    const noisyOutput = Array.from(
+      { length: 6000 },
+      (_, index) => `noisy output line ${String(index)}\n`,
+    ).join('');
+    (proc.stdout as PassThrough).write(noisyOutput);
     service.detach(task.taskId);
     const result = await running;
 
@@ -1403,9 +1490,14 @@ describe('BashTool background mode', () => {
     expect(output).toContain(`task_id: ${task.taskId}`);
     expect(output).toContain('automatic_notification: true');
     expect(output).toContain('foreground_output:');
-    expect(output).toContain('noisy output line 0');
-    expect(output).toContain('noisy output line 5999');
-    expect(output).not.toContain('[...truncated]');
+    expect(output).toContain('noisy output line 0\n');
+    expect(output).not.toContain('noisy output line 5999\n');
+    expect(output).toContain(
+      `foreground output truncated: ${String(noisyOutput.length)} characters`,
+    );
+    expect(output).toContain('only the first 50000 are shown');
+    expect(output).toContain('The task is still running');
+    expect(output).toContain(`TaskOutput(task_id="${task.taskId}")`);
     expect(output.indexOf(`task_id: ${task.taskId}`)).toBeLessThan(
       output.indexOf('foreground_output:'),
     );
@@ -1415,6 +1507,154 @@ describe('BashTool background mode', () => {
       status: 'completed',
       detached: true,
     });
+    const fullOutput = await service.readOutput(task.taskId);
+    expect(fullOutput).toContain('noisy output line 0\n');
+    expect(fullOutput).toContain('noisy output line 5999\n');
+  });
+
+  it('truncates the acknowledgement when the user detaches after output beyond the cap', async () => {
+    const { proc, finish } = pendingProcess();
+    const { runner } = createTestRunner(proc);
+    const { service } = createTaskChannel();
+    const tool = bashTool(runner, createTestEnv(), createTestCtx(), service);
+
+    const running = executeTool(tool, context({ command: 'flood then run', timeout: 60 }));
+    await vi.waitFor(() => {
+      expect(service.list(false)).toHaveLength(1);
+    });
+    const task = service.list(false)[0]!;
+    await vi.waitFor(() => {
+      expect((proc.stdout as PassThrough).listenerCount('data')).toBeGreaterThanOrEqual(1);
+    });
+
+    (proc.stdout as PassThrough).write(`${'h'.repeat(50_000)}TAIL-BEFORE-DETACH\n`);
+    service.detach(task.taskId);
+    const result = await running;
+    (proc.stdout as PassThrough).write('after detach\n');
+
+    expect(result).toMatchObject({ isError: false });
+    const output = result.output as string;
+    expect(output).toContain('h'.repeat(50_000));
+    expect(output).not.toContain('TAIL-BEFORE-DETACH');
+    expect(output).not.toContain('after detach');
+    expect(output).toContain('foreground output truncated: 50019 characters');
+    expect(output).toContain('only the first 50000 are shown');
+    expect(output).toContain(`TaskOutput(task_id="${task.taskId}")`);
+
+    await vi.waitFor(async () => {
+      const fullOutput = await service.readOutput(task.taskId);
+      expect(fullOutput).toContain('TAIL-BEFORE-DETACH');
+      expect(fullOutput).toContain('after detach');
+    });
+
+    finish();
+    await expect(service.wait(task.taskId)).resolves.toMatchObject({ status: 'completed' });
+  });
+
+  it('truncates the acknowledgement when a noisy foreground command times out into the background', async () => {
+    vi.useFakeTimers();
+    try {
+      const { proc, finish } = pendingProcess();
+      const { runner } = createTestRunner(proc);
+      const { service } = createTaskChannel();
+      const tool = bashTool(runner, createTestEnv(), createTestCtx(), service);
+
+      const running = executeTool(tool, context({ command: 'noisy sleep', timeout: 1 }));
+      await vi.waitFor(() => {
+        expect(service.list(false)).toHaveLength(1);
+      });
+      await vi.waitFor(() => {
+        expect((proc.stdout as PassThrough).listenerCount('data')).toBeGreaterThanOrEqual(1);
+      });
+      (proc.stdout as PassThrough).write(`${'n'.repeat(60_000)}TAIL-BEFORE-TIMEOUT\n`);
+      await vi.advanceTimersByTimeAsync(0);
+
+      await vi.advanceTimersByTimeAsync(1_000);
+      const result = await running;
+
+      expect(result).toMatchObject({
+        isError: false,
+        brief: expect.stringContaining('after timeout'),
+      });
+      const output = result.output as string;
+      expect(output).toContain('The task now runs in the background.');
+      expect(output).toContain('foreground output truncated: 60020 characters');
+      expect(output).toContain('only the first 50000 are shown');
+      expect(output).not.toContain('TAIL-BEFORE-TIMEOUT');
+      const taskId = /^task_id: (\S+)/m.exec(output)?.[1];
+      expect(taskId).toBeDefined();
+      expect(output).toContain(`TaskOutput(task_id="${taskId!}")`);
+
+      (proc.stdout as PassThrough).write('after timeout\n');
+      finish(0);
+      const completed = service.wait(taskId!);
+      await vi.advanceTimersByTimeAsync(250);
+      await expect(completed).resolves.toMatchObject({ status: 'completed' });
+      const fullOutput = await service.readOutput(taskId!);
+      expect(fullOutput).toContain('TAIL-BEFORE-TIMEOUT');
+      expect(fullOutput).toContain('after timeout');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('leaves the detach acknowledgement untouched at exactly the delivery cap boundary', async () => {
+    const { proc, finish } = pendingProcess();
+    const { runner } = createTestRunner(proc);
+    const { service } = createTaskChannel();
+    const tool = bashTool(runner, createTestEnv(), createTestCtx(), service);
+
+    const running = executeTool(tool, context({ command: 'edge', timeout: 60 }));
+    await vi.waitFor(() => {
+      expect(service.list(false)).toHaveLength(1);
+    });
+    const task = service.list(false)[0]!;
+    await vi.waitFor(() => {
+      expect((proc.stdout as PassThrough).listenerCount('data')).toBeGreaterThanOrEqual(1);
+    });
+
+    (proc.stdout as PassThrough).write('x'.repeat(50_000));
+    service.detach(task.taskId);
+    const result = await running;
+
+    expect(result).toMatchObject({ isError: false });
+    const output = result.output as string;
+    expect(output).toContain(`foreground_output:\n${'x'.repeat(50_000)}`);
+    expect(output.endsWith('x'.repeat(50_000))).toBe(true);
+    expect(output).not.toContain('foreground output truncated');
+
+    finish();
+    await expect(service.wait(task.taskId)).resolves.toMatchObject({ status: 'completed' });
+  });
+
+  it('omits the TaskOutput hint from the truncation notice when task tools are disabled', async () => {
+    const { proc, finish } = pendingProcess();
+    const { runner } = createTestRunner(proc);
+    const { service } = createTaskChannel();
+    const tool = bashTool(runner, createTestEnv(), createTestCtx(), service, stubToolPolicy(() => false));
+
+    const running = executeTool(tool, context({ command: 'flood', timeout: 60 }));
+    await vi.waitFor(() => {
+      expect(service.list(false)).toHaveLength(1);
+    });
+    const task = service.list(false)[0]!;
+    await vi.waitFor(() => {
+      expect((proc.stdout as PassThrough).listenerCount('data')).toBeGreaterThanOrEqual(1);
+    });
+
+    (proc.stdout as PassThrough).write('y'.repeat(60_000));
+    service.detach(task.taskId);
+    const result = await running;
+
+    expect(result).toMatchObject({ isError: false });
+    const output = result.output as string;
+    expect(output).toContain('foreground output truncated: 60000 characters');
+    expect(output).toContain('only the first 50000 are shown');
+    expect(output).toContain('you will be automatically notified when it completes');
+    expect(output).not.toContain('TaskOutput');
+
+    finish();
+    await expect(service.wait(task.taskId)).resolves.toMatchObject({ status: 'completed' });
   });
 
   it('requires background tools to be enabled and description for background commands', async () => {

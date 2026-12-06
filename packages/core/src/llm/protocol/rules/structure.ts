@@ -6,55 +6,26 @@ import {
 } from '#/llm/message';
 import type { LlmNoticeSink } from '#/llm/response';
 
-import { SyntaxRequestFormatError } from '../errors';
-
 function sameMessages(left: readonly Message[], right: readonly Message[]): boolean {
   return left.length === right.length && left.every((message, index) => message === right[index]);
 }
 
-function isBlankText(part: ContentPart): boolean {
+function isBlankText(part: ContentPart, preserveSignedBlankText = true): boolean {
   return part.type === 'text' &&
-    part.meta?.['thought_signature_b64'] === undefined &&
+    (!preserveSignedBlankText || part.meta?.['thought_signature_b64'] === undefined) &&
     part.text.trim().length === 0;
 }
 
-export function verifyToolExchanges(messages: readonly Message[]): readonly Message[] {
-  const calls = new Set<string>();
-  const answered = new Set<string>();
-  for (const message of messages) {
-    if (message.role === 'assistant') {
-      for (const call of message.toolCalls) {
-        if (calls.has(call.id)) {
-          throw new SyntaxRequestFormatError(`Tool call id '${call.id}' is used by more than one tool call.`);
-        }
-        calls.add(call.id);
-      }
-    }
-    if (message.role !== 'tool') continue;
-    const id = message.toolCallId;
-    if (!calls.has(id)) {
-      throw new SyntaxRequestFormatError(`Tool result '${id}' has no preceding tool call.`);
-    }
-    if (answered.has(id)) {
-      throw new SyntaxRequestFormatError(`Tool call '${id}' has more than one result.`);
-    }
-    if (message.content.every(isBlankText)) {
-      throw new SyntaxRequestFormatError(`Tool result for '${id}' is empty.`);
-    }
-    answered.add(id);
-  }
-  const unanswered = [...calls].filter((id) => !answered.has(id));
-  if (unanswered.length > 0) {
-    throw new SyntaxRequestFormatError(`Tool calls without a result: ${unanswered.join(', ')}.`);
-  }
-  return messages;
-}
-
-function dropBlankText(message: Message, report: LlmNoticeSink): ContentPart[] {
-  if (!message.content.some(isBlankText)) return message.content;
+function dropBlankText(
+  message: Message,
+  report: LlmNoticeSink,
+  preserveSignedBlankText: boolean,
+): ContentPart[] {
+  const blank = (part: ContentPart): boolean => isBlankText(part, preserveSignedBlankText);
+  if (!message.content.some(blank)) return message.content;
   const kept: ContentPart[] = [];
   for (const part of message.content) {
-    if (!isBlankText(part)) {
+    if (!blank(part)) {
       kept.push(part);
     } else if (part.type === 'text' && part.text.length > 0) {
       report({
@@ -73,10 +44,14 @@ function carriesStructure(message: Message): boolean {
   return message.role === 'tool';
 }
 
-export function cleanMessages(messages: readonly Message[], report: LlmNoticeSink): readonly Message[] {
+export function cleanMessages(
+  messages: readonly Message[],
+  report: LlmNoticeSink,
+  preserveSignedBlankText: boolean,
+): readonly Message[] {
   const out: Message[] = [];
   for (const message of messages) {
-    const content = dropBlankText(message, report);
+    const content = dropBlankText(message, report, preserveSignedBlankText);
     if (!carriesStructure(message)) {
       if (content.length === 0) continue;
       if (content.every(isVacuousContentPart)) {
@@ -130,6 +105,6 @@ export function pairToolExchanges(
 }
 
 export function legalizeStructure(messages: readonly Message[], report: LlmNoticeSink): readonly Message[] {
-  return pairToolExchanges(cleanMessages(messages, report), report);
+  return pairToolExchanges(cleanMessages(messages, report, true), report);
 }
 

@@ -26,6 +26,7 @@ function makeStreamingUIStub() {
     clearNotifyPanel: vi.fn(),
     markNotifyPanelEnded: vi.fn(),
     finalizeTurn: vi.fn(),
+    backgroundNotificationTurnIds: new Set<string>(),
   };
 }
 
@@ -390,6 +391,26 @@ describe('SessionEventHandler — task-notification turn anchoring', () => {
 
     expect(host.moveTranscriptEntryToEnd).toHaveBeenCalledWith(appendedEntries(host)[0]);
     expect(appendedEntries(host)).toHaveLength(1);
+  });
+
+  it('records task notification turnIds while leaving user turns countable', () => {
+    const host = makeHost();
+    const handler = new SessionEventHandler(host);
+
+    handler.handleEvent(taskNotificationTurnEvent('task-p2', 'completed'), vi.fn());
+    handler.handleEvent(
+      {
+        sessionId: 's1',
+        agentId: 'main',
+        type: 'turn.started',
+        turnId: 3,
+        origin: { kind: 'user' },
+      } as unknown as Event,
+      vi.fn(),
+    );
+
+    expect(host.streamingUI.backgroundNotificationTurnIds.has('2')).toBe(true);
+    expect(host.streamingUI.backgroundNotificationTurnIds.has('3')).toBe(false);
   });
 
   it('mounts a terminal card at the notification turn start when the agent left none', () => {

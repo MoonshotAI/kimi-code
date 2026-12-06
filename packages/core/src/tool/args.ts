@@ -3,7 +3,19 @@ import Ajv2019 from 'ajv/dist/2019';
 import Ajv2020 from 'ajv/dist/2020';
 import addFormats from 'ajv-formats';
 
+import { log } from '#/utils/log';
+
 type AnyAjv = Ajv | Ajv2019 | Ajv2020;
+
+const ajvOptions = {
+  strict: false,
+  allErrors: true,
+  logger: {
+    log: (...args: unknown[]) => log.debug(args.map(String).join(' ')),
+    warn: (...args: unknown[]) => log.warn(args.map(String).join(' ')),
+    error: (...args: unknown[]) => log.error(args.map(String).join(' ')),
+  },
+};
 
 let draft07Ajv: Ajv | undefined;
 let draft2019Ajv: Ajv2019 | undefined;
@@ -15,15 +27,15 @@ function withFormats<T extends AnyAjv>(ajv: T): T {
 }
 
 function draft07(): Ajv {
-  return (draft07Ajv ??= withFormats(new Ajv({ strict: false, allErrors: true })));
+  return (draft07Ajv ??= withFormats(new Ajv(ajvOptions)));
 }
 
 function draft2019(): Ajv2019 {
-  return (draft2019Ajv ??= withFormats(new Ajv2019({ strict: false, allErrors: true })));
+  return (draft2019Ajv ??= withFormats(new Ajv2019(ajvOptions)));
 }
 
 function draft2020(): Ajv2020 {
-  return (draft2020Ajv ??= withFormats(new Ajv2020({ strict: false, allErrors: true })));
+  return (draft2020Ajv ??= withFormats(new Ajv2020(ajvOptions)));
 }
 
 const DRAFT_2019_KEYWORDS = new Set([
@@ -70,6 +82,22 @@ export interface JsonArray extends Array<JsonType> {}
 export interface JsonObject extends Record<string, JsonType> {}
 
 export type ToolArgsValidator = ValidateFunction<JsonType>;
+
+export const TOOL_ARGUMENTS_EXCERPT_MAX_CHARS = 2000;
+
+export function formatToolArgumentsExcerpt(raw: string): string {
+  if (raw.length <= TOOL_ARGUMENTS_EXCERPT_MAX_CHARS) return raw;
+  const omitted = raw.length - TOOL_ARGUMENTS_EXCERPT_MAX_CHARS;
+  return `${raw.slice(0, TOOL_ARGUMENTS_EXCERPT_MAX_CHARS)}\n[truncated ${omitted} characters]`;
+}
+
+export function formatToolArgumentsIssue(issue: string, received: string): string {
+  return `${issue}\n\nReceived arguments:\n${formatToolArgumentsExcerpt(received)}`;
+}
+
+export function invalidToolArgsMessage(toolName: string, issue: string): string {
+  return `Invalid args for tool "${toolName}": ${issue}\n\nUpdate the arguments and call the tool again.`;
+}
 
 function formatValidationError(error: ErrorObject): string {
   if (error.keyword === 'required' && 'missingProperty' in error.params) {

@@ -2,6 +2,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, normalize } from 'pathe';
 
+import { say } from '@moonshot-ai/testkit/model';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Emitter, Event } from '#/_base/event';
@@ -16,6 +17,8 @@ import {
 import { IAgentProfileRegistry } from '#/app/agentProfileCatalog/agentProfileRegistry';
 import { BuiltinAgentProfileLoaderService } from '#/app/agentProfileCatalog/builtinAgentProfileLoaderService';
 import { registerAgentProfile } from '#/app/agentProfileCatalog/contribution';
+import { ORGANIZATION_INSTRUCTIONS_HINT } from '#/app/agentProfileCatalog/organizationInstructions';
+import { ISessionSnapshotService } from '#/session/sessionSnapshot/sessionSnapshot';
 import type { ToolCall } from '#human/message';
 import {
   IAgentProfileService,
@@ -32,7 +35,7 @@ import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { executeLegacyTool } from '../toolExecutor/execute';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
-import { SELECT_TOOLS_TOOL_NAME } from '#/agent/toolSelect/toolSelect';
+import { SELECT_TOOLS_TOOL_NAME } from '#/features/toolSelect/toolSelect';
 import { IAtomicDocumentStore, type IAtomicDocumentStore as AtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
@@ -53,6 +56,7 @@ import {
   createTestAgent,
   hostEnvironmentServices,
   sessionService,
+  useTestkitModel,
   type TestAgentContext,
 } from '../../harness';
 
@@ -134,6 +138,82 @@ describe('AgentProfileService.bind', () => {
     expect(svc.isRunnable()).toBe(true);
     expect(svc.getActiveToolNames()?.length).toBeGreaterThan(0);
     expect(svc.getSystemPrompt()).toContain('Kimi Code CLI');
+  });
+
+  it('injects session organization instructions on bind and re-render', async () => {
+    ctx = createTestAgent(hostEnvironmentServices(homeDir));
+    await ctx.get(ISessionSnapshotService).initializeOnce(
+      'organizationInstructions',
+      async () => 'ORGANIZATION',
+    );
+    const svc = ctx.get(IAgentLoopService);
+
+    await svc.bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
+    expect(svc.getSystemPrompt()).toContain(ORGANIZATION_INSTRUCTIONS_HINT);
+    expect(svc.getSystemPrompt()).toContain('ORGANIZATION');
+
+    await svc.bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
+    expect(svc.getSystemPrompt()).toContain(ORGANIZATION_INSTRUCTIONS_HINT);
+    expect(svc.getSystemPrompt().split(ORGANIZATION_INSTRUCTIONS_HINT)).toHaveLength(2);
+
+    const coder = ctx.get(ISessionAgentProfileCatalog).get('coder')!;
+    await svc.applyProfile(coder);
+    expect(svc.getSystemPrompt()).toContain(ORGANIZATION_INSTRUCTIONS_HINT);
+    expect(svc.getSystemPrompt()).toContain('ORGANIZATION');
+    expect(svc.getSystemPrompt().split(ORGANIZATION_INSTRUCTIONS_HINT)).toHaveLength(2);
+  });
+
+  it('restores session organization instructions and applies them to new child agents', async () => {
+    const persistence = new InMemoryWireRecordPersistence();
+    const documents = createAtomicDocumentStore();
+    ctx = createTestAgent(
+      { persistence },
+      appService(IAtomicDocumentStore, documents),
+      hostEnvironmentServices(homeDir),
+    );
+    await ctx.get(ISessionSnapshotService).initializeOnce(
+      'organizationInstructions',
+      async () => 'ORGANIZATION',
+    );
+    await ctx.get(IAgentLoopService).bindProfile({
+      profile: DEFAULT_AGENT_PROFILE_NAME,
+      model: MOCK_MODEL,
+    });
+    await ctx.get(IWireService).flush();
+    await ctx.dispose();
+
+    ctx = createTestAgent(
+      { persistence },
+      appService(IAtomicDocumentStore, documents),
+      hostEnvironmentServices(homeDir),
+    );
+    await ctx.restorePersisted();
+
+    expect(ctx.get(IAgentLoopService).getSystemPrompt()).toContain('ORGANIZATION');
+
+    const childContext = await ctx.get(IAgentLifecycleService).create({
+      binding: { profile: 'coder', model: MOCK_MODEL },
+    });
+    const child = ctx.get(IAgentLifecycleService).handleOf(childContext.agentId)!;
+    expect(child.accessor.get(IAgentLoopService).getSystemPrompt()).toContain('ORGANIZATION');
+  });
+
+  it('omits organization instructions when the session snapshot is empty', async () => {
+    ctx = createTestAgent(hostEnvironmentServices(homeDir));
+    await ctx.get(ISessionSnapshotService).initializeOnce(
+      'organizationInstructions',
+      async () => null,
+    );
+    const lifecycle = ctx.get(IAgentLifecycleService);
+
+    const childContext = await lifecycle.create({
+      binding: { profile: 'coder', model: MOCK_MODEL },
+    });
+    const child = lifecycle.handleOf(childContext.agentId)!;
+
+    expect(child.accessor.get(IAgentLoopService).getSystemPrompt()).not.toContain(
+      ORGANIZATION_INSTRUCTIONS_HINT,
+    );
   });
 
   it('unions discovered agent profiles into the bound subagents for the main agent', async () => {
@@ -609,6 +689,7 @@ describe('AgentProfileService.bind', () => {
 });
 
 describe('AgentToolPolicyService tool denylist', () => {
+  const model = useTestkitModel();
   beforeAll(() => {
     registerAgentProfile({
       name: 'deny-builtin',
@@ -766,7 +847,7 @@ describe('AgentToolPolicyService tool denylist', () => {
       reload: async () => {},
     } as unknown as ISessionAgentProfileCatalog;
     ctx = createTestAgent(
-      { persistence },
+      { persistence, model: model() },
       hostEnvironmentServices(homeDir),
       sessionService(ISessionAgentProfileCatalog, emptyCatalog),
     );
@@ -805,10 +886,10 @@ describe('AgentToolPolicyService tool denylist', () => {
       activeToolNames: ['Grep'],
     });
 
-    ctx.mockNextResponse({ type: 'text', text: 'ok' });
+    model().script(say('ok'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'hello' }] });
     await ctx.untilTurnEnd();
-    expect(ctx.lastLlmInput().input.systemPrompt).toBe('persisted-effective-SP');
+    expect(model().request(0).view.system).toBe('persisted-effective-SP');
     await ctx.get(IAgentConversationUndoService).undo(1);
     expect(resumed.profile.data()).toMatchObject({
       modelAlias: MOCK_MODEL,
@@ -1299,7 +1380,7 @@ describe('AgentToolPolicyService executor enforcement', () => {
     const result = await executeDirectToolCall(ctx, SELECT_TOOLS_TOOL_NAME);
 
     expect(result).toMatchObject({
-      output: 'Invalid args for tool "select_tools": must have required property \'names\'',
+      output: 'Invalid args for tool "select_tools": must have required property \'names\'\n\nReceived arguments:\n{}\n\nUpdate the arguments and call the tool again.',
     });
     expect(result.output).not.toContain('disabled by the active tool policy');
   });
@@ -1418,6 +1499,30 @@ describe('AgentProfileService tool-pattern warnings', () => {
   it('stays silent for the default profile and an empty [tools] config', async () => {
     ctx = createTestAgent(hostEnvironmentServices(homeDir));
     await ctx.get(IAgentLoopService).bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
+
+    expect(toolPatternWarnings()).toEqual([]);
+  });
+
+  it('stays silent when a feature-contributed tool is disabled in global [tools] config', async () => {
+    ctx = createTestAgent(
+      { initialConfig: { tools: { disabled: [SELECT_TOOLS_TOOL_NAME] } } },
+      hostEnvironmentServices(homeDir),
+    );
+    await ctx.get(IAgentLoopService).bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
+
+    expect(toolPatternWarnings()).toEqual([]);
+  });
+
+  it('stays silent when an inactive feature-contributed tool is listed in profile disallowedTools', async () => {
+    ctx = createTestAgent(hostEnvironmentServices(homeDir));
+    ctx.get(IAgentToolRegistryService).unregister(SELECT_TOOLS_TOOL_NAME);
+    await ctx.get(IAgentLoopService).applyProfile(
+      normalizeAgentProfile({
+        name: 'no-dynamic-tools',
+        disallowedTools: [SELECT_TOOLS_TOOL_NAME],
+        systemPrompt: () => 'static profile',
+      }),
+    );
 
     expect(toolPatternWarnings()).toEqual([]);
   });
@@ -1599,7 +1704,13 @@ describe('change-notifier belief seeding', () => {
         notifySkillChanges: async () => {},
         notifySubagentChanges: async () => {},
         notifyWorkspaceDirsChanges: async () => {},
+        notifyAllChanges: async () => {},
+        prepareForReload: () => ({
+          previousSubagentNames: [],
+          restoreAfterFailure: async () => {},
+        }),
         seedBeliefs,
+        syncAgentsMdSnapshot: async () => {},
         mute: () => {},
         unmute: () => {},
       }),

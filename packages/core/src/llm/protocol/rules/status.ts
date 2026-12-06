@@ -70,6 +70,7 @@ const TOOL_EXCHANGE_ADJACENCY_MESSAGE_PATTERNS = [
 const STRUCTURAL_REQUEST_MESSAGE_PATTERNS = [
   /text content blocks must be non-empty/,
   /text content blocks must contain non-whitespace/,
+  /text content is empty/,
   /first message must use the .*user.* role/,
   /roles must alternate/,
   /multiple .*(?:user|assistant).* roles in a row/,
@@ -144,6 +145,7 @@ export interface LlmStatusErrorInput {
   readonly retryAfterMs?: number | null;
   readonly headers?: Record<string, string> | null;
   readonly retryable: boolean;
+  readonly code?: string;
 }
 
 export function isTransientHttpStatus(statusCode: number | undefined): boolean {
@@ -172,6 +174,7 @@ export function toLlmStreamErrorMessage(
     retryAfterMs: input.retryAfterMs ?? null,
     headers: input.headers ?? null,
     retryable: input.retryable,
+    ...(input.code !== undefined ? { code: input.code } : {}),
   };
   if (input.businessCode === 429) {
     return { kind: 'rate_limit', message: input.message, ...info };
@@ -208,6 +211,7 @@ export function toLlmStatusErrorMessage(input: LlmStatusErrorInput): LlmRemoteEr
     retryAfterMs: input.retryAfterMs ?? null,
     headers: input.headers ?? null,
     retryable: input.retryable,
+    ...(input.code !== undefined ? { code: input.code } : {}),
   };
   if (input.statusCode === 429) {
     return { kind: 'rate_limit', message: input.message, ...info };
@@ -233,27 +237,4 @@ export function toLlmStatusErrorMessage(input: LlmStatusErrorInput): LlmRemoteEr
     }
   }
   return { kind: 'status', message: input.message, ...info };
-}
-
-const THINKING_EFFORT_CONFIG_DOCS_URL =
-  'https://moonshotai.github.io/kimi-code/en/configuration/config-files.html#thinking';
-
-const THINKING_EFFORT_STATUS_MESSAGE_PATTERNS = [
-  /reasoning[_ .-]?effort/,
-  /thinking[_ .-]?effort/,
-  /output_config[\s\S]*effort/,
-  /unsupported[\s\S]*effort/,
-  /invalid[\s\S]*effort/,
-] as const;
-
-export function appendThinkingEffortConfigHint(statusCode: number, message: string): string {
-  if (statusCode !== 400 && statusCode !== 422) return message;
-  const lowerMessage = message.toLowerCase();
-  if (!THINKING_EFFORT_STATUS_MESSAGE_PATTERNS.some((pattern) => pattern.test(lowerMessage))) {
-    return message;
-  }
-  if (message.includes(THINKING_EFFORT_CONFIG_DOCS_URL)) return message;
-  return `${message}
-
-The provider rejected the configured thinking effort. Non-Kimi providers receive effort strings without client-side mapping; choose an effort supported by the selected model. For Kimi models, check support_efforts and default_effort. See ${THINKING_EFFORT_CONFIG_DOCS_URL}`;
 }

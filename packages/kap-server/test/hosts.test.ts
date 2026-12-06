@@ -1,7 +1,8 @@
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createConnection } from 'node:net';
-import { Duplex } from 'node:stream';
+import { Duplex, duplexPair, PassThrough } from 'node:stream';
 import type { OutgoingHttpHeaders } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,7 +10,7 @@ import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import Fastify from 'fastify';
-import { FileTokenStorage, KIMI_CODE_PROVIDER_NAME } from '@moonshot-ai/kimi-code-oauth';
+import { FileTokenStorage, KIMI_CODE_PROVIDER_NAME, KIMI_REGION_MARKER_FILENAME } from '@moonshot-ai/kimi-code-oauth';
 import { IConfigService, IOAuthService, hostIdSchema, hostsSectionSchema } from '@moonshot-ai/agent-core-v2';
 import { describe, expect, it, vi } from 'vitest';
 import WebSocketClient, { WebSocketServer, type WebSocket as NodeWebSocket } from 'ws';
@@ -20,7 +21,7 @@ import { HostBridgeManager } from '../src/services/hosts/hostBridgeManager';
 import { hostWireSchema } from '../src/services/hosts/hostsConfig';
 import { HostRequestError, type HostHttpRequest, type HostHttpResponse, type HostSession } from '../src/services/hosts/hostSession';
 import { StdioHostSession } from '../src/services/hosts/stdioHostSession';
-import { JsonlRpcStream, RPC_BACKPRESSURE_TIMEOUT_MS } from '../src/transport/jsonlRpcStream';
+import { HOST_BRIDGE_REMOTE_ADDRESS, JsonlRpcStream, RPC_BACKPRESSURE_TIMEOUT_MS } from '../src/transport/jsonlRpcStream';
 import { startServer } from '../src/start';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 import {
@@ -36,6 +37,28 @@ import {
   HOST_RPC_MAX_BODY_BYTES,
   startUnixRpcServer,
 } from '../src/transport/stdioRpc';
+
+vi.mock('node:timers/promises', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('node:timers/promises')>()),
+  setTimeout: (ms: number, value?: unknown, options?: { signal?: AbortSignal; ref?: boolean }) =>
+    new Promise((resolve, reject) => {
+      const signal = options?.signal;
+      if (signal?.aborted) {
+        reject(signal.reason instanceof Error ? signal.reason : new DOMException('The operation was aborted.', 'AbortError'));
+        return;
+      }
+      const abort = () => {
+        clearTimeout(timer);
+        reject(signal?.reason instanceof Error ? signal.reason : new DOMException('The operation was aborted.', 'AbortError'));
+      };
+      const timer = setTimeout(() => {
+        signal?.removeEventListener('abort', abort);
+        resolve(value);
+      }, ms);
+      if (options?.ref === false) timer.unref?.();
+      signal?.addEventListener('abort', abort, { once: true });
+    }),
+}));
 
 function thrown(run: () => unknown): HostConnectError {
   try {
@@ -93,6 +116,23 @@ describe('host proxy path', () => {
     ).toEqual({
       host: '127.0.0.1',
       'x-kimi-client-id': 'client',
+      'x-kimi-caller-client-kind': undefined,
+    });
+  });
+
+  it('replaces a spoofed caller client kind with the proxy host client kind', () => {
+    expect(
+      upstreamHeaders(
+        {
+          'x-kimi-caller-client-kind': 'acp',
+          'x-kimi-access-channel': 'rc',
+        },
+        'desktop',
+      ),
+    ).toEqual({
+      host: '127.0.0.1',
+      'x-kimi-access-channel': 'rc',
+      'x-kimi-caller-client-kind': 'desktop',
     });
   });
 });
@@ -338,19 +378,38 @@ if [ "$attempt" = 1 ]; then exit 1; fi
 while IFS= read -r line; do :; done
 `,
       async (ssh, dir) => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
         const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
+        const attempts = () => readFileSync(join(dir, 'count'), 'utf8').trim().split('\n');
         try {
           await bridge.connect();
           await vi.waitFor(
             () => {
-              expect(readFileSync(join(dir, 'count'), 'utf8').trim().split('\n')).toHaveLength(3);
+              expect(attempts()).toHaveLength(1);
+              expect(bridge.session).toBeUndefined();
+            },
+            { timeout: 10_000, interval: 10 },
+          );
+          await vi.advanceTimersByTimeAsync(1_000);
+          await vi.waitFor(
+            () => {
+              expect(attempts()).toHaveLength(2);
+              expect(bridge.failure).toBe('connection_refused');
+            },
+            { timeout: 10_000, interval: 10 },
+          );
+          await vi.advanceTimersByTimeAsync(2_000);
+          await vi.waitFor(
+            () => {
+              expect(attempts()).toHaveLength(3);
               expect(bridge.session).toBeDefined();
               expect(bridge.status).toBe('ready');
             },
-            { timeout: 10_000, interval: 50 },
+            { timeout: 10_000, interval: 10 },
           );
         } finally {
           bridge.dispose();
+          vi.useRealTimers();
         }
       },
     ),
@@ -369,47 +428,243 @@ while IFS= read -r line; do :; done
       async (ssh, dir) => {
         const down = join(dir, 'down');
         writeFileSync(down, '');
-        const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
+        const states: { status: string; failure?: string; error?: string }[] = [];
+        let refused: string | undefined;
+        const bridge = new SshKapBridge({ host: 'dev' }, {
+          sshProgram: ssh,
+          onChange: () => {
+            states.push({ status: bridge.status, failure: bridge.failure, error: bridge.error });
+            if (bridge.failure === 'connection_refused') refused = bridge.error;
+          },
+        });
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
         try {
           bridge.start();
-          await vi.waitFor(() => {
-            expect(bridge.status).toBe('disconnected');
-            expect(bridge.failure).toBe('connection_refused');
-          });
-          await expect(bridge.connect()).rejects.toBeInstanceOf(HostConnectError);
-          rmSync(down);
           await vi.waitFor(
             () => {
+              expect(states).toContainEqual({ status: 'disconnected', failure: 'connection_refused', error: refused });
+            },
+            { timeout: 3_000, interval: 10 },
+          );
+          await expect(bridge.connect()).rejects.toBeInstanceOf(HostConnectError);
+          rmSync(down);
+          await vi.advanceTimersByTimeAsync(1_000);
+          await vi.waitFor(
+            () => {
+              expect(states).toContainEqual({ status: 'connecting', failure: 'connection_refused', error: refused });
               expect(bridge.status).toBe('ready');
               expect(bridge.session).toBeDefined();
             },
-            { timeout: 5_000, interval: 50 },
+            { timeout: 5_000, interval: 10 },
           );
         } finally {
           bridge.dispose();
+          vi.useRealTimers();
         }
       },
     ),
   10_000);
 
+  it.skipIf(process.platform === 'win32')('keeps retrying after a transient DNS lookup failure on startup or during reconnect', () =>
+    withFakeSsh(
+      (dir) => `#!/bin/sh
+echo x >> '${join(dir, 'count')}'
+attempt=$(wc -l < '${join(dir, 'count')}' | tr -d ' ')
+if [ "$attempt" = 1 ] || [ "$attempt" = 3 ]; then
+  echo 'ssh: Could not resolve hostname dev: nodename nor servname provided, or not known' >&2
+  exit 255
+fi
+echo '__KIMI_ENSURE_DAEMON__{"protocol":${String(HOST_PROTOCOL_VERSION)},"api_level":${String(HOST_API_LEVEL)},"version":"1.2.3"}'
+if [ "$attempt" = 2 ]; then exit 1; fi
+while IFS= read -r line; do :; done
+`,
+      async (ssh, dir) => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        const states: string[] = [];
+        const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh, onChange: () => states.push(bridge.status) });
+        const attempts = () => readFileSync(join(dir, 'count'), 'utf8').trim().split('\n');
+        try {
+          bridge.start();
+          await vi.waitFor(
+            () => {
+              expect(attempts()).toHaveLength(1);
+              expect(bridge.failure).toBe('host_not_found');
+            },
+            { timeout: 15_000, interval: 10 },
+          );
+          await vi.advanceTimersByTimeAsync(1_000);
+          await vi.waitFor(
+            () => {
+              expect(attempts()).toHaveLength(2);
+              expect(states).toContain('ready');
+              expect(bridge.session).toBeUndefined();
+              expect(bridge.status).toBe('connecting');
+            },
+            { timeout: 15_000, interval: 10 },
+          );
+          await vi.advanceTimersByTimeAsync(1_000);
+          await vi.waitFor(
+            () => {
+              expect(attempts()).toHaveLength(3);
+              expect(bridge.failure).toBe('host_not_found');
+              expect(bridge.status).toBe('disconnected');
+            },
+            { timeout: 15_000, interval: 10 },
+          );
+          await vi.advanceTimersByTimeAsync(2_000);
+          await vi.waitFor(
+            () => {
+              expect(attempts()).toHaveLength(4);
+              expect(bridge.session).toBeDefined();
+              expect(bridge.status).toBe('ready');
+            },
+            { timeout: 15_000, interval: 10 },
+          );
+        } finally {
+          bridge.dispose();
+          vi.useRealTimers();
+        }
+      },
+    ),
+  20_000);
+
   it.skipIf(process.platform === 'win32')('does not retry a first connection that failed authentication', () =>
     withFakeSsh(
       (dir) => `#!/bin/sh\necho x >> '${join(dir, 'count')}'\necho 'dev: Permission denied (publickey).' >&2\nexit 255\n`,
       async (ssh, dir) => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
         const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
         try {
           bridge.start();
           await vi.waitFor(() => {
             expect(bridge.failure).toBe('authentication_failed');
-          });
-          await sleep(1_500);
+          }, { interval: 10 });
+          expect(vi.getTimerCount()).toBe(0);
+          await vi.advanceTimersByTimeAsync(10_000);
           expect(readFileSync(join(dir, 'count'), 'utf8').trim().split('\n')).toHaveLength(1);
+        } finally {
+          bridge.dispose();
+          vi.useRealTimers();
+        }
+      },
+    ),
+  10_000);
+
+  it.skipIf(process.platform === 'win32')('probes active sessions on recover, replaces stalled ones, and leaves idle-exited ones dormant', () =>
+    withFakeSsh(
+      (dir) => `#!/bin/sh
+echo x >> '${join(dir, 'count')}'
+echo '__KIMI_ENSURE_DAEMON__{"protocol":${String(HOST_PROTOCOL_VERSION)},"api_level":${String(HOST_API_LEVEL)},"version":"1.2.3"}'
+while IFS= read -r line; do
+  case "$line" in
+    *'"path":"/idle-exit"'*)
+      exit 0
+      ;;
+    *'"type":"http.req"'*)
+      if [ -e '${join(dir, 'stall')}' ]; then
+        continue
+      fi
+      id=$(printf '%s' "$line" | sed -n 's/.*"id":"\\([^"]*\\)".*/\\1/p')
+      body=$(printf '{"ok":true}' | base64 | tr -d '\\n')
+      echo "{\\"type\\":\\"http.res\\",\\"id\\":\\"$id\\",\\"status\\":200,\\"headers\\":{},\\"body\\":\\"$body\\"}"
+      ;;
+  esac
+done
+`,
+      async (ssh, dir) => {
+        const stall = join(dir, 'stall');
+        const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
+        try {
+          const initial = await bridge.connect();
+          bridge.recover();
+          await vi.waitFor(async () => {
+            const res = await initial.request({ method: 'GET', path: '/api/v1/healthz', headers: {} });
+            expect(res.status).toBe(200);
+          });
+          expect(bridge.session).toBe(initial);
+          expect(readFileSync(join(dir, 'count'), 'utf8').trim().split('\n')).toHaveLength(1);
+
+          writeFileSync(stall, '');
+          vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+          try {
+            bridge.recover();
+            rmSync(stall);
+            await vi.advanceTimersByTimeAsync(3_000);
+          } finally {
+            vi.useRealTimers();
+          }
+
+          await vi.waitFor(() => {
+            expect(readFileSync(join(dir, 'count'), 'utf8').trim().split('\n')).toHaveLength(2);
+            expect(bridge.session).toBeDefined();
+            expect(bridge.session).not.toBe(initial);
+            expect(bridge.status).toBe('ready');
+          });
+
+          await bridge.session!.request({ method: 'GET', path: '/idle-exit', headers: {} }).catch(() => {});
+          await vi.waitFor(() => {
+            expect(bridge.session).toBeUndefined();
+            expect(bridge.status).toBe('ready');
+          });
+          bridge.recover();
+          expect(bridge.status).toBe('ready');
+          expect(readFileSync(join(dir, 'count'), 'utf8').trim().split('\n')).toHaveLength(2);
         } finally {
           bridge.dispose();
         }
       },
     ),
-  10_000);
+  15_000);
+
+  it.skipIf(process.platform === 'win32')('wakes recoverable disconnected bridges on recover while skipping non-recoverable failures', () =>
+    withFakeSsh(
+      (dir) => `#!/bin/sh
+echo x >> '${join(dir, 'count')}'
+mode=$(cat '${join(dir, 'mode')}')
+if [ "$mode" = "auth" ]; then
+  echo 'dev: Permission denied (publickey).' >&2
+  exit 255
+fi
+if [ "$mode" = "hostkey" ]; then
+  echo 'Host key verification failed.' >&2
+  exit 255
+fi
+echo '__KIMI_ENSURE_DAEMON__{"protocol":${String(HOST_PROTOCOL_VERSION)},"api_level":${String(HOST_API_LEVEL)},"version":"1.2.3"}'
+while IFS= read -r line; do :; done
+`,
+      async (ssh, dir) => {
+        const mode = join(dir, 'mode');
+        writeFileSync(mode, 'auth');
+        const authBridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
+        try {
+          authBridge.start();
+          await vi.waitFor(() => expect(authBridge.failure).toBe('authentication_failed'));
+          writeFileSync(mode, 'ok');
+          authBridge.recover();
+          await vi.waitFor(() => {
+            expect(authBridge.status).toBe('ready');
+            expect(authBridge.session).toBeDefined();
+          });
+        } finally {
+          authBridge.dispose();
+        }
+
+        writeFileSync(mode, 'hostkey');
+        const keyBridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
+        try {
+          keyBridge.start();
+          await vi.waitFor(() => expect(keyBridge.failure).toBe('host_key_changed'));
+          const before = readFileSync(join(dir, 'count'), 'utf8').trim().split('\n').length;
+          writeFileSync(mode, 'ok');
+          keyBridge.recover();
+          expect(keyBridge.status).toBe('disconnected');
+          expect(readFileSync(join(dir, 'count'), 'utf8').trim().split('\n')).toHaveLength(before);
+        } finally {
+          keyBridge.dispose();
+        }
+      },
+    ),
+  15_000);
 });
 
 describe('host auto-connect', () => {
@@ -465,6 +720,32 @@ describe('host auto-connect', () => {
       manager.close();
     }
   });
+
+  it('recovers enabled hosts once activated and ignores recover calls while inactive', async () => {
+    const recovered: string[] = [];
+    const start = vi.spyOn(SshKapBridge.prototype, 'start').mockImplementation(() => {});
+    const recover = vi.spyOn(SshKapBridge.prototype, 'recover').mockImplementation(function (this: SshKapBridge) {
+      recovered.push((this as unknown as { entry: { host: string } }).entry.host);
+    });
+    const section: Record<string, { host: string; enabled?: boolean }> = {
+      dev: { host: 'dev-box' },
+      off: { host: 'off-box', enabled: false },
+    };
+    const { manager } = managerWith(section);
+    try {
+      manager.recover();
+      expect(recovered).toEqual([]);
+
+      manager.activate();
+      await vi.waitFor(() => expect(start).toHaveBeenCalledOnce());
+      manager.recover();
+      expect(recovered).toEqual(['dev-box']);
+    } finally {
+      recover.mockRestore();
+      start.mockRestore();
+      manager.close();
+    }
+  });
 });
 
 describe('host HTTP session', () => {
@@ -480,6 +761,48 @@ describe('host HTTP session', () => {
     const pending = session.request({ method: 'GET', path: '/held', headers: {} });
     stream.destroy();
     await expect(pending).rejects.toMatchObject({ failure: 'unavailable' });
+  });
+
+  it.skipIf(process.platform === 'win32')('rejects concurrent in-flight requests without uncaught EPIPE when ssh exits mid-write', () =>
+    withFakeSsh(
+      `#!/usr/bin/env node
+console.log('__KIMI_ENSURE_DAEMON__${JSON.stringify({ protocol: HOST_PROTOCOL_VERSION, api_level: HOST_API_LEVEL, version: '1.2.3' })}');
+process.stdin.once('data', () => process.exit(1));
+`,
+      async (ssh) => {
+        const bridge = new SshKapBridge({ host: '192.0.2.1' }, { sshProgram: ssh });
+        try {
+          const session = await bridge.connect();
+          const body = Buffer.alloc(256 * 1024, 'x');
+          await Promise.all(
+            Array.from({ length: 4 }, () =>
+              expect(session.request({ method: 'POST', path: '/upload', headers: {}, body }))
+                .rejects.toMatchObject({ name: 'HostRequestError', failure: 'unavailable' }),
+            ),
+          );
+        } finally {
+          bridge.dispose();
+        }
+      },
+    ),
+  );
+
+  it('closes cleanly when an in-flight write fails after the session closes', async () => {
+    let settleWrite!: (error?: Error | null) => void;
+    const stream = new Duplex({
+      read() {},
+      write(_chunk, _encoding, callback) {
+        settleWrite = callback;
+      },
+    });
+    const session = new StdioHostSession(stream);
+    const pending = session.request({ method: 'GET', path: '/held', headers: {} });
+    const closed = once(stream, 'close');
+    session.close();
+    await expect(pending).rejects.toMatchObject({ failure: 'unavailable' });
+    settleWrite(Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }));
+    await closed;
+    expect(stream.listenerCount('error')).toBe(0);
   });
 
   it('cancels a timed out request and ignores its late response', () =>
@@ -562,6 +885,58 @@ describe('host WebSocket backpressure', () => {
     }
   });
 
+  it('filters hidden remote session and workspace events for a desktop caller while keeping subscribed deletions', async () => {
+    const app = Fastify();
+    await app.listen({ host: '127.0.0.1', port: 0 });
+    const address = app.server.address();
+    if (address === null || typeof address === 'string') throw new Error('missing test server address');
+    let push!: (data: string) => void;
+    const sent: string[] = [];
+    const session = {
+      request: async () => { throw new Error('unexpected HTTP request'); },
+      openWebSocket: (_path: string, handlers: { onMessage(data: string): void }) => {
+        push = handlers.onMessage;
+        return { send: (data: string) => { sent.push(data); }, close() {} };
+      },
+    };
+    app.server.on('upgrade', (req, upgradeSocket, head) => {
+      void proxyHostWebSocket(
+        { session: () => session } as never,
+        { hostId: 'dev', path: '/api/v1/ws' },
+        req,
+        upgradeSocket,
+        head,
+        'desktop',
+      );
+    });
+    const ws = new WebSocketClient(`ws://127.0.0.1:${address.port}/api/v1/hosts/dev/proxy/api/v1/ws`);
+    const frames: Record<string, unknown>[] = [];
+    ws.on('message', (raw) => {
+      const text = Array.isArray(raw) ? Buffer.concat(raw).toString('utf8') : Buffer.from(raw as Buffer).toString('utf8');
+      frames.push(JSON.parse(text) as Record<string, unknown>);
+    });
+    try {
+      await new Promise<void>((resolve) => ws.once('open', resolve));
+      ws.send(JSON.stringify({ type: 'subscribe', request_id: 'r1', session_id: 's-hidden' }));
+      await vi.waitFor(() => expect(sent).toHaveLength(1));
+
+      push(JSON.stringify({ type: 'session', change: 'created', session: { id: 's-hidden', visibility: ['cli'] } }));
+      push(JSON.stringify({ type: 'session', change: 'created', session: { id: 's-web', visibility: ['desktop', 'cli'] } }));
+      push(JSON.stringify({ type: 'workspace', change: 'created', workspace: { id: 'wd_1', visibility: ['cli'] } }));
+      push(JSON.stringify({ type: 'session', change: 'deleted', session: { id: 's-other-hidden', visibility: ['cli'] } }));
+      push(JSON.stringify({ type: 'session', change: 'deleted', session: { id: 's-hidden', visibility: ['cli'] } }));
+
+      await vi.waitFor(() => expect(frames).toHaveLength(2));
+      expect(frames).toEqual([
+        { type: 'session', change: 'created', session: { id: 's-web', visibility: ['desktop', 'cli'] } },
+        { type: 'session', change: 'deleted', session: { id: 's-hidden', visibility: ['cli'] } },
+      ]);
+    } finally {
+      ws.terminate();
+      await app.close();
+    }
+  });
+
   it('buffers a maximum-size body frame and closes the RPC stream once its send buffer exceeds the limit', async () => {
     const stream = new Duplex({ read() {}, write() {} });
     const onClose = vi.fn();
@@ -572,6 +947,45 @@ describe('host WebSocket backpressure', () => {
     for (let frame = 0; frame < 3; frame += 1) rpc.write({ type: 'http.res', body });
     expect(stream.destroyed).toBe(true);
     await vi.waitFor(() => expect(onClose).toHaveBeenCalledWith(expect.objectContaining({ name: 'RpcBackpressureError' })));
+  });
+});
+
+describe('jsonl rpc stream', () => {
+  it('reports a transport error through onClose without an unhandled readline error', async () => {
+    const stream = new PassThrough();
+    const onClose = vi.fn();
+    new JsonlRpcStream(stream, () => {}, () => {}, onClose);
+    const closed = new Promise<void>((resolve) => {
+      stream.once('close', resolve);
+    });
+    const failure = Object.assign(new Error('write EPIPE'), { code: 'EPIPE' });
+    stream.destroy(failure);
+    await closed;
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(onClose).toHaveBeenCalledWith(failure);
+    expect(stream.listenerCount('error')).toBe(0);
+  });
+
+  it('guards against late in-flight write errors after dispose until the stream closes', async () => {
+    let settleWrite!: (error?: Error | null) => void;
+    const stream = new Duplex({
+      read() {},
+      write(_chunk, _encoding, callback) {
+        settleWrite = callback;
+      },
+    });
+    const onClose = vi.fn();
+    const rpc = new JsonlRpcStream(stream, () => {}, () => {}, onClose);
+    rpc.write({ type: 'http.req' });
+    rpc.dispose();
+    expect(stream.listenerCount('error')).toBeGreaterThan(0);
+    const closed = new Promise<void>((resolve) => {
+      stream.once('close', resolve);
+    });
+    settleWrite(Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }));
+    await closed;
+    expect(onClose).not.toHaveBeenCalled();
+    expect(stream.listenerCount('error')).toBe(0);
   });
 });
 
@@ -619,7 +1033,129 @@ describe('host management routes', () => {
   });
 });
 
+describe('host aggregation after idle exit', () => {
+  it.skipIf(process.platform === 'win32').each([false, true])(
+    'uses one on-demand SSH connection for concurrent listings (slow startup: %s)',
+    (slow) => withFakeSsh(
+      (dir) => `#!/usr/bin/env node
+const { appendFileSync, existsSync } = require('node:fs');
+const { createInterface } = require('node:readline');
+const count = ${JSON.stringify(join(dir, 'count'))};
+const waking = existsSync(count);
+appendFileSync(count, 'x');
+async function serve() {
+  while (waking && existsSync(${JSON.stringify(join(dir, 'hold'))})) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  console.log('__KIMI_ENSURE_DAEMON__{"protocol":${String(HOST_PROTOCOL_VERSION)},"api_level":${String(HOST_API_LEVEL)},"version":"1.2.3"}');
+  for await (const line of createInterface({ input: process.stdin })) {
+    const frame = JSON.parse(line);
+    if (!waking) process.exit(0);
+    const items = frame.path === '/api/v1/workspaces' ? [{
+      id: 'wm_00000000-0000-4000-8000-000000000001', kind: 'managed', root: '/srv/example',
+      name: 'example', additional_dirs: [], created_at: '2026-01-01T00:00:00.000Z',
+      last_opened_at: '2026-01-01T00:00:00.000Z', session_count: 0,
+    }] : [];
+    const body = Buffer.from(JSON.stringify({ code: 0, data: { items, total: items.length, has_more: false } })).toString('base64');
+    console.log(JSON.stringify({ type: 'http.res', id: frame.id, status: 200, headers: {}, body }));
+  }
+}
+void serve();
+`,
+      async (ssh, dir) => {
+        const entry = { host: 'example.test' };
+        const bridge = new SshKapBridge(entry, { sshProgram: ssh });
+        const hold = join(dir, 'hold');
+        if (slow) writeFileSync(hold, '');
+        const server = await startServer({
+          hostIdentity: TEST_HOST_IDENTITY, host: '127.0.0.1', port: 0, homeDir: dir, logLevel: 'silent',
+        });
+        const list = vi.spyOn(server.hostBridges, 'list').mockReturnValue([{ id: 'example', entry, bridge }]);
+        const get = async (path: string): Promise<unknown> => {
+          const response = await fetch(`http://127.0.0.1:${server.port}${path}`, {
+            headers: { authorization: `Bearer ${server.authTokenService.getToken()}` },
+            signal: AbortSignal.timeout(5000),
+          });
+          return response.json();
+        };
+        try {
+          const session = await bridge.connect();
+          await expect(session.request({ method: 'GET', path: '/api/v1/healthz', headers: {} })).rejects.toBeInstanceOf(HostRequestError);
+          await vi.waitFor(() => expect(bridge.session).toBeUndefined());
+          const listWorkspaces = () => get('/api/v1/workspaces?hosts=include');
+          const listSessions = () => get('/api/v1/sessions?hosts=include');
+          vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+          const resume = vi.spyOn(bridge, 'resumeIfIdle');
+          const pendingFirst = Promise.all([listWorkspaces(), listSessions()]);
+          await vi.waitFor(
+            () => {
+              expect(resume).toHaveBeenCalledTimes(2);
+              expect(readFileSync(join(dir, 'count'), 'utf8')).toBe('xx');
+            },
+            { timeout: 5_000, interval: 10 },
+          );
+          resume.mockRestore();
+          if (slow) await vi.advanceTimersByTimeAsync(2_000);
+          const first = await pendingFirst;
+          const connected = bridge.session !== undefined;
+          if (slow) rmSync(hold);
+          const recovered = slow
+            ? await Promise.all([listWorkspaces(), listSessions()])
+            : first;
+          const available = [
+            { code: 0, data: { items: [{ name: 'example', host_id: 'example' }] } },
+            { code: 0, data: { unavailable_hosts: [] } },
+          ];
+          expect(connected).toBe(!slow);
+          expect(first).toMatchObject(slow ? [
+            { code: 0, data: { items: [] } },
+            { code: 0, data: { unavailable_hosts: ['example'] } },
+          ] : available);
+          expect(recovered).toMatchObject(available);
+          expect(readFileSync(join(dir, 'count'), 'utf8')).toBe('xx');
+        } finally {
+          vi.useRealTimers();
+          list.mockRestore();
+          bridge.dispose();
+          await server.close();
+        }
+      },
+    ),
+  );
+});
+
 describe('host HTTP proxy', () => {
+  it.each([
+    ['POST', '/feedback/42/attachments/session', 360_000, 200],
+    ['POST', '/feedback/42/attachments?kind=media', 360_000, 200],
+    ['GET', '/feedback/42/attachments/session', 30_001, 504],
+    ['POST', '/feedback/42/attachments/session/other', 30_001, 504],
+    ['POST', '/feedback', 30_001, 504],
+    ['GET', '/sessions/example/export', 30_001, 200],
+    ['GET', '/sessions/example/export', 300_001, 504],
+  ] as const)('applies the deadline for %s %s after %i ms', async (method, path, elapsedMs, expectedStatus) => {
+    const stream = new PassThrough();
+    const session = new StdioHostSession(stream);
+    const app = Fastify();
+    registerHostProxyRoutes(app, { session: () => session, connect: async () => session });
+    await app.ready();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const sent = once(stream, 'data');
+      const response = app.inject({ method, url: `/api/v1/hosts/example/proxy/api/v1${path}` }).then(res => res.statusCode);
+      const [frame] = await sent;
+      const { id } = JSON.parse(String(frame)) as { id: string };
+      await vi.advanceTimersByTimeAsync(elapsedMs);
+      stream.write(`${JSON.stringify({ type: 'http.res', id, status: 200, headers: {} })}\n`);
+      await expect(response).resolves.toBe(expectedStatus);
+    } finally {
+      vi.useRealTimers();
+      session.close();
+      stream.destroy();
+      await app.close();
+    }
+  });
+
   it('enforces request limits and maps timeouts to gateway responses', async () => {
     const app = Fastify();
     registerHostProxyRoutes(app, {
@@ -641,30 +1177,29 @@ describe('host HTTP proxy', () => {
     await app.close();
   });
 
-  it('cancels the remote request when the client disconnects', async () => {
+  it.each(['/sessions/s1/messages', '/feedback/42/attachments/session', '/feedback/42/attachments?kind=media'])('cancels the remote %s request when the client disconnects', async (path) => {
     const app = Fastify();
-    let sessionRequest!: { signal?: AbortSignal };
-    registerHostProxyRoutes(app, {
-      session: () => ({
-        request: (input: typeof sessionRequest) => {
-          sessionRequest = input;
-          return new Promise(() => {});
-        },
-        openWebSocket: () => { throw new Error('unexpected websocket'); },
-      }),
-    } as never);
+    const stream = new PassThrough();
+    const session = new StdioHostSession(stream);
+    registerHostProxyRoutes(app, { session: () => session, connect: async () => session });
     await app.listen({ host: '127.0.0.1', port: 0 });
     const address = app.server.address();
     if (address === null || typeof address === 'string') throw new Error('missing test server address');
     const socket = createConnection({ host: '127.0.0.1', port: address.port });
     try {
-      await new Promise<void>((resolve) => socket.once('connect', resolve));
-      socket.write('POST /api/v1/hosts/dev/proxy/api/v1/sessions/s1/messages HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 1\r\nConnection: close\r\n\r\nx');
-      await vi.waitFor(() => expect(sessionRequest).toBeDefined());
+      await once(socket, 'connect');
+      const sent = once(stream, 'data');
+      socket.write(`POST /api/v1/hosts/dev/proxy/api/v1${path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 1\r\nConnection: close\r\n\r\nx`);
+      const [frame] = await sent;
+      const { id } = JSON.parse(String(frame)) as { id: string };
+      const cancelled = once(stream, 'data');
       socket.destroy();
-      await vi.waitFor(() => expect(sessionRequest.signal?.aborted).toBe(true));
+      const [cancel] = await cancelled;
+      expect(JSON.parse(String(cancel))).toEqual({ type: 'http.cancel', id });
     } finally {
       socket.destroy();
+      session.close();
+      stream.destroy();
       await app.close();
     }
   });
@@ -758,6 +1293,7 @@ describe('host account', () => {
       async ({ local, remote, localHome, remoteHome, session, paths }) => {
         const localStorage = new FileTokenStorage(join(localHome, 'credentials'));
         const remoteStorage = new FileTokenStorage(join(remoteHome, 'credentials'));
+        writeFileSync(join(remoteHome, KIMI_REGION_MARKER_FILENAME), 'mainland-cn');
         await localStorage.save('kimi-code', {
           accessToken: 'local-access', refreshToken: 'local-refresh', expiresAt: now + 3600, expiresIn: 3600, scope: '', tokenType: 'Bearer',
         });
@@ -848,8 +1384,8 @@ describe('host model providers', () => {
   }, 30_000);
 });
 
-function rpcClient(socketPath: string) {
-  const socket = createConnection(socketPath);
+function rpcClient(connection: string | Duplex) {
+  const socket = typeof connection === 'string' ? createConnection(connection) : connection;
   const frames: Array<Record<string, unknown>> = [];
   createInterface({ input: socket, crlfDelay: Infinity }).on('line', (line) => {
     if (line.trim().length > 0) frames.push(JSON.parse(line.trim()) as Record<string, unknown>);
@@ -870,6 +1406,94 @@ function rpcClient(socketPath: string) {
 }
 
 describe('stdio rpc transport', () => {
+  it('skips a cancelled HTTP request while the server is starting', async () => {
+    const app = Fastify();
+    const [caller, stream] = duplexPair();
+    const client = rpcClient(caller);
+    let release!: () => void;
+    const ready = new Promise<void>((resolve) => { release = resolve; });
+    const upload = vi.fn(() => ({ done: true }));
+    void app.register(async (scope) => {
+      await ready;
+      scope.post('/upload', upload);
+      scope.get('/next', async () => ({ done: true }));
+    });
+    attachRpcStream(stream, { app, wssV1: new WebSocketServer({ noServer: true }) });
+    try {
+      client.send({ type: 'http.req', id: 'upload', method: 'POST', path: '/upload', headers: {} });
+      client.send({ type: 'http.cancel', id: 'upload' });
+      client.send({ type: 'http.req', id: 'next', method: 'GET', path: '/next', headers: {} });
+      release();
+      expect(await client.next()).toMatchObject({ id: 'next', status: 200 });
+      expect(upload).not.toHaveBeenCalled();
+    } finally {
+      caller.destroy();
+      stream.destroy();
+      await app.close();
+    }
+  });
+
+  it('closes a streamed response after its headers without sending a late RPC reply', async () => {
+    const app = Fastify();
+    const [caller, stream] = duplexPair();
+    const client = rpcClient(caller);
+    const body = new PassThrough();
+    const reading = once(body, 'resume');
+    const closed = vi.fn();
+    body.once('close', closed);
+    app.get('/stream', (_req, reply) => reply.send(body));
+    app.get('/ping', async () => ({ ok: true }));
+    attachRpcStream(stream, { app, wssV1: new WebSocketServer({ noServer: true }) });
+    try {
+      client.send({ type: 'http.req', id: 'stream', method: 'GET', path: '/stream', headers: {} });
+      await reading;
+      body.write('first chunk');
+      client.send({ type: 'http.req', id: 'ping', method: 'GET', path: '/ping', headers: {} });
+      expect(await client.next()).toMatchObject({ id: 'ping', status: 200 });
+      client.send({ type: 'http.cancel', id: 'stream' });
+      await vi.waitFor(() => expect(closed).toHaveBeenCalledOnce());
+      client.send({ type: 'http.req', id: 'next', method: 'GET', path: '/ping', headers: {} });
+      expect(await client.next()).toMatchObject({ id: 'next', status: 200 });
+      expect(client.frames).toHaveLength(0);
+    } finally {
+      body.destroy();
+      caller.destroy();
+      stream.destroy();
+      await app.close();
+    }
+  });
+
+  it.each(['cancel frame', 'transport disconnect'])('closes a pending HTTP response on %s', async (action) => {
+    const app = Fastify();
+    const stream = new PassThrough();
+    const closed = vi.fn();
+    let started!: () => void;
+    let release!: () => void;
+    const requestStarted = new Promise<void>((resolve) => { started = resolve; });
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    app.post('/held', async (_req, reply) => {
+      reply.raw.once('close', closed);
+      started();
+      await held;
+      return { done: true };
+    });
+    attachRpcStream(stream, { app, wssV1: new WebSocketServer({ noServer: true }) });
+    try {
+      stream.write(`${JSON.stringify({
+        type: 'http.req', id: 'held', method: 'POST', path: '/held',
+        headers: { 'content-type': 'application/json' }, body: Buffer.from('{}').toString('base64'),
+      })}\n`);
+      await requestStarted;
+      if (action === 'cancel frame') stream.write(`${JSON.stringify({ type: 'http.cancel', id: 'held' })}\n`);
+      else stream.destroy();
+      await vi.waitFor(() => expect(closed).toHaveBeenCalledOnce());
+    } finally {
+      release();
+      stream.destroy();
+      await app.close();
+    }
+  });
+
   it.skipIf(process.platform === 'win32')('routes HTTP requests and WebSocket frames over a unix domain socket', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'kimi-rpc-sock-'));
     const socketPath = join(dir, 'daemon.sock');
@@ -878,7 +1502,9 @@ describe('stdio rpc transport', () => {
     await app.ready();
 
     const wssV1 = new WebSocketServer({ noServer: true });
-    wssV1.on('connection', (ws) => {
+    const remoteAddresses: (string | undefined)[] = [];
+    wssV1.on('connection', (ws, req) => {
+      remoteAddresses.push(req.socket.remoteAddress);
       ws.on('message', (data) => {
         ws.send(`ack:${Buffer.isBuffer(data) ? data.toString('utf8') : ''}`);
       });
@@ -906,6 +1532,7 @@ describe('stdio rpc transport', () => {
       client.send({ type: 'ws.open', id: 'ws-1', path: '/api/v1/ws' });
       client.send({ type: 'ws.msg', id: 'ws-1', data: 'hi' });
       expect(await client.next()).toEqual({ type: 'ws.msg', id: 'ws-1', data: 'ack:hi' });
+      expect(remoteAddresses).toEqual([HOST_BRIDGE_REMOTE_ADDRESS]);
     } finally {
       client.socket.destroy();
       await rpcServer.close();

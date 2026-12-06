@@ -78,12 +78,12 @@ import type {
   ContextClear,
   ContextUndo,
 } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextEvents';
-import type { TurnCancel, TurnEnded, TurnPrompt, TurnSteer } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
+import type { TurnCancel, TurnEnded, TurnPrompt, TurnSteer, ToolsSettled } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import type {
-  TurnStepInterrupted,
-  TurnStepRetrying,
+  TurnStepInterruptedPayload,
+  TurnStepRetryingPayload,
 } from '@moonshot-ai/agent-core-v2/agent/loop/turnEvents';
-import type { UsageRecord } from '@moonshot-ai/agent-core-v2/agent/usage/usageOps';
+import type { UsageRecord } from '@moonshot-ai/agent-core-v2/features/usage/agent/usageOps';
 import type {
   ConfigUpdate,
   ProfileBind,
@@ -208,6 +208,7 @@ export type AgentRecord =
   | WireRecordOf<'tools.register_user_tool', ToolsRegisterUserTool>
   | WireRecordOf<'tools.reset_active_tools', ToolsResetActiveTools>
   | WireRecordOf<'tools.set_active_tools', ToolsSetActiveTools>
+  | WireRecordOf<'tools.settled', ToolsSettled>
   | WireRecordOf<'tools.unregister_user_tool', ToolsUnregisterUserTool>
   | WireRecordOf<'tools.update_store', ToolsUpdateStore>
   | WireRecordOf<'tower_mode.enter', TowerModeEnter>
@@ -216,8 +217,8 @@ export type AgentRecord =
   | WireRecordOf<'turn.ended', TurnEnded>
   | WireRecordOf<'turn.prompt', TurnPrompt>
   | WireRecordOf<'turn.steer', TurnSteer>
-  | WireRecordOf<'turn.step.interrupted', TurnStepInterrupted>
-  | WireRecordOf<'turn.step.retrying', TurnStepRetrying>
+  | WireRecordOf<'turn.step.interrupted', TurnStepInterruptedPayload>
+  | WireRecordOf<'turn.step.retrying', TurnStepRetryingPayload>
   | WireRecordOf<'usage.record', UsageRecord>
   | ContextUpdateTokenCountRecord
   | MicroCompactionApplyRecord

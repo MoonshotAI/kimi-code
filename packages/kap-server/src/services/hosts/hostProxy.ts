@@ -4,12 +4,23 @@ import type { Duplex } from 'node:stream';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { WebSocketServer, type RawData } from 'ws';
 
+import {
+  isVisibleToClient,
+  parseVisibility,
+  visibilityClientKind,
+  type ClientKind,
+  type VisibilityClientKind,
+} from '@moonshot-ai/agent-core-v2';
+
 import { errEnvelope } from '../../envelope';
+import { CALLER_CLIENT_KIND_HEADER } from '../../lib/requestClientKind';
 import { ErrorCode } from '../../protocol/error-codes';
 import { HOST_RPC_MAX_BODY_BYTES } from '../../transport/jsonlRpcStream';
 import { selectWsBearerProtocol } from '../../transport/ws/bearerProtocol';
 import type { HostBridgeManager } from './hostBridgeManager';
 import { HostRequestError, type HostSession } from './hostSession';
+
+type HostConnections = Pick<HostBridgeManager, 'session' | 'connect'>;
 
 const PROXY_PATH = /^\/api\/v1\/hosts\/([^/?]+)\/proxy(\/[^?]*)?(\?.*)?$/;
 const HOP_BY_HOP = new Set([
@@ -22,7 +33,14 @@ const HOP_BY_HOP = new Set([
   'transfer-encoding',
   'upgrade',
 ]);
-const STRIPPED_REQUEST_HEADERS = new Set(['host', 'origin', 'referer', 'authorization', 'cookie']);
+const STRIPPED_REQUEST_HEADERS = new Set([
+  'host',
+  'origin',
+  'referer',
+  'authorization',
+  'cookie',
+  CALLER_CLIENT_KIND_HEADER,
+]);
 
 function bodyTooLarge(): HostRequestError {
   return new HostRequestError(
@@ -48,27 +66,37 @@ export function matchHostProxyPath(url: string): HostProxyTarget | undefined {
   return { hostId, path: `${match[2] ?? '/'}${match[3] ?? ''}` };
 }
 
-export function upstreamHeaders(headers: IncomingHttpHeaders): IncomingHttpHeaders {
+export function upstreamHeaders(
+  headers: IncomingHttpHeaders,
+  clientKind?: ClientKind,
+): IncomingHttpHeaders {
   const forwarded: IncomingHttpHeaders = {};
   for (const [name, value] of Object.entries(headers)) {
     const lower = name.toLowerCase();
     if (!HOP_BY_HOP.has(lower) && !STRIPPED_REQUEST_HEADERS.has(lower)) forwarded[name] = value;
   }
   forwarded['host'] = '127.0.0.1';
+  forwarded[CALLER_CLIENT_KIND_HEADER] = clientKind;
   return forwarded;
 }
 
+function proxyRequestTimeout(method: string, path: string): number | undefined {
+  if (method === 'POST' && /^\/api\/v1\/feedback\/\d+\/attachments(?:\/session)?(?:\?|$)/.test(path)) return Infinity;
+  return /^\/api\/v1\/sessions\/[^/]+\/export(?:\?|$)/.test(path) ? 5 * 60_000 : undefined;
+}
+
 async function resolveSession(
-  manager: HostBridgeManager,
+  manager: HostConnections,
   hostId: string,
 ): Promise<HostSession> {
   return manager.session(hostId) ?? manager.connect(hostId);
 }
 
 async function proxyHttp(
-  manager: HostBridgeManager,
+  manager: HostConnections,
   req: FastifyRequest,
   reply: FastifyReply,
+  clientKind?: ClientKind,
 ): Promise<void> {
   const target = matchHostProxyPath(req.raw.url ?? '');
   if (target === undefined) {
@@ -112,10 +140,10 @@ async function proxyHttp(
     const response = await session.request({
       method: req.method,
       path: target.path,
-      headers: upstreamHeaders(req.headers),
+      headers: upstreamHeaders(req.headers, clientKind),
       body,
       signal: cancellation.signal,
-      timeoutMs: /^\/api\/v1\/sessions\/[^/]+\/export(?:\?|$)/.test(target.path) ? 5 * 60_000 : undefined,
+      timeoutMs: proxyRequestTimeout(req.method, target.path),
     });
     for (const [name, value] of Object.entries(response.headers)) {
       if (value !== undefined && !HOP_BY_HOP.has(name.toLowerCase())) {
@@ -143,7 +171,8 @@ async function proxyHttp(
 
 export function registerHostProxyRoutes(
   app: FastifyInstance,
-  manager: HostBridgeManager,
+  manager: HostConnections,
+  clientKind?: ClientKind,
 ): void {
   void app.register(async (scope) => {
     scope.removeAllContentTypeParsers();
@@ -155,7 +184,7 @@ export function registerHostProxyRoutes(
         method: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'],
         url,
         handler: async (req, reply) => {
-          await proxyHttp(manager, req, reply);
+          await proxyHttp(manager, req, reply, clientKind);
         },
       });
     }
@@ -167,6 +196,36 @@ function rawDataToString(data: RawData): string {
   if (Buffer.isBuffer(data)) return data.toString('utf8');
   if (Array.isArray(data)) return Buffer.concat(data).toString('utf8');
   return Buffer.from(data).toString('utf8');
+}
+
+function parseFrame(raw: string): Record<string, unknown> | undefined {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function shouldForwardHostEvent(
+  frame: Record<string, unknown>,
+  view: VisibilityClientKind | undefined,
+  subscribedSessions: ReadonlySet<string>,
+): boolean {
+  if (frame['type'] === 'session') {
+    const session = frame['session'] as { id?: unknown; visibility?: unknown } | undefined;
+    if (isVisibleToClient(parseVisibility(session?.visibility), view)) return true;
+    return (
+      frame['change'] === 'deleted' &&
+      typeof session?.id === 'string' &&
+      subscribedSessions.has(session.id)
+    );
+  }
+  if (frame['type'] === 'workspace') {
+    const workspace = frame['workspace'] as { visibility?: unknown } | undefined;
+    return isVisibleToClient(parseVisibility(workspace?.visibility), view);
+  }
+  return true;
 }
 
 const proxyWss = new WebSocketServer({
@@ -181,6 +240,7 @@ export async function proxyHostWebSocket(
   req: IncomingMessage,
   socket: Duplex,
   head: Buffer,
+  clientKind?: ClientKind,
 ): Promise<void> {
   let session: HostSession;
   try {
@@ -192,9 +252,14 @@ export async function proxyHostWebSocket(
   }
   proxyWss.handleUpgrade(req, socket, head, (ws) => {
     let closed = false;
+    const view = visibilityClientKind(clientKind);
+    const subscribedSessions = new Set<string>();
     const upstream = session.openWebSocket(target.path, {
       onMessage: (data) => {
-        if (!closed && ws.readyState === ws.OPEN) ws.send(data);
+        if (closed || ws.readyState !== ws.OPEN) return;
+        const frame = parseFrame(data);
+        if (frame !== undefined && !shouldForwardHostEvent(frame, view, subscribedSessions)) return;
+        ws.send(data);
       },
       onClose: (code, reason) => {
         if (closed) return;
@@ -213,7 +278,16 @@ export async function proxyHostWebSocket(
       },
     });
     ws.on('message', (data: RawData) => {
-      upstream.send(rawDataToString(data));
+      const raw = rawDataToString(data);
+      const frame = parseFrame(raw);
+      const sessionId = frame?.['session_id'];
+      if (typeof sessionId === 'string') {
+        if (frame?.['type'] === 'subscribe') subscribedSessions.add(sessionId);
+        else if (frame?.['type'] === 'unsubscribe' && frame['agent_ids'] === undefined) {
+          subscribedSessions.delete(sessionId);
+        }
+      }
+      upstream.send(raw);
     });
     ws.on('close', (code, reason) => {
       if (closed) return;

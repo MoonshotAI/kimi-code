@@ -43,16 +43,18 @@ export interface ToolResult {
   readonly toolCallId: string;
   readonly content: ContentPart[];
   readonly outcome: ToolOutcome;
+  readonly durationMs?: number;
 }
 
 export type ToolReturn =
-  | { readonly content: ContentPart[]; readonly outcome?: 'success'; readonly stopTurn?: boolean; readonly stopTurnReason?: string }
+  | { readonly content: ContentPart[]; readonly outcome?: 'success'; readonly stopTurn?: boolean; readonly stopTurnReason?: string; readonly durationMs?: number }
   | {
       readonly content: ContentPart[];
       readonly outcome: 'failed';
       readonly subtype?: 'error' | 'timeout';
       readonly reason: string;
       readonly data?: unknown;
+      readonly durationMs?: number;
     };
 
 export interface ToolAcknowledgement {
@@ -115,6 +117,7 @@ export interface ToolExecutionSnapshot<TFields extends object = object, TPrepare
   readonly detached: boolean;
   readonly fields: Readonly<Partial<TFields>>;
   readonly prepared?: TPrepared;
+  readonly result?: ToolResult;
   readonly error?: ToolError;
   readonly stopReason?: string;
   readonly outputError?: string;
@@ -155,7 +158,7 @@ export interface ToolExecuteContext<
 export interface ToolStoppingContext<TFields extends object = object, TPrepared = unknown>
   extends ToolView<TFields, TPrepared> {
   readonly reason: unknown;
-  readonly abandon: (result?: ToolReturn) => void;
+  readonly abandon: (result?: ToolReturn, durationMs?: number) => void;
 }
 
 export interface AfterExecuteHookContext<TArgs = unknown, TContext = unknown, TPrepared = unknown>
@@ -199,7 +202,7 @@ export type ToolExecutionEvent<TFields extends object = object, TPrepared = unkn
 export interface ToolExecutorHook<TContext = unknown, TPrepared = unknown> {
   validating?(
     context: ToolPrepareContext<any, TContext>,
-  ): ToolDecision | void;
+  ): ToolDecision | void | Promise<ToolDecision | void>;
   starting?(
     context: ToolDecisionContext<any, TContext, TPrepared>,
   ): ToolStartingDecision | void | Promise<ToolStartingDecision | void>;
@@ -241,8 +244,6 @@ export interface ToolExecutorPolicy<TContext = unknown, TPrepared = unknown> {
     snapshot: ToolExecutionSnapshot<any, TPrepared>,
     reason: unknown,
   ) => ToolAcknowledgement;
-  readonly now?: () => number;
-  readonly tick?: () => number;
 }
 
 export type ToolExecute<TArgs = unknown, TContext = unknown, TFields extends object = object, TPrepared = unknown> = (

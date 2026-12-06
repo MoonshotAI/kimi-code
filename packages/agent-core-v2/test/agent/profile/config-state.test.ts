@@ -1,58 +1,50 @@
-import { emptyUsage } from '@moonshot-ai/core/llm/usage';
-import type { LlmRequest } from '@moonshot-ai/core/llm/request';
+import { contentsOf } from '@moonshot-ai/core/llm/requester';
+import type { Loop } from '@moonshot-ai/core/loop/index';
+import { say } from '@moonshot-ai/testkit/model';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { LoopRequester } from '#/agent/loop/requesterContract';
-import { errorFromLlmMessage } from '#/llm-adapter/contract/errors';
+import { IConfigService } from '#/app/config/config';
+import { errorFromLlmMessage } from '#/features/providerCatalog/catalog/errors';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import type { ModelRecord } from '#/llm-adapter/model/model';
+import type { ModelRecord } from '#/features/providerCatalog/catalog/model/model';
 import {
   configServices,
   createTestAgent,
-  createMockProvider,
   InMemoryWireRecordPersistence,
-  llmGenerateServices,
   modelProviderOptionServices,
   telemetryServices,
+  useTestkitModel,
   wireRecordPersistenceServices,
   type TestAgentContext,
 } from '../../harness';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 type TestKimiConfig = ReturnType<Parameters<typeof configServices>[0]>;
 type TestProtocolModelConfig = NonNullable<TestKimiConfig['models']>[string] &
   Pick<ModelRecord, 'protocol'>;
-type GenerateFn = Parameters<typeof llmGenerateServices>[0];
-
-function defaultGenerate(): GenerateFn {
-  return createMockProvider(() => Promise.reject(new Error('generate should not be called')));
-}
 
 describe('ConfigState model capabilities', () => {
   let ctx: TestAgentContext;
   let profile: IAgentLoopService;
-  let requester: LoopRequester;
+  let requester: IAgentLoopService;
   let kimiConfig: TestKimiConfig;
-  let generate: GenerateFn;
   let records: TelemetryRecord[];
+  const model = useTestkitModel();
 
   beforeEach(() => {
     kimiConfig = {
       providers: {},
     };
-    generate = defaultGenerate();
     records = [];
     ctx = createTestAgent(
       configServices(() => kimiConfig),
-      llmGenerateServices({
-        respond: (request, signal) => generate.respond(request, signal),
-        fetch: (input, init) => generate.fetch(input, init),
-      }),
       telemetryServices(recordingTelemetry(records)),
+      { model: model() },
     );
     profile = ctx.get(IAgentLoopService);
-    requester = ctx.get(IAgentLoopService).requester;
+    requester = ctx.get(IAgentLoopService);
   });
 
   afterEach(async () => {
@@ -232,12 +224,8 @@ describe('ConfigState model capabilities', () => {
     };
     const resumedRecords: TelemetryRecord[] = [];
     const resumed = createTestAgent(
-      { autoConfigure: false },
+      { autoConfigure: false, model: model() },
       configServices(() => kimiConfig),
-      llmGenerateServices({
-        respond: (request, signal) => generate.respond(request, signal),
-        fetch: (input, init) => generate.fetch(input, init),
-      }),
       telemetryServices(recordingTelemetry(resumedRecords)),
       wireRecordPersistenceServices(
         new InMemoryWireRecordPersistence([
@@ -246,13 +234,63 @@ describe('ConfigState model capabilities', () => {
       ),
     );
     try {
+      const loopService = resumed.get(IAgentLoopService) as unknown as {
+        requestConfigSnapshot(): unknown;
+        readonly loop?: Loop;
+      };
+      const configSnapshots = vi.spyOn(loopService, 'requestConfigSnapshot');
+      expect(configSnapshots).not.toHaveBeenCalled();
+
       await resumed.restorePersisted();
 
+      expect(configSnapshots).toHaveBeenCalledTimes(1);
       expect(resumed.get(ITelemetryService).getContext()).toMatchObject({
         model: 'kimi-code/kimi-for-coding',
         provider_type: 'kimi',
         protocol: 'openai',
       });
+      const coreLoop = loopService.loop;
+      if (coreLoop === undefined) throw new Error('Loop is not started');
+      const setRequester = vi.spyOn(coreLoop, 'setRequester');
+      const config = resumed.get(IConfigService);
+
+      await config.set('modelOverrides', { temperature: 0.4 });
+      expect(setRequester).toHaveBeenCalledTimes(1);
+      const firstBase = coreLoop.baseRequester;
+      if (firstBase === undefined || !('with' in firstBase)) {
+        throw new Error('Expected a full raw requester');
+      }
+      expect(firstBase).not.toHaveProperty('snapshot');
+      expect(contentsOf(firstBase).model?.sampling).toMatchObject({ temperature: 0.4 });
+
+      await config.set('modelOverrides', { temperature: 0.9 });
+      await config.set('thinking', { keep: 'all' });
+      await config.set('loopControl', { reservedContextSize: 128 });
+      expect(setRequester).toHaveBeenCalledTimes(4);
+
+      await config.set('models', {
+        'kimi-code/kimi-for-coding': {
+          provider: 'kimi',
+          model: 'kimi-for-coding',
+          maxContextSize: 1_000_000,
+          maxOutputSize: 4_096,
+          capabilities: ['thinking'],
+          supportEfforts: ['low', 'high'],
+        },
+      });
+      resumed.get(IProviderCatalogService).resync();
+      expect(setRequester).toHaveBeenCalledTimes(5);
+
+      const resumedProfile = resumed.get(IAgentLoopService);
+      resumedProfile.setThinking('low');
+      expect(setRequester).toHaveBeenCalledTimes(6);
+      await resumedProfile.setProfile({
+        ...resumedProfile.bindingSnapshot(),
+        thinkingLevel: 'high',
+      });
+      expect(setRequester).toHaveBeenCalledTimes(7);
+      expect(contentsOf(firstBase).model?.sampling).toMatchObject({ temperature: 0.4 });
+      expect(coreLoop.baseRequester).not.toBe(firstBase);
     } finally {
       await resumed.dispose();
     }
@@ -286,10 +324,7 @@ describe('ConfigState model capabilities', () => {
     });
   });
 
-  it('freezes model max output size, system prompt and params across operation preparation', async () => {
-    let requestMaxTokens: unknown;
-    let requestSystemPrompt: unknown;
-    let requestTemperature: unknown;
+  it('resolves the latest model, system prompt and params on each side request', async () => {
     kimiConfig = {
       providers: {
         deepseek: {
@@ -314,28 +349,7 @@ describe('ConfigState model capabilities', () => {
       },
       modelOverrides: { temperature: 0.2 },
     };
-    generate = createMockProvider(async (request, signal) => {
-      const systemPrompt = request.profile?.systemPrompt ?? '';
-      const options = {
-        signal,
-        cacheKey: request.model.cacheKey,
-        sampling: request.model.sampling,
-        thinking: request.model.thinking,
-        maxOutputTokens: request.model.maxOutputTokens,
-        maxContextSize: request.model.spec.maxContextSize,
-        usedTokens: request.content.usedTokens,
-      };
-      requestMaxTokens = options?.maxOutputTokens;
-      requestSystemPrompt = systemPrompt;
-      requestTemperature = options?.sampling?.temperature;
-      return {
-        id: 'response-1',
-        message: { role: 'assistant', content: [{ type: 'text', text: 'ok' }], toolCalls: [] },
-        usage: emptyUsage(),
-        finishReason: 'completed',
-        rawFinishReason: 'stop',
-      };
-    });
+    model().script(say('ok'));
 
     profile.update({
       modelAlias: 'deepseek/deepseek-v4-flash',
@@ -343,14 +357,13 @@ describe('ConfigState model capabilities', () => {
       thinkingLevel: 'off',
     });
     const signal = new AbortController().signal;
-    const operation = await requester.prepareOperation({
-      source: () => ({ type: 'operation' }),
-    }, signal);
+    await requester.start();
+    const operation = requester.requester;
     profile.update({
       modelAlias: 'deepseek/deepseek-v4-mini',
       systemPrompt: 'changed-system',
     });
-    kimiConfig = { ...kimiConfig, modelOverrides: { temperature: 0.9 } };
+    await ctx.get(IConfigService).set('modelOverrides', { temperature: 0.9 });
     const outcome = await operation.generate(
       { content: {}, profile: {} },
       { signal },
@@ -361,9 +374,10 @@ describe('ConfigState model capabilities', () => {
       throw new DOMException(message, 'AbortError');
     }
 
-    expect(requestMaxTokens).toBe(384000);
-    expect(requestSystemPrompt).toBe('system');
-    expect(requestTemperature).toBe(0.2);
+    expect(model().requests()).toHaveLength(1);
+    const [request] = model().requests();
+    expect(request!.view.system).toBe('changed-system');
+    expect(request!.body).toMatchObject({ model: 'deepseek-v4-mini', max_tokens: 128000, temperature: 0.9 });
   });
 });
 
@@ -417,9 +431,9 @@ describe('ConfigState prompt cache hint', () => {
 describe('ConfigState thinking clamp for always-thinking models', () => {
   let ctx: TestAgentContext;
   let profile: IAgentLoopService;
-  let requester: LoopRequester;
+  let requester: IAgentLoopService;
   let kimiConfig: TestKimiConfig;
-  let capturedThinking: unknown;
+  const model = useTestkitModel();
 
   beforeEach(() => {
     kimiConfig = {
@@ -465,31 +479,12 @@ describe('ConfigState thinking clamp for always-thinking models', () => {
         } as TestProtocolModelConfig,
       },
     };
-    capturedThinking = undefined;
     ctx = createTestAgent(
       configServices(() => kimiConfig),
-      llmGenerateServices(createMockProvider(async (request, signal) => {
-        const options = {
-        signal,
-        cacheKey: request.model.cacheKey,
-        sampling: request.model.sampling,
-        thinking: request.model.thinking,
-        maxOutputTokens: request.model.maxOutputTokens,
-        maxContextSize: request.model.spec.maxContextSize,
-        usedTokens: request.content.usedTokens,
-      };
-        capturedThinking = options?.thinking;
-        return {
-          id: 'response-1',
-          message: { role: 'assistant', content: [{ type: 'text', text: 'ok' }], toolCalls: [] },
-          usage: emptyUsage(),
-          finishReason: 'completed',
-          rawFinishReason: 'stop',
-        };
-      })),
+      { model: model() },
     );
     profile = ctx.get(IAgentLoopService);
-    requester = ctx.get(IAgentLoopService).requester;
+    requester = ctx.get(IAgentLoopService);
   });
 
   afterEach(async () => {
@@ -508,10 +503,12 @@ describe('ConfigState thinking clamp for always-thinking models', () => {
 
   it('sends the clamped thinking effort in the per-turn intent after thinking was set off', async () => {
     profile.update({ modelAlias: 'kimi-code/deep', thinkingLevel: 'off' });
+    model().script(say('ok'));
 
     await generateOperation(requester, new AbortController().signal);
 
-    expect(capturedThinking).toMatchObject({ effort: 'high' });
+    expect(model().requests()).toHaveLength(1);
+    expect(model().requests()[0]!.body).toMatchObject({ thinking: { type: 'enabled', effort: 'high' } });
   });
 
   it('keeps thinking off working for toggleable models', () => {
@@ -610,10 +607,9 @@ describe('ConfigState thinking clamp for always-thinking models', () => {
 describe('ConfigState.provider applies global KIMI_MODEL_* request config', () => {
   let ctx: TestAgentContext | undefined;
   let profile: IAgentLoopService;
-  let requester: LoopRequester;
+  let requester: IAgentLoopService;
   let kimiConfig: TestKimiConfig;
-  let capturedProvider: unknown;
-  let capturedRequest: LlmRequest | undefined;
+  const model = useTestkitModel();
 
   beforeEach(() => {
     kimiConfig = {
@@ -635,7 +631,6 @@ describe('ConfigState.provider applies global KIMI_MODEL_* request config', () =
         } as TestProtocolModelConfig,
       },
     };
-    capturedProvider = undefined;
   });
 
   afterEach(async () => {
@@ -644,28 +639,16 @@ describe('ConfigState.provider applies global KIMI_MODEL_* request config', () =
     } finally {
       await ctx?.dispose();
       ctx = undefined;
-      vi.unstubAllEnvs();
     }
   });
 
   function createAgentWithEnv(): void {
     ctx = createTestAgent(
       configServices(() => kimiConfig),
-      llmGenerateServices(createMockProvider(async (request, signal) => {
-        const provider = { name: request.model.spec.provider, modelName: request.model.spec.name };
-        capturedProvider = provider;
-        capturedRequest = request;
-        return {
-          id: 'response-1',
-          message: { role: 'assistant', content: [{ type: 'text', text: 'ok' }], toolCalls: [] },
-          usage: emptyUsage(),
-          finishReason: 'completed',
-          rawFinishReason: 'stop',
-        };
-      })),
+      { model: model() },
     );
     profile = ctx.get(IAgentLoopService);
-    requester = ctx.get(IAgentLoopService).requester;
+    requester = ctx.get(IAgentLoopService);
   }
 
   it('injects KIMI_MODEL_TEMPERATURE into the per-turn sampling intent (the compaction request also uses)', async () => {
@@ -673,11 +656,11 @@ describe('ConfigState.provider applies global KIMI_MODEL_* request config', () =
     createAgentWithEnv();
 
     profile.update({ modelAlias: 'kimi-code' });
+    model().script(say('ok'));
     await generateOperation(requester, new AbortController().signal);
 
-    expect(capturedRequest?.model.sampling).toMatchObject({
-      temperature: 0.3,
-    });
+    expect(model().requests()).toHaveLength(1);
+    expect(model().requests()[0]!.body).toMatchObject({ temperature: 0.3 });
   });
 
   it('injects KIMI_MODEL_THINKING_KEEP into the per-turn thinking intent when thinking is on (so compaction keeps it)', async () => {
@@ -685,9 +668,11 @@ describe('ConfigState.provider applies global KIMI_MODEL_* request config', () =
     createAgentWithEnv();
 
     profile.update({ modelAlias: 'kimi-code', thinkingLevel: 'high' });
+    model().script(say('ok'));
     await generateOperation(requester, new AbortController().signal);
 
-    expect(capturedRequest?.model.thinking).toMatchObject({ effort: 'on', keep: 'all' });
+    expect(model().requests()).toHaveLength(1);
+    expect((model().requests()[0]!.body as { thinking?: unknown }).thinking).toEqual({ type: 'enabled', keep: 'all' });
   });
 
   it('does NOT inject thinking.keep into the per-turn intent when thinking is off', async () => {
@@ -695,10 +680,11 @@ describe('ConfigState.provider applies global KIMI_MODEL_* request config', () =
     createAgentWithEnv();
 
     profile.update({ modelAlias: 'kimi-code', thinkingLevel: 'off' });
+    model().script(say('ok'));
     await generateOperation(requester, new AbortController().signal);
 
-    expect(capturedRequest?.model.thinking?.effort).toBe('off');
-    expect(capturedRequest?.model.thinking?.keep).toBeUndefined();
+    expect(model().requests()).toHaveLength(1);
+    expect((model().requests()[0]!.body as { thinking?: unknown }).thinking).toEqual({ type: 'disabled' });
   });
 
   it('injects forced effort through the Anthropic protocol for a Kimi provider', async () => {
@@ -718,18 +704,18 @@ describe('ConfigState.provider applies global KIMI_MODEL_* request config', () =
       thinkingEffort: 'max',
     });
 
+    model().script(say('ok'));
     await generateOperation(requester, new AbortController().signal);
 
-    expect(capturedProvider).toMatchObject({ name: 'anthropic' });
-    expect(capturedRequest?.model.thinking?.effort).toBe('max');
+    expect(model().requests()).toHaveLength(1);
+    expect(model().requests()[0]!.protocol).toBe('anthropic');
+    expect(model().requests()[0]!.body).toMatchObject({ thinking: { type: 'enabled' }, output_config: { effort: 'max' } });
   });
 });
 
-async function generateOperation(requester: LoopRequester, signal: AbortSignal): Promise<void> {
-  const operation = await requester.prepareOperation({
-    source: () => ({ type: 'operation' }),
-  }, signal);
-  const outcome = await operation.generate(
+async function generateOperation(requester: IAgentLoopService, signal: AbortSignal): Promise<void> {
+  await requester.start();
+  const outcome = await requester.requester.generate(
     { content: {}, profile: {}, policy: { retry: { maxAttemptsPerStep: 1 } } },
     { signal },
   );

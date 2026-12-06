@@ -2,8 +2,12 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'pathe';
 
+import { deferred, ONE_PIXEL_PNG_BASE64 } from '@moonshot-ai/testkit/fixtures';
+import { batch, call, say, type FakeModel } from '@moonshot-ai/testkit/model';
+import { modelFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
 import { describe, expect, it, vi } from 'vitest';
 
+import { IInstantiationService } from '#/_base/di/instantiation';
 import {
   resetUnexpectedErrorHandler,
   setUnexpectedErrorHandler,
@@ -11,23 +15,38 @@ import {
 import {
   WIRE_PROTOCOL_VERSION,
   IAgentGoalService,
+  ISessionContext,
   type WireRecord,
   type PromptOrigin,
 } from '#/index';
 import { IAgentPlanService } from '#/features/plan/plan';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
+import type { ExecutableToolResult } from '#/tool/toolContract';
 import { turnKey } from '#/agent/loop/turnOps';
+import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
+import { drainSessionMetadataWrites } from '#/session/sessionMetadata/sessionMetadataService';
 import {
   createAgentTaskPersistence,
   taskHistoryRecords,
 } from '../agent/task/stubs';
 import { createFakeHostFs, createFakeProcessRunner } from '../tools/fixtures/fake-exec';
+import { shapeTool, toolResultCombinations } from '../harness/toolResultShapes';
+import { recordingTelemetry, type TelemetryRecord } from '../app/telemetry/stubs';
 import {
   DEFAULT_TEST_SYSTEM_PROMPT,
   InMemoryWireRecordPersistence,
+  createTestAgent,
   execEnvServices,
   homeDirServices,
+  permissionModeServices,
+  permissionRulesServices,
   testAgent,
+  testkitAgentFixtures,
+  useTestkitModels,
+  modelInputs,
+  type TestAgentInput,
+  type TestkitAgentFixtures,
 } from '../harness';
 
 const MOCK_PROVIDER = {
@@ -41,6 +60,22 @@ function turnCurrentId(ctx: ReturnType<typeof testAgent>): number {
 }
 
 describe('Agent resume', () => {
+  const newModel = useTestkitModels();
+  const models = new WeakMap<ReturnType<typeof testAgent>, FakeModel>();
+
+  function resumeAgent(...inputs: readonly TestAgentInput[]) {
+    const model = newModel();
+    const agent = testAgent({ model }, ...inputs);
+    models.set(agent, model);
+    return agent;
+  }
+
+  function modelOf(agent: ReturnType<typeof testAgent>): FakeModel {
+    const model = models.get(agent);
+    if (model === undefined) throw new Error('Expected a testkit model for the resume agent');
+    return model;
+  }
+
   it('does not append metadata when resuming records that include legacy app version', async () => {
     const persistence = new RecordingAgentPersistence([
       {
@@ -55,7 +90,7 @@ describe('Agent resume', () => {
         origin: { kind: 'user' },
       } as unknown as WireRecord,
     ]);
-    const ctx = testAgent({ persistence, autoConfigure: false });
+    const ctx = resumeAgent({ persistence, autoConfigure: false });
 
     await ctx.restorePersisted();
 
@@ -97,7 +132,7 @@ describe('Agent resume', () => {
       },
       { type: 'turn.cancel', turnId: 0, target: 'active', reason: 'user_cancelled' },
     ] as unknown as WireRecord[]);
-    const ctx = testAgent({ persistence, autoConfigure: false });
+    const ctx = resumeAgent({ persistence, autoConfigure: false });
 
     try {
       await ctx.restorePersisted();
@@ -105,7 +140,7 @@ describe('Agent resume', () => {
       expect(ctx.context.history()).not.toContainEqual(
         expect.objectContaining({ origin: { kind: 'injection', variant: 'interruption' } }),
       );
-      ctx.mockNextResponse({ type: 'text', text: 'Fresh response after resume.' });
+      modelOf(ctx).script(say('Fresh response after resume.'));
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Fresh prompt after resume' }] });
       await ctx.untilTurnEnd();
       expect(ctx.context.history()).not.toContainEqual(
@@ -139,20 +174,20 @@ describe('Agent resume', () => {
         event: { type: 'step.begin', uuid: 'step-0', turnId: '0', step: 1 },
       },
     ] as unknown as WireRecord[]);
-    const ctx = testAgent({ persistence, autoConfigure: false });
+    const ctx = resumeAgent({ persistence, autoConfigure: false });
 
     try {
       await ctx.restorePersisted();
 
-      expect(ctx.llmCalls).toHaveLength(0);
+      expect(modelOf(ctx).requests()).toHaveLength(0);
       expect(turnCurrentId(ctx)).toBe(0);
 
-      ctx.mockNextResponse({ type: 'text', text: 'Fresh response after resume.' });
+      modelOf(ctx).script(say('Fresh response after resume.'));
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Fresh prompt after resume' }] });
       await ctx.untilTurnEnd();
 
-      expect(findRpcEvent(ctx.allEvents, 'turn.started')?.args).toMatchObject({ turnId: 1 });
-      expect(findRpcEvent(ctx.allEvents, 'turn.ended')?.args).toMatchObject({
+      expect(findWireEvent(ctx.allEvents, 'turn.prompt')?.args).toMatchObject({ turnId: 1 });
+      expect(findWireEvent(ctx.allEvents, 'turn.ended')?.args).toMatchObject({
         turnId: 1,
         reason: 'completed',
       });
@@ -186,22 +221,22 @@ describe('Agent resume', () => {
         },
       },
     ] as unknown as WireRecord[]);
-    const ctx = testAgent({ persistence, autoConfigure: false });
+    const ctx = resumeAgent({ persistence, autoConfigure: false });
 
     try {
       await ctx.restorePersisted();
 
-      expect(ctx.llmCalls).toHaveLength(0);
+      expect(modelOf(ctx).requests()).toHaveLength(0);
 
-      ctx.mockNextResponse({ type: 'text', text: 'Fresh response after resume.' });
+      modelOf(ctx).script(say('Fresh response after resume.'));
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Fresh prompt after resume' }] });
       await ctx.untilTurnEnd();
 
       expect(findRpcEvent(ctx.allEvents, 'error')).toBeUndefined();
-      expect(ctx.llmInputs()).toMatchInlineSnapshot(`
+      expect(modelInputs(modelOf(ctx))).toMatchInlineSnapshot(`
         call 1:
           system: <system-prompt>
-          tools: Agent, AgentSwarm, AskUserQuestion, Bash, CreateGoal, CronCreate, CronDelete, CronList, Edit, ExitPlanMode, FetchURL, GetGoal, Glob, Grep, Read, SetGoalBudget, Skill, TaskList, TaskOutput, TaskStop, TodoList, UpdateGoal, WaitFor, Write
+          tools: Agent, AgentSwarm, AskUserQuestion, Bash, CreateGoal, CronCreate, CronDelete, CronList, Edit, ExitPlanMode, FetchURL, GetGoal, Glob, Grep, Read, SetGoalBudget, Skill, TaskList, TaskOutput, TaskStop, TodoList, UpdateGoal, Write
           messages:
             user: text "Run lookup"
             assistant: []  calls call_open:Lookup { "query": "moon" }
@@ -235,11 +270,11 @@ describe('Agent resume', () => {
       { type: 'turn.cancel', turnId: 0, target: 'active', reason: 'user_cancelled' },
       { type: 'interruptionReminder.recorded', turnId: 0 },
     ] as unknown as WireRecord[]);
-    const ctx = testAgent({ persistence, autoConfigure: false });
+    const ctx = resumeAgent({ persistence, autoConfigure: false });
 
     try {
       await ctx.restorePersisted();
-      ctx.mockNextResponse({ type: 'text', text: 'Fresh response after resume.' });
+      modelOf(ctx).script(say('Fresh response after resume.'));
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Fresh prompt after resume' }] });
       await ctx.untilTurnEnd();
 
@@ -253,11 +288,11 @@ describe('Agent resume', () => {
 
   it('persists prompt terminal events as durable records so replays can reconcile the queue', async () => {
     const persistence = new RecordingAgentPersistence([resumeProfileRecord()]);
-    const ctx = testAgent({ persistence, autoConfigure: false });
+    const ctx = resumeAgent({ persistence, autoConfigure: false });
 
     try {
       await ctx.restorePersisted();
-      ctx.mockNextResponse({ type: 'text', text: 'done' });
+      modelOf(ctx).script(say('done'));
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'hello' }] });
       await ctx.untilTurnEnd();
 
@@ -273,7 +308,7 @@ describe('Agent resume', () => {
   it('replays persisted records without restarting turns, compactions, plan turns, or tools', async () => {
     const persistence = new RecordingAgentPersistence(resumeHistory() as unknown as WireRecord[]);
     const execWithEnv = vi.fn().mockRejectedValue(new Error('Bash should not execute on resume'));
-    const ctx = testAgent(
+    const ctx = resumeAgent(
       execEnvServices({
         hostFs: createFakeHostFs({ readText: vi.fn().mockResolvedValue('') }),
         processRunner: createFakeProcessRunner({ spawn: execWithEnv }),
@@ -285,25 +320,25 @@ describe('Agent resume', () => {
     const plan = await ctx.get(IAgentPlanService).status();
     expect(plan?.path).toContain('resume-plan');
     expect(ctx.newEvents()).toMatchInlineSnapshot(`[emit] agent.status.updated   { "time": "<time>", "agentId": "main", "model": "mock-model", "thinkingEffort": "off", "maxContextTokens": 1000000 }`);
-    expect(ctx.llmCalls).toHaveLength(0);
+    expect(modelOf(ctx).requests()).toHaveLength(0);
     expect(execWithEnv).not.toHaveBeenCalled();
     expect(persistence.appended).toEqual([]);
     await ctx.expectResumeMatches();
 
-    ctx.mockNextResponse({ type: 'text', text: 'Fresh response after resume.' });
+    modelOf(ctx).script(say('Fresh response after resume.'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Fresh prompt after resume' }] });
     await ctx.untilTurnEnd();
 
-    expect(findRpcEvent(ctx.allEvents, 'turn.started')?.args).toMatchObject({
+    expect(findWireEvent(ctx.allEvents, 'turn.prompt')?.args).toMatchObject({
       turnId: 1,
     });
-    expect(findRpcEvent(ctx.allEvents, 'turn.ended')?.args).toMatchObject({
+    expect(findWireEvent(ctx.allEvents, 'turn.ended')?.args).toMatchObject({
       turnId: 1,
       reason: 'completed',
     });
     expect(findRpcEvent(ctx.allEvents, 'error')).toBeUndefined();
     expect(execWithEnv).not.toHaveBeenCalled();
-    expect(ctx.llmInputs()).toMatchInlineSnapshot(`
+    expect(modelInputs(modelOf(ctx))).toMatchInlineSnapshot(`
       call 1:
         system: <system-prompt>
         tools: Bash
@@ -317,18 +352,18 @@ describe('Agent resume', () => {
 
   it('allocates monotonically increasing turnIds across multiple historical turns on resume', async () => {
     const persistence = new RecordingAgentPersistence(multiTurnResumeHistory() as unknown as WireRecord[]);
-    const ctx = testAgent({ persistence, autoConfigure: false });
+    const ctx = resumeAgent({ persistence, autoConfigure: false });
 
     await ctx.restorePersisted();
 
     expect(turnCurrentId(ctx)).toBe(1);
 
-    ctx.mockNextResponse({ type: 'text', text: 'Fresh response.' });
+    modelOf(ctx).script(say('Fresh response.'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Fresh prompt' }] });
     await ctx.untilTurnEnd();
 
-    expect(findRpcEvent(ctx.allEvents, 'turn.started')?.args).toMatchObject({ turnId: 2 });
-    expect(findRpcEvent(ctx.allEvents, 'turn.ended')?.args).toMatchObject({
+    expect(findWireEvent(ctx.allEvents, 'turn.prompt')?.args).toMatchObject({ turnId: 2 });
+    expect(findWireEvent(ctx.allEvents, 'turn.ended')?.args).toMatchObject({
       turnId: 2,
       reason: 'completed',
     });
@@ -336,18 +371,18 @@ describe('Agent resume', () => {
 
   it('restores the turn counter past goal-continuation turns that have no turn.prompt record', async () => {
     const persistence = new RecordingAgentPersistence(goalContinuationResumeHistory() as unknown as WireRecord[]);
-    const ctx = testAgent({ persistence, autoConfigure: false });
+    const ctx = resumeAgent({ persistence, autoConfigure: false });
 
     await ctx.restorePersisted();
 
     expect(turnCurrentId(ctx)).toBe(2);
 
-    ctx.mockNextResponse({ type: 'text', text: 'Fresh response after goal resume.' });
+    modelOf(ctx).script(say('Fresh response after goal resume.'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Fresh prompt after goal' }] });
     await ctx.untilTurnEnd();
 
-    expect(findRpcEvent(ctx.allEvents, 'turn.started')?.args).toMatchObject({ turnId: 3 });
-    expect(findRpcEvent(ctx.allEvents, 'turn.ended')?.args).toMatchObject({
+    expect(findWireEvent(ctx.allEvents, 'turn.prompt')?.args).toMatchObject({ turnId: 3 });
+    expect(findWireEvent(ctx.allEvents, 'turn.ended')?.args).toMatchObject({
       turnId: 3,
       reason: 'completed',
     });
@@ -355,26 +390,26 @@ describe('Agent resume', () => {
 
   it('keeps turnIds monotonic across repeated resume cycles', async () => {
     const persistence = new RecordingAgentPersistence(multiTurnResumeHistory() as unknown as WireRecord[]);
-    const ctx = testAgent({ persistence, autoConfigure: false });
+    const ctx = resumeAgent({ persistence, autoConfigure: false });
 
     await ctx.restorePersisted();
-    ctx.mockNextResponse({ type: 'text', text: 'Response in cycle 1.' });
+    modelOf(ctx).script(say('Response in cycle 1.'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Prompt in cycle 1' }] });
     await ctx.untilTurnEnd();
     expect(turnCurrentId(ctx)).toBe(2);
 
     const persistence2 = new RecordingAgentPersistence(persistence.records as unknown as WireRecord[]);
-    const ctx2 = testAgent({ persistence: persistence2, autoConfigure: false });
+    const ctx2 = resumeAgent({ persistence: persistence2, autoConfigure: false });
 
     await ctx2.restorePersisted();
     expect(turnCurrentId(ctx2)).toBe(2);
 
-    ctx2.mockNextResponse({ type: 'text', text: 'Response in cycle 2.' });
+    modelOf(ctx2).script(say('Response in cycle 2.'));
     await ctx2.rpc.prompt({ input: [{ type: 'text', text: 'Prompt in cycle 2' }] });
     await ctx2.untilTurnEnd();
 
-    expect(findRpcEvent(ctx2.allEvents, 'turn.started')?.args).toMatchObject({ turnId: 3 });
-    expect(findRpcEvent(ctx2.allEvents, 'turn.ended')?.args).toMatchObject({
+    expect(findWireEvent(ctx2.allEvents, 'turn.prompt')?.args).toMatchObject({ turnId: 3 });
+    expect(findWireEvent(ctx2.allEvents, 'turn.ended')?.args).toMatchObject({
       turnId: 3,
       reason: 'completed',
     });
@@ -382,7 +417,7 @@ describe('Agent resume', () => {
 
   it('offers the same tools on the first request after resume as before it', async () => {
     const persistence = new RecordingAgentPersistence([]);
-    const live = testAgent({ persistence, autoConfigure: false });
+    const live = resumeAgent({ persistence, autoConfigure: false });
     live.configure({
       modelCapabilities: {
         image_in: true,
@@ -393,23 +428,23 @@ describe('Agent resume', () => {
         maxContextSize: 0,
       },
     });
-    live.mockNextResponse({ type: 'text', text: 'Response before resume.' });
+    modelOf(live).script(say('Response before resume.'));
     await live.rpc.prompt({ input: [{ type: 'text', text: 'Prompt before resume' }] });
     await live.untilTurnEnd();
-    const liveTools = live.llmCalls.at(-1)!.tools.map((tool) => tool.name);
+    const liveTools = modelOf(live).requests().at(-1)!.view.tools.map((tool) => tool.name);
     expect(liveTools).toContain('ReadMediaFile');
 
-    const resumed = testAgent({
+    const resumed = resumeAgent({
       persistence: new RecordingAgentPersistence(persistence.records as unknown as WireRecord[]),
       autoConfigure: false,
       initialConfig: live.kimiConfig,
     });
     await resumed.restorePersisted();
-    resumed.mockNextResponse({ type: 'text', text: 'Response after resume.' });
+    modelOf(resumed).script(say('Response after resume.'));
     await resumed.rpc.prompt({ input: [{ type: 'text', text: 'Prompt after resume' }] });
     await resumed.untilTurnEnd();
 
-    expect(resumed.llmCalls[0]!.tools.map((tool) => tool.name)).toEqual(liveTools);
+    expect(modelOf(resumed).requests()[0]!.view.tools.map((tool) => tool.name)).toEqual(liveTools);
   });
 
   it('restores a cancelled queued-turn gap before allocating the next turn', async () => {
@@ -447,15 +482,15 @@ describe('Agent resume', () => {
         },
       },
     ] as WireRecord[]);
-    const ctx = testAgent({ persistence, autoConfigure: false });
+    const ctx = resumeAgent({ persistence, autoConfigure: false });
 
     await ctx.restorePersisted();
     expect(JSON.stringify(ctx.context.history())).not.toContain('ignored agent history');
-    ctx.mockNextResponse({ type: 'text', text: 'Fresh response.' });
+    modelOf(ctx).script(say('Fresh response.'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Fresh prompt' }] });
     await ctx.untilTurnEnd();
 
-    expect(findRpcEvent(ctx.allEvents, 'turn.started')?.args).toMatchObject({ turnId: 2 });
+    expect(findWireEvent(ctx.allEvents, 'turn.prompt')?.args).toMatchObject({ turnId: 2 });
   });
 
   it('projects restored pending tool results before later user messages', async () => {
@@ -509,7 +544,7 @@ describe('Agent resume', () => {
         },
       },
     ] as unknown as WireRecord[]);
-    const ctx = testAgent({ persistence, autoConfigure: false });
+    const ctx = resumeAgent({ persistence, autoConfigure: false });
 
     await ctx.restorePersisted();
 
@@ -533,7 +568,7 @@ describe('Agent resume', () => {
 
   it('replays inline skill reminders after pending tool results before the next prompt', async () => {
     const persistence = new RecordingAgentPersistence(resumeDeferredSystemReminderHistory() as unknown as WireRecord[]);
-    const ctx = testAgent({ persistence, autoConfigure: false });
+    const ctx = resumeAgent({ persistence, autoConfigure: false });
 
     await ctx.restorePersisted();
 
@@ -551,16 +586,16 @@ describe('Agent resume', () => {
       },
     ]);
 
-    ctx.mockNextResponse({ type: 'text', text: 'Fresh response after deferred resume.' });
+    modelOf(ctx).script(say('Fresh response after deferred resume.'));
     await ctx.rpc.prompt({
       input: [{ type: 'text', text: 'Fresh prompt after deferred resume' }],
     });
     await ctx.untilTurnEnd();
 
-    expect(ctx.llmInputs()).toMatchInlineSnapshot(`
+    expect(modelInputs(modelOf(ctx))).toMatchInlineSnapshot(`
       call 1:
         system: <system-prompt>
-        tools: Agent, AgentSwarm, AskUserQuestion, Bash, CreateGoal, CronCreate, CronDelete, CronList, Edit, ExitPlanMode, FetchURL, GetGoal, Glob, Grep, Read, SetGoalBudget, Skill, TaskList, TaskOutput, TaskStop, TodoList, UpdateGoal, WaitFor, Write
+        tools: Agent, AgentSwarm, AskUserQuestion, Bash, CreateGoal, CronCreate, CronDelete, CronList, Edit, ExitPlanMode, FetchURL, GetGoal, Glob, Grep, Read, SetGoalBudget, Skill, TaskList, TaskOutput, TaskStop, TodoList, UpdateGoal, Write
         messages:
           user: text "Historical prompt before skill"
           assistant: []  calls call_resume_write:Write { "path": "result.txt" }, call_resume_skill:Skill { "skill": "review" }
@@ -598,7 +633,7 @@ describe('Agent resume', () => {
         },
       },
     ] as unknown as WireRecord[]);
-    const ctx = testAgent({ persistence, autoConfigure: false });
+    const ctx = resumeAgent({ persistence, autoConfigure: false });
 
     await ctx.restorePersisted();
 
@@ -653,7 +688,7 @@ describe('Agent resume', () => {
       }]),
     ] as unknown as WireRecord[]);
     const homeDir = await mkdtemp(join(tmpdir(), 'kimi-bg-resume-delivered-'));
-    const ctx = testAgent(homeDirServices(homeDir), { autoConfigure: false, persistence });
+    const ctx = resumeAgent(homeDirServices(homeDir), { autoConfigure: false, persistence });
     try {
       const backgroundPersistence = createAgentTaskPersistence(homeDir);
       await backgroundPersistence.appendTaskOutput(
@@ -704,7 +739,7 @@ describe('Agent resume', () => {
         tokensAfter: 24,
       },
     ] as unknown as WireRecord[]);
-    const ctx = testAgent({ persistence, autoConfigure: false });
+    const ctx = resumeAgent({ persistence, autoConfigure: false });
 
     await ctx.restorePersisted();
 
@@ -740,7 +775,11 @@ describe('Agent resume', () => {
       },
     ] as unknown as WireRecord[]);
     const homeDir = await mkdtemp(join(tmpdir(), 'kimi-bg-resume-undelivered-'));
-    const ctx = testAgent(homeDirServices(homeDir), { autoConfigure: false, persistence });
+    const ctx = resumeAgent(homeDirServices(homeDir), { autoConfigure: false, persistence });
+    const writeStarted = deferred();
+    const releaseWrite = deferred();
+    const lifecycle: string[] = [];
+    let closing: Promise<void> | undefined;
     try {
       const backgroundPersistence = createAgentTaskPersistence(homeDir);
       await backgroundPersistence.appendTaskOutput('agent-new00000', 'newly delivered summary');
@@ -748,8 +787,21 @@ describe('Agent resume', () => {
 
       await ctx.restorePersisted();
 
+      const documents = ctx.get(IAtomicDocumentStore);
+      const set = documents.set.bind(documents);
+      const { metaScope } = ctx.get(ISessionContext);
+      vi.spyOn(documents, 'set').mockImplementation(async (scope, key, value) => {
+        if (scope === metaScope && key === 'state.json' && (value as { lastTurnReason?: string }).lastTurnReason !== undefined) {
+          writeStarted.resolve();
+          await releaseWrite.promise;
+          await set(scope, key, value);
+          lifecycle.push('metadata persisted');
+          return;
+        }
+        await set(scope, key, value);
+      });
+
       expect(steer).not.toHaveBeenCalled();
-      ctx.mockNextResponse({ type: 'text', text: 'Fresh response.' });
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Fresh prompt' }] });
       await ctx.untilTurnEnd();
       expect(
@@ -772,8 +824,28 @@ describe('Agent resume', () => {
           }),
         }),
       );
+
+      await writeStarted.promise;
+      const agentDisposed = deferred();
+      const agentServices = ctx.get(IInstantiationService);
+      const disposeAgent = agentServices.disposeAsync.bind(agentServices);
+      vi.spyOn(agentServices, 'disposeAsync').mockImplementationOnce(async () => {
+        await disposeAgent();
+        agentDisposed.resolve();
+      });
+      closing = ctx.dispose().then(() => {
+        lifecycle.push('disposed');
+      });
+      await Promise.race([agentDisposed.promise, closing]);
+      releaseWrite.resolve();
+      await closing;
+      await drainSessionMetadataWrites();
+      expect(lifecycle).toContain('metadata persisted');
+      expect(lifecycle.at(-1)).toBe('disposed');
     } finally {
-      await ctx.dispose();
+      releaseWrite.resolve();
+      await (closing ?? ctx.dispose());
+      await drainSessionMetadataWrites();
       await rm(homeDir, { recursive: true, force: true });
     }
   });
@@ -813,7 +885,7 @@ describe('Agent resume', () => {
         },
       },
     ] as unknown as WireRecord[]);
-    const ctx = testAgent({ persistence, autoConfigure: false });
+    const ctx = resumeAgent({ persistence, autoConfigure: false });
 
     await ctx.restorePersisted();
 
@@ -849,7 +921,7 @@ describe('Agent resume', () => {
         actor: 'model',
       },
     ] as unknown as WireRecord[]);
-    const ctx = testAgent({ persistence, autoConfigure: false });
+    const ctx = resumeAgent({ persistence, autoConfigure: false });
 
     await ctx.restorePersisted();
 
@@ -883,7 +955,7 @@ describe('Agent resume', () => {
       ] as unknown as WireRecord[],
       false,
     );
-    const ctx = testAgent({ persistence, autoConfigure: false });
+    const ctx = resumeAgent({ persistence, autoConfigure: false });
 
     try {
       await ctx.restorePersisted();
@@ -940,7 +1012,7 @@ describe('Agent resume', () => {
         time: 4_000,
       },
     ] as unknown as WireRecord[]);
-    const ctx = testAgent({ persistence, autoConfigure: false });
+    const ctx = resumeAgent({ persistence, autoConfigure: false });
 
     try {
       await ctx.restorePersisted();
@@ -1090,7 +1162,7 @@ describe('Agent resume', () => {
         time: 4,
       },
     ] as unknown as WireRecord[]);
-    const ctx = testAgent({ persistence, autoConfigure: false });
+    const ctx = resumeAgent({ persistence, autoConfigure: false });
 
     const unexpected: unknown[] = [];
     setUnexpectedErrorHandler((error) => unexpected.push(error));
@@ -1133,7 +1205,7 @@ describe('Agent resume', () => {
       },
       { type: 'context.undo', count: 0.5 },
     ] as unknown as WireRecord[]);
-    const ctx = testAgent({ persistence, autoConfigure: false });
+    const ctx = resumeAgent({ persistence, autoConfigure: false });
 
     try {
       await ctx.restorePersisted();
@@ -1155,6 +1227,176 @@ describe('Agent resume', () => {
         resetUnexpectedErrorHandler();
       }
     }
+  });
+});
+
+const NOTE = '<system>The change is applied; there is no need to Read the file back to check it.</system>';
+const TRUNCATED_NOTE = '<system>Output truncated.</system>';
+const SHAPE_TOOL = 'Shape';
+const TIMED_TOOL = 'mcp__probe__timed';
+const DENIED_TOOL = 'mcp__probe__denied';
+
+const SHAPES: Readonly<Record<string, ExecutableToolResult>> = {
+  text: { output: 'plain output' },
+  withNote: { output: 'Wrote 8 bytes to out.txt', note: NOTE },
+  failedWithNote: { output: 'Permission denied: out.txt', isError: true, note: NOTE },
+  emptyWithNote: { output: '', note: NOTE },
+  empty: { output: '' },
+  partsWithNote: { output: [{ type: 'text', text: 'first part' }, { type: 'text', text: 'second part' }], note: NOTE },
+  failed: { output: 'the tool failed', isError: true },
+  truncated: { output: 'the start of a long output', truncated: true, note: TRUNCATED_NOTE },
+  imageWithNote: {
+    output: [
+      { type: 'text', text: 'here is the picture' },
+      { type: 'image_url', imageUrl: { url: `data:image/png;base64,${ONE_PIXEL_PNG_BASE64}` } },
+    ],
+    note: '<system>Image compressed.</system>',
+  },
+};
+
+const testWithShapes = it.extend<TestkitAgentFixtures>(
+  testkitAgentFixtures(
+    permissionModeServices('yolo'),
+    permissionRulesServices([{ decision: 'deny', scope: 'user', pattern: DENIED_TOOL, reason: 'This test denies it.' }]),
+  ),
+);
+
+const testWithModel = it.extend<ModelFixtures>(modelFixtures({ reportCachedTokens: true }));
+
+function promptCacheProbes(records: readonly TelemetryRecord[]): readonly Record<string, unknown>[] {
+  return records.filter((record) => record.event === 'prompt_cache_probe').map((record) => record.properties ?? {});
+}
+
+function shapeCall(id: string, name: string, shape: string) {
+  return call(name, { shape }, { id });
+}
+
+describe('the first request after a resume', () => {
+  testWithShapes('carries every kind of tool result exactly as the live session sent it', async ({ agent, model }) => {
+    const registry = agent.get(IAgentToolRegistryService);
+    registry.register(shapeTool(SHAPE_TOOL, SHAPES));
+    registry.register(shapeTool(TIMED_TOOL, { withNote: { output: 'timed output', note: TRUNCATED_NOTE }, text: { output: 'timed output' } }));
+    registry.register(shapeTool(DENIED_TOOL, {}));
+    await agent.restorePersisted();
+    model.script(
+      ...[...Object.keys(SHAPES), 'crash'].map((shape, index) => shapeCall(`call_${String(index)}`, SHAPE_TOOL, shape)),
+      shapeCall('call_denied', DENIED_TOOL, 'text'),
+      batch(
+        shapeCall('call_timed_note', TIMED_TOOL, 'withNote'),
+        shapeCall('call_timed_text', TIMED_TOOL, 'text'),
+        shapeCall('call_batch_note', SHAPE_TOOL, 'withNote'),
+      ),
+      say('Every shape came back.'),
+    );
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Return every shape.' }] });
+    await agent.untilTurnEnd();
+
+    expect(model.requests('main').at(-1)?.texts('tool').join('\n')).toContain('Wrote 8 bytes to out.txt');
+    await agent.expectResumeMatches();
+  });
+
+  testWithShapes('keeps a parallel batch in the order the model sent it when one of its calls is denied', async ({ agent, model }) => {
+    const registry = agent.get(IAgentToolRegistryService);
+    registry.register(shapeTool(SHAPE_TOOL, SHAPES));
+    registry.register(shapeTool(TIMED_TOOL, { text: { output: 'timed output' } }));
+    registry.register(shapeTool(DENIED_TOOL, {}));
+    await agent.restorePersisted();
+    model.script(
+      batch(
+        shapeCall('call_first', TIMED_TOOL, 'text'),
+        shapeCall('call_denied', DENIED_TOOL, 'text'),
+        shapeCall('call_last', SHAPE_TOOL, 'withNote'),
+      ),
+      say('The batch came back.'),
+    );
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Run the batch.' }] });
+    await agent.untilTurnEnd();
+
+    expect(model.requests('main').at(-1)?.texts('tool').join('\n')).toContain('was denied by permission rule');
+    await agent.expectResumeMatches();
+  });
+
+  testWithShapes('carries every combination of output, note, error and wall time exactly as the live session sent it', async ({ agent, model }) => {
+    const combinations = toolResultCombinations();
+    const registry = agent.get(IAgentToolRegistryService);
+    registry.register(shapeTool(SHAPE_TOOL, combinations));
+    registry.register(shapeTool(TIMED_TOOL, combinations));
+    await agent.restorePersisted();
+    const shapes = Object.keys(combinations);
+    model.script(
+      ...shapes.map((shape, index) => shapeCall(`call_${String(index)}`, SHAPE_TOOL, shape)),
+      ...shapes.map((shape, index) => shapeCall(`call_timed_${String(index)}`, TIMED_TOOL, shape)),
+      say('Every combination came back.'),
+    );
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Return every combination.' }] });
+    await agent.untilTurnEnd();
+
+    expect(model.requests('main').at(-1)?.view.messages.filter((message) => message.role === 'tool')).toHaveLength(shapes.length * 2);
+    await agent.expectResumeMatches();
+  });
+
+  testWithShapes('keeps every combination of tool result on the prefix when the resumed session compacts', async ({ agent, model }) => {
+    const combinations = toolResultCombinations();
+    agent.get(IAgentToolRegistryService).register(shapeTool(SHAPE_TOOL, combinations));
+    await agent.restorePersisted();
+    const shapes = Object.keys(combinations);
+    model.script(
+      ...shapes.map((shape, index) => shapeCall(`call_${String(index)}`, SHAPE_TOOL, shape)),
+      say('Every combination came back.'),
+    );
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Return every combination.' }] });
+    await agent.untilTurnEnd();
+
+    const resumed = await agent.resumeFromWire();
+    try {
+      model.lane('compaction').script(say('Summary of every combination.'));
+      const compacted = resumed.once('compaction.completed');
+      await resumed.rpc.beginCompaction({});
+      await compacted;
+    } finally {
+      await resumed.dispose();
+    }
+
+    expect(model.requests('compaction')).toHaveLength(1);
+  });
+
+  testWithModel('reports how much of the prompt cache it reads, once per resume', async ({ model }) => {
+    const persistence = new RecordingAgentPersistence([]);
+    const liveTelemetry: TelemetryRecord[] = [];
+    const live = createTestAgent({ model, persistence, telemetry: recordingTelemetry(liveTelemetry) });
+    const beforeFirstRequest = Date.now();
+    try {
+      model.script(say('The plan is ready.'));
+      await live.rpc.prompt({ input: [{ type: 'text', text: 'Plan the trip.' }] });
+      await live.untilTurnEnd();
+    } finally {
+      await live.dispose();
+    }
+
+    const resumedTelemetry: TelemetryRecord[] = [];
+    const resumed = createTestAgent({
+      model,
+      persistence: new RecordingAgentPersistence(persistence.records),
+      telemetry: recordingTelemetry(resumedTelemetry),
+    });
+    try {
+      await resumed.restorePersisted();
+      model.script(say('The hotel is booked.'), say('The train is booked.'));
+      await resumed.rpc.prompt({ input: [{ type: 'text', text: 'Book the hotel.' }] });
+      await resumed.untilTurnEnd();
+      await resumed.rpc.prompt({ input: [{ type: 'text', text: 'Book the train.' }] });
+      await resumed.untilTurnEnd();
+    } finally {
+      await resumed.dispose();
+    }
+
+    expect(promptCacheProbes(liveTelemetry)).toEqual([]);
+    const probes = promptCacheProbes(resumedTelemetry);
+    expect(probes).toHaveLength(1);
+    expect(probes[0]).toMatchObject({ source: 'resume', turn_id: 1 });
+    expect(probes[0]?.['input_cache_read']).toBeGreaterThan(0);
+    expect(probes[0]?.['gap_ms']).toBeGreaterThanOrEqual(0);
+    expect(probes[0]?.['gap_ms']).toBeLessThanOrEqual(Date.now() - beforeFirstRequest);
   });
 });
 
@@ -1514,6 +1756,13 @@ function goalContinuationResumeHistory(): WireRecord[] {
   ];
 }
 
+
+function findWireEvent(
+  ctxEvents: readonly { type: string; event: string; args: unknown }[],
+  event: string,
+) {
+  return ctxEvents.find((entry) => entry.type === '[wire]' && entry.event === event);
+}
 
 function findRpcEvent(
   ctxEvents: readonly { type: string; event: string; args: unknown }[],
