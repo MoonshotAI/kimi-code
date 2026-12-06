@@ -46,6 +46,11 @@ apps/vis/server/src/lib/import-store.ts:readFile 2
 apps/vis/server/src/lib/session-store.ts:readFile 3
 apps/vis/server/src/lib/task-store.ts:readFile 1
 apps/vis/server/src/routes/blobs.ts:readFile 1
+# `migration-legacy` runs in the VS Code extension host, which is Node:
+# `apps/vscode/src/migration/legacy-migration.manager.ts` calls
+# `detectMigration` and `runMigration` in-process, and every module below is
+# reachable from those two entry points, so the `Bun` global does not exist on
+# that path.
 packages/migration-legacy/src/detect.ts:readFile 2
 packages/migration-legacy/src/marker.ts:readFile 1
 packages/migration-legacy/src/migration-errors-log.ts:readFile 1
