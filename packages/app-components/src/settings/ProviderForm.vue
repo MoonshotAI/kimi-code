@@ -8,6 +8,7 @@ import {
   buildAddProviderInput,
   buildUpdateProviderInput,
   catalogModelToRow,
+  defaultModelsFetchImpl,
   emptyModelRow,
   fetchProviderModels,
   importedProviderDisplayName,
@@ -256,6 +257,7 @@ async function runFetchModels(): Promise<void> {
       baseUrl: form.baseUrl,
       apiKey: form.apiKey,
       ...(caCert !== '' ? { caCert } : {}),
+      impl: defaultModelsFetchImpl(client),
     });
     if (seq !== fetchSeq) return;
     if (!result.ok) {

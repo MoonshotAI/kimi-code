@@ -1,9 +1,15 @@
-
-import type { ToolMedia } from '../client/types';
-import type { AppNoticeCopyLink, AppNoticeDetail, AppNoticePosition } from '../contracts';
-import type { ConversationFrame, ConversationTurnsPage } from '../conversation/types';
-import type { RcDeviceList } from '../lib/rcDevicesApi';
-import type { UiPreferenceOperation } from '@moonshot-ai/kimi-code-product/ui-preferences';
+import type { ToolMedia } from "../client/types";
+import type {
+  AppNoticeCopyLink,
+  AppNoticeDetail,
+  AppNoticePosition,
+} from "../contracts";
+import type {
+  ConversationFrame,
+  ConversationTurnsPage,
+} from "../conversation/types";
+import type { RcDeviceList } from "../lib/rcDevicesApi";
+import type { UiPreferenceOperation } from "@moonshot-ai/kimi-code-product/ui-preferences";
 
 export interface AppUiPreferences {
   readonly revision: number;
@@ -12,7 +18,7 @@ export interface AppUiPreferences {
 
 export interface AgentRef {
   readonly agentId: string;
-  readonly role?: 'child' | 'member';
+  readonly role?: "child" | "member";
 }
 
 export interface Page<T> {
@@ -26,7 +32,7 @@ export interface PageRequest {
   pageSize?: number;
 }
 
-export type AppNoticeSeverity = 'info' | 'success' | 'warning' | 'error';
+export type AppNoticeSeverity = "info" | "success" | "warning" | "error";
 
 export interface AppNotice {
   severity: AppNoticeSeverity;
@@ -72,9 +78,10 @@ export interface AppSessionUsage {
   turnCount: number;
 }
 
-export type AppClientKind = 'desktop' | 'desktop/rc' | 'cli' | 'cli/web' | 'cli/rc' | 'vscode' | 'acp';
+export type AppClientKind =
+  "desktop" | "desktop/rc" | "cli" | "cli/web" | "cli/rc" | "vscode" | "acp";
 
-export type AppVisibilityClientKind = 'desktop' | 'cli' | 'vscode' | 'acp';
+export type AppVisibilityClientKind = "desktop" | "cli" | "vscode" | "acp";
 
 export interface AppSession {
   id: string;
@@ -83,8 +90,8 @@ export interface AppSession {
   updatedAt: string;
   busy: boolean;
   mainTurnActive?: boolean;
-  pendingInteraction?: 'none' | 'approval' | 'question';
-  lastTurnReason?: 'completed' | 'cancelled' | 'failed';
+  pendingInteraction?: "none" | "approval" | "question";
+  lastTurnReason?: "completed" | "cancelled" | "failed";
   archived: boolean;
   archivedAt?: string;
   lastPrompt?: string;
@@ -94,7 +101,11 @@ export interface AppSession {
   messageCount: number;
   workspaceId?: string;
   parentSessionId?: string;
-  pullRequest?: { number: number; state: 'open' | 'closed' | 'merged'; url: string } | null;
+  pullRequest?: {
+    number: number;
+    state: "open" | "closed" | "merged";
+    url: string;
+  } | null;
   hostId?: string;
   worktree?: AppSessionWorktree;
   clientKind?: AppClientKind;
@@ -113,9 +124,11 @@ export interface AppWorktreeSetupRequest {
   useRemote?: boolean;
 }
 
-export type AppWorktreeSetupStepKind = 'fetch' | 'prune' | 'create' | 'changes' | 'include';
+export type AppWorktreeSetupStepKind =
+  "fetch" | "prune" | "create" | "changes" | "include";
 
-export type AppWorktreeSetupStepState = 'pending' | 'running' | 'done' | 'failed' | 'stopped' | 'skipped';
+export type AppWorktreeSetupStepState =
+  "pending" | "running" | "done" | "failed" | "stopped" | "skipped";
 
 export interface AppWorktreeSetupStep {
   kind: AppWorktreeSetupStepKind;
@@ -127,11 +140,7 @@ export interface AppWorktreeSetupStep {
 }
 
 export type AppWorktreeSetupFailureKind =
-  | 'fetch_failed'
-  | 'fetch_timeout'
-  | 'conflict'
-  | 'disk_full'
-  | 'create_failed';
+  "fetch_failed" | "fetch_timeout" | "conflict" | "disk_full" | "create_failed";
 
 export interface AppWorktreeSetupFailure {
   kind: AppWorktreeSetupFailureKind;
@@ -141,15 +150,11 @@ export interface AppWorktreeSetupFailure {
 }
 
 export type AppWorktreeSetupStatus =
-  | 'running'
-  | 'ready'
-  | 'failed'
-  | 'stopped'
-  | 'local';
+  "running" | "ready" | "failed" | "stopped" | "local";
 
 export interface AppWorktreeSetup {
   status: AppWorktreeSetupStatus;
-  purpose: 'create' | 'recreate';
+  purpose: "create" | "recreate";
   request: AppWorktreeSetupRequest;
   steps: AppWorktreeSetupStep[];
   commandsRan: number;
@@ -172,7 +177,7 @@ export interface AppSessionWorktree {
 
 export interface AppWorktreeHeldPrompt {
   promptId: string;
-  kind: 'prompt' | 'skill';
+  kind: "prompt" | "skill";
   createdAt: string;
   content: AppMessageContent[];
   skill?: AppSkillRef;
@@ -201,7 +206,7 @@ export interface AppWorktree {
   workspaceId?: string;
   workspaceName?: string;
   branch?: string;
-  origin: 'product' | 'external';
+  origin: "product" | "external";
   sizeBytes?: number;
   sessions: AppWorktreeSessionRef[];
 }
@@ -214,7 +219,7 @@ export interface AppWorktreeRisk {
   sessions: AppWorktreeSessionRef[];
 }
 
-export type AppGitBranchRemoteSource = 'upstream' | 'same_name';
+export type AppGitBranchRemoteSource = "upstream" | "same_name";
 
 export interface AppGitBranch {
   name: string;
@@ -253,7 +258,7 @@ export interface RemoveWorktreeResult {
   branchDeleted: boolean;
 }
 
-export type WorktreeRemoveFailureReason = 'in_use' | 'session_busy' | 'unknown';
+export type WorktreeRemoveFailureReason = "in_use" | "session_busy" | "unknown";
 
 export interface WorktreeRemoveFailure {
   reason: WorktreeRemoveFailureReason;
@@ -268,10 +273,7 @@ export interface WorktreeLookup {
 }
 
 export type SessionWorktreeAction =
-  | 'retry'
-  | 'cancel'
-  | 'useLocal'
-  | 'recreate';
+  "retry" | "cancel" | "useLocal" | "recreate";
 
 export interface SessionWorktreeRetryInput {
   includeLocalChanges?: boolean;
@@ -283,7 +285,8 @@ export interface DeleteSessionInput {
   deleteBranch?: boolean;
 }
 
-export type DeleteSessionWorktreeOutcomeKind = 'removed' | 'kept_in_use' | 'missing' | 'failed';
+export type DeleteSessionWorktreeOutcomeKind =
+  "removed" | "kept_in_use" | "missing" | "failed";
 
 export interface DeleteSessionWorktreeOutcome {
   outcome: DeleteSessionWorktreeOutcomeKind;
@@ -298,11 +301,12 @@ export interface DeleteSessionResult {
   worktree?: DeleteSessionWorktreeOutcome;
 }
 
-export type SessionActivity = 'idle' | 'turn' | 'background';
+export type SessionActivity = "idle" | "turn" | "background";
 
-export type SessionsSort = 'updated_at_desc' | 'updated_at_asc' | 'created_at_desc';
+export type SessionsSort =
+  "updated_at_desc" | "updated_at_asc" | "created_at_desc";
 
-export type PullRequestStatus = 'found' | 'none' | 'unavailable' | 'failed';
+export type PullRequestStatus = "found" | "none" | "unavailable" | "failed";
 
 export interface GitStatusEntry {
   branch: string;
@@ -321,7 +325,7 @@ export interface GitStatusEntry {
 }
 
 export interface PullRequestResult {
-  pullRequest: GitStatusEntry['pullRequest'];
+  pullRequest: GitStatusEntry["pullRequest"];
   status?: PullRequestStatus;
   error?: string;
 }
@@ -344,7 +348,7 @@ export interface GitStatusBatchResult {
 }
 
 export interface PullRequestBatchResult {
-  results: Record<string, GitStatusEntry['pullRequest']>;
+  results: Record<string, GitStatusEntry["pullRequest"]>;
   statuses: Record<string, { status?: PullRequestStatus; error?: string }>;
   errors: Record<string, GitBatchError>;
 }
@@ -356,12 +360,12 @@ export interface ListSessionsInput extends PageRequest {
   activities?: SessionActivity[];
   updatedAfter?: string;
   updatedBefore?: string;
-  archived?: boolean | 'all';
+  archived?: boolean | "all";
   hasPrompt?: boolean;
   query?: string;
   localOnly?: boolean;
   sort?: SessionsSort;
-  include?: 'git';
+  include?: "git";
   pageToken?: string;
   page?: number;
 }
@@ -392,9 +396,9 @@ export interface ListSessionGroupsInput {
   workspaceIds?: string[];
   busy?: boolean;
   activities?: SessionActivity[];
-  archived?: boolean | 'all';
+  archived?: boolean | "all";
   sort?: SessionsSort;
-  include?: 'git';
+  include?: "git";
   pageSize?: number;
   pageToken?: string;
   page?: number;
@@ -412,7 +416,7 @@ export interface ListSessionIdsInput {
   activities?: SessionActivity[];
   updatedAfter?: string;
   updatedBefore?: string;
-  archived?: boolean | 'all';
+  archived?: boolean | "all";
   hasPrompt?: boolean;
   sort?: SessionsSort;
   pageSize?: number;
@@ -445,7 +449,7 @@ export interface AppWorkspace {
   root: string;
   hostId?: string;
   name: string;
-  kind: 'managed' | 'implicit';
+  kind: "managed" | "implicit";
   additionalDirs: string[];
   lastOpenedAt?: string;
   sessionCount: number;
@@ -465,12 +469,12 @@ export interface FsBrowseResult {
   entries: FsBrowseEntry[];
 }
 
-export type AppMessageRole = 'user' | 'assistant' | 'tool' | 'system';
+export type AppMessageRole = "user" | "assistant" | "tool" | "system";
 
 export type AppMessageContent =
-  | { type: 'text'; text: string; final?: boolean }
+  | { type: "text"; text: string; final?: boolean }
   | {
-      type: 'toolUse';
+      type: "toolUse";
       toolCallId: string;
       toolName: string;
       input: unknown;
@@ -478,32 +482,41 @@ export type AppMessageContent =
       agentRefs?: readonly AgentRef[];
     }
   | {
-      type: 'toolResult';
+      type: "toolResult";
       toolCallId: string;
       output: unknown;
       isError?: boolean;
       interrupted?: boolean;
       media?: ToolMedia;
     }
-  | { type: 'image'; source: ImageSource; name?: string }
-  | { type: 'video'; source: ImageSource; name?: string }
-  | { type: 'file'; fileId: string; name: string; mediaType: string; size: number }
+  | { type: "image"; source: ImageSource; name?: string }
+  | { type: "video"; source: ImageSource; name?: string }
   | {
-      type: 'thinking';
+      type: "file";
+      fileId: string;
+      name: string;
+      mediaType: string;
+      size: number;
+    }
+  | {
+      type: "thinking";
       thinking: string;
       signature?: string;
       startedAt?: string;
       durationMs?: number;
     }
-  | { type: 'unknown'; raw: unknown };
+  | { type: "unknown"; raw: unknown };
 
 export type ImageSource =
-  | { kind: 'url'; url: string }
-  | { kind: 'base64'; mediaType: string; data: string }
-  | { kind: 'file'; fileId: string }
-  | { kind: 'sessionMedia'; fileId: string };
+  | { kind: "url"; url: string }
+  | { kind: "base64"; mediaType: string; data: string }
+  | { kind: "file"; fileId: string }
+  | { kind: "sessionMedia"; fileId: string };
 
-export type AppSkillAttachment = Extract<AppMessageContent, { type: 'text' | 'image' | 'video' | 'file' }>;
+export type AppSkillAttachment = Extract<
+  AppMessageContent,
+  { type: "text" | "image" | "video" | "file" }
+>;
 
 export interface AppSkillActivationOptions {
   metadata?: Record<string, unknown>;
@@ -519,7 +532,7 @@ export interface AppMessage {
   createdAt: string;
   promptId?: string;
   daemonTurnId?: number;
-  daemonTurnState?: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+  daemonTurnState?: "queued" | "running" | "completed" | "failed" | "cancelled";
   userMessageId?: string;
   parentMessageId?: string;
   durationMs?: number;
@@ -527,7 +540,7 @@ export interface AppMessage {
   metadata?: Record<string, unknown>;
 }
 
-export type ThinkingLevel = 'off' | 'on' | (string & {});
+export type ThinkingLevel = "off" | "on" | (string & {});
 
 export interface PromptSubmission {
   promptId?: string;
@@ -536,11 +549,11 @@ export interface PromptSubmission {
   agentId?: string;
   model?: string;
   thinking?: ThinkingLevel;
-  permissionMode?: 'manual' | 'auto' | 'yolo';
+  permissionMode?: "manual" | "auto" | "yolo";
   planMode?: boolean;
   swarmMode?: boolean;
   goalObjective?: string;
-  goalControl?: 'pause' | 'resume' | 'cancel' | 'edit';
+  goalControl?: "pause" | "resume" | "cancel" | "edit";
   skills?: AppSkillRef[];
 }
 
@@ -548,12 +561,12 @@ export interface PromptSubmitResult {
   promptId: string;
   userMessageId: string;
   origin?: unknown;
-  status?: 'running' | 'queued' | 'failed';
+  status?: "running" | "queued" | "failed";
 }
 
-export type ApprovalDecision = 'approved' | 'rejected' | 'cancelled';
+export type ApprovalDecision = "approved" | "rejected" | "cancelled";
 
-export type InteractionOutcome = ApprovalDecision | 'answered' | 'dismissed';
+export type InteractionOutcome = ApprovalDecision | "answered" | "dismissed";
 
 export interface InteractionRespondResult {
   outcome: InteractionOutcome;
@@ -562,7 +575,7 @@ export interface InteractionRespondResult {
 
 export interface ApprovalResponse {
   decision: ApprovalDecision;
-  scope?: 'session';
+  scope?: "session";
   feedback?: string;
   selectedLabel?: string;
 }
@@ -606,26 +619,27 @@ export interface AppQuestionRequest {
 }
 
 export type QuestionAnswer =
-  | { kind: 'single'; optionId: string }
-  | { kind: 'multi'; optionIds: string[] }
-  | { kind: 'other'; text: string }
-  | { kind: 'multiWithOther'; optionIds: string[]; otherText: string }
-  | { kind: 'skipped' };
+  | { kind: "single"; optionId: string }
+  | { kind: "multi"; optionIds: string[] }
+  | { kind: "other"; text: string }
+  | { kind: "multiWithOther"; optionIds: string[]; otherText: string }
+  | { kind: "skipped" };
 
 export interface QuestionResponse {
   answers: Record<string, QuestionAnswer>;
-  method?: 'enter' | 'space' | 'number_key' | 'click';
+  method?: "enter" | "space" | "number_key" | "click";
   note?: string;
 }
 
-export type AppTaskStatus = 'running' | 'completed' | 'failed' | 'cancelled';
-export type AppSubagentPhase = 'queued' | 'working' | 'suspended' | 'completed' | 'failed' | 'cancelled';
+export type AppTaskStatus = "running" | "completed" | "failed" | "cancelled";
+export type AppSubagentPhase =
+  "queued" | "working" | "suspended" | "completed" | "failed" | "cancelled";
 
 export interface AppTask {
   id: string;
   agentId?: string;
   sessionId: string;
-  kind: 'subagent' | 'bash' | 'tool';
+  kind: "subagent" | "bash" | "tool";
   description: string;
   status: AppTaskStatus;
   command?: string;
@@ -646,9 +660,10 @@ export interface AppTask {
 
 export interface SessionTask {
   readonly taskId: string;
-  readonly kind: 'shell' | 'subagent' | 'other';
-  readonly state: 'running' | 'completed' | 'failed' | 'timed_out' | 'killed' | 'lost';
-  readonly phase?: 'working' | 'suspended';
+  readonly kind: "shell" | "subagent" | "other";
+  readonly state:
+    "running" | "completed" | "failed" | "timed_out" | "killed" | "lost";
+  readonly phase?: "working" | "suspended";
   readonly detached: boolean;
   readonly description?: string;
   readonly agentId?: string;
@@ -663,9 +678,9 @@ export interface SessionTask {
   readonly thinkingEffort?: string;
 }
 
-export type AppSessionRatingSurvey = 'session' | 'long_context';
+export type AppSessionRatingSurvey = "session" | "long_context";
 
-export type AppSessionRatingResponse = 'bad' | 'fine' | 'good';
+export type AppSessionRatingResponse = "bad" | "fine" | "good";
 
 export interface AppSessionRatingOffer {
   appearanceId: string;
@@ -673,20 +688,27 @@ export interface AppSessionRatingOffer {
 }
 
 export type AppSessionRatingView =
-  | { phase: 'closed' }
-  | (AppSessionRatingOffer & { phase: 'open' })
-  | (AppSessionRatingOffer & { phase: 'pending' | 'thanks'; response: AppSessionRatingResponse });
+  | { phase: "closed" }
+  | (AppSessionRatingOffer & { phase: "open" })
+  | (AppSessionRatingOffer & {
+      phase: "pending" | "thanks";
+      response: AppSessionRatingResponse;
+    });
 
 export type AppSessionRatingReport =
-  | { op: 'shown' | 'abandon'; appearanceId: string }
-  | { op: 'respond'; appearanceId: string; response: AppSessionRatingResponse | 'dismissed' };
+  | { op: "shown" | "abandon"; appearanceId: string }
+  | {
+      op: "respond";
+      appearanceId: string;
+      response: AppSessionRatingResponse | "dismissed";
+    };
 
 export interface AppAgentState {
-  status: 'idle' | 'running' | 'ended';
+  status: "idle" | "running" | "ended";
   compacting: boolean;
   model?: string;
   thinking?: string;
-  permissionMode?: 'manual' | 'yolo' | 'auto';
+  permissionMode?: "manual" | "yolo" | "auto";
   planMode: boolean;
   swarmMode: boolean;
   towerMode: boolean;
@@ -708,7 +730,7 @@ export interface UpdateSessionInput {
   towerMode?: boolean;
   towerBase?: string;
   goalObjective?: string;
-  goalControl?: 'pause' | 'resume' | 'cancel' | 'edit';
+  goalControl?: "pause" | "resume" | "cancel" | "edit";
   thinking?: string;
 }
 
@@ -719,10 +741,10 @@ export interface AppAgentUsage {
 
 export interface AppTodoItem {
   title: string;
-  status: 'pending' | 'in_progress' | 'done';
+  status: "pending" | "in_progress" | "done";
 }
 
-export type AppGoalStatus = 'active' | 'paused' | 'blocked' | 'complete';
+export type AppGoalStatus = "active" | "paused" | "blocked" | "complete";
 
 export const GOAL_OBJECTIVE_MAX_LENGTH = 4000;
 
@@ -746,7 +768,8 @@ export interface AppGoal {
   };
 }
 
-export type SessionPlanReviewState = 'pending' | 'approved' | 'rejected' | 'cancelled';
+export type SessionPlanReviewState =
+  "pending" | "approved" | "rejected" | "cancelled";
 
 export interface SessionPlanReview {
   state: SessionPlanReviewState;
@@ -763,7 +786,7 @@ export interface SessionPlan {
 
 export interface TurnFileHistoryChange {
   path: string;
-  status: 'added' | 'modified' | 'deleted';
+  status: "added" | "modified" | "deleted";
   additions: number;
   deletions: number;
   binary?: boolean;
@@ -776,7 +799,7 @@ export interface TurnFileHistoryContent {
   binary?: boolean;
 }
 
-export type FsKind = 'file' | 'directory' | 'symlink';
+export type FsKind = "file" | "directory" | "symlink";
 
 export interface FsEntry {
   path: string;
@@ -795,39 +818,78 @@ export interface FsEntry {
 }
 
 export type AppEvent =
-  | { type: 'sessionCreated'; session: AppSession }
-  | { type: 'workspaceCreated'; workspace: AppWorkspace }
-  | { type: 'workspaceUpdated'; workspace: AppWorkspace }
-  | { type: 'workspaceDeleted'; workspaceId: string; root: string }
-  | { type: 'sessionDeleted'; sessionId: string }
-  | { type: 'sessionArchived'; sessionId: string; workspaceId?: string }
-  | { type: 'sessionRestored'; sessionId: string }
+  | { type: "sessionCreated"; session: AppSession }
+  | { type: "workspaceCreated"; workspace: AppWorkspace }
+  | { type: "workspaceUpdated"; workspace: AppWorkspace }
+  | { type: "workspaceDeleted"; workspaceId: string; root: string }
+  | { type: "sessionDeleted"; sessionId: string }
+  | { type: "sessionArchived"; sessionId: string; workspaceId?: string }
+  | { type: "sessionRestored"; sessionId: string }
   | {
-      type: 'sessionWorkChanged';
+      type: "sessionWorkChanged";
       sessionId: string;
       busy: boolean;
       mainTurnActive?: boolean;
-      pendingInteraction?: 'none' | 'approval' | 'question';
-      lastTurnReason?: 'completed' | 'cancelled' | 'failed';
+      pendingInteraction?: "none" | "approval" | "question";
+      lastTurnReason?: "completed" | "cancelled" | "failed";
       session?: AppSession;
     }
-  | { type: 'sessionMetaUpdated'; sessionId: string; title?: string; lastPrompt?: string }
-  | { type: 'approvalRequested'; sessionId: string; approval: AppApprovalRequest }
-  | { type: 'questionRequested'; sessionId: string; question: AppQuestionRequest }
-  | { type: 'interactionEnded'; sessionId: string; interactionId: string; kind: 'approval' | 'question'; outcome: InteractionOutcome; feedback?: string; selectedLabel?: string }
-  | { type: 'interactionsReset'; sessionId: string }
-  | { type: 'configChanged'; changedFields: string[]; config: AppConfig; warnings?: readonly { domain?: string; message: string }[] }
-  | { type: 'pluginsChanged' }
-  | { type: 'capabilityChanged'; capabilityId: string; install: AppCapabilityInstallProgress }
-  | { type: 'hostsChanged'; hosts: AppHost[] }
-  | { type: 'uiPreferencesChanged'; revision: number; changed: Record<string, unknown> }
   | {
-      type: 'modelCatalogChanged';
-      changed: { providerId: string; providerName: string; added: number; removed: number }[];
+      type: "sessionMetaUpdated";
+      sessionId: string;
+      title?: string;
+      lastPrompt?: string;
+    }
+  | {
+      type: "approvalRequested";
+      sessionId: string;
+      approval: AppApprovalRequest;
+    }
+  | {
+      type: "questionRequested";
+      sessionId: string;
+      question: AppQuestionRequest;
+    }
+  | {
+      type: "interactionEnded";
+      sessionId: string;
+      interactionId: string;
+      kind: "approval" | "question";
+      outcome: InteractionOutcome;
+      feedback?: string;
+      selectedLabel?: string;
+    }
+  | { type: "interactionsReset"; sessionId: string }
+  | {
+      type: "configChanged";
+      changedFields: string[];
+      config: AppConfig;
+      warnings?: readonly { domain?: string; message: string }[];
+    }
+  | { type: "pluginsChanged" }
+  | {
+      type: "capabilityChanged";
+      capabilityId: string;
+      install: AppCapabilityInstallProgress;
+    }
+  | { type: "hostsChanged"; hosts: AppHost[] }
+  | {
+      type: "uiPreferencesChanged";
+      revision: number;
+      changed: Record<string, unknown>;
+    }
+  | {
+      type: "modelCatalogChanged";
+      changed: {
+        providerId: string;
+        providerName: string;
+        added: number;
+        removed: number;
+      }[];
       unchanged: string[];
       failed: { provider: string; reason: string }[];
     }
-  | { type: 'unknown'; raw: unknown };
+  | { type: "unknown"; raw: unknown };
 
 export interface AgentTurnsQuery {
   beforeOrdinal?: number;
@@ -838,15 +900,33 @@ export interface KimiEventHandlers {
   onEvent(event: AppEvent, meta: KimiEventMeta): void;
   onError(code: number, msg: string, fatal: boolean): void;
   onConnectionChange(connected: boolean, hostId?: string): void;
-  onConversation?(sessionId: string, agentId: string, frame: ConversationFrame): void;
+  onConversation?(
+    sessionId: string,
+    agentId: string,
+    frame: ConversationFrame,
+  ): void;
   onConversationFailed?(sessionId: string, code: number, msg: string): void;
-  onTaskList?(sessionId: string, agentId: string, tasks: readonly SessionTask[]): void;
+  onTaskList?(
+    sessionId: string,
+    agentId: string,
+    tasks: readonly SessionTask[],
+  ): void;
   onTask?(sessionId: string, agentId: string, task: SessionTask): void;
   onAgentState?(sessionId: string, agentId: string, state: AppAgentState): void;
   onAgentUsage?(sessionId: string, agentId: string, usage: AppAgentUsage): void;
   onAgentGoal?(sessionId: string, agentId: string, goal: AppGoal | null): void;
-  onAgentTodos?(sessionId: string, agentId: string, todos: readonly AppTodoItem[]): void;
-  onTaskOutput?(sessionId: string, agentId: string, taskId: string, offset: number, text: string): void;
+  onAgentTodos?(
+    sessionId: string,
+    agentId: string,
+    todos: readonly AppTodoItem[],
+  ): void;
+  onTaskOutput?(
+    sessionId: string,
+    agentId: string,
+    taskId: string,
+    offset: number,
+    text: string,
+  ): void;
   onTaskOutputFailed?(sessionId: string, agentId: string, taskId: string): void;
 }
 
@@ -865,8 +945,16 @@ export interface KimiEventConnection {
   unsubscribeConversation(sessionId: string, agentIds?: string[]): void;
   watchTaskOutput(sessionId: string, agentId: string, taskId: string): void;
   unwatchTaskOutput(sessionId: string, agentId: string, taskId: string): void;
-  stopTask(sessionId: string, agentId: string, taskId: string): Promise<TaskCommandResult>;
-  backgroundTask(sessionId: string, agentId: string, taskId: string): Promise<TaskCommandResult>;
+  stopTask(
+    sessionId: string,
+    agentId: string,
+    taskId: string,
+  ): Promise<TaskCommandResult>;
+  backgroundTask(
+    sessionId: string,
+    agentId: string,
+    taskId: string,
+  ): Promise<TaskCommandResult>;
   health(): { connected: boolean; open: boolean; stale: boolean };
   reconnect(): void;
   close(): void;
@@ -891,7 +979,7 @@ export interface AppProvider {
   caCert?: string;
   defaultModel?: string;
   hasApiKey: boolean;
-  status: 'connected' | 'error' | 'unconfigured';
+  status: "connected" | "error" | "unconfigured";
   models?: string[];
 }
 
@@ -910,7 +998,7 @@ export interface ProviderRefreshResult {
   failed: Array<{ provider: string; reason: string }>;
 }
 
-export type ProviderModelProtocol = 'anthropic' | 'openai' | 'openai_responses';
+export type ProviderModelProtocol = "anthropic" | "openai" | "openai_responses";
 
 export interface AddProviderModelInput {
   model: string;
@@ -1012,21 +1100,21 @@ export interface AppHostDefinition {
 }
 
 export type AppHostConnectFailure =
-  | 'host_not_found'
-  | 'connection_refused'
-  | 'host_unreachable'
-  | 'connect_timeout'
-  | 'authentication_failed'
-  | 'host_key_changed'
-  | 'executor_not_found'
-  | 'executor_outdated'
-  | 'remote_busy'
-  | 'remote_start_failed'
-  | 'unknown';
+  | "host_not_found"
+  | "connection_refused"
+  | "host_unreachable"
+  | "connect_timeout"
+  | "authentication_failed"
+  | "host_key_changed"
+  | "executor_not_found"
+  | "executor_outdated"
+  | "remote_busy"
+  | "remote_start_failed"
+  | "unknown";
 
 export interface AppHost extends AppHostDefinition {
   id: string;
-  status: 'pending' | 'connecting' | 'ready' | 'disconnected';
+  status: "pending" | "connecting" | "ready" | "disconnected";
   remoteVersion?: string;
   connectError?: string;
   connectFailure?: AppHostConnectFailure;
@@ -1056,7 +1144,7 @@ export interface AppProviderCopyResult {
   providers: string[];
 }
 
-export type ExperimentalProfile = 'cli' | 'desktop';
+export type ExperimentalProfile = "cli" | "desktop";
 
 export interface AppExperimentalConfig {
   cli?: Record<string, boolean>;
@@ -1091,7 +1179,7 @@ export interface AppConfig {
   experimental?: AppExperimentalConfig;
   telemetry?: boolean;
   disableFeedbackSurvey?: boolean;
-  updateChannel?: 'latest' | 'canary' | 'stable';
+  updateChannel?: "latest" | "canary" | "stable";
   raw?: Record<string, unknown>;
   warnings?: readonly { domain?: string; message: string }[];
 }
@@ -1110,13 +1198,14 @@ export interface AppSkill {
   workspaceDir?: string;
 }
 
-export type AppCapabilityId = 'kimi-cu' | 'kimi-webbridge';
+export type AppCapabilityId = "kimi-cu" | "kimi-webbridge";
 
-export type AppCapabilityReadiness = 'not_installed' | 'partial' | 'ready' | 'unsupported';
+export type AppCapabilityReadiness =
+  "not_installed" | "partial" | "ready" | "unsupported";
 
 export interface AppCapabilityStep {
   id: string;
-  state: 'ok' | 'missing' | 'failed';
+  state: "ok" | "missing" | "failed";
   detail?: string;
   optional?: boolean;
 }
@@ -1127,7 +1216,7 @@ export interface AppCapabilityInstallProgress {
   percent?: number;
   error?: string;
   note?: string;
-  confirmationRequired?: 'stop-processes';
+  confirmationRequired?: "stop-processes";
 }
 
 export interface AppCapabilityInstallOptions {
@@ -1146,9 +1235,9 @@ export interface AppCapabilityStatus {
   install: AppCapabilityInstallProgress;
 }
 
-export type AppPluginSource = 'local-path' | 'zip-url' | 'github';
+export type AppPluginSource = "local-path" | "zip-url" | "github";
 
-export type AppPluginOrigin = 'marketplace' | 'custom' | 'unknown';
+export type AppPluginOrigin = "marketplace" | "custom" | "unknown";
 
 export interface AppPluginSummary {
   id: string;
@@ -1158,7 +1247,7 @@ export interface AppPluginSummary {
   longDescription?: string;
   version?: string;
   enabled: boolean;
-  state: 'ok' | 'error';
+  state: "ok" | "error";
   skillCount: number;
   mcpServerCount: number;
   enabledMcpServerCount: number;
@@ -1186,7 +1275,7 @@ export interface AppPluginMcpServerInfo {
   iconUrl?: string;
   runtimeName: string;
   enabled: boolean;
-  transport: 'stdio' | 'http' | 'sse';
+  transport: "stdio" | "http" | "sse";
   command?: string;
   args?: string[];
   cwd?: string;
@@ -1201,12 +1290,12 @@ export interface AppPluginCapabilities {
 }
 
 export type AppMcpAuthState =
-  | 'not-applicable'
-  | 'bearer-token'
-  | 'oauth-required'
-  | 'oauth-authorized'
-  | 'oauth-expired'
-  | 'unavailable';
+  | "not-applicable"
+  | "bearer-token"
+  | "oauth-required"
+  | "oauth-authorized"
+  | "oauth-expired"
+  | "unavailable";
 
 export interface AppMcpAuthStatus {
   name: string;
@@ -1214,14 +1303,18 @@ export interface AppMcpAuthStatus {
 }
 
 export type AppMcpServerLocator =
-  | { source: 'global'; name: string }
-  | { source: 'plugin'; pluginId: string; serverName: string };
+  | { source: "global"; name: string }
+  | { source: "plugin"; pluginId: string; serverName: string };
 
 export type AppMcpAuthBeginResult =
-  | { status: 'authorization-required'; flowId: string; authorizationUrl: string }
-  | { status: 'already-authorized' };
+  | {
+      status: "authorization-required";
+      flowId: string;
+      authorizationUrl: string;
+    }
+  | { status: "already-authorized" };
 
-export type AppPluginTier = 'official' | 'curated' | 'third-party';
+export type AppPluginTier = "official" | "curated" | "third-party";
 
 export interface AppPluginMarketplaceEntry {
   id: string;
@@ -1256,7 +1349,7 @@ export interface AppPluginMarketplaceEntry {
 export interface AppSessionWarning {
   code: string;
   message: string;
-  severity: 'info' | 'warning' | 'error';
+  severity: "info" | "warning" | "error";
 }
 
 export interface MediaBlobOptions {
@@ -1272,30 +1365,42 @@ export interface ReadRequestOptions {
 
 export type CreateFeedbackInput =
   | {
-    kind: 'global';
-    source: 'user_menu' | 'sidebar' | 'command' | 'menu';
-    category: 'bug' | 'suggestion' | 'other';
-    content: string;
-    session_id?: string;
-    client?: 'desktop' | 'web';
-    upload_session?: boolean;
-    upload_logs?: boolean;
-  }
-  | { kind: 'turn'; session_id: string; turn_id: string; reply_id: string; rating: 'up' | 'down'; client?: 'desktop' | 'web' };
+      kind: "global";
+      source: "user_menu" | "sidebar" | "command" | "menu";
+      category: "bug" | "suggestion" | "other";
+      content: string;
+      session_id?: string;
+      client?: "desktop" | "web";
+      upload_session?: boolean;
+      upload_logs?: boolean;
+    }
+  | {
+      kind: "turn";
+      session_id: string;
+      turn_id: string;
+      reply_id: string;
+      rating: "up" | "down";
+      client?: "desktop" | "web";
+    };
 
 export type UpdateFeedbackInput =
-  | { kind: 'details'; reasons: string[]; content?: string; upload_session?: boolean }
-  | { kind: 'cancel' };
+  | {
+      kind: "details";
+      reasons: string[];
+      content?: string;
+      upload_session?: boolean;
+    }
+  | { kind: "cancel" };
 
 export interface FeedbackAttachmentInput {
-  kind: 'media' | 'diagnostics';
+  kind: "media" | "diagnostics";
   file: Blob;
   fileName: string;
 }
 
 export interface RemoteControlStatus {
   enabled: boolean;
-  state: 'off' | 'starting' | 'on' | 'stopping';
+  state: "off" | "starting" | "on" | "stopping";
   url?: string;
   device_id?: string;
   device_name?: string;
@@ -1312,7 +1417,7 @@ export interface RemoteControlStatus {
 export interface ServerExperimentalBeta {
   profile: ExperimentalProfile;
   enabled: boolean;
-  source: 'env' | 'config' | 'default';
+  source: "env" | "config" | "default";
   env: string;
   configValue?: boolean;
 }
@@ -1321,12 +1426,12 @@ export interface ServerExperimentalFeature {
   id: string;
   title: string;
   description: string;
-  stage: 'experimental' | 'beta' | 'ga';
-  effectTiming: 'immediate' | 'next-session' | 'restart';
+  stage: "experimental" | "beta" | "ga";
+  effectTiming: "immediate" | "next-session" | "restart";
   env: string;
   enabled: boolean;
   active: boolean;
-  source: 'env' | 'master-env' | 'beta-config' | 'config' | 'default';
+  source: "env" | "master-env" | "beta-config" | "config" | "default";
   configValue?: boolean;
 }
 
@@ -1342,24 +1447,24 @@ export interface ServerMeta {
   experimentalFlags: Record<string, boolean>;
   experimentalBeta?: ServerExperimentalBeta;
   experimentalFeatures?: ServerExperimentalFeature[];
-  backend: 'v1' | 'v2';
+  backend: "v1" | "v2";
   webTitle: string;
 }
 
 export type PromptPredictionCancelReason =
-  | 'input'
-  | 'escape'
-  | 'new_turn'
-  | 'session'
-  | 'dialog'
-  | 'queue'
-  | 'submit'
-  | 'visibility'
-  | 'shutdown';
+  | "input"
+  | "escape"
+  | "new_turn"
+  | "session"
+  | "dialog"
+  | "queue"
+  | "submit"
+  | "visibility"
+  | "shutdown";
 
 export interface KimiWebApi {
   dispose(): void;
-  getHealth(): Promise<{ status: 'ok'; uptimeSec: number }>;
+  getHealth(): Promise<{ status: "ok"; uptimeSec: number }>;
   getMeta(): Promise<ServerMeta>;
   getRemoteControlStatus(): Promise<RemoteControlStatus>;
   setRemoteControlEnabled(enabled: boolean): Promise<RemoteControlStatus>;
@@ -1367,36 +1472,84 @@ export interface KimiWebApi {
   renameRemoteControlDevice(deviceId: string, alias: string): Promise<void>;
   deactivateRemoteControlDevice(deviceId: string): Promise<void>;
   deleteRemoteControlDevice(deviceId: string): Promise<void>;
-  listSessions(input?: ListSessionsInput, options?: ReadRequestOptions): Promise<SessionsPage>;
+  listSessions(
+    input?: ListSessionsInput,
+    options?: ReadRequestOptions,
+  ): Promise<SessionsPage>;
   listSessionIds(input?: ListSessionIdsInput): Promise<SessionIdsPage>;
-  listSessionGroups(input?: ListSessionGroupsInput, options?: ReadRequestOptions): Promise<SessionGroupsPage>;
-  createSession(input: { title?: string; cwd?: string; model?: string; workspaceId?: string; planMode?: boolean; worktree?: AppWorktreeSetupRequest }): Promise<AppSession>;
-  getSession(sessionId: string, options?: ReadRequestOptions): Promise<AppSession>;
-  updateSession(sessionId: string, input: UpdateSessionInput): Promise<AppSessionProfileUpdate>;
-  evaluateSessionRating(sessionId: string, turnId: string): Promise<AppSessionRatingOffer | null>;
-  reportSessionRating(sessionId: string, report: AppSessionRatingReport): Promise<void>;
+  listSessionGroups(
+    input?: ListSessionGroupsInput,
+    options?: ReadRequestOptions,
+  ): Promise<SessionGroupsPage>;
+  createSession(input: {
+    title?: string;
+    cwd?: string;
+    model?: string;
+    workspaceId?: string;
+    planMode?: boolean;
+    worktree?: AppWorktreeSetupRequest;
+  }): Promise<AppSession>;
+  getSession(
+    sessionId: string,
+    options?: ReadRequestOptions,
+  ): Promise<AppSession>;
+  updateSession(
+    sessionId: string,
+    input: UpdateSessionInput,
+  ): Promise<AppSessionProfileUpdate>;
+  evaluateSessionRating(
+    sessionId: string,
+    turnId: string,
+  ): Promise<AppSessionRatingOffer | null>;
+  reportSessionRating(
+    sessionId: string,
+    report: AppSessionRatingReport,
+  ): Promise<void>;
   createFeedback(input: CreateFeedbackInput): Promise<{ feedback_id: number }>;
-  updateFeedback(feedbackId: number, input: UpdateFeedbackInput, sessionId?: string): Promise<{ feedback_id: number }>;
-  uploadFeedbackAttachment(feedbackId: number, input: FeedbackAttachmentInput, signal?: AbortSignal): Promise<{ upload_id: number }>;
-  uploadFeedbackSession(feedbackId: number, sessionId: string, signal?: AbortSignal, globalFeedback?: { hostId?: string }): Promise<{ upload_id: number }>;
+  updateFeedback(
+    feedbackId: number,
+    input: UpdateFeedbackInput,
+    sessionId?: string,
+  ): Promise<{ feedback_id: number }>;
+  uploadFeedbackAttachment(
+    feedbackId: number,
+    input: FeedbackAttachmentInput,
+    signal?: AbortSignal,
+  ): Promise<{ upload_id: number }>;
+  uploadFeedbackSession(
+    feedbackId: number,
+    sessionId: string,
+    signal?: AbortSignal,
+    globalFeedback?: { hostId?: string },
+  ): Promise<{ upload_id: number }>;
   getTurnFileChanges(
     sessionId: string,
     turnNumber: number,
     options?: ReadRequestOptions,
-  ): Promise<TurnFileHistoryChange[] | 'unrecorded'>;
+  ): Promise<TurnFileHistoryChange[] | "unrecorded">;
   getTurnFileContent(
     sessionId: string,
     turnNumber: number,
     path: string,
-    phase?: 'start' | 'end',
+    phase?: "start" | "end",
   ): Promise<TurnFileHistoryContent | null>;
-  getSessionWarnings(sessionId: string, options?: ReadRequestOptions): Promise<AppSessionWarning[]>;
+  getSessionWarnings(
+    sessionId: string,
+    options?: ReadRequestOptions,
+  ): Promise<AppSessionWarning[]>;
   archiveSession(sessionId: string): Promise<{ archived: true }>;
   restoreSession(sessionId: string): Promise<AppSession>;
   reloadSession(sessionId: string): Promise<AppSession>;
   takeoverSessionLock(sessionId: string): Promise<void>;
-  deleteSession(sessionId: string, input?: DeleteSessionInput): Promise<DeleteSessionResult>;
-  sessionWorktreeAction(sessionId: string, action: SessionWorktreeAction, input?: SessionWorktreeRetryInput): Promise<AppSession>;
+  deleteSession(
+    sessionId: string,
+    input?: DeleteSessionInput,
+  ): Promise<DeleteSessionResult>;
+  sessionWorktreeAction(
+    sessionId: string,
+    action: SessionWorktreeAction,
+    input?: SessionWorktreeRetryInput,
+  ): Promise<AppSession>;
   archiveSessions(ids: string[]): Promise<BatchSessionResponse>;
   restoreSessions(ids: string[]): Promise<BatchSessionResponse>;
   getAgentTurns(
@@ -1410,85 +1563,344 @@ export interface KimiWebApi {
     webLog?: string,
     options?: { desktop?: boolean },
   ): Promise<{ blob: Blob; fileName: string }>;
-  submitPrompt(sessionId: string, input: PromptSubmission): Promise<PromptSubmitResult>;
-  steerPrompt(sessionId: string, input: PromptSubmission): Promise<PromptSubmitResult>;
-  steerPrompts(sessionId: string, promptIds: string[]): Promise<{ steered: boolean; promptIds: string[] }>;
-  abortPrompt(sessionId: string, promptId: string): Promise<{ aborted: boolean }>;
-  cancelSession(sessionId: string, options?: { agentId?: string; includeBackground?: boolean }): Promise<{ cancelled: boolean }>;
+  submitPrompt(
+    sessionId: string,
+    input: PromptSubmission,
+  ): Promise<PromptSubmitResult>;
+  steerPrompt(
+    sessionId: string,
+    input: PromptSubmission,
+  ): Promise<PromptSubmitResult>;
+  steerPrompts(
+    sessionId: string,
+    promptIds: string[],
+  ): Promise<{ steered: boolean; promptIds: string[] }>;
+  abortPrompt(
+    sessionId: string,
+    promptId: string,
+  ): Promise<{ aborted: boolean }>;
+  cancelSession(
+    sessionId: string,
+    options?: { agentId?: string; includeBackground?: boolean },
+  ): Promise<{ cancelled: boolean }>;
   continueSession(sessionId: string): Promise<{ continued: true }>;
   compactSession(sessionId: string, instruction?: string): Promise<void>;
-  undoSession(sessionId: string, turnId: string, agentId?: string): Promise<readonly string[]>;
+  undoSession(
+    sessionId: string,
+    turnId: string,
+    agentId?: string,
+  ): Promise<readonly string[]>;
   generateSessionTitle(
     sessionId: string,
-    input?: { force?: boolean; source?: 'user_prompts' | 'first_turn' | 'digest' },
+    input?: {
+      force?: boolean;
+      source?: "user_prompts" | "first_turn" | "digest";
+    },
   ): Promise<string | null>;
-  forkSession(sessionId: string, input?: { title?: string; turnIndex?: number }): Promise<AppSession>;
+  forkSession(
+    sessionId: string,
+    input?: { title?: string; turnIndex?: number },
+  ): Promise<AppSession>;
   startBtw(sessionId: string): Promise<{ agentId: string }>;
   closeAgent(sessionId: string, agentId: string): Promise<{ closed: true }>;
-  predictNextPrompt(sessionId: string, input: { predictionId: string; expectedTurnId: number }): Promise<string | null>;
-  cancelPromptPrediction(sessionId: string, predictionId: string, reason?: PromptPredictionCancelReason): Promise<boolean>;
-  respondApproval(sessionId: string, approvalId: string, response: ApprovalResponse): Promise<InteractionRespondResult>;
-  respondQuestion(sessionId: string, questionId: string, response: QuestionResponse): Promise<InteractionRespondResult>;
-  dismissQuestion(sessionId: string, questionId: string): Promise<InteractionRespondResult>;
-  listSkills(sessionId: string, options?: ReadRequestOptions): Promise<AppSkill[]>;
-  listSkillsForWorkspace(workspaceId: string, options?: ReadRequestOptions): Promise<AppSkill[]>;
-  activateSkill(sessionId: string, skillName: string, args?: string, attachments?: AppSkillAttachment[], options?: AppSkillActivationOptions): Promise<{ activated: true; skillName: string }>;
+  predictNextPrompt(
+    sessionId: string,
+    input: { predictionId: string; expectedTurnId: number },
+  ): Promise<string | null>;
+  cancelPromptPrediction(
+    sessionId: string,
+    predictionId: string,
+    reason?: PromptPredictionCancelReason,
+  ): Promise<boolean>;
+  respondApproval(
+    sessionId: string,
+    approvalId: string,
+    response: ApprovalResponse,
+  ): Promise<InteractionRespondResult>;
+  respondQuestion(
+    sessionId: string,
+    questionId: string,
+    response: QuestionResponse,
+  ): Promise<InteractionRespondResult>;
+  dismissQuestion(
+    sessionId: string,
+    questionId: string,
+  ): Promise<InteractionRespondResult>;
+  listSkills(
+    sessionId: string,
+    options?: ReadRequestOptions,
+  ): Promise<AppSkill[]>;
+  listSkillsForWorkspace(
+    workspaceId: string,
+    options?: ReadRequestOptions,
+  ): Promise<AppSkill[]>;
+  activateSkill(
+    sessionId: string,
+    skillName: string,
+    args?: string,
+    attachments?: AppSkillAttachment[],
+    options?: AppSkillActivationOptions,
+  ): Promise<{ activated: true; skillName: string }>;
   listCapabilities(): Promise<AppCapabilityStatus[]>;
   getCapability(capabilityId: string): Promise<AppCapabilityStatus>;
-  installCapability(capabilityId: string, options?: AppCapabilityInstallOptions): Promise<AppCapabilityStatus>;
-  requestCapabilityPermissions(capabilityId: string): Promise<AppCapabilityStatus>;
+  installCapability(
+    capabilityId: string,
+    options?: AppCapabilityInstallOptions,
+  ): Promise<AppCapabilityStatus>;
+  requestCapabilityPermissions(
+    capabilityId: string,
+  ): Promise<AppCapabilityStatus>;
   listPlugins(): Promise<AppPluginSummary[]>;
-  getPluginInfo(pluginId: string, locale?: string): Promise<AppPluginCapabilities>;
-  previewPlugin(input: { marketplaceId: string; expectedVersion?: string; expectedSha256?: string; locale?: string }): Promise<AppPluginCapabilities>;
+  getPluginInfo(
+    pluginId: string,
+    locale?: string,
+  ): Promise<AppPluginCapabilities>;
+  previewPlugin(input: {
+    marketplaceId: string;
+    expectedVersion?: string;
+    expectedSha256?: string;
+    locale?: string;
+  }): Promise<AppPluginCapabilities>;
   listPluginMarketplace(): Promise<AppPluginMarketplaceEntry[]>;
-  installPlugin(input: string | { marketplaceId: string; expectedVersion?: string; expectedSha256?: string }): Promise<AppPluginSummary>;
+  installPlugin(
+    input:
+      | string
+      | {
+          marketplaceId: string;
+          expectedVersion?: string;
+          expectedSha256?: string;
+        },
+  ): Promise<AppPluginSummary>;
   setPluginEnabled(pluginId: string, enabled: boolean): Promise<{ ok: true }>;
   removePlugin(pluginId: string): Promise<{ ok: true }>;
   getMcpAuthStatuses(options?: { cwd?: string }): Promise<AppMcpAuthStatus[]>;
-  inspectMcpAuthStatuses(locators: AppMcpServerLocator[], options?: { cwd?: string }): Promise<AppMcpAuthStatus[]>;
-  beginMcpAuth(locator: AppMcpServerLocator, options?: { cwd?: string }): Promise<AppMcpAuthBeginResult>;
-  completeMcpAuth(input: { flowId: string; timeoutMs?: number; signal?: AbortSignal }): Promise<null>;
+  inspectMcpAuthStatuses(
+    locators: AppMcpServerLocator[],
+    options?: { cwd?: string },
+  ): Promise<AppMcpAuthStatus[]>;
+  beginMcpAuth(
+    locator: AppMcpServerLocator,
+    options?: { cwd?: string },
+  ): Promise<AppMcpAuthBeginResult>;
+  completeMcpAuth(input: {
+    flowId: string;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+  }): Promise<null>;
   cancelMcpAuth(flowId: string): Promise<null>;
-  resetMcpAuth(locator: AppMcpServerLocator, options?: { cwd?: string }): Promise<null>;
-  listDirectory(sessionId: string, input: { path?: string; depth?: number; includeGitStatus?: boolean; showHidden?: boolean; allowIgnoredGlobs?: string[]; allowExternalSymlinks?: boolean }): Promise<{ items: FsEntry[]; childrenByPath?: Record<string, FsEntry[]>; truncated: boolean }>;
-  listWorkspaceDirectory(workspace: string, input: { path?: string; depth?: number; showHidden?: boolean; allowIgnoredGlobs?: string[]; allowExternalSymlinks?: boolean }): Promise<{ items: FsEntry[]; childrenByPath?: Record<string, FsEntry[]>; truncated: boolean }>;
-  readFile(sessionId: string, input: { path: string; offset?: number; length?: number; allowExternalSymlinks?: boolean }): Promise<{ path: string; content: string; encoding: 'utf-8' | 'base64'; size: number; truncated: boolean; etag: string; mime: string; languageId?: string; lineCount?: number; isBinary: boolean }>;
-  searchFiles(workspace: string, input: { query: string; limit?: number }, opts?: { signal?: AbortSignal }): Promise<{ items: Array<{ path: string; name: string; kind: FsKind; score: number; matchPositions: number[] }>; truncated: boolean }>;
-  suggestFiles(workspace: string, input: { query: string; limit?: number; showHidden?: boolean }, opts?: { signal?: AbortSignal }): Promise<{ items: Array<{ path: string; name: string; kind: FsKind; score: number; matchPositions: number[] }>; truncated: boolean }>;
-  suggestFilesAtRoots(roots: readonly string[], input: { query: string; limit?: number; showHidden?: boolean }, opts?: { signal?: AbortSignal }): Promise<{ items: Array<{ path: string; name: string; kind: FsKind; score: number; matchPositions: number[] }>; truncated: boolean }>;
-  grepFiles(sessionId: string, input: { pattern: string; regex?: boolean; caseSensitive?: boolean }): Promise<{ files: Array<{ path: string; matches: Array<{ line: number; col: number; text: string; before: string[]; after: string[] }> }>; filesScanned: number; truncated: boolean; elapsedMs: number }>;
-  getGitStatus(sessionId: string, input?: GitStatusQuery, options?: ReadRequestOptions): Promise<GitStatusEntry>;
-  getPullRequest(sessionId: string, input?: { root?: string }, options?: ReadRequestOptions): Promise<PullRequestResult>;
-  getGitStatusBatch(sessionId: string, input: { roots: string[]; includePullRequest?: boolean; includeUntracked?: boolean }, options?: ReadRequestOptions): Promise<GitStatusBatchResult>;
-  getPullRequestBatch(sessionId: string, input: { roots: string[] }, options?: ReadRequestOptions): Promise<PullRequestBatchResult>;
-  getFileDiff(sessionId: string, path: string, input?: { root?: string }, options?: ReadRequestOptions): Promise<{ path: string; diff: string; truncated: boolean }>;
-  getFileDownloadUrl(sessionId: string, path: string, opts?: { allowExternalSymlinks?: boolean }): string;
-  downloadSessionFile(sessionId: string, path: string, opts?: { prefixBytes?: number; allowExternalSymlinks?: boolean }): Promise<Blob>;
-  openFile(sessionId: string, input: { path: string; line?: number }): Promise<{ opened: true }>;
-  revealFile(sessionId: string, input: { path: string }): Promise<{ revealed: true }>;
-  openInApp(sessionId: string, appId: string, path: string, line?: number): Promise<void>;
+  resetMcpAuth(
+    locator: AppMcpServerLocator,
+    options?: { cwd?: string },
+  ): Promise<null>;
+  listDirectory(
+    sessionId: string,
+    input: {
+      path?: string;
+      depth?: number;
+      includeGitStatus?: boolean;
+      showHidden?: boolean;
+      allowIgnoredGlobs?: string[];
+      allowExternalSymlinks?: boolean;
+    },
+  ): Promise<{
+    items: FsEntry[];
+    childrenByPath?: Record<string, FsEntry[]>;
+    truncated: boolean;
+  }>;
+  listWorkspaceDirectory(
+    workspace: string,
+    input: {
+      path?: string;
+      depth?: number;
+      showHidden?: boolean;
+      allowIgnoredGlobs?: string[];
+      allowExternalSymlinks?: boolean;
+    },
+  ): Promise<{
+    items: FsEntry[];
+    childrenByPath?: Record<string, FsEntry[]>;
+    truncated: boolean;
+  }>;
+  readFile(
+    sessionId: string,
+    input: {
+      path: string;
+      offset?: number;
+      length?: number;
+      allowExternalSymlinks?: boolean;
+    },
+  ): Promise<{
+    path: string;
+    content: string;
+    encoding: "utf-8" | "base64";
+    size: number;
+    truncated: boolean;
+    etag: string;
+    mime: string;
+    languageId?: string;
+    lineCount?: number;
+    isBinary: boolean;
+  }>;
+  searchFiles(
+    workspace: string,
+    input: { query: string; limit?: number },
+    opts?: { signal?: AbortSignal },
+  ): Promise<{
+    items: Array<{
+      path: string;
+      name: string;
+      kind: FsKind;
+      score: number;
+      matchPositions: number[];
+    }>;
+    truncated: boolean;
+  }>;
+  suggestFiles(
+    workspace: string,
+    input: { query: string; limit?: number; showHidden?: boolean },
+    opts?: { signal?: AbortSignal },
+  ): Promise<{
+    items: Array<{
+      path: string;
+      name: string;
+      kind: FsKind;
+      score: number;
+      matchPositions: number[];
+    }>;
+    truncated: boolean;
+  }>;
+  suggestFilesAtRoots(
+    roots: readonly string[],
+    input: { query: string; limit?: number; showHidden?: boolean },
+    opts?: { signal?: AbortSignal },
+  ): Promise<{
+    items: Array<{
+      path: string;
+      name: string;
+      kind: FsKind;
+      score: number;
+      matchPositions: number[];
+    }>;
+    truncated: boolean;
+  }>;
+  grepFiles(
+    sessionId: string,
+    input: { pattern: string; regex?: boolean; caseSensitive?: boolean },
+  ): Promise<{
+    files: Array<{
+      path: string;
+      matches: Array<{
+        line: number;
+        col: number;
+        text: string;
+        before: string[];
+        after: string[];
+      }>;
+    }>;
+    filesScanned: number;
+    truncated: boolean;
+    elapsedMs: number;
+  }>;
+  getGitStatus(
+    sessionId: string,
+    input?: GitStatusQuery,
+    options?: ReadRequestOptions,
+  ): Promise<GitStatusEntry>;
+  getPullRequest(
+    sessionId: string,
+    input?: { root?: string },
+    options?: ReadRequestOptions,
+  ): Promise<PullRequestResult>;
+  getGitStatusBatch(
+    sessionId: string,
+    input: {
+      roots: string[];
+      includePullRequest?: boolean;
+      includeUntracked?: boolean;
+    },
+    options?: ReadRequestOptions,
+  ): Promise<GitStatusBatchResult>;
+  getPullRequestBatch(
+    sessionId: string,
+    input: { roots: string[] },
+    options?: ReadRequestOptions,
+  ): Promise<PullRequestBatchResult>;
+  getFileDiff(
+    sessionId: string,
+    path: string,
+    input?: { root?: string },
+    options?: ReadRequestOptions,
+  ): Promise<{ path: string; diff: string; truncated: boolean }>;
+  getFileDownloadUrl(
+    sessionId: string,
+    path: string,
+    opts?: { allowExternalSymlinks?: boolean },
+  ): string;
+  downloadSessionFile(
+    sessionId: string,
+    path: string,
+    opts?: { prefixBytes?: number; allowExternalSymlinks?: boolean },
+  ): Promise<Blob>;
+  openFile(
+    sessionId: string,
+    input: { path: string; line?: number },
+  ): Promise<{ opened: true }>;
+  revealFile(
+    sessionId: string,
+    input: { path: string },
+  ): Promise<{ revealed: true }>;
+  openInApp(
+    sessionId: string,
+    appId: string,
+    path: string,
+    line?: number,
+  ): Promise<void>;
   connectEvents(handlers: KimiEventHandlers): KimiEventConnection;
 
   listWorkspaces(): Promise<AppWorkspace[]>;
-  addWorkspace(input: { root: string; name?: string; additionalDirs?: string[]; idempotencyKey: string; hostId?: string }): Promise<AppWorkspace>;
-  updateWorkspace(id: string, input: { name?: string; additionalDirs?: string[] }): Promise<AppWorkspace>;
+  addWorkspace(input: {
+    root: string;
+    name?: string;
+    additionalDirs?: string[];
+    idempotencyKey: string;
+    hostId?: string;
+  }): Promise<AppWorkspace>;
+  updateWorkspace(
+    id: string,
+    input: { name?: string; additionalDirs?: string[] },
+  ): Promise<AppWorkspace>;
   setWorkspacePrimary(id: string, path: string): Promise<AppWorkspace>;
   getWorkspaceProjectConfigDirs(root: string): Promise<string[]>;
   deleteWorkspace(id: string): Promise<void>;
-  getWorkspaceTrust(workspaceId: string, options?: ReadRequestOptions): Promise<{ trusted: boolean }>;
+  getWorkspaceTrust(
+    workspaceId: string,
+    options?: ReadRequestOptions,
+  ): Promise<{ trusted: boolean }>;
   trustWorkspace(workspaceId: string): Promise<{ trusted: boolean }>;
-  getWorkspaceGitBranches(workspaceId: string, options?: ReadRequestOptions): Promise<WorkspaceGitBranches>;
-  listWorktrees(input?: { refreshSizes?: boolean }, options?: ReadRequestOptions): Promise<WorktreeList>;
+  getWorkspaceGitBranches(
+    workspaceId: string,
+    options?: ReadRequestOptions,
+  ): Promise<WorkspaceGitBranches>;
+  listWorktrees(
+    input?: { refreshSizes?: boolean },
+    options?: ReadRequestOptions,
+  ): Promise<WorktreeList>;
   inspectWorktrees(paths: string[]): Promise<WorktreeInspection>;
   removeWorktree(input: RemoveWorktreeInput): Promise<RemoveWorktreeResult>;
   lookupWorktree(path: string): Promise<WorktreeLookup | null>;
   enclosingRepoRoot(path: string): Promise<string | null>;
-  browseFs(path: string | undefined, signal?: AbortSignal): Promise<FsBrowseResult>;
+  browseFs(
+    path: string | undefined,
+    signal?: AbortSignal,
+  ): Promise<FsBrowseResult>;
   listHosts(): Promise<AppHost[]>;
   putHost(id: string, definition: AppHostDefinition): Promise<void>;
   deleteHost(id: string): Promise<void>;
   connectHost(id: string): Promise<AppHost>;
-  testHost(definition: AppHostDefinition, opts?: { signal?: AbortSignal }): Promise<AppHostTestResult>;
+  testHost(
+    definition: AppHostDefinition,
+    opts?: { signal?: AbortSignal },
+  ): Promise<AppHostTestResult>;
   listHostSshConfig(): Promise<AppSshConfigHosts>;
   copyProvidersToHost(id: string): Promise<AppProviderCopyResult>;
   getFsHome(): Promise<{ home: string; recentRoots: string[] }>;
@@ -1498,44 +1910,90 @@ export interface KimiWebApi {
   listProviders(): Promise<AppProvider[]>;
   getProvider(id: string): Promise<AppProviderDetail>;
   addProvider(input: AddProviderInput): Promise<AppProvider>;
-  updateProvider(id: string, input: UpdateProviderInput): Promise<UpdateProviderResult>;
+  updateProvider(
+    id: string,
+    input: UpdateProviderInput,
+  ): Promise<UpdateProviderResult>;
   deleteProvider(id: string): Promise<DeleteProviderResult>;
   refreshProvider(id: string): Promise<ProviderRefreshResult>;
   refreshAllProviders(): Promise<ProviderRefreshResult>;
   refreshOAuthProviderModels(): Promise<ProviderRefreshResult>;
   listCatalogProviders(): Promise<AppCatalogProvider[]>;
   getCatalogProvider(catalogId: string): Promise<AppCatalogProvider>;
-  importCatalogProvider(input: ImportCatalogProviderInput): Promise<ImportCatalogProviderResult>;
-  importCustomRegistry(input: ImportCustomRegistryInput): Promise<ImportCustomRegistryResult>;
+  importCatalogProvider(
+    input: ImportCatalogProviderInput,
+  ): Promise<ImportCatalogProviderResult>;
+  importCustomRegistry(
+    input: ImportCustomRegistryInput,
+  ): Promise<ImportCustomRegistryResult>;
+  fetchProviderModels(input: {
+    url: string;
+    headers: Record<string, string>;
+    timeoutMs: number;
+    caCert?: string;
+  }): Promise<
+    | { ok: true; status: number; body: string }
+    | { ok: false; kind: "timeout" | "network"; detail?: string }
+  >;
 
-  uploadFile(input: { file: Blob; name?: string; hostId?: string; onProgress?: (loaded: number, total: number) => void; signal?: AbortSignal }): Promise<{ id: string; name: string; mediaType: string; size: number }>;
+  uploadFile(input: {
+    file: Blob;
+    name?: string;
+    hostId?: string;
+    onProgress?: (loaded: number, total: number) => void;
+    signal?: AbortSignal;
+  }): Promise<{ id: string; name: string; mediaType: string; size: number }>;
   getFileUrl(fileId: string): string;
   getFileBlob(fileId: string, options?: MediaBlobOptions): Promise<Blob>;
   getSessionMediaUrl(sessionId: string, fileId: string): string;
-  getSessionMediaBlob(sessionId: string, fileId: string, options?: MediaBlobOptions): Promise<Blob>;
+  getSessionMediaBlob(
+    sessionId: string,
+    fileId: string,
+    options?: MediaBlobOptions,
+  ): Promise<Blob>;
 
-  readHostFileContent(path: string): Promise<{ path: string; content: string; encoding: 'utf-8' | 'base64'; mime: string; isBinary: boolean; size: number }>;
-  downloadHostFile(path: string, opts?: { prefixBytes?: number }): Promise<Blob>;
+  readHostFileContent(
+    path: string,
+  ): Promise<{
+    path: string;
+    content: string;
+    encoding: "utf-8" | "base64";
+    mime: string;
+    isBinary: boolean;
+    size: number;
+  }>;
+  downloadHostFile(
+    path: string,
+    opts?: { prefixBytes?: number },
+  ): Promise<Blob>;
 
   getConfig(): Promise<AppConfig>;
   setConfig(patch: Partial<AppConfig>): Promise<AppConfig>;
   readHostTextFile(path: string): Promise<EditableTextFile>;
-  writeHostTextFile(path: string, content: string, revision: string | null): Promise<{ revision: string }>;
+  writeHostTextFile(
+    path: string,
+    content: string,
+    revision: string | null,
+  ): Promise<{ revision: string }>;
 
   getAuth(): Promise<AuthResult>;
   startOAuthLogin(region?: OAuthRegion): Promise<OAuthLoginStartResult>;
   pollOAuthLogin(): Promise<{
     flowId: string;
-    status: 'pending' | 'authenticated' | 'denied' | 'expired' | 'cancelled';
+    status: "pending" | "authenticated" | "denied" | "expired" | "cancelled";
     resolvedAt?: string;
     errorMessage?: string;
   } | null>;
   cancelOAuthLogin(): Promise<{ cancelled: boolean; status: string }>;
-  logout(options?: { readonly reason?: 'revoked' }): Promise<{ loggedOut: boolean }>;
+  logout(options?: {
+    readonly reason?: "revoked";
+  }): Promise<{ loggedOut: boolean }>;
   getUsage(): Promise<ManagedQuotaResult>;
   getUserInfo(): Promise<ManagedUserInfoResult>;
   listManagedWorkspaces(): Promise<ManagedWorkspacesResult>;
-  switchManagedWorkspace(target: ManagedWorkspaceTarget): Promise<ManagedWorkspaceSwitchResult>;
+  switchManagedWorkspace(
+    target: ManagedWorkspaceTarget,
+  ): Promise<ManagedWorkspaceSwitchResult>;
   getOAuthRegion(): Promise<OAuthRegion | null>;
   getClientConfig(name: string, options?: ReadRequestOptions): Promise<unknown>;
   getUiPreferences(): Promise<AppUiPreferences>;
@@ -1547,10 +2005,20 @@ export interface KimiWebApi {
     values: Readonly<Record<string, unknown>>,
     clientId: string,
   ): Promise<{ revision: number; imported: string[]; skipped: string[] }>;
-  getSessionContextSummary(sessionId: string, agentId?: string, options?: ReadRequestOptions): Promise<SessionContextSummary>;
+  getSessionContextSummary(
+    sessionId: string,
+    agentId?: string,
+    options?: ReadRequestOptions,
+  ): Promise<SessionContextSummary>;
   getSessionContextItems(
     sessionId: string,
-    query?: { agentId?: string; role?: string; roles?: readonly string[]; offset?: number; limit?: number },
+    query?: {
+      agentId?: string;
+      role?: string;
+      roles?: readonly string[];
+      offset?: number;
+      limit?: number;
+    },
     options?: ReadRequestOptions,
   ): Promise<SessionContextItemsResponse>;
   getSessionContextItem(
@@ -1560,13 +2028,13 @@ export interface KimiWebApi {
   ): Promise<SessionContextItemDetail>;
 }
 
-export type OAuthRegion = 'mainland-cn' | 'global';
+export type OAuthRegion = "mainland-cn" | "global";
 
 export type OAuthLoginStartResult =
   | {
       flowId: string;
       provider: string;
-      status: 'pending';
+      status: "pending";
       verificationUri: string;
       verificationUriComplete: string;
       userCode: string;
@@ -1577,7 +2045,7 @@ export type OAuthLoginStartResult =
   | {
       flowId: string;
       provider: string;
-      status: 'authenticated';
+      status: "authenticated";
     };
 
 export interface QuotaEntry {
@@ -1605,8 +2073,8 @@ export interface BoosterWallet {
 }
 
 export type ManagedQuotaResult =
-  | { kind: 'ok'; quota: ManagedQuota }
-  | { kind: 'error'; message: string; status?: number; errorCode?: string };
+  | { kind: "ok"; quota: ManagedQuota }
+  | { kind: "error"; message: string; status?: number; errorCode?: string };
 
 export interface ManagedUserInfo {
   userId: string;
@@ -1630,16 +2098,16 @@ export interface ManagedUserInfo {
 }
 
 export type ManagedUserInfoResult =
-  | { kind: 'ok'; userInfo: ManagedUserInfo }
-  | { kind: 'error'; message: string; status?: number; errorCode?: string };
+  | { kind: "ok"; userInfo: ManagedUserInfo }
+  | { kind: "error"; message: string; status?: number; errorCode?: string };
 
 export type ManagedWorkspaceTarget =
-  | { readonly kind: 'personal' }
-  | { readonly kind: 'business'; readonly businessId: string };
+  | { readonly kind: "personal" }
+  | { readonly kind: "business"; readonly businessId: string };
 
 export type ManagedWorkspace =
   | {
-      readonly kind: 'personal';
+      readonly kind: "personal";
       readonly key: string;
       readonly name: string;
       readonly current: boolean;
@@ -1648,7 +2116,7 @@ export type ManagedWorkspace =
       readonly roles: readonly string[];
     }
   | {
-      readonly kind: 'business';
+      readonly kind: "business";
       readonly key: string;
       readonly businessId: string;
       readonly name: string;
@@ -1661,25 +2129,41 @@ export type ManagedWorkspace =
     };
 
 export type ManagedWorkspacesResult =
-  | { readonly kind: 'ok'; readonly workspaces: readonly ManagedWorkspace[] }
-  | { readonly kind: 'error'; readonly message: string; readonly status?: number; readonly errorCode?: string };
+  | { readonly kind: "ok"; readonly workspaces: readonly ManagedWorkspace[] }
+  | {
+      readonly kind: "error";
+      readonly message: string;
+      readonly status?: number;
+      readonly errorCode?: string;
+    };
 
 export type ManagedWorkspaceSwitchResult =
   | {
-      readonly kind: 'ok';
+      readonly kind: "ok";
       readonly provider: string;
       readonly target: ManagedWorkspaceTarget;
       readonly warning?: string;
     }
-  | { readonly kind: 'error'; readonly message: string; readonly status?: number; readonly errorCode?: string };
+  | {
+      readonly kind: "error";
+      readonly message: string;
+      readonly status?: number;
+      readonly errorCode?: string;
+    };
 
-export const BUSINESS_WORKSPACE_DISABLED_ERROR_CODE = 'business_workspace_disabled';
+export const BUSINESS_WORKSPACE_DISABLED_ERROR_CODE =
+  "business_workspace_disabled";
 
-export function isBusinessMembershipRevokedCode(code: string | undefined): boolean {
-  return code === 'REASON_BUSINESS_MEMBER_REMOVED' || code === 'REASON_BUSINESS_MEMBER_DISABLED';
+export function isBusinessMembershipRevokedCode(
+  code: string | undefined,
+): boolean {
+  return (
+    code === "REASON_BUSINESS_MEMBER_REMOVED" ||
+    code === "REASON_BUSINESS_MEMBER_DISABLED"
+  );
 }
 
-export const MANAGED_KIMI_CODE_PROVIDER_ID = 'managed:kimi-code';
+export const MANAGED_KIMI_CODE_PROVIDER_ID = "managed:kimi-code";
 
 export interface SessionContextGroup {
   role: string;
@@ -1699,7 +2183,7 @@ export interface SessionContextSummary {
   groups: SessionContextGroup[];
 }
 
-export type SessionContextItemSegment = 'thinking' | 'reply' | 'tool_call';
+export type SessionContextItemSegment = "thinking" | "reply" | "tool_call";
 
 export interface SessionContextItemSummary {
   id: string;
@@ -1721,7 +2205,7 @@ export interface SessionContextItemsResponse {
 }
 
 export interface SessionContextItemPart {
-  kind: 'text' | 'think' | 'definition' | 'function' | 'media';
+  kind: "text" | "think" | "definition" | "function" | "media";
   text?: string;
   name?: string;
   tokens?: number;
