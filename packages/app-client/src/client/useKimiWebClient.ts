@@ -1073,6 +1073,14 @@ function pinQuotaResumeIdentityAtTurnStart(sessionId: string, turnId: string): v
   if (isManagedKimiSessionModelLoaded(sessionId)) pinQuotaResumeIdentity(sessionId, turnId);
 }
 
+function pinRunningQuotaResumeTurns(sessionId: string): void {
+  for (const turn of mainTurnsOf(sessionId)) {
+    if (turn.status !== 'running') continue;
+    if (quotaResumeIdentityPins.has(quotaResumePinKey(sessionId, turn.turn_id))) continue;
+    pinQuotaResumeIdentityAtTurnStart(sessionId, turn.turn_id);
+  }
+}
+
 function quotaResumeIdentityMatches(
   pinned: QuotaResumeIdentity | null,
   current: QuotaResumeIdentity,
@@ -1307,11 +1315,20 @@ async function confirmQuotaAutoResumeStarted(
   return turn !== undefined && !isBlockedAutoResumeTurn(turn);
 }
 
-async function withdrawQueuedQuotaAutoResume(sessionId: string, promptId: string): Promise<boolean> {
+async function withdrawQueuedQuotaAutoResume(
+  sessionId: string,
+  promptId: string,
+  options?: { mayBeInFlight?: boolean },
+): Promise<boolean> {
   try {
     return (await getClientApi().abortPrompt(sessionId, promptId)).aborted;
   } catch (err) {
-    if (isDaemonApiError(err) && err.code === PROMPT_NOT_FOUND_CODE) return true;
+    if (isDaemonApiError(err) && err.code === PROMPT_NOT_FOUND_CODE) {
+      if (options?.mayBeInFlight === true) {
+        throw new Error('Quota auto-resume prompt has not reached the server yet', { cause: err });
+      }
+      return true;
+    }
     return false;
   }
 }
@@ -1323,10 +1340,11 @@ function isConsumedQuotaAutoResumeTurn(turn: ConversationTurn | undefined): bool
 async function cleanupQuotaAutoResume(
   sessionId: string,
   input: { turnId: string; promptId: string },
+  options?: { mayBeInFlight?: boolean },
 ): Promise<boolean> {
   const initial = await findRecentQuotaResumeTurn(sessionId, input.turnId, input.promptId);
   if (isConsumedQuotaAutoResumeTurn(initial)) return true;
-  if (!(await withdrawQueuedQuotaAutoResume(sessionId, input.promptId))) {
+  if (!(await withdrawQueuedQuotaAutoResume(sessionId, input.promptId, options))) {
     throw new Error('Failed to withdraw queued quota auto-resume prompt');
   }
   const settled = await findRecentQuotaResumeTurn(sessionId, input.turnId, input.promptId);
@@ -1505,18 +1523,25 @@ function restoreQuotaAutoResumeIfReady(): void {
   }
 }
 
-function subscribeRunningSessionsForQuotaAutoResume(): void {
+function subscribeRunningSessionsForQuotaAutoResume(options?: { pinRunning?: boolean }): void {
   if (!quotaAutoResumeEnabled.value) return;
   for (const session of rawState.sessions) {
-    if (!session.archived && session.mainTurnActive === true) {
-      mainConversations.prefetch(session.id, MAIN_AGENT_ID);
+    if (session.archived) continue;
+    const active = session.mainTurnActive === true || mainAgentRunning(session.id);
+    if (options?.pinRunning === true) pinRunningQuotaResumeTurns(session.id);
+    if (!active) continue;
+    const entry = mainConversations.prefetch(session.id, MAIN_AGENT_ID);
+    if (options?.pinRunning === true && !entry.loaded) {
+      void mainConversations.whenLoaded(entry).then(() => {
+        if (quotaAutoResumeEnabled.value) pinRunningQuotaResumeTurns(session.id);
+      });
     }
   }
 }
 
 watch(quotaAutoResumeEnabled, (on) => {
   if (on) {
-    subscribeRunningSessionsForQuotaAutoResume();
+    subscribeRunningSessionsForQuotaAutoResume({ pinRunning: true });
     restoreQuotaAutoResumeIfReady();
     return;
   }

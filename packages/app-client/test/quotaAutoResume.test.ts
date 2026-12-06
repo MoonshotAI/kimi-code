@@ -838,11 +838,15 @@ describe('createQuotaAutoResume', () => {
 
     await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_RETRY_DELAYS_MS[0]);
     await flushAsync();
-    expect(cleanupResume).toHaveBeenCalledWith('s1', {
-      turnId: 't1',
-      resetAt,
-      promptId: stablePromptId('kimi-quota-auto-resume:s1:t1'),
-    });
+    expect(cleanupResume).toHaveBeenCalledWith(
+      's1',
+      {
+        turnId: 't1',
+        resetAt,
+        promptId: stablePromptId('kimi-quota-auto-resume:s1:t1'),
+      },
+      { mayBeInFlight: true },
+    );
     expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).not.toBeNull();
     expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
     expect(vi.getTimerCount()).toBe(0);
@@ -1690,6 +1694,80 @@ describe('useKimiWebClient quota auto-resume wiring', () => {
     expect(h.submitPrompt.mock.calls[0]![0]).toBe('s1');
   });
 
+  it('pins an already-running loaded turn when the lab switch is enabled mid-turn', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({
+      enabled: false,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    h.startLiveTurn('s1', 't-running-at-enable');
+    await flushAsync();
+    expect(await h.configStore.setExperimentalFlag('quota_auto_resume', true)).toBe(true);
+    await flushAsync();
+
+    h.failLiveTurn('s1', 't-running-at-enable');
+    await flushAsync();
+    expect(h.getUsage).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    expect(h.submitPrompt).toHaveBeenCalledTimes(1);
+    expect(h.submitPrompt.mock.calls[0]![0]).toBe('s1');
+  });
+
+  it('pins a running background turn delivered by prefetch after the lab switch is enabled', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({
+      enabled: false,
+      sessionCount: 7,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    for (const sid of ['s2', 's3', 's4', 's5', 's6', 's7']) {
+      await h.client.selectSession(sid);
+      await flushAsync();
+    }
+    expect(h.connection.unsubscribeConversation).toHaveBeenCalledWith('s1', ['main']);
+    vi.mocked(h.connection.subscribeConversation).mockImplementation((sid: string) => {
+      if (sid !== 's1') return;
+      queueMicrotask(() => {
+        h.emitConversation('s1', {
+          type: 'turns',
+          turns: [
+            {
+              turn_id: 't-prefetched-running',
+              ordinal: 0,
+              kind: 'agent',
+              status: 'running',
+              started_at: new Date(BASE_MS - 1_000).toISOString(),
+              steps: [],
+              items: [],
+            },
+          ],
+          has_more: false,
+        });
+      });
+    });
+    h.sessionsStore.updateSession('s1', (s) => ({ ...s, busy: true, mainTurnActive: true }));
+    expect(await h.configStore.setExperimentalFlag('quota_auto_resume', true)).toBe(true);
+    await flushAsync();
+
+    h.endLiveTurn('s1', {
+      turn_id: 't-prefetched-running',
+      ordinal: 0,
+      kind: 'agent',
+      status: 'ended',
+      outcome: 'failed',
+      started_at: new Date(BASE_MS - 1_000).toISOString(),
+      ended_at: new Date(BASE_MS).toISOString(),
+      steps: [],
+      error: QUOTA_403,
+    });
+    await flushAsync();
+    expect(h.getUsage).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(h.storage.get(STORAGE_KEYS.quotaAutoResumePending)!)).toMatchObject({
+      sessionId: 's1',
+      failedTurnId: 't-prefetched-running',
+    });
+  });
+
   it('cancels when a new turn starts in the failed session or when the lab switch is turned off', async () => {
     const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
     const h = await bootClient({
@@ -2292,6 +2370,64 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     resetKimiClientDeps();
     vi.unstubAllGlobals();
     vi.resetModules();
+  });
+
+  it('keeps retrying cross-tab cleanup when abort runs before the dispatch POST registers', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const first = await bootClient({
+      enabled: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    first.startLiveTurn('s1', 't1');
+    first.failLiveTurn('s1', 't1');
+    await flushAsync();
+
+    let releasePost!: () => void;
+    let postStarted!: () => void;
+    const postPending = new Promise<void>((resolve) => {
+      postStarted = resolve;
+    });
+    const postGate = new Promise<void>((resolve) => {
+      releasePost = resolve;
+    });
+    first.submitPrompt.mockImplementationOnce(async (_sid, input) => {
+      postStarted();
+      await postGate;
+      return { promptId: input.promptId!, userMessageId: input.promptId!, status: 'queued' };
+    });
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    await postPending;
+    const rawDispatched = first.storage.get(STORAGE_KEYS.quotaAutoResumePending);
+    expect(rawDispatched).toBeDefined();
+    expect(JSON.parse(rawDispatched!).dispatchedAt).toBeDefined();
+
+    vi.resetModules();
+    const second = await bootClient({
+      enabled: false,
+      usage: quotaOk({ limit5h: { usedRatio: 0.1 } }),
+    });
+    second.abortPrompt.mockRejectedValue(new DaemonApiError({ code: 40402, msg: 'prompt not found', requestId: 'r1' }));
+    second.storage.set(STORAGE_KEYS.quotaAutoResumePending, rawDispatched!);
+    expect(await second.configStore.setExperimentalFlag('quota_auto_resume', true)).toBe(true);
+    await flushAsync();
+    expect(second.abortPrompt).toHaveBeenCalledTimes(1);
+    expect(second.storage.get(STORAGE_KEYS.quotaAutoResumePending)).toBe(rawDispatched);
+
+    expect(await second.configStore.setExperimentalFlag('quota_auto_resume', false)).toBe(true);
+    await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_RETRY_DELAYS_MS[0]!);
+    await flushAsync();
+    expect(second.abortPrompt).toHaveBeenCalledTimes(2);
+    expect(second.storage.get(STORAGE_KEYS.quotaAutoResumePending)).toBe(rawDispatched);
+
+    second.abortPrompt.mockResolvedValue({ aborted: true });
+    await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_RETRY_DELAYS_MS[1]!);
+    await flushAsync();
+    expect(second.abortPrompt).toHaveBeenCalledTimes(3);
+    expect(second.storage.get(STORAGE_KEYS.quotaAutoResumePending)).toBeUndefined();
+
+    releasePost();
+    await flushAsync();
   });
 
   it('routes quota and model checks through the failed SSH session host while viewing a local workspace', async () => {
@@ -5489,6 +5625,62 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
     vi.resetModules();
   });
 
+  it('preserves a newer cross-tab dispatch when a stale schedule refresh resumes', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const promptA = stablePromptId('kimi-quota-auto-resume:s1:t1');
+    const promptB = `${promptA}:rotated`;
+    const dispatchedB = new Date(BASE_MS + 5_000).toISOString();
+    let releaseUsage!: () => void;
+    const usageGate = new Promise<void>((resolve) => {
+      releaseUsage = resolve;
+    });
+    const onGiveUp = vi.fn();
+    const controllerA = createQuotaAutoResume({
+      enabled: () => true,
+      isManagedKimiSession: () => true,
+      getUsage: async () => {
+        await usageGate;
+        return quotaOk({ limit5h: { usedRatio: 1, resetAt } });
+      },
+      checkSessionReady: async () => true,
+      submitResume: async () => true,
+      onGiveUp,
+      random: () => 0,
+    });
+    controllerA.handleTurnFailed('s1', 't1', QUOTA_403);
+    await flushAsync();
+    expect(storedPending()).toMatchObject({ sessionId: 's1', failedTurnId: 't1', promptId: promptA, resetAt: null });
+
+    const baseGetItem = globalThis.localStorage.getItem.bind(globalThis.localStorage);
+    const baseSetItem = globalThis.localStorage.setItem.bind(globalThis.localStorage);
+    let pendingReads = 0;
+    const getItemSpy = vi.spyOn(globalThis.localStorage, 'getItem').mockImplementation((key: string) => {
+      if (key === STORAGE_KEYS.quotaAutoResumePending) {
+        pendingReads += 1;
+        if (pendingReads === 3) {
+          baseSetItem(
+            key,
+            JSON.stringify({
+              ...JSON.parse(baseGetItem(key)!),
+              promptId: promptB,
+              dispatchedAt: dispatchedB,
+            }),
+          );
+        }
+      }
+      return baseGetItem(key);
+    });
+    releaseUsage();
+    await flushAsync();
+    getItemSpy.mockRestore();
+
+    expect(pendingReads).toBeGreaterThanOrEqual(3);
+    expect(storedPending()).toMatchObject({ promptId: promptB, dispatchedAt: dispatchedB });
+    expect(controllerA.hasPending()).toBe(false);
+    expect(onGiveUp).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('reserves the slot for the first failed session and fires only that session', async () => {
     const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
     const { makeTab, submitResume } = windowRig(() => quotaOk({ limit5h: { usedRatio: 1, resetAt } }));
@@ -6256,7 +6448,11 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
     await flushAsync();
 
     expect(suspendedTab.hasPending()).toBe(true);
-    expect(cleanupResume).toHaveBeenCalledWith('s2', { turnId: 't2', resetAt: resetB, promptId: promptB });
+    expect(cleanupResume).toHaveBeenCalledWith(
+      's2',
+      { turnId: 't2', resetAt: resetB, promptId: promptB },
+      { mayBeInFlight: true },
+    );
     expect(storedPending()).toBeNull();
   });
 
@@ -6378,7 +6574,7 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
       });
       controller.restore();
       await flushAsync();
-      expect(cleanupResume).toHaveBeenCalledWith('s1', { turnId: 't1', resetAt, promptId });
+      expect(cleanupResume).toHaveBeenCalledWith('s1', { turnId: 't1', resetAt, promptId }, { mayBeInFlight: true });
       expect(checkSessionReady).not.toHaveBeenCalled();
       expect(submitResume).not.toHaveBeenCalled();
       expect(controller.hasPending()).toBe(false);
@@ -6888,7 +7084,11 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
     expect(storedPending()?.promptId).toBe(rotatedPromptId);
     await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_RETRY_DELAYS_MS[0]!);
     await flushAsync();
-    expect(cleanupResume).toHaveBeenCalledWith('s1', { turnId: 't1', resetAt, promptId: rotatedPromptId });
+    expect(cleanupResume).toHaveBeenCalledWith(
+      's1',
+      { turnId: 't1', resetAt, promptId: rotatedPromptId },
+      { mayBeInFlight: true },
+    );
     expect(submitResume).not.toHaveBeenCalled();
     expect(storedPending()).toBeNull();
   });
@@ -7074,7 +7274,7 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
     await flushAsync();
     await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_RETRY_DELAYS_MS[0]);
     await flushAsync();
-    expect(cleanupResume).toHaveBeenCalledWith('s1', { turnId: 't1', resetAt, promptId });
+    expect(cleanupResume).toHaveBeenCalledWith('s1', { turnId: 't1', resetAt, promptId }, { mayBeInFlight: true });
     expect(storedPending()).toBeNull();
   });
 
@@ -7141,7 +7341,7 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
 
     await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
     await submitPending;
-    expect(cleanupResume).toHaveBeenCalledWith('s1', { turnId: 't1', resetAt, promptId });
+    expect(cleanupResume).toHaveBeenCalledWith('s1', { turnId: 't1', resetAt, promptId }, { mayBeInFlight: true });
     expect(markerPresentAtCleanup).toBe(true);
 
     releaseSubmit();
@@ -7247,11 +7447,15 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
     });
     restored.restore();
     await flushAsync();
-    expect(restoredCleanup).toHaveBeenCalledWith('s1', {
-      turnId: 't1',
-      resetAt,
-      promptId: stablePromptId('kimi-quota-auto-resume:s1:t1'),
-    });
+    expect(restoredCleanup).toHaveBeenCalledWith(
+      's1',
+      {
+        turnId: 't1',
+        resetAt,
+        promptId: stablePromptId('kimi-quota-auto-resume:s1:t1'),
+      },
+      { mayBeInFlight: true },
+    );
     expect(storedPending()).toBeNull();
     expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).toBeNull();
     vi.clearAllTimers();
@@ -7313,7 +7517,7 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
     });
     tabA.restore();
     await cleanupAPending;
-    expect(cleanupA).toHaveBeenCalledWith('s1', { turnId: 't1', resetAt, promptId: promptA });
+    expect(cleanupA).toHaveBeenCalledWith('s1', { turnId: 't1', resetAt, promptId: promptA }, { mayBeInFlight: true });
 
     await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_RETRY_DELAYS_MS[0]!);
     await flushAsync();
@@ -7340,7 +7544,7 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
     });
     tabC.restore();
     await flushAsync();
-    expect(cleanupC).toHaveBeenCalledWith('s1', { turnId: 't1', resetAt, promptId: promptB });
+    expect(cleanupC).toHaveBeenCalledWith('s1', { turnId: 't1', resetAt, promptId: promptB }, { mayBeInFlight: true });
     expect(storedPending()).toBeNull();
     tabB.clearAll();
     vi.clearAllTimers();
@@ -7429,7 +7633,7 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
     });
     tabC.restore();
     await flushAsync();
-    expect(cleanupC).toHaveBeenCalledWith('s1', { turnId: 't1', resetAt, promptId: promptB });
+    expect(cleanupC).toHaveBeenCalledWith('s1', { turnId: 't1', resetAt, promptId: promptB }, { mayBeInFlight: true });
     expect(storedPending()).toBeNull();
     tabB.clearAll();
     vi.clearAllTimers();
@@ -7507,7 +7711,11 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
 
       releaseSlowA();
       await flushAsync();
-      expect(cleanupResume).toHaveBeenCalledWith('s2', { turnId: 't2', resetAt: resetB, promptId: promptB });
+      expect(cleanupResume).toHaveBeenCalledWith(
+        's2',
+        { turnId: 't2', resetAt: resetB, promptId: promptB },
+        { mayBeInFlight: true },
+      );
       expect(storedPending()).toBeNull();
       expect(vi.getTimerCount()).toBe(0);
     }
