@@ -144,16 +144,24 @@ describe('TowerSpawnOp', () => {
     disposables = new DisposableStore();
     ix = disposables.add(new TestInstantiationService());
     ix.set(IEventBus, new SyncDescriptor(EventBusService));
+    const leasedBranches = new Set<string>();
     ix.stub(IAgentTowerService, {
       get isActive() {
         return towerActive;
       },
       enter: () => Promise.resolve({ entered: true as const }),
       exit: () => {},
-      isBranchLeased: () => branchLeaseError !== undefined,
-      withBranchLease: async <T>(_branch: string, execute: () => Promise<T>) => {
-        if (branchLeaseError !== undefined) throw new TowerProtocolError(branchLeaseError);
-        return execute();
+      isBranchLeased: (branch: string) => branchLeaseError !== undefined || leasedBranches.has(branch),
+      withBranchLease: async <T>(branch: string, execute: () => Promise<T>) => {
+        if (branchLeaseError !== undefined || leasedBranches.has(branch)) {
+          throw new TowerProtocolError(branchLeaseError ?? `branch ${branch} is leased`);
+        }
+        leasedBranches.add(branch);
+        try {
+          return await execute();
+        } finally {
+          leasedBranches.delete(branch);
+        }
       },
     } as unknown as IAgentTowerService);
     ix.stub(ITowerRateLimitService, {
@@ -444,6 +452,38 @@ describe('TowerSpawnOp', () => {
 
     const result = await execute(WORKER_ARGS);
     expect(result.isError).toBeUndefined();
+  });
+
+  it('releases the branch lease after worktree setup so a running worker does not hold it', async () => {
+    const tower = ix.get(IAgentTowerService);
+    let leasedDuringWorktreeAdd: boolean | undefined;
+    let leasedDuringTurn: boolean | undefined;
+    let concurrentReviewerBranchAvailable = false;
+    const addWorktree = TowerStore.prototype.addWorktree;
+    const addSpy = vi.spyOn(TowerStore.prototype, 'addWorktree').mockImplementation(function (this: TowerStore, ...args) {
+      leasedDuringWorktreeAdd = tower.isBranchLeased('feat/build-gemm');
+      return addWorktree.apply(this, args);
+    });
+    runAgent.mockImplementationOnce(async (agent: AgentContext) => {
+      leasedDuringTurn = tower.isBranchLeased('feat/build-gemm');
+      await tower.withBranchLease('feat/build-gemm', async () => {
+        concurrentReviewerBranchAvailable = true;
+      });
+      return {
+        agentId: agent.agentId,
+        turn: undefined,
+        completion: completion.promise,
+      } as unknown as AgentRunHandle;
+    });
+    try {
+      const result = await execute(WORKER_ARGS);
+      expect(result.isError).toBeUndefined();
+      expect(leasedDuringWorktreeAdd).toBe(true);
+      expect(leasedDuringTurn).toBe(false);
+      expect(concurrentReviewerBranchAvailable).toBe(true);
+    } finally {
+      addSpy.mockRestore();
+    }
   });
 
   it('persists the reviewer roster entry before its first turn so an immediate tower.review succeeds', async () => {

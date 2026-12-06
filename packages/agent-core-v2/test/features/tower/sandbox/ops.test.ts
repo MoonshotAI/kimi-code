@@ -26,6 +26,7 @@ import { ITowerRateLimitService } from '#/features/tower/towerRateLimit';
 import {
   STATE_FILE,
   TOWER_GIT_CONCURRENCY,
+  TowerProtocolError,
   TowerStore,
   type TowerState,
 } from '#/features/tower/protocol/index';
@@ -2280,6 +2281,28 @@ describe('TowerMergeOp', () => {
     });
     return store;
   }
+
+  it('refuses a merge fast while another merge holds the base checkout lease', async () => {
+    const store = await setupMergeableBranch();
+    ix.stub(IAgentTowerService, {
+      get isActive() {
+        return true;
+      },
+      withBranchLease: async <T>(branch: string, execute: () => Promise<T>) => {
+        if (branch === 'main') {
+          throw new TowerProtocolError(
+            'branch "main" is leased by another tower merge/rebase — not waiting; retry after that operation finishes',
+          );
+        }
+        return execute();
+      },
+    } as unknown as IAgentTowerService);
+
+    const result = await run(ix.createInstance(TowerMergeOp), { branch: 'feat/build-engine' });
+    expect(result.isError).toBe(true);
+    expect(result.output).toContain('branch "main" is leased by another tower merge/rebase');
+    expect((await store.load()).missions[0]?.status).toBe('completed');
+  });
 
   it('points at TowerTeardown when the merge closes the last open mission', async () => {
     await setupMergeableBranch();
