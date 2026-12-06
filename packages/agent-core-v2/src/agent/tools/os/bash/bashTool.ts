@@ -10,6 +10,8 @@ import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceCo
 import { acquireOrWhenReady, pinnedGeneration, IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
+import { IBashParserService } from '#/app/bashParser/bashParser';
+import { analyzeBashReadOnly } from '#/agent/permissionPolicy/policies/bash-read-only';
 import {
   DEFAULT_TOOL_RESULT_MAX_CHARS,
   type ExecutableToolContext,
@@ -38,6 +40,8 @@ import {
 } from './bash';
 
 const MS_PER_SECOND = 1000;
+
+const READ_ONLY_PARSE_OPTIONS = { timeoutMs: 500, maxNodes: 10_000 } as const;
 
 const BACKGROUND_GUIDANCE =
   'For long-running builds, tests, watchers, or servers that the conversation should not wait on, set `run_in_background=true` with a short `description`; the call returns a task ID. Set `disable_timeout=true` only when the task should run without a timeout. You are notified automatically when the task completes, so return control to the user instead of waiting on it. Use `TaskOutput` only for a non-blocking snapshot, and `TaskStop` only to cancel.';
@@ -88,6 +92,7 @@ export class BashTool implements IBashTool {
     @IAgentTaskOutputService private readonly taskOutputs: IAgentTaskOutputService,
     @IAgentToolPolicyService private readonly toolPolicy: IAgentToolPolicyService,
     @IConfigService private readonly config: IConfigService,
+    @IBashParserService private readonly bashParser?: IBashParserService,
   ) {}
 
   private allowBackground(): boolean {
@@ -131,6 +136,7 @@ export class BashTool implements IBashTool {
       description: args.run_in_background
         ? `Starting background: ${preview}`
         : `Running: ${preview}`,
+      concurrencySafe: this.isConcurrencySafe(args.command),
       display: {
         kind: 'command',
         command: args.command,
@@ -145,6 +151,18 @@ export class BashTool implements IBashTool {
         stop = next;
       }),
     };
+  }
+
+  private isConcurrencySafe(command: string): boolean {
+    if (this.bashParser === undefined) return false;
+    const readOnly = analyzeBashReadOnly(this.bashParser.parse(command, READ_ONLY_PARSE_OPTIONS));
+    if (readOnly.rejection !== undefined) return false;
+    if (readOnly.hasRiskyWindowsArg !== true) return true;
+    try {
+      return this.environment.inspect().host?.pathClass !== 'win32';
+    } catch {
+      return false;
+    }
   }
 
   private reviewedGeneration(): string | undefined {

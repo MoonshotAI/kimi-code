@@ -8,14 +8,14 @@ import {
 import { Disposable } from '#/_base/di/lifecycle';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
-import { IOAuthService } from '#/app/auth/auth';
+import { IOAuthService } from '#/features/auth/auth';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import { kimiRegionEnv } from '#/app/region/regionService';
 import { LifecycleScope } from '#/app/scopes';
-import { isOAuthCatalogVendor } from '#/provider-catalog/provider/provider-definition';
-import type { OAuthRef } from '#/provider-catalog/provider/provider';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { isOAuthCatalogVendor } from '#/features/providerCatalog/catalog/provider/provider-definition';
+import type { OAuthRef } from '#/features/providerCatalog/catalog/provider/provider';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 import {
   BUSINESS_SYSTEM_PROMPT_FETCH_TIMEOUT_MS,

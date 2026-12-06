@@ -7,7 +7,7 @@ import { describe, expect, it, vi, type TestContext } from 'vitest';
 import type { ISessionScopeHandle } from '#/_base/di/scope';
 import { Event } from '#/_base/event';
 import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
-import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
+import { TowerStore } from '#/features/tower/protocol/index';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { IEventBus } from '#/app/event/eventBus';
 import { IFlagService } from '#/app/flag/flag';
@@ -203,22 +203,22 @@ describe('AgentModeMutexService integration', () => {
     );
   });
 
-  it('leaves existing modes intact when tower tool registration fails', async (context) => {
+  it('leaves existing modes intact when tower roster adoption fails before applying mutex', async (context) => {
     await withAgent(context, async (agent) => {
       await agent.get(IAgentPlanService).enter();
       await agent.get(IAgentGoalService).createGoal({ objective: 'keep it' });
-      const register = vi
-        .spyOn(agent.get(IAgentToolRegistryService), 'register')
-        .mockImplementationOnce(() => {
-          throw new Error('Tool "TowerStatus" is already registered');
-        });
+      const adopt = vi
+        .spyOn(TowerStore.prototype, 'adopt')
+        .mockRejectedValueOnce(new Error('roster lock failed'));
       try {
-        await expect(agent.get(IAgentTowerService).enter()).rejects.toThrow('already registered');
+        await expect(agent.get(IAgentTowerService).enter()).rejects.toThrow(
+          'roster lock failed',
+        );
         expect(agent.get(IAgentTowerService).isActive).toBe(false);
         expect(await agent.get(IAgentPlanService).status()).not.toBeNull();
         expect(agent.get(IAgentGoalService).getGoal().goal?.status).toBe('active');
       } finally {
-        register.mockRestore();
+        adopt.mockRestore();
       }
     });
   });

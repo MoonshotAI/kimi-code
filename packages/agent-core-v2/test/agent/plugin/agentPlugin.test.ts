@@ -1,3 +1,4 @@
+import { say } from '@moonshot-ai/testkit/model';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { SyncDescriptor } from '#/_base/di/descriptors';
@@ -18,7 +19,7 @@ import { summarizeSkill } from '#/features/skill/catalog/types';
 import type { SkillDefinition } from '#/features/skill/catalog/types';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 
-import { agentService, appService, createTestAgent, skillServices, type TestAgentContext } from '../../harness';
+import { agentService, appService, createTestAgent, skillServices, useTestkitModel, type TestAgentContext } from '../../harness';
 import { stubPluginService } from '../../app/plugin/stubs';
 
 function pluginSkill(): SkillDefinition {
@@ -58,6 +59,7 @@ async function runInjectionBoundary(ctx: TestAgentContext): Promise<void> {
 
 describe('AgentPluginService plugin session-start wiring', () => {
   let ctx: TestAgentContext | undefined;
+  const model = useTestkitModel();
 
   afterEach(async () => {
     if (ctx !== undefined) await ctx.dispose();
@@ -295,7 +297,7 @@ describe('AgentPluginService plugin session-start wiring', () => {
     };
 
     ctx = createTestAgent(
-      { autoConfigure: true },
+      { autoConfigure: true, model: model() },
       appService(
         IPluginService,
         stubPluginService({
@@ -308,7 +310,7 @@ describe('AgentPluginService plugin session-start wiring', () => {
     ctx.get(IAgentPluginService);
     await ctx.restorePersisted();
 
-    ctx.mockNextResponse({ type: 'text', text: 'first answer' });
+    model().script(say('first answer'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'first prompt' }] });
     await ctx.untilTurnEnd();
 
@@ -317,13 +319,13 @@ describe('AgentPluginService plugin session-start wiring', () => {
       { replace: true },
     );
     sinkChange.fire('plugin');
-    ctx.mockNextResponse({ type: 'text', text: 'second answer' });
+    model().script(say('second answer'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'second prompt' }] });
     await ctx.untilTurnEnd();
 
-    ctx.expectCacheBreak('undo rewrites the history', { at: 'history' });
+    model().expectCacheBreak('undo rewrites the history', { at: 'history' });
     await ctx.undoHistory(1);
-    ctx.mockNextResponse({ type: 'text', text: 'third answer' });
+    model().script(say('third answer'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'third prompt' }] });
     await ctx.untilTurnEnd();
 

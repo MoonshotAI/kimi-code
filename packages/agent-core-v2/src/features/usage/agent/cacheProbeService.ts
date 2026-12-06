@@ -6,7 +6,7 @@ import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 
 import { cacheProbeUsage, IAgentCacheProbeService } from './cacheProbe';
 import { type UsageRecordedContext } from './usage';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 type ProbeReason = Pick<PromptCacheProbeEvent, 'source' | 'gap_ms'>;
 

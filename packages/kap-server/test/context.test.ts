@@ -17,7 +17,7 @@ import {
   type ScopeSeed,
 } from '@moonshot-ai/agent-core-v2';
 import { historyEntryFromContext } from '@moonshot-ai/agent-core-v2/agent/loop/history';
-import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 import { fakeModelCatalog } from './helpers/fakeModelCatalog';
 import { estimateTokens } from '@moonshot-ai/agent-core-v2/features/tokenCounting/session/tokens';
 import type { ToolCall } from '@moonshot-ai/core/llm/message';

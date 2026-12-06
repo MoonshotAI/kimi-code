@@ -4,7 +4,7 @@ import { SRC_ROOT, checkSource } from '../../scripts/check-import-boundaries.mjs
 
 const at = (domain: string, file: string): string => `${SRC_ROOT}/${domain}/${file}`;
 const atHuman = (sub: string, file: string): string => `${SRC_ROOT}/human/${sub}/${file}`;
-const atAdapter = (sub: string, file: string): string => `${SRC_ROOT}/provider-catalog/${sub}/${file}`;
+const atAdapter = (sub: string, file: string): string => `${SRC_ROOT}/features/providerCatalog/catalog/${sub}/${file}`;
 
 const KOSONG_IMPORT = ['#', 'kosong', 'contract', 'message'].join('/');
 const KOSONG_SELF_IMPORT = ['@moonshot-ai/agent-core-v2', 'kosong', 'contract', 'message'].join('/');
@@ -77,7 +77,7 @@ describe('check-import-boundaries', () => {
       at('agent', 'loop.ts'),
     );
     expect(violations).toHaveLength(1);
-    expect(violations[0]?.message).toMatch(/only provider-catalog, agent\/loop and session\/agentLifecycle may import the human implementation/);
+    expect(violations[0]?.message).toMatch(/only features\/providerCatalog\/catalog, agent\/loop and session\/agentLifecycle may import the human implementation/);
   });
 
   it('allows a non-adapter v2 file importing human vocabulary', () => {
@@ -102,7 +102,7 @@ describe('check-import-boundaries', () => {
       at('agent', 'loop.ts'),
     );
     expect(violations).toHaveLength(1);
-    expect(violations[0]?.message).toMatch(/only provider-catalog, agent\/loop and session\/agentLifecycle may import the human implementation/);
+    expect(violations[0]?.message).toMatch(/only features\/providerCatalog\/catalog, agent\/loop and session\/agentLifecycle may import the human implementation/);
   });
 
   it('allows a built-in provider importing a protocol lower module', () => {
