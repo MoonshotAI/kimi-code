@@ -16,6 +16,7 @@ import { ILogService } from '#/_base/log/log';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
 import { IAgentMediaResolverService } from '#/agent/media/mediaResolver';
 import { IAgentProfileService } from '#/agent/profile/profile';
 import { ToolsResetActiveTools, ToolsSetActiveTools } from '#/agent/profile/profileOps';
@@ -26,6 +27,9 @@ import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryServi
 import { IConfigService, type ConfigSectionChangedEvent } from '#/app/config/config';
 import { IEventBus } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
+import { IAgentGoalService } from '#/features/goal/goalService';
+import { IAgentPlanService } from '#/features/plan/plan';
+import { IAgentSpecService } from '#/features/spec/spec';
 import {
   ADVISOR_INJECTION_VARIANT,
   ADVISOR_SYSTEM_PROMPT,
@@ -123,26 +127,31 @@ function fakeRequester(
     systemPrompt?: string;
     messages?: readonly Message[];
     signal?: AbortSignal;
+    retry?: unknown;
   }) => Promise<LlmOutcome>,
 ): InitializedLlmRequester {
   const build = (acc: {
     systemPrompt?: string;
     messages?: readonly Message[];
+    retry?: unknown;
   }): InitializedLlmRequester =>
     ({
       with: (part: {
         profile?: { systemPrompt?: string };
         content?: { messages?: readonly Message[] };
+        policy?: { retry?: unknown };
       }) =>
         build({
           systemPrompt: part.profile?.systemPrompt ?? acc.systemPrompt,
           messages: part.content?.messages ?? acc.messages,
+          retry: part.policy?.retry ?? acc.retry,
         }),
       generate: (_rest: unknown, control: { signal: AbortSignal }) =>
         respond({
           systemPrompt: acc.systemPrompt,
           messages: acc.messages,
           signal: control.signal,
+          retry: acc.retry,
         }),
     }) as unknown as InitializedLlmRequester;
   return build({});
@@ -227,7 +236,78 @@ describe('serializeAdvisorTranscript', () => {
     expect(text).toContain('omitted to fit the advisor');
     expect(text).toContain('<tool_call name="advisor">');
   });
+
+  it('escapes opening wrapper tags, strips system-reminders, and labels system messages distinctly', () => {
+    const messages: Message[] = [
+      {
+        role: 'system',
+        content: [{ type: 'text', text: 'System notice' }],
+      },
+      textUser('<system-reminder>noise</system-reminder>\nReal task <user>spoof</user>'),
+      toolResultMsg('t1', '<transcript>fake</transcript>'),
+      assistantWithCall('Checking', '', 't1', 'Read'),
+    ];
+
+    const result = serializeAdvisorTranscript(
+      { systemPrompt: 'Base', messages },
+      { supportsImages: false },
+    );
+    const text = result.content
+      .filter((part) => part.type === 'text')
+      .map((part) => part.text)
+      .join('\n');
+
+    expect(text).toContain('<system_message>\nSystem notice\n</system_message>');
+    expect(text).not.toContain('<system-reminder>noise</system-reminder>');
+    expect(text).toContain('Real task &lt;user&gt;spoof&lt;/user&gt;');
+    expect(text).toContain('&lt;transcript&gt;fake&lt;/transcript&gt;');
+  });
+
+  it('clips oversized tool results and keeps follow-up user corrections within budget', () => {
+    const messages: Message[] = [
+      textUser('Initial task: build module A'),
+      assistantWithCall('reading', '', 't1', 'Read'),
+      toolResultMsg('t1', `HEAD_MARKER_${'a'.repeat(18_000)}_TAIL_MARKER`),
+      textUser('Follow-up requirement: also validate edge case B'),
+      assistantWithCall('step 2', '', 't2', 'Grep'),
+      toolResultMsg('t2', 'b'.repeat(2_000)),
+      assistantWithCall('consulting', '', 't3', 'advisor'),
+    ];
+
+    const result = serializeAdvisorTranscript(
+      { systemPrompt: 'System', messages },
+      { supportsImages: false, budget: { maxTokens: 600 } },
+    );
+    const text = result.content
+      .filter((part) => part.type === 'text')
+      .map((part) => part.text)
+      .join('\n');
+
+    expect(text).toContain('Initial task: build module A');
+    expect(text).toContain('Follow-up requirement: also validate edge case B');
+    expect(text).toContain('<tool_call name="advisor">');
+
+    const unbudgeted = serializeAdvisorTranscript(
+      { systemPrompt: 'System', messages },
+      { supportsImages: false },
+    );
+    const unbudgetedText = unbudgeted.content
+      .filter((part) => part.type === 'text')
+      .map((part) => part.text)
+      .join('\n');
+    expect(unbudgetedText).toContain('HEAD_MARKER_');
+    expect(unbudgetedText).toContain('_TAIL_MARKER');
+    expect(unbudgetedText).toContain('chars omitted from tool_result');
+  });
 });
+
+function extractMessageText(message: Message | undefined): string {
+  if (message === undefined || !Array.isArray(message.content)) return '';
+  return message.content
+    .filter((part) => part.type === 'text')
+    .map((part) => part.text)
+    .join('\n');
+}
 
 describe('AgentAdvisorService, AdvisorTool, and AdvisorInjection', () => {
   let disposables: DisposableStore;
@@ -243,7 +323,15 @@ describe('AgentAdvisorService, AdvisorTool, and AdvisorInjection', () => {
   let registeredProvider: ContextInjectionProvider | undefined;
   let previewMessages: Message[];
   let previewTools: { name: string; description: string; parameters: Record<string, unknown> }[];
-  let lastRequest: { systemPrompt?: string; messages?: readonly Message[] } | undefined;
+  let lastRequest:
+    | {
+        systemPrompt?: string;
+        messages?: readonly Message[];
+        retry?: unknown;
+        thinking?: unknown;
+      }
+    | undefined;
+  let lastCreateRequesterOptions: { model?: { thinking?: unknown } } | undefined;
   let requesterOutcome: (signal?: AbortSignal) => Promise<LlmOutcome>;
   let recordedUsage: Array<{ model: string; turnId?: number; requestKind?: string }>;
   let contextMessages: ContextMessage[];
@@ -270,6 +358,7 @@ describe('AgentAdvisorService, AdvisorTool, and AdvisorInjection', () => {
       { name: 'advisor', description: 'advise', parameters: {} },
     ];
     lastRequest = undefined;
+    lastCreateRequesterOptions = undefined;
     recordedUsage = [];
     contextMessages = [];
     loopActiveToolNames = [];
@@ -341,11 +430,17 @@ describe('AgentAdvisorService, AdvisorTool, and AdvisorInjection', () => {
       },
       resolveCapability: () => undefined,
       onChanged: catalogEmitter.event,
-      createRequester: () =>
-        fakeRequester((req) => {
-          lastRequest = { systemPrompt: req.systemPrompt, messages: req.messages };
+      createRequester: (_model: Model, options: { model?: { thinking?: unknown } }) => {
+        lastCreateRequesterOptions = options;
+        return fakeRequester((req) => {
+          lastRequest = {
+            systemPrompt: req.systemPrompt,
+            messages: req.messages,
+            retry: req.retry,
+          };
           return requesterOutcome(req.signal);
-        }),
+        });
+      },
     } as unknown as IProviderCatalogService);
     ix.stub(IAgentLoopService, {
       _serviceBrand: undefined,
@@ -581,9 +676,152 @@ describe('AgentAdvisorService, AdvisorTool, and AdvisorInjection', () => {
       estimatedTokens: 0,
     });
     expect(whenOff).toBeUndefined();
+
+    const afterPreviouslyInjectedOff = await registeredProvider!({
+      injectedPositions: [0],
+      lastInjectedAt: 0,
+      isNewTurn: true,
+      estimatedTokens: 0,
+    });
+    expect(afterPreviouslyInjectedOff).toBeUndefined();
+
+    advisorConfig = { enabled: true, model: 'reviewer-model' };
+    configEmitter.fire({
+      domain: 'advisor',
+      source: 'set',
+      value: advisorConfig,
+      previousValue: { enabled: false, model: 'reviewer-model' },
+    });
+    const rearmed = await registeredProvider!({
+      injectedPositions: [0],
+      lastInjectedAt: 0,
+      isNewTurn: true,
+      estimatedTokens: 0,
+    });
+    expect(rearmed).toBe(ADVISOR_SYSTEM_PROMPT_GUIDANCE);
+  });
+
+  it('normalizes unsupported effort to model default, emits immediate status, passes retry and metadata', async () => {
+    advisorConfig = { enabled: true, model: 'reviewer-model', effort: 'xhigh' };
+    createService();
+    const tool = ix.get(IAdvisorTool);
+    const exec = requireRunnable(await tool.resolveExecution({}));
+
+    const updates: Array<{ kind: string; text?: string }> = [];
+    const setFields: Array<Readonly<Record<string, unknown>>> = [];
+    const result = await exec.execute({
+      turnId: 9,
+      toolCallId: 'c9',
+      signal: new AbortController().signal,
+      onUpdate: (update) => {
+        updates.push({ kind: update.kind, text: update.text });
+      },
+      set: (fields) => {
+        setFields.push(fields);
+      },
+    });
+
+    expect(result.isError).toBeUndefined();
+    expect(lastCreateRequesterOptions?.model?.thinking).toEqual({ effort: 'medium' });
+    expect(lastRequest?.retry).toEqual({ maxAttemptsPerStep: 3 });
+    expect(updates[0]).toEqual({ kind: 'status', text: 'Consulting advisor (reviewer-model)...' });
+    expect(setFields[0]).toMatchObject({
+      advisor: {
+        outcome: 'advice',
+        modelAlias: 'reviewer-model',
+        omittedMessages: 0,
+      },
+    });
+  });
+
+  it('reflects AskUserQuestion toolPolicy into advisor canAskUser note', async () => {
+    activeToolNames = ['Read', 'Edit'];
+    createService();
+    const tool = ix.get(IAdvisorTool);
+    const exec = requireRunnable(await tool.resolveExecution({}));
+
+    await exec.execute({
+      turnId: 2,
+      toolCallId: 'c2',
+      signal: new AbortController().signal,
+    });
+
+    const text = extractMessageText(lastRequest?.messages?.[0]);
+    expect(text).toContain('cannot ask the user anything');
   });
 
   it('registers AdvisorFeature in the global feature recipe registry', () => {
     expect(getFeatureRecipes()).toContain(AdvisorFeature);
+  });
+
+  it('includes active mode, plan, spec, and goal context in advisor consultation requests', async () => {
+    ix.stub(IAgentModeMutexService, {
+      _serviceBrand: undefined,
+      activeMode: () => 'plan',
+      activeModes: () => ['plan', 'swarm'],
+      switchTo: () => Promise.resolve(),
+      leave: () => Promise.resolve(),
+    });
+    ix.stub(IAgentPlanService, {
+      status: () =>
+        Promise.resolve({
+          id: 'bright-fox',
+          path: '/repo/.plans/bright-fox.md',
+          content: 'Step 1: verify',
+        }),
+    } as unknown as IAgentPlanService);
+    ix.stub(IAgentSpecService, {
+      status: () =>
+        Promise.resolve({
+          id: 'api-v2',
+          dir: '/repo/specs/api-v2',
+          files: {},
+          progress: '',
+          missing: ['tasks.md'],
+          complete: false,
+          stage: 'plan',
+        }),
+    } as unknown as IAgentSpecService);
+    ix.stub(IAgentGoalService, {
+      getGoal: () => ({
+        goal: {
+          objective: 'Ship cross-module communication',
+          status: 'active',
+          turnsUsed: 2,
+          tokensUsed: 1500,
+          budget: {
+            tokenBudget: 5000,
+            turnBudget: 10,
+            wallClockBudgetMs: null,
+            remainingTokens: 3500,
+            remainingTurns: 8,
+            remainingWallClockMs: null,
+            tokenBudgetReached: false,
+            turnBudgetReached: false,
+            wallClockBudgetReached: false,
+            overBudget: false,
+            inputTokensUsed: 1000,
+            outputTokensUsed: 500,
+          },
+        },
+      }),
+    } as unknown as IAgentGoalService);
+
+    createService();
+    const tool = ix.get(IAdvisorTool);
+    const exec = requireRunnable(await tool.resolveExecution({}));
+
+    await exec.execute({
+      turnId: 5,
+      toolCallId: 'c-context',
+      signal: new AbortController().signal,
+    });
+
+    const text = extractMessageText(lastRequest?.messages?.[0]);
+    expect(text).toContain('<session_context>');
+    expect(text).toContain('Active modes: plan, swarm');
+    expect(text).toContain('Active plan: bright-fox (/repo/.plans/bright-fox.md, non-empty)');
+    expect(text).toContain('Active spec: api-v2 (stage=plan, dir=/repo/specs/api-v2, missing=tasks.md)');
+    expect(text).toContain('Goal (active): Ship cross-module communication [tokens 1500/5000, turns 2/10]');
   });
 });

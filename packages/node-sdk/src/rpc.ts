@@ -361,6 +361,7 @@ export abstract class SDKRpcClientBase {
   abstract onConfigDiagnosticsChanged(listener: (diagnostics: ConfigDiagnostics) => void): Unsubscribe;
 
   abstract getExperimentalFeatures(): Promise<readonly ExperimentalFeatureState[]>;
+  abstract experimentalBetaEnabled(): boolean;
 
   abstract setConfig(input: KimiConfigPatch): Promise<KimiConfig>;
 

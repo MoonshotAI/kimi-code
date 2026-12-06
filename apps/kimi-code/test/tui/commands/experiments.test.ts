@@ -59,6 +59,7 @@ function makeHost() {
       getExperimentalFeatures: mock(async () => [
         feature({ enabled: false, source: 'config', configValue: false }),
       ]),
+      getExperimentalBetaState: mock(async () => ({ enabled: false })),
       reloadSession: mock(async () => session),
     },
     session,
@@ -74,6 +75,7 @@ function makeHost() {
     harness: {
       setConfig: Mock<(...args: any[]) => any>;
       getExperimentalFeatures: Mock<(...args: any[]) => any>;
+      getExperimentalBetaState: Mock<(...args: any[]) => any>;
       reloadSession: Mock<(...args: any[]) => any>;
     };
     refreshSlashCommandAutocomplete: Mock<(...args: any[]) => any>;
@@ -114,6 +116,8 @@ describe('experimental feature command handlers', () => {
     expect(host.mountEditorReplacement).not.toHaveBeenCalled();
     expect(host.track).toHaveBeenCalledWith('experimental_features_apply', {
       changed: 1,
+      changed_keys: 'micro_compaction',
+      beta_enabled: false,
       flags: '',
     });
     expect(host.showStatus).not.toHaveBeenCalledWith(
@@ -162,6 +166,8 @@ describe('experimental feature command handlers', () => {
 
     expect(host.track).toHaveBeenCalledWith('experimental_features_apply', {
       changed: 1,
+      changed_keys: 'prompt_prediction',
+      beta_enabled: false,
       flags: 'prompt_prediction,wait_for',
     });
   });

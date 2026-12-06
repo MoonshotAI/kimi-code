@@ -1136,7 +1136,10 @@ export async function applyExperimentalFeatureChanges(
   try {
     await host.harness.setConfig({ experimental: { cli: experimentalBucket } });
     configWritten = true;
-    const features = await host.harness.getExperimentalFeatures();
+    const [features, betaState] = await Promise.all([
+      host.harness.getExperimentalFeatures(),
+      host.harness.getExperimentalBetaState(),
+    ]);
     setExperimentalFeatures(features);
     host.refreshSlashCommandAutocomplete();
     host.restoreEditor();
@@ -1168,6 +1171,11 @@ export async function applyExperimentalFeatureChanges(
         .map((feature) => feature.id)
         .toSorted()
         .join(','),
+      changed_keys: changes
+        .map((change) => change.id)
+        .toSorted()
+        .join(','),
+      beta_enabled: betaState?.enabled ?? false,
     });
   } catch (error) {
     host.showError(

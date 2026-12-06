@@ -7,12 +7,14 @@ import {
   resetUnexpectedErrorHandler,
   setUnexpectedErrorHandler,
 } from '#/_base/errors/unexpectedError';
+import { EventBusService } from '#/app/event/eventBusService';
 import { WarningIssued } from '#/agent/profile/profileOps';
 import { buildIndex } from '#/features/gitMemory/cache';
 import { GitMemoryIndexLoader } from '#/features/gitMemory/gitMemoryIndexLoader';
 import { GitMemoryService } from '#/features/gitMemory/gitMemoryService';
 import type { RepoHeadResult } from '#/features/gitMemory/gitReader';
 import type { CommitRecord, GitMemoryIndex } from '#/features/gitMemory/types';
+import { WorkspaceFilesChanged } from '#/session/workspaceContext/workspaceEvents';
 
 const previousLocale = getLocale();
 beforeAll(() => setLocale('en'));
@@ -122,6 +124,7 @@ function harness(
     readonly tree?: readonly string[];
     readonly memoryStoreFails?: boolean;
     readonly dispatchRejects?: boolean;
+    readonly sessionBus?: EventBusService;
   } = {},
 ): Harness {
   const state = {
@@ -247,6 +250,7 @@ function harness(
         } as never,
         { agentId: 'main' } as never,
         { sessionId: 'session-test' } as never,
+        options.sessionBus,
       );
       stubValue.index = options.stub;
     }
@@ -727,5 +731,37 @@ describe('git memory turn signal reminder', () => {
     });
     expect(await h.reminder()).toBe('');
     expect(h.spawns).toBe(0);
+  });
+
+  it('invalidates cached index and rendered paths on WorkspaceFilesChanged restore events', async () => {
+    const sessionBus = new EventBusService();
+    const h = harness({
+      flagOn: true,
+      stub: index,
+      sessionBus,
+    });
+    expect(await h.service.fileBlock('a.ts')).toContain('<file-memory path="a.ts">');
+    expect(await h.service.fileBlock('a.ts')).toBe('');
+    expect(h.indexAttempts).toBe(1);
+
+    sessionBus.publish(
+      new WorkspaceFilesChanged({
+        kind: 'worktree_disposed',
+        workspaceRoot: '/repo',
+        worktreeRoots: ['/repo/.tower/worktrees/m1'],
+      }),
+    );
+    expect(await h.service.fileBlock('a.ts')).toBe('');
+    expect(h.indexAttempts).toBe(1);
+
+    sessionBus.publish(
+      new WorkspaceFilesChanged({
+        kind: 'undo',
+        workspaceRoot: '/repo',
+      }),
+    );
+    expect(await h.service.fileBlock('a.ts')).toContain('<file-memory path="a.ts">');
+    expect(h.indexAttempts).toBe(2);
+    sessionBus.dispose();
   });
 });

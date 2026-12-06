@@ -107,6 +107,7 @@ function makeEnterSpecModeTool(ix: TestInstantiationService): EnterSpecModeTool 
   const mutex: IAgentModeMutexService = {
     _serviceBrand: undefined,
     activeMode: () => null,
+    activeModes: () => [],
     switchTo: async (target) => {
       if (target === 'spec') await ix.get(IAgentSpecService).enter(SPEC_ID);
     },

@@ -312,7 +312,7 @@ function spawnDaemon(
       '--grace-ms',
       String(GRACE_MS),
     ],
-    { detached: true, stdio: ['ignore', 'ignore', log ?? 'ignore'] },
+    { detached: true, stdio: ['ignore', 'ignore', log ?? 'ignore'], windowsHide: true },
   );
   child.on('error', () => {});
   child.unref();

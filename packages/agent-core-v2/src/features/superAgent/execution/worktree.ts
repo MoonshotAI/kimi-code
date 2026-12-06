@@ -425,7 +425,11 @@ function appendCapped(sink: { text: string }, chunk: string): void {
 
 export const defaultWorktreeRunner: SuperAgentWorktreeCommandRunner = (args, cwd) =>
   new Promise((resolvePromise, rejectPromise) => {
-    const child = spawn('git', [...args], { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn('git', [...args], {
+      cwd,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
     const stdout = { text: '' };
     const stderr = { text: '' };
     child.stdout.setEncoding('utf8');
@@ -494,6 +498,7 @@ export function spawnWorktreeSetup(
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
       detached: process.platform !== 'win32',
+      windowsHide: true,
     });
     const stdout = { text: '' };
     const stderr = { text: '' };

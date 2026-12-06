@@ -15,6 +15,16 @@ export const ADVISOR_LIMIT_HINT_MS = 35_000;
 
 export const ADVISOR_THINK_MAX_CHARS = 4_000;
 
+export const ADVISOR_TOOL_RESULT_MAX_CHARS = 12_000;
+
+export const ADVISOR_MAX_OUTPUT_RESERVE_WITH_THINKING = 16_384;
+
+export const ADVISOR_MAX_OUTPUT_RESERVE_NO_THINKING = 4_096;
+
+export const ADVISOR_BUDGET_SAFETY_NUMERATOR = 9;
+
+export const ADVISOR_BUDGET_SAFETY_DENOMINATOR = 10;
+
 export interface AdvisorConfig {
   enabled?: boolean;
   model?: string;

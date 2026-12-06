@@ -1,14 +1,17 @@
+import type { ServiceIdentifier } from '#/_base/di/instantiation';
 import { Disposable } from '#/_base/di/lifecycle';
 import type { IAgentScopeHandle } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
 import { abortable, abortError, createDeadlineAbortSignal, type DeadlineAbortSignal } from '#/_base/utils/abort';
 import { IAgentLoopService, type LoopSnapshot } from '#/agent/loop/loop';
 import { turnKey } from '#/agent/loop/turnOps';
+import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
 import { errorFromLlmMessage } from '#/provider-catalog/errors';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IFlagService } from '#/app/flag/flag';
 import type { PredictionGeneratedEvent } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
+import { IAgentGoalService } from '#/features/goal/goalService';
 import { IAgentPlanService } from '#/features/plan/plan';
 import { createUserMessage, type Message } from '@moonshot-ai/core/llm/message';
 import type { LlmOutcome, LlmTiming } from '@moonshot-ai/core/llm/response';
@@ -71,6 +74,8 @@ interface PredictionScope {
   readonly states: IAgentStateService;
   readonly plan: IAgentPlanService;
   readonly telemetry: ITelemetryService;
+  readonly modeMutex?: IAgentModeMutexService;
+  readonly goal?: IAgentGoalService;
 }
 
 export class SessionPromptPredictionService extends Disposable implements ISessionPromptPredictionService {
@@ -126,8 +131,7 @@ export class SessionPromptPredictionService extends Disposable implements ISessi
     this.active = active;
     this.activeHandle = scope.handle;
     try {
-      const plan = await abortable(scope.plan.status(), active.deadline.signal);
-      if (plan !== null || !this.stillCurrent(active, scope, contextSnapshot)) {
+      if ((await this.isSuppressedByMode(scope, active.deadline.signal)) || !this.stillCurrent(active, scope, contextSnapshot)) {
         active.outcome = 'stale';
         return null;
       }
@@ -172,7 +176,7 @@ export class SessionPromptPredictionService extends Disposable implements ISessi
         return null;
       }
       active.predictionChars = prediction.text.length;
-      if ((await abortable(scope.plan.status(), active.deadline.signal)) !== null) {
+      if (await this.isSuppressedByMode(scope, active.deadline.signal)) {
         active.outcome = 'stale';
         return null;
       }
@@ -275,10 +279,28 @@ export class SessionPromptPredictionService extends Disposable implements ISessi
         states: handle.accessor.get(IAgentStateService),
         plan: handle.accessor.get(IAgentPlanService),
         telemetry: handle.accessor.get(ITelemetryService),
+        modeMutex: optionalService(handle, IAgentModeMutexService),
+        goal: optionalService(handle, IAgentGoalService),
       };
     } catch {
       return undefined;
     }
+  }
+
+  private async isSuppressedByMode(
+    scope: PredictionScope,
+    signal: AbortSignal,
+  ): Promise<boolean> {
+    if ((await abortable(scope.plan.status(), signal)) !== null) {
+      return true;
+    }
+    if ((scope.modeMutex?.activeModes().length ?? 0) > 0) {
+      return true;
+    }
+    if (scope.goal?.getGoal().goal?.status === 'active') {
+      return true;
+    }
+    return false;
   }
 
   private sourceTurnMatches(scope: PredictionScope, expectedTurnId: number): boolean {
@@ -357,4 +379,15 @@ function parsePrediction(outcome: Extract<LlmOutcome, { type: 'done' }>): { read
     return { text: null, empty: false };
   }
   return { text: prediction, empty: false };
+}
+
+function optionalService<T>(
+  handle: IAgentScopeHandle,
+  id: ServiceIdentifier<T>,
+): T | undefined {
+  try {
+    return handle.accessor.get(id);
+  } catch {
+    return undefined;
+  }
 }

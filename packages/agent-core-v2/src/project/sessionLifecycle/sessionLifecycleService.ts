@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { join } from 'pathe';
 
-import type { IInstantiationService } from '#/_base/di/instantiation';
+import type { IInstantiationService, ServiceIdentifier, ServicesAccessor } from '#/_base/di/instantiation';
 import { SyncDescriptor } from '#/_base/di/descriptors';
 import { Disposable, type IDisposable } from '#/_base/di/lifecycle';
 import { LOCAL_ENVIRONMENT_ID, type EnvironmentBinding, type EnvironmentLease } from '#/environment/environment';
@@ -43,6 +43,7 @@ import { IAgentCronService } from '#/features/cron/cronService';
 import { ISessionActivityView } from '#/session/sessionActivity/sessionActivity';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { loopUserAttributes } from '#/agent/loop/userEntry';
+import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
 import { readUserPermissionRules } from '#/agent/permissionRules/configSection';
 import { IProjectPermissionRulesService } from '#/agent/permissionRules/projectPermissionRules';
 import { IAgentPlanService } from '#/features/plan/plan';
@@ -312,9 +313,21 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
           throw new Error2(ErrorCodes.AGENT_NOT_FOUND, 'Main agent was not found');
         }
         if (defaultPlanMode && mainHandle.accessor.get(IAgentToolPolicyService).isToolActive('ExitPlanMode')) {
-          await mainHandle.accessor.get(IAgentPlanService).enter();
+          const modeMutex = tryOptionalService(mainHandle.accessor, IAgentModeMutexService);
+          if (modeMutex !== undefined) {
+            await modeMutex.switchTo('plan');
+          } else {
+            await mainHandle.accessor.get(IAgentPlanService).enter();
+          }
         }
-        if (defaultSwarmMode) mainHandle.accessor.get(IAgentSwarmService).enter('manual');
+        if (defaultSwarmMode) {
+          const modeMutex = tryOptionalService(mainHandle.accessor, IAgentModeMutexService);
+          if (modeMutex !== undefined) {
+            await modeMutex.switchTo('swarm');
+          } else {
+            mainHandle.accessor.get(IAgentSwarmService).enter('manual');
+          }
+        }
       }
       await opts.prepare?.(handle);
       await this.appendSessionIndexEntry(sessionId, workDir);
@@ -1002,6 +1015,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       resumed: event.source !== 'startup',
       source: event.source,
       experimental_flags: this.flags.exposedIds().toSorted().join(','),
+      experimental_beta: this.flags.betaState().enabled,
     });
   }
 
@@ -1406,6 +1420,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         resumed: false,
         source: 'fork',
         experimental_flags: this.flags.exposedIds().toSorted().join(','),
+        experimental_beta: this.flags.betaState().enabled,
       });
       return meta;
     } catch (error) {
@@ -1628,4 +1643,15 @@ function withoutGoal(value: Record<string, unknown> | undefined): Record<string,
   if (value === undefined) return {};
   const { goal: _drop, ...rest } = value as { goal?: unknown; [key: string]: unknown };
   return rest;
+}
+
+function tryOptionalService<T>(
+  accessor: ServicesAccessor,
+  id: ServiceIdentifier<T>,
+): T | undefined {
+  try {
+    return accessor.get(id);
+  } catch {
+    return undefined;
+  }
 }

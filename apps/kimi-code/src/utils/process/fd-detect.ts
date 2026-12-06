@@ -56,6 +56,7 @@ export function createFdDetectDeps(overrides: Partial<FdDetectDeps> = {}): FdDet
           cmd: [command, ...args],
           stdout: options.stdio === 'pipe' ? 'pipe' : 'ignore',
           stderr: options.stdio === 'pipe' ? 'pipe' : 'ignore',
+          windowsHide: true,
         });
         const stderrBytes = result.stderr;
         return {

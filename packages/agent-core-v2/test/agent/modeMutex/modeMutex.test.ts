@@ -508,4 +508,31 @@ describe('AgentModeMutexService', () => {
     expect(towerExit).not.toHaveBeenCalled();
     expect(dispatch).not.toHaveBeenCalled();
   });
+
+  it('tracks co-active modes via activeModes and evicts both when switching to spec', async () => {
+    await mutex.switchTo('plan');
+    await mutex.switchTo('swarm');
+    expect(mutex.activeModes()).toEqual(['plan', 'swarm']);
+
+    await mutex.switchTo('spec');
+    expect(state.get(planKey).active).toBe(false);
+    expect(swarmActive).toBe(false);
+    expect(state.get(specKey).active).toBe(true);
+    expect(mutex.activeModes()).toEqual(['spec']);
+  });
+
+  it('pauses active goal on superagent entry and exits superagent on goal activation', () => {
+    goalStatus = 'active';
+    publish(new SuperAgentModeEnter({ agentId: 'test-agent' }));
+    expect(goalPause).toHaveBeenCalledTimes(1);
+
+    superAgentActive = true;
+    publish(
+      new GoalUpdated({
+        agentId: 'test-agent',
+        snapshot: { status: 'active' } as GoalSnapshot,
+      }),
+    );
+    expect(superAgentExit).toHaveBeenCalledTimes(1);
+  });
 });

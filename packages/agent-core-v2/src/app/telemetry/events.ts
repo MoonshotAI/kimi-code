@@ -724,6 +724,7 @@ export interface SessionStartedEvent {
   resumed: boolean;
   source: SessionCreateSource;
   experimental_flags: string;
+  experimental_beta: boolean;
 }
 
 export interface SessionRenamedEvent {}
@@ -1837,6 +1838,8 @@ export const telemetryEventDefinitions = {
         'How the session became active: startup for a new session, fork for a copied session, resume or reclaimed for an existing session',
       experimental_flags:
         'Sorted comma-separated ids of enabled experimental flags, empty when none are enabled',
+      experimental_beta:
+        'Whether the active host profile enable-all Beta master switch is enabled',
     },
   }),
   session_renamed: defineTelemetryEvent<SessionRenamedEvent>({

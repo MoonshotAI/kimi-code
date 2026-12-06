@@ -43,6 +43,7 @@ import * as sqliteKnowledge from '#/agent/knowledge/sqliteKnowledge';
 import { APIConnectionError, APIStatusError } from '#/llm-adapter/contract/errors';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
+import { ISessionUsageService } from '#/session/usage/sessionUsage';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import type { ExecutableTool, RunnableToolExecution } from '#/tool/toolContract';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
@@ -1804,6 +1805,53 @@ describe('AgentGoalService core workflow hooks', () => {
     expect(goals.getGoal().goal).toMatchObject({
       status: 'active',
       tokensUsed: 0,
+    });
+  });
+
+  it('accounts operation usage tied to an active goal turn', async () => {
+    await goals.createGoal({ objective: 'finish the task' });
+
+    const turn = loopService.startTurn();
+    eventBus.publish(
+      new TurnStarted({ agentId: 'main', turnId: turn.id, origin: USER_PROMPT_ORIGIN }),
+    );
+
+    await usageService.record(
+      'advisor-model',
+      { inputCacheRead: 0, inputCacheCreation: 0, inputOther: 20, output: 10 },
+      { type: 'operation', turnId: turn.id, requestKind: 'advisor' },
+    );
+
+    expect(goals.getGoal().goal).toMatchObject({
+      status: 'active',
+      tokensUsed: 30,
+    });
+  });
+
+  it('accounts usage recorded on child agents spawned during an active goal', async () => {
+    await goals.createGoal({ objective: 'finish the task' });
+
+    const turn = loopService.startTurn();
+    eventBus.publish(
+      new TurnStarted({ agentId: 'main', turnId: turn.id, origin: USER_PROMPT_ORIGIN }),
+    );
+
+    const lifecycle = ctx!.get(IAgentLifecycleService);
+    const child = await lifecycle.create({
+      agentId: 'sub-worker-1',
+      labels: { parentAgentId: 'main' },
+    });
+    const sessionUsage = ctx!.get(ISessionUsageService);
+    await sessionUsage.record(
+      child,
+      'worker-model',
+      { inputCacheRead: 0, inputCacheCreation: 0, inputOther: 15, output: 25 },
+      { type: 'turn', turnId: 1, step: 1 },
+    );
+
+    expect(goals.getGoal().goal).toMatchObject({
+      status: 'active',
+      tokensUsed: 40,
     });
   });
 

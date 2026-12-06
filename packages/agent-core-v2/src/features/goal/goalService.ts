@@ -48,7 +48,12 @@ import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { ErrorCodes, Error2, toKimiErrorPayload, type KimiErrorPayload } from '#/errors';
 import { GoalInjection, GOAL_WAIT_FOR_GUIDANCE } from '#/features/goal/injection/goalInjection';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
-import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
+import {
+  IAgentLifecycleService,
+  MAIN_AGENT_ID,
+  type AgentScopeCreatedEvent,
+} from '#/session/agentLifecycle/agentLifecycle';
+import { subagentParentAgentId } from '#/session/agentLifecycle/subagentMetadata';
 import { Forked } from '#/session/agentLifecycle/forked';
 import { ISessionUsageService } from '#/session/usage/sessionUsage';
 import { IEventDispatcher } from '#/state/eventDispatcher';
@@ -225,6 +230,7 @@ interface GoalEffectState {
   readonly turnObjectiveRevisions: Map<number, number>;
   objectiveRevision: number;
   readonly exhaustedTurnBudgetGoals: Map<number, string>;
+  readonly childAgentGoals: Map<string, string>;
   liveWallClockStartedAt?: number;
   resumeContinuation?: ResumeContinuation;
 }
@@ -686,8 +692,14 @@ async function handleBeforeStep(
 }
 
 function handleUsageRecorded(context: GoalOperationContext, ctx: UsageRecordedContext): void {
+  if (ctx.agent !== context.runtime.agent) {
+    const childGoalId = context.effects.childAgentGoals.get(ctx.agent.agentId);
+    if (childGoalId === undefined) return;
+    accountTokenUsage(context, chargeableTokens(ctx.usage), childGoalId);
+    return;
+  }
   const source = ctx.source;
-  if (source?.type !== 'turn') return;
+  if (source === undefined || source.turnId === undefined) return;
   const goalId = context.effects.goalDrivenTurns.get(source.turnId);
   if (goalId === undefined) return;
   accountTokenUsage(context, chargeableTokens(ctx.usage), goalId);
@@ -1371,11 +1383,31 @@ function createGoalEffectHandlers(runtime: AgentActorContext<GoalRuntimeState>) 
       if (state === null || state.status !== 'active') return;
       applyLifecycle(context, state, 'paused', 'Paused after agent closed', 'runtime');
     },
+    childCreated: ({ context: childContext, meta }: AgentScopeCreatedEvent) => {
+      if (
+        childContext.agentId === runtime.agent.agentId ||
+        meta === undefined ||
+        subagentParentAgentId(meta) !== runtime.agent.agentId
+      ) {
+        return;
+      }
+      const liveTurnId = context.effects.liveTurnId;
+      const turnGoalId =
+        liveTurnId === undefined ? undefined : context.effects.goalDrivenTurns.get(liveTurnId);
+      const state = runtime.getState().goal;
+      const goalId = turnGoalId ?? (state?.status === 'active' ? state.goalId : undefined);
+      if (goalId !== undefined) {
+        context.effects.childAgentGoals.set(childContext.agentId, goalId);
+      }
+    },
+    childClosed: (agent: AgentContext) => {
+      context.effects.childAgentGoals.delete(agent.agentId);
+    },
     turnStarted: (event: TurnStarted) => {
       handleTurnLaunched(context, event.turnId, event.origin);
     },
     usageRecorded: (usage: UsageRecordedContext) => {
-      if (usage.agent === runtime.agent) handleUsageRecorded(context, usage);
+      handleUsageRecorded(context, usage);
     },
     beforeStep: (step: BeforeStepContext) => handleBeforeStep(context, step),
     afterStep: (step: AfterStepContext) => {
@@ -1462,7 +1494,14 @@ const goalEffects = fromCallback(
     });
     const disposables: IDisposable[] = [deadline];
     if (input.runtime.agent.agentId === MAIN_AGENT_ID) {
-      disposables.push(input.runtime.get(IAgentLifecycleService).onWillClose(handlers.closing));
+      const lifecycle = input.runtime.get(IAgentLifecycleService);
+      disposables.push(lifecycle.onWillClose(handlers.closing));
+      if (typeof lifecycle.onDidCreateScope === 'function') {
+        disposables.push(lifecycle.onDidCreateScope(handlers.childCreated));
+      }
+      if (typeof lifecycle.onDidClose === 'function') {
+        disposables.push(lifecycle.onDidClose(handlers.childClosed));
+      }
       disposables.push(
         new GoalInjection(
           handlers.injection,
@@ -1531,6 +1570,7 @@ const goalActorLogic = setup({
       turnObjectiveRevisions: new Map(),
       objectiveRevision: 0,
       exhaustedTurnBudgetGoals: new Map(),
+      childAgentGoals: new Map(),
     },
     runtime: input,
   }),

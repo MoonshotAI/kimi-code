@@ -563,6 +563,10 @@ export class KimiHarness {
     return this.rpc.getExperimentalFeatures();
   }
 
+  async getExperimentalBetaState(): Promise<{ readonly enabled: boolean }> {
+    return { enabled: this.rpc.experimentalBetaEnabled() };
+  }
+
   /**
    * Upload media bytes to the engine's file store; pair the returned meta
    * with `buildDaemonFileUrl` to reference the file from a prompt.

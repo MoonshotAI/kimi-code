@@ -8,7 +8,9 @@ import { makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import type { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
 import type { IConfigService } from '#/app/config/config';
+import { EventBusService } from '#/app/event/eventBusService';
 import type { IFlagService } from '#/app/flag/flag';
+import { WorkspaceFilesChanged } from '#/session/workspaceContext/workspaceEvents';
 import { OPERATION_LOG_SECTION } from '#/features/operationLog/configSection';
 import { OPERATION_LOG_FLAG_ID } from '#/features/operationLog/flag';
 import type { OperationLogRetention } from '#/features/operationLog/operationLog';
@@ -105,6 +107,7 @@ function operationHarness(
   environmentId = 'local',
   retention: Partial<OperationLogRetention> = {},
   agentId = 'main',
+  sessionBus?: EventBusService,
 ): {
   readonly hook: OrderedHookSlot<ResolvedToolExecutionHookContext>;
   readonly service: AgentOperationService;
@@ -135,6 +138,7 @@ function operationHarness(
     flags,
     clock,
     config,
+    sessionBus,
   );
   return { hook, service };
 }
@@ -627,5 +631,28 @@ describe('operation log execution window', () => {
 
     releaseMainBody.resolve();
     await mainRun;
+  });
+
+  it('emits WorkspaceFilesChanged on undo and redo restores', async () => {
+    const repo = await createRepo();
+    const sessionBus = new EventBusService();
+    const events: WorkspaceFilesChanged[] = [];
+    sessionBus.subscribe(WorkspaceFilesChanged, (event) => {
+      events.push(event);
+    });
+    const main = operationHarness(repo, true, 'local', {}, 'main', sessionBus);
+
+    await main.hook.run(context('call-1'), async () => {
+      await writeFile(join(repo, 'a.txt'), 'changed\n');
+    });
+
+    await main.service.undoOperation();
+    await main.service.redoOperation();
+
+    expect(events.map((event) => ({ kind: event.kind, workspaceRoot: event.workspaceRoot }))).toEqual([
+      { kind: 'undo', workspaceRoot: repo },
+      { kind: 'redo', workspaceRoot: repo },
+    ]);
+    sessionBus.dispose();
   });
 });

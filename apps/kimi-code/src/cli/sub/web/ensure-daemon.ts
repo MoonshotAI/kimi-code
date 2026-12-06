@@ -291,6 +291,7 @@ function spawnDetachedServer(socketPath: string, logPath: string, agentSocket: s
       detached: true,
       stdio: ['ignore', log, log],
       env: { ...process.env, SSH_AUTH_SOCK: agentSocket },
+      windowsHide: true,
     });
     child.on('error', () => {});
     child.unref();

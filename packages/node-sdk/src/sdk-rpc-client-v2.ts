@@ -612,6 +612,10 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     return this.engineAccessor.get(IFlagService).exposedIds().toSorted().join(',');
   }
 
+  experimentalBetaEnabled(): boolean {
+    return this.engineAccessor.get(IFlagService).betaState().enabled;
+  }
+
   /**
    * Push the UI language into the in-process engine's translation instance.
    *
@@ -3473,6 +3477,7 @@ export function createKimiHarness(options: KimiHarnessOptions): KimiHarness {
     sessionStartedProperties: options.sessionStartedProperties,
     sessionStartedDynamicProperties: () => ({
       experimental_flags: rpc.enabledExperimentalFlags(),
+      experimental_beta: rpc.experimentalBetaEnabled(),
     }),
   });
 }

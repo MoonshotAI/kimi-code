@@ -1,8 +1,11 @@
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import { ISessionEventBus } from '#/app/event/eventBus';
+import { resolveTowerRepoRoot } from '#/features/tower/protocol/index';
 import { IAgentTowerService } from '#/features/tower/tower';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
+import { WorkspaceFilesChanged } from '#/session/workspaceContext/workspaceEvents';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { ToolSideEffects, type ToolExecution } from '#/tool/toolContract';
 
@@ -22,6 +25,7 @@ export class TowerMergeTool implements ITowerMergeTool {
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
     @IAgentToolExecutorService private readonly tasks: IAgentToolExecutorService,
     @IAgentTowerService private readonly tower: IAgentTowerService,
+    @ISessionEventBus private readonly sessionBus?: ISessionEventBus,
   ) {}
 
   resolveExecution(args: TowerMergeToolInput): ToolExecution {
@@ -42,6 +46,14 @@ export class TowerMergeTool implements ITowerMergeTool {
           );
           const { status, mergeCommit, conflictsWith, evaluatedBranchTip, currentBranchTip } =
             result;
+          if (status === 'merged' || (status === 'advanced' && result.noop !== true)) {
+            this.sessionBus?.publish(
+              new WorkspaceFilesChanged({
+                kind: 'merge',
+                workspaceRoot: resolveTowerRepoRoot(this.sessionContext.cwd),
+              }),
+            );
+          }
           if (status === 'advanced') {
             if (result.noop === true) {
               return {
