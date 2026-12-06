@@ -59,7 +59,7 @@ function makeHost() {
       getExperimentalFeatures: mock(async () => [
         feature({ enabled: false, source: 'config', configValue: false }),
       ]),
-      getExperimentalBetaState: mock(async () => ({ enabled: false })),
+      getExperimentalBetaState: mock(() => Promise.resolve({ enabled: false })),
       reloadSession: mock(async () => session),
     },
     session,

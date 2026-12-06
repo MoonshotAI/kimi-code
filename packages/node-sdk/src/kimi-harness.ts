@@ -563,8 +563,8 @@ export class KimiHarness {
     return this.rpc.getExperimentalFeatures();
   }
 
-  async getExperimentalBetaState(): Promise<{ readonly enabled: boolean }> {
-    return { enabled: this.rpc.experimentalBetaEnabled() };
+  getExperimentalBetaState(): Promise<{ readonly enabled: boolean }> {
+    return Promise.resolve({ enabled: this.rpc.experimentalBetaEnabled() });
   }
 
   /**
