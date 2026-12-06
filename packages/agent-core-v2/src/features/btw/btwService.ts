@@ -1,6 +1,8 @@
 import { Disposable } from '#/_base/di/lifecycle';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
+import type { ServiceIdentifier } from '#/_base/di/instantiation';
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
+import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { denyToolExecution } from '#/agent/toolExecutor/beforeToolExecuteEvent';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { registerLegacyStarting } from '#/agent/toolExecutor/legacyHooks';
@@ -14,9 +16,20 @@ import {
   BTW_AGENT_LABEL,
   BTW_READONLY_TOOLS,
   ISessionBtwService,
-  SIDE_QUESTION_SYSTEM_REMINDER,
-  TOOL_CALL_DISABLED_MESSAGE,
+  formatSideQuestionReminder,
+  formatToolCallDisabledMessage,
 } from './btw';
+
+function resolveBtwReadonlyTools(accessor: { get<T>(id: ServiceIdentifier<T>): T }): string[] {
+  let toolPolicy: IAgentToolPolicyService | undefined;
+  try {
+    toolPolicy = accessor.get(IAgentToolPolicyService);
+  } catch {
+    toolPolicy = undefined;
+  }
+  if (toolPolicy === undefined) return [...BTW_READONLY_TOOLS];
+  return [...BTW_READONLY_TOOLS].filter((name) => toolPolicy.isToolActive(name, 'builtin'));
+}
 
 export class SessionBtwService extends Disposable implements ISessionBtwService {
   declare readonly _serviceBrand: undefined;
@@ -30,14 +43,16 @@ export class SessionBtwService extends Disposable implements ISessionBtwService 
     this._register(
       this.agentLifecycle.onDidCreateScope(({ meta, handle }) => {
         if (meta?.labels?.[BTW_AGENT_LABEL] !== 'true') return;
-        const reason =
-          handle.accessor.get(IAgentToolApprovalService)?.formatDenyMessage(
-            TOOL_CALL_DISABLED_MESSAGE,
-          ) ?? TOOL_CALL_DISABLED_MESSAGE;
         const toolExecutor = handle.accessor.get(IAgentToolExecutorService);
         if (toolExecutor !== undefined) {
           this._register(registerLegacyStarting(toolExecutor, (event) => {
             if (!BTW_READONLY_TOOLS.has(event.toolCall.name)) {
+              const message = formatToolCallDisabledMessage(
+                resolveBtwReadonlyTools(handle.accessor),
+              );
+              const reason =
+                handle.accessor.get(IAgentToolApprovalService)?.formatDenyMessage(message) ??
+                message;
               event.veto(denyToolExecution(reason));
             }
           }));
@@ -61,7 +76,9 @@ export class SessionBtwService extends Disposable implements ISessionBtwService 
       .setMode(main.accessor.get(IAgentPermissionModeService).mode);
     child.accessor
       .get(IAgentReminderService)
-      .notify(SIDE_QUESTION_SYSTEM_REMINDER, { variant: 'btw' });
+      .notify(formatSideQuestionReminder(resolveBtwReadonlyTools(child.accessor)), {
+        variant: 'btw',
+      });
     return childContext.agentId;
   }
 
