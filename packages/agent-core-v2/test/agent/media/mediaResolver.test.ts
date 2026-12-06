@@ -2299,3 +2299,32 @@ describe('AgentMediaResolverService media labels', () => {
     expect(out[0]!.content[2]!.type).toBe('image_url');
   });
 });
+
+describe('AgentMediaResolverService provider-fetchable sources', () => {
+  it('replaces a non-fetchable image source with an omission', async () => {
+    const service = resolver(new Map());
+    const { requester: request } = requester({});
+    const [message] = await service.resolve(
+      [imageMessage('file:///tmp/shot.png')],
+      request.request({ content: { messages: [] } }),
+    );
+    expect(message!.content.some((part) => part.type === 'image_url')).toBe(false);
+    expect(JSON.stringify(message!.content)).toContain('omitted');
+  });
+
+  it('keeps http, ms and data sources', async () => {
+    const service = resolver(new Map());
+    const { requester: request } = requester({});
+    for (const url of [
+      'https://example.com/a.png',
+      'ms://file_abc',
+      'data:image/png;base64,iVBORw0KGgo=',
+    ]) {
+      const [message] = await service.resolve(
+        [imageMessage(url)],
+        request.request({ content: { messages: [] } }),
+      );
+      expect(message!.content.some((part) => part.type === 'image_url')).toBe(true);
+    }
+  });
+});

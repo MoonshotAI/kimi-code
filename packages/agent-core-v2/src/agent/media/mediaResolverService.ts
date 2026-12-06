@@ -202,6 +202,11 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
           continue;
         }
         if (daemonRef === undefined) {
+          if (!isProviderFetchableSource(part)) {
+            messageSlots.push([omittedMediaText(kind, 'stripped', label)]);
+            changedMessages.add(messageIndex);
+            continue;
+          }
           const entry = inlineMediaBudgetEntry(part, kind, label, messageIndex, messageSlots.length);
           if (entry !== undefined) budgetEntries.push(entry);
           const labelled = user ? labelledMedia(part, kind, label, previous) : [part];
@@ -213,6 +218,11 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
           kind === 'video'
             ? await this.resolveVideoPart(daemonRef, request, position, label, signal)
             : await this.resolveImagePart(daemonRef, request, position, label, signal);
+        if (!isProviderFetchableSource(resolved)) {
+          messageSlots.push([omittedMediaText(kind, 'stripped', label)]);
+          changedMessages.add(messageIndex);
+          continue;
+        }
         budgetEntries.push({
           messageIndex,
           slotIndex: messageSlots.length,
@@ -826,6 +836,22 @@ function omittedMediaText(
   label: MediaLabel,
 ): ContentPart {
   return pathTagOr(mediaPlaceholderText(kind, reason), kind, label);
+}
+
+function isProviderFetchableSource(part: ContentPart): boolean {
+  const url =
+    part.type === 'image_url'
+      ? part.imageUrl.url
+      : part.type === 'video_url'
+        ? part.videoUrl.url
+        : undefined;
+  if (url === undefined) return true;
+  return (
+    url.startsWith('http://') ||
+    url.startsWith('https://') ||
+    url.startsWith('ms://') ||
+    isDataUrl(url)
+  );
 }
 
 function inlineMediaBudgetEntry(
