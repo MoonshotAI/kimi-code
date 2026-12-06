@@ -235,7 +235,8 @@ describe("fetchProviderModelsViaNet", () => {
       );
       resolveProxyMock.mockResolvedValueOnce("PROXY 127.0.0.1:8888; DIRECT");
       const fetchMock = vi.fn(
-        async () => new Response('{"data":[]}', { status: 200 }),
+        async (_input: Parameters<typeof fetch>[0], _init?: RequestInit) =>
+          new Response('{"data":[]}', { status: 200 }),
       );
       vi.stubGlobal("fetch", fetchMock);
       const result = await fetchProviderModelsViaNet({
