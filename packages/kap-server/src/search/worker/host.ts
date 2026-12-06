@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import fsSync from 'node:fs';
-import { readFile, rm } from 'node:fs/promises';
+import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
@@ -515,7 +515,7 @@ export class SearchWorkerHost {
   private async reapLockFile(token: string | undefined): Promise<void> {
     const lockPath = join(this.dir, 'db.lock');
     try {
-      const raw = await readFile(lockPath, 'utf8');
+      const raw = await Bun.file(lockPath).text();
       const parsed = JSON.parse(raw) as { pid?: unknown; token?: unknown };
       if (parsed.pid !== process.pid) return;
       const held = parsed.token;
@@ -641,7 +641,7 @@ export class SearchWorkerHost {
     const lockPath = join(this.dir, 'db.lock');
     let token: string;
     try {
-      const parsed = JSON.parse(await readFile(lockPath, 'utf8')) as {
+      const parsed = JSON.parse(await Bun.file(lockPath).text()) as {
         pid?: unknown;
         token?: unknown;
       };
@@ -652,7 +652,7 @@ export class SearchWorkerHost {
     }
     if (liveLockTokens.has(token)) return;
     try {
-      const again = JSON.parse(await readFile(lockPath, 'utf8')) as {
+      const again = JSON.parse(await Bun.file(lockPath).text()) as {
         pid?: unknown;
         token?: unknown;
       };

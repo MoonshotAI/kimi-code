@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { isInstantiationServiceDisposedError } from '@moonshot-ai/agent-core-v2';
@@ -560,10 +559,9 @@ export class TranscriptService {
     if (summary === undefined) return undefined;
     let meta: SessionMeta;
     try {
-      const raw = await readFile(
+      const raw = await Bun.file(
         join(this.deps.homeDir, SESSIONS_ROOT, summary.workspaceId, sessionId, STATE_FILE),
-        'utf-8',
-      );
+      ).text();
       meta = JSON.parse(raw) as SessionMeta;
     } catch {
       return [];

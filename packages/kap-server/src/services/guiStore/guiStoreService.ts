@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 import { ErrorCodes, Error2 } from '@moonshot-ai/agent-core-v2';
@@ -90,7 +90,7 @@ export class GuiStoreService implements IGuiStoreService {
   private async readAll(): Promise<ReadResult> {
     let text: string;
     try {
-      text = await readFile(this.filePath, 'utf-8');
+      text = await Bun.file(this.filePath).text();
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
         return { ok: true, store: emptyStore() };

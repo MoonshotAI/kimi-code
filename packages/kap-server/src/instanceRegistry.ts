@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { mkdir, open, readdir, readFile, rename, unlink } from 'node:fs/promises';
+import { mkdir, open, readdir, rename, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { resolveKimiHome } from '@moonshot-ai/agent-core-v2';
@@ -118,7 +118,7 @@ function decode(raw: string): ServerInstanceInfo | undefined {
 
 async function readInstanceFile(filePath: string): Promise<ServerInstanceInfo | undefined> {
   try {
-    return decode(await readFile(filePath, 'utf8'));
+    return decode(await Bun.file(filePath).text());
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     return undefined;

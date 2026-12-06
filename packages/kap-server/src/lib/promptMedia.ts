@@ -1,5 +1,5 @@
 import { createReadStream, type Stats } from 'node:fs';
-import { mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, extname, isAbsolute, join } from 'node:path';
 import { Readable } from 'node:stream';
 
@@ -494,7 +494,7 @@ export async function resolvePromptMediaFiles(
             `${sourcePath} is ${info.size} bytes, over the ${MAX_IMAGE_DECODE_BYTES}-byte image decode limit — attach it as a file instead`,
           );
         }
-        const data = await readFile(resolvedPath).catch((error: unknown) => {
+        const data = await Bun.file(resolvedPath).bytes().catch((error: unknown) => {
           if (isFsError(error)) throw fileNotFoundError(sourcePath);
           throw error;
         });

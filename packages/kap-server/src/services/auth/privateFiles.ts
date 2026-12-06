@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { chmod, mkdir, open, readFile, rename, rm, stat } from 'node:fs/promises';
+import { chmod, mkdir, open, rename, rm, stat } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
 export class PrivateFileTooPermissiveError extends Error {
@@ -46,5 +46,5 @@ export async function readPrivateFile(filePath: string): Promise<Buffer> {
   if (process.platform !== 'win32' && (info.mode & 0o077) !== 0) {
     throw new PrivateFileTooPermissiveError(filePath, info.mode & 0o777);
   }
-  return readFile(filePath);
+  return Buffer.from(await Bun.file(filePath).arrayBuffer());
 }

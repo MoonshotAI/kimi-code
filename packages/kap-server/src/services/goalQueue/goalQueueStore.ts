@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 import { Error2, ErrorCodes } from '@moonshot-ai/agent-core-v2';
@@ -135,7 +135,7 @@ async function readQueueFile(sessionDir: string): Promise<GoalQueueFile> {
   const filePath = goalQueuePath(sessionDir);
   let raw: string;
   try {
-    raw = await readFile(filePath, 'utf-8');
+    raw = await Bun.file(filePath).text();
   } catch (error) {
     if (isErrno(error, 'ENOENT')) return emptyQueueFile();
     throw error;
