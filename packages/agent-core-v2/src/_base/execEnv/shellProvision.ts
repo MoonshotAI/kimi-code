@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdir, open, readFile, rename, rm, stat } from 'node:fs/promises';
+import { mkdir, open, rename, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import {
@@ -159,7 +159,7 @@ async function withInstallLock<T>(
 async function installLockAbandoned(lockPath: string): Promise<boolean> {
   const info = await stat(lockPath).catch(() => undefined);
   if (info === undefined) return true;
-  const raw = await readFile(lockPath, 'utf8').catch(() => undefined);
+  const raw = await Bun.file(lockPath).text().catch(() => undefined);
   const pid = raw === undefined ? Number.NaN : Number.parseInt(raw.trim(), 10);
   if (Number.isInteger(pid) && pid > 0) {
     try {

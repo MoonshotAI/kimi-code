@@ -4,7 +4,6 @@ import {
   appendFile,
   lstat,
   open,
-  readFile,
   readdir,
   mkdir,
   realpath as nodeRealpath,
@@ -96,11 +95,11 @@ export class HostFileSystem implements IHostFileSystem {
   ): Promise<string> {
     try {
       if (options === undefined) {
-        return decodeTextWithErrors(await readFile(path), 'utf-8', 'replace', false);
+        return decodeTextWithErrors(Buffer.from(await Bun.file(path).arrayBuffer()), 'utf-8', 'replace', false);
       }
       const encoding = options.encoding ?? 'utf-8';
       const errors = options.errors ?? 'strict';
-      return decodeTextWithErrors(await readFile(path), encoding, errors, options.preserveBOM);
+      return decodeTextWithErrors(Buffer.from(await Bun.file(path).arrayBuffer()), encoding, errors, options.preserveBOM);
     } catch (error) {
       throw toHostFsError(error, { path, op: 'read' });
     }
@@ -146,8 +145,7 @@ export class HostFileSystem implements IHostFileSystem {
   async readBytes(path: string, n?: number, offset = 0): Promise<Uint8Array> {
     try {
       if (n === undefined && offset === 0) {
-        const buf = await readFile(path);
-        return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+        return await Bun.file(path).bytes();
       }
       const fh = await open(path, 'r');
       try {
@@ -180,7 +178,7 @@ export class HostFileSystem implements IHostFileSystem {
       const errors = options?.errors ?? 'strict';
 
       if (!isUtf8Encoding(encoding)) {
-        const content = decodeTextWithErrors(await readFile(path), encoding, errors);
+        const content = decodeTextWithErrors(Buffer.from(await Bun.file(path).arrayBuffer()), encoding, errors);
         yield* splitLinesKeepingTerminator(content);
         return;
       }

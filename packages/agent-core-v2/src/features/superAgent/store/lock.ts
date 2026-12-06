@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { link, mkdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { link, mkdir, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { dirname } from 'node:path';
 
@@ -133,7 +133,7 @@ async function removePath(path: string): Promise<void> {
 async function readLockFile(path: string): Promise<LockFileSnapshot | undefined> {
   let raw: string;
   try {
-    raw = await readFile(path, 'utf8');
+    raw = await Bun.file(path).text();
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw error;
@@ -215,7 +215,7 @@ async function reclaimLock(path: string, observedRaw: string): Promise<boolean> 
   }
   let moved: string;
   try {
-    moved = await readFile(quarantine, 'utf8');
+    moved = await Bun.file(quarantine).text();
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
     throw error;

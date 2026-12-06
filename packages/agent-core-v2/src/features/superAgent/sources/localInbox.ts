@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, open, readdir, readFile, rename, rm, stat } from 'node:fs/promises';
+import { mkdir, open, readdir, rename, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { Addressed, Trigger } from '../core/model';
@@ -222,7 +222,7 @@ async function pollLocalInbox(context: SourceContext): Promise<SourcePollResult>
     const path = join(inboxDir, name);
     let text: string;
     try {
-      text = await readFile(path, 'utf8');
+      text = await Bun.file(path).text();
     } catch (error) {
       issues.push({
         key: `${LOCAL_INBOX_TYPE}:read:${name}`,

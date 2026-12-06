@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { access, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 export type ShellPayloadKind = 'bash' | 'pwsh';
@@ -106,7 +106,7 @@ export function shellPayloadExePath(kimiHome: string, pin: ShellPayloadPin): str
 }
 
 export async function hashFileSha256(path: string): Promise<string> {
-  const data = await readFile(path);
+  const data = await Bun.file(path).bytes();
   return createHash('sha256').update(data).digest('hex');
 }
 
@@ -126,7 +126,7 @@ export async function readShellPayloadStatus(
   const path = shellPayloadStatusPath(kimiHome, kind);
   let text: string;
   try {
-    text = await readFile(path, 'utf8');
+    text = await Bun.file(path).text();
   } catch {
     return undefined;
   }

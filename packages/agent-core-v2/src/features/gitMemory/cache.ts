@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 import { GIT_MEMORY_INDEX_VERSION } from './types';
@@ -69,7 +69,7 @@ export async function readIndex(
 ): Promise<IndexReadResult> {
   let raw: string;
   try {
-    raw = await readFile(path, 'utf8');
+    raw = await Bun.file(path).text();
   } catch {
     return { kind: 'miss' };
   }
@@ -90,7 +90,7 @@ export async function readIndex(
 export async function readAnyIndex(path: string): Promise<GitMemoryIndex | undefined> {
   let raw: string;
   try {
-    raw = await readFile(path, 'utf8');
+    raw = await Bun.file(path).text();
   } catch {
     return undefined;
   }

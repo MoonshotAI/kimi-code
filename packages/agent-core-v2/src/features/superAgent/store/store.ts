@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { access, copyFile, mkdir, open, readFile, rename, rm } from 'node:fs/promises';
+import { access, copyFile, mkdir, open, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { HealthEntry } from '../core/model';
@@ -381,7 +381,7 @@ export class FileSuperAgentStore implements SuperAgentStore {
 
   private async readStateText(): Promise<string | undefined> {
     try {
-      return await readFile(this.statePath, 'utf8');
+      return await Bun.file(this.statePath).text();
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
       throw new SuperAgentStoreError(

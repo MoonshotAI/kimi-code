@@ -1,4 +1,4 @@
-import { open, readFile, readdir, rename, stat } from 'node:fs/promises';
+import { open, readdir, rename, stat } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 
 export interface JournalEvent {
@@ -50,7 +50,7 @@ export function decodeJournalLine(line: string, previousSeq: number): JournalEve
 export async function readJournal(path: string, afterSeq = 0): Promise<JournalReplay> {
   let raw: Buffer;
   try {
-    raw = await readFile(path);
+    raw = Buffer.from(await Bun.file(path).arrayBuffer());
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
       return { events: [], validBytes: 0, tailSeq: 0, tornTail: false };

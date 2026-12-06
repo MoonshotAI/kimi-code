@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 
 import { messageAppended, stateUpdated, turnEnded } from '#/agent/events';
@@ -56,7 +56,7 @@ async function mergeBlobsInto(source: string, target: string): Promise<string | 
       try {
         await rename(from, to);
       } catch {
-        await writeFile(to, await readFile(from));
+        await writeFile(to, await Bun.file(from).bytes());
       }
     }
     return undefined;
@@ -188,7 +188,7 @@ export async function migrateV2Session(dir: string): Promise<V2MigrationResult> 
       branches.push(branch);
       const resolveBlob: V2BlobResolver = async (hash) => {
         try {
-          return (await readFile(join(agentDir, 'blobs', hash))).toString('base64');
+          return Buffer.from(await Bun.file(join(agentDir, 'blobs', hash)).arrayBuffer()).toString('base64');
         } catch {
           return null;
         }
