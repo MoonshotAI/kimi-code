@@ -24,6 +24,7 @@ import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { systemReminderContent, wrapSystemReminder } from '#/features/reminder/systemReminder';
 import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
+import { sanitizeMcpNamePart } from '#/mcpCore/tool-naming';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { defineState } from '#/state/state';
 import { isMcpToolName, type ToolInfo } from '#/tool/toolContract';
@@ -622,7 +623,18 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
     const currentNames = new Set(current.map((tool) => tool.name));
     const active = this.activeTools('initial');
     const activeNames = new Set(active.map((tool) => tool.name));
-    const removed = current.filter((tool) => !activeNames.has(tool.name));
+    const pendingMcpPrefixes = this.mcpHandle.connectionManager
+      .list()
+      .filter((entry) => entry.status === 'pending')
+      .map((entry) => `mcp__${sanitizeMcpNamePart(entry.name)}__`);
+    const removed = current.filter(
+      (tool) =>
+        !activeNames.has(tool.name) &&
+        !(
+          tool.source === 'mcp' &&
+          pendingMcpPrefixes.some((prefix) => tool.name.startsWith(prefix))
+        ),
+    );
     const added = active.flatMap((tool) =>
       currentNames.has(tool.name) ? [] : [{ ...tool, origin: 'runtime' as const }],
     );

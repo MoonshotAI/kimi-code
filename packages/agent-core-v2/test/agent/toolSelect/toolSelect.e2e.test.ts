@@ -18,12 +18,22 @@ import { IAgentConversationUndoService } from '#/agent/undo/undo';
 import { IAgentUserToolService } from '#/agent/userTool/userTool';
 import { McpConnectionManager } from '#/mcpCore/connection-manager';
 import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
+import { IConfigService } from '#/app/config/config';
+import { MCP_SECTION } from '#/app/mcpConfig/configSection';
 import type { ExecutableTool, ToolExecution } from '#/tool/toolContract';
 import { setEnv, restoreEnvs } from '#test/helpers/stubs';
+import { startEchoHttpMcpServer } from '#test/mcpCore/stubs';
 import { advanceTimersByTimeAsync } from '#test/helpers/waitFor';
 import '#/agent/tools/select-tools/selectToolsTool';
 
-import { createTestAgent, sessionService, type TestAgentContext } from '../../harness';
+import {
+  createTestAgent,
+  InMemoryWireRecordPersistence,
+  mcpServices,
+  sessionService,
+  wireRecordPersistenceServices,
+  type TestAgentContext,
+} from '../../harness';
 
 const MCP_ALPHA = 'mcp__srv__alpha';
 const DASHBOARD_TOOL = 'dashboard_create';
@@ -688,4 +698,175 @@ describe('MCP startup wait cap', () => {
       await agent.dispose();
     }
   });
+});
+
+describe('MCP startup reconciliation on session restore', () => {
+  const ECHO = 'mcp__srv__echo';
+
+  async function startControlledMcpServer() {
+    let holdInitialize = false;
+    let failInitialize = false;
+    const initializeStarted = createControlledPromise<void>();
+    const releaseInitialize = createControlledPromise<void>();
+    const server = await startEchoHttpMcpServer({
+      intercept: async (request) => {
+        if (failInitialize) return { status: 403, json: { error: 'startup rejected' } };
+        if (!holdInitialize || !request.rpcMethods.includes('initialize')) return undefined;
+        initializeStarted.resolve();
+        await releaseInitialize;
+        return failInitialize ? { status: 403, json: { error: 'startup rejected' } } : undefined;
+      },
+    });
+    return {
+      server,
+      initializeStarted,
+      holdNextInitialize: () => {
+        holdInitialize = true;
+      },
+      releaseConnect: (mode: 'keep' | 'drop-tool' | 'fail') => {
+        if (mode === 'drop-tool') server.removeTool('echo');
+        if (mode === 'fail') failInitialize = true;
+        releaseInitialize.resolve();
+      },
+    };
+  }
+
+  async function seedPersistedSession(
+    server: { readonly url: string },
+    deferred: boolean,
+  ): Promise<InMemoryWireRecordPersistence> {
+    const manager = new McpConnectionManager();
+    const ctx = createTestAgent(mcpServices({ manager }));
+    try {
+      ctx.get(IAgentToolSelectService);
+      ctx.get(IAgentToolSelectAnnouncementsService);
+      ctx.configure({ modelCapabilities: DISCLOSURE_CAPABILITIES });
+      await ctx.restorePersisted();
+      await manager.connectAll({ srv: { transport: 'http', url: server.url, deferred } });
+      ctx.mockNextResponse({ type: 'text', text: 'seed' });
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'seed' }] });
+      await ctx.untilTurnEnd();
+      expect(ctx.llmCalls).toHaveLength(1);
+      return new InMemoryWireRecordPersistence(await ctx.persistedWireRecords());
+    } finally {
+      await ctx.dispose();
+      await manager.shutdown();
+    }
+  }
+
+  it.each([false, true] as const)(
+    'waits for initial MCP within the startup budget before the first resumed request (deferred=%s)',
+    async (deferred) => {
+      const controlled = await startControlledMcpServer();
+      let manager: McpConnectionManager | undefined;
+      let resumed: TestAgentContext | undefined;
+      try {
+        const persistence = await seedPersistedSession(controlled.server, deferred);
+        controlled.holdNextInitialize();
+        const nextManager = new McpConnectionManager();
+        manager = nextManager;
+        resumed = createTestAgent(
+          wireRecordPersistenceServices(persistence),
+          sessionService(ISessionMcpHandle, {
+            _serviceBrand: undefined,
+            get ready() {
+              return nextManager.waitForInitialLoad();
+            },
+            connectionManager: nextManager,
+            isBaselineServer: () => true,
+          }),
+        );
+        resumed.get(IAgentToolSelectService);
+        resumed.get(IAgentToolSelectAnnouncementsService);
+        resumed.configure({ modelCapabilities: DISCLOSURE_CAPABILITIES });
+        const connecting = nextManager.connectAll({
+          srv: { transport: 'http', url: controlled.server.url, deferred },
+        });
+        await controlled.initializeStarted;
+        expect(nextManager.get('srv')?.status).toBe('pending');
+
+        resumed.mockNextResponse({ type: 'text', text: 'resumed' });
+        const prompted = resumed.rpc.prompt({ input: [{ type: 'text', text: 'continue' }] });
+        expect(nextManager.get('srv')?.status).toBe('pending');
+        expect(resumed.llmCalls).toHaveLength(0);
+
+        controlled.releaseConnect('keep');
+        await connecting;
+        await prompted;
+        await resumed.untilTurnEnd();
+
+        expect(resumed.llmCalls).toHaveLength(1);
+        const state = resumed.get(IAgentStateService).get(toolSelectKey);
+        expect(state.current.some((tool) => tool.name === ECHO)).toBe(true);
+        expect(state.changes.flatMap((change) => change.removed.map((tool) => tool.name))).not.toContain(ECHO);
+      } finally {
+        controlled.releaseConnect('keep');
+        await resumed?.dispose();
+        await manager?.shutdown();
+        await controlled.server.close();
+      }
+    },
+  );
+
+  it.each([
+    { outcome: 'connects-without-tool', releaseMode: 'drop-tool' as const, expectedStatus: 'connected' as const },
+    { outcome: 'fails', releaseMode: 'fail' as const, expectedStatus: 'failed' as const },
+  ])(
+    'keeps restored MCP tools while their server is pending past the startup wait and removes them once settled ($outcome)',
+    async ({ releaseMode, expectedStatus }) => {
+      const controlled = await startControlledMcpServer();
+      let manager: McpConnectionManager | undefined;
+      let resumed: TestAgentContext | undefined;
+      try {
+        const persistence = await seedPersistedSession(controlled.server, true);
+        controlled.holdNextInitialize();
+        const nextManager = new McpConnectionManager();
+        manager = nextManager;
+        resumed = createTestAgent(
+          wireRecordPersistenceServices(persistence),
+          sessionService(ISessionMcpHandle, {
+            _serviceBrand: undefined,
+            get ready() {
+              return nextManager.waitForInitialLoad();
+            },
+            connectionManager: nextManager,
+            isBaselineServer: () => true,
+          }),
+        );
+        resumed.get(IAgentToolSelectService);
+        resumed.get(IAgentToolSelectAnnouncementsService);
+        resumed.configure({ modelCapabilities: DISCLOSURE_CAPABILITIES });
+        await resumed.get(IConfigService).set(MCP_SECTION, { startupWaitMs: 0 });
+        const connecting = nextManager.connectAll({
+          srv: { transport: 'http', url: controlled.server.url, deferred: true },
+        });
+        await controlled.initializeStarted;
+        expect(nextManager.get('srv')?.status).toBe('pending');
+
+        resumed.mockNextResponse({ type: 'text', text: 'while pending' });
+        await resumed.rpc.prompt({ input: [{ type: 'text', text: 'continue while pending' }] });
+        await resumed.untilTurnEnd();
+        expect(nextManager.get('srv')?.status).toBe('pending');
+        const pendingState = resumed.get(IAgentStateService).get(toolSelectKey);
+        expect(pendingState.current.some((tool) => tool.name === ECHO)).toBe(true);
+        expect(pendingState.changes.flatMap((change) => change.removed.map((tool) => tool.name))).not.toContain(ECHO);
+
+        controlled.releaseConnect(releaseMode);
+        await connecting;
+        expect(nextManager.get('srv')?.status).toBe(expectedStatus);
+
+        resumed.mockNextResponse({ type: 'text', text: 'after settle' });
+        await resumed.rpc.prompt({ input: [{ type: 'text', text: 'continue after settle' }] });
+        await resumed.untilTurnEnd();
+        const settledState = resumed.get(IAgentStateService).get(toolSelectKey);
+        expect(settledState.current.some((tool) => tool.name === ECHO)).toBe(false);
+        expect(settledState.changes.flatMap((change) => change.removed.map((tool) => tool.name))).toContain(ECHO);
+      } finally {
+        controlled.releaseConnect('keep');
+        await resumed?.dispose();
+        await manager?.shutdown();
+        await controlled.server.close();
+      }
+    },
+  );
 });

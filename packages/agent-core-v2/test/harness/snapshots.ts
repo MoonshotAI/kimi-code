@@ -60,7 +60,7 @@ const PLATFORM_GATED_TOOL_NAMES: ReadonlySet<string> = new Set(['PowerShell']);
 export function eventSnapshot(events: readonly EventSnapshotEntry[], labels: SnapshotLabels) {
   const normalized = events.map((event) => {
     let stableEvent = stableFingerprints(event);
-    if (event.type === '[wire]' && event.event === 'tool_select.initialized') {
+    if (event.type === '[wire]' && (event.event === 'tool_select.initialized' || event.event === 'tools.settled')) {
       const args = event.args as { readonly tools: readonly { readonly name: string }[] };
       stableEvent = {
         ...stableEvent,

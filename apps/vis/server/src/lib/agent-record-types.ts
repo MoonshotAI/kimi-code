@@ -75,6 +75,7 @@ import type {
   TokenCountingTruncated,
   TokenCountingTurnRecorded,
   ToolsRegisterUserTool,
+  ToolsSettled,
   ToolsUnregisterUserTool,
 } from '@moonshot-ai/agent-core-v2';
 import type { ChangeNotifierSnapshotEvent } from '@moonshot-ai/agent-core-v2/agent/changeNotifier/changeNotifierOps';
@@ -273,6 +274,7 @@ export type AgentRecord =
   | WireRecordOf<'tools.register_user_tool', ToolsRegisterUserTool>
   | WireRecordOf<'tools.reset_active_tools', ToolsResetActiveTools>
   | WireRecordOf<'tools.set_active_tools', ToolsSetActiveTools>
+  | WireRecordOf<'tools.settled', ToolsSettled>
   | WireRecordOf<'tools.unregister_user_tool', ToolsUnregisterUserTool>
   | WireRecordOf<'tools.update_store', ToolsUpdateStore>
   | WireRecordOf<'tower_mode.enter', TowerModeEnter>

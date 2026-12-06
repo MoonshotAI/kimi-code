@@ -851,7 +851,7 @@ export {
   TurnStepStreamReset,
   turnPromptText,
 } from '#/agent/loop/turnEvents';
-export { TurnPrompt, TurnEnded, TurnSteer, TurnCancel } from '#/agent/loop/turnOps';
+export { TurnPrompt, TurnEnded, TurnSteer, TurnCancel, ToolsSettled } from '#/agent/loop/turnOps';
 export * from '#/agent/loop/promptChannel';
 export * from '#/agent/interruptionReminder/interruptionReminder';
 export * from '#/agent/interruptionReminder/interruptionReminderService';

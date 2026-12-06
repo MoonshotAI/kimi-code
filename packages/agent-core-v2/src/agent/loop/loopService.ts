@@ -462,7 +462,10 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   }
 
   baselineTools(): readonly Tool[] {
-    return this.loop?.state.profile.tools ?? this.toolsForActiveProfile();
+    const live = this.loop?.state.profile.tools;
+    if (live !== undefined) return live;
+    const restored = this.journal.snapshot().input.profile?.tools;
+    return restored ?? this.toolsForActiveProfile();
   }
 
   private toolsForActiveProfile(): readonly Tool[] {
@@ -816,25 +819,28 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       const snapshot = this.journal.snapshot();
       const seed = seededMessages ?? this.replacedHistory ?? this.pendingHistory;
       this.profileAdapter.restore(snapshot);
-      let tools: readonly Tool[];
-      if (initialTools === undefined) {
-        const waitMs =
-          this.config.get<McpSection | undefined>(MCP_SECTION)?.startupWaitMs ??
-          DEFAULT_MCP_STARTUP_WAIT_MS;
-        if (waitMs > 0) {
-          const ready = this.instantiation.invokeFunction(
-            (accessor) => accessor.get(ISessionMcpHandle).ready,
-          );
-          const deadline = timeoutOutcome(waitMs, null);
-          try {
-            await Promise.race([ready, deadline]);
-          } finally {
-            deadline.clear();
-          }
+      const waitMs =
+        this.config.get<McpSection | undefined>(MCP_SECTION)?.startupWaitMs ??
+        DEFAULT_MCP_STARTUP_WAIT_MS;
+      if (waitMs > 0) {
+        const ready = this.instantiation.invokeFunction(
+          (accessor) => accessor.get(ISessionMcpHandle).ready,
+        );
+        const deadline = timeoutOutcome(waitMs, null);
+        try {
+          await Promise.race([ready, deadline]);
+        } finally {
+          deadline.clear();
         }
-        tools = this.toolsForActiveProfile();
-      } else {
+      }
+      let tools: readonly Tool[];
+      const restoredTools = snapshot.input.profile?.tools;
+      if (initialTools !== undefined) {
         tools = [...initialTools];
+      } else if (restoredTools !== undefined) {
+        tools = [...restoredTools];
+      } else {
+        tools = this.toolsForActiveProfile();
       }
       const taskHistory = this.instantiation.invokeFunction((accessor) => accessor.get(IAgentTaskService));
       await taskHistory.reconcile();
@@ -844,6 +850,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       const seeded = seed ?? historyFromContextPreservingToolNotes(foldSettle([...context.get()]));
       if (lease === undefined) {
         this.createLoopFromSnapshot(snapshot, tools, [], seeded);
+        if (initialTools !== undefined) this.journal.settleTools(tools);
         await this.taskReconciliation;
         return;
       }
@@ -859,6 +866,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
         isLive: (taskId) => this.toolExecutor.handler(taskId)?.snapshot().status === 'running',
       });
       this.createLoopFromSnapshot(snapshot, tools, completions, seeded);
+      if (initialTools !== undefined) this.journal.settleTools(tools);
       await this.taskReconciliation;
     } finally {
       lease?.release();

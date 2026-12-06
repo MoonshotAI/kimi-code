@@ -870,6 +870,19 @@ export const WIRE_RENDERERS: RendererMap = {
     }),
   },
 
+  'tools.settled': {
+    tone: 'tools',
+    label: 'tools·baseline',
+    headline: (r) => ({
+      main: createElement(
+        'span',
+        { className: 'flex items-center gap-2 min-w-0' },
+        createElement(Mono, null, `${r.tools.length} tool${r.tools.length === 1 ? '' : 's'}`),
+        createElement(Dim, null, 'loop baseline'),
+      ),
+    }),
+  },
+
   'tools.update_store': {
     tone: 'meta',
     label: 'store',
