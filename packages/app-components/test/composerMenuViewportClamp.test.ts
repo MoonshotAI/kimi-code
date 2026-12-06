@@ -17,6 +17,7 @@ const clientState = vi.hoisted(() => ({
   }),
   setSessionModel: vi.fn<() => void>(),
   setThinking: vi.fn<() => void>(),
+  refreshAllProviders: vi.fn(() => Promise.resolve()),
 }));
 
 vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
@@ -66,6 +67,7 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
       isStartingFirstPrompt: vue.ref(false),
       queued: vue.ref([]),
       searchFiles: vi.fn(() => Promise.resolve([])),
+      refreshAllProviders: clientState.refreshAllProviders,
       uploadImage: vi.fn<() => void>(),
       status: clientState.status!,
       thinking: clientState.thinking!,
@@ -352,6 +354,7 @@ describe('Composer recent model menu', () => {
     await nextTick();
     await nextTick();
 
+    expect(clientState.refreshAllProviders).toHaveBeenCalled();
     const labels = [...host.querySelectorAll<HTMLElement>('.mqm-body > .mqm-label')].map(
       (section) => section.textContent?.trim(),
     );

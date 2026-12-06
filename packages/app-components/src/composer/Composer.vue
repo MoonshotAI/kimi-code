@@ -2425,6 +2425,7 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
 
 function toggleDropdown(targetSid?: string): void {
   const opening = !dropdownOpen.value;
+  if (opening) void client.refreshAllProviders();
   if (nativeModelMenu?.available && !isMobile.value && modelPillRef.value !== null) {
     closePermDropdown();
     closeAddMenu();

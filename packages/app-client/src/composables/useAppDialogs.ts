@@ -163,9 +163,11 @@ export function useAppDialogs(dialogDeps?: AppDialogsDeps) {
   }
 
   async function openModelPicker(targetSid?: string): Promise<void> {
+    if (deps?.openQuickModelMenu !== undefined) {
+      deps.openQuickModelMenu(targetSid);
+      return;
+    }
     await client.refreshAllProviders();
-    await nextTick();
-    deps?.openQuickModelMenu?.(targetSid);
   }
 
   function openLogin(): void {
