@@ -72,7 +72,7 @@ function createPasteHarness(
       activeDialog: null,
       appState: { streamingPhase: 'idle', isCompacting: false },
       footer: { setTransientHint: mock() },
-      ui: { requestRender: mock() },
+      ui: { requestRender: mock(), addInputListener: mock(() => () => {}) },
     },
     session:
       options.sessionDir === undefined

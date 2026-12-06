@@ -63,14 +63,16 @@ import {
   type TranscriptConfig,
   type TuiConfig,
   type TuiMode,
+  type TuiModeResolution,
   type WheelScrollLines,
 } from '../config';
 import {
   getNoActiveSessionMessage,
-  getTuiModeRestartNotice,
+  getTuiModeSwitchBlockedNotice,
   MAIN_AGENT_ID,
 } from '../constant/kimi-tui';
 import { DOCK_MODEL_SELECTOR_ROWS, DOCK_PREVIEW_ROWS } from '../constant/rendering';
+import type { TuiModeSwitchResult } from '../tui-renderer';
 import type { QueuedModelSwitch } from '../types';
 import { formatErrorMessage } from '../utils/event-payload';
 import { setMarkdownMermaidMode, type MermaidRenderMode } from '../utils/markdown-options';
@@ -1594,25 +1596,40 @@ export function showTuiModePicker(host: SlashCommandHost): void {
 type TuiModeHost = {
   readonly state: {
     readonly appState: Pick<SlashCommandHost['state']['appState'], 'tuiMode'>;
-    readonly ui: Pick<SlashCommandHost['state']['ui'], 'mode'>;
   };
   setAppState(patch: Pick<SlashCommandHost['state']['appState'], 'tuiMode'>): void;
   showStatus(msg: string, color?: string): void;
   showNotice(msg: string): void;
+  switchTuiMode(mode: TuiMode): TuiModeSwitchResult;
   track?: SlashCommandHost['track'];
 };
 
+export function tuiModeOverrideNotice(
+  resolution: TuiModeResolution,
+  configuredMode?: TuiMode,
+  source: 'settings' | 'reload' = 'settings',
+): string | undefined {
+  if (configuredMode === undefined || resolution.mode === configuredMode) {
+    return undefined;
+  }
+  if (source === 'reload') {
+    return t(
+      resolution.overriddenByEnv
+        ? 'tui.messages.configTuiModeEnvOverrideReloadNotice'
+        : 'tui.messages.configTuiModeFallbackReloadNotice',
+    );
+  }
+  return t(
+    resolution.overriddenByEnv
+      ? 'tui.messages.configTuiModeEnvOverrideNotice'
+      : 'tui.messages.configTuiModeFallbackNotice',
+  );
+}
+
 export async function applyTuiModeChoice(host: TuiModeHost, tuiMode: TuiMode): Promise<void> {
   const resolved = resolveTuiMode(tuiMode);
-  if (tuiMode === host.state.appState.tuiMode) {
-    host.showStatus(
-      t(
-        tuiMode === 'fullscreen'
-          ? 'tui.messages.configTuiModeAlreadyFullscreen'
-          : 'tui.messages.configTuiModeAlreadyRegular',
-      ),
-    );
-  } else {
+  const configChanged = tuiMode !== host.state.appState.tuiMode;
+  if (configChanged) {
     try {
       await saveTuiConfig({
         ...currentTuiConfig(host as unknown as SlashCommandHost),
@@ -1628,27 +1645,59 @@ export async function applyTuiModeChoice(host: TuiModeHost, tuiMode: TuiMode): P
 
     host.setAppState({ tuiMode });
     host.track?.('tui_mode_switch', { tui_mode: tuiMode });
-    host.showStatus(
-      t(
-        tuiMode === 'fullscreen'
-          ? 'tui.messages.configTuiModeSetFullscreen'
-          : 'tui.messages.configTuiModeSetRegular',
-      ),
-      'success',
-    );
   }
-  if (resolved.mode !== tuiMode) {
-    host.showNotice(
-      t(
-        resolved.overriddenByEnv
-          ? 'tui.messages.configTuiModeEnvOverrideNotice'
-          : 'tui.messages.configTuiModeFallbackNotice',
-      ),
-    );
+
+  const reportConfigStatus = (): void => {
+    if (configChanged) {
+      host.showStatus(
+        t(
+          tuiMode === 'fullscreen'
+            ? 'tui.messages.configTuiModeSetFullscreen'
+            : 'tui.messages.configTuiModeSetRegular',
+        ),
+        'success',
+      );
+    } else {
+      host.showStatus(
+        t(
+          tuiMode === 'fullscreen'
+            ? 'tui.messages.configTuiModeAlreadyFullscreen'
+            : 'tui.messages.configTuiModeAlreadyRegular',
+        ),
+      );
+    }
+  };
+
+  const overrideNotice = tuiModeOverrideNotice(resolved, tuiMode);
+  if (overrideNotice !== undefined) {
+    reportConfigStatus();
+    host.showNotice(overrideNotice);
     return;
   }
-  if (resolved.mode !== host.state.ui.mode) {
-    host.showNotice(getTuiModeRestartNotice());
+
+  const switchResult = host.switchTuiMode(resolved.mode);
+  switch (switchResult.status) {
+    case 'switched':
+      host.showStatus(
+        t(
+          configChanged
+            ? tuiMode === 'fullscreen'
+              ? 'tui.messages.configTuiModeSetFullscreen'
+              : 'tui.messages.configTuiModeSetRegular'
+            : tuiMode === 'fullscreen'
+              ? 'tui.messages.configTuiModeSwitchedFullscreen'
+              : 'tui.messages.configTuiModeSwitchedRegular',
+        ),
+        'success',
+      );
+      return;
+    case 'unchanged':
+      reportConfigStatus();
+      return;
+    case 'blocked':
+      reportConfigStatus();
+      host.showNotice(getTuiModeSwitchBlockedNotice());
+      return;
   }
 }
 

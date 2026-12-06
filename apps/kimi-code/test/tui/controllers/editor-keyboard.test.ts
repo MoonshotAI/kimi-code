@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, mock } from 'bun:test';
 import { jest, type Mock as BunMock } from 'bun:test';
 
-import { Text, TuiAltScreen, TuiMainScreen } from '@moonshot-ai/pi-tui';
+import { Text, TuiAltScreen, TuiMainScreen, type TUI } from '@moonshot-ai/pi-tui';
 
 import type { FollowUpBehavior, SubmitKey } from '#/tui/config';
 import { DOUBLE_ESC_WINDOW_MS, getCtrlCHint } from '#/tui/constant/kimi-tui';
@@ -11,6 +11,7 @@ import {
   reviewCycleState,
   type EditorKeyboardHost,
 } from '#/tui/controllers/editor-keyboard';
+import { TuiRendererSession } from '#/tui/tui-renderer';
 import type { QueuedMessage } from '#/tui/types';
 import { ImageAttachmentStore } from '#/tui/utils/image-attachment-store';
 import { VirtualTerminal } from '../../../../../packages/pi-tui/test/virtual-terminal';
@@ -55,7 +56,7 @@ function createHarness(
   options: {
     streamingPhase?: string;
     isCompacting?: boolean;
-    ui?: TuiAltScreen | TuiMainScreen;
+    ui?: TUI;
   } = {},
 ): Harness {
   const editor: Record<string, ((...args: never[]) => unknown) | undefined> = {
@@ -95,7 +96,11 @@ function createHarness(
         editorCommand: null,
       },
       footer: { setTransientHint: footerHint },
-      ui: options.ui ?? { requestRender: mock() },
+      ui: options.ui ?? {
+        mode: 'regular' as const,
+        requestRender: mock(),
+        addInputListener: mock(() => () => {}),
+      },
     },
     session,
     btwPanelController: { cancelRunning: btwCancelRunning, closeOrCancel: btwCloseOrCancel },
@@ -425,7 +430,11 @@ describe('EditorKeyboardController Shift-Tab plan/spec cycle', () => {
           ...options.appState,
         },
         footer: { setTransientHint: mock() },
-        ui: { requestRender: mock() },
+        ui: {
+          mode: 'regular' as const,
+          requestRender: mock(),
+          addInputListener: mock(() => () => {}),
+        },
       },
       session: options.sessionless ? undefined : { cancel: mock(async () => {}) },
       ensureSession,
@@ -653,7 +662,11 @@ describe('EditorKeyboardController Ctrl-S steering', () => {
         queuedMessages: options.queued,
         appState: { streamingPhase: 'waiting', isCompacting: false, model: 'k2' },
         footer: { setTransientHint: mock() },
-        ui: { requestRender: mock() },
+        ui: {
+          mode: 'regular' as const,
+          requestRender: mock(),
+          addInputListener: mock(() => () => {}),
+        },
       },
       session: { id: 's1' },
       skillCommandMap: options.skillCommandMap ?? new Map(),
@@ -1076,5 +1089,65 @@ describe('EditorKeyboardController fullscreen selection copy', () => {
 
     expect(copySelection).not.toHaveBeenCalled();
     ui.stop();
+  });
+
+  function createSwitchableSession(
+    vt: VirtualTerminal,
+    copySelection: (text: string) => Promise<boolean | string>,
+  ): TuiRendererSession {
+    return new TuiRendererSession({
+      terminal: vt,
+      initialMode: 'regular',
+      copyOnSelect: false,
+      createRenderer: ({ mode, terminal }) =>
+        mode === 'fullscreen'
+          ? new TuiAltScreen(terminal, undefined, undefined, {
+              copyOnSelect: false,
+              copySelection,
+            })
+          : new TuiMainScreen(terminal),
+    });
+  }
+
+  it('activates selection copy after switching from regular to fullscreen and resets held state on switch', async () => {
+    const copySelection = mock<(text: string) => Promise<boolean | string>>(() =>
+      Promise.resolve(true),
+    );
+    const vt = new VirtualTerminal(20, 6);
+    const session = createSwitchableSession(vt, copySelection);
+    const harness = createHarness({ ui: session.ui });
+    const passedThrough = mock<(...args: unknown[]) => undefined>(() => undefined);
+    session.ui.addInputListener(passedThrough);
+    session.ui.addChild(new Text('hello world', 0, 0));
+    session.ui.start();
+    await vt.waitForRender();
+
+    vt.sendInput('\u0003');
+    expect(copySelection).not.toHaveBeenCalled();
+    expect(passedThrough).toHaveBeenCalledWith('\u0003');
+    passedThrough.mockClear();
+
+    session.switchMode('fullscreen', {
+      copyOnSelect: false,
+      onBeforeStart: () => {
+        session.ui.addChild(new Text('hello world', 0, 0));
+      },
+    });
+    await vt.waitForRender();
+
+    vt.sendInput('\u001B[<0;1;1M');
+    vt.sendInput('\u001B[<32;5;1M');
+    vt.sendInput('\u001B[<0;5;1m');
+    await vt.waitForRender();
+
+    vt.sendInput('\u001B[99;5u');
+    expect(copySelection).toHaveBeenCalledWith('hello');
+    expect(passedThrough).not.toHaveBeenCalled();
+
+    harness.controller.resetSelectionCopyState();
+    vt.sendInput('\u001B[99;5:2u');
+    expect(passedThrough).toHaveBeenCalledWith('\u001B[99;5:2u');
+
+    session.ui.stop();
   });
 });

@@ -1,11 +1,7 @@
-import { TuiAltScreen, TuiMainScreen, VStack, type Component } from '@moonshot-ai/pi-tui';
+import { TuiAltScreen, VStack, type Component } from '@moonshot-ai/pi-tui';
 
-import { t } from '#/i18n';
 import { TranscriptContainer } from '#/tui/components/messages/transcript-container';
 import { TranscriptView } from '#/tui/components/messages/transcript-view';
-import { clipboard } from '#/utils/clipboard/clipboard-native';
-import { copyTextToClipboard } from '#/utils/clipboard/clipboard-text';
-import { openUrl } from '#/utils/open-url';
 import { SYSTEM_RENDER_CLOCK } from '#/utils/render-clock';
 
 import { DockSection } from './components/chrome/dock-section';
@@ -23,13 +19,12 @@ import { StatusMessageComponent } from './components/messages/status-message';
 import { BtwPanelComponent } from './components/panes/btw-panel';
 import { DEFAULT_MARKDOWN_CONFIG, DEFAULT_TUI_CONFIG, resolveWheelScrollLines } from './config';
 import { CHROME_GUTTER } from './constant/rendering';
-import { CLICK_GUARD_MS } from './constant/terminal';
 import type { SessionsScope } from './components/dialogs/session-picker';
 import type { TUIState } from './state';
 import { currentTheme } from './theme';
+import { TuiRendererSession } from './tui-renderer';
 import { INITIAL_LIVE_PANE, type KimiTUIOptions } from './types';
 import { DiagnosticTerminal } from './utils/diagnostic-terminal';
-import { formatErrorMessage } from './utils/event-payload';
 import {
   setMarkdownAltScreenActive,
   setMarkdownMermaidMode,
@@ -40,6 +35,136 @@ import { createTerminalState } from './utils/terminal-state';
 
 export type { TUIState } from './state';
 
+class DockSlotContainer extends VStack {
+  private gutter = 0;
+
+  setGutter(gutter: number): void {
+    if (this.gutter === gutter) return;
+    this.gutter = gutter;
+    this.invalidate();
+  }
+
+  override render(width: number): string[] {
+    if (this.gutter === 0) return super.render(width);
+    const inner = Math.max(1, width - this.gutter * 2);
+    const lead = ' '.repeat(this.gutter);
+    return super.render(inner).map((line) => `${lead}${line}`);
+  }
+}
+
+export class TuiLayoutShell {
+  private readonly footerWrap: GutterContainer;
+  private readonly dockSlots: readonly DockSlotContainer[];
+  private footerMounted = false;
+  private disposeLayoutEffect: (() => void) | undefined;
+
+  constructor(footer: FooterComponent, dockSlots: readonly DockSlotContainer[] = []) {
+    this.footerWrap = new GutterContainer(CHROME_GUTTER, CHROME_GUTTER);
+    this.footerWrap.addChild(footer);
+    this.dockSlots = dockSlots;
+  }
+
+  mount(state: TUIState): void {
+    this.disposeLayoutEffect?.();
+    this.disposeLayoutEffect = undefined;
+
+    const slotted = editorSlotComponent(state);
+    const fullscreen = state.ui instanceof TuiAltScreen;
+    setMarkdownAltScreenActive(fullscreen);
+    state.footer.setRunningFullscreen(fullscreen);
+    for (const child of state.btwPanelContainer.children) {
+      if (child instanceof BtwPanelComponent) child.setFullscreen(fullscreen);
+    }
+    const slotGutter = fullscreen ? 0 : CHROME_GUTTER;
+    for (const slot of this.dockSlots) {
+      slot.setGutter(slotGutter);
+    }
+
+    if (state.ui instanceof TuiAltScreen) {
+      const ui = state.ui;
+      const fullscreenView = new TranscriptView(state.transcriptContainer);
+      const dockContainer = new VStack();
+      dockContainer.addChild(state.activityContainer, { shrink: 1, minSize: 0, maxSize: 6 });
+      dockContainer.addChild(state.statusSurfaceContainer, {
+        shrink: 1,
+        minSize: 0,
+        maxSize: STATUS_SURFACE_MAX_ROWS,
+      });
+      dockContainer.addChild(state.queueContainer, { shrink: 1, minSize: 0, maxSize: 8 });
+      dockContainer.addChild(state.btwPanelContainer, { shrink: 1, minSize: 0, maxSize: 18 });
+      dockContainer.addChild(state.surveyContainer, { shrink: 1, minSize: 0, maxSize: 5 });
+      dockContainer.addChild(state.backgroundTasksMiniContainer, {
+        shrink: 1,
+        minSize: 0,
+        maxSize: () => Math.floor(state.terminal.rows * 0.5),
+      });
+      const editorSlot = new VStack();
+      editorSlot.addChild(state.editorContainer, EDITOR_SLOT_ENTRY);
+      dockContainer.addChild(editorSlot, EDITOR_SLOT_ENTRY);
+      if (this.footerMounted) {
+        dockContainer.addChild(this.footerWrap, { shrink: 1, minSize: 1 });
+      }
+      const root = new VStack();
+      root.addChild(fullscreenView, { basis: 0, grow: 1, shrink: 1, minSize: 1 });
+      root.addChild(dockContainer, { basis: 'auto', grow: 0, shrink: 1, minSize: 1 });
+      state.transcriptView = fullscreenView;
+      state.dockContainer = dockContainer;
+      state.editorSlot = editorSlot;
+      if (slotted !== undefined) {
+        setEditorSlot(state, slotted);
+      }
+      ui.clear();
+      ui.setLayoutRoot(root);
+      this.disposeLayoutEffect = ui.addLayoutEffect(() => {
+        if (ui.getLayoutRoot() !== root) return;
+        const stickyChanged = fullscreenView.updateStickyMessage();
+        let dockOverflowChanged = state.notifyPanel.consumeOverflowChange();
+        for (const child of state.btwPanelContainer.children) {
+          if (child instanceof BtwPanelComponent && child.consumeOverflowChange()) {
+            dockOverflowChanged = true;
+          }
+        }
+        const activePanel = editorSlotComponent(state);
+        if (activePanel instanceof DockSection && activePanel.consumeOverflowChange()) {
+          dockOverflowChanged = true;
+        }
+        if (stickyChanged || dockOverflowChanged) ui.requestRender();
+      });
+      return;
+    }
+
+    state.transcriptView = undefined;
+    state.dockContainer = undefined;
+    state.editorSlot = undefined;
+    if (slotted !== undefined) {
+      setEditorSlot(state, slotted);
+    }
+    state.ui.clear();
+    state.ui.addChild(state.transcriptContainer);
+    state.ui.addChild(state.activityContainer);
+    state.ui.addChild(state.backgroundTasksMiniContainer);
+    state.ui.addChild(state.statusSurfaceContainer);
+    state.ui.addChild(state.queueContainer);
+    state.ui.addChild(state.btwPanelContainer);
+    state.ui.addChild(state.surveyContainer);
+    state.ui.addChild(state.editorContainer);
+    if (this.footerMounted) {
+      state.ui.addChild(this.footerWrap);
+    }
+  }
+
+  mountFooter(state: TUIState): void {
+    if (this.footerMounted) return;
+    this.footerMounted = true;
+    const dock = state.dockContainer;
+    if (dock === undefined) {
+      state.ui.addChild(this.footerWrap);
+      return;
+    }
+    dock.addChild(this.footerWrap, { shrink: 1, minSize: 1 });
+  }
+}
+
 export function createTUIState(options: KimiTUIOptions): TUIState {
   const initialAppState = options.initialAppState;
   const theme = currentTheme;
@@ -47,50 +172,17 @@ export function createTUIState(options: KimiTUIOptions): TUIState {
   const terminal = new DiagnosticTerminal();
   setMarkdownRenderLatex(initialAppState.renderLatex ?? DEFAULT_TUI_CONFIG.renderLatex ?? true);
   setMarkdownMermaidMode(initialAppState.markdown?.mermaid ?? DEFAULT_MARKDOWN_CONFIG.mermaid);
-  const ui =
-    (options.resolvedTuiMode ?? initialAppState.tuiMode) === 'fullscreen'
-      ? new TuiAltScreen(terminal, undefined, undefined, {
-          // Mouse capture takes over the terminal's native link activation, so
-          // route OSC 8 clicks through our own opener.
-          openUrl,
-          refocusMouseGuardMs: CLICK_GUARD_MS,
-          copyOnSelect: initialAppState.copyOnSelect ?? DEFAULT_TUI_CONFIG.copyOnSelect,
-          wheelScrollLines: resolveWheelScrollLines(initialAppState.wheelScrollLines),
-          // Likewise, on Windows the terminal's native right-click paste is
-          // intercepted; feed the clipboard to the focused component as a
-          // bracketed paste instead (renderer only calls this on win32).
-          onRightClickPaste: () => {
-            const target = ui.getFocusedComponent();
-            if (!target?.handleInput || clipboard?.getText === undefined) return;
-            void clipboard
-              .getText()
-              .then((text) => {
-                if (!text || ui.getFocusedComponent() !== target) return;
-                target.handleInput?.(`\u001B[200~${text}\u001B[201~`);
-                ui.requestRender();
-              })
-              .catch(() => {});
-          },
-          // Clickable pill centered on the transcript's last row while it is
-          // scrolled away from the end.
-          scrollToEndIndicator: () => currentTheme.fg('primary', t('tui.labels.jumpToBottom')),
-          // A bare OSC 52 write reports success even where the terminal drops
-          // it, so route selection copies through the same verified path
-          // /copy uses and only claim success for native delivery.
-          copySelection: async (text) => {
-            try {
-              const method = await copyTextToClipboard(text);
-              return method === 'native' ? true : t('tui.statusMessages.copiedViaTerminal');
-            } catch (error) {
-              return formatErrorMessage(error);
-            }
-          },
-        })
-      : new TuiMainScreen(terminal);
-  if (options.animationFrameRate !== undefined)
-    ui.setAnimationFrameRate(options.animationFrameRate);
+  const initialMode =
+    (options.resolvedTuiMode ?? initialAppState.tuiMode) === 'fullscreen' ? 'fullscreen' : 'regular';
+  const rendererSession = new TuiRendererSession({
+    terminal,
+    initialMode,
+    copyOnSelect: (initialAppState.copyOnSelect ?? DEFAULT_TUI_CONFIG.copyOnSelect) !== false,
+    wheelScrollLines: resolveWheelScrollLines(initialAppState.wheelScrollLines),
+    animationFrameRate: options.animationFrameRate,
+  });
+  const ui = rendererSession.ui;
 
-  setMarkdownAltScreenActive(ui instanceof TuiAltScreen);
   setMarkdownRenderRequester(() => {
     ui.requestRender(true);
   });
@@ -149,8 +241,7 @@ export function createTUIState(options: KimiTUIOptions): TUIState {
   const statusSurfaceContainer = new GutterContainer(CHROME_GUTTER, CHROME_GUTTER);
   statusSurfaceContainer.addChild(statusSurface);
   const queueContainer = new GutterContainer(CHROME_GUTTER, CHROME_GUTTER);
-  const btwPanelContainer =
-    ui instanceof TuiAltScreen ? new VStack() : new GutterContainer(CHROME_GUTTER, CHROME_GUTTER);
+  const btwPanelContainer = new DockSlotContainer();
   const surveyContainer = new GutterContainer(CHROME_GUTTER, CHROME_GUTTER);
   const editorContainer = new GutterContainer(CHROME_GUTTER, CHROME_GUTTER);
   const editor = new CustomEditor(ui, {
@@ -162,85 +253,22 @@ export function createTUIState(options: KimiTUIOptions): TUIState {
       ui.requestRender();
     },
     SYSTEM_RENDER_CLOCK,
-    ui instanceof TuiAltScreen,
+    initialMode === 'fullscreen',
   );
   // The strip owns the session readout as soon as it has numbers; the footer
   // keeps its context readout only for the window before that, so the same
   // figure is never on screen twice.
   footer.setStatsShownProbe(() => !statsRegion.isEmpty());
 
-  let transcriptView: TranscriptView | undefined;
-  let dockContainer: VStack | undefined;
-  let editorSlot: VStack | undefined;
-  if (ui instanceof TuiAltScreen) {
-    // Fullscreen (alternate screen): the transcript scrolls inside the primary
-    // ScrollView while the rest of the chrome stays docked at the bottom. The
-    // footer joins the dock later via mountFooter().
-    // Sizing contract (mirrors pi's interactive layout): the transcript starts
-    // from basis 0 and grows; the dock keeps its intrinsic height, with the
-    // editor never squeezed below its 3 rows (top border / input / bottom
-    // border) and the footer below 1 — otherwise the box outline gets clipped.
-    const fullscreenView = new TranscriptView(transcriptContainer);
-    transcriptView = fullscreenView;
-    dockContainer = new VStack();
-    // Dock sizing contract, in two layers.
-    //
-    // Layer 1 (here): a static ceiling per row, so no single panel can grow
-    // without bound. Panels cap themselves too (layer 2, because "half the
-    // terminal" is not expressible as a constant), but declaring it here means a
-    // panel that forgets its own guard still cannot take the screen.
-    //
-    // Layer 2: the status strip's own shared budget (`STATUS_SURFACE_MAX_ROWS`),
-    // and `terminalRows()`-derived budgets for the panels outside it.
-    //
-    // The numbers are each panel's own ceiling plus the chrome the panel adds
-    // (borders, padding, header). Keep them in step with the panel constants:
-    // status surface `STATUS_SURFACE_MAX_ROWS`, queue `MAX_VISIBLE_ROWS`.
-    dockContainer.addChild(activityContainer, { shrink: 1, minSize: 0, maxSize: 6 });
-    dockContainer.addChild(statusSurfaceContainer, {
-      shrink: 1,
-      minSize: 0,
-      maxSize: STATUS_SURFACE_MAX_ROWS,
-    });
-    dockContainer.addChild(queueContainer, { shrink: 1, minSize: 0, maxSize: 8 });
-    dockContainer.addChild(btwPanelContainer, { shrink: 1, minSize: 0, maxSize: 18 });
-    dockContainer.addChild(surveyContainer, { shrink: 1, minSize: 0, maxSize: 5 });
-    dockContainer.addChild(backgroundTasksMiniContainer, {
-      shrink: 1,
-      minSize: 0,
-      // Half the terminal, re-read on every layout pass: the ceiling has to
-      // follow a resize, unlike the constant panel caps above.
-      maxSize: () => Math.floor(terminal.rows * 0.5),
-    });
-    editorSlot = new VStack();
-    editorSlot.addChild(editorContainer, EDITOR_SLOT_ENTRY);
-    dockContainer.addChild(editorSlot, EDITOR_SLOT_ENTRY);
-    const root = new VStack();
-    root.addChild(fullscreenView, { basis: 0, grow: 1, shrink: 1, minSize: 1 });
-    root.addChild(dockContainer, { basis: 'auto', grow: 0, shrink: 1, minSize: 1 });
-    ui.setLayoutRoot(root);
-    ui.addLayoutEffect(() => {
-      if (ui.getLayoutRoot() !== root) return;
-      const stickyChanged = fullscreenView.updateStickyMessage();
-      let dockOverflowChanged = notifyPanel.consumeOverflowChange();
-      for (const child of btwPanelContainer.children) {
-        if (child instanceof BtwPanelComponent && child.consumeOverflowChange()) {
-          dockOverflowChanged = true;
-        }
-      }
-      const activePanel = editorSlotComponent({ editorContainer, editorSlot });
-      if (activePanel instanceof DockSection && activePanel.consumeOverflowChange()) {
-        dockOverflowChanged = true;
-      }
-      if (stickyChanged || dockOverflowChanged) ui.requestRender();
-    });
-  }
+  const layoutShell = new TuiLayoutShell(footer, [btwPanelContainer]);
 
-  return {
+  const state: TUIState = {
     ui,
+    rendererSession,
+    layoutShell,
     terminal,
     transcriptContainer,
-    transcriptView,
+    transcriptView: undefined,
     activityContainer,
     backgroundTasksMiniContainer,
     statusSurface,
@@ -255,8 +283,8 @@ export function createTUIState(options: KimiTUIOptions): TUIState {
     btwPanelContainer,
     surveyContainer,
     editorContainer,
-    editorSlot,
-    dockContainer,
+    editorSlot: undefined,
+    dockContainer: undefined,
     editor,
     footer,
     theme,
@@ -282,6 +310,12 @@ export function createTUIState(options: KimiTUIOptions): TUIState {
     swarmModeEntry: undefined,
     helloWorldModeEntry: undefined,
   };
+  layoutShell.mount(state);
+  return state;
+}
+
+export function mountFooter(state: TUIState): void {
+  state.layoutShell.mountFooter(state);
 }
 
 // The editor never shrinks below its 3 rows (top border / input / bottom

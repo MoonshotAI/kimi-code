@@ -12,6 +12,9 @@ import {
   setExperimentalFeatures,
 } from '#/tui/commands/experimental-flags';
 import { handleReloadCommand, handleReloadTuiCommand } from '#/tui/commands/reload';
+import type { TuiMode } from '#/tui/config';
+import { getTuiModeSwitchBlockedNotice } from '#/tui/constant/kimi-tui';
+import type { TuiModeSwitchResult } from '#/tui/tui-renderer';
 import {
   createMarkdownOptions,
   getMarkdownMermaidMode,
@@ -27,6 +30,10 @@ const originalKimiCodeHome = process.env['KIMI_CODE_HOME'];
 
 beforeEach(() => {
   setEnv('KIMI_CODE_TUI_FULL_SCREEN', '');
+  setEnv('KIMI_CODE_EXPERIMENTAL_FLAG', '');
+  setEnv('TERM', 'xterm-256color');
+  setEnv('TERMUX_VERSION', '');
+  setEnv('TMUX', '');
 });
 
 afterEach(async () => {
@@ -245,33 +252,80 @@ auto_install = false
     expect(host.state.appState.followUpBehavior).toBeUndefined();
   });
 
-  it('notices a required restart when tui_mode differs from the running UI mode', async () => {
-    const previousTerm = process.env['TERM'];
-    process.env['TERM'] = 'xterm-256color';
-    try {
-      await writeTuiConfig('tui_mode = "fullscreen"\n');
-      const host = makeHost();
-
-      await handleReloadTuiCommand(host);
-
-      expect(host.setAppState).toHaveBeenCalledWith(
-        expect.objectContaining({ tuiMode: 'fullscreen' }),
-      );
-      expect(host.showNotice).toHaveBeenCalledWith(
-        'TUI mode takes effect after restarting Kimi Code.',
-      );
-    } finally {
-      if (previousTerm === undefined) delete process.env['TERM'];
-      else process.env['TERM'] = previousTerm;
-    }
-  });
-
-  it('does not notice when tui_mode matches the running UI mode', async () => {
-    await writeTuiConfig('theme = "dark"\n');
+  it('switches TUI mode live when tui_mode differs from the running UI mode', async () => {
+    setEnv('TERM', 'xterm-256color');
+    await writeTuiConfig('tui_mode = "fullscreen"\n');
     const host = makeHost();
 
     await handleReloadTuiCommand(host);
 
+    expect(host.setAppState).toHaveBeenCalledWith(
+      expect.objectContaining({ tuiMode: 'fullscreen' }),
+    );
+    expect(host.switchTuiMode).toHaveBeenCalledWith('fullscreen');
+    expect(host.state.transcriptContainer.setPresentationOptions).not.toHaveBeenCalled();
+    expect(host.showNotice).not.toHaveBeenCalled();
+  });
+
+  it('shows the blocked notice and still updates transcript presentation when live switch is blocked', async () => {
+    await writeTuiConfig('tui_mode = "fullscreen"\n');
+    const host = makeHost({
+      switchResult: { status: 'blocked', reason: 'active-overlay' },
+    });
+
+    await handleReloadTuiCommand(host);
+
+    expect(host.switchTuiMode).toHaveBeenCalledWith('fullscreen');
+    expect(host.state.transcriptContainer.setPresentationOptions).toHaveBeenCalledTimes(1);
+    expect(host.showNotice).toHaveBeenCalledWith(getTuiModeSwitchBlockedNotice());
+  });
+
+  it('shows the env override notice when KIMI_CODE_TUI_FULL_SCREEN overrides tui.toml', async () => {
+    setEnv('KIMI_CODE_TUI_FULL_SCREEN', '0');
+    await writeTuiConfig('tui_mode = "fullscreen"\n');
+    const host = makeHost();
+
+    await handleReloadTuiCommand(host);
+
+    expect(host.switchTuiMode).not.toHaveBeenCalled();
+    expect(host.state.transcriptContainer.setPresentationOptions).toHaveBeenCalledTimes(1);
+    expect(host.showNotice).toHaveBeenCalledWith(
+      'Unset KIMI_CODE_TUI_FULL_SCREEN for tui_mode in tui.toml to take effect.',
+    );
+  });
+
+  it('shows the fallback notice when terminal fallback overrides tui.toml fullscreen', async () => {
+    setEnv('TERM', 'dumb');
+    await writeTuiConfig('tui_mode = "fullscreen"\n');
+    const host = makeHost();
+
+    await handleReloadTuiCommand(host);
+
+    expect(host.switchTuiMode).not.toHaveBeenCalled();
+    expect(host.state.transcriptContainer.setPresentationOptions).toHaveBeenCalledTimes(1);
+    expect(host.showNotice).toHaveBeenCalledWith(
+      'This terminal automatically falls back to regular mode unless KIMI_CODE_TUI_FULL_SCREEN=1 is set.',
+    );
+  });
+
+  it('switches to fullscreen when tui_mode is removed from tui.toml while regular is active', async () => {
+    await writeTuiConfig('theme = "dark"\n');
+    const host = makeHost({ runningMode: 'regular' });
+
+    await handleReloadTuiCommand(host);
+
+    expect(host.switchTuiMode).toHaveBeenCalledWith('fullscreen');
+    expect(host.showNotice).not.toHaveBeenCalled();
+  });
+
+  it('does not notice when tui_mode matches the running UI mode', async () => {
+    await writeTuiConfig('theme = "dark"\n');
+    const host = makeHost({ runningMode: 'fullscreen' });
+
+    await handleReloadTuiCommand(host);
+
+    expect(host.switchTuiMode).toHaveBeenCalledWith('fullscreen');
+    expect(host.state.transcriptContainer.setPresentationOptions).toHaveBeenCalledTimes(1);
     expect(host.showNotice).not.toHaveBeenCalled();
   });
 
@@ -417,9 +471,14 @@ async function writeTuiConfig(text: string): Promise<void> {
 
 function makeHost({
   session,
+  runningMode = 'regular',
+  switchResult,
 }: {
   readonly session?: Record<string, unknown>;
+  readonly runningMode?: TuiMode;
+  readonly switchResult?: TuiModeSwitchResult;
 } = {}) {
+  const ui: { mode: TuiMode } = { mode: runningMode };
   const state = {
     appState: {
       theme: 'dark',
@@ -435,9 +494,7 @@ function makeHost({
     editor: {
       setDisablePasteBurst: mock(),
     },
-    ui: {
-      mode: 'regular' as const,
-    },
+    ui,
     theme: {
       palette: {
         success: '#00ff00',
@@ -469,6 +526,13 @@ function makeHost({
     refreshTerminalThemeTracking: mock(),
     refreshSlashCommandAutocomplete: mock(),
     reloadCurrentSessionView: mock(async () => {}),
+    switchTuiMode: mock((mode: TuiMode): TuiModeSwitchResult => {
+      if (switchResult !== undefined) return switchResult;
+      if (mode === state.ui.mode) return { status: 'unchanged', mode };
+      const from = state.ui.mode;
+      state.ui.mode = mode;
+      return { status: 'switched', from, to: mode };
+    }),
     showStatus: mock(),
     showNotice: mock(),
   } as unknown as SlashCommandHost & {
@@ -480,6 +544,7 @@ function makeHost({
     };
     readonly refreshSlashCommandAutocomplete: Mock<(...args: any[]) => any>;
     readonly reloadCurrentSessionView: Mock<(...args: any[]) => any>;
+    readonly switchTuiMode: Mock<(...args: any[]) => any>;
     readonly showStatus: Mock<(...args: any[]) => any>;
     readonly showNotice: Mock<(...args: any[]) => any>;
   };

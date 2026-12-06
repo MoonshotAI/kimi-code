@@ -117,14 +117,35 @@ export function mouseTarget(component: Component, event: TuiMouseEvent): TuiMous
 }
 
 export abstract class DockSection extends VStack {
-  private readonly bodyScroll: OverflowScrollView | undefined;
+  private currentLayout: DockLayout | undefined;
+  private bodyScroll: OverflowScrollView | undefined;
   private pendingEnsureRange: { readonly start: number; readonly end: number } | undefined;
   private readonly partViews = new Map<DockPart, Component>();
   /** Heights the last render gave the parts, for inline pointer dispatch. */
   private readonly partHeights: Record<DockPart, number> = { head: 0, body: 0, foot: 0 };
 
-  constructor(readonly layout?: DockLayout) {
+  constructor(layout?: DockLayout) {
     super();
+    this.mountLayout(layout);
+  }
+
+  get layout(): DockLayout | undefined {
+    return this.currentLayout;
+  }
+
+  setLayout(layout?: DockLayout): void {
+    this.mountLayout(layout);
+    this.invalidate();
+  }
+
+  private mountLayout(layout?: DockLayout): void {
+    this.currentLayout = layout;
+    this.pendingEnsureRange = undefined;
+    this.partViews.clear();
+    this.partHeights.head = 0;
+    this.partHeights.body = 0;
+    this.partHeights.foot = 0;
+    super.clear();
     const view = (part: DockPart): Component => {
       const component = createInteractiveChildView(
         this,
@@ -154,6 +175,7 @@ export abstract class DockSection extends VStack {
       return component;
     };
     if (layout === undefined) {
+      this.bodyScroll = undefined;
       this.addChild(view('head'));
       this.addChild(view('body'));
       this.addChild(view('foot'));

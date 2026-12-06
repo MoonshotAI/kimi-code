@@ -997,7 +997,8 @@ export default {
         sessionlessStartup: 'No session yet — one will be created on your first message.',
         workspaceDirsUnavailable: 'Additional workspace directories could not be loaded: {{error}}',
         shuttingDown: 'Shutting down… (running shutdown hooks)',
-        tuiModeRestart: 'TUI mode takes effect after restarting Kimi Code.',
+        tuiModeSwitchBlocked:
+          'Close the active view and run /reload-tui to switch TUI mode, or restart Kimi Code.',
       },
       tips: {
         ctrlSAddGuidance: 'ctrl-s to add guidance without waiting for the turn to finish',
@@ -3777,6 +3778,8 @@ export default {
       configTuiModeAlreadyFullscreen: 'TUI mode already fullscreen.',
       configTuiModeSetRegular: 'TUI mode set to regular.',
       configTuiModeSetFullscreen: 'TUI mode set to fullscreen.',
+      configTuiModeSwitchedRegular: 'Switched TUI mode to regular.',
+      configTuiModeSwitchedFullscreen: 'Switched TUI mode to fullscreen.',
       configTuiModeSaveFailed: 'Failed to save TUI mode: {{error}}',
       configTranscriptUnchanged: 'Transcript display settings unchanged.',
       configTranscriptUpdated: 'Transcript display settings updated.',
@@ -3796,6 +3799,10 @@ export default {
         'Saved to tui.toml; unset KIMI_CODE_TUI_FULL_SCREEN for it to take effect.',
       configTuiModeFallbackNotice:
         'Saved to tui.toml; this terminal automatically falls back to regular mode unless KIMI_CODE_TUI_FULL_SCREEN=1 is set.',
+      configTuiModeEnvOverrideReloadNotice:
+        'Unset KIMI_CODE_TUI_FULL_SCREEN for tui_mode in tui.toml to take effect.',
+      configTuiModeFallbackReloadNotice:
+        'This terminal automatically falls back to regular mode unless KIMI_CODE_TUI_FULL_SCREEN=1 is set.',
       // tui/commands/resolve.ts
       resolveCannotWhileStreaming: 'Cannot /{{name}} while streaming — press Esc or Ctrl-C first.',
       resolveCannotWhileCompacting:

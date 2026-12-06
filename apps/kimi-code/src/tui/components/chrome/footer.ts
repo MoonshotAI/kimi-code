@@ -332,7 +332,7 @@ export class FooterComponent implements Component {
     state: AppState,
     onRefresh: () => void = () => {},
     clock: RenderClock = SYSTEM_RENDER_CLOCK,
-    private readonly runningFullscreen = false,
+    private runningFullscreen = false,
   ) {
     this.state = state;
     this.onRefresh = onRefresh;
@@ -341,6 +341,12 @@ export class FooterComponent implements Component {
     this.syncGoalTimer(state.goal);
     this.syncEnvironmentSpinner(state.environment);
     this.syncStatusLineRunner(state);
+  }
+
+  setRunningFullscreen(runningFullscreen: boolean): void {
+    if (this.runningFullscreen === runningFullscreen) return;
+    this.runningFullscreen = runningFullscreen;
+    this.invalidate();
   }
 
   setState(state: AppState): void {

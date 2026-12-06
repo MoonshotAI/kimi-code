@@ -950,7 +950,8 @@ export default {
         sessionlessStartup: '还没有会话——发送第一条消息时自动创建。',
         workspaceDirsUnavailable: '附加工作区目录加载失败：{{error}}',
         shuttingDown: '正在关闭…（执行关闭钩子）',
-        tuiModeRestart: 'TUI 模式将在重启 Kimi Code 后生效。',
+        tuiModeSwitchBlocked:
+          '请关闭当前视图并运行 /reload-tui 以切换 TUI 模式，或重启 Kimi Code。',
       },
       tips: {
         ctrlSAddGuidance: 'ctrl-s 可在本轮结束前追加指导',
@@ -3630,6 +3631,8 @@ export default {
       configTuiModeAlreadyFullscreen: 'TUI 模式已是全屏模式。',
       configTuiModeSetRegular: 'TUI 模式已设置为常规模式。',
       configTuiModeSetFullscreen: 'TUI 模式已设置为全屏模式。',
+      configTuiModeSwitchedRegular: '已将 TUI 模式切换为常规模式。',
+      configTuiModeSwitchedFullscreen: '已将 TUI 模式切换为全屏模式。',
       configTuiModeSaveFailed: '保存 TUI 模式失败：{{error}}',
       configTranscriptUnchanged: '会话记录显示设置未变化。',
       configTranscriptUpdated: '会话记录显示设置已更新。',
@@ -3649,6 +3652,10 @@ export default {
         '已保存到 tui.toml；需取消设置 KIMI_CODE_TUI_FULL_SCREEN 才能生效。',
       configTuiModeFallbackNotice:
         '已保存到 tui.toml；此终端会自动回退到常规模式，除非设置 KIMI_CODE_TUI_FULL_SCREEN=1。',
+      configTuiModeEnvOverrideReloadNotice:
+        '需取消设置 KIMI_CODE_TUI_FULL_SCREEN，tui.toml 中的 tui_mode 才能生效。',
+      configTuiModeFallbackReloadNotice:
+        '此终端会自动回退到常规模式，除非设置 KIMI_CODE_TUI_FULL_SCREEN=1。',
       // tui/commands/resolve.ts
       resolveCannotWhileStreaming: '流式传输时无法使用 /{{name}}——请先按 Esc 或 Ctrl-C。',
       resolveCannotWhileCompacting: '压缩时无法使用 /{{name}}——请等待压缩完成。',

@@ -5,7 +5,7 @@ import { TuiAltScreen, type Component, type Focusable } from '@moonshot-ai/pi-tu
 import { t } from '#/i18n';
 import type { ColorToken, ThemeName } from '#/tui/theme';
 
-import type { FollowUpDelivery } from '../config';
+import type { FollowUpDelivery, TuiMode } from '../config';
 import { getLlmNotSetMessage } from '../constant/kimi-tui';
 import type { AuthFlowController } from '../controllers/auth-flow';
 import type { BtwPanelController } from '../controllers/btw-panel';
@@ -15,6 +15,7 @@ import type { TasksBrowserController } from '../controllers/tasks-browser';
 import { tryHandleDanceCommand } from '../easter-eggs/dance';
 import type { TUIState } from '../state';
 import type { ResolvedTheme } from '../theme/colors';
+import type { TuiModeSwitchResult } from '../tui-renderer';
 import type {
   AppState,
   InlineSkillActivation,
@@ -225,6 +226,7 @@ export interface SlashCommandHost {
   // Theme
   applyTheme(theme: ThemeName, resolved?: ResolvedTheme): Promise<void>;
   refreshTerminalThemeTracking(): void;
+  switchTuiMode(mode: TuiMode): TuiModeSwitchResult;
 
   // Dispatch
   stop(exitCode?: number): Promise<void>;

@@ -42,7 +42,6 @@ import {
   matchesKey,
   Spacer,
   TuiAltScreen,
-  TuiMainScreen,
 } from '@moonshot-ai/pi-tui';
 
 import { resolveAdditionalDirs, resolveLaunchPaths } from '#/cli/launch-paths';
@@ -99,7 +98,6 @@ import { resolveHostUserInput, skillVariantPathsForInput } from './commands/reso
 import { BannerComponent } from './components/chrome/banner';
 import { DeviceCodeBoxComponent } from './components/chrome/device-code-box';
 import type { FooterGitBinding } from './components/chrome/footer';
-import { GutterContainer } from './components/chrome/gutter-container';
 import { MoonLoader, type SpinnerStyle } from './components/chrome/moon-loader';
 import type { StatusSurfaceKey } from './components/chrome/status-surface/region';
 import { WelcomeComponent } from './components/chrome/welcome';
@@ -136,7 +134,14 @@ import {
 } from './components/messages/user-message';
 import { type ActivityPaneMode } from './components/panes/activity-pane';
 import { QueuePaneComponent } from './components/panes/queue-pane';
-import { removeLegacySurveySetting, transcriptGroupingActive, type FollowUpDelivery, type TuiConfig, type TuiMode } from './config';
+import {
+  removeLegacySurveySetting,
+  resolveWheelScrollLines,
+  transcriptGroupingActive,
+  type FollowUpDelivery,
+  type TuiConfig,
+  type TuiMode,
+} from './config';
 import {
   DEFAULT_OAUTH_PROVIDER_NAME,
   getLlmNotSetMessage,
@@ -150,8 +155,10 @@ import {
   SESSION_LIST_PAGE_SIZE,
 } from './constant/kimi-tui';
 import { MEDIA_INGESTION_SUBMIT_WAIT_MS } from './constant/media';
-import { CHROME_GUTTER } from './constant/rendering';
-import { MAX_TERMINAL_TITLE_LENGTH } from './constant/terminal';
+import {
+  ENABLE_TERMINAL_FOCUS_REPORTING,
+  MAX_TERMINAL_TITLE_LENGTH,
+} from './constant/terminal';
 import { ActivityPaneController } from './controllers/activity-pane';
 import { AuthFlowController } from './controllers/auth-flow';
 import { BackgroundTasksMiniController } from './controllers/background-tasks-mini';
@@ -202,6 +209,7 @@ import type { ApprovalPanelData, QuestionPanelData } from './reverse-rpc/types';
 import type { TUIState } from './state';
 import { currentTheme, getColorPalette, getBuiltInPalette, isBuiltInTheme } from './theme';
 import type { ColorToken, ResolvedTheme, ThemeName } from './theme';
+import type { TuiModeSwitchResult } from './tui-renderer';
 import { createTUIState, setEditorSlot } from './tui-state';
 import type { EnvironmentSlotState } from './types';
 import {
@@ -266,6 +274,7 @@ import {
   hasSessionReadout,
   type SessionStatsGroup,
 } from './utils/session-stats';
+import { hasActiveScreenTakeover } from './utils/screen-takeover';
 import { formatBashOutputForDisplay } from './utils/shell-output';
 import { combineStartupNotice, isOAuthLoginRequiredError } from './utils/startup';
 import { combineSteerInput } from './utils/steer-input';
@@ -785,7 +794,6 @@ export class KimiTUI {
     });
     this.editorKeyboard = new EditorKeyboardController(this, this.imageStore);
     this.editorKeyboard.install();
-    this.buildLayout();
   }
 
   private cachedAccessTokenReader(): (() => Promise<string | undefined>) | undefined {
@@ -1841,68 +1849,59 @@ export class KimiTUI {
     this.terminalFocusTrackingDispose = undefined;
   }
 
-  private buildLayout(): void {
-    const { ui } = this.state;
-    // Fullscreen mounts its layout root (transcript ScrollView + bottom dock)
-    // in createTUIState; the root children list stays empty there.
-    if (ui instanceof TuiAltScreen) return;
-    ui.clear();
-    ui.addChild(this.state.transcriptContainer);
-    ui.addChild(this.state.activityContainer);
-    ui.addChild(this.state.backgroundTasksMiniContainer);
-    ui.addChild(this.state.statusSurfaceContainer);
-    ui.addChild(this.state.queueContainer);
-    ui.addChild(this.state.btwPanelContainer);
-    ui.addChild(this.state.surveyContainer);
-    ui.addChild(this.state.editorContainer);
-    // Footer is mounted later (mountFooter), not here.
+  switchTuiMode(mode: TuiMode): TuiModeSwitchResult {
+    if (this.isShuttingDown) {
+      return { status: 'blocked', reason: 'shutting-down' };
+    }
+    if (this.state.rendererSession.isSwitching) {
+      return { status: 'blocked', reason: 'switching' };
+    }
+    if (mode === this.state.ui.mode) {
+      return { status: 'unchanged', mode };
+    }
+    if (this.state.externalEditorRunning) {
+      return { status: 'blocked', reason: 'external-editor' };
+    }
+    if (hasActiveScreenTakeover(this.state.ui)) {
+      return { status: 'blocked', reason: 'screen-takeover' };
+    }
+    if (this.state.editorReplacementMounted || this.state.activeDialog !== null) {
+      return { status: 'blocked', reason: 'editor-replacement' };
+    }
+    const result = this.state.rendererSession.switchMode(mode, {
+      copyOnSelect: this.state.appState.copyOnSelect !== false,
+      wheelScrollLines: resolveWheelScrollLines(this.state.appState.wheelScrollLines),
+      onBeforeStart: () => {
+        this.remountLayout();
+        this.editorKeyboard.resetSelectionCopyState();
+      },
+    });
+    if (result.status === 'switched') {
+      if (result.from === 'fullscreen' && this.terminalFocusTrackingDispose !== undefined) {
+        this.state.ui.terminal.write(ENABLE_TERMINAL_FOCUS_REPORTING);
+      }
+      this.setupAutocomplete();
+      this.state.terminalState.progressActive = false;
+      this.updateActivityPane();
+    }
+    return result;
   }
 
-  // Footer is the only chrome with content before a session is ready, so
-  // mounting it at construction lets a stray pre-start render leak it to the
-  // terminal — e.g. above the error when resuming a missing session. Mount it
-  // only once init() succeeds. FooterComponent isn't a Container, so wrap it to
-  // pick up the same outer gutter as the panels above.
+  private remountLayout(): void {
+    this.state.layoutShell.mount(this.state);
+    applyTranscriptPresentation(this);
+    this.state.transcriptContainer.invalidate();
+    this.updateQueueDisplay();
+  }
+
   private mountFooter(): void {
-    const footerWrap = new GutterContainer(CHROME_GUTTER, CHROME_GUTTER);
-    footerWrap.addChild(this.state.footer);
-    const dock = this.state.dockContainer;
-    if (dock !== undefined) {
-      // Dock sizing contract: the footer may shrink to 1 row under extreme
-      // height pressure, but never disappears (see createTUIState).
-      dock.addChild(footerWrap, { shrink: 1, minSize: 1 });
-      return;
-    }
-    this.state.ui.addChild(footerWrap);
+    this.state.layoutShell.mountFooter(this.state);
   }
 
-  // Fullscreen exit: leave the alternate screen with the frame preserved,
-  // then replay the transcript through a main-screen renderer so native
-  // scrollback ends up with the same inline layout a regular session would
-  // have produced (pi's "transcript" exit form).
   private stopUiForExit(): void {
-    const ui = this.state.ui;
-    if (!(ui instanceof TuiAltScreen)) {
-      ui.stop();
-      return;
-    }
-    ui.stop({ preserveScreen: true });
-    const main = new TuiMainScreen(ui.terminal);
-    main.addChild(this.state.transcriptContainer);
-    main.addChild(this.state.activityContainer);
-    main.addChild(this.state.backgroundTasksMiniContainer);
-    main.addChild(this.state.statusSurfaceContainer);
-    main.addChild(this.state.queueContainer);
-    main.addChild(this.state.btwPanelContainer);
-    main.addChild(this.state.surveyContainer);
-    main.addChild(this.state.editorContainer);
-    const footerWrap = new GutterContainer(CHROME_GUTTER, CHROME_GUTTER);
-    footerWrap.addChild(this.state.footer);
-    main.addChild(footerWrap);
-    // First paint of a main-screen renderer writes every line sequentially,
-    // landing the whole transcript in native scrollback.
-    main.renderNow();
-    main.stop();
+    this.state.rendererSession.exitToMainScreen(() => {
+      this.remountLayout();
+    });
   }
 
   // =========================================================================

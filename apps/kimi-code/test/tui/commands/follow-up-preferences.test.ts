@@ -38,6 +38,11 @@ function makeHost(followUpBehavior?: FollowUpBehavior) {
     }),
     showStatus: mock(),
     showNotice: mock(),
+    switchTuiMode: mock((mode: 'regular' | 'fullscreen') => ({
+      status: 'switched' as const,
+      from: 'regular' as const,
+      to: mode,
+    })),
   };
 }
 

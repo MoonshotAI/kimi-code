@@ -16,6 +16,8 @@ import type { TranscriptView } from './components/messages/transcript-view';
 import type { BackgroundTasksMiniState } from './controllers/background-tasks-mini';
 import type { TasksBrowserState } from './controllers/tasks-browser';
 import type { Theme } from './theme';
+import type { TuiRendererSession } from './tui-renderer';
+import type { TuiLayoutShell } from './tui-state';
 import type {
   AppState,
   LivePaneState,
@@ -28,6 +30,8 @@ import type { TerminalState } from './utils/terminal-state';
 
 export interface TUIState {
   ui: TUI;
+  readonly rendererSession: TuiRendererSession;
+  readonly layoutShell: TuiLayoutShell;
   terminal: ProcessTerminal;
   transcriptContainer: TranscriptContainer;
   /** The fullscreen scroll view around the transcript; undefined in regular mode. */
