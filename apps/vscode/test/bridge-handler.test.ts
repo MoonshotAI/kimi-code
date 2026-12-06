@@ -2,7 +2,15 @@ import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+  type Mock,
+} from "vitest";
 import type * as vscode from "vscode";
 
 import {
@@ -39,7 +47,10 @@ const host = vi.hoisted(() => {
       status: vi.fn(async () => ({
         providers: [{ providerName: "managed:kimi-code", hasToken: true }],
       })),
-      logout: vi.fn(async () => ({ providerName: "managed:kimi-code", ok: true })),
+      logout: vi.fn(async () => ({
+        providerName: "managed:kimi-code",
+        ok: true,
+      })),
       getAccountProfile: vi.fn(),
       switchWorkspace: vi.fn(),
     },
@@ -72,6 +83,7 @@ const host = vi.hoisted(() => {
     harness,
     createKimiHarness: vi.fn(() => harness),
     showWarningMessage,
+    writeClipboardText: vi.fn(async (_text: string) => undefined),
     executeCommand,
     track,
     workspaceFolders: [] as Array<{ uri: Uri }>,
@@ -80,13 +92,18 @@ const host = vi.hoisted(() => {
 
 vi.mock("vscode", () => ({
   Uri: host.Uri,
-  env: { remoteName: undefined },
+  env: {
+    remoteName: undefined,
+    clipboard: { writeText: (text: string) => host.writeClipboardText(text) },
+  },
   commands: { executeCommand: host.executeCommand },
   workspace: {
     get workspaceFolders() {
       return host.workspaceFolders;
     },
-    getConfiguration: () => ({ get: (_key: string, fallback: unknown) => fallback }),
+    getConfiguration: () => ({
+      get: (_key: string, fallback: unknown) => fallback,
+    }),
     createFileSystemWatcher: () => host.watcher,
     textDocuments: [],
   },
@@ -94,7 +111,8 @@ vi.mock("vscode", () => ({
 }));
 
 vi.mock("@moonshot-ai/kimi-telemetry", async (importOriginal) => {
-  const original = await importOriginal<typeof import("@moonshot-ai/kimi-telemetry")>();
+  const original =
+    await importOriginal<typeof import("@moonshot-ai/kimi-telemetry")>();
   return {
     ...original,
     track: host.track,
@@ -102,7 +120,8 @@ vi.mock("@moonshot-ai/kimi-telemetry", async (importOriginal) => {
 });
 
 vi.mock("@moonshot-ai/kimi-code-sdk", async (importOriginal) => {
-  const original = await importOriginal<typeof import("@moonshot-ai/kimi-code-sdk")>();
+  const original =
+    await importOriginal<typeof import("@moonshot-ai/kimi-code-sdk")>();
   return {
     ...original,
     createKimiHarness: () => host.createKimiHarness(),
@@ -114,11 +133,16 @@ let root: string;
 let broadcast: Mock<(event: string, data: unknown, webviewId?: string) => void>;
 let showLogs: Mock<() => void>;
 let writeLog: Mock<(message: string) => void>;
-let workspaceState: { get: ReturnType<typeof vi.fn>; update: ReturnType<typeof vi.fn> };
+let workspaceState: {
+  get: ReturnType<typeof vi.fn>;
+  update: ReturnType<typeof vi.fn>;
+};
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "kimi-vscode-bridge-"));
-  host.workspaceFolders.splice(0, host.workspaceFolders.length, { uri: new host.Uri(root) });
+  host.workspaceFolders.splice(0, host.workspaceFolders.length, {
+    uri: new host.Uri(root),
+  });
   broadcast = vi.fn();
   showLogs = vi.fn();
   writeLog = vi.fn();
@@ -131,14 +155,20 @@ beforeEach(async () => {
     providers: [{ providerName: "managed:kimi-code", hasToken: true }],
   });
   host.harness.auth.logout.mockReset();
-  host.harness.auth.logout.mockResolvedValue({ providerName: "managed:kimi-code", ok: true });
+  host.harness.auth.logout.mockResolvedValue({
+    providerName: "managed:kimi-code",
+    ok: true,
+  });
   host.harness.auth.getAccountProfile.mockReset();
   host.harness.auth.switchWorkspace.mockReset();
   host.track.mockReset();
   host.createKimiHarness.mockImplementation(() => host.harness);
   host.showWarningMessage.mockReset();
   host.showWarningMessage.mockResolvedValue(undefined);
-  workspaceState = { get: vi.fn((_key, fallback) => fallback), update: vi.fn() };
+  workspaceState = {
+    get: vi.fn((_key, fallback) => fallback),
+    update: vi.fn(),
+  };
   bridge = new BridgeHandler(
     broadcast,
     workspaceState as unknown as vscode.Memento,
@@ -172,7 +202,9 @@ describe("Engine startup", () => {
       throw new Error("engine boom");
     });
 
-    expect(constructBridge).toThrow(/^Failed to start the Kimi engine: engine boom\.$/);
+    expect(constructBridge).toThrow(
+      /^Failed to start the Kimi engine: engine boom\.$/,
+    );
   });
 });
 
@@ -187,7 +219,10 @@ describe("Webview RPC boundary (validates requests before host dispatch)", () =>
   });
 
   it("does not execute a known handler when the request id is blank", async () => {
-    const result = await bridge.handle({ id: " ", method: Methods.ShowLogs }, "view-1");
+    const result = await bridge.handle(
+      { id: " ", method: Methods.ShowLogs },
+      "view-1",
+    );
 
     expect(result).toEqual({
       id: "",
@@ -197,16 +232,24 @@ describe("Webview RPC boundary (validates requests before host dispatch)", () =>
   });
 
   it("reports aborted: false when the view has no runtime to cancel", async () => {
-    const result = await bridge.handle({ id: "rpc-1", method: Methods.AbortChat }, "view-1");
+    const result = await bridge.handle(
+      { id: "rpc-1", method: Methods.AbortChat },
+      "view-1",
+    );
 
     expect(result).toEqual({ id: "rpc-1", result: { aborted: false } });
   });
 
   it("cancels the view's runtime when aborting a chat", async () => {
     const cancel = vi.fn(async () => undefined);
-    vi.spyOn(bridge.runtime, "getSessionForView").mockReturnValue({ cancel } as never);
+    vi.spyOn(bridge.runtime, "getSessionForView").mockReturnValue({
+      cancel,
+    } as never);
 
-    const result = await bridge.handle({ id: "rpc-1", method: Methods.AbortChat }, "view-1");
+    const result = await bridge.handle(
+      { id: "rpc-1", method: Methods.AbortChat },
+      "view-1",
+    );
 
     expect(result).toEqual({ id: "rpc-1", result: { aborted: true } });
     expect(cancel).toHaveBeenCalledOnce();
@@ -217,7 +260,10 @@ describe("Webview RPC boundary (validates requests before host dispatch)", () =>
     async (method) => {
       const result = await bridge.handle({ id: "rpc-1", method }, "view-1");
 
-      expect(result).toEqual({ id: "rpc-1", error: `Unknown bridge method: ${method}` });
+      expect(result).toEqual({
+        id: "rpc-1",
+        error: `Unknown bridge method: ${method}`,
+      });
       expect(showLogs).not.toHaveBeenCalled();
     },
   );
@@ -249,7 +295,10 @@ describe("Webview RPC boundary (validates requests before host dispatch)", () =>
   });
 
   it("dispatches a valid request through the existing bridge surface", async () => {
-    const result = await bridge.handle({ id: "rpc-1", method: Methods.ShowLogs }, "view-1");
+    const result = await bridge.handle(
+      { id: "rpc-1", method: Methods.ShowLogs },
+      "view-1",
+    );
 
     expect(result).toEqual({ id: "rpc-1", result: { ok: true } });
     expect(showLogs).toHaveBeenCalledOnce();
@@ -257,18 +306,50 @@ describe("Webview RPC boundary (validates requests before host dispatch)", () =>
 
   it("deduplicates same-name workspace skills using the default-first listing", async () => {
     host.harness.listWorkspaceSkills.mockResolvedValueOnce([
-      { name: "review", description: "from A", path: "/work/A/review/SKILL.md", source: "project", workspaceDir: "/work/A" },
-      { name: "review", description: "from B", path: "/work/B/review/SKILL.md", source: "project", workspaceDir: "/work/B" },
+      {
+        name: "review",
+        description: "from A",
+        path: "/work/A/review/SKILL.md",
+        source: "project",
+        workspaceDir: "/work/A",
+      },
+      {
+        name: "review",
+        description: "from B",
+        path: "/work/B/review/SKILL.md",
+        source: "project",
+        workspaceDir: "/work/B",
+      },
     ]);
 
-    const response = await bridge.handle({ id: "rpc-skills", method: Methods.GetSlashCommands }, "view-1");
-    const commands = (response as { result: Array<{ name: string; aliases: string[]; description: string }> }).result
-      .filter((command) => command.name.startsWith("skill:"));
+    const response = await bridge.handle(
+      { id: "rpc-skills", method: Methods.GetSlashCommands },
+      "view-1",
+    );
+    const commands = (
+      response as {
+        result: Array<{ name: string; aliases: string[]; description: string }>;
+      }
+    ).result.filter((command) => command.name.startsWith("skill:"));
 
     expect(commands).toEqual([
       { name: "skill:review", aliases: [], description: "from A" },
     ]);
     expect(host.harness.listWorkspaceSkills).toHaveBeenCalledOnce();
+  });
+
+  it("dispatches copyToClipboard to vscode.env.clipboard.writeText", async () => {
+    const result = await bridge.handle(
+      {
+        id: "rpc-copy",
+        method: Methods.CopyToClipboard,
+        params: { text: "hello clipboard" },
+      },
+      "view-1",
+    );
+
+    expect(result).toEqual({ id: "rpc-copy", result: { ok: true } });
+    expect(host.writeClipboardText).toHaveBeenCalledWith("hello clipboard");
   });
 
   it("keeps provider identity when configured models share a display name", async () => {
@@ -290,7 +371,10 @@ describe("Webview RPC boundary (validates requests before host dispatch)", () =>
       },
     });
 
-    const result = await bridge.handle({ id: "rpc-models", method: Methods.GetModels }, "view-1");
+    const result = await bridge.handle(
+      { id: "rpc-models", method: Methods.GetModels },
+      "view-1",
+    );
 
     expect(result).toMatchObject({
       id: "rpc-models",
@@ -317,16 +401,21 @@ describe("Webview RPC boundary (validates requests before host dispatch)", () =>
       },
     });
 
-    const result = await bridge.handle({ id: "rpc-models", method: Methods.GetModels }, "view-1");
+    const result = await bridge.handle(
+      { id: "rpc-models", method: Methods.GetModels },
+      "view-1",
+    );
 
     expect(result).toMatchObject({
       result: {
-        models: [{
-          id: "anthropic/claude",
-          name: "claude-sonnet",
-          provider: "anthropic",
-          adaptive_thinking: true,
-        }],
+        models: [
+          {
+            id: "anthropic/claude",
+            name: "claude-sonnet",
+            provider: "anthropic",
+            adaptive_thinking: true,
+          },
+        ],
       },
     });
 
@@ -359,15 +448,20 @@ describe("Webview RPC boundary (validates requests before host dispatch)", () =>
       },
     });
 
-    const result = await bridge.handle({ id: "rpc-models", method: Methods.GetModels }, "view-1");
+    const result = await bridge.handle(
+      { id: "rpc-models", method: Methods.GetModels },
+      "view-1",
+    );
 
     expect(result).toMatchObject({
       result: {
-        models: [{
-          id: "custom/claude",
-          support_efforts: ["low", "medium", "high", "xhigh", "max"],
-          default_effort: "high",
-        }],
+        models: [
+          {
+            id: "custom/claude",
+            support_efforts: ["low", "medium", "high", "xhigh", "max"],
+            default_effort: "high",
+          },
+        ],
       },
     });
   });
@@ -390,7 +484,14 @@ describe("Webview RPC boundary (validates requests before host dispatch)", () =>
 
     expect(result).toEqual({
       id: "rpc-1",
-      result: [{ id: "session-1", workDir: root, updatedAt: 123, brief: "Visible title" }],
+      result: [
+        {
+          id: "session-1",
+          workDir: root,
+          updatedAt: 123,
+          brief: "Visible title",
+        },
+      ],
     });
     expect(JSON.stringify(result)).not.toContain("/private/kimi/sessions");
   });
@@ -409,7 +510,10 @@ describe("Webview RPC boundary (validates requests before host dispatch)", () =>
       updatedAt: 124,
     };
     host.harness.listSessions.mockResolvedValueOnce([source] as never);
-    host.harness.forkSession.mockResolvedValueOnce({ summary: target, close: vi.fn() });
+    host.harness.forkSession.mockResolvedValueOnce({
+      summary: target,
+      close: vi.fn(),
+    });
 
     const result = await bridge.handle(
       {
@@ -437,12 +541,17 @@ describe("Webview RPC boundary (validates requests before host dispatch)", () =>
       sessionDir: "/private/kimi/sessions/session-2",
       updatedAt: 124,
     };
-    const runExclusiveAfterCancelling = vi.fn(async <T>(action: () => Promise<T>) => action());
+    const runExclusiveAfterCancelling = vi.fn(
+      async <T>(action: () => Promise<T>) => action(),
+    );
     vi.spyOn(bridge.runtime, "getSession").mockReturnValue({
       runExclusiveAfterCancelling,
     } as never);
     host.harness.listSessions.mockResolvedValueOnce([source] as never);
-    host.harness.forkSession.mockResolvedValueOnce({ summary: target, close: vi.fn() });
+    host.harness.forkSession.mockResolvedValueOnce({
+      summary: target,
+      close: vi.fn(),
+    });
 
     const result = await bridge.handle(
       {
@@ -493,7 +602,9 @@ describe("Webview RPC boundary (validates requests before host dispatch)", () =>
     await bridge.baselineManager.capture(session.summary, sourcePath);
     const baselinesRoot = join(root, "global-storage", "baselines");
     const [homeDirectory] = await readdir(baselinesRoot);
-    const [sessionDirectory] = await readdir(join(baselinesRoot, homeDirectory!));
+    const [sessionDirectory] = await readdir(
+      join(baselinesRoot, homeDirectory!),
+    );
     const snapshotsDirectory = join(
       baselinesRoot,
       homeDirectory!,
@@ -515,11 +626,16 @@ describe("Webview RPC boundary (validates requests before host dispatch)", () =>
     expect(result).toEqual({
       id: "rpc-1",
       result: expect.arrayContaining([
-        expect.objectContaining({ type: "StatusUpdate", _sessionId: "session-1" }),
+        expect.objectContaining({
+          type: "StatusUpdate",
+          _sessionId: "session-1",
+        }),
       ]),
     });
     expect(writeLog).toHaveBeenCalledWith(
-      expect.stringMatching(/Unable to restore session file changes.*Unable to read baseline snapshot/),
+      expect.stringMatching(
+        /Unable to restore session file changes.*Unable to read baseline snapshot/,
+      ),
     );
     await vi.waitFor(() => expect(showLogs).toHaveBeenCalledOnce());
   });
@@ -537,7 +653,10 @@ describe("Webview RPC boundary (validates requests before host dispatch)", () =>
       },
       "view-1",
     );
-    const next = await bridge.handle({ id: "rpc-2", method: Methods.ShowLogs }, "view-1");
+    const next = await bridge.handle(
+      { id: "rpc-2", method: Methods.ShowLogs },
+      "view-1",
+    );
 
     expect(failed).toEqual({
       id: "rpc-1",
@@ -554,7 +673,10 @@ describe("Registered working directories", () => {
   it("lists the workspace root when there is no session history", async () => {
     host.harness.listSessions.mockResolvedValueOnce([] as never);
 
-    const result = await bridge.handle({ id: "rpc-1", method: Methods.GetRegisteredWorkDirs }, "view-1");
+    const result = await bridge.handle(
+      { id: "rpc-1", method: Methods.GetRegisteredWorkDirs },
+      "view-1",
+    );
 
     expect(result).toEqual({ id: "rpc-1", result: [root] });
   });
@@ -564,8 +686,14 @@ describe("Registered working directories", () => {
     await mkdir(sub, { recursive: true });
     host.harness.listSessions.mockResolvedValue([] as never);
 
-    await bridge.handle({ id: "rpc-1", method: Methods.SetWorkDir, params: { workDir: sub } }, "view-1");
-    const result = await bridge.handle({ id: "rpc-2", method: Methods.GetRegisteredWorkDirs }, "view-1");
+    await bridge.handle(
+      { id: "rpc-1", method: Methods.SetWorkDir, params: { workDir: sub } },
+      "view-1",
+    );
+    const result = await bridge.handle(
+      { id: "rpc-2", method: Methods.GetRegisteredWorkDirs },
+      "view-1",
+    );
 
     expect(result).toEqual({ id: "rpc-2", result: [root, sub].toSorted() });
   });
@@ -578,7 +706,10 @@ describe("Registered working directories", () => {
       { id: "s-3", workDir: root },
     ] as never);
 
-    const result = await bridge.handle({ id: "rpc-1", method: Methods.GetRegisteredWorkDirs }, "view-1");
+    const result = await bridge.handle(
+      { id: "rpc-1", method: Methods.GetRegisteredWorkDirs },
+      "view-1",
+    );
 
     expect(result).toEqual({ id: "rpc-1", result: [inside, root].toSorted() });
     expect(JSON.stringify(result)).not.toContain("/private/outside");
@@ -605,7 +736,11 @@ describe("Webview config saves (thinking effort persistence parity with the TUI)
     mockConfig();
 
     const result = await bridge.handle(
-      { id: "rpc-1", method: Methods.SaveConfig, params: { model: "kimi/reasoning", thinking: true, effort: "high" } },
+      {
+        id: "rpc-1",
+        method: Methods.SaveConfig,
+        params: { model: "kimi/reasoning", thinking: true, effort: "high" },
+      },
       "view-1",
     );
 
@@ -620,7 +755,11 @@ describe("Webview config saves (thinking effort persistence parity with the TUI)
     mockConfig();
 
     await bridge.handle(
-      { id: "rpc-1", method: Methods.SaveConfig, params: { model: "kimi/reasoning", thinking: true, effort: "max" } },
+      {
+        id: "rpc-1",
+        method: Methods.SaveConfig,
+        params: { model: "kimi/reasoning", thinking: true, effort: "max" },
+      },
       "view-1",
     );
 
@@ -637,7 +776,11 @@ describe("Webview config saves (thinking effort persistence parity with the TUI)
     } as never);
 
     await bridge.handle(
-      { id: "rpc-1", method: Methods.SaveConfig, params: { model: "kimi/reasoning", thinking: true, effort: "max" } },
+      {
+        id: "rpc-1",
+        method: Methods.SaveConfig,
+        params: { model: "kimi/reasoning", thinking: true, effort: "max" },
+      },
       "view-1",
     );
 
@@ -650,11 +793,17 @@ describe("Webview config saves (thinking effort persistence parity with the TUI)
   it("keeps an xhigh pick session-only when the default comes from the Anthropic profile inference", async () => {
     host.harness.getConfig.mockResolvedValue({
       defaultModel: "custom/claude",
-      models: { "custom/claude": { provider: "custom", model: "claude-opus-4-7" } },
+      models: {
+        "custom/claude": { provider: "custom", model: "claude-opus-4-7" },
+      },
     } as never);
 
     await bridge.handle(
-      { id: "rpc-1", method: Methods.SaveConfig, params: { model: "custom/claude", thinking: true, effort: "xhigh" } },
+      {
+        id: "rpc-1",
+        method: Methods.SaveConfig,
+        params: { model: "custom/claude", thinking: true, effort: "xhigh" },
+      },
       "view-1",
     );
 
@@ -665,10 +814,17 @@ describe("Webview config saves (thinking effort persistence parity with the TUI)
   });
 
   it("persists the concrete effort when the model's levels are unknown", async () => {
-    host.harness.getConfig.mockResolvedValue({ defaultModel: "other/model", models: {} });
+    host.harness.getConfig.mockResolvedValue({
+      defaultModel: "other/model",
+      models: {},
+    });
 
     await bridge.handle(
-      { id: "rpc-1", method: Methods.SaveConfig, params: { model: "custom/model", thinking: true, effort: "max" } },
+      {
+        id: "rpc-1",
+        method: Methods.SaveConfig,
+        params: { model: "custom/model", thinking: true, effort: "max" },
+      },
       "view-1",
     );
 
@@ -682,7 +838,16 @@ describe("Webview config saves (thinking effort persistence parity with the TUI)
     mockConfig({ enabled: false, effort: "low" });
 
     await bridge.handle(
-      { id: "rpc-1", method: Methods.SaveConfig, params: { model: "kimi/reasoning", thinking: true, effort: "high", effortChanged: false } },
+      {
+        id: "rpc-1",
+        method: Methods.SaveConfig,
+        params: {
+          model: "kimi/reasoning",
+          thinking: true,
+          effort: "high",
+          effortChanged: false,
+        },
+      },
       "view-1",
     );
 
@@ -696,7 +861,11 @@ describe("Webview config saves (thinking effort persistence parity with the TUI)
     mockConfig({ enabled: true, effort: "high" });
 
     await bridge.handle(
-      { id: "rpc-1", method: Methods.SaveConfig, params: { model: "kimi/reasoning", thinking: true, effort: "high" } },
+      {
+        id: "rpc-1",
+        method: Methods.SaveConfig,
+        params: { model: "kimi/reasoning", thinking: true, effort: "high" },
+      },
       "view-1",
     );
 
@@ -779,7 +948,10 @@ describe("Enterprise workspace RPC and membership revocation", () => {
       {
         id: "rpc-switch-1",
         method: Methods.SwitchWorkspace,
-        params: { target: { kind: "business", businessId: "biz_acme" }, fromType: "personal" },
+        params: {
+          target: { kind: "business", businessId: "biz_acme" },
+          fromType: "personal",
+        },
       },
       "view-1",
     );
@@ -870,7 +1042,10 @@ describe("Enterprise workspace RPC and membership revocation", () => {
       },
     });
 
-    await bridge.handle({ id: "rpc-profile-load", method: Methods.GetAccountProfile }, "view-1");
+    await bridge.handle(
+      { id: "rpc-profile-load", method: Methods.GetAccountProfile },
+      "view-1",
+    );
 
     host.harness.auth.getAccountProfile.mockResolvedValueOnce({
       kind: "error",
@@ -934,7 +1109,10 @@ describe("Enterprise workspace RPC and membership revocation", () => {
       },
     });
 
-    await bridge.handle({ id: "rpc-profile-personal", method: Methods.GetAccountProfile }, "view-1");
+    await bridge.handle(
+      { id: "rpc-profile-personal", method: Methods.GetAccountProfile },
+      "view-1",
+    );
 
     host.harness.auth.switchWorkspace.mockRejectedValueOnce(
       new OAuthWorkspaceSwitchError("Removed from workspace", {
@@ -947,7 +1125,10 @@ describe("Enterprise workspace RPC and membership revocation", () => {
       {
         id: "rpc-switch-beta-revoked",
         method: Methods.SwitchWorkspace,
-        params: { target: { kind: "business", businessId: "biz_beta" }, fromType: "personal" },
+        params: {
+          target: { kind: "business", businessId: "biz_beta" },
+          fromType: "personal",
+        },
       },
       "view-1",
     );
@@ -1003,7 +1184,10 @@ describe("Enterprise workspace RPC and membership revocation", () => {
       },
     });
 
-    await bridge.handle({ id: "rpc-profile-stream-acme", method: Methods.GetAccountProfile }, "view-1");
+    await bridge.handle(
+      { id: "rpc-profile-stream-acme", method: Methods.GetAccountProfile },
+      "view-1",
+    );
 
     host.harness.getConfig.mockResolvedValue({
       defaultModel: "kimi-code/kimi-for-coding",
@@ -1031,7 +1215,10 @@ describe("Enterprise workspace RPC and membership revocation", () => {
         };
       },
     };
-    await bridge.runtime.attachResumedSession("view-1", managedSession as never);
+    await bridge.runtime.attachResumedSession(
+      "view-1",
+      managedSession as never,
+    );
     broadcast.mockClear();
 
     emitSdkEvent?.({
@@ -1089,11 +1276,16 @@ describe("Enterprise workspace RPC and membership revocation", () => {
       defaultModel: "kimi-code/kimi-k2",
       providers: { "managed:kimi-code": { type: "kimi", apiKey: "" } },
       models: {
-        "kimi-code/kimi-k2": { provider: "managed:kimi-code", model: "kimi-k2" },
+        "kimi-code/kimi-k2": {
+          provider: "managed:kimi-code",
+          model: "kimi-k2",
+        },
       },
     });
 
-    await bridge.runtime.handleModelBusinessMembershipRevoked("kimi-code/kimi-k2");
+    await bridge.runtime.handleModelBusinessMembershipRevoked(
+      "kimi-code/kimi-k2",
+    );
 
     expect(host.harness.auth.logout).toHaveBeenCalledOnce();
     expect(broadcast).toHaveBeenCalledWith(Events.ModelCatalogChanged, {});
@@ -1111,11 +1303,18 @@ describe("Enterprise workspace RPC and membership revocation", () => {
     const setThinking = vi.fn(async () => undefined);
     const busySession = {
       ...createResumedSession("ses-busy", "/workspace/project"),
-      getStatus: vi.fn(async () => ({ model: currentModel, thinkingEffort: "off", permission: "manual" })),
+      getStatus: vi.fn(async () => ({
+        model: currentModel,
+        thinkingEffort: "off",
+        permission: "manual",
+      })),
       setModel,
       setThinking,
     };
-    const runtime = await bridge.runtime.attachResumedSession("view-busy", busySession as never);
+    const runtime = await bridge.runtime.attachResumedSession(
+      "view-busy",
+      busySession as never,
+    );
     const actionId = runtime.beginHostAction("streaming prompt");
 
     host.harness.getConfig.mockResolvedValue({
@@ -1141,7 +1340,9 @@ describe("Enterprise workspace RPC and membership revocation", () => {
       Events.StreamEvent,
       expect.objectContaining({
         type: "StatusUpdate",
-        payload: expect.objectContaining({ model: "kimi-code/kimi-for-coding" }),
+        payload: expect.objectContaining({
+          model: "kimi-code/kimi-for-coding",
+        }),
       }),
       "view-busy",
     );
@@ -1200,11 +1401,12 @@ describe("Enterprise workspace RPC and membership revocation", () => {
 
   it("converts HTTPS account avatars into CSP-safe data URIs and omits unsafe avatar URLs", async () => {
     const pngBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
-    const fetchMock = vi.fn(async () =>
-      new Response(pngBytes, {
-        status: 200,
-        headers: { "content-type": "image/png" },
-      }),
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(pngBytes, {
+          status: 200,
+          headers: { "content-type": "image/png" },
+        }),
     );
     vi.stubGlobal("fetch", fetchMock);
 
@@ -1271,7 +1473,8 @@ describe("Enterprise workspace RPC and membership revocation", () => {
         },
       });
       expect(
-        (httpRes as { result: { profile: { avatar?: string } } }).result.profile.avatar,
+        (httpRes as { result: { profile: { avatar?: string } } }).result.profile
+          .avatar,
       ).toBeUndefined();
     } finally {
       vi.unstubAllGlobals();
@@ -1296,7 +1499,10 @@ describe("Enterprise workspace RPC and membership revocation", () => {
         },
       },
     });
-    const runtime = await bridge.runtime.attachResumedSession("view-1", busySession as never);
+    const runtime = await bridge.runtime.attachResumedSession(
+      "view-1",
+      busySession as never,
+    );
     const actionId = runtime.beginHostAction("streaming prompt");
 
     const rejected = await bridge.handle(
@@ -1311,7 +1517,8 @@ describe("Enterprise workspace RPC and membership revocation", () => {
       id: "rpc-switch-busy",
       result: {
         kind: "error",
-        message: "Finish or stop the active response before switching workspaces.",
+        message:
+          "Finish or stop the active response before switching workspaces.",
       },
     });
     expect(host.harness.auth.switchWorkspace).not.toHaveBeenCalled();
@@ -1330,10 +1537,12 @@ describe("Enterprise workspace RPC and membership revocation", () => {
         }),
     );
 
-    const openSpy = vi.spyOn(bridge.runtime, "openSession").mockImplementation(async () => {
-      expect(switchSettled).toBe(true);
-      throw new Error("stop-after-gate-check");
-    });
+    const openSpy = vi
+      .spyOn(bridge.runtime, "openSession")
+      .mockImplementation(async () => {
+        expect(switchSettled).toBe(true);
+        throw new Error("stop-after-gate-check");
+      });
 
     const chatPromise = bridge.handle(
       {
@@ -1355,16 +1564,23 @@ describe("Enterprise workspace RPC and membership revocation", () => {
 
   function buildProfile(options: {
     readonly activeKey: "personal" | `business:${string}`;
-    readonly businesses: ReadonlyArray<{ readonly id: string; readonly name: string }>;
+    readonly businesses: ReadonlyArray<{
+      readonly id: string;
+      readonly name: string;
+    }>;
   }) {
-    const activeBusiness = options.businesses.find((b) => `business:${b.id}` === options.activeKey);
+    const activeBusiness = options.businesses.find(
+      (b) => `business:${b.id}` === options.activeKey,
+    );
     return {
       userId: "u_1",
       nickname: "Alex Chen",
       userLevelName: activeBusiness ? "Premium" : "Go",
       ...(activeBusiness ? { workspaceName: activeBusiness.name } : {}),
       hasBusinessWorkspace: options.businesses.length > 0,
-      activeWorkspaceName: activeBusiness ? activeBusiness.name : "Personal workspace",
+      activeWorkspaceName: activeBusiness
+        ? activeBusiness.name
+        : "Personal workspace",
       workspaces: [
         {
           kind: "personal" as const,
@@ -1404,8 +1620,14 @@ describe("Enterprise workspace RPC and membership revocation", () => {
   }
 
   async function seedProfile(profile: ReturnType<typeof buildProfile>) {
-    host.harness.auth.getAccountProfile.mockResolvedValueOnce({ kind: "ok", profile });
-    await bridge.handle({ id: "rpc-seed-profile", method: Methods.GetAccountProfile }, "view-1");
+    host.harness.auth.getAccountProfile.mockResolvedValueOnce({
+      kind: "ok",
+      profile,
+    });
+    await bridge.handle(
+      { id: "rpc-seed-profile", method: Methods.GetAccountProfile },
+      "view-1",
+    );
   }
 
   it("ignores a stale GetAccountProfile revocation queued behind an in-flight SwitchWorkspace", async () => {
@@ -1432,7 +1654,10 @@ describe("Enterprise workspace RPC and membership revocation", () => {
       {
         id: "rpc-switch-beta",
         method: Methods.SwitchWorkspace,
-        params: { target: { kind: "business", businessId: "biz_beta" }, fromType: "enterprise" },
+        params: {
+          target: { kind: "business", businessId: "biz_beta" },
+          fromType: "enterprise",
+        },
       },
       "view-1",
     );
@@ -1464,7 +1689,10 @@ describe("Enterprise workspace RPC and membership revocation", () => {
       }),
     });
 
-    const [switchResponse, staleResponse] = await Promise.all([switchPromise, staleProfilePromise]);
+    const [switchResponse, staleResponse] = await Promise.all([
+      switchPromise,
+      staleProfilePromise,
+    ]);
     expect(switchResponse).toMatchObject({
       id: "rpc-switch-beta",
       result: {
@@ -1511,7 +1739,10 @@ describe("Enterprise workspace RPC and membership revocation", () => {
       {
         id: "rpc-switch-a-to-b-upstream",
         method: Methods.SwitchWorkspace,
-        params: { target: { kind: "business", businessId: "biz_beta" }, fromType: "enterprise" },
+        params: {
+          target: { kind: "business", businessId: "biz_beta" },
+          fromType: "enterprise",
+        },
       },
       "view-1",
     );
@@ -1543,7 +1774,10 @@ describe("Enterprise workspace RPC and membership revocation", () => {
       {
         id: "rpc-switch-a-to-b-refresh",
         method: Methods.SwitchWorkspace,
-        params: { target: { kind: "business", businessId: "biz_beta" }, fromType: "enterprise" },
+        params: {
+          target: { kind: "business", businessId: "biz_beta" },
+          fromType: "enterprise",
+        },
       },
       "view-1",
     );
@@ -1587,7 +1821,10 @@ describe("Enterprise workspace RPC and membership revocation", () => {
       {
         id: "rpc-switch-a-to-b-target-revoked",
         method: Methods.SwitchWorkspace,
-        params: { target: { kind: "business", businessId: "biz_beta" }, fromType: "enterprise" },
+        params: {
+          target: { kind: "business", businessId: "biz_beta" },
+          fromType: "enterprise",
+        },
       },
       "view-1",
     );
@@ -1630,7 +1867,10 @@ describe("Enterprise workspace RPC and membership revocation", () => {
       {
         id: "rpc-switch-a-to-unknown-target-revoked",
         method: Methods.SwitchWorkspace,
-        params: { target: { kind: "business", businessId: "biz_unknown" }, fromType: "enterprise" },
+        params: {
+          target: { kind: "business", businessId: "biz_unknown" },
+          fromType: "enterprise",
+        },
       },
       "view-1",
     );
@@ -1676,7 +1916,10 @@ describe("Enterprise workspace RPC and membership revocation", () => {
       {
         id: "rpc-switch-a-to-b-disabled",
         method: Methods.SwitchWorkspace,
-        params: { target: { kind: "business", businessId: "biz_beta" }, fromType: "enterprise" },
+        params: {
+          target: { kind: "business", businessId: "biz_beta" },
+          fromType: "enterprise",
+        },
       },
       "view-1",
     );
@@ -1787,7 +2030,10 @@ describe("Enterprise workspace RPC and membership revocation", () => {
         };
       },
     };
-    await bridge.runtime.attachResumedSession("view-1", terminalSession as never);
+    await bridge.runtime.attachResumedSession(
+      "view-1",
+      terminalSession as never,
+    );
     broadcast.mockClear();
 
     emitSdkEvent?.({
@@ -2000,7 +2246,10 @@ describe("Enterprise workspace RPC and membership revocation", () => {
       {
         id: "rpc-switch-beta-concurrent-target-revoked",
         method: Methods.SwitchWorkspace,
-        params: { target: { kind: "business", businessId: "biz_beta" }, fromType: "enterprise" },
+        params: {
+          target: { kind: "business", businessId: "biz_beta" },
+          fromType: "enterprise",
+        },
       },
       "view-1",
     );
@@ -2075,7 +2324,10 @@ describe("Enterprise workspace RPC and membership revocation", () => {
       {
         id: "rpc-switch-beta-after-refresh-omits",
         method: Methods.SwitchWorkspace,
-        params: { target: { kind: "business", businessId: "biz_beta" }, fromType: "enterprise" },
+        params: {
+          target: { kind: "business", businessId: "biz_beta" },
+          fromType: "enterprise",
+        },
       },
       "view-1",
     );
@@ -2116,7 +2368,10 @@ describe("Enterprise workspace RPC and membership revocation", () => {
       {
         id: "rpc-switch-beta-personal-active-revoked",
         method: Methods.SwitchWorkspace,
-        params: { target: { kind: "business", businessId: "biz_beta" }, fromType: "personal" },
+        params: {
+          target: { kind: "business", businessId: "biz_beta" },
+          fromType: "personal",
+        },
       },
       "view-1",
     );
@@ -2144,7 +2399,10 @@ describe("Enterprise workspace RPC and membership revocation", () => {
       {
         id: "rpc-switch-beta-no-profile-revoked",
         method: Methods.SwitchWorkspace,
-        params: { target: { kind: "business", businessId: "biz_beta" }, fromType: "personal" },
+        params: {
+          target: { kind: "business", businessId: "biz_beta" },
+          fromType: "personal",
+        },
       },
       "view-1",
     );
@@ -2219,7 +2477,9 @@ describe("Enterprise workspace RPC and membership revocation", () => {
       await slowProfilePromise;
 
       expect(bridge.runtime.getActiveBusinessWorkspaceName()).toBeUndefined();
-      expect(bridge.runtime.getKnownBusinessWorkspaceName("biz_acme")).toBeUndefined();
+      expect(
+        bridge.runtime.getKnownBusinessWorkspaceName("biz_acme"),
+      ).toBeUndefined();
     } finally {
       vi.unstubAllGlobals();
     }
