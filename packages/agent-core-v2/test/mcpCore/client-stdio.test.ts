@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { PassThrough } from 'node:stream';
 
 import { deserializeMessage } from '@modelcontextprotocol/sdk/shared/stdio.js';
+import { readMcpLeftChildren, readMcpStarts } from '@moonshot-ai/testkit/fixtures';
 import { join } from 'pathe';
 
-import { IEnvironmentService, type EnvironmentResolver } from '#/app/environment/environment';
+import type { EnvironmentResolver } from '#/app/environment/environment';
 import type { EnvironmentLease, EnvironmentStatus } from '#/environment/environment';
 import { EnvironmentError, environmentIsReady } from '#/environment/environmentRegistry';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
@@ -19,12 +20,13 @@ import { HostProcessService } from '#/os/backends/host/hostProcessService';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
 import { McpClassifiedStartupError } from '#/mcpCore/client-shared';
 import { expectRejection } from '#test/helpers/assertions';
+import { waitForAssertion } from '#test/helpers/waitFor';
 
 import {
-  crashAfterConnectFixture,
-  cwdStdioFixture,
-  stderrThenExitFixture,
-  stdioFixture,
+  crashAfterConnectServer,
+  cwdStdioServer,
+  mockStdioServer,
+  stderrThenExitServer,
 } from './stubs';
 
 function createClient(
@@ -160,6 +162,22 @@ function processIsRunning(pid: number): boolean {
   }
 }
 
+function killEventName(signal: NodeJS.Signals | undefined): string {
+  return `kill:${signal ?? 'SIGTERM'}`;
+}
+
+function killStillRunning(pids: readonly number[]): void {
+  for (const pid of pids.filter((candidate) => processIsRunning(candidate))) {
+    process.kill(pid, 'SIGKILL');
+  }
+}
+
+async function firstStartedPid(startLog: string): Promise<number> {
+  const [started] = await readMcpStarts(startLog);
+  if (started === undefined) throw new Error('expected the stdio server to start');
+  return started.pid;
+}
+
 describe('StdioMcpClient', () => {
   it('rejects a removed executor value instead of silently running on local', async () => {
     const client = createClient({
@@ -173,12 +191,7 @@ describe('StdioMcpClient', () => {
   });
 
   it('accepts executor local for backward compatibility', async () => {
-    const client = createClient({
-      transport: 'stdio',
-      command: process.execPath,
-      args: [stdioFixture],
-      executor: 'local',
-    });
+    const client = createClient({ transport: 'stdio', ...mockStdioServer(), executor: 'local' });
     try {
       await client.connect();
       const result = await client.callTool('echo', { text: 'hello' });
@@ -192,8 +205,7 @@ describe('StdioMcpClient', () => {
     const harness = createEnvironmentClient(
       {
         transport: 'stdio',
-        command: process.execPath,
-        args: [stdioFixture],
+        ...mockStdioServer(),
         env: { KIMI_TEST_LITERAL: 'literal' },
       },
       { environmentId: 'dev-box' },
@@ -213,8 +225,7 @@ describe('StdioMcpClient', () => {
     const client = createClient(
       {
         transport: 'stdio',
-        command: process.execPath,
-        args: [cwdStdioFixture],
+        ...cwdStdioServer(),
       },
       { defaultCwd: cwd },
     );
@@ -236,8 +247,7 @@ describe('StdioMcpClient', () => {
     const client = createClient(
       {
         transport: 'stdio',
-        command: process.execPath,
-        args: [cwdStdioFixture],
+        ...cwdStdioServer(),
         cwd: configuredCwd,
       },
       { defaultCwd },
@@ -261,8 +271,7 @@ describe('StdioMcpClient', () => {
     const client = createClient(
       {
         transport: 'stdio',
-        command: process.execPath,
-        args: [cwdStdioFixture],
+        ...cwdStdioServer(),
         cwd: 'tools/mcp',
       },
       { defaultCwd },
@@ -284,8 +293,7 @@ describe('StdioMcpClient', () => {
     const client = createClient(
       {
         transport: 'stdio',
-        command: process.execPath,
-        args: [cwdStdioFixture],
+        ...cwdStdioServer(),
         cwd: outsideCwd,
       },
       { defaultCwd },
@@ -323,7 +331,7 @@ describe('StdioMcpClient', () => {
     ];
     const harnesses = cases.map(({ config, host }) =>
       createEnvironmentClient(
-        { transport: 'stdio', command: process.execPath, args: [cwdStdioFixture], ...config },
+        { transport: 'stdio', ...cwdStdioServer(), ...config },
         { environmentId: 'dev-box', host, defaultCwd: carrierCwd },
       ),
     );
@@ -345,8 +353,7 @@ describe('StdioMcpClient', () => {
   it('connects, lists tools, and round-trips a text result', async () => {
     const client = createClient({
       transport: 'stdio',
-      command: process.execPath,
-      args: [stdioFixture],
+      ...mockStdioServer(),
     });
     try {
       await client.connect();
@@ -367,8 +374,7 @@ describe('StdioMcpClient', () => {
   it('propagates server-reported isError', async () => {
     const client = createClient({
       transport: 'stdio',
-      command: process.execPath,
-      args: [stdioFixture],
+      ...mockStdioServer(),
     });
     try {
       await client.connect();
@@ -383,8 +389,7 @@ describe('StdioMcpClient', () => {
   it('forwards configured env to the spawned server', async () => {
     const client = createClient({
       transport: 'stdio',
-      command: process.execPath,
-      args: [stdioFixture],
+      ...mockStdioServer(),
       env: { KIMI_TEST_ENV: 'forwarded-value' },
     });
     try {
@@ -403,8 +408,7 @@ describe('StdioMcpClient', () => {
     process.env[shared] = 'from-parent';
     const client = createClient({
       transport: 'stdio',
-      command: process.execPath,
-      args: [stdioFixture],
+      ...mockStdioServer(),
       env: { [shared]: 'from-config' },
     });
     try {
@@ -424,9 +428,7 @@ describe('StdioMcpClient', () => {
     const banner = `kimi-test-stderr-${Date.now()}`;
     const client = createClient({
       transport: 'stdio',
-      command: process.execPath,
-      args: [stderrThenExitFixture],
-      env: { KIMI_TEST_MCP_STDERR: banner },
+      ...stderrThenExitServer(banner),
     });
     try {
       await expect(client.connect()).rejects.toThrow();
@@ -439,8 +441,7 @@ describe('StdioMcpClient', () => {
   it('keeps the stderr buffer bounded so noisy servers cannot exhaust memory', async () => {
     const client = createClient({
       transport: 'stdio',
-      command: process.execPath,
-      args: [stdioFixture],
+      ...mockStdioServer(),
     });
     try {
       await client.connect();
@@ -453,11 +454,11 @@ describe('StdioMcpClient', () => {
 
   it('notifies a session-evidence listener with hard evidence when the child exits after connect', async () => {
     const banner = `kimi-test-crash-${Date.now()}`;
+    const signalDir = mkdtempSync(join(tmpdir(), 'kimi-mcp-exit-signal-'));
+    const exitSignal = join(signalDir, 'exit');
     const client = createClient({
       transport: 'stdio',
-      command: process.execPath,
-      args: [crashAfterConnectFixture],
-      env: { KIMI_TEST_MCP_EXIT_AFTER_MS: '50', KIMI_TEST_MCP_STDERR: banner },
+      ...crashAfterConnectServer({ whenFile: exitSignal, stderr: banner }),
     });
     const closes: Array<{ kind?: string; stderr?: string; error?: string }> = [];
     client.onSessionEvidence((evidence) => {
@@ -469,6 +470,8 @@ describe('StdioMcpClient', () => {
     });
     try {
       await client.connect();
+      expect(closes).toEqual([]);
+      writeFileSync(exitSignal, '');
       for (let i = 0; i < 100; i++) {
         if (closes.length > 0) break;
         await new Promise((r) => setTimeout(r, 25));
@@ -478,6 +481,7 @@ describe('StdioMcpClient', () => {
       expect(closes[0]?.stderr ?? '').toContain(banner);
     } finally {
       await client.close();
+      await rm(signalDir, { recursive: true, force: true });
     }
   }, 15000);
 
@@ -508,9 +512,7 @@ describe('StdioMcpClient', () => {
     const banner = `kimi-test-early-${Date.now()}`;
     const client = createClient({
       transport: 'stdio',
-      command: process.execPath,
-      args: [crashAfterConnectFixture],
-      env: { KIMI_TEST_MCP_STDERR: banner, KIMI_TEST_MCP_EXIT_CODE: '0' },
+      ...crashAfterConnectServer({ code: 0, stderr: banner }),
     });
     try {
       await client.connect();
@@ -554,8 +556,7 @@ describe('StdioMcpClient', () => {
   it('does not fire session evidence when the caller closes the client itself', async () => {
     const client = createClient({
       transport: 'stdio',
-      command: process.execPath,
-      args: [stdioFixture],
+      ...mockStdioServer(),
     });
     const closes: number[] = [];
     client.onSessionEvidence(() => closes.push(Date.now()));
@@ -616,8 +617,7 @@ describe('StdioMcpClient', () => {
   it('disposes tracked environment resources on close', async () => {
     const { client, tracked } = createTrackingClient({
       transport: 'stdio',
-      command: process.execPath,
-      args: [stdioFixture],
+      ...mockStdioServer(),
     });
     await client.connect();
     expect(tracked).toHaveLength(2);
@@ -773,20 +773,83 @@ describe('StdioMcpClient', () => {
     expect(kills).toContain('SIGKILL');
   }, 20000);
 
+  it('releases the environment lease only after a self-exited server is terminated', async () => {
+    const events: string[] = [];
+    let resolveWait: (code: number) => void = () => {};
+    const waitPromise = new Promise<number>((resolve) => {
+      resolveWait = resolve;
+    });
+    const stdout = new PassThrough();
+    stdout.end();
+    const fakeProc: IHostProcess = {
+      _serviceBrand: undefined,
+      pid: 4244,
+      exitCode: null,
+      stdin: new PassThrough(),
+      stdout,
+      stderr: new PassThrough(),
+      wait: () => waitPromise,
+      kill: async (signal) => {
+        await new Promise<void>((resolve) => setTimeout(resolve, 50));
+        events.push(killEventName(signal));
+        resolveWait(0);
+      },
+      isProcessGroupAlive: () => false,
+      dispose: () => {},
+    };
+    const processService: IHostProcessService = {
+      _serviceBrand: undefined,
+      spawn: () => Promise.resolve(fakeProc),
+    };
+    const environment = Object.assign(
+      new FakeEnvironment(
+        { environmentId: 'local', generation: 'test' },
+        { capabilities: ['process'] },
+      ),
+      { process: processService },
+    );
+    const lease = () => ({
+      environment,
+      track: <T>(resource: T): T => resource,
+      dispose: () => {
+        events.push('lease');
+      },
+    });
+    const client = new StdioMcpClient(
+      { transport: 'stdio', command: 'fake', args: [] },
+      {
+        environmentResolver: {
+          _serviceBrand: undefined,
+          inspect: () => environment,
+          acquire: () => lease(),
+          acquireWhenReady: () => Promise.resolve(lease()),
+        },
+        environmentId: 'local',
+        defaultCwd: process.cwd(),
+      },
+    );
+
+    await expectRejection(client.connect(), (error: unknown) => {
+      expect(String(error)).toMatch(/Connection closed/);
+      return true;
+    });
+    await waitForAssertion(
+      () => {
+        expect(events).toContain('kill:SIGTERM');
+      },
+      { timeout: 5_000 },
+    );
+    await client.close();
+    expect(events.indexOf('lease')).toBeGreaterThan(events.indexOf('kill:SIGTERM'));
+  }, 15000);
+
   it('closes a stdio server by ending its stdin before any forced kill', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'kimi-mcp-eof-'));
     const eofMarker = join(dir, 'eof');
     const exitMarker = join(dir, 'exit');
     const client = createClient({
       transport: 'stdio',
-      command: process.execPath,
-      args: [stdioFixture],
-      env: {
-        KIMI_TEST_MCP_EOF_BEHAVIOR: 'exit',
-        KIMI_TEST_MCP_EOF_MARKER: eofMarker,
-        KIMI_TEST_MCP_SHUTDOWN_BEHAVIOR: 'exit',
-        KIMI_TEST_MCP_EXIT_MARKER: exitMarker,
-      },
+      ...mockStdioServer({ stdinEofMarker: eofMarker, sigtermMarker: exitMarker }),
     });
     try {
       await client.connect();
@@ -802,20 +865,14 @@ describe('StdioMcpClient', () => {
   it('still terminates a stdio server that ignores stdin EOF', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'kimi-mcp-eof-ignore-'));
     const eofMarker = join(dir, 'eof');
-    const pidFile = join(dir, 'pid');
+    const startLog = join(dir, 'starts.jsonl');
     const client = createClient({
       transport: 'stdio',
-      command: process.execPath,
-      args: [stdioFixture],
-      env: {
-        KIMI_TEST_MCP_EOF_BEHAVIOR: 'ignore',
-        KIMI_TEST_MCP_EOF_MARKER: eofMarker,
-        KIMI_TEST_MCP_PID_FILE: pidFile,
-      },
+      ...mockStdioServer({ stdinEofMarker: eofMarker, ignoreStdinEof: true, startLog }),
     });
     try {
       await client.connect();
-      const pid = Number(readFileSync(pidFile, 'utf8'));
+      const pid = await firstStartedPid(startLog);
       expect(processIsRunning(pid)).toBe(true);
 
       await client.close();
@@ -831,6 +888,80 @@ describe('StdioMcpClient', () => {
       await rm(dir, { recursive: true, force: true });
     }
   }, 15000);
+
+  it.skipIf(process.platform === 'win32')('terminates a server that closes its stdout but keeps running', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kimi-mcp-closed-stdout-'));
+    const startLog = join(dir, 'starts.jsonl');
+    const closeSignal = join(dir, 'close');
+    const client = createClient({
+      transport: 'stdio',
+      ...mockStdioServer({ startLog, closeStdoutAfterConnect: { whenFile: closeSignal } }),
+    });
+    const evidence: string[] = [];
+    client.onSessionEvidence((reported) => {
+      evidence.push(reported.kind);
+    });
+    let servers: readonly number[] = [];
+    try {
+      await client.connect();
+      servers = (await readMcpStarts(startLog)).map((start) => start.pid);
+      expect(servers).toHaveLength(1);
+      writeFileSync(closeSignal, '');
+      await waitForAssertion(
+        () => {
+          expect(evidence).toEqual(['hard']);
+        },
+        { timeout: 5_000 },
+      );
+      await waitForAssertion(
+        () => {
+          expect(servers.filter((pid) => processIsRunning(pid))).toEqual([]);
+        },
+        { timeout: 8_000 },
+      );
+    } finally {
+      await client.close();
+      killStillRunning(servers);
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 20000);
+
+  it.skipIf(process.platform === 'win32')('terminates the processes a server leaves in its group when it exits', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kimi-mcp-left-child-'));
+    const exitSignal = join(dir, 'exit');
+    const childLog = join(dir, 'children.jsonl');
+    const client = createClient({
+      transport: 'stdio',
+      ...crashAfterConnectServer({ whenFile: exitSignal, leaveChildLog: childLog }),
+    });
+    const evidence: string[] = [];
+    client.onSessionEvidence((reported) => {
+      evidence.push(reported.kind);
+    });
+    let children: readonly number[] = [];
+    try {
+      await client.connect();
+      writeFileSync(exitSignal, '');
+      await waitForAssertion(
+        () => {
+          expect(evidence).toEqual(['hard']);
+        },
+        { timeout: 5_000 },
+      );
+      children = await readMcpLeftChildren(childLog);
+      expect(children).toHaveLength(1);
+      await waitForAssertion(
+        () => {
+          expect(children.filter((pid) => processIsRunning(pid))).toEqual([]);
+        },
+        { timeout: 8_000 },
+      );
+    } finally {
+      await client.close();
+      killStillRunning(children);
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 20000);
 });
 
 describe('mergeStdioEnv', () => {

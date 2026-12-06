@@ -459,7 +459,7 @@ k3-max = "同一模型的 max Thinking 档位。适合最难的子任务。"
 | `default_deferred` | `boolean` | `true` | [按需加载工具](../customization/mcp.md#按需加载工具)的全局默认：默认所有 MCP server 的工具按需加载，除非 server 在 `mcp.json` 中显式设置 `deferred: false`；server 字段始终优先于本节 |
 | `auto_defer_tool_threshold` | `integer` | `24` | 启用工具数达到该值的 MCP server 自动 deferred，除非 server 显式设置 `deferred`；`0` 表示关闭自动 deferred |
 | `compact_tool_schemas` | `boolean` | `false` | 把 MCP 参数描述截到首句，并移除 schema 的 `title` 与 `examples` 后再进入 prompt；参数类型、必填字段、枚举与约束保持不变 |
-| `reconnect_initial_delay_ms` | `integer` | `5000`（5 秒） | MCP server 进入自动重连时，首次重试前的等待时间（毫秒）；每次失败后再翻倍 |
+| `reconnect_initial_delay_ms` | `integer` | `5000`（5 秒） | MCP server 进入自动重连时，首次重试前的等待时间（毫秒）；每次失败后再翻倍，连接保持 60 秒以上才重新从这个值算起 |
 | `reconnect_max_delay_ms` | `integer` | `300000`（5 分钟） | MCP server 自动重连退避等待的上限（毫秒） |
 
 `startup_timeout_ms`、`startup_wait_ms`、`tool_timeout_ms` 和 `auto_defer_tool_threshold` 可分别被环境变量 `KIMI_MCP_STARTUP_TIMEOUT_MS`、`KIMI_MCP_STARTUP_WAIT_MS`、`KIMI_MCP_TOOL_TIMEOUT_MS` 和 `KIMI_MCP_AUTO_DEFER_TOOL_THRESHOLD` 覆盖，优先级高于配置文件。MCP server 的完整配置方式见 [MCP](../customization/mcp.md)。

@@ -2,21 +2,26 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 import { createDecorator, IOAuthToolkit, ISessionManager, ISessionMcpHandle, IProjectInstanceManager, SyncDescriptor } from '@moonshot-ai/agent-core-v2';
 import { createFakeModel, say, type FakeModel } from '@moonshot-ai/testkit/model';
 import type { SessionSummary } from '@moonshot-ai/klient';
+import { fakeMcpServer } from '@moonshot-ai/testkit/fixtures';
 
 import { filterSessionSummariesByCwd } from '../src/server';
 import { createTestClient, type TestClient } from './_helpers/acpClient';
 import { writeFakeModelConfig } from './_helpers/fakeModelConfig';
 
-
-/** Real stdio MCP fixture server from the agent-core-v2 test suite. */
-const STDIO_MCP_FIXTURE = fileURLToPath(
-  new URL('../../agent-core-v2/test/mcpCore/fixtures/mock-stdio-server.mjs', import.meta.url),
-);
+const STDIO_MCP_SERVER = fakeMcpServer('mock', {
+  tools: [
+    {
+      name: 'echo',
+      description: 'Echoes input text',
+      inputSchema: { properties: { text: { type: 'string' } }, required: ['text'] },
+      reply: { text: { argument: 'text' } },
+    },
+  ],
+});
 
 /**
  * config.toml declaring one OAuth provider so `auth.summarize()` considers it;
@@ -352,9 +357,9 @@ describe('acp-server session lifecycle', () => {
       mcpServers: [
         {
           name: 'mock',
-          command: process.execPath,
-          args: [STDIO_MCP_FIXTURE],
-          env: [{ name: 'KIMI_TEST_MCP_START_DELAY_MS', value: '0' }],
+          command: STDIO_MCP_SERVER.command,
+          args: [...STDIO_MCP_SERVER.args],
+          env: [],
         },
       ],
     })) as { sessionId: string };
@@ -376,7 +381,7 @@ describe('acp-server session lifecycle', () => {
     await c.send('session/load', {
       sessionId: created.sessionId,
       cwd: homeDir,
-      mcpServers: [{ name: 'mock', command: process.execPath, args: [STDIO_MCP_FIXTURE], env: [] }],
+      mcpServers: [{ name: 'mock', command: STDIO_MCP_SERVER.command, args: [...STDIO_MCP_SERVER.args], env: [] }],
     });
 
     const entries = await sessionMcpEntries(c, created.sessionId);
@@ -620,9 +625,9 @@ describe('acp-server session lifecycle', () => {
         mcpServers: [
           {
             name: 'mock',
-            command: process.execPath,
-            args: [STDIO_MCP_FIXTURE],
-            env: [{ name: 'KIMI_TEST_MCP_START_DELAY_MS', value: '0' }],
+            command: STDIO_MCP_SERVER.command,
+            args: [...STDIO_MCP_SERVER.args],
+            env: [{ name: 'EXAMPLE_MCP_SETTING', value: '0' }],
           },
         ],
       })) as { sessionId: string };
@@ -649,7 +654,7 @@ describe('acp-server session lifecycle', () => {
         sessionId: created.sessionId,
         cwd: homeDir,
         mcpServers: [
-          { name: 'mock', command: process.execPath, args: [STDIO_MCP_FIXTURE], env: [] },
+          { name: 'mock', command: STDIO_MCP_SERVER.command, args: [...STDIO_MCP_SERVER.args], env: [] },
         ],
       });
 

@@ -36,7 +36,11 @@ import { makeSessionContext } from '#/session/sessionContext/sessionContext';
 
 import { stubLog } from '../../_base/log/stubs';
 import { registerAgentIdentityStub, stubAgentIdentity } from '../../app/agentIdentity/stubs';
-import { createMemoryMcpOAuthStore, slowToolStdioFixture, stdioFixture } from '../../mcpCore/stubs';
+import {
+  createMemoryMcpOAuthStore,
+  mockStdioServer,
+  slowToolStdioServer,
+} from '../../mcpCore/stubs';
 
 describe('Workspace MCP initialization', () => {
   let cwd: string;
@@ -151,8 +155,7 @@ describe('Workspace MCP initialization', () => {
     await writeProjectMcpJson(cwd, {
       alpha: {
         transport: 'stdio',
-        command: process.execPath,
-        args: [stdioFixture],
+        ...mockStdioServer(),
         environment_id: 'local',
       },
     });
@@ -174,8 +177,7 @@ describe('Workspace MCP initialization', () => {
     await writeProjectMcpJson(cwd, {
       slowTool: {
         transport: 'stdio',
-        command: process.execPath,
-        args: [slowToolStdioFixture],
+        ...slowToolStdioServer(300),
         environment_id: 'local',
         env: { KIMI_TEST_MCP_TOOL_DELAY_MS: '60' },
       },
@@ -196,14 +198,8 @@ describe('Workspace MCP initialization', () => {
       await writeProjectMcpJson(cwd, {
         slowExit: {
           transport: 'stdio',
-          command: process.execPath,
-          args: [stdioFixture],
+          ...mockStdioServer({ sigtermMarker: marker, sigtermExitDelayMs: 300 }),
           runtime_id: 'local',
-          env: {
-            KIMI_TEST_MCP_SHUTDOWN_BEHAVIOR: 'delay',
-            KIMI_TEST_MCP_EXIT_DELAY_MS: '300',
-            KIMI_TEST_MCP_EXIT_MARKER: marker,
-          },
         },
       });
       const created = createWorkspaceMcpService(Promise.resolve());

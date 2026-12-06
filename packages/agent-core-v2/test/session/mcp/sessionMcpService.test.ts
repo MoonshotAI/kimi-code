@@ -48,12 +48,12 @@ import { waitForAssertion } from '#test/helpers/waitFor';
 import {
   createMemoryMcpOAuthStore,
   ManualMcpOAuthScheduler,
-  startInProcessHttpMcpServer,
-  stdioFixture,
+  mockStdioServer,
+  startEchoHttpMcpServer,
 } from '../../mcpCore/stubs';
 
 function stdioCommand(): { command: string; args: string[] } {
-  return { command: process.execPath, args: [stdioFixture] };
+  return { ...mockStdioServer() };
 }
 
 function stdioServer(): McpServerConfig {
@@ -277,7 +277,7 @@ describe('SessionMcpService', () => {
   }, 20000);
 
   it('admits a needs-auth server that settled before the first baseline read', async () => {
-    const server = await startInProcessHttpMcpServer({ authToken: 'secret' });
+    const server = await startEchoHttpMcpServer({ bearerToken: 'secret' });
     try {
       current = { remote: { transport: 'http', url: server.url } };
       const project = createProject();

@@ -1,7 +1,10 @@
+import { join } from 'node:path';
+
 import { TestkitError, WaitTimeoutError } from '#/errors';
 import { mergeKimiConfig, writeKimiConfig, type KimiConfig } from '#/fixtures/config';
 import { testEnv } from '#/fixtures/env';
 import { createTestHome, type TestHome } from '#/fixtures/home';
+import { writeMcpConfig, type McpServerEntry } from '#/fixtures/mcp';
 import { TIMEOUTS } from '#/fixtures/timeouts';
 import { sleep } from '#/fixtures/wait';
 import type { KapFrame, KapTurn } from '#/kap/frames';
@@ -56,6 +59,7 @@ export interface StartKapOptions<O extends KapLaunchOptions, S extends KapRunnin
   readonly model?: FakeModel;
   readonly provider?: FakeProviderOptions;
   readonly config?: KimiConfig;
+  readonly mcpServers?: Readonly<Record<string, McpServerEntry>>;
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly serverOptions?: Partial<O>;
   readonly home?: TestHome;
@@ -123,6 +127,9 @@ export class KapHarness<S extends KapRunningServer = KapRunningServer> {
       (merged, next) => mergeKimiConfig(merged, next),
     );
     await writeKimiConfig(home.dataDir, config);
+    if (options.mcpServers !== undefined) {
+      await writeMcpConfig(join(home.dataDir, 'mcp.json'), options.mcpServers);
+    }
     const restoreHome = options.isolateHome === false ? undefined : pointHomeAt(home.home);
     const generic = options as unknown as StartKapOptions<KapLaunchOptions, S>;
     try {

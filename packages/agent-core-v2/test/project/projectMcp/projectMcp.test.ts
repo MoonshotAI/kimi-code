@@ -59,7 +59,7 @@ import { registerAgentIdentityStub, stubAgentIdentity } from '../../app/agentIde
 import {
   createMemoryMcpOAuthStore,
   ManualMcpOAuthScheduler,
-  stdioFixture,
+  mockStdioServer,
 } from '../../mcpCore/stubs';
 
 const realFetch = globalThis.fetch;
@@ -82,8 +82,7 @@ afterAll(() => {
 function stdioServer(): McpServerConfig {
   return {
     transport: 'stdio',
-    command: process.execPath,
-    args: [stdioFixture],
+    ...mockStdioServer(),
     environment_id: 'local',
   };
 }

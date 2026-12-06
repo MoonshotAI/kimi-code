@@ -1,8 +1,8 @@
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
+import { FAKE_MCP_SERVER } from '@moonshot-ai/testkit/fixtures';
 import {
   RequestError,
   type NewSessionResponse,
@@ -32,10 +32,6 @@ import { createTestClient, type TestClient } from './_helpers/acpClient';
 import { writeFakeModelConfig, type FakeModelConfigOptions } from './_helpers/fakeModelConfig';
 import { solidPngBase64 } from './_helpers/png';
 import { waitUntil } from './_helpers/waitUntil';
-
-const STDIO_MCP_FIXTURE = fileURLToPath(
-  new URL('../../agent-core-v2/test/mcpCore/fixtures/mock-stdio-server.mjs', import.meta.url),
-);
 
 /** Concatenate the text parts of one tool call card's content. */
 function toolCallText(content: ReadonlyArray<{ content?: { text?: string } }> | undefined): string {
@@ -1268,7 +1264,7 @@ describe('acp-server builtin slash commands (local execution, no LLM turn)', () 
           type: 'http',
           name: 'mock',
           url: 'http://127.0.0.1:1/mcp',
-          headers: [{ name: 'X-Test-Fixture', value: STDIO_MCP_FIXTURE }],
+          headers: [{ name: 'X-Test-Fixture', value: FAKE_MCP_SERVER }],
         },
       ],
     })) as { sessionId: string };

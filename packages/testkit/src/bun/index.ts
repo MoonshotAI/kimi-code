@@ -234,9 +234,11 @@ export function homeTest(
 export function kapTest<S extends KapRunningServer>(
   definitions: KapFixtureDefinitions<S>,
   timeoutMs = 10_000,
+  skip = false,
 ): (name: string, fn: (fixtures: KapFixtures<S>) => void | Promise<void>) => void {
   return (name, fn) => {
-    it(
+    const register = skip ? it.skip : it;
+    register(
       name,
       async () => {
         const handle = createFixtureContext(name);

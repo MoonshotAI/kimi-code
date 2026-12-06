@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { mcpOAuthStoreKey } from '@moonshot-ai/agent-core-v2/mcpCore/oauth/store';
+import { fakeMcpServer } from '@moonshot-ai/testkit/fixtures';
 
 import { createKimiHarness, KimiHarness, SDKRpcClientBase } from '#/index';
 
@@ -19,10 +20,24 @@ import { startMcpAuthStatusServer } from './mcp-auth-status-server';
 import { TEST_IDENTITY } from './test-identity';
 
 const tempDirs: string[] = [];
-const stdioFixture = join(
-  import.meta.dirname,
-  '../../agent-core-v2/test/mcpCore/fixtures/mock-stdio-server.mjs',
-);
+const stdioServer = fakeMcpServer('mock', {
+  tools: [
+    {
+      name: 'echo',
+      description: 'Echoes input text',
+      inputSchema: { properties: { text: { type: 'string' } }, required: ['text'] },
+      reply: { text: { argument: 'text' } },
+    },
+    { name: 'boom', description: 'Always returns an error result', reply: { text: 'boom!', isError: true } },
+    {
+      name: 'read_env',
+      description: 'Returns the value of process.env[name], or empty string',
+      inputSchema: { properties: { name: { type: 'string' } }, required: ['name'] },
+      reply: { text: { envNamedBy: 'name' } },
+    },
+    { name: 'whoami', description: 'Returns the client name announced during initialize', reply: { text: { clientName: true } } },
+  ],
+});
 
 afterEach(async () => {
   await Promise.all(
@@ -214,8 +229,8 @@ describe('standalone MCP check (connection result)', () => {
       await harness.addMcpServer({
         name: 'working',
         transport: 'stdio',
-        command: process.execPath,
-        args: [stdioFixture],
+        command: stdioServer.command,
+        args: [...stdioServer.args],
       });
 
       await expect(harness.testMcpServer('working')).resolves.toMatchObject({

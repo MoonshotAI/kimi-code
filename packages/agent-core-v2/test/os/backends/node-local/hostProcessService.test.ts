@@ -14,6 +14,7 @@ import {
 } from '#/os/interface/hostProcess';
 import type { IHostTimerHandle, IHostTimers } from '#/os/interface/hostTimers';
 import { expectRejection } from '#test/helpers/assertions';
+import { waitForAssertion } from '#test/helpers/waitFor';
 
 interface FakeTimerHandle extends IHostTimerHandle {
   readonly id: number;
@@ -173,6 +174,42 @@ describe('HostProcessService', () => {
     await proc.kill('SIGTERM');
     const code = await proc.wait();
     expect(code).not.toBe(0);
+  });
+
+  it('reports the process group as alive only while the process runs', async () => {
+    const svc = ix.get(IHostProcessService);
+    const proc = await svc.spawn('node', ['-e', 'setTimeout(() => {}, 30000)']);
+    try {
+      expect(proc.isProcessGroupAlive?.()).toBe(true);
+      await proc.kill('SIGKILL');
+      await proc.wait();
+      expect(proc.isProcessGroupAlive?.()).toBe(false);
+    } finally {
+      await proc.kill('SIGKILL');
+      await proc.dispose();
+    }
+  });
+
+  it.skipIf(process.platform === 'win32')('still reaches the processes its group left behind after it exits', async () => {
+    const svc = ix.get(IHostProcessService);
+    const proc = await svc.spawn('node', [
+      '-e',
+      "require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore' }).unref()",
+    ]);
+    try {
+      expect(await proc.wait()).toBe(0);
+      expect(proc.isProcessGroupAlive?.()).toBe(true);
+      await proc.kill('SIGKILL');
+      await waitForAssertion(
+        () => {
+          expect(proc.isProcessGroupAlive?.()).toBe(false);
+        },
+        { timeout: 5_000 },
+      );
+    } finally {
+      await proc.kill('SIGKILL');
+      await proc.dispose();
+    }
   });
 
   it('terminates a process that outlives its timeout', async () => {

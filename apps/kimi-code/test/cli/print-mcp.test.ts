@@ -4,10 +4,9 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { createTestHome, until, writeKimiConfig, type TestHome } from '@moonshot-ai/testkit/fixtures';
+import { createTestHome, fakeMcpServer, readMcpStarts, until, writeKimiConfig, type TestHome } from '@moonshot-ai/testkit/fixtures';
 import { fakeModelConfig, held, say, startFakeModel, type FakeModel } from '@moonshot-ai/testkit/model';
 
-const SERVER = fileURLToPath(new URL('../../../../packages/agent-core-v2/test/mcpCore/fixtures/cwd-stdio-server.mjs', import.meta.url));
 const CLI = fileURLToPath(new URL('../../src/main.ts', import.meta.url));
 const LOADER = fileURLToPath(new URL('../../../../build/register-raw-text-loader.mjs', import.meta.url));
 const ROOT_TSCONFIG = fileURLToPath(new URL('../../../../tsconfig.json', import.meta.url));
@@ -22,13 +21,13 @@ afterEach(async () => {
 
 async function writeServer(file: string, name: string, startLog: string): Promise<void> {
   await mkdir(dirname(file), { recursive: true });
+  const server = fakeMcpServer(name, {
+    tools: [{ name: 'get_cwd', description: 'Returns the server process cwd', reply: { text: { cwd: true } } }],
+    startLog,
+  });
   await writeFile(file, JSON.stringify({
     mcpServers: {
-      [name]: {
-        command: process.execPath,
-        args: [SERVER, name],
-        env: { KIMI_TEST_MCP_START_LOG: startLog },
-      },
+      [name]: { command: server.command, args: [...server.args] },
     },
   }));
 }
@@ -50,8 +49,8 @@ async function runPrint(args: readonly string[], session: string): Promise<void>
   await writeServer(join(root, 'src', '.kimi-code', 'mcp.json'), 'nested', startLog);
 
   const started = async (): Promise<string[]> => {
-    const text = await readFile(startLog, 'utf8');
-    return text.split('\n').filter(Boolean).toSorted();
+    const starts = await readMcpStarts(startLog);
+    return starts.map((start) => `${start.server} ${start.cwd}`).toSorted();
   };
 
   const proc = Bun.spawn({
@@ -67,7 +66,6 @@ async function runPrint(args: readonly string[], session: string): Promise<void>
       KIMI_CODE_NO_AUTO_UPDATE: '1',
       KIMI_CODE_MODEL_CATALOG_REFRESH_ON_START: '0',
       KIMI_CODE_MODEL_CATALOG_REFRESH_INTERVAL_MS: '0',
-      KIMI_TEST_MCP_START_LOG: startLog,
       NO_COLOR: '1',
       FORCE_COLOR: '0',
     },

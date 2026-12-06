@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,6 +17,8 @@ import {
 import { LifecycleScope } from '#/app/scopes';
 import { createScopedTestHost, createServices, stubPair } from '#/_base/di/test';
 import type { Event2 } from '#/app/event/event2';
+import { IAgentBlobService } from '#/agent/blob/agentBlobService';
+import { AgentBlobServiceImpl } from '#/agent/blob/agentBlobServiceImpl';
 import { renderToolResultForModel } from '#/agent/contextMemory/toolResultRender';
 import { registerAgentMediaPolicy, registerAgentMediaTools } from '#/agent/loop/mediaPolicy';
 import { createStructureResolver } from '#/agent/loop/projectionPolicy';
@@ -218,6 +221,7 @@ interface TestMediaResolution {
 function requester(opts: {
   videoIn?: boolean;
   imageIn?: boolean;
+  audioIn?: boolean;
   protocol?: Protocol;
   providerType?: string;
   baseUrl?: string;
@@ -237,6 +241,7 @@ function requester(opts: {
       capability: {
         video_in: opts.videoIn ?? true,
         image_in: opts.imageIn ?? true,
+        audio_in: opts.audioIn ?? false,
       },
       thinking: { alwaysThinking: false },
       maxContextSize: 1000,
@@ -385,12 +390,14 @@ function resolver(
   mediaStore: ISessionMediaStore = stubMediaStore(sessionDir),
   events: Event2[] = [],
   environmentId = LOCAL_ENVIRONMENT_ID,
+  blobs: IBlobStore = blobStore(),
 ): IAgentMediaResolverService {
   const ix = createServices(disposables, {
     base: [registerStateServices],
     additionalServices: (reg) => {
       reg.defineInstance(IFileService, fileService(files));
-      reg.defineInstance(IBlobStore, blobStore());
+      reg.defineInstance(IBlobStore, blobs);
+      reg.define(IAgentBlobService, AgentBlobServiceImpl);
       reg.defineInstance(ITelemetryService, telemetry);
       reg.defineInstance(ISessionMediaStore, mediaStore);
       reg.defineInstance(IEventDispatcher, {
@@ -458,13 +465,13 @@ describe('AgentMediaResolverService video strategy', () => {
     const message = videoMessage(buildKimiFileUrl(FILE_ID));
 
     const upload1 = mock(async (): Promise<VideoURLPart> => msPart('prov-1'));
-    await resolveMedia(new AgentMediaResolverService(fileService(files), blobs, telemetry, new AgentStateService(), stubMediaStore(), stubDispatcher, stubScopeContext, localEnvironment),
+    await resolveMedia(new AgentMediaResolverService(fileService(files), blobs, telemetry, new AgentStateService(), stubMediaStore(), stubDispatcher, stubScopeContext, localEnvironment, new AgentBlobServiceImpl(blobs, stubScopeContext)),
       [message],
       requester({ uploadVideo: upload1 }),
     );
 
     const upload2 = mock(async (): Promise<VideoURLPart> => msPart('prov-2'));
-    const out = await resolveMedia(new AgentMediaResolverService(fileService(files), blobs, telemetry, new AgentStateService(), stubMediaStore(), stubDispatcher, stubScopeContext, localEnvironment),
+    const out = await resolveMedia(new AgentMediaResolverService(fileService(files), blobs, telemetry, new AgentStateService(), stubMediaStore(), stubDispatcher, stubScopeContext, localEnvironment, new AgentBlobServiceImpl(blobs, stubScopeContext)),
       [message],
       requester({ uploadVideo: upload2 }),
     );
@@ -704,6 +711,7 @@ describe('AgentMediaResolverService inline video residency', () => {
       stubDispatcher,
       stubScopeContext,
       localEnvironment,
+      new AgentBlobServiceImpl(blobStore(), stubScopeContext),
     );
     return {
       service,
@@ -765,6 +773,7 @@ describe('AgentMediaResolverService inline video residency', () => {
       stubDispatcher,
       stubScopeContext,
       localEnvironment,
+      new AgentBlobServiceImpl(blobStore(), stubScopeContext),
     );
 
     const out = await resolveMedia(
@@ -865,6 +874,7 @@ describe('AgentMediaResolverService image strategy', () => {
       stubDispatcher,
       stubScopeContext,
       localEnvironment,
+      new AgentBlobServiceImpl(blobStore(), stubScopeContext),
     );
 
     await expect(
@@ -1003,6 +1013,7 @@ describe('AgentMediaResolverService image strategy', () => {
       stubDispatcher,
       stubScopeContext,
       localEnvironment,
+      new AgentBlobServiceImpl(blobStore(), stubScopeContext),
     );
     const message = imageMessage(buildKimiFileUrl(FILE_ID));
     const expected = { type: 'image_url' as const, imageUrl: { url: PNG_DATA_URL } };
@@ -1032,6 +1043,7 @@ describe('AgentMediaResolverService image strategy', () => {
       stubDispatcher,
       stubScopeContext,
       localEnvironment,
+      new AgentBlobServiceImpl(blobStore(), stubScopeContext),
     );
     const message = imageMessage(buildKimiFileUrl(FILE_ID));
 
@@ -1057,6 +1069,7 @@ describe('AgentMediaResolverService image strategy', () => {
       stubDispatcher,
       stubScopeContext,
       localEnvironment,
+      new AgentBlobServiceImpl(blobStore(), stubScopeContext),
     );
     const req = requester({});
 
@@ -1102,6 +1115,7 @@ describe('AgentMediaResolverService image strategy', () => {
         stubDispatcher,
         stubScopeContext,
         localEnvironment,
+        new AgentBlobServiceImpl(blobStore(), stubScopeContext),
       );
       const message = imageMessage(buildKimiFileUrl(FILE_ID));
 
@@ -1255,6 +1269,7 @@ describe('AgentMediaResolverService image upload', () => {
     const blobs = blobStore();
     const newResolver = () => new AgentMediaResolverService(
       fileService(files), blobs, telemetry, new AgentStateService(), stubMediaStore(), stubDispatcher, stubScopeContext, localEnvironment,
+      new AgentBlobServiceImpl(blobs, stubScopeContext),
     );
     const service = newResolver();
     const messages = [
@@ -1368,6 +1383,7 @@ describe('AgentMediaResolverService image upload', () => {
     const blobs = blobStore();
     const newResolver = () => new AgentMediaResolverService(
       fileService(files), blobs, telemetry, new AgentStateService(), stubMediaStore(), stubDispatcher, stubScopeContext, localEnvironment,
+      new AgentBlobServiceImpl(blobs, stubScopeContext),
     );
     const service = newResolver();
     const calls: string[] = [];
@@ -1398,6 +1414,7 @@ describe('AgentMediaResolverService image upload', () => {
     const blobs = blobStore();
     const newResolver = () => new AgentMediaResolverService(
       fileService(files), blobs, telemetry, new AgentStateService(), stubMediaStore(), stubDispatcher, stubScopeContext, localEnvironment,
+      new AgentBlobServiceImpl(blobs, stubScopeContext),
     );
     const service = newResolver();
     const messages = [videoMessage(buildKimiFileUrl(FILE_ID))];
@@ -1459,6 +1476,7 @@ describe('AgentMediaResolverService image upload', () => {
         stubDispatcher,
         stubScopeContext,
         localEnvironment,
+        new AgentBlobServiceImpl(blobs, stubScopeContext),
       );
     const service = newResolver();
     const messages = [imageMessage(buildKimiFileUrl('img')), videoMessage(buildKimiFileUrl('vid'))];
@@ -1512,13 +1530,13 @@ describe('AgentMediaResolverService image upload', () => {
     const message = imageMessage(buildKimiFileUrl(FILE_ID));
 
     const upload1 = mock(async (): Promise<ImageURLPart> => msImagePart('img-1'));
-    await resolveMedia(new AgentMediaResolverService(fileService(files), blobs, telemetry, new AgentStateService(), stubMediaStore(), stubDispatcher, stubScopeContext, localEnvironment),
+    await resolveMedia(new AgentMediaResolverService(fileService(files), blobs, telemetry, new AgentStateService(), stubMediaStore(), stubDispatcher, stubScopeContext, localEnvironment, new AgentBlobServiceImpl(blobs, stubScopeContext)),
       [message],
       requester({ uploadImage: upload1 }),
     );
 
     const upload2 = mock(async (): Promise<ImageURLPart> => msImagePart('img-2'));
-    const out = await resolveMedia(new AgentMediaResolverService(fileService(files), blobs, telemetry, new AgentStateService(), stubMediaStore(), stubDispatcher, stubScopeContext, localEnvironment),
+    const out = await resolveMedia(new AgentMediaResolverService(fileService(files), blobs, telemetry, new AgentStateService(), stubMediaStore(), stubDispatcher, stubScopeContext, localEnvironment, new AgentBlobServiceImpl(blobs, stubScopeContext)),
       [message],
       requester({ uploadImage: upload2 }),
     );
@@ -1965,6 +1983,7 @@ describe('AgentMediaResolverService scoped registration', () => {
       } as unknown as IEventDispatcher),
       stubPair(IAgentScopeContext, makeAgentScopeContext({ agentId: 'main', agentScope: '' })),
       stubPair(IAgentEnvironmentBindingService, localEnvironment),
+      stubPair(IAgentBlobService, new AgentBlobServiceImpl(blobStore(), stubScopeContext)),
     ]);
   }
 
@@ -2326,5 +2345,193 @@ describe('AgentMediaResolverService provider-fetchable sources', () => {
       );
       expect(message!.content.some((part) => part.type === 'image_url')).toBe(true);
     }
+  });
+});
+
+describe('AgentMediaResolverService blobref hydration', () => {
+  const WAV_BYTES = Buffer.from([0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x57, 0x41, 0x56, 0x45]);
+
+  function blobRefFor(mimeType: string, bytes: Buffer): { url: string; hash: string } {
+    const hash = createHash('sha256').update(bytes.toString('base64'), 'utf8').digest('hex');
+    return { url: `blobref:${mimeType};${hash}`, hash };
+  }
+
+  function diskMediaStore(dir: string): SessionMediaStoreService {
+    const storage = new FileStorageService(dir);
+    return new SessionMediaStoreService(
+      makeSessionContext({ sessionId: 's', workspaceId: 'w', sessionDir: dir, sessionScope: 'session', cwd: dir }),
+      storage,
+      new JsonAtomicDocumentStore(storage),
+    );
+  }
+
+  async function countingBlobs(entries: ReadonlyMap<string, Buffer>) {
+    const store = blobStore();
+    for (const [key, bytes] of entries) await store.put('blobs', key, bytes);
+    const get = spyOn(store, 'get');
+    return { store, get };
+  }
+
+  it('hydrates a spilled tool image with its session media path and reads the blob once', async () => {
+    const store = diskMediaStore(sessionDir);
+    const { url, hash } = blobRefFor('image/png', PNG_BYTES);
+    const blobs = await countingBlobs(new Map([[hash, PNG_BYTES]]));
+    const service = resolver(new Map(), sessionDir, store, [], LOCAL_ENVIRONMENT_ID, blobs.store);
+    const message: Message = {
+      role: 'tool',
+      toolCallId: 'call_1',
+      content: [{ type: 'image_url', imageUrl: { url } }],
+    };
+    const fileId = `f_${createHash('sha256').update('image/png').update('\0').update(PNG_BYTES).digest('hex')}`;
+    const expectedPath = store.pathFor(fileId, '.png');
+
+    const req = requester({});
+    const first = await resolveMedia(service, [message], req);
+    const second = await resolveMedia(service, [message], req);
+
+    const expected: ContentPart[] = [
+      { type: 'text', text: `<image path="${expectedPath}">` },
+      { type: 'image_url', imageUrl: { url: PNG_DATA_URL } },
+      { type: 'text', text: '</image>' },
+    ];
+    expect(first[0]!.content).toEqual(expected);
+    expect(second[0]!.content).toEqual(expected);
+    expect(blobs.get).toHaveBeenCalledTimes(1);
+  });
+
+  it('uploads a hydrated blobref video with its session media path', async () => {
+    const store = diskMediaStore(sessionDir);
+    const upload = mock((): Promise<VideoURLPart> => Promise.resolve(msPart('vid-1')));
+    const { url, hash } = blobRefFor('video/mp4', MP4_MAGIC_BYTES);
+    const blobs = await countingBlobs(new Map([[hash, MP4_MAGIC_BYTES]]));
+    const service = resolver(new Map(), sessionDir, store, [], LOCAL_ENVIRONMENT_ID, blobs.store);
+    const message: Message = {
+      role: 'tool',
+      toolCallId: 'call_v',
+      content: [{ type: 'video_url', videoUrl: { url } }],
+    };
+
+    const out = await resolveMedia(service, [message], requester({ uploadVideo: upload }));
+    const fileId = `f_${createHash('sha256').update('video/mp4').update('\0').update(MP4_MAGIC_BYTES).digest('hex')}`;
+
+    expect(out[0]!.content).toEqual([
+      { type: 'text', text: `<video path="${store.pathFor(fileId, '.mp4')}">` },
+      msPart('vid-1'),
+      { type: 'text', text: '</video>' },
+    ]);
+    expect(upload).toHaveBeenCalledTimes(1);
+  });
+
+  it('hydrates blobref audio inline for audio-capable models and degrades with a path otherwise', async () => {
+    const store = diskMediaStore(sessionDir);
+    const { url, hash } = blobRefFor('audio/wav', WAV_BYTES);
+    const blobs = await countingBlobs(new Map([[hash, WAV_BYTES]]));
+    const service = resolver(new Map(), sessionDir, store, [], LOCAL_ENVIRONMENT_ID, blobs.store);
+    const message: Message = {
+      role: 'tool',
+      toolCallId: 'call_a',
+      content: [{ type: 'audio_url', audioUrl: { url } }],
+    };
+    const fileId = `f_${createHash('sha256').update('audio/wav').update('\0').update(WAV_BYTES).digest('hex')}`;
+    const expectedPath = store.pathFor(fileId, '.wav');
+
+    const capable = await resolveMedia(service, [message], requester({ audioIn: true }));
+    expect(capable[0]!.content).toEqual([
+      { type: 'text', text: `<audio path="${expectedPath}">` },
+      { type: 'audio_url', audioUrl: { url: `data:audio/wav;base64,${WAV_BYTES.toString('base64')}` } },
+      { type: 'text', text: '</audio>' },
+    ]);
+
+    const uncapable = await resolveMedia(service, [message], requester({ audioIn: false }));
+    expect(uncapable[0]!.content).toEqual([{
+      type: 'text',
+      text:
+        '[audio omitted: the current model does not support audio input; use a model with audio input capability or convert the file to text]' +
+        `\n<audio path="${expectedPath}"></audio>`,
+    }]);
+  });
+
+  it('resolves kimi-file audio references instead of passing them through', async () => {
+    const store = diskMediaStore(sessionDir);
+    const reference = await store.put({ bytes: WAV_BYTES, filename: 'clip.wav', mimeType: 'audio/wav' });
+    const service = resolver(new Map(), sessionDir, store);
+    const message: Message = {
+      role: 'user',
+      content: [{ type: 'audio_url', audioUrl: { url: reference } }],
+    };
+
+    const out = await resolveMedia(service, [message], requester({ audioIn: true }));
+    const parts = out[0]!.content;
+
+    expect(parts[0]).toEqual({ type: 'text', text: expect.stringMatching(/^<audio name="clip\.wav" path=".*\/media\/f_[0-9a-f]+\.wav">$/) });
+    expect(parts[1]).toEqual({
+      type: 'audio_url',
+      audioUrl: { url: `data:audio/wav;base64,${WAV_BYTES.toString('base64')}` },
+    });
+    expect(parts[2]).toEqual({ type: 'text', text: '</audio>' });
+  });
+
+  async function expectUnavailable(kind: 'image' | 'video' | 'audio', part: ContentPart): Promise<void> {
+    const service = resolver(new Map(), sessionDir, diskMediaStore(sessionDir));
+    const message: Message = {
+      role: 'tool',
+      toolCallId: 'call_missing',
+      content: [part],
+    };
+
+    const out = await resolveMedia(service, [message], requester({ audioIn: true }));
+
+    expect(out[0]!.content).toEqual([{ type: 'text', text: `[${kind} omitted: media unavailable]` }]);
+  }
+
+  it('replaces an unreadable image blobref with an unavailable placeholder', async () => {
+    await expectUnavailable('image', {
+      type: 'image_url',
+      imageUrl: { url: `blobref:image/png;${'a'.repeat(64)}` },
+    });
+  });
+
+  it('replaces an unreadable video blobref with an unavailable placeholder', async () => {
+    await expectUnavailable('video', {
+      type: 'video_url',
+      videoUrl: { url: `blobref:video/mp4;${'b'.repeat(64)}` },
+    });
+  });
+
+  it('replaces an unreadable audio blobref with an unavailable placeholder', async () => {
+    await expectUnavailable('audio', {
+      type: 'audio_url',
+      audioUrl: { url: `blobref:audio/wav;${'c'.repeat(64)}` },
+    });
+  });
+
+  it('replaces a blobref whose hash is a path with an unavailable placeholder', async () => {
+    await expectUnavailable('image', {
+      type: 'image_url',
+      imageUrl: { url: 'blobref:image/png;../../escape' },
+    });
+  });
+
+  it('replaces a missing media placeholder with an unavailable placeholder', async () => {
+    await expectUnavailable('image', {
+      type: 'image_url',
+      imageUrl: { url: '[media missing]' },
+    });
+  });
+
+  it('does not expose host paths when hydrating blobref media in a remote environment', async () => {
+    const store = diskMediaStore(sessionDir);
+    const { url, hash } = blobRefFor('image/png', PNG_BYTES);
+    const blobs = await countingBlobs(new Map([[hash, PNG_BYTES]]));
+    const service = resolver(new Map(), sessionDir, store, [], 'ssh-host', blobs.store);
+    const message: Message = {
+      role: 'tool',
+      toolCallId: 'call_remote',
+      content: [{ type: 'image_url', imageUrl: { url } }],
+    };
+
+    const out = await resolveMedia(service, [message], requester({}));
+
+    expect(out[0]!.content).toEqual([{ type: 'image_url', imageUrl: { url: PNG_DATA_URL } }]);
   });
 });

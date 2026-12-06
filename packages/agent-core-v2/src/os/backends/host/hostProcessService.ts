@@ -246,6 +246,7 @@ class HostProcess implements IHostProcess {
     }
 
     if (isWindows) {
+      if (this._exitCode !== null) return;
       let killer: Bun.Subprocess<'ignore', 'ignore', 'ignore'>;
       try {
         killer = Bun.spawn({
@@ -297,6 +298,17 @@ class HostProcess implements IHostProcess {
           cause: error,
         },
       );
+    }
+  }
+
+  isProcessGroupAlive(): boolean {
+    if (this.pid <= 0) return false;
+    if (isWindows) return this._exitCode === null;
+    try {
+      process.kill(-this.pid, 0);
+      return true;
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code !== 'ESRCH';
     }
   }
 

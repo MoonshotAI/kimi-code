@@ -134,9 +134,10 @@
 ## 每条的落地顺序
 
 1. `git show <sha>` 读上游改动
-2. 在本表找到对应形态
-3. 读本地同类实现，判断是"原样搬""需翻译"还是"已经等价"
-4. 改代码，同时补测试（测试用 `bun:test`）
-5. 跑 `design.md` 的 Gate
-6. `bun scripts/upstream-ledger.mjs --probe <sha> <probe>` 记探针，再 `--verify` 推进判定
-7. 提交并推送；本表若有新形态，先补行
+2. **在动笔前，把这条提交触及的每个源文件的上游完整 post-image 读一遍**（`git show <sha>:<path>`），并与本地同路径文件逐行对比；新增的测试文件同样整份读。只看 diff hunk 不够：hunk 之外的本地文件可能早已与上游 pre-image 分叉，diff 不会显示这部分差异，照 hunk 改会漏搬或搬错。写完后必须能逐条说明"本地与上游 post-image 的差异只剩哪些 fork 自有块"
+3. 在本表找到对应形态
+4. 读本地同类实现，判断是"原样搬""需翻译"还是"已经等价"
+5. 改代码，同时补测试（测试用 `bun:test`）
+6. 跑 `design.md` 的 Gate
+7. `bun scripts/upstream-ledger.mjs --probe <sha> <probe>` 记探针，再 `--verify` 推进判定
+8. 提交并推送；本表若有新形态，先补行

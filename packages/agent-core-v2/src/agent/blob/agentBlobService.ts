@@ -8,7 +8,7 @@ export interface IAgentBlobService {
   readonly _serviceBrand: undefined;
 
   offloadParts(parts: readonly ContentPart[]): Promise<readonly ContentPart[]>;
-  loadParts(parts: readonly ContentPart[]): Promise<readonly ContentPart[]>;
+  loadParts(parts: readonly ContentPart[], signal?: AbortSignal): Promise<readonly ContentPart[]>;
   isBlobRef(url: string): boolean;
 }
 
