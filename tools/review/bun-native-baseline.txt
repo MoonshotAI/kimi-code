@@ -18,16 +18,6 @@
 # A stale entry (a count that no longer matches) is reported as `info`, so this
 # file cannot rot silently.
 
-apps/kimi-code/scripts/build-plugin-marketplace-cdn.mjs:readFile 1
-apps/kimi-code/scripts/check-web-assets.mjs:readFile 1
-apps/kimi-code/scripts/dev-plugin-marketplace-server.mjs:readFile 1
-apps/kimi-code/scripts/native/05-verify.mjs:readFile 1
-apps/kimi-code/scripts/native/assets.mjs:readFile 4
-apps/kimi-code/scripts/native/resolve-release.mjs:readFile 1
-apps/kimi-code/scripts/native/smoke.mjs:readFile 1
-apps/kimi-code/scripts/native/web-assets.mjs:readFile 1
-apps/kimi-code/scripts/plugin-manifest-version.mjs:readFile 1
-apps/kimi-code/scripts/smoke.mjs:readFile 1
 # `migration-legacy` runs in the VS Code extension host, which is Node:
 # `apps/vscode/src/migration/legacy-migration.manager.ts` calls
 # `detectMigration` and `runMigration` in-process, and every module below is

@@ -5,7 +5,7 @@
 // is in place and every asset referenced by index.html exists, so a packaging
 // run never silently ships a broken or missing web UI.
 
-import { readFile, readdir, stat } from 'node:fs/promises';
+import { readdir, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
 const appRoot = resolve(import.meta.dirname, '..');
@@ -25,7 +25,7 @@ async function assertWebAssets() {
   }
 
   const indexPath = resolve(target, 'index.html');
-  const html = await readFile(indexPath, 'utf8');
+  const html = await Bun.file(indexPath).text();
   for (const match of html.matchAll(/(?:src|href)="(\/[^"]+)"/g)) {
     const assetPath = match[1];
     if (assetPath === undefined) continue;

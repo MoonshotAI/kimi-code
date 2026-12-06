@@ -1,5 +1,5 @@
 import { existsSync, realpathSync } from 'node:fs';
-import { copyFile, mkdir, readFile, stat } from 'node:fs/promises';
+import { copyFile, mkdir, stat } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -29,7 +29,7 @@ function fail(message) {
 }
 
 async function readJson(path) {
-  return JSON.parse(await readFile(path, 'utf-8'));
+  return JSON.parse(await Bun.file(path).text());
 }
 
 function resolvePackageRootGeneric(
@@ -106,7 +106,7 @@ async function addRuntimeDependencyFiles(packageRoot, filePath, selected) {
   const extension = extname(filePath);
   if (!['.js', '.cjs', '.mjs'].includes(extension)) return;
 
-  const text = await readFile(filePath, 'utf-8');
+  const text = await Bun.file(filePath).text();
 
   for (const specifier of relativeRuntimeSpecifiers(text)) {
     const candidate = resolveFileCandidate(resolve(dirname(filePath), specifier));
@@ -187,7 +187,7 @@ async function packageManifestEntries({ packageName, packageRoot, files, target 
   const assets = {};
 
   for (const file of files) {
-    const sourceBytes = await readFile(file);
+    const sourceBytes = await Bun.file(file).bytes();
     // Preserve the POSIX mode so extracted executables stay executable after extraction.
     const mode = (await stat(file)).mode & 0o777;
     const packageRelativePath = toPosixPath(relative(packageRoot, file));
@@ -254,7 +254,7 @@ export async function collectNativeAssets({ appRoot, target }) {
     ['search-worker.mjs', KAP_SEARCH_WORKER_ASSET],
   ]) {
     const workerSource = resolve(nativeIntermediatesDir(), fileName);
-    const workerBytes = await readFile(workerSource);
+    const workerBytes = await Bun.file(workerSource).bytes();
     const workerAssetKey = buildRuntimeAssetKey(target, asset.key);
     runtimeFiles.push({
       key: asset.key,
@@ -275,7 +275,7 @@ export async function collectNativeAssets({ appRoot, target }) {
     superAgentHostBinaryName(hostPlatform),
   );
   if (existsSync(hostSource)) {
-    const hostBytes = await readFile(hostSource);
+    const hostBytes = await Bun.file(hostSource).bytes();
     const hostAssetKey = buildRuntimeAssetKey(target, SUPERAGENT_HOST_ASSET.key);
     runtimeFiles.push({
       key: SUPERAGENT_HOST_ASSET.key,

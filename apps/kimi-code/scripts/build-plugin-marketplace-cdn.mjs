@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -37,7 +37,7 @@ export async function buildPluginMarketplaceCdn({ pluginsRoot, outDir }) {
   await prepareOutputDir(outDir);
 
   const marketplacePath = resolveInsideRoot(pluginsRoot, 'marketplace.json');
-  const raw = await readFile(marketplacePath, 'utf8');
+  const raw = await Bun.file(marketplacePath).text();
   const parsed = JSON.parse(raw);
   if (!isRecord(parsed) || !Array.isArray(parsed.plugins)) {
     throw new Error('plugins/marketplace.json must contain a "plugins" array.');

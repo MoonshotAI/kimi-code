@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises';
 
 import { sha256 } from './04-sign.mjs';
 import { run } from './exec.mjs';
@@ -8,7 +7,7 @@ async function verifyChecksum(executable) {
   const checksumPath = `${executable}.sha256`;
   let recorded;
   try {
-    recorded = (await readFile(checksumPath, 'utf8')).trim().split(/\s+/)[0];
+    recorded = (await Bun.file(checksumPath).text()).trim().split(/\s+/)[0];
   } catch {
     throw new Error(`Checksum file not found: ${checksumPath}. Run the sign step first.`);
   }

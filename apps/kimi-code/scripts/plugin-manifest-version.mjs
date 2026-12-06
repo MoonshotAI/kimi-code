@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
 // Read a local plugin directory's declared version from its manifest, mirroring
@@ -18,7 +17,7 @@ export async function readPluginManifestVersion(pluginDir) {
 
 async function readFileOrUndefined(file) {
   try {
-    return await readFile(file, 'utf8');
+    return await Bun.file(file).text();
   } catch {
     return undefined;
   }

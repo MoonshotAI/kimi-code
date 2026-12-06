@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, rm, stat, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 
@@ -10,7 +10,7 @@ const execFileAsync = promisify(execFile);
 const target = targetTriple();
 const executablePath = nativeBinPath(target);
 const smokeHome = nativeSmokeHome();
-const packageJson = JSON.parse(await readFile(resolve(appRoot, 'package.json'), 'utf-8'));
+const packageJson = JSON.parse(await Bun.file(resolve(appRoot, 'package.json')).text());
 const expectedVersion = packageJson.version;
 
 async function ensureExecutableExists() {

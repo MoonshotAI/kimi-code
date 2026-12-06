@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { readFile, stat } from 'node:fs/promises';
+import { stat } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 
 import { toPosixPath, listFiles, sha256 } from './fs-utils.mjs';
@@ -43,7 +43,7 @@ async function collectAssetRoot({ appRoot, target, root, requiredFile, missingMe
 
   for (const file of files) {
     if (!existsSync(file)) continue;
-    const bytes = await readFile(file);
+    const bytes = await Bun.file(file).bytes();
     const relativePath = toPosixPath(relative(assetRoot, file));
     const key = assetKey(target, relativePath);
     manifestFiles.push({

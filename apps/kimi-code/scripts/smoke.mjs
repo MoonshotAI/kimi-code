@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { readFile, stat } from 'node:fs/promises';
+import { stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 
@@ -7,7 +7,7 @@ const execFileAsync = promisify(execFile);
 const appRoot = resolve(import.meta.dirname, '..');
 const bundlePath = resolve(appRoot, 'dist', 'main.mjs');
 const webIndexPath = resolve(appRoot, 'dist-web', 'index.html');
-const packageJson = JSON.parse(await readFile(resolve(appRoot, 'package.json'), 'utf-8'));
+const packageJson = JSON.parse(await Bun.file(resolve(appRoot, 'package.json')).text());
 const expectedVersion = packageJson.version;
 
 function fail(message) {

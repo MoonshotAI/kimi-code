@@ -1,6 +1,5 @@
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 const specPattern = /^apps\/desktop\/e2e\/(?!fixtures\/)[A-Za-z0-9._/-]+\.spec\.ts$/;
 const desktopPrefix = 'apps/desktop/';
@@ -41,6 +40,6 @@ export function main(input = readFileSync(0, 'utf8'), env = process.env, log = c
 }
 
 const invokedDirectly = import.meta.main === true
-  || process.argv[1] === fileURLToPath(import.meta.url);
+  || process.argv[1] === Bun.fileURLToPath(import.meta.url);
 
 if (invokedDirectly) main();

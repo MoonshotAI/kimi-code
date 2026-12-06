@@ -1,9 +1,8 @@
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
-const appRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
+const appRoot = join(dirname(Bun.fileURLToPath(import.meta.url)), '..');
 const manifest = join(appRoot, 'rust', 'Cargo.toml');
 const binaryName = process.platform === 'win32' ? 'kimi-superagent-host.exe' : 'kimi-superagent-host';
 const target = `${process.platform}-${process.arch}`;

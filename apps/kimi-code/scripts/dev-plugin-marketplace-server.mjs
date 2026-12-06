@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { createReadStream } from 'node:fs';
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { readdir, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { basename, extname, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -92,7 +92,7 @@ async function handleRequest(req, res, pluginsRoot) {
 
 async function serveMarketplaceJson(res, pluginsRoot, headOnly) {
   const file = resolveInsideRoot(pluginsRoot, 'marketplace.json');
-  const raw = await readFile(file, 'utf8');
+  const raw = await Bun.file(file).text();
   const body = Buffer.from(
     JSON.stringify(await rewriteMarketplaceJson(raw, pluginsRoot), null, 2) + '\n',
   );
