@@ -1,20 +1,20 @@
 import {
   isBusinessMembershipRevokedCode,
   parseKimiCodeCustomHeaders,
-} from "@moonshot-ai/kimi-code-oauth";
+} from '@moonshot-ai/kimi-code-oauth';
 import {
   apiKeyEnvMissingMessage,
   declaredProviderCredential,
-} from "@moonshot-ai/kimi-code-oauth/provider-credential";
+} from '@moonshot-ai/kimi-code-oauth/provider-credential';
 
-import { Disposable, type IDisposable } from "#/_base/di/lifecycle";
+import { Disposable, type IDisposable } from '#/_base/di/lifecycle';
 import {
   createDecorator,
   IInstantiationService,
   type ServiceIdentifier,
-} from "#/_base/di/instantiation";
-import { Error2 } from "#/_base/errors/errors";
-import type { Event, IWaitUntil } from "#/_base/event";
+} from '#/_base/di/instantiation';
+import { Error2 } from '#/_base/errors/errors';
+import type { Event, IWaitUntil } from '#/_base/event';
 
 import {
   createProviderCatalogSync,
@@ -23,58 +23,58 @@ import {
   type CatalogProviderInfo,
   type ProviderCatalog,
   type ProviderCatalogChanged,
-} from "#human/provider-catalog/catalog";
+} from '#human/provider-catalog/catalog';
 import {
   createOAuthCredentialProvider,
   createStaticCredentialProvider,
-} from "#human/credentials/credentials";
+} from '#human/credentials/credentials';
 import {
   modelKey,
   type LlmCredentialProvider,
   type LlmEndpoint,
   type ModelCapability,
-} from "@moonshot-ai/core/llm/request";
-import { createBedrockTokenProvider } from "@moonshot-ai/core/llm/builtin/provider/bedrock/credentials";
+} from '@moonshot-ai/core/llm/request';
+import { createBedrockTokenProvider } from '@moonshot-ai/core/llm/builtin/provider/bedrock/credentials';
 import {
   contentsOf,
   createRequester as createCoreRequester,
   type InitializedLlmRequester,
   type InitializedLlmRequestPart,
-} from "@moonshot-ai/core/llm/requester";
-import { createLlmHeadersTimeoutFetch } from "@moonshot-ai/core/llm/transport/headers-timeout";
+} from '@moonshot-ai/core/llm/requester';
+import { createLlmHeadersTimeoutFetch } from '@moonshot-ai/core/llm/transport/headers-timeout';
 import {
   createLlmRequesterExecution,
   type LlmRequesterExecution,
-} from "@moonshot-ai/core/llm/policy/policy";
-import { CONFIG_INVALID_ERROR_CODE } from "#/features/providerCatalog/catalog/errors";
-import type { Protocol, ProtocolProviderOptions } from "./protocol/protocol";
+} from '@moonshot-ai/core/llm/policy/policy';
+import { CONFIG_INVALID_ERROR_CODE } from '#/features/providerCatalog/catalog/errors';
+import type { Protocol, ProtocolProviderOptions } from './protocol/protocol';
 import {
   getProtocolBase,
   listProtocolBases,
   type ProtocolBaseId,
   type ResolvedAdapterIdentity,
-} from "./protocol/protocol-base";
+} from './protocol/protocol-base';
 import type {
   DefaultProviderChangedEvent,
   ProviderConfig,
   ProvidersChangedEvent,
   ProvidersSection,
-} from "./provider/provider";
+} from './provider/provider';
 import {
   coreProviderRequesters,
   getProviderDefinition,
   resolveProviderEndpoint,
-} from "./provider/provider-definition";
+} from './provider/provider-definition';
 
-import { ConfigurationRecordStore } from "./configuration-store";
-import { deepEqual } from "./record-diff";
-import { routeFor, type ProviderRequesterPresets } from "./requester";
+import { ConfigurationRecordStore } from './configuration-store';
+import { deepEqual } from './record-diff';
+import { routeFor, type ProviderRequesterPresets } from './requester';
 import {
   bucketOfRecord,
   rawRecordOf,
   toCatalogModelDefinition,
   toCatalogProviderInfo,
-} from "./model/catalog-runtime";
+} from './model/catalog-runtime';
 import {
   type Model,
   type ModelCatalogItem,
@@ -84,15 +84,15 @@ import {
   toProtocolModel,
   toProtocolModelFallback,
   toProtocolProvider,
-} from "./model/catalog";
-import { ModelCatalogErrors } from "./model/errors";
-import { IHostRequestHeaders } from "./model/host-request-headers";
+} from './model/catalog';
+import { ModelCatalogErrors } from './model/errors';
+import { IHostRequestHeaders } from './model/host-request-headers';
 import type {
   DefaultModelChangedEvent,
   ModelRecord,
   ModelsChangedEvent,
   ModelsSection,
-} from "./model/model";
+} from './model/model';
 import {
   deriveProviderId,
   nonEmpty,
@@ -100,9 +100,9 @@ import {
   resolveModelAuthMaterial,
   resolveModelProtocol,
   withAnthropicProfile,
-} from "./model/model-auth";
-import { IModelOAuthTokens } from "./model/model-oauth";
-import type { ResolvedModelAuthMaterial } from "./model/model.types";
+} from './model/model-auth';
+import { IModelOAuthTokens } from './model/model-oauth';
+import type { ResolvedModelAuthMaterial } from './model/model.types';
 
 type MutableProtocolProviderOptions = {
   -readonly [K in keyof ProtocolProviderOptions]: ProtocolProviderOptions[K];
@@ -118,22 +118,15 @@ export interface IProviderCatalogService {
 
   readonly ready: Promise<void>;
   readonly onDidChangeModels: Event<ModelsChangedEvent & IWaitUntil>;
-  readonly onDidChangeDefaultModel: Event<
-    DefaultModelChangedEvent & IWaitUntil
-  >;
+  readonly onDidChangeDefaultModel: Event<DefaultModelChangedEvent & IWaitUntil>;
   readonly onDidChangeProviders: Event<ProvidersChangedEvent & IWaitUntil>;
-  readonly onDidChangeDefaultProvider: Event<
-    DefaultProviderChangedEvent & IWaitUntil
-  >;
+  readonly onDidChangeDefaultProvider: Event<DefaultProviderChangedEvent & IWaitUntil>;
 
   getModelRecord(id: string): ModelRecord | undefined;
   listModelRecords(): Readonly<Record<string, ModelRecord>>;
   setModelRecord(id: string, model: ModelRecord): Promise<void>;
   deleteModelRecord(id: string): Promise<void>;
-  loadModelRecords(
-    models: ModelsSection,
-    defaultModel: string | undefined,
-  ): void;
+  loadModelRecords(models: ModelsSection, defaultModel: string | undefined): void;
   replaceModelRecords(models: ModelsSection): Promise<void>;
   getDefaultModelId(): string | undefined;
   setDefaultModelId(id: string | undefined): Promise<void>;
@@ -142,10 +135,7 @@ export interface IProviderCatalogService {
   listProviderConfigs(): Readonly<Record<string, ProviderConfig>>;
   setProviderConfig(name: string, config: ProviderConfig): Promise<void>;
   deleteProviderConfig(name: string): Promise<void>;
-  loadProviderConfigs(
-    providers: ProvidersSection,
-    defaultProvider: string | undefined,
-  ): void;
+  loadProviderConfigs(providers: ProvidersSection, defaultProvider: string | undefined): void;
   replaceProviderConfigs(providers: ProvidersSection): Promise<void>;
   getDefaultProviderId(): string | undefined;
   setDefaultProviderId(id: string | undefined): Promise<void>;
@@ -167,14 +157,8 @@ export interface IProviderCatalogService {
   onChanged(listener: (event: ProviderCatalogChanged) => void): IDisposable;
 
   supportedProtocols(): readonly Protocol[];
-  resolveAdapterIdentity(
-    protocol: Protocol,
-    providerType?: string,
-  ): ResolvedAdapterIdentity;
-  resolveProviderBaseId(
-    protocol: Protocol,
-    providerType?: string,
-  ): ProtocolBaseId;
+  resolveAdapterIdentity(protocol: Protocol, providerType?: string): ResolvedAdapterIdentity;
+  resolveProviderBaseId(protocol: Protocol, providerType?: string): ProtocolBaseId;
   resolveCapability(
     protocol: Protocol,
     modelName: string,
@@ -189,12 +173,12 @@ export interface IProviderCatalogService {
 }
 
 export const IProviderCatalogService: ServiceIdentifier<IProviderCatalogService> =
-  createDecorator<IProviderCatalogService>("providerCatalogService");
+  createDecorator<IProviderCatalogService>('providerCatalogService');
 
 const defaultOAuthTokens: IModelOAuthTokens = {
   _serviceBrand: undefined,
   hasCachedAccessToken: () => Promise.resolve(false),
-  getAccessToken: () => Promise.reject(new Error("auth.login_required")),
+  getAccessToken: () => Promise.reject(new Error('auth.login_required')),
 };
 
 const defaultHostRequestHeaders: IHostRequestHeaders = {
@@ -202,10 +186,7 @@ const defaultHostRequestHeaders: IHostRequestHeaders = {
   thirdPartyHeaders: {},
 };
 
-export class ProviderCatalogService
-  extends Disposable
-  implements IProviderCatalogService
-{
+export class ProviderCatalogService extends Disposable implements IProviderCatalogService {
   declare readonly _serviceBrand: undefined;
 
   private readonly modelStore = this._register(
@@ -219,20 +200,17 @@ export class ProviderCatalogService
     ),
   );
 
-  readonly ready = Promise.all([
-    this.modelStore.ready,
-    this.providerStore.ready,
-  ]).then(() => undefined);
+  readonly ready = Promise.all([this.modelStore.ready, this.providerStore.ready]).then(
+    () => undefined,
+  );
   readonly onDidChangeModels: Event<ModelsChangedEvent & IWaitUntil> =
     this.modelStore.onDidChangeRecords;
-  readonly onDidChangeDefaultModel: Event<
-    DefaultModelChangedEvent & IWaitUntil
-  > = this.modelStore.onDidChangeDefaultId;
+  readonly onDidChangeDefaultModel: Event<DefaultModelChangedEvent & IWaitUntil> =
+    this.modelStore.onDidChangeDefaultId;
   readonly onDidChangeProviders: Event<ProvidersChangedEvent & IWaitUntil> =
     this.providerStore.onDidChangeRecords;
-  readonly onDidChangeDefaultProvider: Event<
-    DefaultProviderChangedEvent & IWaitUntil
-  > = this.providerStore.onDidChangeDefaultId;
+  readonly onDidChangeDefaultProvider: Event<DefaultProviderChangedEvent & IWaitUntil> =
+    this.providerStore.onDidChangeDefaultId;
 
   private readonly catalog: ProviderCatalog = createProviderCatalogSync();
   private readonly synced = new Map<string, DesiredBucket>();
@@ -245,8 +223,7 @@ export class ProviderCatalogService
   private readonly presets: ProviderRequesterPresets = coreProviderRequesters;
 
   constructor(
-    @IInstantiationService
-    private readonly instantiation?: IInstantiationService,
+    @IInstantiationService private readonly instantiation?: IInstantiationService,
   ) {
     super();
     this._register(
@@ -262,19 +239,13 @@ export class ProviderCatalogService
   }
 
   protected get oauth(): IModelOAuthTokens {
-    return (
-      this.instantiation?.invokeFunction((accessor) =>
-        accessor.get(IModelOAuthTokens),
-      ) ?? defaultOAuthTokens
-    );
+    return this.instantiation?.invokeFunction((accessor) => accessor.get(IModelOAuthTokens)) ??
+      defaultOAuthTokens;
   }
 
   protected get hostRequestHeaders(): IHostRequestHeaders {
-    return (
-      this.instantiation?.invokeFunction((accessor) =>
-        accessor.get(IHostRequestHeaders),
-      ) ?? defaultHostRequestHeaders
-    );
+    return this.instantiation?.invokeFunction((accessor) => accessor.get(IHostRequestHeaders)) ??
+      defaultHostRequestHeaders;
   }
 
   getModelRecord(id: string): ModelRecord | undefined {
@@ -293,10 +264,7 @@ export class ProviderCatalogService
     return this.modelStore.delete(id);
   }
 
-  loadModelRecords(
-    models: ModelsSection,
-    defaultModel: string | undefined,
-  ): void {
+  loadModelRecords(models: ModelsSection, defaultModel: string | undefined): void {
     this.modelStore.load(models, defaultModel);
   }
 
@@ -328,10 +296,7 @@ export class ProviderCatalogService
     return this.providerStore.delete(name);
   }
 
-  loadProviderConfigs(
-    providers: ProvidersSection,
-    defaultProvider: string | undefined,
-  ): void {
+  loadProviderConfigs(providers: ProvidersSection, defaultProvider: string | undefined): void {
     this.providerStore.load(providers, defaultProvider);
   }
 
@@ -401,15 +366,9 @@ export class ProviderCatalogService
     const providers = this.listProviderConfigs();
     const models = this.listModelRecords();
     const defaultProvider = this.getDefaultProviderId();
-    const desired = new Map<
-      string,
-      { info?: CatalogProviderInfo; models: CatalogModelDefinition[] }
-    >();
+    const desired = new Map<string, { info?: CatalogProviderInfo; models: CatalogModelDefinition[] }>();
     for (const [providerId, config] of Object.entries(providers)) {
-      desired.set(providerId, {
-        info: toCatalogProviderInfo(config),
-        models: [],
-      });
+      desired.set(providerId, { info: toCatalogProviderInfo(config), models: [] });
     }
     const routing = new Map<string, string>();
     for (const [alias, record] of Object.entries(models)) {
@@ -431,11 +390,7 @@ export class ProviderCatalogService
       const previous = this.synced.get(providerId);
       if (previous !== undefined && deepEqual(previous, next)) continue;
       this.synced.set(providerId, next);
-      this.catalog.upsertEntry({
-        providerId,
-        info: bucket.info,
-        models: bucket.models,
-      });
+      this.catalog.upsertEntry({ providerId, info: bucket.info, models: bucket.models });
     }
     for (const providerId of this.synced.keys()) {
       if (desired.has(providerId)) continue;
@@ -464,11 +419,7 @@ export class ProviderCatalogService
       const definition = this.lookup(alias);
       if (definition === undefined) continue;
       const record = rawRecordOf(definition);
-      if (
-        record.name === name ||
-        record.model === name ||
-        (record.aliases ?? []).includes(name)
-      ) {
+      if (record.name === name || record.model === name || (record.aliases ?? []).includes(name)) {
         out.push(alias);
       }
     }
@@ -507,14 +458,7 @@ export class ProviderCatalogService
     for (const providerId of this.providerIds()) {
       const provider = this.providerInfo(providerId);
       if (provider === undefined) continue;
-      out.push(
-        await this.toCatalogProvider(
-          providerId,
-          provider,
-          records,
-          globalDefaultModel,
-        ),
-      );
+      out.push(await this.toCatalogProvider(providerId, provider, records, globalDefaultModel));
     }
     return out;
   }
@@ -568,13 +512,7 @@ export class ProviderCatalogService
     globalDefaultModel: string | undefined,
   ): Promise<ProviderCatalogItem> {
     const credential = await this.resolveCredential(providerId, provider);
-    return toProtocolProvider(
-      providerId,
-      provider,
-      models,
-      globalDefaultModel,
-      credential,
-    );
+    return toProtocolProvider(providerId, provider, models, globalDefaultModel, credential);
   }
 
   private async resolveCredential(
@@ -587,16 +525,12 @@ export class ProviderCatalogService
     return {
       hasApiKey,
       hasOAuthToken,
-      supportsAmbientCredential:
-        provider.type === "bedrock" && !hasApiKey && !hasOAuthToken,
-      hasCredentialConflict: declared.kind === "conflict",
+      supportsAmbientCredential: provider.type === 'bedrock' && !hasApiKey && !hasOAuthToken,
+      hasCredentialConflict: declared.kind === 'conflict',
     };
   }
 
-  private async hasCachedToken(
-    providerId: string,
-    provider: CatalogProviderInfo,
-  ): Promise<boolean> {
+  private async hasCachedToken(providerId: string, provider: CatalogProviderInfo): Promise<boolean> {
     if (provider.oauth === undefined) return false;
     return this.oauth.hasCachedAccessToken(providerId, provider.oauth);
   }
@@ -604,7 +538,7 @@ export class ProviderCatalogService
   private providerTypeOf(record: ModelRecord): string | undefined {
     const providerId =
       record.providerId ?? record.provider ?? this.getDefaultProviderId();
-    return this.providerInfo(providerId ?? "")?.type ?? record.protocol;
+    return this.providerInfo(providerId ?? '')?.type ?? record.protocol;
   }
 
   private buildModel(id: string): Model {
@@ -618,11 +552,8 @@ export class ProviderCatalogService
     }
     const configuredModel = rawRecordOf(definition);
 
-    const {
-      providerConfig,
-      providerName,
-      resolvedBaseUrl: rawBaseUrl,
-    } = this.resolveProviderContext(id, configuredModel);
+    const { providerConfig, providerName, resolvedBaseUrl: rawBaseUrl } =
+      this.resolveProviderContext(id, configuredModel);
 
     const protocol = this.resolveProtocol(id, configuredModel, providerConfig);
     const model = withAnthropicProfile(
@@ -641,7 +572,7 @@ export class ProviderCatalogService
 
     const providerType = providerConfig?.type ?? protocol;
     const resolvedBaseUrl =
-      protocol === "anthropic" && rawBaseUrl !== undefined
+      protocol === 'anthropic' && rawBaseUrl !== undefined
         ? stripTrailingV1(rawBaseUrl)
         : rawBaseUrl;
     if (wireName === undefined) {
@@ -662,19 +593,14 @@ export class ProviderCatalogService
       wireName,
       providerType,
     );
-    const capabilities = resolveModelCapabilities(
-      model.capabilities,
-      detectedCapability,
-    );
+    const capabilities = resolveModelCapabilities(model.capabilities, detectedCapability);
     const providerOptions = buildProtocolProviderOptions(
       model,
       protocol,
       providerConfig,
       resolvedBaseUrl,
     );
-    const declared = new Set(
-      (model.capabilities ?? []).map((c) => c.trim().toLowerCase()),
-    );
+    const declared = new Set((model.capabilities ?? []).map((c) => c.trim().toLowerCase()));
 
     return {
       id,
@@ -688,7 +614,7 @@ export class ProviderCatalogService
           supportEfforts: model.supportEfforts,
           defaultEffort: model.defaultEffort,
           offEffort: providerOptions?.offEffort,
-          alwaysThinking: declared.has("always_thinking"),
+          alwaysThinking: declared.has('always_thinking'),
           adaptiveThinking: providerOptions?.adaptiveThinking,
         },
         maxContextSize: model.maxContextSize,
@@ -734,11 +660,7 @@ export class ProviderCatalogService
       return {
         providerConfig,
         providerName: providerId,
-        resolvedBaseUrl: resolveEndpointBaseUrl(
-          model,
-          providerConfig,
-          providerId,
-        ),
+        resolvedBaseUrl: resolveEndpointBaseUrl(model, providerConfig, providerId),
       };
     }
 
@@ -798,10 +720,7 @@ export class ProviderCatalogService
       const providerKey = auth.oauthProviderKey ?? providerName;
       const tokens = this.oauth;
       return createOAuthCredentialProvider(
-        (options) =>
-          tokens.getAccessToken(providerKey, oauthRef, {
-            force: options?.force === true,
-          }),
+        (options) => tokens.getAccessToken(providerKey, oauthRef, { force: options?.force === true }),
         { isNonRecoverableCode: isBusinessMembershipRevokedCode },
       );
     }
@@ -818,14 +737,9 @@ export class ProviderCatalogService
     return listProtocolBases().map((base) => base.id);
   }
 
-  resolveAdapterIdentity(
-    protocol: Protocol,
-    providerType?: string,
-  ): ResolvedAdapterIdentity {
+  resolveAdapterIdentity(protocol: Protocol, providerType?: string): ResolvedAdapterIdentity {
     const definition =
-      providerType === undefined
-        ? undefined
-        : getProviderDefinition(providerType, protocol);
+      providerType === undefined ? undefined : getProviderDefinition(providerType, protocol);
     const baseId: ProtocolBaseId = definition?.baseProtocol ?? protocol;
     return {
       baseId,
@@ -834,14 +748,9 @@ export class ProviderCatalogService
     };
   }
 
-  resolveProviderBaseId(
-    protocol: Protocol,
-    providerType?: string,
-  ): ProtocolBaseId {
+  resolveProviderBaseId(protocol: Protocol, providerType?: string): ProtocolBaseId {
     const definition =
-      providerType === undefined
-        ? undefined
-        : getProviderDefinition(providerType, protocol);
+      providerType === undefined ? undefined : getProviderDefinition(providerType, protocol);
     return definition?.baseProtocol ?? protocol;
   }
 
@@ -852,9 +761,7 @@ export class ProviderCatalogService
   ): ModelCapability | undefined {
     const identity = this.resolveAdapterIdentity(protocol, providerType);
     const definition =
-      providerType === undefined
-        ? undefined
-        : getProviderDefinition(providerType, protocol);
+      providerType === undefined ? undefined : getProviderDefinition(providerType, protocol);
     return (
       definition?.capability?.(modelName) ??
       getProtocolBase(identity.baseId)?.capability?.(modelName)
@@ -869,13 +776,11 @@ export class ProviderCatalogService
     const route = routeFor(model, this.presets);
     const base = contentsOf(route.requester);
     const protocol = base.protocol;
-    if (protocol?.base === undefined)
-      throw new TypeError("requester protocol is not initialized");
+    if (protocol?.base === undefined) throw new TypeError('requester protocol is not initialized');
     const protocolBase = protocol.base;
     let options = route.options;
-    if (model.protocol === "openai") {
-      const resolved = options as
-        { readonly reasoningKey?: string } | undefined;
+    if (model.protocol === 'openai') {
+      const resolved = options as { readonly reasoningKey?: string } | undefined;
       if (resolved?.reasoningKey === undefined) {
         const key = modelKey(model.spec, model.endpoint);
         options = {
@@ -890,62 +795,53 @@ export class ProviderCatalogService
       }
     }
     const caCert = this.providerInfo(model.providerName)?.caCert;
-    const normalizedCaCert =
-      caCert !== undefined && caCert.trim() !== "" ? caCert.trim() : undefined;
+    const normalizedCaCert = caCert !== undefined && caCert.trim() !== '' ? caCert.trim() : undefined;
     const endpoint: LlmEndpoint = {
       ...base.endpoint,
       ...model.endpoint,
       fetch:
-        protocolBase.usesEndpointFetch === false &&
-        normalizedCaCert === undefined
+        protocolBase.usesEndpointFetch === false && normalizedCaCert === undefined
           ? undefined
           : (input, init) =>
-              createLlmHeadersTimeoutFetch(process.env, {
-                caCert: normalizedCaCert,
-              })(input, init),
+              createLlmHeadersTimeoutFetch(process.env, { caCert: normalizedCaCert })(input, init),
     };
-    const initialized = createCoreRequester(execution)
-      .with(route.requester)
-      .with({
-        protocol: {
-          name: model.protocol,
-          options,
-          stream: true,
-          recoveryKey: JSON.stringify([
-            model.protocol,
-            model.providerType,
-            route.providerId,
-            model.providerOptions?.betaApi === true,
-            model.providerOptions?.vertexai === true,
-          ]),
-        },
-        endpoint,
-        model: {
-          spec: { ...model.spec, provider: route.providerId },
-        },
-        attributes: {
-          modelAlias: model.id,
-          providerType: model.providerType,
-        },
-      });
+    const initialized = createCoreRequester(execution).with(route.requester).with({
+      protocol: {
+        name: model.protocol,
+        options,
+        stream: true,
+        recoveryKey: JSON.stringify([
+          model.protocol,
+          model.providerType,
+          route.providerId,
+          model.providerOptions?.betaApi === true,
+          model.providerOptions?.vertexai === true,
+        ]),
+      },
+      endpoint,
+      model: {
+        spec: { ...model.spec, provider: route.providerId },
+      },
+      attributes: {
+        modelAlias: model.id,
+        providerType: model.providerType,
+      },
+    });
     const resolved = initialized.with(part ?? {});
     const spec = contentsOf(resolved).model?.spec;
-    if (spec === undefined)
-      throw new TypeError("requester model is not initialized");
-    return resolved.with({
-      model: { spec: { ...spec, provider: route.providerId } },
-    });
+    if (spec === undefined) throw new TypeError('requester model is not initialized');
+    return resolved.with({ model: { spec: { ...spec, provider: route.providerId } } });
   }
 }
 
 export function resolveOutboundHeaders(
   providerType: string | undefined,
   customHeaders: Readonly<Record<string, string>> | undefined,
-  host: Pick<IHostRequestHeaders, "headers" | "thirdPartyHeaders">,
+  host: Pick<IHostRequestHeaders, 'headers' | 'thirdPartyHeaders'>,
 ): Readonly<Record<string, string>> {
   const forwardsAll =
     providerType !== undefined &&
-    getProviderDefinition(providerType)?.hostHeaders === "full";
+    getProviderDefinition(providerType)?.hostHeaders === 'full';
   const hostLayer = forwardsAll ? host.headers : host.thirdPartyHeaders;
   return { ...parseKimiCodeCustomHeaders(), ...hostLayer, ...customHeaders };
 }
@@ -954,28 +850,21 @@ function resolveModelCapabilities(
   declaredCapabilities: readonly string[] | undefined,
   detected: ModelCapability | undefined,
 ): ModelCapability {
-  const declared = new Set(
-    (declaredCapabilities ?? []).map((c) => c.trim().toLowerCase()),
-  );
+  const declared = new Set((declaredCapabilities ?? []).map((c) => c.trim().toLowerCase()));
   return {
-    image_in: declared.has("image_in") || detected?.image_in === true,
-    video_in: declared.has("video_in") || detected?.video_in === true,
-    audio_in: declared.has("audio_in") || detected?.audio_in === true,
+    image_in: declared.has('image_in') || detected?.image_in === true,
+    video_in: declared.has('video_in') || detected?.video_in === true,
+    audio_in: declared.has('audio_in') || detected?.audio_in === true,
     thinking:
-      declared.has("thinking") ||
-      declared.has("always_thinking") ||
-      detected?.thinking === true,
-    tool_use:
-      declared.has("tool_use") ||
-      (detected !== undefined && detected.tool_use !== false),
+      declared.has('thinking') || declared.has('always_thinking') || detected?.thinking === true,
+    tool_use: declared.has('tool_use') || (detected !== undefined && detected.tool_use !== false),
     dynamically_loaded_tools:
-      declared.has("dynamically_loaded_tools") ||
-      detected?.dynamically_loaded_tools === true,
+      declared.has('dynamically_loaded_tools') || detected?.dynamically_loaded_tools === true,
   };
 }
 
 function stripTrailingV1(baseUrl: string): string {
-  return baseUrl.replace(/\/v1\/?$/, "");
+  return baseUrl.replace(/\/v1\/?$/, '');
 }
 
 function effectiveRecordOf(definition: CatalogModel): ModelRecord {
@@ -1008,22 +897,19 @@ function buildProtocolProviderOptions(
   const options: MutableProtocolProviderOptions = {};
 
   switch (protocol) {
-    case "anthropic":
-      if (model.maxOutputSize !== undefined)
-        options.defaultMaxTokens = model.maxOutputSize;
-      if (model.supportEfforts !== undefined)
-        options.supportEfforts = model.supportEfforts;
-      if (model.adaptiveThinking !== undefined)
-        options.adaptiveThinking = model.adaptiveThinking;
+    case 'anthropic':
+      if (model.maxOutputSize !== undefined) options.defaultMaxTokens = model.maxOutputSize;
+      if (model.supportEfforts !== undefined) options.supportEfforts = model.supportEfforts;
+      if (model.adaptiveThinking !== undefined) options.adaptiveThinking = model.adaptiveThinking;
       if (model.betaApi !== undefined) options.betaApi = model.betaApi;
       break;
-    case "openai": {
+    case 'openai': {
       const reasoningKey = nonEmpty(model.reasoningKey);
       if (reasoningKey !== undefined) options.reasoningKey = reasoningKey;
       if (model.offEffort !== undefined) options.offEffort = model.offEffort;
       break;
     }
-    case "google-genai": {
+    case 'google-genai': {
       const project = vertexAIProject(provider);
       const location = vertexAILocation(provider, baseUrl);
       if (project !== undefined && location !== undefined) {
@@ -1033,7 +919,7 @@ function buildProtocolProviderOptions(
       }
       break;
     }
-    case "openai_responses":
+    case 'openai_responses':
       if (model.offEffort !== undefined) options.offEffort = model.offEffort;
       break;
     default: {
@@ -1046,40 +932,28 @@ function buildProtocolProviderOptions(
     : undefined;
 }
 
-function vertexAIProject(
-  provider: CatalogProviderInfo | undefined,
-): string | undefined {
-  return envValue(provider?.env, "GOOGLE_CLOUD_PROJECT");
+function vertexAIProject(provider: CatalogProviderInfo | undefined): string | undefined {
+  return envValue(provider?.env, 'GOOGLE_CLOUD_PROJECT');
 }
 
 function vertexAILocation(
   provider: CatalogProviderInfo | undefined,
   baseUrl: string | undefined,
 ): string | undefined {
-  return (
-    envValue(provider?.env, "GOOGLE_CLOUD_LOCATION") ??
-    locationFromVertexAIBaseUrl(baseUrl)
-  );
+  return envValue(provider?.env, 'GOOGLE_CLOUD_LOCATION') ?? locationFromVertexAIBaseUrl(baseUrl);
 }
 
-function envValue(
-  env: Readonly<Record<string, string>> | undefined,
-  key: string,
-): string | undefined {
+function envValue(env: Readonly<Record<string, string>> | undefined, key: string): string | undefined {
   return nonEmpty(env?.[key]);
 }
 
-function locationFromVertexAIBaseUrl(
-  baseUrl: string | undefined,
-): string | undefined {
+function locationFromVertexAIBaseUrl(baseUrl: string | undefined): string | undefined {
   const url = nonEmpty(baseUrl);
   if (url === undefined) return undefined;
   try {
     const host = new URL(url).hostname;
-    const suffix = "-aiplatform.googleapis.com";
-    return host.endsWith(suffix)
-      ? nonEmpty(host.slice(0, -suffix.length))
-      : undefined;
+    const suffix = '-aiplatform.googleapis.com';
+    return host.endsWith(suffix) ? nonEmpty(host.slice(0, -suffix.length)) : undefined;
   } catch {
     return undefined;
   }
@@ -1088,11 +962,8 @@ function locationFromVertexAIBaseUrl(
 function hasConfiguredApiKey(provider: CatalogProviderInfo): boolean {
   if (nonEmpty(provider.apiKey) !== undefined) return true;
   const apiKeyEnv = nonEmpty(provider.apiKeyEnv);
-  if (apiKeyEnv !== undefined)
-    return nonEmpty(process.env[apiKeyEnv]) !== undefined;
+  if (apiKeyEnv !== undefined) return nonEmpty(process.env[apiKeyEnv]) !== undefined;
   if (provider.type === undefined) return false;
-  return (
-    resolveProviderEndpoint(provider.type, provider.env ?? {}).apiKey !==
-    undefined
-  );
+  return resolveProviderEndpoint(provider.type, provider.env ?? {}).apiKey !== undefined;
 }
+
