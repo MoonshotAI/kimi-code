@@ -64,7 +64,6 @@ apps/vis/web/src/util/time.ts  7  3ddb33cff551
 apps/vscode/src/KimiWebviewProvider.ts  1  0c486180bb8a
 apps/vscode/src/bridge-handler.ts  16  d95fed21c4f2
 apps/vscode/src/extension.ts  21  43ce085075c9
-apps/vscode/src/handlers/auth.handler.ts  4  f34c0e63dc14
 apps/vscode/src/handlers/chat.handler.ts  4  b221a4b52de5
 apps/vscode/src/handlers/config.handler.ts  9  e36a57f6f0f1
 apps/vscode/src/handlers/file.handler.ts  4  c90305863864
@@ -73,15 +72,15 @@ apps/vscode/src/handlers/session.handler.ts  13  e7bd6cd7b9bf
 apps/vscode/src/handlers/slash-command.ts  30  7174eb6bdea4
 apps/vscode/src/managers/baseline.manager.ts  5  a98d2337a4d2
 apps/vscode/src/migration/legacy-migration.manager.ts  22  3fcdfee6cde3
-apps/vscode/src/runtime/kimi-runtime.ts  5  5d7ba47704c2
+apps/vscode/src/runtime/kimi-runtime.ts  2  5c344238010d
 apps/vscode/src/runtime/replay-adapter.ts  2  ebaaea800481
-apps/vscode/src/runtime/session-runtime.ts  17  b70caa6425c5
+apps/vscode/src/runtime/session-runtime.ts  16  0054c9f44553
 apps/vscode/src/runtime/tool-display.ts  4  e6308d42ffcf
 apps/vscode/src/telemetry.ts  1  7f9a72aea5a2
 apps/vscode/src/utils/hook-parts.ts  1  94e591c088a0
 apps/vscode/src/utils/session-context.ts  3  390b17d398ee
 apps/vscode/webview-ui/src/App.tsx  1  f1494235431d
-apps/vscode/webview-ui/src/components/ActionMenu.tsx  3  26981645ae83
+apps/vscode/webview-ui/src/components/ActionMenu.tsx  1  ed840cfdab77
 apps/vscode/webview-ui/src/components/ApprovalDialog.tsx  1  cac0a575f01f
 apps/vscode/webview-ui/src/components/ChatMessage.tsx  3  71eee0b5bdc3
 apps/vscode/webview-ui/src/components/CompactionCard.tsx  2  436ba3e91254

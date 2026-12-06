@@ -340,6 +340,44 @@ describe('a release row verdict and probe', () => {
     ).toThrow('partial requires --approved-by');
   });
 
+  test('a closed verdict needs the file-completeness answer and refuses an incomplete port', () => {
+    const rows = registry();
+    setLedgerProbe(rows, releaseFirst, 'grep:releaseOnlySymbol@src/release-only.ts', '2026-12-03');
+
+    expect(() =>
+      setLedgerVerdict(rows, releaseFirst, 'ported', { evidence: 'the port' }, '2026-12-03'),
+    ).toThrow('ported requires the file-completeness result');
+
+    expect(() =>
+      setLedgerVerdict(
+        rows,
+        releaseFirst,
+        'equivalent',
+        {
+          evidence: 'the port',
+          completeness: {
+            ok: false,
+            detail: '1 of 2 files were never carried by this fork',
+            never: [{ status: 'A', path: 'tests/e2e/x.spec.ts' }],
+          },
+        },
+        '2026-12-03',
+      ),
+    ).toThrow('tests/e2e/x.spec.ts');
+
+    setLedgerVerdict(
+      rows,
+      releaseFirst,
+      'ported',
+      {
+        evidence: 'the port',
+        completeness: { ok: true, detail: '2 files, none never carried' },
+      },
+      '2026-12-03',
+    );
+    expect(rows[0]).toMatchObject({ verdict: 'ported' });
+  });
+
   test('a verdict keeps its evidence, its approver and the tags column', () => {
     const rows = registry();
     setLedgerProbe(rows, releaseFirst, 'grep:releaseOnlySymbol@src/release-only.ts', '2026-12-03');
@@ -402,7 +440,30 @@ describe('the release-ledger commands', () => {
     expect(load()[0]?.probe).toBe('grep:releaseOnlySymbol@src/release-only.ts');
   });
 
-  test('--release-set closes the row with its evidence and keeps twelve columns', () => {
+  test('--release-set closes a partial row with its evidence and keeps twelve columns', () => {
+    seed();
+    runCli('--release-probe', releaseFirst, 'grep:releaseOnlySymbol@src/release-only.ts');
+    const result = runCli(
+      '--release-set',
+      releaseFirst,
+      'partial',
+      '--evidence',
+      'the tests/e2e half is not carried',
+      '--approved-by',
+      'fixture audit',
+    );
+
+    expect(result.exitCode).toBe(0);
+    const [row] = load();
+    expect(row).toMatchObject({
+      verdict: 'partial',
+      evidence: 'the tests/e2e half is not carried',
+      approved_by: 'fixture audit',
+    });
+    expect(ledgerRowKeys(row)).toEqual(RELEASE_LEDGER_COLUMNS);
+  });
+
+  test('--release-set refuses to close a row as ported when file completeness cannot be answered', () => {
     seed();
     runCli('--release-probe', releaseFirst, 'grep:releaseOnlySymbol@src/release-only.ts');
     const result = runCli(
@@ -413,10 +474,9 @@ describe('the release-ledger commands', () => {
       'ported in the fixture',
     );
 
-    expect(result.exitCode).toBe(0);
-    const [row] = load();
-    expect(row).toMatchObject({ verdict: 'ported', evidence: 'ported in the fixture' });
-    expect(ledgerRowKeys(row)).toEqual(RELEASE_LEDGER_COLUMNS);
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr.toString()).toContain('no merge base with upstream/main');
+    expect(load()[0]).toMatchObject({ verdict: 'pending' });
   });
 
   test('--release-set refuses a release row that has no probe yet', () => {

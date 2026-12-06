@@ -337,9 +337,11 @@ function releaseVerify(rows) {
     );
   }
 
-  const portedRows = rows.filter((row) => row.verdict === 'ported');
+  const closedRows = rows.filter(
+    (row) => row.verdict === 'ported' || row.verdict === 'equivalent',
+  );
   let completeRows = 0;
-  for (const row of portedRows) {
+  for (const row of closedRows) {
     const result = completenessOf(row.sha);
     if (result.ok) {
       completeRows += 1;
@@ -350,7 +352,7 @@ function releaseVerify(rows) {
     process.stdout.write(`FAIL ${label} completeness: ${result.detail}\n`);
   }
   process.stdout.write(
-    `completeness: ${String(portedRows.length)} ported rows, ${String(completeRows)} carry every file of their commit\n`,
+    `completeness: ${String(closedRows.length)} closed rows, ${String(completeRows)} carry every file of their commit\n`,
   );
 
   for (const { commit, row, via } of coverage.tracked) {
@@ -582,6 +584,33 @@ function report(rows) {
   else process.stdout.write('STATUS: clear\n');
 }
 
+/**
+ * The file-completeness answer a `ported`/`equivalent` closure needs, computed
+ * only after the verdict's own validation has passed.
+ *
+ * `--set` used to write a closed verdict without ever asking whether the fork
+ * carries the PR's files, so a row could read `ported` while whole files were
+ * never carried; `--verify` caught that later, if it ran at all. The write path
+ * now asks the same question, and an unanswerable one (no merge base) refuses
+ * the closure instead of reading as a pass.
+ */
+function closureCompleteness(sha, verdict) {
+  if (verdict !== 'ported' && verdict !== 'equivalent') return;
+  return () => {
+    const fork = loadForkState(ROOT);
+    if (fork === null) {
+      fail(
+        `cannot close ${sha} as ${verdict}: no merge base with upstream/main, so file completeness cannot be answered`,
+      );
+    }
+    try {
+      return runFileCompletenessProbe(ROOT, sha, fork);
+    } catch (error) {
+      fail(`cannot close ${sha} as ${verdict}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+}
+
 function setRow(rows, sha, verdict, options) {
   let row;
   try {
@@ -712,6 +741,7 @@ function main() {
     releaseSetRow(loadReleaseLedger(), sha, verdict, {
       evidence: readOption('--evidence'),
       approvedBy: readOption('--approved-by'),
+      completeness: closureCompleteness(sha, verdict),
     });
     return;
   }
@@ -745,6 +775,7 @@ function main() {
     setRow(rows, sha, verdict, {
       evidence: readOption('--evidence'),
       approvedBy: readOption('--approved-by'),
+      completeness: closureCompleteness(sha, verdict),
     });
     return;
   }

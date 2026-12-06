@@ -373,3 +373,23 @@ apps/kimi-code/test/cli/update/install-lock.test.ts _base/utils/processLiveness
 
 packages/acp-server/src/replay.ts agent/contextMemory/hookParts
 packages/acp-server/test/replay.test.ts agent/contextMemory/hookParts
+
+# 2.9.0 ports (2026-12-05/06) reached for modules the root entry does not
+# re-export. Each keeps the narrow import on purpose:
+#   * rest-oauth.ts reads the oauth protocol schema the same way
+#     routes/oauth.ts already does;
+#   * the feedback upload path keeps _base/utils/proxy beside the existing
+#     node-sdk/src/proxy.ts and remote-control entries, and the desktop test
+#     mocks that exact specifier;
+#   * feedbackUploadTelemetry.test.ts asserts against the upload error classes
+#     feedbackService.ts already reaches for;
+#   * node-sdk/src/config/toml.ts is the SDK's copy of the v1 config layer and
+#     reads the same narrow config modules as kap-server/src/routes/config.ts
+#     and apps/kimi-code/src/cli/v2/validate-config.ts.
+packages/kap-server/src/protocol/rest-oauth.ts app/auth/oauthProtocol
+packages/kap-server/src/services/feedback/feedbackService.ts _base/utils/proxy
+packages/kap-server/test/feedbackUploadTelemetry.test.ts app/auth/feedback/upload
+apps/desktop/src/main/server/feedback-proxy.ts _base/utils/proxy
+apps/desktop/tests/main/server/feedback-proxy.test.ts _base/utils/proxy
+packages/node-sdk/src/config/toml.ts app/config/toml
+packages/node-sdk/src/config/toml.ts app/config/tomlWriteback

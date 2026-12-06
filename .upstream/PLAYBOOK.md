@@ -131,6 +131,19 @@
 | 上游 #5762 加固 managed policy 的执行与跨端状态（`IManagedPolicyService` 的 reload/状态同步、CLI/桌面/KAP 三端的 policy 展示与告警） | 本 fork 完全没有 managed policy：`packages/agent-core-v2/src`、`packages/kap-server/src`、`apps/kimi-code/src` 里都没有 `managedPolicy`/`IManagedPolicyService` 符号，#5748（organization-managed policy and runtime enforcement，136 文件 / 6383 行）整体未搬 | 记为 blocked：#5762 是对 #5748 引入的那套 policy 服务的加固，单独搬只会得到加固一个不存在的服务。要落地需先搬 #5748 |
 | 上游 #5891 增加 worktree 生命周期与用量遥测（`worktreeTelemetry` 测试、`worktree-creation`/`worktree-exit`/`worktree-panel`/`worktree-removal` 四个 TUI controller、桌面 `SessionInfoFolder` 的 worktree 事件） | 本 fork 没有桌面 worktree 会话能力：`packages/app-components/src` 与桌面 renderer 里都没有 worktree 代码，#5091（run sessions in their own git worktrees，230 文件 / 23777 行，228 个触及文件里 101 个在本 fork 不存在）整体未搬 | 记为 blocked：#5891 是对 #5091 那套 worktree 能力的遥测，事件、TUI controller 与桌面面板都不存在。要落地需先搬 #5091 |
 
+| 上游 #5387 把 Bash 运行时与许可证打进 Windows 桌面安装包 | fork 已有自己的按需供给层：`packages/agent-core-v2/src/_base/execEnv/shellPayload.ts` + `shellProvision.ts`，CLI 的 `kimi shells status/provision/download`，`environmentProbe.ts` 的报错文案就指向 `kimi shells provision --bash` | 有意偏离：打包脚本、运行时模块、许可证包与新 CI workflow 都不搬；用户侧缺口是桌面端不会自动 provision，也没有离线安装包内置 bash。台账 #5387 记 partial |
+| 上游 #5557 把统一图标注册表从 app-client 下移到 app-ui（277 个文件） | fork 的注册表留在 `packages/app-client`（111 个 kimi SVG，含 #5557 新增的 check-check.svg 与 feedback.svg） | 有意偏离：只搬图标，不搬注册表位置；要对齐需先决定 app-ui 的 boundary baseline 与它的测试配置 |
+| 上游 #5350 把桌面内置浏览器改造成原生 agent 工具（新增 browser-agent-service / browser-feature / browser-host-contract 等 9 个模块） | fork 保留自己的 browser-mcp 架构（browser-agent-control 等 17 个文件已搬） | 有意偏离：9 个 browser-* 模块不搬，台账 #5350 记 partial |
+| 上游 #5721 打开模型菜单时按 host 刷新 provider 目录并做 host 前缀失败去重 | 依赖 #5732 的 client api singleton 拆分，该 PR 在本 fork 记为 not-applicable | 只搬非 host 半边（Composer 打开时刷新、openModelPicker 交给已注册的 quick menu handler）；host 半边不搬 |
+| 上游 #5541 收敛 loop llm requester 并统一 provider（258 个文件） | fork 缺 autoReview/sessionReviewService、session/tokenCounting/tokens、wire/message 与一批 provider-catalog 测试，共 20 个文件 | 部分落地：台账 #5541 记 partial，缺的 20 个文件在 evidence 里逐条列出 |
+| 上游 #5236 让 loop turn 跑在独立状态机上并新增 `packages/core/src/loop/turn/{contract,create-turn,hook,index}.ts`；#5672 的 envelope stamp 与 #5673 的未应答工具调用裁剪都落在这些 turn 模块上 | fork 的 loop 状态机在 `packages/core/src/loop`（create-loop、loop-actor、state、request、record、guards、hook），没有 `turn/` 子目录；agent loop service 走自己的适配层 | 有意偏离：`loop/turn/*` 与 `live.ts` 不搬，#5672/#5673 因此没有落点；三行都记 partial |
+| 上游 #5674 新增 `agent/loop/coreLoopEvent.ts`，在 agent bus 上立即发布 enriched core loop 事件 | fork 没有这个模块，enriched 事件不在 agent bus 上发布 | 部分落地：journal、loopService、turnProjection 等 11 个文件已搬，coreLoopEvent 及其测试不搬 |
+| 上游 #5663 让 sidebar 的组织与 onboarding 在多窗口间共享 | fork 未搬（台账 pending） | 它是 #5767（ui_preferences 事件投递）的上游层；#5767 记 blocked，要落地需先搬 #5663 |
+| 上游 VS Code 扩展宿主里的用户可见文案与日志都是硬编码英文 | fork 给扩展宿主加了 `apps/vscode/src/i18n`（en/zh + `t()`）：C1 文案走 `t()`，C4 日志改成结构化诊断码（如 `auth.region.refresh.afterLogin`） | 端口带进来的硬编码串会顶破 `scripts/no-hardcoded-prose-baseline.txt`（shrink-only）；搬扩展宿主代码时按这个形状改，webview 侧仍用 `@/i18n` |
+| 上游（vitest）用例常用 `vi.useFakeTimers()` + `runAllTimers()` 驱动重试与流链路 | Bun 的 `jest.useFakeTimers()` 驱动不了「真实 fs I/O → `node:timers/promises` 退避 → 文件流 `finished()`」这条链，整文件会挂死 | 翻译规则：这类用例不装 fake timers，直接吃真实退避（`sessionExport.test.ts` 31 pass / 11.5s）；只驱动纯微任务链时用 `#test/helpers/waitFor` 的 `advanceTimersByTimeAsync` |
+| 上游包内直接深引 engine 的窄模块 | fork 的 `check:deep-imports` 只放行三类形状（type-only、DI 标识符、根入口已再导出），其余必须在 `packages/agent-core-v2/scripts/deep-import-baseline.txt` 登记并写明理由 | 端口带进来的深引（`_base/utils/proxy`、`app/auth/oauthProtocol`、`app/config/toml` 等）按先例登记；根入口已再导出的（sameDir、IConfigService、ToolResultEvent 等）必须改根导入 |
+| 上游测试常把上报的 cwd 与 `process.cwd()` 直接比较 | fork 的 #5662 让本地目录在 Windows 上以正斜杠上报 | 翻译规则：断言上报路径时用 `process.cwd().replaceAll('\\', '/')`，否则 Windows 下红（klient conformance 曾因此红） |
+
 ## 每条的落地顺序
 
 1. `git show <sha>` 读上游改动

@@ -572,6 +572,21 @@ export function setLedgerVerdict(rows, sha, verdict, options, today) {
   if (verdict === 'not-applicable' && !approvedBy) {
     throw new Error('not-applicable requires --approved-by');
   }
+  if (verdict === 'ported' || verdict === 'equivalent') {
+    const completeness =
+      typeof options.completeness === 'function' ? options.completeness() : options.completeness;
+    if (completeness === undefined) {
+      throw new Error(`${verdict} requires the file-completeness result of the PR`);
+    }
+    if (!completeness.ok) {
+      const never = (completeness.never ?? []).map((entry) => entry.path);
+      throw new Error(
+        `${verdict} needs every file of the PR: ${completeness.detail}` +
+          (never.length > 0 ? ` (${never.join(', ')})` : '') +
+          '; carry the files, allowlist them, or record the row as partial',
+      );
+    }
+  }
   row.verdict = verdict;
   row.evidence = evidence;
   row.approved_by = approvedBy ?? row.approved_by;
