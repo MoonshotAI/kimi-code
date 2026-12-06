@@ -14,7 +14,7 @@ import {
   IProjectService,
 } from '@moonshot-ai/agent-core-v2';
 
-import { createGitWorktree } from '@moonshot-ai/testkit/fixtures';
+import { createGitWorktree, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 
 import { createKimiHarness, SDKRpcClientV2 } from '#/index';
 import type { KimiError } from '#/index';
@@ -222,8 +222,8 @@ describe('KimiHarness.listSessions', () => {
     try {
       const mainSession = await harness.createSession({ id: 'ses_project_main', workDir: main });
       const wtSession = await harness.createSession({ id: 'ses_project_wt', workDir: worktree });
-      expect(mainSession.summary?.projectWorkDir).toBe(main);
-      expect(wtSession.summary?.projectWorkDir).toBe(main);
+      expect(mainSession.summary?.projectWorkDir).toBe(slashPathOf(main));
+      expect(wtSession.summary?.projectWorkDir).toBe(slashPathOf(main));
 
       expect((await harness.listSessions({ workDir: worktree })).map((item) => item.id)).toEqual(['ses_project_wt']);
       expect((await harness.listSessions({ workDir: main })).map((item) => item.id)).toEqual(['ses_project_main']);
@@ -231,8 +231,8 @@ describe('KimiHarness.listSessions', () => {
       const fromWorktree = await harness.listSessions({ workDir: worktree, scope: 'project' });
       const fromMain = await harness.listSessions({ workDir: main, scope: 'project' });
       const expected = [
-        { id: 'ses_project_main', projectWorkDir: main },
-        { id: 'ses_project_wt', projectWorkDir: main },
+        { id: 'ses_project_main', projectWorkDir: slashPathOf(main) },
+        { id: 'ses_project_wt', projectWorkDir: slashPathOf(main) },
       ];
       expect(
         fromWorktree.map(({ id, projectWorkDir }) => ({ id, projectWorkDir })).toSorted((a, b) => a.id.localeCompare(b.id)),

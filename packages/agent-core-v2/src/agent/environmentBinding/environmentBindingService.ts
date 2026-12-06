@@ -1,5 +1,6 @@
 import type { IDisposable } from '#/_base/di/lifecycle';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
+import { sameDir } from '#/_base/utils/workdir-slug';
 import { Emitter } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
 import { loadAgentsMdDetailed } from '#/agent/profile/context';
@@ -258,14 +259,16 @@ export class AgentEnvironmentBindingService implements IAgentEnvironmentBindingS
           isHostFsNotFound(error) || isHostFsNotDirectory(error) ? 'missing' : 'unknown',
       );
       if (state === 'unknown') return undefined;
+      const disclosedMissing = context.lastDisclosure?.missingCwd;
+      const alreadyDisclosed = disclosedMissing !== undefined && sameDir(disclosedMissing, cwd);
       if (state === 'present') {
-        if (context.lastDisclosure?.missingCwd !== cwd) return undefined;
+        if (!alreadyDisclosed) return undefined;
         return {
           content: `The working directory \`${cwd}\` is available again.`,
           disclosure: {},
         };
       }
-      if (context.lastDisclosure?.missingCwd === cwd) return undefined;
+      if (alreadyDisclosed) return undefined;
       return {
         content: `The working directory \`${cwd}\` no longer exists.`,
         disclosure: { missingCwd: cwd },

@@ -48,6 +48,14 @@ export function toAbsoluteDir(path: string): AbsoluteDir | undefined {
   return trimmed as AbsoluteDir;
 }
 
+const WIN_DEVICE_PATH = /^\\\\[?.]\\/;
+
+export function normalizeDir(path: string): string {
+  if (WIN_DEVICE_PATH.test(path)) return path;
+  const slashed = WIN_SHAPED.test(path) ? path.replaceAll('\\', '/') : path;
+  return slashed.replace(/(?<=[^/:])\/+$/, '');
+}
+
 export function sameDir(a: string, b: string): boolean {
   return dirKey(a) === dirKey(b);
 }

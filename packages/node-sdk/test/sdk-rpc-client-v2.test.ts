@@ -27,7 +27,7 @@ import { basename, dirname, relative, win32 } from 'node:path';
 import { join } from 'pathe';
 import { promisify } from 'node:util';
 
-import { createGitRepository, createGitWorktree, type GitWorktreeLayout } from '@moonshot-ai/testkit/fixtures';
+import { createGitRepository, createGitWorktree, slashPathOf, type GitWorktreeLayout } from '@moonshot-ai/testkit/fixtures';
 import { createFakeModel, say } from '@moonshot-ai/testkit/model';
 
 import {
@@ -338,7 +338,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       environmentCwd: sessionDir,
     });
     try {
-      expect(await session.getEnvironment()).toEqual({ environmentId: 'local', cwd: sessionDir });
+      expect(await session.getEnvironment()).toEqual({ environmentId: 'local', cwd: slashPathOf(sessionDir) });
     } finally {
       await harness.close();
     }
@@ -621,7 +621,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
     try {
       await created.close();
       const restored = await harness.resumeSession({ id: created.id });
-      expect(await restored.getEnvironment()).toEqual({ environmentId: 'local', cwd: sessionDir });
+      expect(await restored.getEnvironment()).toEqual({ environmentId: 'local', cwd: slashPathOf(sessionDir) });
     } finally {
       await harness.close();
     }
@@ -2712,7 +2712,7 @@ key = "${titleOAuthRef.key}"
         dirsReminders()[0]?.content
           .map((part) => (part.type === 'text' ? part.text : ''))
           .join(''),
-      ).toContain(`Added directories: ${extraDir}.`);
+      ).toContain(`Added directories: ${slashPathOf(extraDir)}.`);
 
       const secondReloadDirs = jest.spyOn(currentProgram().dirs, 'reload');
       await client.reloadSession({ sessionId: 'ses_dirs_reload' });
@@ -2780,7 +2780,7 @@ key = "${titleOAuthRef.key}"
       expect(reminders).toHaveLength(1);
       expect(
         reminders[0]?.content.map((part) => (part.type === 'text' ? part.text : '')).join(''),
-      ).toContain(`Added directories: ${extraDir}.`);
+      ).toContain(`Added directories: ${slashPathOf(extraDir)}.`);
     } finally {
       await client.close();
     }

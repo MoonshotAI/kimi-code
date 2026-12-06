@@ -1,7 +1,7 @@
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
-import { resolveEffectiveWorkspaceRoots } from '#/session/workspaceContext/workspaceRoots';
+import { normalizeSessionDirs } from '#/session/workspaceContext/workspaceRoots';
 
 import { CHILD_SESSION_KIND, CHILD_SESSION_KIND_KEY, type SessionSummary } from './sessionIndex';
 import { SESSION_INDEX_DIRTY_DIR } from './sessionIndexDirtyJournal';
@@ -259,22 +259,22 @@ export async function readSessionSummary(
   const originalCwd = recoverCwd(meta);
   const environmentId =
     typeof meta['environmentId'] === 'string' ? meta['environmentId'] : LOCAL_ENVIRONMENT_ID;
-  const environmentCwd =
-    typeof meta['environmentCwd'] === 'string' ? meta['environmentCwd'] : undefined;
+  const placement = normalizeSessionDirs({
+    cwd: originalCwd,
+    environmentId,
+    environmentCwd:
+      typeof meta['environmentCwd'] === 'string' ? meta['environmentCwd'] : undefined,
+  });
   const cwd =
-    primaryDir === undefined || environmentId !== LOCAL_ENVIRONMENT_ID
-      ? originalCwd
-      : resolveEffectiveWorkspaceRoots(
-          { workspaceId, cwd: originalCwd ?? primaryDir },
-          { environmentId, cwd: environmentCwd },
-          { ISessionProjectInfo: { [workspaceId]: primaryDir }, additionalDirs: [] },
-        ).workDir;
+    environmentId !== LOCAL_ENVIRONMENT_ID
+      ? placement.cwd
+      : (placement.environmentCwd ?? primaryDir ?? placement.cwd);
   return buildSessionSummary({
     id: sessionId,
     workspaceId,
     cwd,
     environmentId: typeof meta['environmentId'] === 'string' ? meta['environmentId'] : undefined,
-    environmentCwd,
+    environmentCwd: placement.environmentCwd,
     title: typeof meta['title'] === 'string' ? meta['title'] : undefined,
     lastPrompt: typeof meta['lastPrompt'] === 'string' ? meta['lastPrompt'] : undefined,
     createdAt: parseTime(meta['createdAt']),

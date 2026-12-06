@@ -856,4 +856,11 @@ describe('filterSessionSummariesByCwd', () => {
     expect(filterSessionSummariesByCwd(items, '/x').map((s) => s.id)).toEqual(['a', 'b']);
     expect(filterSessionSummariesByCwd(items, '/y').map((s) => s.id)).toEqual(['b', 'c']);
   });
+
+  it('matches a session directory however the editor spells it', () => {
+    const items = [summary('a', 'C:/Users/me/app'), summary('b', 'C:/Users/me/app-fix'), summary('c', '/x')];
+    expect(filterSessionSummariesByCwd(items, 'C:\\Users\\me\\app').map((s) => s.id)).toEqual(['a']);
+    expect(filterSessionSummariesByCwd(items, 'c:\\users\\me\\app\\').map((s) => s.id)).toEqual(['a']);
+    expect(filterSessionSummariesByCwd(items, '/x/').map((s) => s.id)).toEqual(['c']);
+  });
 });

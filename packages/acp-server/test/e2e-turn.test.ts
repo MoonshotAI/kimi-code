@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { FAKE_MCP_SERVER } from '@moonshot-ai/testkit/fixtures';
+import { FAKE_MCP_SERVER, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import {
   RequestError,
   type NewSessionResponse,
@@ -1229,7 +1229,7 @@ describe('acp-server builtin slash commands (local execution, no LLM turn)', () 
     expect(chunk).toContain(`Session: ${sessionId}`);
     expect(chunk).toContain('Model: fake');
     expect(chunk).toContain('Mode: default');
-    expect(chunk).toContain(`Working directory: ${homeDir}`);
+    expect(chunk).toContain(`Working directory: ${slashPathOf(homeDir!)}`);
     expect(model!.requests().length).toBe(0);
   }, 30_000);
 

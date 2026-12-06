@@ -18,6 +18,7 @@ import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 import { mappingHostFs } from './helpers/mappingHostFs';
 import { removeTempHome } from './helpers/tempHome';
 import { waitForAssertion } from './helpers/waitFor';
+import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 
 interface Envelope<T> {
   code: number;
@@ -1166,7 +1167,7 @@ describe('server-v2 /api/v1 fs routes', () => {
     expect(body.code).toBe(0);
     expect(body.data.items.map((i) => i.path)).toContain('kappa.ts');
 
-    const workAliases = new Set([work!, await realpath(work!)]);
+    const workAliases = new Set([work!, await realpath(work!)].map(slashPathOf));
     expect((await listWorkspaces()).some((w) => workAliases.has(w.root))).toBe(false);
     expect(
       server!.core.accessor

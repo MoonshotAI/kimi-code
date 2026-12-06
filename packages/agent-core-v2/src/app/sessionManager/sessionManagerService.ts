@@ -1,7 +1,7 @@
 import { dirname } from 'node:path';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
-import { sameDir } from '#/_base/utils/workdir-slug';
+import { normalizeDir, sameDir } from '#/_base/utils/workdir-slug';
 import { ScopeActivation, registerScopedService, type ISessionScopeHandle } from '#/_base/di/scope';
 import { Emitter, type Event, type IWaitUntil } from '#/_base/event';
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
@@ -121,17 +121,20 @@ export class SessionManager implements ISessionManager {
     const opened = await this.openCreation(options);
     try {
       const effective =
-        opened.environmentId === undefined && opened.environmentCwd === undefined
+        opened.environmentId === undefined &&
+        opened.environmentCwd === undefined &&
+        opened.workDir === options.workDir
           ? options
           : {
               ...options,
+              workDir: opened.workDir,
               environmentId: opened.environmentId,
               environmentCwd: opened.environmentCwd,
             };
       const create = async () => {
         const entry = await this.controllerForWorkspace({
           workspaceId: opened.workspaceId,
-          root: options.workDir,
+          root: opened.workDir,
         });
         return this.runControllerOperation(entry, (controller) => controller.create(effective));
       };
@@ -169,9 +172,9 @@ export class SessionManager implements ISessionManager {
               },
             );
           }
-          const canonicalWorkDir = await this.hostFs
-            .realpath(options.workDir)
-            .catch(() => options.workDir);
+          const canonicalWorkDir = normalizeDir(
+            await this.hostFs.realpath(options.workDir).catch(() => options.workDir),
+          );
           const environmentCwd = sameDir(canonicalWorkDir, targetLease.instance.root)
             ? undefined
             : canonicalWorkDir;
@@ -195,18 +198,24 @@ export class SessionManager implements ISessionManager {
         : await this.environmentDeclarations.declarations();
     const environmentId = options.environmentId ?? declarations?.defaultId;
     const remote = environmentId !== undefined && environmentId !== LOCAL_ENVIRONMENT_ID;
-    if (options.workDir !== undefined && !remote) await this.assertUsableWorkDir(options.workDir);
+    const workDir =
+      remote || options.workDir === undefined ? options.workDir : normalizeDir(options.workDir);
+    if (workDir !== undefined && !remote) await this.assertUsableWorkDir(workDir);
     const lease = await this.workspaces.acquire(
       options.workspaceId === undefined
-        ? { root: options.workDir }
-        : { workspaceId: options.workspaceId, root: options.workDir },
+        ? { root: workDir }
+        : { workspaceId: options.workspaceId, root: workDir },
     );
     try {
       if (!remote) {
         return {
           workspaceId: lease.instance.id,
+          workDir,
           environmentId,
-          environmentCwd: options.environmentCwd,
+          environmentCwd:
+            options.environmentCwd === undefined
+              ? undefined
+              : normalizeDir(options.environmentCwd),
           lease,
         };
       }
@@ -230,6 +239,7 @@ export class SessionManager implements ISessionManager {
       }
       return {
         workspaceId: lease.instance.id,
+        workDir,
         environmentId,
         environmentCwd: declared === undefined ? cwd : normalizeRemoteCwd(cwd),
         lease,
@@ -371,8 +381,12 @@ export class SessionManager implements ISessionManager {
     sessionId: string,
     destination: { readonly workspaceId: string; readonly root: string },
   ): Promise<ISessionScopeHandle> {
+    const normalizedDestination = {
+      ...destination,
+      root: normalizeDir(destination.root),
+    };
     return this.serializeLifecycle(sessionId, async () => {
-      await this.assertUsableWorkDir(destination.root);
+      await this.assertUsableWorkDir(normalizedDestination.root);
       const source = await this.controllerForSession(sessionId);
       if (source === undefined)
         throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${sessionId} does not exist`);
@@ -381,7 +395,10 @@ export class SessionManager implements ISessionManager {
         if (handle === undefined)
           throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${sessionId} does not exist`);
         const context = handle.accessor.get(ISessionContext);
-        if (context.workspaceId === destination.workspaceId && context.cwd === destination.root)
+        if (
+          context.workspaceId === normalizedDestination.workspaceId &&
+          context.cwd === normalizedDestination.root
+        )
           return handle;
         if (await this.retained(handle))
           throw new Error2(
@@ -418,9 +435,9 @@ export class SessionManager implements ISessionManager {
               ErrorCodes.REQUEST_INVALID,
               'Session storage does not support atomic directory moves',
             );
-          const target = await this.controllerForWorkspace(destination);
+          const target = await this.controllerForWorkspace(normalizedDestination);
           return await this.runControllerOperation(target, async (targetController) => {
-            const targetScope = `${this.bootstrap.scope('sessions')}/${destination.workspaceId}/${sessionId}`;
+            const targetScope = `${this.bootstrap.scope('sessions')}/${normalizedDestination.workspaceId}/${sessionId}`;
             const targetPath = this.storage.pathFor(targetScope, '');
             if (targetPath === undefined)
               throw new Error2(
@@ -450,12 +467,12 @@ export class SessionManager implements ISessionManager {
               moved = true;
               const updated = {
                 ...metadata,
-                cwd: destination.root,
+                cwd: normalizedDestination.root,
                 environmentCwd: undefined,
                 updatedAt: Date.now(),
               };
               await this.docs.set(targetScope, 'state.json', encodeSessionMeta(updated));
-              this.mirror.record({ ...updated, workspaceId: destination.workspaceId });
+              this.mirror.record({ ...updated, workspaceId: normalizedDestination.workspaceId });
               await this.mirror.drain();
               const result = await targetController.resume(sessionId);
               if (result === undefined) throw new Error('Moved session could not be restored');
@@ -473,7 +490,7 @@ export class SessionManager implements ISessionManager {
                       new EnvironmentSetBinding({
                         agentId,
                         environmentId: LOCAL_ENVIRONMENT_ID,
-                        cwd: destination.root,
+                        cwd: normalizedDestination.root,
                       }),
                     );
                 }
@@ -485,7 +502,7 @@ export class SessionManager implements ISessionManager {
                   `${JSON.stringify({
                     sessionId,
                     sessionDir: targetPath,
-                    workDir: destination.root,
+                    workDir: normalizedDestination.root,
                   })}\n`,
                 ),
                 { durable: true },

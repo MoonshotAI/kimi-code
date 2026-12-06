@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 
 import { LockFile } from '@moonshot-ai/minidb';
+import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 
@@ -19,7 +20,7 @@ import {
 } from '#/_base/di/scope';
 import { createScopedTestHost, stubPair } from '#/_base/di/test';
 import { ILogService } from '#/_base/log/log';
-import { encodeWorkDirKey, workspaceRootKey } from '#/_base/utils/workdir-slug';
+import { encodeWorkDirKey, normalizeDir, workspaceRootKey } from '#/_base/utils/workdir-slug';
 import { ErrorCodes, Error2 } from '#/errors';
 import { HostFileSystem } from '#/os/backends/host/hostFsService';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
@@ -261,7 +262,7 @@ describe('WorkspaceService (file-backed)', () => {
     expect(published[2]?.payload).toMatchObject({ workspace: { id: created.id, name: 'renamed' } });
     expect(published[3]?.payload).toEqual({
       workspaceId: created.id,
-      root: homeDir,
+      root: slashPathOf(homeDir),
       workspace: { ...created, name: 'renamed', lastOpenedAt: expect.any(Number) },
     });
   });
@@ -297,7 +298,7 @@ describe('WorkspaceService (file-backed)', () => {
       [encodeWorkDirKey(workA), encodeWorkDirKey(workB)].toSorted(),
     );
     const a = list.find((w) => w.id === encodeWorkDirKey(workA));
-    expect(a?.root).toBe(workA);
+    expect(a?.root).toBe(slashPathOf(workA));
     expect(a?.name).toBe('proj-a');
 
     expect((await restart().list()).map((w) => w.id).toSorted()).toEqual(
@@ -496,7 +497,7 @@ describe('WorkspaceService (file-backed)', () => {
   it('registers a missing directory best-effort on resolveImplicit', async () => {
     const missing = join(homeDir, 'never-created');
     const ws = await build().resolveImplicit(missing);
-    expect(ws.root).toBe(missing);
+    expect(ws.root).toBe(slashPathOf(missing));
     expect((await build().list()).map((w) => w.id)).toEqual([ws.id]);
   });
 
@@ -515,7 +516,7 @@ describe('WorkspaceService (file-backed)', () => {
     const link = join(homeDir, 'link-root');
     await fsp.symlink(real, link, 'dir');
     const ws = await build().resolveImplicit(link);
-    expect(ws.root).toBe(link);
+    expect(ws.root).toBe(slashPathOf(link));
     expect(ws.id).toBe(encodeWorkDirKey(link));
   });
 
@@ -524,7 +525,7 @@ describe('WorkspaceService (file-backed)', () => {
     await fsp.writeFile(file, 'hi', 'utf8');
     const child = join(file, 'child');
     const ws = await build().resolveImplicit(child);
-    expect(ws.root).toBe(child);
+    expect(ws.root).toBe(slashPathOf(child));
   });
 
   it('collapses duplicate registered entries for the same root, preferring the canonical id', async () => {
@@ -543,7 +544,7 @@ describe('WorkspaceService (file-backed)', () => {
     });
 
     const list = await build().list();
-    const matches = list.filter((w) => w.root === root);
+    const matches = list.filter((w) => w.root === slashPathOf(root));
     expect(matches).toHaveLength(1);
     expect(matches[0]?.id).toBe(canonicalId);
   });
@@ -557,14 +558,14 @@ describe('WorkspaceService (file-backed)', () => {
 
     expect(cased.id).toBe(first.id);
     expect(slashed.id).toBe(first.id);
-    expect(cased.root).toBe('C:\\Users\\Foo\\Proj');
+    expect(cased.root).toBe('C:/Users/Foo/Proj');
     expect(cased.name).toBe(first.name);
     expect(cased.lastOpenedAt).toBeGreaterThanOrEqual(first.lastOpenedAt);
     expect(await registry.list()).toHaveLength(1);
 
     const reloaded = await restart().list();
     expect(reloaded).toHaveLength(1);
-    expect(reloaded[0]?.root).toBe('C:\\Users\\Foo\\Proj');
+    expect(reloaded[0]?.root).toBe('C:/Users/Foo/Proj');
   });
 
   it('merges legacy entries whose roots differ only by casing, preferring the canonical id', async () => {
@@ -586,7 +587,7 @@ describe('WorkspaceService (file-backed)', () => {
     const list = await build().list();
     expect(list).toHaveLength(1);
     expect(list[0]?.id).toBe(canonicalId);
-    expect(list[0]?.root).toBe(lowerRoot);
+    expect(list[0]?.root).toBe('c:/users/foo/proj');
   });
 
   it('rebuild folds session-index workDir variants into one workspace', async () => {
@@ -632,6 +633,15 @@ describe('WorkspaceService (file-backed)', () => {
     expect((await restart().list()).map((w) => w.id).toSorted()).toEqual(
       [implicit.id, created.id].toSorted(),
     );
+  });
+
+  it('create stores the root in normalized form whatever the request spelling', async () => {
+    const registry = build();
+
+    const created = await registry.create({ root: `${homeDir}/`, name: 'proj' });
+
+    expect(created.root).toBe(slashPathOf(homeDir));
+    expect((await restart().list()).find((w) => w.id === created.id)?.root).toBe(slashPathOf(homeDir));
   });
 
   it('create dedupes retries by idempotency key across restarts', async () => {
@@ -823,15 +833,15 @@ describe('WorkspaceService (file-backed)', () => {
     const promoted = await registry.setPrimary(created.id, extraA);
     expect(promoted?.id).toBe(created.id);
     expect(promoted?.root).toBe(posix(extraA));
-    expect(promoted?.additionalDirs).toEqual([homeDir, posix(extraB)]);
+    expect(promoted?.additionalDirs).toEqual([slashPathOf(homeDir), posix(extraB)]);
 
     const saved = await readRegistry();
     expect(saved.workspaces[created.id]?.root).toBe(posix(extraA));
-    expect((await restart().get(created.id))?.additionalDirs).toEqual([homeDir, posix(extraB)]);
+    expect((await restart().get(created.id))?.additionalDirs).toEqual([slashPathOf(homeDir), posix(extraB)]);
 
     const noop = await registry.setPrimary(created.id, extraA);
     expect(noop?.root).toBe(posix(extraA));
-    expect(noop?.additionalDirs).toEqual([homeDir, posix(extraB)]);
+    expect(noop?.additionalDirs).toEqual([slashPathOf(homeDir), posix(extraB)]);
   });
 
   it('setPrimary carries the trust record of a managed project to its new primary', async () => {
@@ -887,7 +897,7 @@ describe('WorkspaceService (file-backed)', () => {
     storage.failingKey = 'projects.json';
     await expect(registry.setPrimary(project.id, promoted)).rejects.toThrow('injected write failure');
 
-    expect((await readRegistry()).workspaces[project.id]?.root).toBe(original);
+    expect((await readRegistry()).workspaces[project.id]?.root).toBe(slashPathOf(original));
     expect(await trustStoreFor(new FileStorageService(homeDir)).forRoot(promoted).get()).toBe(false);
   });
 
@@ -929,7 +939,7 @@ describe('WorkspaceService (file-backed)', () => {
       code: ErrorCodes.WORKSPACE_PRIMARY_IMMUTABLE,
     });
     expect(await fsp.readFile(join(homeDir, 'projects.json'), 'utf8')).toBe(before);
-    expect(await registry.update(implicit.id, { name: 'renamed' })).toMatchObject({ name: 'renamed', root: homeDir });
+    expect(await registry.update(implicit.id, { name: 'renamed' })).toMatchObject({ name: 'renamed', root: slashPathOf(homeDir) });
   });
 
   it('setPrimary rejects a path outside the dir set, a missing path, or an unknown id', async () => {
@@ -1349,7 +1359,7 @@ describe('implicit project resolution', () => {
     expect(await fsp.readFile(join(homeDir, 'projects.json'), 'utf8')).toBe(before);
 
     const resolved = await registry.resolveImplicit(worktree);
-    expect(resolved).toMatchObject({ id: encodeWorkDirKey(worktree), root: worktree });
+    expect(resolved).toMatchObject({ id: encodeWorkDirKey(worktree), root: slashPathOf(worktree) });
   });
 
   it('counts a session in a Windows casing alias bucket as the own project holding sessions', async () => {
@@ -1375,7 +1385,7 @@ describe('implicit project resolution', () => {
 
     const resolved = await build().resolveImplicit(original);
 
-    expect(resolved).toMatchObject({ id, root: moved });
+    expect(resolved).toMatchObject({ id, root: slashPathOf(moved) });
   });
 
   it('keeps worktrees and subdirectories out of a project whose primary an older version moved out of their repository', async () => {
@@ -1387,10 +1397,10 @@ describe('implicit project resolution', () => {
     const registry = build();
 
     for (const dir of [worktree, subdir]) {
-      expect(await registry.resolveImplicit(dir)).toMatchObject({ id: encodeWorkDirKey(dir), root: dir });
+      expect(await registry.resolveImplicit(dir)).toMatchObject({ id: encodeWorkDirKey(dir), root: slashPathOf(dir) });
     }
-    expect(await registry.resolveImplicit(main)).toMatchObject(moved);
-    expect(await registry.resolveImplicit(lab.dir('other', 'src'))).toMatchObject(moved);
+    expect(await registry.resolveImplicit(main)).toMatchObject({ ...moved, root: slashPathOf(moved.root) });
+    expect(await registry.resolveImplicit(lab.dir('other', 'src'))).toMatchObject({ ...moved, root: slashPathOf(moved.root) });
   });
 
   it('sends a deleted worktree project to the main checkout and revives it for its old sessions', async () => {
@@ -1407,7 +1417,7 @@ describe('implicit project resolution', () => {
     expect((await registry.resolveImplicit(worktree)).id).toBe(encodeWorkDirKey(main));
 
     const revived = await registry.reviveImplicit(worktreeId, worktree);
-    expect(revived).toMatchObject({ id: worktreeId, root: worktree, kind: 'implicit' });
+    expect(revived).toMatchObject({ id: worktreeId, root: slashPathOf(worktree), kind: 'implicit' });
     expect((await readRegistry()).deleted_workspace_ids).toEqual([]);
   });
 
@@ -1446,9 +1456,9 @@ describe('implicit project resolution', () => {
     await registry.delete(id);
     await fsp.rm(main, { recursive: true });
 
-    expect(await registry.reviveImplicit(id, subdir)).toMatchObject({ id, root: main, kind: 'implicit' });
+    expect(await registry.reviveImplicit(id, subdir)).toMatchObject({ id, root: slashPathOf(main), kind: 'implicit' });
     expect((await readRegistry()).deleted_workspace_ids).toEqual([]);
-    expect(await registry.reviveImplicit(windowsId, 'C:\\code\\app\\src')).toMatchObject({ id: windowsId, root: 'C:\\code\\app' });
+    expect(await registry.reviveImplicit(windowsId, 'C:\\code\\app\\src')).toMatchObject({ id: windowsId, root: 'C:/code/app' });
   });
 
   it('never registers a worktree project from grouped session-index lines on restart', async () => {
@@ -1482,8 +1492,8 @@ describe('implicit project resolution', () => {
     expect(rebuilt.map((ws) => [ws.id, ws.root]).toSorted()).toEqual(
       [
         [mainId, real(main)],
-        [literalId, other.main],
-        [legacyWorktreeId, other.worktree],
+        [literalId, slashPathOf(other.main)],
+        [legacyWorktreeId, slashPathOf(other.worktree)],
         [encodeWorkDirKey('/gone/app'), '/gone/app'],
       ].toSorted(),
     );
@@ -1516,7 +1526,7 @@ describe('implicit project resolution', () => {
 
     const resolved = await build(new HostFileSystem(), undefined, home).resolveImplicit(notes);
 
-    expect(resolved).toMatchObject({ id: encodeWorkDirKey(notes), root: notes });
+    expect(resolved).toMatchObject({ id: encodeWorkDirKey(notes), root: slashPathOf(notes) });
   });
 
   it('keeps a directory under an empty .git directory on its own project', async () => {
@@ -1525,7 +1535,7 @@ describe('implicit project resolution', () => {
 
     const resolved = await build().resolveImplicit(subdir);
 
-    expect(resolved).toMatchObject({ id: encodeWorkDirKey(subdir), root: subdir });
+    expect(resolved).toMatchObject({ id: encodeWorkDirKey(subdir), root: slashPathOf(subdir) });
     expect(tracked).toEqual([{ event: 'project_locate_degraded', properties: { reason: 'unreadable-dotgit' } }]);
   });
 
@@ -1580,7 +1590,7 @@ describe('implicit project resolution', () => {
     const { main, worktree } = repository();
     const registry = build(new HostFileSystem(), undefined, home);
 
-    expect((await registry.resolveImplicit(notes)).root).toBe(notes);
+    expect((await registry.resolveImplicit(notes)).root).toBe(slashPathOf(notes));
     expect(await registry.acceptsWorkDir({ root: home }, notes)).toBe(false);
     expect((await registry.resolveImplicit(worktree)).root).toBe(real(main));
     expect(await registry.acceptsWorkDir({ root: real(main) }, worktree)).toBe(true);
@@ -1757,7 +1767,7 @@ describe('projects.json migration and patch', () => {
 
     expect((await build().list()).map((workspace) => workspace.id)).toEqual([id]);
     const migrated = await readProjects();
-    expect(migrated.projects[id]?.root).toBe(workDir);
+    expect(migrated.projects[id]?.root).toBe(slashPathOf(workDir));
     expect(migrated.deleted_project_ids).toEqual([]);
   });
 
@@ -2047,7 +2057,56 @@ describe('projects.json migration and patch', () => {
       persistence.dispose();
     }
   });
+
+  it('reads Windows roots and directories written with backslashes in forward-slash form and saves them that way', async () => {
+    const id = encodeWorkDirKey('C:\\Users\\me\\notes');
+    await writeProjects({
+      schema_version: 2,
+      projects: {
+        [id]: {
+          root: 'C:\\Users\\me\\notes',
+          name: 'notes',
+          kind: 'implicit',
+          additional_dirs: ['D:\\shared\\docs'],
+          created_at: '2026-01-01T00:00:00.000Z',
+          last_opened_at: '2026-01-01T00:00:00.000Z',
+        },
+      },
+      deleted_project_ids: [],
+    });
+    const persistence = createPersistence();
+    try {
+      expect((await persistence.load())?.workspaces.map(({ id: projectId, root, additionalDirs }) => ({ id: projectId, root, additionalDirs }))).toEqual([
+        { id, root: 'C:/Users/me/notes', additionalDirs: ['D:/shared/docs'] },
+      ]);
+      await persistence.update((catalog) => ({
+        ...catalog,
+        workspaces: catalog.workspaces.map((workspace) => ({ ...workspace, lastOpenedAt: workspace.lastOpenedAt + 1 })),
+      }));
+      expect((await readProjects()).projects[id]).toMatchObject({ root: 'C:/Users/me/notes', additional_dirs: ['D:/shared/docs'] });
+    } finally {
+      persistence.dispose();
+    }
+  });
 });
+});
+
+describe('normalizeDir', () => {
+  it.each([
+    ['C:\\Users\\Me\\app\\', 'C:/Users/Me/app'],
+    ['c:\\users\\me\\app', 'c:/users/me/app'],
+    ['C:\\', 'C:/'],
+    ['\\\\server\\share\\app', '//server/share/app'],
+    ['\\\\?\\C:\\Users\\Me\\app\\', '\\\\?\\C:\\Users\\Me\\app\\'],
+    ['\\\\?\\UNC\\server\\share\\app', '\\\\?\\UNC\\server\\share\\app'],
+    ['\\\\.\\C:\\Users\\Me\\app', '\\\\.\\C:\\Users\\Me\\app'],
+    ['/home/me/app/', '/home/me/app'],
+    ['/', '/'],
+    ['/home/me/odd\\name', '/home/me/odd\\name'],
+  ])('stores %s as %s without changing the project id it maps to', (dir, stored) => {
+    expect(normalizeDir(dir)).toBe(stored);
+    expect(encodeWorkDirKey(normalizeDir(dir))).toBe(encodeWorkDirKey(dir));
+  });
 });
 
 describe('workspaceRootKey', () => {

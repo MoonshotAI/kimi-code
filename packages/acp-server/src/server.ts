@@ -57,6 +57,7 @@ import {
   type SetSessionModeResponse,
 } from '@agentclientprotocol/sdk';
 import { ErrorCodes, isError2 } from '@moonshot-ai/agent-core-v2';
+import { sameDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 import type {
   AgentHandle,
   Klient,
@@ -846,7 +847,7 @@ export function filterSessionSummariesByCwd(
   cwd: string | undefined,
 ): readonly SessionSummary[] {
   if (cwd === undefined) return items;
-  return items.filter((s) => s.cwd === undefined || s.cwd === cwd);
+  return items.filter((s) => s.cwd === undefined || sameDir(s.cwd, cwd));
 }
 
 /**

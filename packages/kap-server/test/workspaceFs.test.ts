@@ -17,6 +17,7 @@ import { fakeModelCatalog } from './helpers/fakeModelCatalog';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 import { mappingHostFs } from './helpers/mappingHostFs';
 import { removeTempHome } from './helpers/tempHome';
+import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 
 interface Envelope<T> {
   code: number;
@@ -186,7 +187,7 @@ describe('server-v2 /api/v1 fs folder picker', () => {
 
     const { body } = await getJson<HomeWire>('/api/v1/fs:home');
     expect(body.code).toBe(0);
-    expect(body.data.recent_roots).toContain(root);
+    expect(body.data.recent_roots).toContain(slashPathOf(root));
   });
 });
 

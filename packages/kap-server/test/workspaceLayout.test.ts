@@ -8,6 +8,7 @@ import { IAgentLifecycleService, getLiveSessionById } from '@moonshot-ai/agent-c
 import { type RunningServer, startServer } from '../src/start';
 import { authHeaders } from './helpers/auth';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
+import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 
 interface Envelope<T> {
   code: number;
@@ -76,7 +77,7 @@ describe('local/local on-disk layout (byte compatibility)', () => {
     };
     expect(projectsFile.schema_version).toBe(2);
     expect(Object.keys(projectsFile.projects)).toEqual([workspaceId]);
-    expect(projectsFile.projects[workspaceId]).toMatchObject({ root: workDir });
+    expect(projectsFile.projects[workspaceId]).toMatchObject({ root: slashPathOf(workDir!) });
     expect(projectsFile.deleted_project_ids).toEqual([]);
 
     const indexLines = (await readFile(join(home!, 'session_index.jsonl'), 'utf8'))
@@ -85,7 +86,7 @@ describe('local/local on-disk layout (byte compatibility)', () => {
       .map(
         (line) => JSON.parse(line) as { sessionId: string; sessionDir: string; workDir: string },
       );
-    expect(indexLines).toEqual([{ sessionId, sessionDir: sessionDirPosix!, workDir: workDir! }]);
+    expect(indexLines).toEqual([{ sessionId, sessionDir: sessionDirPosix!, workDir: slashPathOf(workDir!) }]);
 
     const metaRaw = JSON.parse(await readFile(join(sessionDir, 'state.json'), 'utf8')) as {
       id: string;

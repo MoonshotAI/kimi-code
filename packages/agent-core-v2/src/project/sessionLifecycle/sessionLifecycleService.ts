@@ -102,7 +102,10 @@ import {
 } from '#/session/mcp/mcpSource';
 import { ISessionMcpService, SessionMcpService } from '#/session/mcp/sessionMcpService';
 import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
-import { resolveEffectiveWorkspaceRoots } from '#/session/workspaceContext/workspaceRoots';
+import {
+  normalizeSessionDirs,
+  resolveEffectiveWorkspaceRoots,
+} from '#/session/workspaceContext/workspaceRoots';
 import { ISessionWorkdir } from '#/session/workdir/workdir';
 import {
   drainSessionMetadataWrites,
@@ -1374,8 +1377,11 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
           labels: labelsFromAgentMeta(sourceAgent),
         };
       }
-      const hostCwd = sourceHandle?.accessor.get(ISessionContext).cwd ?? sourceMeta?.cwd ?? this.workspaceContext.cwd;
-      const meta: SessionMeta = {
+      const hostCwd =
+        sourceHandle?.accessor.get(ISessionContext).cwd ??
+        sourceMeta?.cwd ??
+        this.workspaceContext.cwd;
+      const meta: SessionMeta = normalizeSessionDirs({
         id: targetId,
         version: SESSION_META_VERSION,
         cwd: hostCwd,
@@ -1391,7 +1397,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         custom: forkCustomMetadata(sourceMeta?.custom, opts.metadata),
         lastPrompt: turnSlice === undefined ? sourceMeta?.lastPrompt : turnSlice.lastPrompt,
         lastTurnReason: sourceMeta?.lastTurnReason,
-      };
+      });
       await this.docs.set(
         sessionScopeOf(this.handlerScope, targetId),
         'state.json',
@@ -1401,7 +1407,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         buildSessionSummary({
           id: targetId,
           workspaceId: this.workspaceId,
-          cwd: hostCwd,
+          cwd: meta.cwd,
           environmentId: meta.environmentId,
           environmentCwd: meta.environmentCwd,
           title,
@@ -1606,7 +1612,11 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
   }
 
   private async readMetaFromDisk(sessionId: string): Promise<SessionMeta | undefined> {
-    return this.docs.get<SessionMeta>(sessionScopeOf(this.handlerScope, sessionId), 'state.json');
+    const meta = await this.docs.get<SessionMeta>(
+      sessionScopeOf(this.handlerScope, sessionId),
+      'state.json',
+    );
+    return meta === undefined ? undefined : normalizeSessionDirs(meta);
   }
 }
 

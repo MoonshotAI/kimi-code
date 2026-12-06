@@ -75,6 +75,7 @@ import { mcpResultToExecutableOutput } from '@moonshot-ai/agent-core-v2/agent/mc
 import { sessionWarningsResponseSchema } from '@moonshot-ai/agent-core-v2/app/sessionLegacy/sessionProtocol';
 import { FakeEnvironment } from '@moonshot-ai/agent-core-v2/environment/fakeEnvironment';
 import { kapFixtures, kapTest } from '@moonshot-ai/testkit/bun';
+import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { KapEnvelopeError } from '@moonshot-ai/testkit/kap';
 import { fakeModelConfig, say } from '@moonshot-ai/testkit/model';
 import type { AgentTranscriptSnapshot } from '@moonshot-ai/transcript';
@@ -509,9 +510,9 @@ describe('server-v2 /api/v1/sessions', () => {
     expect(typeof body.data.id).toBe('string');
     expect(typeof body.data.workspace_id).toBe('string');
     expect(body.data.title).toBe('hello');
-    expect(body.data.metadata.cwd).toBe(cwd);
-    expect(body.data.cwd).toBe(cwd);
-    expect(body.data.workspace_root).toBe(cwd);
+    expect(body.data.metadata.cwd).toBe(slashPathOf(cwd));
+    expect(body.data.cwd).toBe(slashPathOf(cwd));
+    expect(body.data.workspace_root).toBe(slashPathOf(cwd));
     expect(body.data.environment_id).toBe('local');
     expect(body.data).not.toHaveProperty('environment_cwd');
     expect(body.data.busy).toBe(false);
@@ -530,8 +531,8 @@ describe('server-v2 /api/v1/sessions', () => {
     expect(body.code).toBe(0);
     expect(body.data).toMatchObject({
       workspace_id: legacy.body.data.workspace_id,
-      workspace_root: cwd,
-      cwd,
+      workspace_root: slashPathOf(cwd),
+      cwd: slashPathOf(cwd),
       environment_id: 'local',
     });
     expect(body.data).not.toHaveProperty('environment_cwd');
@@ -561,8 +562,8 @@ describe('server-v2 /api/v1/sessions', () => {
     expect(created.body.code).toBe(0);
 
     const got = await getJson<SessionWire>(`/api/v1/sessions/${created.body.data.id}`);
-    expect(got.body.data.cwd).toBe(nested);
-    expect(created.body.data.cwd).toBe(nested);
+    expect(got.body.data.cwd).toBe(slashPathOf(nested));
+    expect(created.body.data.cwd).toBe(slashPathOf(nested));
   });
 
   it('reports the requested cwd of a remote session in the create response', async () => {
@@ -589,7 +590,7 @@ describe('server-v2 /api/v1/sessions', () => {
       const got = await getJson<SessionWire>(`/api/v1/sessions/${created.body.data.id}`);
       expect(created.body.data.cwd).toBe(got.body.data.cwd);
       const location = {
-        workspace_root: cwd,
+        workspace_root: slashPathOf(cwd),
         cwd: `${cwd}/`,
         environment_id: 'remote-create',
         environment_cwd: remote,
@@ -1326,7 +1327,7 @@ describe('server-v2 /api/v1/sessions', () => {
     });
 
     expect(created.body.code).toBe(0);
-    expect(created.body.data.metadata).toMatchObject({ cwd, source: 'composer' });
+    expect(created.body.data.metadata).toMatchObject({ cwd: slashPathOf(cwd), source: 'composer' });
     const state = readAgentState(await mainAgentOf(created.body.data.id), false);
     expect(state.plan_mode).toBe(true);
     expect(state.permission_mode).toBe('yolo');
@@ -1342,7 +1343,7 @@ describe('server-v2 /api/v1/sessions', () => {
     });
 
     expect(created.body.code).toBe(0);
-    expect(created.body.data.metadata).toMatchObject({ cwd, source: 'composer' });
+    expect(created.body.data.metadata).toMatchObject({ cwd: slashPathOf(cwd), source: 'composer' });
   });
 
   it('drops the child-link metadata keys when creating an ordinary session', async () => {
@@ -1393,7 +1394,7 @@ describe('server-v2 /api/v1/sessions', () => {
     expect(moved.body.code).toBe(0);
     expect(moved.body.data.id).toBe(id);
     expect(moved.body.data.metadata).toMatchObject({
-      cwd: destination,
+      cwd: slashPathOf(destination),
       source: 'original',
       marker: 'moved',
     });
@@ -1401,7 +1402,7 @@ describe('server-v2 /api/v1/sessions', () => {
     expect(moved.body.data.title).toBe('Keep title');
     await closeSessionById(server!.core.accessor, id);
     const resumed = await getJson<SessionWire>(`/api/v1/sessions/${id}`);
-    expect(resumed.body.data.metadata.cwd).toBe(destination);
+    expect(resumed.body.data.metadata.cwd).toBe(slashPathOf(destination));
     const read = await postJson<{ content: string }>(`/api/v1/sessions/${id}/fs:read`, {
       path: 'destination.txt',
     });
@@ -1410,7 +1411,7 @@ describe('server-v2 /api/v1/sessions', () => {
     const agent = getLiveSessionById(server!.core.accessor, id)!
       .accessor.get(IAgentLifecycleService)
       .handleOf('main')!;
-    expect(agent.accessor.get(IAgentEnvironmentBindingService).current.cwd).toBe(destination);
+    expect(agent.accessor.get(IAgentEnvironmentBindingService).current.cwd).toBe(slashPathOf(destination));
     expect(JSON.stringify(agent.accessor.get(IAgentContextMemoryService).get())).toContain(
       'Keep migration history',
     );
@@ -1438,7 +1439,7 @@ describe('server-v2 /api/v1/sessions', () => {
       expect(result.body.code).not.toBe(0);
       const restored = await getJson<SessionWire>(`/api/v1/sessions/${created.body.data.id}`);
       expect(restored.body.data.workspace_id).toBe(created.body.data.workspace_id!);
-      expect(restored.body.data.metadata.cwd).toBe(home as string);
+      expect(restored.body.data.metadata.cwd).toBe(slashPathOf(home as string));
     } finally {
       failure.mockRestore();
     }
@@ -1460,7 +1461,7 @@ describe('server-v2 /api/v1/sessions', () => {
         typeof value === 'object' &&
         value !== null &&
         'cwd' in value &&
-        value.cwd === destination
+        value.cwd === slashPathOf(destination)
       ) {
         injected = true;
         throw new Error('injected persistence failure');
@@ -1506,7 +1507,7 @@ describe('server-v2 /api/v1/sessions', () => {
       expect(
         (await getJson<SessionWire>(`/api/v1/sessions/${created.body.data.id}`)).body.data.metadata
           .cwd,
-      ).toBe(home as string);
+      ).toBe(slashPathOf(home as string));
     } finally {
       pause.dispose();
     }
@@ -1530,7 +1531,7 @@ describe('server-v2 /api/v1/sessions', () => {
     });
 
     expect(updated.body.code).toBe(0);
-    expect(updated.body.data.metadata).toEqual({ cwd, source: 'composer' });
+    expect(updated.body.data.metadata).toEqual({ cwd: slashPathOf(cwd), source: 'composer' });
     const children = await getJson<PageWire>(`/api/v1/sessions/${parentId}/children`);
     expect(children.body.data.items.some((s) => s.id === id)).toBe(false);
   });
@@ -1571,7 +1572,7 @@ describe('server-v2 /api/v1/sessions', () => {
     );
 
     expect(updated.body.code).toBe(0);
-    expect(updated.body.data.metadata).toEqual({ cwd, source: 'composer' });
+    expect(updated.body.data.metadata).toEqual({ cwd: slashPathOf(cwd), source: 'composer' });
   });
 
   it('reports an unknown creation model as a validation error and creates nothing', async () => {
@@ -2005,7 +2006,7 @@ describe('server-v2 /api/v1/sessions', () => {
       const projects = JSON.parse(await readFile(projectsPath, 'utf8')) as {
         projects: Record<string, { root: string; additional_dirs?: string[] }>;
       };
-      const project = Object.values(projects.projects).find((entry) => entry.root === cwd);
+      const project = Object.values(projects.projects).find((entry) => entry.root === slashPathOf(cwd));
       if (project === undefined) throw new Error('expected the session project');
       project.additional_dirs = [extra];
       await writeFile(projectsPath, JSON.stringify(projects), 'utf8');
@@ -2032,7 +2033,7 @@ describe('server-v2 /api/v1/sessions', () => {
         workspaceDirsReminders[0]?.content
           .map((part) => (part.type === 'text' ? part.text : ''))
           .join(''),
-      ).toContain(`Added directories: ${extra}.`);
+      ).toContain(`Added directories: ${slashPathOf(extra)}.`);
 
       const third = await postJson<SessionWire>(`/api/v1/sessions/${id}:reload`);
       expect(third.body.code).toBe(0);
@@ -2070,7 +2071,7 @@ describe('server-v2 /api/v1/sessions', () => {
       const projects = JSON.parse(await readFile(projectsPath, 'utf8')) as {
         projects: Record<string, { root: string; additional_dirs?: string[] }>;
       };
-      const project = Object.values(projects.projects).find((entry) => entry.root === cwd);
+      const project = Object.values(projects.projects).find((entry) => entry.root === slashPathOf(cwd));
       if (project === undefined) throw new Error('expected the session project');
       project.additional_dirs = [extra];
       await writeFile(projectsPath, JSON.stringify(projects), 'utf8');
@@ -2093,7 +2094,7 @@ describe('server-v2 /api/v1/sessions', () => {
       expect(reminders).toHaveLength(1);
       expect(
         reminders[0]?.content.map((part) => (part.type === 'text' ? part.text : '')).join(''),
-      ).toContain(`Added directories: ${extra}.`);
+      ).toContain(`Added directories: ${slashPathOf(extra)}.`);
     } finally {
       await rm(cwd, { recursive: true, force: true });
       await rm(extra, { recursive: true, force: true });
@@ -2439,7 +2440,7 @@ describe('server-v2 /api/v1/sessions', () => {
     expect(child.body.data.metadata['parent_session_id']).toBe(parentId);
     expect(child.body.data.metadata['child_session_kind']).toBe('child');
     expect(child.body.data.metadata['branch']).toBe('direct-child');
-    expect(child.body.data.metadata.cwd).toBe(cwd);
+    expect(child.body.data.metadata.cwd).toBe(slashPathOf(cwd));
   });
 
   it('defaults the child title to "Child: <parent title>"', async () => {
@@ -3751,11 +3752,11 @@ describe('server-v2 /api/v1/sessions', () => {
 
     const got = await getJson<SessionWire>(`/api/v1/sessions/${id}`);
     expect(got.body.code).toBe(0);
-    expect(got.body.data.metadata.cwd).toBe(cwd);
+    expect(got.body.data.metadata.cwd).toBe(slashPathOf(cwd));
 
     const profile = await getJson<SessionWire>(`/api/v1/sessions/${id}/profile`);
     expect(profile.body.code).toBe(0);
-    expect(profile.body.data.metadata.cwd).toBe(cwd);
+    expect(profile.body.data.metadata.cwd).toBe(slashPathOf(cwd));
   });
 
   it('does not page a deleted workspace session into an active project', async () => {
@@ -3791,7 +3792,7 @@ describe('server-v2 /api/v1/sessions', () => {
 
     const got = await getJson<SessionWire>(`/api/v1/sessions/${removed.body.data.id}`);
     expect(got.body.code).toBe(0);
-    expect(got.body.data.metadata.cwd).toBe(removedRoot);
+    expect(got.body.data.metadata.cwd).toBe(slashPathOf(removedRoot));
   });
 
   it('merges metadata via profile and keeps cwd authoritative', async () => {
@@ -3804,11 +3805,11 @@ describe('server-v2 /api/v1/sessions', () => {
     });
     expect(first.body.code).toBe(0);
     expect(first.body.data.metadata['foo']).toBe('bar');
-    expect(first.body.data.metadata.cwd).toBe(cwd);
+    expect(first.body.data.metadata.cwd).toBe(slashPathOf(cwd));
 
     const got = await getJson<SessionWire>(`/api/v1/sessions/${id}`);
     expect(got.body.data.metadata['foo']).toBe('bar');
-    expect(got.body.data.metadata.cwd).toBe(cwd);
+    expect(got.body.data.metadata.cwd).toBe(slashPathOf(cwd));
   });
 
   it('merges custom metadata on a second profile update', async () => {
@@ -3823,7 +3824,7 @@ describe('server-v2 /api/v1/sessions', () => {
     expect(second.body.code).toBe(0);
     expect(second.body.data.metadata['foo']).toBe('bar');
     expect(second.body.data.metadata['baz']).toBe(1);
-    expect(second.body.data.metadata.cwd).toBe(cwd);
+    expect(second.body.data.metadata.cwd).toBe(slashPathOf(cwd));
   });
 
   it('applies agent_config.permission_mode via profile idempotently', async () => {
@@ -4414,7 +4415,7 @@ kapTest(
     environment_id: 'local',
     environment_cwd: packageDir,
   });
-  const location = { workspace_root: root, cwd: packageDir, environment_id: 'local', environment_cwd: packageDir };
+  const location = { workspace_root: slashPathOf(root), cwd: slashPathOf(packageDir), environment_id: 'local', environment_cwd: slashPathOf(packageDir) };
 
   expect(created).toMatchObject(location);
   expect(await kap.rest.get<SessionWire>(`/api/v1/sessions/${created.id}`)).toMatchObject(location);
@@ -4424,7 +4425,7 @@ kapTest(
   const profile = await kap.rest.post<SessionWire>(`/api/v1/sessions/${created.id}/profile`, { title: 'renamed' });
   expect(profile).toMatchObject(location);
   const forked = await kap.rest.post<SessionWire>(`/api/v1/sessions/${created.id}:fork`, {});
-  expect(forked).toMatchObject({ workspace_root: root, environment_id: 'local', environment_cwd: packageDir });
+  expect(forked).toMatchObject({ workspace_root: slashPathOf(root), environment_id: 'local', environment_cwd: slashPathOf(packageDir) });
   await kap.rest.post(`/api/v1/sessions/${created.id}:archive`, {});
   expect(await kap.rest.post<SessionWire>(`/api/v1/sessions/${created.id}:restore`, {})).toMatchObject(location);
   expect(await kap.rest.post<SessionWire>(`/api/v1/sessions/${created.id}:reload`, {})).toMatchObject(location);

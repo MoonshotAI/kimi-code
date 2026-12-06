@@ -949,7 +949,6 @@
     "packages/agent-core-v2/src/project/projectFs/fsService.ts": 6,
     "packages/agent-core-v2/src/project/projectFs/internal/fdSuggest.ts": 1,
     "packages/agent-core-v2/src/project/projectTrust/projectTrustStore.ts": 1,
-    "packages/agent-core-v2/src/project/sessionLifecycle/sessionLifecycleService.ts": 1,
     "packages/agent-core-v2/src/provider-catalog/providerCatalogService.ts": 3,
     "packages/agent-core-v2/src/remote/client/connection.ts": 1,
     "packages/agent-core-v2/src/remote/client/remoteEnvironmentProvider.ts": 16,

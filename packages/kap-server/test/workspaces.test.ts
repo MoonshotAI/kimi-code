@@ -11,6 +11,7 @@ import { authHeaders } from './helpers/auth';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 import { setEnv, restoreEnvs } from './helpers/stubs';
 import { waitForAssertion, waitUntil } from './helpers/waitFor';
+import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 
 interface Envelope<T> {
   code: number;
@@ -121,7 +122,7 @@ describe('server-v2 /api/v1/workspaces', () => {
     });
     expect(status).toBe(200);
     expect(body.code).toBe(0);
-    expect(body.data.root).toBe(root);
+    expect(body.data.root).toBe(slashPathOf(root));
     expect(body.data.name).toBe('proj');
     expect(body.data.id).toMatch(/^wm_[0-9a-f-]{36}$/);
     expect(typeof body.data.session_count).toBe('number');
@@ -165,9 +166,9 @@ describe('server-v2 /api/v1/workspaces', () => {
         additional_dirs: [extra, extra],
       });
       expect(duplicated.body.code).toBe(40006);
-      expect(duplicated.body.msg).toBe(`Duplicate source folder: ${extra}`);
+      expect(duplicated.body.msg).toBe(`Duplicate source folder: ${slashPathOf(extra)}`);
       expect((duplicated.body as { details?: unknown }).details).toEqual([
-        { path: 'additional_dirs.1', directory: extra },
+        { path: 'additional_dirs.1', directory: slashPathOf(extra) },
       ]);
 
       const sameAsRoot = await postJson<null>('/api/v1/workspaces', {

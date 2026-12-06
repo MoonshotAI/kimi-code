@@ -34,6 +34,7 @@ import { type RunningServer, startServer } from '../src/start';
 import { authHeaders, authedFetch } from './helpers/auth';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 import { removeTempHome } from './helpers/tempHome';
+import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 
 interface PageWire {
   items: (Session | { id: string; archived: boolean })[];
@@ -401,7 +402,7 @@ describe('server /api/v1/sessions list', () => {
 
     const page = await getData();
     const item = page.items.find((entry) => entry.id === id) as Session | undefined;
-    expect(item?.cwd).toBe(home);
+    expect(item?.cwd).toBe(slashPathOf(home as string));
 
     await rm(join(home as string, 'config.toml'), { force: true });
     await (server as RunningServer).close();

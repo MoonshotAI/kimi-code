@@ -74,7 +74,7 @@ export {
   type JsonDifference,
 } from '#/fixtures/golden';
 export { repoPath } from '#/fixtures/repo';
-export { createNormalizer, normalize, type NormalizeOptions, type Normalizer } from '#/fixtures/normalize';
+export { createNormalizer, normalize, slashPathOf, type NormalizeOptions, type Normalizer } from '#/fixtures/normalize';
 export { TIMEOUTS } from '#/fixtures/timeouts';
 export {
   deferred,
