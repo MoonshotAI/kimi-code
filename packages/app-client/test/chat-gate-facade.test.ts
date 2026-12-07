@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSession, KimiEventHandlers } from '@moonshot-ai/app-core/api';
 import { DaemonApiError } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { browserReferenceNode, composerSchema, createComposerSnapshot, docToText } from '@moonshot-ai/app-composer/model';
 import type { BrowserCapture } from '@moonshot-ai/app-core/browser-reference';
@@ -9,7 +10,7 @@ import type { BrowserCapture } from '@moonshot-ai/app-core/browser-reference';
 const clientApiMock: Record<string, unknown> = {};
 
 beforeEach(() => {
-  initClientApi(clientApiMock as never);
+  initClientApi(createFakeKimiWebApi(clientApiMock as never));
   setKimiClientDeps({ t: (key) => key });
   for (const key of Object.keys(clientApiMock)) delete clientApiMock[key];
   clientApiMock.getWorkspaceTrust = vi.fn(async () => ({ trusted: true }));
@@ -52,7 +53,7 @@ async function freshFacade() {
   vi.stubGlobal('WebSocket', class {});
   vi.resetModules();
   const { initClientApi: initFreshClientApi } = await import('../src/client/api');
-  initFreshClientApi(clientApiMock as never);
+  initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
   const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
   const { authStore } = await import('../src/stores/auth');
   const { modelsStore } = await import('../src/stores/models');
@@ -596,6 +597,7 @@ describe('remote chat isolation', () => {
     const { client, models, workspaces, nextTick } = await remoteFacade();
     models.setModels([MODEL]);
     models.setDefaultModel('openai/gpt-4o');
+    clientApiMock.getConfig = vi.fn(async () => ({ providers: {}, defaultModel: 'openai/gpt-4o' }));
     clientApiMock.setConfig = vi.fn(async (patch) => patch);
     await client.selectModel('managed:kimi-code/kimi-k2');
     expect(clientApiMock.setConfig).not.toHaveBeenCalled();
@@ -817,6 +819,7 @@ describe('send-failure → verdict channel (§2.2)', () => {
   it('prompt failure from a network error keeps the network copy and produces no verdict', async () => {
     const f = await freshFacade();
     await seedIdleSession(f);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     clientApiMock.submitPrompt = vi.fn(async () => {
       throw new f.DaemonNetworkError({
         message: 'fetch failed',
@@ -830,15 +833,30 @@ describe('send-failure → verdict channel (§2.2)', () => {
       });
     });
 
-    await expect(f.client.sendPrompt(f.client.createPromptEnvelope({ text: 'hello' }))).resolves.toBe('rejected');
+    try {
+      const result = f.client.sendPrompt(f.client.createPromptEnvelope({ text: 'hello' }));
+      await vi.advanceTimersByTimeAsync(499);
+      expect(clientApiMock.submitPrompt).toHaveBeenCalledTimes(1);
+      expect(f.client.warnings.value).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(clientApiMock.submitPrompt).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1499);
+      expect(clientApiMock.submitPrompt).toHaveBeenCalledTimes(2);
+      expect(f.client.warnings.value).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(result).resolves.toBe('rejected');
+      expect(clientApiMock.submitPrompt).toHaveBeenCalledTimes(3);
 
-    expect(f.client.sendFailureVerdict.value).toBeNull();
-    expect(f.client.warnings.value).toHaveLength(1);
-    expect(f.client.warnings.value[0]).toMatchObject({
-      severity: 'error',
-      title: 'warnings.daemonNetworkTitle',
-      message: 'warnings.daemonNetworkMessage',
-    });
+      expect(f.client.sendFailureVerdict.value).toBeNull();
+      expect(f.client.warnings.value).toHaveLength(1);
+      expect(f.client.warnings.value[0]).toMatchObject({
+        severity: 'error',
+        title: 'warnings.daemonNetworkTitle',
+        message: 'warnings.daemonNetworkMessage',
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('steers browser reference evidence and client metadata only when the composer snapshot is carried', async () => {

@@ -294,7 +294,6 @@ describe('SessionListPanel re-render scope', () => {
     Element.prototype.scrollIntoView = scroll;
     onTestFinished(() => {
       Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
-      vi.unstubAllGlobals();
     });
     app = installTestPlugins(createApp(SessionListPanel, { statusTab: 'open' }));
     const panel = app.mount(host) as InstanceType<typeof SessionListPanel>;

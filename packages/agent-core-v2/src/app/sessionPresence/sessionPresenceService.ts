@@ -16,7 +16,7 @@ import { workspaceRootKey } from '#/_base/utils/workdir-slug';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { LifecycleScope } from '#/app/scopes';
 import { ISessionIndex, type SessionSummary } from '#/app/sessionIndex/sessionIndex';
-import { canonicalPath } from '#/app/worktree/worktreeCheckout';
+import { canonicalPath } from '#/features/worktree/app/worktreeCheckout';
 import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { projectPersistenceScope, sessionDirOf } from '#/project/sessionLifecycle/internal/addressing';

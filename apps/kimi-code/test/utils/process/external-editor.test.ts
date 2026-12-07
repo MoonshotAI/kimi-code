@@ -27,7 +27,6 @@ vi.mock('node:fs/promises', async () => {
 import { editInExternalEditor, resolveEditorCommand } from '#/utils/process/external-editor';
 
 afterEach(() => {
-  vi.unstubAllEnvs();
   vi.clearAllMocks();
 });
 

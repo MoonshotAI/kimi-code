@@ -1,8 +1,6 @@
-import { fileURLToPath } from 'node:url';
 import { IEnvironmentService } from '@moonshot-ai/agent-core-v2/app/environment/environment';
 import { IHostEnvironment } from '@moonshot-ai/agent-core-v2/os/interface/hostEnvironment';
 import { windowsBashRuntimeSeed } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostServices';
-import { configureSearchWorkerRuntime } from '@moonshot-ai/kap-server/search-worker-runtime';
 import {
   startServer,
   createServerLogger,
@@ -13,6 +11,7 @@ import {
 } from '@moonshot-ai/kimi-code-sdk';
 
 import {
+  DESKTOP_CLIENT_KIND,
   DESKTOP_DISPLAY_NAME,
   DESKTOP_REPLY_STYLE_GUIDE,
 } from '../../shared/identity';
@@ -51,7 +50,6 @@ export async function startDesktopServer(
   opts: StartDesktopServerOptions,
 ): Promise<DesktopServerHandle> {
   const bashEnv = await resolveWindowsBashEnv();
-  configureSearchWorkerRuntime(fileURLToPath(new URL('./search-worker.cjs', import.meta.url)));
   const envProxyInstalled = installGlobalProxyDispatcher();
   const feedbackProxy = envProxyInstalled ? undefined : createDesktopFeedbackProxyResolver();
   const homeDir = resolveKimiHome();
@@ -71,6 +69,7 @@ export async function startDesktopServer(
       webAssetsDir: opts.webAssetsDir,
       env: { ...process.env },
       serverVersion: __KIMI_CORE_VERSION__,
+      clientKind: DESKTOP_CLIENT_KIND,
       hostIdentity: {
         ...host.identity,
         displayName: DESKTOP_DISPLAY_NAME,
@@ -90,6 +89,7 @@ export async function startDesktopServer(
 
   const environments = handle.core.accessor.get(IEnvironmentService);
   const killChildProcessesSync = (): void => {
+    handle.core.dispose();
     environments.killTrackedProcessesSync();
   };
   let dialogCleanup: ReturnType<typeof registerBrowserDialogCleanup> | undefined;

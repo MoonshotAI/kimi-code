@@ -30,6 +30,7 @@ export interface WorktreeRemovalItem {
   reason?: WorktreeRemoveFailureReason;
   output?: string;
   branchDeleted?: boolean;
+  batchCount?: number;
 }
 
 export interface WorktreeSessionRemovalFailure {
@@ -44,6 +45,7 @@ export interface WorktreeSessionRemovalFailure {
 export interface WorktreeRemovalRequest {
   path: string;
   deleteBranch?: boolean;
+  batchCount?: number;
 }
 
 export const WORKTREE_SIZE_BACKFILL_DELAY_MS = 2000;
@@ -196,7 +198,11 @@ export const useWorktreesStore = defineStore('kimi.worktrees', () => {
         if (next === undefined) break;
         patchRemoval(next.path, { state: 'deleting', reason: undefined, output: undefined });
         try {
-          const result = await getClientApi().removeWorktree({ path: next.path, deleteBranch: next.deleteBranch });
+          const result = await getClientApi().removeWorktree({
+            path: next.path,
+            deleteBranch: next.deleteBranch,
+            ...(next.batchCount !== undefined ? { batchCount: next.batchCount } : {}),
+          });
           patchRemoval(next.path, { state: 'deleted', branchDeleted: result.branchDeleted });
           forgetWorktree(next.path);
           removedAny = true;
@@ -227,6 +233,7 @@ export const useWorktreesStore = defineStore('kimi.worktrees', () => {
         name: worktree?.name ?? existing?.name ?? request.path,
         branch: worktree?.branch ?? existing?.branch,
         deleteBranch: request.deleteBranch === true,
+        ...(request.batchCount !== undefined ? { batchCount: request.batchCount } : {}),
         state: 'waiting',
       };
       if (existingIndex === -1) next.push(entry);
@@ -238,10 +245,11 @@ export const useWorktreesStore = defineStore('kimi.worktrees', () => {
 
   function retryFailedRemovals(paths?: readonly string[]): void {
     const only = paths === undefined ? undefined : new Set(paths);
+    const retrying = (item: WorktreeRemovalItem): boolean =>
+      item.state === 'failed' && (only === undefined || only.has(item.path));
+    const batchCount = removals.value.filter(retrying).length;
     removals.value = removals.value.map((item) =>
-      item.state === 'failed' && (only === undefined || only.has(item.path))
-        ? { ...item, state: 'waiting', reason: undefined, output: undefined }
-        : item,
+      retrying(item) ? { ...item, state: 'waiting', reason: undefined, output: undefined, batchCount } : item,
     );
     void pump();
   }

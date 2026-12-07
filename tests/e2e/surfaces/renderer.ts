@@ -1,3 +1,6 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { TIMEOUTS, until, WaitTimeoutError } from '@moonshot-ai/testkit/fixtures';
 import type { Locator, Page } from '@playwright/test';
 
@@ -24,10 +27,14 @@ import {
   type ApproveOptions,
   type DriverActionsOn,
   type PermissionMode,
+  type GoalAction,
+  type GoalState,
   type PlanModeState,
   type ToolExpectation,
   type ToolName,
   type ToolStatus,
+  type CustomProvider,
+  type FeedbackOptions,
 } from '../support/verbs';
 
 const REJECTION_NOTICE = 'was not run because the user rejected the approval request';
@@ -42,7 +49,20 @@ const OUTPUT_PANEL = 'Output';
 const PANEL_BODY = 'xpath=ancestor::*[2]/following-sibling::*[1]';
 const INTERRUPT = /^(?:Interrupt|Press Esc again to interrupt)$/;
 const SHOWN = ':not([inert], [inert] *)';
+const MENTION_NAME = '.mention-name';
+const MENTION_FOLDER = '.mention-meta';
+const MENTION_SEARCHING = '.mention-searching';
 const LIST = '[role="list"]';
+const MEDIA_RAIL = 'Media rail';
+const REPLY_LIST = `${LIST}:not([aria-label="${MEDIA_RAIL}"])`;
+const LOAD_EARLIER = 'Load earlier messages';
+const LOADING_EARLIER = 'Loading earlier messages…';
+const LATEST_MESSAGES = 'Jump to latest message';
+const SCROLLER = '.chat-scroll';
+const WHEEL_GUTTER_PX = 6;
+const WHEEL_HEIGHT = 0.25;
+const WHEEL_UP_STEP = 3;
+const WHEEL_DOWN_STEP = 0.8;
 const ROW = '[role="listitem"]';
 const STATE = '[role="status"]';
 const MENU_BUTTON = 'button[aria-haspopup="menu"]';
@@ -69,6 +89,9 @@ const DETAIL_PANEL = 'Detail panel';
 const STOP_TASK = 'stop';
 const RENDERER_TASK_STATUS: { readonly [S in TaskStatus]: string } = { running: 'running', done: 'Done', failed: 'Failed', stopped: 'Stopped' };
 const TASKS_PILL = /^(?:Bash|Background tasks)\b/;
+const BACKGROUND_WORK = / \d+ running$/;
+const RUNNING_COUNT = /(\d+)\s*$/;
+const BACKGROUND_NOTICE = /From background \((?:Agent|Bash)\)/;
 const SETTINGS = 'Settings';
 const DISCLOSURE = 'button[aria-expanded]';
 const FOLDED = 'button[aria-expanded="false"]';
@@ -110,6 +133,8 @@ const ASKED = 'Collected your answers';
 const UNANSWERED = ' —— No answer';
 const THINKING_ROW = 'Thinking';
 const THINKING_ON = 'Thinking';
+const PROVIDER_SWITCH = 'Provider';
+const PROVIDER_FLYOUT = '[role="menu"] [role="menu"]';
 const MODEL_SUFFIX = ' · ';
 const CLOSE_SETTINGS = 'Close (Esc)';
 const BROWSER_SETTINGS = 'Browser';
@@ -117,7 +142,17 @@ const AGENT_BROWSER_CONTROL = 'Let agents control the built-in browser';
 const PLAN_PLACEHOLDER = 'What should the agent plan for?';
 const ADD_MENU = 'Add';
 const PLAN_ITEM = /^Plan/;
+const ADD_FILES = /^Files\b/;
 const PLAN_PILL = 'Plan';
+const GOAL_ITEM = /^Goal\b/;
+const GOAL_PLACEHOLDER = 'What should the agent achieve?';
+const GOAL_START_DIALOG = 'Start goal?';
+const GOAL_PILL = /^Goal (?:Active|Paused|Blocked|Complete)$/;
+const GOAL_PILL_NAMES: { readonly [S in Exclude<GoalState, 'none'>]: string } = { active: 'Goal Active', paused: 'Goal Paused', blocked: 'Goal Blocked' };
+const GOAL_PANEL = '.dock-work-panel.panel-goal';
+const GOAL_CONTROLS: { readonly [A in GoalAction]: string } = { pause: 'Pause', resume: 'Resume', cancel: 'Cancel' };
+const GOAL_CANCEL_DIALOG = 'Cancel';
+const GOAL_CANCEL_YES = 'Yes';
 const EXIT_MODE = 'Exit mode';
 const CLOSE_DOCK_PANEL = 'Close panel';
 const BTW_COMMAND = '/btw';
@@ -130,6 +165,39 @@ const PIN = 'Pin';
 const UNPIN = 'Unpin';
 const PINNED_SECTION = /^(?:Collapse|Expand) pinned$/;
 const OUTSIDE_SIDEBARS = ':not(aside *, [role="complementary"] *)';
+const PROVIDERS_SETTINGS = 'Model Providers';
+const CUSTOM_PROVIDERS = 'Custom providers';
+const ADD_PROVIDER = 'Add provider';
+const CUSTOM_PROVIDER = 'Custom';
+const PROVIDER_FORM = '.pf';
+const PROVIDER_ROW = '.pp-row';
+const PROVIDER_ROW_NAME = '.pp-id';
+const CUSTOM_PROTOCOL = 'openai';
+const PROVIDER_NAME_BOX = 'My OpenAI';
+const PROVIDER_KEY_BOX = 'sk-…';
+const PROVIDER_URL_BOX = 'https://api.example.com/v1';
+const MODEL_ID_BOX = 'kimi-k3';
+const MODEL_CONTEXT_BOX = '1048576';
+const MODEL_NAME_BOX = 'Optional';
+const ADD_MODEL = 'Add model';
+const SAVE_PROVIDER = 'Save';
+const DELETE_PROVIDER = 'Delete provider';
+const DELETE_PROVIDER_YES = 'Delete';
+const PICK_MODEL_DIALOG = 'Choose a model';
+const CANNOT_CONNECT = 'Cannot connect';
+const NO_SERVICE = 'No response from the Kimi Code service.';
+const NOT_SIGNED_IN = 'Not signed in';
+const SIGN_IN = 'Sign in';
+const SIGN_IN_DIALOG = 'Sign in to Kimi Code';
+const SIGN_IN_CHOICE = /Sign in with /;
+const FEEDBACK_COMMAND = '/feedback';
+const FEEDBACK_LABEL = 'feedback';
+const FEEDBACK_DIALOG = 'Send feedback';
+const FEEDBACK_DESCRIPTION = 'Description';
+const FEEDBACK_CONVERSATION = 'Submit this conversation';
+const SUBMIT_FEEDBACK = 'Submit';
+const FEEDBACK_RECEIPT = /Feedback submitted · ID \d+/;
+const CANCEL = 'Cancel';
 
 export type MenuPage = () => Promise<Page>;
 
@@ -176,6 +244,42 @@ function cardChanges(lines: readonly string[]): ChangedLines {
   return { added: changed('+'), removed: changed('-') };
 }
 
+function occurrences(texts: readonly string[], text: string): number {
+  return texts.reduce((sum, shown) => sum + squashed(shown).split(squashed(text)).length - 1, 0);
+}
+
+interface RowSighting {
+  readonly position: number;
+  readonly size: number;
+  readonly top: number;
+}
+
+interface ConversationView {
+  readonly count: number;
+  readonly first?: RowSighting;
+  readonly last?: RowSighting;
+  readonly earlier: 'none' | 'button' | 'loading';
+}
+
+function attributesOf(rows: Locator, name: string): Promise<(string | null)[]> {
+  return rows.evaluateAll((elements, attribute) => elements.map((element) => element.getAttribute(attribute)), name);
+}
+
+function sightingsOf(rows: Locator): Promise<(RowSighting | null)[]> {
+  return rows.evaluateAll((elements) =>
+    elements.map((element) => {
+      const position = Number(element.getAttribute('aria-posinset'));
+      const size = Number(element.getAttribute('aria-setsize'));
+      if (!Number.isInteger(position) || position < 1 || !Number.isInteger(size) || element.getClientRects().length === 0) return null;
+      return { position, size, top: Math.round(element.getBoundingClientRect().y) };
+    }),
+  );
+}
+
+function missingPositions(read: ReadonlyMap<number, readonly string[]>, size: number): number[] {
+  return Array.from({ length: size }, (_, index) => index + 1).filter((position) => !read.has(position));
+}
+
 interface SessionRowReading {
   readonly id: string;
   readonly title: string;
@@ -186,12 +290,20 @@ function describeRows(rows: readonly SessionRowReading[], current: string | unde
   return rows.map((row) => `${JSON.stringify(row.title)}${row.id === current ? ' (open)' : ''}`).join(', ');
 }
 
+interface BackgroundReports {
+  readonly session: string | undefined;
+  readonly running: number;
+  readonly notices: number;
+  readonly unreported: number;
+}
+
 export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   private readonly page: Page;
   private readonly workspace: string;
   private readonly menus: MenuPage;
   private recalled: string | undefined;
   private steered: string[] = [];
+  private reports: BackgroundReports | undefined;
 
   constructor(page: Page, workspace: string, menus: MenuPage) {
     this.page = page;
@@ -205,8 +317,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     }
     await this.assertEmptyInput('send()');
     const before = await this.conversationSize();
-    await this.press('send()', 'the message input', this.composer());
-    await this.page.keyboard.type(text);
+    await this.typeMessage('send()', text);
     await this.enter(text, before);
     this.steered = [];
   }
@@ -268,23 +379,35 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     }
     await this.assertEmptyInput('undo()');
     const rows = this.userRows();
-    const count = await rows.count();
-    if (count === 0) throw new Error(`undo() found no user message to withdraw.\n${await this.describe()}`);
+    if ((await rows.count()) === 0) throw new Error(`undo() found no user message to withdraw.\n${await this.describe()}`);
+    const size = await this.conversationSize();
     const latest = rows.last();
     await latest.hover({ timeout: TIMEOUTS.wait });
     await this.press('undo()', UNDO_MESSAGE, latest.getByRole('button', { name: UNDO_MESSAGE, exact: true }));
     await this.press('undo()', CONFIRM, this.page.getByRole('dialog', { name: UNDO_DIALOG, exact: true }).getByRole('button', { name: CONFIRM, exact: true }));
     await this.wait('the withdrawn message to leave the conversation and come back to the message input', async () =>
-      (await rows.count()) < count && (await this.composerText()) !== '' ? true : undefined,
+      (await this.composerText()) !== '' && (await this.conversationSize()) < size ? true : undefined,
     );
     this.recalled = undefined;
   }
 
-  private async enter(text: string, before: number): Promise<void> {
+  private async typeMessage(verb: string, text: string): Promise<void> {
+    await this.press(verb, 'the message input', this.composer());
+    for (const [index, line] of text.split('\n').entries()) {
+      if (index > 0) await this.page.keyboard.press('Shift+Enter');
+      await this.page.keyboard.type(line);
+    }
+  }
+
+  private async pressSend(): Promise<void> {
     const send = this.page.getByRole('button', { name: SEND, exact: true, disabled: false });
     await this.wait('the Send button to become enabled', async () => (await send.isVisible()) || undefined);
     await this.page.keyboard.press('Enter');
     this.recalled = undefined;
+  }
+
+  private async enter(text: string, before: number): Promise<void> {
+    await this.pressSend();
     await this.wait(`the user message ${JSON.stringify(text)} to appear in the conversation`, () => this.messageAfter(before, text));
   }
 
@@ -575,8 +698,12 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     const choice = menu.getByRole('menuitemradio', { name, exact: true });
     if ((await choice.count()) === 0) {
       const offered = (await menu.getByRole('menuitemradio').allTextContents()).map(squashed);
-      await this.closeModelMenu('switchModel()', this.thinkingRow(menu));
-      throw new Error(`switchModel() asked for ${JSON.stringify(name)}, but the model menu offers only ${JSON.stringify(offered)}.\n${await this.describe()}`);
+      const tried = await this.showModelOfAnotherProvider(menu, choice);
+      if ((await choice.count()) === 0) {
+        await this.closeModelMenu('switchModel()', this.thinkingRow(menu));
+        const elsewhere = tried.length === 0 ? '' : `, and none of the other providers (${JSON.stringify(tried)}) lists it`;
+        throw new Error(`switchModel() asked for ${JSON.stringify(name)}, but the model menu offers only ${JSON.stringify(offered)}${elsewhere}.\n${await this.describe()}`);
+      }
     }
     await this.press('switchModel()', name, choice);
     await this.wait(`the model menu to mark ${name} as chosen`, async () => ((await choice.getAttribute('aria-checked')) === 'true' ? true : undefined));
@@ -643,7 +770,11 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   }
 
   async waitIdle(): Promise<void> {
-    const ask = await this.pendingAsk('the turn to end');
+    let ask: Ask | undefined;
+    await this.settle('the turn to end', async () => {
+      ask = await this.askShown();
+      return ask !== undefined;
+    });
     if (ask === 'question') throw new Error(`waitIdle() found the turn waiting: ${QUESTION_PENDING}.\n${await this.describe()}`);
     if (ask === 'approval') throw new Error(`waitIdle() found a pending approval; answer it with approve() or reject() first.\n${await this.describe()}`);
   }
@@ -652,7 +783,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     const wanted = describeTool(expectation);
     const stuck: string[] = [];
     let waitingForApproval = false;
-    const settled = await this.settle(`the tool ${wanted}`, async () => {
+    const settled = await this.settleConversation(`the tool ${wanted}`, async () => {
       if (expectation.status === 'running' && (await this.idle()) && !(await this.approvalShown())) return false;
       stuck.push(...(await this.unfoldGroups(expectation.name === 'WaitFor' ? this.turnWithSteered() : this.turnItems())));
       if (await this.showsTool(expectation, stuck)) return true;
@@ -669,7 +800,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   }
 
   async expectReply(text: string): Promise<void> {
-    const settled = await this.settle(
+    const settled = await this.settleConversation(
       `the reply ${JSON.stringify(text)}`,
       async () => (await this.replies().filter({ hasText: containing(text) }).count()) > 0,
     );
@@ -684,7 +815,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   }
 
   async expectError(text: string): Promise<void> {
-    const settled = await this.settle(
+    const settled = await this.settleConversation(
       `a failure that mentions ${JSON.stringify(text)}`,
       async () => (await this.failureCards().filter({ hasText: containing(text) }).count()) > 0,
       [this.failureCards()],
@@ -741,11 +872,12 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   }
 
   async expectTranscript(text: string): Promise<void> {
-    const settled = await this.settle(`${JSON.stringify(text)} in the conversation`, async () => (await this.transcriptCount(text)) > 0);
-    if (settled === 'over') {
+    await this.settleConversation(`${JSON.stringify(text)} in the conversation`, async () => occurrences(await this.shownTranscript(), text) > 0);
+    const transcript = (await this.holdsWholeConversation()) ? await this.shownTranscript() : await this.wholeConversation('expectTranscript()');
+    const times = occurrences(transcript, text);
+    if (times === 0) {
       throw new Error(`expectTranscript() did not find ${JSON.stringify(text)} in the conversation.\n${await this.describe()}`);
     }
-    const times = await this.transcriptCount(text);
     if (times > 1) {
       throw new Error(`expectTranscript() found ${JSON.stringify(text)} ${times} times in the conversation; it must appear exactly once.\n${await this.describe()}`);
     }
@@ -837,6 +969,153 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     await this.pickCommand('useSkill()', `${SKILL_COMMAND}${name}`, name);
     await this.wait(`the message input to hold the skill ${JSON.stringify(name)}`, async () => ((await this.composerText()) === name ? true : undefined));
     await this.enter(name, before);
+  }
+
+  async mention(path: string, text: string): Promise<void> {
+    if (!(await this.idle())) {
+      throw new Error(`mention() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    }
+    await this.assertEmptyInput('mention()');
+    const before = await this.conversationSize();
+    const name = path.slice(path.lastIndexOf('/') + 1);
+    const folder = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : undefined;
+    await this.press('mention()', 'the message input', this.composer());
+    await this.page.keyboard.type(`@${name}`);
+    const named = this.page.getByRole('option').and(this.page.locator(SHOWN)).filter({ has: this.page.locator(MENTION_NAME).getByText(name, { exact: true }) });
+    const option = folder === undefined ? named.filter({ hasNot: this.page.locator(MENTION_FOLDER) }) : named.filter({ has: this.page.locator(MENTION_FOLDER).getByText(folder, { exact: true }) });
+    const menu = this.page.getByRole('listbox').and(this.page.locator(SHOWN));
+    const offered = await this.settle(
+      `the @ menu to offer ${JSON.stringify(path)}`,
+      async () => (await option.count()) === 1,
+      [menu],
+      async () => (await this.idle()) && (await this.page.locator(`${MENTION_SEARCHING}${SHOWN}`).count()) === 0,
+    );
+    if (offered === 'over') {
+      const shown = await this.page.getByRole('option').and(this.page.locator(SHOWN)).allTextContents();
+      throw new Error(`mention() typed @${name}, but the @ menu does not offer ${JSON.stringify(path)} once. It offers: ${JSON.stringify(shown)}.\n${await this.describe()}`);
+    }
+    await this.press('mention()', `${path} in the @ menu`, option);
+    await this.wait(`the message input to hold the mention of ${JSON.stringify(path)}`, async () => ((await this.composerText()) === name ? true : undefined));
+    await this.page.keyboard.type(text);
+    await this.enter(`${name} ${text}`, before);
+    this.steered = [];
+  }
+
+  async attach(path: string, text: string): Promise<void> {
+    if (!(await this.idle())) {
+      throw new Error(`attach() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    }
+    await this.assertEmptyInput('attach()');
+    const file = join(this.workspace, path);
+    if (!existsSync(file)) throw new Error(`attach() found no file ${JSON.stringify(path)} in the workspace to pick.\n${await this.describe()}`);
+    const before = await this.conversationSize();
+    const name = path.slice(path.lastIndexOf('/') + 1);
+    const add = this.page.getByRole('button', { name: ADD_MENU, exact: true });
+    const composerArea = this.composer().locator('xpath=ancestor::*').filter({ has: add }).last();
+    await this.press('attach()', ADD_MENU, composerArea.getByRole('button', { name: ADD_MENU, exact: true }));
+    const chooser = this.page.waitForEvent('filechooser', { timeout: TIMEOUTS.wait });
+    await this.press('attach()', 'Files in the Add menu', composerArea.getByRole('menuitem', { name: ADD_FILES }));
+    await (await chooser).setFiles(file);
+    const railed = composerArea.getByRole('list', { name: MEDIA_RAIL, exact: true }).getByRole('button', { name, exact: true });
+    const inline = this.composer().locator(`[data-attachment-name=${quoted(name)}]`);
+    const shown = await this.wait(`the message input to show the attachment ${JSON.stringify(name)}`, async () => {
+      if ((await railed.count()) > 0) return 'rail';
+      if ((await inline.count()) > 0 && (await this.composerText()) === name) return 'inline';
+      return undefined;
+    });
+    await this.focusComposer('attach()');
+    await this.page.keyboard.type(text);
+    await this.enter(shown === 'inline' ? `${name} ${text}` : text, before);
+    this.steered = [];
+  }
+
+  async startGoal(objective: string): Promise<void> {
+    if (!(await this.idle())) {
+      throw new Error(`startGoal() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    }
+    await this.assertEmptyInput('startGoal()');
+    const current = await this.goalPillName();
+    if (current !== undefined) throw new Error(`startGoal() needs a session without a goal, but it shows ${JSON.stringify(current)}.\n${await this.describe()}`);
+    const before = await this.conversationSize();
+    const add = this.page.getByRole('button', { name: ADD_MENU, exact: true });
+    const composerArea = this.composer().locator('xpath=ancestor::*').filter({ has: add }).last();
+    await this.press('startGoal()', ADD_MENU, composerArea.getByRole('button', { name: ADD_MENU, exact: true }));
+    await this.press('startGoal()', 'Goal in the Add menu', composerArea.getByRole('menuitem', { name: GOAL_ITEM }));
+    await this.wait('the message input to ask for the goal objective', async () =>
+      (await this.composer().getAttribute('aria-placeholder', { timeout: TIMEOUTS.wait })) === GOAL_PLACEHOLDER ? true : undefined,
+    );
+    await this.focusComposer('startGoal()');
+    await this.page.keyboard.type(objective);
+    const send = this.page.getByRole('button', { name: SEND, exact: true, disabled: false });
+    await this.wait('the Send button to become enabled', async () => (await send.isVisible()) || undefined);
+    await this.page.keyboard.press('Enter');
+    this.recalled = undefined;
+    this.steered = [];
+    const confirm = this.page.getByRole('dialog', { name: GOAL_START_DIALOG, exact: true }).getByRole('button', { name: CONFIRM, exact: true });
+    const outcome = await this.wait(`the goal ${JSON.stringify(objective)} to start, or the product to ask before starting it`, async () => {
+      if (await confirm.isVisible()) return 'asked' as const;
+      return (await this.messageAfter(before, objective)) === undefined ? undefined : ('started' as const);
+    });
+    if (outcome === 'asked') {
+      await this.press('startGoal()', `${CONFIRM} in ${JSON.stringify(GOAL_START_DIALOG)}`, confirm);
+      await this.wait(`the user message ${JSON.stringify(objective)} to appear in the conversation`, () => this.messageAfter(before, objective));
+    }
+  }
+
+  async controlGoal(action: GoalAction): Promise<void> {
+    const before = await this.goalPillName();
+    if (before === undefined) throw new Error(`controlGoal() found no goal to ${action}.\n${await this.describe()}`);
+    const panel = this.page.locator(`${GOAL_PANEL}${SHOWN}`);
+    if (!(await panel.isVisible())) await this.press('controlGoal()', `the ${JSON.stringify(before)} pill`, this.goalPill());
+    await this.wait('the goal panel to open', async () => ((await panel.isVisible()) ? true : undefined));
+    const control = panel.getByRole('button', { name: GOAL_CONTROLS[action], exact: true });
+    if ((await control.count()) === 0) {
+      throw new Error(`controlGoal() cannot ${action} the goal: the goal panel of ${JSON.stringify(before)} has no ${GOAL_CONTROLS[action]} button.\n${await this.describe()}`);
+    }
+    await this.press('controlGoal()', `${GOAL_CONTROLS[action]} in the goal panel`, control);
+    if (action === 'cancel') {
+      const yes = this.page.getByRole('dialog', { name: GOAL_CANCEL_DIALOG, exact: true }).getByRole('button', { name: GOAL_CANCEL_YES, exact: true });
+      await this.press('controlGoal()', `${GOAL_CANCEL_YES} in the ${JSON.stringify(GOAL_CANCEL_DIALOG)} dialog`, yes);
+    }
+    const evidence = action === 'cancel' ? 'the goal pill to go away' : action === 'pause' ? `the goal pill to read ${JSON.stringify(GOAL_PILL_NAMES.paused)}` : `the goal pill to stop reading ${JSON.stringify(before)}`;
+    await this.wait(evidence, async () => {
+      const now = await this.goalPillName();
+      if (action === 'cancel') return now === undefined ? true : undefined;
+      if (action === 'pause') return now === GOAL_PILL_NAMES.paused ? true : undefined;
+      return now !== before ? true : undefined;
+    });
+    const close = panel.getByRole('button', { name: CLOSE_DOCK_PANEL, exact: true });
+    await this.wait('the goal panel to close, by its Close panel button or by itself once the goal is gone', async () => {
+      if ((await panel.count()) === 0) return true;
+      await close.click({ timeout: TIMEOUTS.wait }).catch(() => undefined);
+      return undefined;
+    });
+  }
+
+  async expectGoal(state: GoalState): Promise<void> {
+    const wanted = state === 'none' ? undefined : GOAL_PILL_NAMES[state];
+    let shown: string | undefined;
+    const settled = await this.settle(
+      state === 'none' ? 'the goal pill to go away' : `the goal pill to read ${JSON.stringify(wanted)}`,
+      async () => {
+        shown = await this.goalPillName();
+        return shown === wanted;
+      },
+      [this.page.locator('.dock-workbar')],
+    );
+    if (settled === 'over') {
+      const expected = state === 'none' ? 'no goal' : `a goal that is ${state}`;
+      throw new Error(`expectGoal() expected ${expected}, but the product shows ${shown === undefined ? 'no goal' : `the pill ${JSON.stringify(shown)}`}.\n${await this.describe()}`);
+    }
+  }
+
+  private goalPill(): Locator {
+    return this.page.getByRole('button', { name: GOAL_PILL }).and(this.page.locator(SHOWN));
+  }
+
+  private async goalPillName(): Promise<string | undefined> {
+    const names = await this.goalPill().evaluateAll((pills) => pills.map((pill) => pill.getAttribute('aria-label') ?? pill.textContent ?? ''));
+    return names[0]?.trim();
   }
 
   async setPlanMode(state: PlanModeState): Promise<void> {
@@ -1097,20 +1376,28 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     const target = others[0]!.id;
     const prompt = firstPromptOf(title);
     await this.press('openSession()', `the session ${JSON.stringify(title)} in the sidebar`, this.sessionRow(target).locator(SESSION_TITLE));
-    await this.wait(`the conversation of the session ${JSON.stringify(title)} to show its first prompt`, async () =>
-      this.openSessionId() === target && (await this.userMessages(1, prompt).count()) > 0 && ((await this.idle()) || (await this.approvalShown())) ? true : undefined,
-    );
+    let cutOff = false;
+    const outcome = await this.wait(`the conversation of the session ${JSON.stringify(title)} to show its first prompt`, async () => {
+      if (this.openSessionId() !== target || !((await this.idle()) || (await this.approvalShown()))) return undefined;
+      if ((await this.userMessages(1, prompt).count()) > 0) return 'shown' as const;
+      const before = cutOff;
+      cutOff = await this.startCutOff();
+      return before && cutOff ? ('cut off' as const) : undefined;
+    });
+    if (outcome === 'cut off') {
+      await this.scrollToStart('openSession()');
+      const opened = (await this.userMessages(1, prompt).count()) > 0;
+      await this.returnToLatest('openSession()');
+      if (!opened) {
+        throw new Error(`openSession() opened ${JSON.stringify(title)} and scrolled up to its first message, but the first prompt ${JSON.stringify(prompt)} is not there.\n${await this.describe()}`);
+      }
+    }
     this.recalled = undefined;
   }
 
   async setBrowserControl(enabled: boolean): Promise<void> {
     const wanted = enabled ? 'on' : 'off';
-    if (!(await this.idle())) {
-      throw new Error(`setBrowserControl() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
-    }
-    await this.press('setBrowserControl()', `the ${SETTINGS} button`, this.page.getByRole('button', { name: SETTINGS, exact: true }).first());
-    const settings = this.page.getByRole('dialog', { name: SETTINGS, exact: true });
-    await this.press('setBrowserControl()', `the ${BROWSER_SETTINGS} tab`, settings.getByRole('tab', { name: BROWSER_SETTINGS, exact: true }));
+    const settings = await this.openSettings('setBrowserControl()', BROWSER_SETTINGS);
     const control = settings.getByRole('switch', { name: AGENT_BROWSER_CONTROL, exact: true });
     const shown = async (): Promise<boolean | undefined> => {
       const checked = await control.getAttribute('aria-checked', { timeout: TIMEOUTS.wait }).catch(() => null);
@@ -1122,9 +1409,212 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       await this.press('setBrowserControl()', `the ${JSON.stringify(AGENT_BROWSER_CONTROL)} switch`, control);
       await this.wait(`the ${JSON.stringify(AGENT_BROWSER_CONTROL)} switch to turn ${wanted}`, async () => ((await shown()) === enabled ? true : undefined));
     }
-    await this.press('setBrowserControl()', `the ${JSON.stringify(CLOSE_SETTINGS)} button`, settings.getByRole('button', { name: CLOSE_SETTINGS, exact: true }));
-    await this.wait('the settings to close and the message input to come back', async () => (!(await settings.isVisible()) && (await this.composer().isVisible()) ? true : undefined));
+    await this.closeSettings('setBrowserControl()', settings);
     if (already) throw new Error(`setBrowserControl() asked to turn agent control of the built-in browser ${wanted}, but it is already ${wanted}.\n${await this.describe()}`);
+  }
+
+  async addProvider(provider: CustomProvider): Promise<void> {
+    const settings = await this.openProviderList('addProvider()');
+    const row = this.providerRow(settings, provider.name);
+    if ((await row.count()) > 0) {
+      await this.closeSettings('addProvider()', settings);
+      throw new Error(`addProvider() asked to add ${JSON.stringify(provider.name)}, but the provider list already has it.\n${await this.describe()}`);
+    }
+    await this.press('addProvider()', `the ${JSON.stringify(ADD_PROVIDER)} button`, settings.getByRole('button', { name: ADD_PROVIDER, exact: true }));
+    await this.press('addProvider()', `the ${JSON.stringify(CUSTOM_PROVIDER)} choice`, settings.getByRole('button', { name: CUSTOM_PROVIDER, exact: true }));
+    const form = settings.locator(PROVIDER_FORM).filter({ visible: true });
+    await this.fill('addProvider()', 'the provider name', form.getByPlaceholder(PROVIDER_NAME_BOX, { exact: true }), provider.name);
+    await this.fill('addProvider()', 'the API key', form.getByPlaceholder(PROVIDER_KEY_BOX, { exact: true }), provider.apiKey);
+    await this.fill('addProvider()', 'the base URL', form.getByPlaceholder(PROVIDER_URL_BOX, { exact: true }), provider.baseUrl);
+    for (const [index, model] of provider.models.entries()) {
+      if (index > 0) await this.press('addProvider()', `the ${JSON.stringify(ADD_MODEL)} button`, form.getByRole('button', { name: ADD_MODEL, exact: true }));
+      await this.fill('addProvider()', `the id of model ${index + 1}`, form.getByPlaceholder(MODEL_ID_BOX, { exact: true }).nth(index), model.id);
+      await this.fill('addProvider()', `the context size of model ${index + 1}`, form.getByPlaceholder(MODEL_CONTEXT_BOX, { exact: true }).nth(index), String(model.contextSize));
+      if (model.displayName !== undefined) {
+        await this.fill('addProvider()', `the display name of model ${index + 1}`, form.getByPlaceholder(MODEL_NAME_BOX, { exact: true }).nth(index), model.displayName);
+      }
+    }
+    await this.press('addProvider()', `the ${JSON.stringify(SAVE_PROVIDER)} button`, form.getByRole('button', { name: SAVE_PROVIDER, exact: true }));
+    const refusal = form.getByRole('status');
+    const outcome = await this.wait(`the provider list to show ${JSON.stringify(provider.name)} or the form to refuse it`, async () => {
+      if ((await row.count()) > 0) return 'listed';
+      return (await refusal.first().isVisible()) ? 'refused' : undefined;
+    });
+    if (outcome === 'refused') {
+      const reason = squashed(await refusal.first().textContent());
+      await this.closeSettings('addProvider()', settings);
+      throw new Error(`addProvider() could not save ${JSON.stringify(provider.name)}: the form says ${JSON.stringify(reason)}.\n${await this.describe()}`);
+    }
+    const expected = `${provider.name} ${CUSTOM_PROTOCOL} ${provider.models.length} models`;
+    const matching = row.and(settings.getByRole('button', { name: new RegExp(`${containing(expected).source}$`) }));
+    const listed = (await matching.count()) > 0 ? undefined : await row.first().ariaSnapshot({ timeout: TIMEOUTS.wait });
+    await this.closeSettings('addProvider()', settings);
+    if (listed !== undefined) {
+      throw new Error(`addProvider() saved ${JSON.stringify(provider.name)}, but its row in the provider list reads ${JSON.stringify(listed)} instead of ending with ${JSON.stringify(expected)}.\n${await this.describe()}`);
+    }
+  }
+
+  async deleteProvider(name: string): Promise<void> {
+    const settings = await this.openProviderList('deleteProvider()');
+    const row = this.providerRow(settings, name);
+    if ((await row.count()) === 0) {
+      const listed = (await settings.locator(PROVIDER_ROW).locator(PROVIDER_ROW_NAME).allTextContents()).map(squashed);
+      await this.closeSettings('deleteProvider()', settings);
+      throw new Error(`deleteProvider() asked to delete ${JSON.stringify(name)}, but the provider list shows only ${JSON.stringify(listed)}.\n${await this.describe()}`);
+    }
+    await this.press('deleteProvider()', `the row of ${JSON.stringify(name)}`, row.first());
+    const form = settings.locator(PROVIDER_FORM).filter({ visible: true });
+    await this.press('deleteProvider()', `the ${JSON.stringify(DELETE_PROVIDER)} button`, form.getByRole('button', { name: DELETE_PROVIDER, exact: true }));
+    await this.press('deleteProvider()', `the ${JSON.stringify(DELETE_PROVIDER_YES)} confirmation`, form.getByRole('button', { name: DELETE_PROVIDER_YES, exact: true }));
+    await this.wait(`the provider list to come back without ${JSON.stringify(name)}`, async () =>
+      (await settings.getByRole('button', { name: ADD_PROVIDER, exact: true }).isVisible()) && (await row.count()) === 0 ? true : undefined,
+    );
+    await this.closeSettings('deleteProvider()', settings);
+  }
+
+  async sendWithoutModel(text: string): Promise<void> {
+    if (!(await this.idle())) {
+      throw new Error(`sendWithoutModel() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    }
+    await this.assertEmptyInput('sendWithoutModel()');
+    const before = await this.conversationSize();
+    await this.typeMessage('sendWithoutModel()', text);
+    await this.pressSend();
+    const ask = this.page.getByRole('dialog', { name: PICK_MODEL_DIALOG, exact: true });
+    const outcome = await this.wait(`the product to ask for a model instead of sending ${JSON.stringify(text)}`, async () => {
+      if (await ask.isVisible()) return 'asked';
+      return (await this.messageAfter(before, text)) === undefined ? undefined : 'sent';
+    });
+    if (outcome === 'sent') {
+      throw new Error(`sendWithoutModel() expected the product to ask for a model, but it sent ${JSON.stringify(text)} to the conversation.\n${await this.describe()}`);
+    }
+    await this.press('sendWithoutModel()', `the ${CANCEL} button of ${JSON.stringify(PICK_MODEL_DIALOG)}`, ask.getByRole('button', { name: CANCEL, exact: true }));
+    await this.wait(`the dialog to close and the message input to hold ${JSON.stringify(text)} again`, async () =>
+      !(await ask.isVisible()) && (await this.composerText()) === text ? true : undefined,
+    );
+    const after = await this.conversationSize();
+    if (after !== before) {
+      throw new Error(`sendWithoutModel() saw the conversation grow from ${before} to ${after} entries although the product asked for a model.\n${await this.describe()}`);
+    }
+  }
+
+  async startSignIn(): Promise<void> {
+    if (!(await this.idle())) {
+      throw new Error(`signIn() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    }
+    const account = this.page.getByRole('button', { name: NOT_SIGNED_IN, exact: true });
+    if ((await account.count()) === 0) throw new Error(`signIn() found no ${JSON.stringify(NOT_SIGNED_IN)} account button; the user is signed in already.\n${await this.describe()}`);
+    await this.press('signIn()', `the ${JSON.stringify(NOT_SIGNED_IN)} account button`, account);
+    await this.press('signIn()', `the ${JSON.stringify(SIGN_IN)} menu item`, this.page.getByRole('menuitem', { name: SIGN_IN, exact: true }));
+    const dialog = this.page.getByRole('dialog', { name: SIGN_IN_DIALOG, exact: true });
+    await this.press('signIn()', 'the sign-in choice', dialog.getByRole('button', { name: SIGN_IN_CHOICE }).first());
+  }
+
+  async finishSignIn(): Promise<void> {
+    const dialog = this.page.getByRole('dialog', { name: SIGN_IN_DIALOG, exact: true });
+    const account = this.page.getByRole('button', { name: NOT_SIGNED_IN, exact: true });
+    await this.wait('the sign-in dialog to close and the account button to show the signed-in user', async () =>
+      !(await dialog.isVisible()) && (await account.count()) === 0 ? true : undefined,
+    );
+  }
+
+  async sendFeedback(text: string, options: FeedbackOptions): Promise<void> {
+    if (!(await this.idle())) {
+      throw new Error(`sendFeedback() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    }
+    await this.assertEmptyInput('sendFeedback()');
+    const receipts = this.notices(FEEDBACK_RECEIPT);
+    const earlier = await receipts.count();
+    await this.pickCommand('sendFeedback()', FEEDBACK_COMMAND, FEEDBACK_LABEL);
+    const dialog = this.page.getByRole('dialog', { name: FEEDBACK_DIALOG, exact: true });
+    const signIn = this.page.getByRole('dialog', { name: SIGN_IN_DIALOG, exact: true });
+    const opened = await this.wait(`the ${JSON.stringify(FEEDBACK_DIALOG)} dialog to open`, async () => {
+      if (await signIn.isVisible()) return 'sign-in' as const;
+      return (await dialog.isVisible()) ? ('feedback' as const) : undefined;
+    });
+    if (opened === 'sign-in') throw new Error(`sendFeedback() opened ${FEEDBACK_COMMAND}, but the product asked the user to sign in first; call signIn() before.\n${await this.describe()}`);
+    const description = dialog.getByRole('textbox', { name: FEEDBACK_DESCRIPTION, exact: true });
+    try {
+      await description.fill(text, { timeout: TIMEOUTS.wait });
+    } catch (cause) {
+      throw new Error(`sendFeedback() could not type into the ${JSON.stringify(FEEDBACK_DESCRIPTION)} box: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
+    }
+    const conversation = dialog.getByRole('checkbox', { name: FEEDBACK_CONVERSATION, exact: true });
+    const offered = (await conversation.count()) > 0;
+    if (offered && (await conversation.isChecked())) {
+      throw new Error(`sendFeedback() found ${JSON.stringify(FEEDBACK_CONVERSATION)} ticked before the user chose it; the conversation must only go out when the user opts in.\n${await this.describe()}`);
+    }
+    if (options.conversation === true) {
+      if (!offered) throw new Error(`sendFeedback() was asked to submit the conversation, but the dialog offers no ${JSON.stringify(FEEDBACK_CONVERSATION)} option.\n${await this.describe()}`);
+      await this.press('sendFeedback()', `the ${JSON.stringify(FEEDBACK_CONVERSATION)} option`, dialog.getByText(FEEDBACK_CONVERSATION, { exact: true }));
+      await this.wait(`${JSON.stringify(FEEDBACK_CONVERSATION)} to be ticked`, async () => ((await conversation.isChecked()) ? true : undefined));
+    }
+    await this.press('sendFeedback()', `the ${JSON.stringify(SUBMIT_FEEDBACK)} button`, dialog.getByRole('button', { name: SUBMIT_FEEDBACK, exact: true }));
+    const failure = dialog.getByRole('alert');
+    const outcome = await this.wait('the feedback dialog to close and a receipt with the feedback ID to show', async () => {
+      if ((await failure.count()) > 0) return 'failed' as const;
+      return !(await dialog.isVisible()) && (await receipts.count()) > earlier ? ('submitted' as const) : undefined;
+    });
+    if (outcome === 'failed') {
+      throw new Error(`sendFeedback() submitted the feedback, but the dialog says it failed: ${JSON.stringify((await failure.allTextContents()).join(' '))}\n${await this.describe()}`);
+    }
+  }
+
+  async sendWithoutServer(text: string): Promise<void> {
+    if (!(await this.idle())) {
+      throw new Error(`sendWithoutServer() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    }
+    await this.assertEmptyInput('sendWithoutServer()');
+    const before = await this.conversationSize();
+    const failures = this.notices(CANNOT_CONNECT).filter({ hasText: NO_SERVICE });
+    const earlier = await failures.count();
+    await this.typeMessage('sendWithoutServer()', text);
+    await this.pressSend();
+    const outcome = await this.wait(`a ${JSON.stringify(CANNOT_CONNECT)} notice instead of ${JSON.stringify(text)} going out`, async () => {
+      if ((await failures.count()) > earlier) return 'refused';
+      if ((await this.messageAfter(before, text)) === undefined) return undefined;
+      return (await this.conversationSize()) > before + 1 ? 'sent' : undefined;
+    });
+    if (outcome === 'sent') {
+      throw new Error(`sendWithoutServer() expected the product to say it cannot connect, but it sent ${JSON.stringify(text)} and the turn went on.\n${await this.describe()}`);
+    }
+    await this.wait(`${JSON.stringify(text)} to leave the conversation and come back to the message input`, async () =>
+      (await this.conversationSize()) === before && (await this.composerText()) === text && (await this.idle()) ? true : undefined,
+    );
+  }
+
+  private async openSettings(verb: string, tab: string): Promise<Locator> {
+    if (!(await this.idle())) {
+      throw new Error(`${verb} needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    }
+    await this.press(verb, `the ${SETTINGS} button`, this.page.getByRole('button', { name: SETTINGS, exact: true }).first());
+    const settings = this.page.getByRole('dialog', { name: SETTINGS, exact: true });
+    await this.press(verb, `the ${tab} tab`, settings.getByRole('tab', { name: tab, exact: true }));
+    return settings;
+  }
+
+  private async closeSettings(verb: string, settings: Locator): Promise<void> {
+    await this.press(verb, `the ${JSON.stringify(CLOSE_SETTINGS)} button`, settings.getByRole('button', { name: CLOSE_SETTINGS, exact: true }));
+    await this.wait('the settings to close and the message input to come back', async () => (!(await settings.isVisible()) && (await this.composer().isVisible()) ? true : undefined));
+  }
+
+  private async openProviderList(verb: string): Promise<Locator> {
+    const settings = await this.openSettings(verb, PROVIDERS_SETTINGS);
+    const custom = settings.getByRole('heading', { name: CUSTOM_PROVIDERS, exact: true });
+    await this.wait(`the ${JSON.stringify(CUSTOM_PROVIDERS)} list to load`, async () => (await custom.isVisible()) || undefined);
+    return settings;
+  }
+
+  private providerRow(settings: Locator, name: string): Locator {
+    return settings.locator(PROVIDER_ROW).filter({ has: this.page.locator(PROVIDER_ROW_NAME).getByText(name, { exact: true }) });
+  }
+
+  private async fill(verb: string, name: string, box: Locator, value: string): Promise<void> {
+    try {
+      await box.fill(value, { timeout: TIMEOUTS.wait });
+    } catch (cause) {
+      throw new Error(`${verb} could not fill ${name}: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
+    }
   }
 
   async resize(viewport: { readonly width: number; readonly height: number }): Promise<void> {
@@ -1335,6 +1825,28 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     return squashed(await row.textContent()).slice(THINKING_ROW.length).trim();
   }
 
+  private async showModelOfAnotherProvider(menu: Page, choice: Locator): Promise<string[]> {
+    const switcher = menu.getByRole('menuitem', { name: startingWith(PROVIDER_SWITCH) });
+    if ((await switcher.count()) === 0) return [];
+    try {
+      await switcher.hover({ timeout: TIMEOUTS.wait });
+    } catch (cause) {
+      throw new Error(`switchModel() could not point at the ${PROVIDER_SWITCH} row: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
+    }
+    await this.wait('the providers to open beside the model menu', async () => ((await switcher.getAttribute('aria-expanded')) === 'true' ? true : undefined));
+    const providers = menu.locator(PROVIDER_FLYOUT).getByRole('menuitemradio');
+    const tried: string[] = [];
+    for (const provider of (await providers.allTextContents()).map(squashed)) {
+      const option = providers.filter({ has: menu.getByText(provider, { exact: true }) });
+      if ((await option.getAttribute('aria-checked', { timeout: TIMEOUTS.wait })) === 'true') continue;
+      await this.press('switchModel()', `${provider} in the provider list`, option);
+      await this.wait(`the model menu to list the models of ${provider}`, async () => ((await option.getAttribute('aria-checked')) === 'true' ? true : undefined));
+      tried.push(provider);
+      if ((await choice.count()) > 0) break;
+    }
+    return tried;
+  }
+
   private async openModelMenu(verb: string): Promise<Page> {
     await this.press(verb, 'the model button', this.modelPill());
     const menu = await this.menus();
@@ -1432,32 +1944,158 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   }
 
   async conversationSize(): Promise<number> {
-    const rows = this.conversation().locator(`:scope > ${ROW}`);
-    if ((await rows.count()) === 0) return 0;
-    const size = Number(await rows.last().getAttribute('aria-setsize', { timeout: TIMEOUTS.wait }));
+    const sizes = await attributesOf(this.conversation().locator(`:scope > ${ROW}`), 'aria-setsize');
+    if (sizes.length === 0) return 0;
+    const size = Number(sizes.at(-1));
     if (!Number.isInteger(size) || size < 1) {
       throw new Error(`send() could not tell how many messages the conversation holds.\n${await this.describe()}`);
     }
     return size;
   }
 
+  private async startCutOff(): Promise<boolean> {
+    const rows = this.conversation().locator(`:scope > ${ROW}`);
+    if ((await rows.count()) === 0) return false;
+    return (await this.rowAt(1).count()) === 0 || (await this.earlierPages()) !== 'none';
+  }
+
+  private rowAt(position: number): Locator {
+    return this.conversation().locator(`xpath=./*[@role="listitem" and @aria-posinset="${position}"]`);
+  }
+
+  private scroller(): Locator {
+    return this.page.locator(SCROLLER).filter({ has: this.conversation() }).first();
+  }
+
+  private earlierButton(): Locator {
+    return this.scroller().getByRole('button', { name: LOAD_EARLIER, exact: true });
+  }
+
+  private async earlierPages(): Promise<ConversationView['earlier']> {
+    if ((await this.scroller().getByText(LOADING_EARLIER, { exact: true }).count()) > 0) return 'loading';
+    return (await this.earlierButton().count()) > 0 ? 'button' : 'none';
+  }
+
+  private async holdsWholeConversation(): Promise<boolean> {
+    const view = await this.wait('the conversation to show which messages it has rendered', () => this.readView());
+    return view.earlier === 'none' && view.count === (view.last?.size ?? 0);
+  }
+
+  private async scrollerBox(verb: string): Promise<NonNullable<Awaited<ReturnType<Locator['boundingBox']>>>> {
+    const box = await this.scroller().boundingBox({ timeout: TIMEOUTS.wait });
+    if (box === null) throw new Error(`${verb} could not find the scrolling conversation on the page.\n${await this.describe()}`);
+    return box;
+  }
+
+  private async readView(): Promise<ConversationView | undefined> {
+    const rows = this.conversation().locator(`:scope > ${ROW}`);
+    const count = await rows.count();
+    const earlier = await this.earlierPages();
+    if (count === 0) return { count, earlier };
+    const sightings = await sightingsOf(rows);
+    const first = sightings[0] ?? undefined;
+    const last = sightings.at(-1) ?? undefined;
+    if (first === undefined || last === undefined || sightings.length !== count) return undefined;
+    return { count, first, last, earlier };
+  }
+
+  private async steadyView(label: string, before?: ConversationView): Promise<ConversationView> {
+    const moved = before === undefined ? undefined : JSON.stringify(before);
+    let previous: string | undefined;
+    return this.wait(label, async () => {
+      const view = await this.readView();
+      if (view === undefined || view.earlier === 'loading') {
+        previous = undefined;
+        return undefined;
+      }
+      const reading = JSON.stringify(view);
+      const steady = reading === previous && reading !== moved;
+      previous = reading;
+      return steady ? view : undefined;
+    });
+  }
+
+  private async wheel(verb: string, direction: -1 | 1): Promise<void> {
+    const box = await this.scrollerBox(verb);
+    await this.page.mouse.move(box.x + WHEEL_GUTTER_PX, box.y + box.height * WHEEL_HEIGHT);
+    await this.page.mouse.wheel(0, box.height * (direction < 0 ? -WHEEL_UP_STEP : WHEEL_DOWN_STEP));
+  }
+
+  private async scrollToStart(verb: string): Promise<void> {
+    let view = await this.steadyView(`the conversation to stop changing before ${verb} scrolls it up`);
+    for (;;) {
+      const top = (await this.scrollerBox(verb)).y;
+      if (view.first === undefined) return;
+      if (view.earlier === 'none' && view.first.position === 1 && view.first.top >= top) return;
+      const button = view.earlier === 'button' ? await this.earlierButton().boundingBox({ timeout: TIMEOUTS.wait }).catch(() => null) : null;
+      if (button !== null && button.y >= top) await this.earlierButton().click({ timeout: TIMEOUTS.wait }).catch(() => undefined);
+      else await this.wheel(verb, -1);
+      view = await this.steadyView(`the conversation to scroll up toward its first message for ${verb}, or to load earlier messages`, view);
+    }
+  }
+
+  private async recordRows(read: Map<number, readonly string[]>, again: boolean): Promise<void> {
+    const positions = await attributesOf(this.conversation().locator(`:scope > ${ROW}`), 'aria-posinset');
+    for (const position of positions.map(Number)) {
+      if (!Number.isInteger(position) || (read.has(position) && !again)) continue;
+      const row = this.rowAt(position);
+      if ((await row.count()) !== 1) continue;
+      const texts = (await row.locator(REPLY_LIST).count()) > 0 ? await row.locator(`${BLOCK}${REPLY}`).allTextContents() : await row.allTextContents();
+      if ((await row.count()) === 1) read.set(position, texts);
+    }
+  }
+
+  private async returnToLatest(verb: string): Promise<void> {
+    const latest = this.page.getByRole('button', { name: LATEST_MESSAGES, exact: true });
+    if (await latest.isVisible()) await this.press(verb, `the ${JSON.stringify(LATEST_MESSAGES)} button`, latest);
+    else await this.wheel(verb, 1);
+    await this.wait(`the conversation to come back to its latest message after ${verb}`, async () => {
+      if (await latest.isVisible()) return undefined;
+      const last = (await this.readView())?.last;
+      if (last === undefined || last.position !== last.size) return undefined;
+      const box = await this.scrollerBox(verb);
+      return last.top < box.y + box.height ? true : undefined;
+    });
+  }
+
+  private async wholeConversation(verb: string): Promise<string[]> {
+    await this.scrollToStart(verb);
+    const read = new Map<number, readonly string[]>();
+    let view = await this.steadyView(`the conversation to stop changing at its first message for ${verb}`);
+    for (;;) {
+      await this.recordRows(read, false);
+      if (missingPositions(read, view.last?.size ?? 0).length === 0) break;
+      await this.wheel(verb, 1);
+      view = await this.steadyView(`the conversation to scroll down toward the messages ${verb} has not read yet`, view);
+    }
+    await this.returnToLatest(verb);
+    view = await this.steadyView(`the conversation to stop changing at its latest message after ${verb}`);
+    await this.recordRows(read, true);
+    const size = view.last?.size ?? 0;
+    const missing = missingPositions(read, size);
+    if (missing.length > 0) {
+      throw new Error(`${verb} scrolled through the conversation but could not read its messages at positions ${missing.join(', ')} of ${size}.\n${await this.describe()}`);
+    }
+    return Array.from({ length: size }, (_, index) => read.get(index + 1) ?? []).flat();
+  }
+
   private userRows(): Locator {
     return this.conversation()
       .locator(`:scope > ${ROW}`)
-      .filter({ hasNot: this.page.locator(LIST) });
+      .filter({ hasNot: this.page.locator(REPLY_LIST) });
   }
 
   private userMessages(from: number, text: string): Locator {
     return this.conversation()
       .locator(`xpath=./*[@role="listitem" and number(@aria-posinset) >= ${from}]`)
-      .filter({ hasNot: this.page.locator(LIST) })
+      .filter({ hasNot: this.page.locator(REPLY_LIST) })
       .filter({ has: this.page.getByText(text, { exact: true }) });
   }
 
   private async latestUserPosition(): Promise<number> {
-    const rows = this.userRows();
-    if ((await rows.count()) === 0) return 0;
-    const position = Number(await rows.last().getAttribute('aria-posinset', { timeout: TIMEOUTS.wait }));
+    const positions = await attributesOf(this.userRows(), 'aria-posinset');
+    if (positions.length === 0) return 0;
+    const position = Number(positions.at(-1));
     if (!Number.isInteger(position) || position < 1) {
       throw new Error(`steer() could not tell where the latest user message sits in the conversation.\n${await this.describe()}`);
     }
@@ -1465,25 +2103,16 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   }
 
   private async messageAfter(size: number, text: string): Promise<number | undefined> {
-    const message = this.userMessages(size + 1, text).first();
-    if ((await message.count()) === 0) return undefined;
-    const position = Number(await message.getAttribute('aria-posinset', { timeout: TIMEOUTS.wait }));
+    const [found] = await attributesOf(this.userMessages(size + 1, text), 'aria-posinset');
+    if (found === undefined) return undefined;
+    const position = Number(found);
     return Number.isInteger(position) ? position : undefined;
   }
 
-  private async transcriptCount(text: string): Promise<number> {
-    const rows = this.conversation().locator(`:scope > ${ROW}`);
-    const rendered = await rows.count();
-    if (rendered > 0) {
-      const size = Number(await rows.last().getAttribute('aria-setsize', { timeout: TIMEOUTS.wait }));
-      if (Number.isInteger(size) && size > rendered) {
-        throw new Error(`expectTranscript() can read only the ${rendered} of ${size} messages the conversation has rendered; keep the scenario's conversation short enough to fit.`);
-      }
-    }
-    const users = await rows.filter({ hasNot: this.page.locator(LIST) }).allTextContents();
+  private async shownTranscript(): Promise<string[]> {
+    const users = await this.userRows().allTextContents();
     const replies = await this.conversation().locator(`${ROW} ${BLOCK}${REPLY}`).allTextContents();
-    const flat = (value: string): string => value.replaceAll(/\s+/g, ' ').trim();
-    return [...users, ...replies].reduce((sum, shown) => sum + flat(shown).split(flat(text)).length - 1, 0);
+    return [...users, ...replies];
   }
 
   private turnItems(): Locator {
@@ -1655,11 +2284,16 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
 
   private async pendingAsk(label: string): Promise<Ask | undefined> {
     let ask: Ask | undefined;
-    const settled = await this.settle(label, async () => {
-      ask = (await this.approvalShown()) ? 'approval' : (await this.questionShown()) ? 'question' : undefined;
+    const settled = await this.settleConversation(label, async () => {
+      ask = await this.askShown();
       return ask !== undefined;
     });
     return settled === 'over' ? undefined : ask;
+  }
+
+  private async askShown(): Promise<Ask | undefined> {
+    if (await this.approvalShown()) return 'approval';
+    return (await this.questionShown()) ? 'question' : undefined;
   }
 
   private async pendingApproval(verb: string): Promise<void> {
@@ -1713,11 +2347,45 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     }
   }
 
-  private settle(label: string, evidence: () => Promise<boolean>, watched: readonly Locator[] = []): Promise<'found' | 'over'> {
+  private settleConversation(label: string, evidence: () => Promise<boolean>, watched: readonly Locator[] = []): Promise<'found' | 'over'> {
+    return this.settle(label, evidence, watched, async (reports) => reports.running === 0 && reports.unreported === 0 && (await this.idle()));
+  }
+
+  private async trackReports(): Promise<BackgroundReports> {
+    const session = this.openSessionId();
+    const notices = await this.backgroundNotices().count();
+    const running = await this.backgroundRunning();
+    const last = this.reports?.session === session ? this.reports : undefined;
+    const ended = Math.max(0, (last?.running ?? running) - running);
+    const reported = Math.max(0, notices - (last?.notices ?? notices));
+    this.reports = { session, running, notices, unreported: Math.max(0, (last?.unreported ?? 0) + ended - reported) };
+    return this.reports;
+  }
+
+  private async backgroundRunning(): Promise<number> {
+    const shown = await this.page.locator(`.dock-workbar${SHOWN}`).getByRole('button', { name: BACKGROUND_WORK }).allTextContents();
+    return shown.reduce((sum, text) => {
+      const count = RUNNING_COUNT.exec(text)?.[1];
+      if (count === undefined) throw new Error(`The background work button ${JSON.stringify(text)} shows no running count.`);
+      return sum + Number(count);
+    }, 0);
+  }
+
+  private backgroundNotices(): Locator {
+    return this.conversation().locator(STATE).filter({ hasText: BACKGROUND_NOTICE });
+  }
+
+  private settle(
+    label: string,
+    evidence: () => Promise<boolean>,
+    watched: readonly Locator[] = [],
+    quiet: (reports: BackgroundReports) => Promise<boolean> = () => this.idle(),
+  ): Promise<'found' | 'over'> {
     let settled: string | undefined;
     return this.wait(label, async () => {
+      const reports = await this.trackReports();
       if (await evidence()) return 'found';
-      if (!(await this.idle())) {
+      if (!(await quiet(reports))) {
         settled = undefined;
         return undefined;
       }

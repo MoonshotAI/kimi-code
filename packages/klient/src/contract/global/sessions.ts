@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { maybe, pageOf } from '../helpers.js';
+import { maybe, pageOf, clientKindSchema, visibilityClientKindSchema } from '../helpers.js';
 import type { ServiceContract } from '../types.js';
 
 export const sessionSummarySchema = z.object({
@@ -15,6 +15,8 @@ export const sessionSummarySchema = z.object({
   archivedAt: z.number().optional(),
   custom: z.record(z.string(), z.unknown()).optional(),
   lastTurnReason: z.enum(['completed', 'cancelled', 'failed']).optional(),
+  clientKind: clientKindSchema.optional(),
+  visibility: z.array(visibilityClientKindSchema).optional(),
 });
 
 export const sessionListQuerySchema = z.object({
@@ -25,11 +27,13 @@ export const sessionListQuerySchema = z.object({
   childOf: z.string().optional(),
   before: z.string().optional(),
   after: z.string().optional(),
+  visibility: visibilityClientKindSchema.optional(),
 });
 
 export const sessionCountQuerySchema = z.object({
   workspaceIds: z.array(z.string()).optional(),
   includeArchived: z.boolean().optional(),
+  visibility: visibilityClientKindSchema.optional(),
 });
 
 export const sessionsContract = {

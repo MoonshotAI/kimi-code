@@ -7,7 +7,8 @@ import {
   log,
   type InstallPluginInput,
   type PluginSummary,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
+import { startKimiServices } from '@moonshot-ai/testkit/services';
 import { resetCapabilitiesCache, setCapabilities, type Component } from '@moonshot-ai/pi-tui';
 
 import { __pluginsCommandInternals } from '#/tui/commands/plugins';
@@ -191,8 +192,6 @@ describe('plugins command capability surface', () => {
   });
 
   afterEach(() => {
-    vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
     resetCapabilitiesCache();
   });
 
@@ -218,6 +217,7 @@ describe('plugins command capability surface', () => {
 
   it('refreshes plugin slash commands after marketplace availability reloads', async () => {
     const home = await mkdtemp(join(tmpdir(), 'plugins-command-marketplace-'));
+    const services = await startKimiServices();
     try {
       const { host, reloadPlugins, refreshPluginCommands } = fakeHost({});
       const setInstalled = vi.fn();
@@ -228,7 +228,7 @@ describe('plugins command capability surface', () => {
         setMarketplaceError: vi.fn(),
       } as never;
       vi.stubEnv('KIMI_CODE_HOME', home);
-      vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      services.pluginMarketplace({
         plugins: [{
           id: 'demo',
           displayName: 'Demo',
@@ -236,9 +236,10 @@ describe('plugins command capability surface', () => {
           source: 'https://cdn.example.test/demo.zip',
           clients: ['desktop'],
         }],
-      }), { status: 200 })));
+      });
+      const catalogUrl = `${services.baseUrl}/plugins/marketplace`;
 
-      await loadMarketplaceCatalog(host, panel, 'https://marketplace.test/catalog');
+      await loadMarketplaceCatalog(host, panel, catalogUrl);
 
       expect(reloadPlugins).toHaveBeenCalledOnce();
       expect(refreshPluginCommands).toHaveBeenCalledOnce();
@@ -247,10 +248,13 @@ describe('plugins command capability surface', () => {
         reloadPlugins.mock.invocationCallOrder[0]!,
       );
 
-      await loadMarketplaceCatalog(host, panel, 'https://marketplace.test/catalog');
+      await loadMarketplaceCatalog(host, panel, catalogUrl);
       expect(reloadPlugins).toHaveBeenCalledOnce();
       expect(refreshPluginCommands).toHaveBeenCalledOnce();
+      expect(services.requests('plugin-marketplace')).toHaveLength(2);
+      expect(() => services.verify()).not.toThrow();
     } finally {
+      await services.close();
       await rm(home, { recursive: true, force: true });
     }
   });

@@ -23,7 +23,7 @@ import {
   MAIN_AGENT_ID,
 } from '#/session/agentLifecycle/agentLifecycle';
 import { IAgentStateService } from '#/agent/state/agentState';
-import { AgentStatusUpdated } from '#/agent/usage/usageEvents';
+import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { DEFAULT_PERMISSION_MODE_SECTION } from './configSection';
 import { IAgentPermissionModeService, type PermissionModeChangedContext } from './permissionMode';

@@ -5,7 +5,7 @@ import {
   estimateTokensForContentPart,
   estimateTokensForMessage,
   MEDIA_TOKEN_ESTIMATE,
-} from '#/session/tokenCounting/tokens';
+} from '#/features/tokenCounting/session/tokens';
 
 describe('token estimates for media content parts', () => {
   const imagePart: ContentPart = {

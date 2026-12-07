@@ -78,7 +78,7 @@ watch(() => props.dockPanel, (panel) => {
 const planMode = client.planMode;
 const planArmed = client.planArmed;
 
-const panelApi = inject(panelApiKey);
+const panelApi = inject(panelApiKey, undefined);
 const focusComposer = computed(
   () =>
     panelApi?.isExpanded() === true &&

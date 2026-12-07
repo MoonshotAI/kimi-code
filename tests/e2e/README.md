@@ -40,7 +40,9 @@
 | [`config/`](scenarios/config/README.md) | 用户配置在四个面上都生效，写错时不挡会话、看得到哪里错 |
 | [`conversation/`](scenarios/conversation/README.md) | 重启、压缩、撤销之后对话接得上，模型收到的上下文对 |
 | [`errors/`](scenarios/errors/README.md) | 模型服务出错时重试或明确失败，失败后能接着用 |
+| [`feedback/`](scenarios/feedback/README.md) | 反馈只在用户勾选时才带上这段对话 |
 | [`files/`](scenarios/files/README.md) | 读写文件的内容进了请求、落到了磁盘，卡片重启后还在 |
+| [`goal/`](scenarios/goal/README.md) | 目标一轮接一轮续跑到完成，暂停、恢复、取消的结果和界面一致 |
 | [`layout/`](scenarios/layout/README.md) | 窄窗口里内容不丢、不重复 |
 | [`model/`](scenarios/model/README.md) | 切换的模型和思考强度进了请求 |
 | [`question/`](scenarios/question/README.md) | 模型提问时用户的回答原样交给模型 |

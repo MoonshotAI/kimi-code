@@ -171,7 +171,6 @@ afterEach(() => {
   openMenuCount.value = 0;
   openBrowserOverlayDialogCount.value = 0;
   vi.useRealTimers();
-  vi.unstubAllGlobals();
 });
 
 function mountExpandedPlanReview(withApproval = true) {

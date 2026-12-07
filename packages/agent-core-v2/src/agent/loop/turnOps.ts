@@ -163,7 +163,6 @@ export interface TurnEndedPayload {
 export class TurnEnded extends AgentEvent2<TurnEndedPayload> {
   static override readonly type = 'turn.ended';
   static override readonly durable = true;
-  static override readonly observable = true;
   static override readonly schema = turnEndedSchema;
 
   override serialize(): SerializedEvent2 {

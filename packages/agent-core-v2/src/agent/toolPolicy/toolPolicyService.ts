@@ -11,7 +11,7 @@ import { IConfigService } from '#/app/config/config';
 import { blockedErrorMessage, IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { ISessionToolPolicy } from '#/session/sessionToolPolicy/sessionToolPolicy';
 import { ISessionToolPolicyGate } from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
-import { SELECT_TOOLS_TOOL_NAME } from '#/agent/toolSelect/toolSelect';
+import { SELECT_TOOLS_TOOL_NAME } from '#/features/toolSelect/toolSelect';
 import { isMcpToolName, type ToolSource } from '#/tool/toolContract';
 
 import { isToolActive, isToolActiveComposed, type ToolActivationPolicy } from './evaluate';

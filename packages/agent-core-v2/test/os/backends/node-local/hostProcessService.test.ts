@@ -158,10 +158,11 @@ describe('HostProcessService', () => {
 describe('HostProcessService on Windows', () => {
   let savedPlatform: string;
   let spawnedCommands: string[];
+  let nativeSpawnOptions: Array<{ shell?: boolean; windowsHide?: boolean }>;
   let crossSpawnCalls: Array<{
     command: string;
     args: readonly string[];
-    options: { cwd?: string; env?: Record<string, string> };
+    options: { cwd?: string; env?: Record<string, string>; windowsHide?: boolean };
   }>;
   let crossSpawnError: (Error & { code: string }) | undefined;
   let autoSpawn: boolean;
@@ -173,6 +174,7 @@ describe('HostProcessService on Windows', () => {
     savedPlatform = process.platform;
     Object.defineProperty(process, 'platform', { value: 'win32' });
     spawnedCommands = [];
+    nativeSpawnOptions = [];
     crossSpawnCalls = [];
     crossSpawnError = undefined;
     autoSpawn = true;
@@ -183,7 +185,7 @@ describe('HostProcessService on Windows', () => {
       default: (
         command: string,
         args: readonly string[],
-        options: { cwd?: string; env?: Record<string, string> },
+        options: { cwd?: string; env?: Record<string, string>; windowsHide?: boolean },
       ) => {
         crossSpawnCalls.push({ command, args, options });
         if (crossSpawnError !== undefined) throw crossSpawnError;
@@ -206,8 +208,9 @@ describe('HostProcessService on Windows', () => {
         syncSpawns.push({ command, args, options });
         return { status: 0 };
       },
-      spawn: (command: string, args: readonly string[]) => {
+      spawn: (command: string, args: readonly string[], options: { shell?: boolean; windowsHide?: boolean }) => {
         spawnedCommands.push([command, ...args].join(' '));
+        if (command !== 'taskkill') nativeSpawnOptions.push(options);
         const child = Object.assign(new EventEmitter(), {
           pid: 4242,
           stdin: new PassThrough(),
@@ -297,6 +300,17 @@ describe('HostProcessService on Windows', () => {
     await new WindowsHostProcessService().spawn('fake-tool', [], { shell: true });
     expect(crossSpawnCalls).toEqual([]);
     expect(spawnedCommands).toEqual(['fake-tool']);
+  });
+
+  it('hides the console window by default for shell and cross-spawn launches', async () => {
+    const { HostProcessService: WindowsHostProcessService } = await import(
+      '#/os/backends/node-local/hostProcessService'
+    );
+    const svc = new WindowsHostProcessService();
+    await svc.spawn('fake-hook', [], { shell: true });
+    await svc.spawn('fake-tool');
+    expect(nativeSpawnOptions).toEqual([expect.objectContaining({ shell: true, windowsHide: true })]);
+    expect(crossSpawnCalls.map((call) => call.options.windowsHide)).toEqual([true]);
   });
 
   it('normalizes a synchronous spawn failure into HostProcessError', async () => {

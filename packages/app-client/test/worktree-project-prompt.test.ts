@@ -4,6 +4,7 @@ import type { AppWorkspace, WorktreeLookup } from '@moonshot-ai/app-core/api';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import type { ToastOptions } from '@moonshot-ai/app-ui';
 import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { onToast } from '../src/client/toast';
 import { resetWorktreeManageDialogs, useWorktreeManageDialogs } from '../src/composables/useWorktreeManageDialogs';
@@ -13,7 +14,9 @@ import { workspacesStore } from '../src/stores/workspaces';
 import { memoryStorage } from '../src/testing/worktreeFixtures';
 
 const memStorage = new Map<string, string>();
-vi.stubGlobal('localStorage', memoryStorage(memStorage));
+beforeEach(() => {
+  vi.stubGlobal('localStorage', memoryStorage(memStorage));
+});
 
 const i18n = createKimiI18n({ locale: 'en' });
 
@@ -48,7 +51,7 @@ beforeEach(() => {
   for (const mock of Object.values(api)) mock.mockReset();
   api.addWorkspace.mockImplementation(async (input) => makeWorkspace('wm_new', input.root));
   api.lookupWorktree.mockResolvedValue(null);
-  initClientApi(api as never);
+  initClientApi(createFakeKimiWebApi(api as never));
   setKimiClientDeps({
     t: (key, params) => (params === undefined ? i18n.global.t(key) : i18n.global.t(key, params)),
   });

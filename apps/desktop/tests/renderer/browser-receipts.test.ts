@@ -2,7 +2,6 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { copyBrowserReceipts, deleteBrowserReceipts, getBrowserReceiptBridge } from '../../src/renderer/lib/browserReceipts';
 
 afterEach(() => {
-  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 

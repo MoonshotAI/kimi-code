@@ -445,13 +445,13 @@ describe('state loss degradation', () => {
     expect(await store.isInitialized()).toBe(false);
     expect(await store.isStateLost()).toBe(false);
     await expect(store.load()).rejects.toThrow(
-      'tower is not initialized in this repository — run TowerInit first',
+      'tower is not initialized in this repository — run tower.init() first',
     );
     await expect(store.loadOrRecover()).rejects.toThrow(
-      'tower is not initialized in this repository — run TowerInit first',
+      'tower is not initialized in this repository — run tower.init() first',
     );
     await expect(store.merge('feat/x')).rejects.toThrow(
-      'tower is not initialized in this repository — run TowerInit first',
+      'tower is not initialized in this repository — run tower.init() first',
     );
   });
 
@@ -793,6 +793,33 @@ describe('plan', () => {
     expect(missionFile).toContain('- [ ] implement');
   });
 
+  it('lists only open rows in MISSIONS.md while labeling closed dependencies and bounding closed history', async () => {
+    await store.init();
+    await store.plan([
+      ...Array.from({ length: 6 }, (_, index) => ({
+        title: `Done part ${String(index + 1)}`,
+        scope: [`src/done${String(index + 1)}/**`],
+      })),
+      { title: 'Open tail', scope: ['src/tail/**'], deps: ['M1'] },
+    ]);
+    for (const id of ['M1', 'M2', 'M3', 'M4', 'M5', 'M6']) {
+      await store.updateMission('tower', id, { status: 'abandoned' });
+    }
+
+    const index = await readFile(join(repo, '.tower/comms/MISSIONS.md'), 'utf8');
+    expect(index).toContain('Open: 1 · Closed: 6 mission(s) omitted');
+    expect(index).toContain('| M7 | Open tail |');
+    expect(index).not.toContain('| M1 |');
+    expect(index).not.toContain('| M6 |');
+    expect(index).toContain('M1 (abandoned) → M7');
+    expect(index).toContain('M6 🚫 abandoned');
+    expect(index).toContain('M2 🚫 abandoned');
+    expect(index).not.toContain('M1 🚫 abandoned');
+    expect(index).toContain('include_closed: true');
+    const missionFiles = await readdir(join(repo, '.tower/comms/missions'));
+    expect(missionFiles.some((name) => name.startsWith('M1-'))).toBe(true);
+  });
+
   it('renders the mission kind in MISSIONS.md and the mission file', async () => {
     await store.plan([
       { title: 'Artifact engine', scope: ['artifacts/**'], kind: 'artifact' },
@@ -1120,6 +1147,38 @@ describe('inbox read tracking', () => {
     );
   });
 
+  it('refreshes cached inbox items when a message file is rewritten or removed', async () => {
+    const file = await store.send('w1', { to: 'tower', subject: 'first', body: 'one' });
+    expect((await store.readInbox('tower', 10)).map((item) => item.subject)).toEqual(['first']);
+
+    const abs = store.abs(file);
+    const info = await stat(abs);
+    await writeFile(abs, (await readFile(abs, 'utf8')).replace('first', 'updated'));
+    await utimes(abs, info.atime, new Date(info.mtimeMs + 1000));
+    expect((await store.readInbox('tower', 10)).map((item) => item.subject)).toEqual(['updated']);
+
+    await rm(abs);
+    expect(await store.readInbox('tower', 10)).toEqual([]);
+  });
+
+  it('counts only messages addressed to the tower as incoming unread', async () => {
+    await seedOwnedMission();
+    await store.send('tower', { to: 'w1', subject: 'guidance', body: 'stay in scope' });
+    await store.send('tower', { to: 'all', subject: 'policy', body: 'no rush' });
+    expect(await store.hasIncomingUnread()).toBe(false);
+
+    await store.registerAgent(
+      rosterEntry({ name: 'w2', kind: 'worker', spawnedAt: '2026-09-20T00:00:00.000Z' }),
+    );
+    await store.send('w1', { to: 'w2', subject: 'peer note', body: 'fyi' });
+    expect(await store.hasIncomingUnread()).toBe(false);
+
+    await store.send('w2', { to: 'tower', subject: 'question', body: 'blocked' });
+    expect(await store.hasIncomingUnread()).toBe(true);
+    await store.ackInbox('tower', (await store.readUnreadInbox('tower', 10)).map((item) => item.messageId));
+    expect(await store.hasIncomingUnread()).toBe(false);
+  });
+
   it('refuses a worker completion while unread inbox messages wait and names the count', async () => {
     const mission = await seedOwnedMission();
     await store.registerAgent(
@@ -1130,7 +1189,7 @@ describe('inbox read tracking', () => {
     await store.send('tower', { to: 'w2', subject: 'not for w1', body: 'ignore me' });
 
     await expect(store.updateMission('w1', mission.id, { status: 'completed' })).rejects.toThrow(
-      /cannot transition to completed — 2 unread inbox message\(s\) for w1.*call TowerInbox/s,
+      /cannot transition to completed — 2 unread inbox message\(s\) for w1.*call tower.inbox.list\(\) and tower.inbox.ack\(\)/s,
     );
     expect((await store.load()).missions.find((m) => m.id === mission.id)?.status).toBe('planned');
   });
@@ -1606,6 +1665,9 @@ describe('merge gate', () => {
     await expect(store.merge(mission.branch, { activeAgentIds: new Set() })).rejects.toThrow(
       new RegExp(`acceptance-request covered ${completionTip!.slice(0, 7)}`),
     );
+    await expect(store.merge(mission.branch, { activeAgentIds: new Set() })).rejects.toThrow(
+      /ask the worker to run tower\.complete \(inside TowerExec\) at the current tip/,
+    );
     expect((await store.load()).missions.find((m) => m.id === mission.id)?.status).toBe(
       'completed',
     );
@@ -1626,7 +1688,7 @@ describe('merge gate', () => {
       /fresh artifact acceptance/,
     );
     await expect(cleanReview('tower', mission.branch)).rejects.toThrow(
-      /advanced after the artifact acceptance-request/,
+      /advanced after the artifact acceptance-request.*tower\.complete \(inside TowerExec\) at the current tip/,
     );
     expect(await store.reviewsFor(mission.branch)).toHaveLength(1);
 
@@ -2540,6 +2602,68 @@ describe('rebaseMission', () => {
     expect(log).toContain('review_waived=yes');
   });
 
+  it('keeps the clean review waived across chained conflict-free rebases', async () => {
+    const mission = await setupMission({
+      title: 'feature x',
+      scope: 'src/x/**',
+      file: 'src/x/x.ts',
+      content: 'x\n',
+    });
+    await store.registerAgent(
+      rosterEntry({ name: 'rev', kind: 'reviewer', reviewTarget: mission.branch }),
+    );
+    await cleanReview('rev', mission.branch);
+    const reviewedCommit = await git(repo, 'rev-parse', mission.branch);
+
+    await commitFile(repo, 'docs/first.md', 'one\n', 'base moves once');
+    const first = await store.rebaseMission('tower', mission.id);
+    expect(first.status).toBe('rebased');
+
+    await commitFile(repo, 'docs/second.md', 'two\n', 'base moves twice');
+    await expect(store.merge(mission.branch)).rejects.toThrow(/behind base "main"/);
+    const second = await store.rebaseMission('tower', mission.id);
+    expect(second.status).toBe('rebased');
+    expect(second.fromCommit).toBe(first.toCommit);
+
+    const state = await store.load();
+    const current = state.missions.find((m) => m.id === mission.id)!;
+    expect(current.rebaseWaivers).toEqual([
+      { fromCommit: reviewedCommit, toCommit: first.toCommit },
+      { fromCommit: first.toCommit, toCommit: second.toCommit },
+    ]);
+    const gate = await store.missionGate(state, current);
+    expect(gate.ready).toBe(true);
+    expect(gate.reviewBinding).toBe('clean-rebase-waived');
+
+    await store.merge(mission.branch);
+    expect((await store.load()).missions.find((m) => m.id === mission.id)?.status).toBe('merged');
+    expect((await store.recentLog(10)).join('\n')).toContain('review_waived=yes');
+  });
+
+  it('honors a legacy single-hop lastRebase waiver from an older state file', async () => {
+    const mission = await setupMission({
+      title: 'feature x',
+      scope: 'src/x/**',
+      file: 'src/x/x.ts',
+      content: 'x\n',
+    });
+    await store.registerAgent(
+      rosterEntry({ name: 'rev', kind: 'reviewer', reviewTarget: mission.branch }),
+    );
+    await cleanReview('rev', mission.branch);
+    const reviewedCommit = await git(repo, 'rev-parse', mission.branch);
+    await commitFile(repo, 'docs/readme.md', 'docs\n', 'base moves on');
+    const rebased = await store.rebaseMission('tower', mission.id);
+
+    const state = await store.load();
+    const current = state.missions.find((m) => m.id === mission.id)!;
+    delete current.rebaseWaivers;
+    current.lastRebase = { fromCommit: reviewedCommit, toCommit: rebased.toCommit! };
+    const gate = await store.missionGate(state, current);
+    expect(gate.ready).toBe(true);
+    expect(gate.reviewBinding).toBe('clean-rebase-waived');
+  });
+
   it('a worker commit after the tower rebase voids the review waiver', async () => {
     const mission = await setupMission({
       title: 'feature x',
@@ -2640,7 +2764,7 @@ describe('rebaseMission', () => {
     const { stdout } = await execFileAsync('which', ['git']);
     const realGit = stdout.trim();
     const wrapperDir = await mkdtemp(join(tmpdir(), 'tower-git-head-wrapper-'));
-    const previousPath = process.env['PATH'] ?? '';
+    const originalPath = process.env['PATH'];
     try {
       await writeFile(
         join(wrapperDir, 'git'),
@@ -2654,13 +2778,13 @@ describe('rebaseMission', () => {
         ].join('\n'),
         { mode: 0o755 },
       );
-      process.env['PATH'] = `${wrapperDir}:${previousPath}`;
+      vi.stubEnv('PATH', `${wrapperDir}:${originalPath ?? ''}`);
 
       await expect(store.rebaseMission('tower', mission.id)).rejects.toThrow(
         /does not match mission branch/,
       );
     } finally {
-      process.env['PATH'] = previousPath;
+      vi.stubEnv('PATH', originalPath);
       await rm(wrapperDir, { recursive: true, force: true });
     }
     expect((await store.load()).missions.find((candidate) => candidate.id === mission.id)?.lastRebase).toBeUndefined();
@@ -2683,6 +2807,7 @@ describe('rebaseMission', () => {
     expect(after.status).toBe('completed');
     expect(after.blockers).toEqual([]);
     expect(after.lastRebase).toBeUndefined();
+    expect(after.rebaseWaivers).toBeUndefined();
   });
 
   it('reports recovery-required without claiming recovery when rebase abort fails', async () => {
@@ -2696,7 +2821,7 @@ describe('rebaseMission', () => {
     const { stdout } = await execFileAsync('which', ['git']);
     const realGit = stdout.trim();
     const wrapperDir = await mkdtemp(join(tmpdir(), 'tower-git-wrapper-'));
-    const previousPath = process.env['PATH'] ?? '';
+    const originalPath = process.env['PATH'];
     try {
       await writeFile(
         join(wrapperDir, 'git'),
@@ -2710,11 +2835,11 @@ describe('rebaseMission', () => {
         ].join('\n'),
         { mode: 0o755 },
       );
-      process.env['PATH'] = `${wrapperDir}:${previousPath}`;
+      vi.stubEnv('PATH', `${wrapperDir}:${originalPath ?? ''}`);
 
       await expect(store.rebaseMission('tower', mission.id)).rejects.toThrow(/recovery-required/);
     } finally {
-      process.env['PATH'] = previousPath;
+      vi.stubEnv('PATH', originalPath);
       await rm(wrapperDir, { recursive: true, force: true });
     }
 
@@ -3351,10 +3476,10 @@ describe('updateMission', () => {
 
   it('rejects direct merged patches from both the owner worker and the tower', async () => {
     await expect(store.updateMission('w1', 'M1', { status: 'merged' })).rejects.toThrow(
-      /only TowerMerge/,
+      /only tower\.merge/,
     );
     await expect(store.updateMission('tower', 'M1', { status: 'merged' })).rejects.toThrow(
-      /only TowerMerge/,
+      /only tower\.merge/,
     );
     expect((await store.load()).missions[0]?.status).toBe('planned');
   });
@@ -4538,6 +4663,57 @@ describe('addWorktree branch ownership', () => {
 
     expect(added.spawnBase).toBeUndefined();
     expect(await readFile(join(wt, 'src/x/x.ts'), 'utf8')).toBe('x\n');
+  });
+
+  it('rejects without creating a worktree when the signal is already aborted', async () => {
+    const [mission] = await store.plan([{ title: 'feature x', scope: ['src/x/**'] }]);
+    const state = await store.load();
+    const controller = new AbortController();
+    controller.abort(new Error('tower exec stopped'));
+
+    await expect(
+      store.addWorktree(mission!.worktree, mission!.branch, state.base, {
+        signal: controller.signal,
+      }),
+    ).rejects.toThrow(/tower exec stopped/);
+    expect(await branchExists(repo, mission!.branch)).toBe(false);
+  });
+
+  it('kills a stuck git worktree add child when the caller signal aborts', async () => {
+    const [mission] = await store.plan([{ title: 'feature x', scope: ['src/x/**'] }]);
+    const state = await store.load();
+    const realGit = (await execFileAsync('which', ['git'])).stdout.trim();
+    const wrapperDir = await mkdtemp(join(tmpdir(), 'tower-git-hang-'));
+    const marker = join(wrapperDir, 'started');
+    const controller = new AbortController();
+    try {
+      await writeFile(
+        join(wrapperDir, 'git'),
+        [
+          '#!/bin/sh',
+          'if [ "$1" = "worktree" ]; then',
+          `  : > '${marker}'`,
+          `  exec '${process.execPath}' -e 'setInterval(() => {}, 1000)'`,
+          'fi',
+          `exec '${realGit}' "$@"`,
+          '',
+        ].join('\n'),
+        { mode: 0o755 },
+      );
+      vi.stubEnv('PATH', `${wrapperDir}:${process.env['PATH'] ?? ''}`);
+
+      const pending = store.addWorktree(mission!.worktree, mission!.branch, state.base, {
+        signal: controller.signal,
+      });
+      await vi.waitFor(async () => {
+        await stat(marker);
+      }, { timeout: 5_000 });
+      controller.abort(new Error('spawn cancelled'));
+      await expect(pending).rejects.toThrow(/spawn cancelled/);
+      expect(await branchExists(repo, mission!.branch)).toBe(false);
+    } finally {
+      await rm(wrapperDir, { recursive: true, force: true });
+    }
   });
 });
 

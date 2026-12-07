@@ -3,13 +3,22 @@ name: E2E
 # Every push to main runs the suite. A pull request runs it only when it is
 # ready for review and either carries the e2e label or changes the suite
 # itself, so the shared runner pool is not spent on every push of every PR.
+# A change to testkit counts as a change to the suite, unless it only touches
+# testkit's Vitest preset, its own tests or its docs, which the suite never
+# loads: scripts/checks/e2e-boundary.mjs lets it import only testkit's model
+# and fixtures, and packages/testkit/test/boundaries.test.ts keeps every other
+# testkit module off the preset. A renamed file counts under its old path too.
 # The Windows jobs run on those pull requests, on manual runs and every night,
-# not on pushes to main, so each merge does not take another six runners.
+# not on pushes to main, so each merge does not take another ten runners.
 # The macOS jobs run every night, on manual runs with the macos input and on
 # pull requests that carry the e2e-macos label, which also runs the rest of
-# the suite; they stay off pushes to main and other pull requests. Each run
-# starts at most two of them at once: the organization runs at most five
-# macOS jobs at once, and the release and desktop builds need them too.
+# the suite; they stay off pushes to main and other pull requests. The
+# organization runs at most five macOS jobs at once, and the release, canary
+# and desktop builds need them too. Those builds run in the Beijing day and
+# evening, well before 04:07, so the nightly run starts up to five macOS jobs
+# at once, while any other run starts at most three and leaves two for them.
+# Desktop and Web each take two macOS jobs, so no macOS job comes near its
+# time limit.
 # Every night at 04:07 Beijing time the whole suite runs on main. The few
 # minutes past the hour keep it off the top of the hour, when GitHub delays
 # and sometimes drops scheduled runs. If any job does not pass, the notify
@@ -26,6 +35,11 @@ name: E2E
 # same. A manual run given notify_run_id skips the suite and posts a card
 # marked as a test about that earlier run, which checks the webhook, the
 # signature and the card in a minute.
+# The engine-random job runs only every night and on manual runs, never on
+# pushes or pull requests. It needs no E2E build: it runs the engine's random
+# operation sequences on each protocol for twenty minutes, from seeds the run
+# number picks, shrinks the first failure it finds and replays it three times.
+# Its failures reach the same Feishu card as the surface jobs.
 on:
   workflow_dispatch:
     inputs:
@@ -103,12 +117,13 @@ jobs:
             echo "run=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          files=$(gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" --jq '.[].filename')
-          if grep -qE '^(tests/e2e/|packages/testkit/|\.github/workflows/e2e\.yml$)' <<<"$files"; then
+          files=$(gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" --jq '.[] | .filename, (.previous_filename // empty)')
+          suite_files=$(grep -vE '^packages/testkit/(src/vitest/|test/|test-fixtures/|docs/|[^/]+\.md$|vitest\.config\.ts$)' <<<"$files" || true)
+          if grep -qE '^(tests/e2e/|packages/testkit/|\.github/workflows/e2e\.yml$)' <<<"$suite_files"; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "E2E skipped: this pull request does not change the E2E suite. Add the \`e2e\` label to run it, or \`e2e-macos\` to run it on macOS as well." >> "$GITHUB_STEP_SUMMARY"
+            echo "E2E skipped: this pull request does not change the E2E suite or the parts of testkit it loads. Add the \`e2e\` label to run it, or \`e2e-macos\` to run it on macOS as well." >> "$GITHUB_STEP_SUMMARY"
           fi
 
   build:
@@ -153,8 +168,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { artifact: tui, projects: '--project=tui --project=tui-kitty' }
-          - { artifact: tui-fullscreen, projects: '--project=tui-fullscreen', variant: fullscreen }
+          - { artifact: tui, projects: '--project=tui' }
+          - { artifact: tui-kitty, projects: '--project=tui-kitty', variant: kitty }
+          - { artifact: tui-regular, projects: '--project=tui-regular', variant: regular }
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v6
@@ -173,6 +189,7 @@ jobs:
         env:
           TESTKIT_CLI_BUILD: dist
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
+          E2E_ARTIFACT: ${{ matrix.artifact }}
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
@@ -250,6 +267,8 @@ jobs:
     name: Desktop (optional, ${{ matrix.shard }}/4)
     needs: build
     runs-on: ubuntu-latest
+    env:
+      E2E_DESKTOP_SOFTWARE_RENDERING: '1'
     timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify) && 40 || 20 }}
     strategy:
       fail-fast: false
@@ -270,7 +289,7 @@ jobs:
       - name: Install a virtual display and the libraries Electron needs
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb libgtk-3-0 libgbm1 libasound2t64
+          sudo apt-get install -y --no-upgrade xvfb libgtk-3-0 libgbm1 libasound2t64
       - name: Download the Electron binary before parallel cases start it
         run: pnpm --filter kimi-code-app exec node -e "require('electron')"
       - name: Run the scenarios and driver self-tests on Desktop
@@ -302,14 +321,14 @@ jobs:
           retention-days: 7
 
   web:
-    name: Web (optional, ${{ matrix.shard }}/2)
+    name: Web (optional, ${{ matrix.shard }}/4)
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify) && 40 || 20 }}
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v6
@@ -323,10 +342,10 @@ jobs:
           name: e2e-cli
           path: apps/kimi-code
       - name: Install the browser the Web scenarios run in
-        run: pnpm --filter @moonshot-ai/e2e exec playwright install --with-deps chromium
+        run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium
       - name: Run the scenarios and driver self-tests on the Web interface
         id: suite
-        run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=web --shard=${{ matrix.shard }}/2
+        run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=web --shard=${{ matrix.shard }}/4
         env:
           TESTKIT_CLI_BUILD: dist
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
@@ -367,10 +386,14 @@ jobs:
         include:
           - { surface: tui, shard: 1, shards: 1 }
           - { surface: acp, shard: 1, shards: 1 }
-          - { surface: desktop, shard: 1, shards: 2 }
-          - { surface: desktop, shard: 2, shards: 2 }
-          - { surface: web, shard: 1, shards: 2 }
-          - { surface: web, shard: 2, shards: 2 }
+          - { surface: desktop, shard: 1, shards: 4 }
+          - { surface: desktop, shard: 2, shards: 4 }
+          - { surface: desktop, shard: 3, shards: 4 }
+          - { surface: desktop, shard: 4, shards: 4 }
+          - { surface: web, shard: 1, shards: 4 }
+          - { surface: web, shard: 2, shards: 4 }
+          - { surface: web, shard: 3, shards: 4 }
+          - { surface: web, shard: 4, shards: 4 }
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v6
@@ -378,7 +401,12 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      # node-pty ships a prebuilt Windows module that Node loads, so only the
+      # Desktop jobs spend one and a half to two minutes compiling it for Electron.
+      - name: Install dependencies, compiling node-pty for Electron only for Desktop
+        run: pnpm install --frozen-lockfile
+        env:
+          KIMI_SKIP_DESKTOP_PTY_REBUILD: ${{ matrix.surface != 'desktop' && '1' || '' }}
       - uses: actions/download-artifact@v8
         with:
           name: e2e-cli
@@ -433,10 +461,11 @@ jobs:
     timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify) && 80 || 60 }}
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: ${{ github.event_name == 'schedule' && 5 || 3 }}
       matrix:
         include:
-          - { surface: desktop, shard: 1, shards: 1 }
+          - { surface: desktop, shard: 1, shards: 2 }
+          - { surface: desktop, shard: 2, shards: 2 }
           - { surface: web, shard: 1, shards: 2 }
           - { surface: web, shard: 2, shards: 2 }
           - { surface: tui, shard: 1, shards: 1 }
@@ -495,9 +524,41 @@ jobs:
           path: ${{ runner.temp }}/e2e-results.json
           retention-days: 7
 
+  engine-random:
+    name: Engine random sequences
+    needs: gate
+    if: ${{ needs.gate.outputs.run == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Run random operation sequences on each protocol for twenty minutes
+        run: >-
+          pnpm exec vitest run --maxWorkers=4
+          packages/agent-core-v2/test/integration/conversation/randomSequences/kimi.test.ts
+          packages/agent-core-v2/test/integration/conversation/randomSequences/anthropic.test.ts
+          packages/agent-core-v2/test/integration/conversation/randomSequences/openai.test.ts
+          packages/agent-core-v2/test/integration/conversation/randomSequences/google.test.ts
+        env:
+          RANDOM_SEQUENCES_RUN: ${{ github.run_number }}
+          RANDOM_SEQUENCES_MINUTES: '20'
+          RANDOM_SEQUENCES_RESULTS: ${{ runner.temp }}/e2e-results
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: e2e-results-engine-random
+          path: ${{ runner.temp }}/e2e-results/
+          retention-days: 7
+
   notify:
     name: Notify Feishu about nightly failures
-    needs: [gate, build, tui, acp, desktop, web, windows, macos]
+    needs: [gate, build, tui, acp, desktop, web, windows, macos, engine-random]
     if: ${{ always() && (github.event_name == 'schedule' || inputs.notify || inputs.notify_run_id != '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

@@ -3,7 +3,7 @@ import type { Event } from '#/_base/event';
 import type { PermissionMode } from '#/agent/permissionPolicy/types';
 import type { PermissionRule } from '#/agent/permissionRules/permissionRules';
 import type { ResolvedConfig } from '#/app/config/config';
-import type { HookDefConfig } from '#/features/externalHooks/configSection';
+import type { HookDefConfig } from '#/features/externalHooks/hookConfig';
 import type { McpServerConfigEntry } from '#/mcpCore/config-override';
 
 export const MANAGED_INSTRUCTIONS_HEADER = '# Organization-Managed Policy Instructions';
