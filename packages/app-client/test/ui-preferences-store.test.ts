@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DaemonApiError, DaemonNetworkError } from '@moonshot-ai/app-core/api';
 import {
   loadSidebarViewMode,
+  migrateWorkspaceLocalOverrides,
   savePinnedSessions,
   saveWorkspaceOrder,
   STORAGE_KEYS,
@@ -142,6 +143,19 @@ describe('UI preferences store', () => {
     expect(api.importUiPreferences).toHaveBeenCalledTimes(1);
     expect(state.values).toEqual({ [PINNED]: ['s1'] });
     expect(sessionsStore().pinnedSessionIds).toEqual(['s1']);
+  });
+
+  it('imports workspaces hidden by root in an older version once they are converted to ids', async () => {
+    localStorage.setItem(STORAGE_KEYS.hiddenWorkspaces, JSON.stringify(['/projects/old']));
+    uiPreferences.bind(SERVER);
+    const { api, state } = fakeServer({ [PINNED]: ['from-another-port'] });
+    state.revision = 6;
+    migrateWorkspaceLocalOverrides([{ id: 'w-old', root: '/projects/old' }]);
+
+    await uiPreferencesStore().refresh();
+
+    expect(api.importUiPreferences).toHaveBeenCalledTimes(1);
+    expect(state.values[UI_PREFERENCE_KEYS.sidebarHiddenWorkspaceIds]).toEqual(['w-old']);
   });
 
   it('updates pinned sessions when another client pins one', async () => {

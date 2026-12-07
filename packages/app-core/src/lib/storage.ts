@@ -245,7 +245,8 @@ export function legacyUiPreferenceValues(): Record<string, unknown> {
 let importLocalValues = false;
 
 uiPreferences.onBind(() => {
-  importLocalValues = Object.keys(legacyUiPreferenceValues()).length > 0;
+  importLocalValues =
+    Object.keys(legacyUiPreferenceValues()).length > 0 || safeGetString(STORAGE_KEYS.hiddenWorkspaces) !== null;
 });
 
 export function localUiPreferencesToImport(): Record<string, unknown> {
