@@ -206,15 +206,11 @@ async function seedMatrixSessions(
   return seeded;
 }
 
-async function readHiddenCliStatus(
-  started: StartedClient,
-  headers: Record<string, string> = {},
-): Promise<boolean> {
-  const data = await started.client.rest.request<{ has_hidden_cli_sessions: boolean }>(
-    '/api/v1/sessions/hidden-cli-sessions',
-    { headers },
-  );
-  return data.has_hidden_cli_sessions;
+async function readImportHint(started: StartedClient, target: string): Promise<string[]> {
+  const data = await started.client.rest.get<{ client_kinds: string[] }>('/api/v1/sessions:import-hint', {
+    target,
+  });
+  return data.client_kinds;
 }
 
 
@@ -272,16 +268,17 @@ test('desktop and CLI hosts enforce the full client visibility matrix', async ({
   }
 }, 60_000);
 
-test('exposes the hidden CLI session marker only to desktop hosts without backfilling or marking web creates', async ({ testHome, model }) => {
+test('computes the session import hint from the requested target without backfilling or marking web creates', async ({ testHome, model }) => {
   const homeDir = testHome.dataDir;
   await model.listen();
   await writeKimiConfig(homeDir, fakeModelConfig(model));
   const seeded = await seedMatrixSessions(homeDir, testHome.root);
   const source = seeded.find((s) => s.kind === 'desktop')!;
+  const hintPath = join(homeDir, 'cache', 'session-import-hint.json');
 
   const initialDesktop = await startClientServer(homeDir, 'desktop');
   try {
-    expect(await readHiddenCliStatus(initialDesktop)).toBe(false);
+    expect(await readImportHint(initialDesktop, 'desktop')).toEqual([]);
   } finally {
     await initialDesktop.close();
   }
@@ -296,38 +293,28 @@ test('exposes the hidden CLI session marker only to desktop hosts without backfi
       body: { cwd: source.workDir, title: 'created from vscode' },
     });
     expect(vscodeCreated.client_kind).toBe('vscode');
-    expect(await readHiddenCliStatus(cliWeb)).toBe(false);
-
-    const duringCreate = await startClientServer(homeDir, 'desktop');
-    try {
-      expect(await readHiddenCliStatus(duringCreate)).toBe(false);
-    } finally {
-      await duringCreate.close();
-    }
+    expect(await readImportHint(cliWeb, 'desktop')).toEqual([]);
 
     await mkdir(join(homeDir, 'cache'), { recursive: true });
-    await writeFile(
-      join(homeDir, 'cache', 'cli-sessions.json'),
-      JSON.stringify({ version: 1, has_hidden_cli_sessions: true }),
-      'utf8',
-    );
-    expect(await readHiddenCliStatus(cliWeb)).toBe(false);
+    await writeFile(hintPath, JSON.stringify({ version: 1, client_kinds: ['cli'] }), 'utf8');
+    expect(await readImportHint(cliWeb, 'desktop')).toEqual(['cli']);
+    expect(await readImportHint(cliWeb, 'cli')).toEqual([]);
   } finally {
     await cliWeb.close();
   }
 
   const desktop = await startClientServer(homeDir, 'desktop');
   try {
-    expect(await readHiddenCliStatus(desktop)).toBe(true);
-    expect(await readHiddenCliStatus(desktop, { 'x-kimi-access-channel': 'rc' })).toBe(true);
+    expect(await readImportHint(desktop, 'desktop')).toEqual(['cli']);
+    expect(await readImportHint(desktop, 'cli')).toEqual([]);
   } finally {
     await desktop.close();
   }
 
-  await rm(join(homeDir, 'cache', 'cli-sessions.json'), { force: true });
+  await rm(hintPath, { force: true });
   const afterCacheClear = await startClientServer(homeDir, 'desktop');
   try {
-    expect(await readHiddenCliStatus(afterCacheClear)).toBe(false);
+    expect(await readImportHint(afterCacheClear, 'desktop')).toEqual([]);
   } finally {
     await afterCacheClear.close();
   }

@@ -18,6 +18,7 @@ import {
   sessionForkSchema,
   sessionSchema,
 } from './session';
+import { clientKindSchema, visibilityClientKindSchema } from './workspace';
 import { agentStateSchema } from './ws-agent';
 
 export { sessionWarningSchema, sessionWarningsResponseSchema };
@@ -288,10 +289,15 @@ export const batchSessionsResponseSchema = z.object({
 });
 export type BatchSessionsResponse = z.infer<typeof batchSessionsResponseSchema>;
 
-export const hiddenCliSessionsStatusResponseSchema = z.object({
-  has_hidden_cli_sessions: z.boolean(),
+export const sessionImportHintQuerySchema = z.object({
+  target: visibilityClientKindSchema,
 });
-export type HiddenCliSessionsStatusResponse = z.infer<typeof hiddenCliSessionsStatusResponseSchema>;
+export type SessionImportHintQuery = z.infer<typeof sessionImportHintQuerySchema>;
+
+export const sessionImportHintResponseSchema = z.object({
+  client_kinds: z.array(clientKindSchema),
+});
+export type SessionImportHintResponse = z.infer<typeof sessionImportHintResponseSchema>;
 
 export const getSessionResponseSchema = sessionSchema;
 export type GetSessionResponse = z.infer<typeof getSessionResponseSchema>;

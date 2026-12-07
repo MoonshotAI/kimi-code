@@ -9,10 +9,7 @@ import { logSeed } from '#/_base/log/logConfig';
 import { drainLogCloses } from '#/_base/log/logService';
 import { bootstrap, IBootstrapService } from '#/app/bootstrap/bootstrap';
 import type { ClientKind } from '#/app/clientKind/clientKind';
-import {
-  HIDDEN_CLI_SESSIONS_MARKER_KEY,
-  hasHiddenCliSessions,
-} from '#/app/clientKind/hiddenCliSessionMarker';
+import { readSessionImportHint, SESSION_IMPORT_HINT_KEY } from '#/app/clientKind/sessionImportHint';
 import { IProjectService } from '#/app/project/project';
 import { drainSessionIndexMirror } from '#/app/sessionIndex/sessionIndexMirrorService';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
@@ -23,14 +20,14 @@ import { drainSessionMetadataWrites } from '#/session/sessionMetadata/sessionMet
 
 import { stubClientIdentity } from '../../app/bootstrap/stubs';
 
-describe('hidden CLI session marker lifecycle hooks', () => {
+describe('session import hint lifecycle hooks', () => {
   let homeDir: string;
   let workDir: string;
   let app: Scope | undefined;
 
   beforeEach(async () => {
-    homeDir = await mkdtemp(join(tmpdir(), 'kimi-hidden-cli-lifecycle-home-'));
-    workDir = await mkdtemp(join(tmpdir(), 'kimi-hidden-cli-lifecycle-work-'));
+    homeDir = await mkdtemp(join(tmpdir(), 'kimi-session-import-hint-home-'));
+    workDir = await mkdtemp(join(tmpdir(), 'kimi-session-import-hint-work-'));
   });
 
   afterEach(async () => {
@@ -71,25 +68,25 @@ describe('hidden CLI session marker lifecycle hooks', () => {
     return app.accessor.get(ISessionManager);
   }
 
-  async function markerExists(): Promise<boolean> {
-    return access(join(homeDir, 'cache', HIDDEN_CLI_SESSIONS_MARKER_KEY)).then(
+  async function hintExists(): Promise<boolean> {
+    return access(join(homeDir, 'cache', SESSION_IMPORT_HINT_KEY)).then(
       () => true,
       () => false,
     );
   }
 
-  it('marks hidden CLI sessions after create and manual fork succeed', async () => {
+  it('records CLI after a hidden CLI session is created or manually forked', async () => {
     const sessions = startApp('cli');
-    expect(await markerExists()).toBe(false);
+    expect(await hintExists()).toBe(false);
 
     await sessions.create({ workDir, sessionId: 'session-cli' });
-    expect(await markerExists()).toBe(true);
+    expect(await hintExists()).toBe(true);
     expect(
-      JSON.parse(await readFile(join(homeDir, 'cache', HIDDEN_CLI_SESSIONS_MARKER_KEY), 'utf8')),
-    ).toEqual({ version: 1, has_hidden_cli_sessions: true });
+      JSON.parse(await readFile(join(homeDir, 'cache', SESSION_IMPORT_HINT_KEY), 'utf8')),
+    ).toEqual({ version: 1, client_kinds: ['cli'] });
 
     await disposeApp();
-    await rm(join(homeDir, 'cache', HIDDEN_CLI_SESSIONS_MARKER_KEY), { force: true });
+    await rm(join(homeDir, 'cache', SESSION_IMPORT_HINT_KEY), { force: true });
 
     const next = startApp(undefined);
     await next.fork({
@@ -97,7 +94,7 @@ describe('hidden CLI session marker lifecycle hooks', () => {
       newSessionId: 'session-cli-fork',
       clientKind: 'cli',
     });
-    expect(await markerExists()).toBe(true);
+    expect(await hintExists()).toBe(true);
   });
 
   it.each([undefined, 'desktop', 'desktop/rc', 'cli/web', 'cli/rc', 'vscode', 'acp'] as const)(
@@ -105,7 +102,7 @@ describe('hidden CLI session marker lifecycle hooks', () => {
     async (clientKind) => {
       const sessions = startApp(clientKind);
       await sessions.create({ workDir });
-      expect(await markerExists()).toBe(false);
+      expect(await hintExists()).toBe(false);
     },
   );
 
@@ -117,7 +114,7 @@ describe('hidden CLI session marker lifecycle hooks', () => {
       newSessionId: 'session-child',
       clientKind: 'cli',
     });
-    expect(await markerExists()).toBe(false);
+    expect(await hintExists()).toBe(false);
   });
 
   it('does not mark when a CLI fork rolls back', async () => {
@@ -135,12 +132,13 @@ describe('hidden CLI session marker lifecycle hooks', () => {
       }),
     ).rejects.toThrow('projects.json write failed');
 
-    expect(await markerExists()).toBe(false);
+    expect(await hintExists()).toBe(false);
     expect(
-      await hasHiddenCliSessions(
+      await readSessionImportHint(
         app!.accessor.get(IAtomicDocumentStore),
         app!.accessor.get(IBootstrapService),
+        'desktop',
       ),
-    ).toBe(false);
+    ).toEqual([]);
   });
 });

@@ -3637,6 +3637,18 @@
         ],
         "type": "object"
       },
+      "GetSessionsImportHintResponseOkClientKind": {
+        "enum": [
+          "desktop",
+          "desktop/rc",
+          "cli",
+          "cli/web",
+          "cli/rc",
+          "vscode",
+          "acp"
+        ],
+        "type": "string"
+      },
       "GetSessionsInteractionsResponseOkItems": {
         "items": {
           "oneOf": [
@@ -3975,18 +3987,6 @@
           "request_id"
         ],
         "type": "object"
-      },
-      "GetWorkspacesResponseItemClientKind": {
-        "enum": [
-          "desktop",
-          "desktop/rc",
-          "cli",
-          "cli/web",
-          "cli/rc",
-          "vscode",
-          "acp"
-        ],
-        "type": "string"
       },
       "GetWorkspacesResponseItemVisibility": {
         "items": {
@@ -6355,7 +6355,7 @@
             "type": "array"
           },
           "client_kind": {
-            "$ref": "#/components/schemas/GetWorkspacesResponseItemClientKind"
+            "$ref": "#/components/schemas/GetSessionsImportHintResponseOkClientKind"
           },
           "created_at": {},
           "id": {
@@ -6469,7 +6469,7 @@
           },
           "archived_at": {},
           "client_kind": {
-            "$ref": "#/components/schemas/GetWorkspacesResponseItemClientKind"
+            "$ref": "#/components/schemas/GetSessionsImportHintResponseOkClientKind"
           },
           "created_at": {},
           "cwd": {
@@ -14472,61 +14472,6 @@
         ]
       }
     },
-    "/api/v1/sessions/hidden-cli-sessions": {
-      "get": {
-        "description": "Report whether this home has recorded CLI-created sessions that are hidden from Desktop. Reads a cached marker without scanning session directories; non-desktop callers always receive false.",
-        "operationId": "getHiddenCliSessionsStatus",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": false,
-                  "properties": {
-                    "code": {
-                      "enum": [
-                        0
-                      ],
-                      "type": "number"
-                    },
-                    "data": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "has_hidden_cli_sessions": {
-                          "type": "boolean"
-                        }
-                      },
-                      "required": [
-                        "has_hidden_cli_sessions"
-                      ],
-                      "type": "object"
-                    },
-                    "details": {},
-                    "msg": {
-                      "type": "string"
-                    },
-                    "request_id": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "msg",
-                    "data",
-                    "request_id"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Default Response"
-          }
-        },
-        "tags": [
-          "sessions"
-        ]
-      }
-    },
     "/api/v1/sessions/{session_id}": {
       "get": {
         "description": "Get a session by ID. hosts=include also looks the session up on each SSH host and tags it with host_id; when it is not found and a host cannot answer, the result is HOST_UNAVAILABLE",
@@ -21205,6 +21150,87 @@
         ]
       }
     },
+    "/api/v1/sessions:import-hint": {
+      "get": {
+        "description": "List the client kinds that have created sessions hidden from the target client. Reads a cached hint without scanning session directories, so a kind stays listed after its sessions are imported.",
+        "operationId": "getSessionImportHint",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "enum": [
+                "desktop",
+                "cli",
+                "vscode",
+                "acp"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "client_kinds": {
+                              "items": {
+                                "$ref": "#/components/schemas/GetSessionsImportHintResponseOkClientKind"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "client_kinds"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailedWithDetails"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "sessions"
+        ]
+      }
+    },
     "/api/v1/sessions:restore": {
       "post": {
         "description": "Batch-restore sessions by id ({ ids }, <= 5000 unique). Per-item results — a missing session folds into its own item; cold sessions are patched without materialization.",
@@ -22208,7 +22234,7 @@
                                 "type": "array"
                               },
                               "client_kind": {
-                                "$ref": "#/components/schemas/GetWorkspacesResponseItemClientKind"
+                                "$ref": "#/components/schemas/GetSessionsImportHintResponseOkClientKind"
                               },
                               "created_at": {},
                               "host_id": {

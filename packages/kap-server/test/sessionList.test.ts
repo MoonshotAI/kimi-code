@@ -313,21 +313,26 @@ describe('server /api/v1/sessions list', () => {
     return body;
   }
 
-  it('reports no hidden CLI sessions for hosts without a desktop client kind', async () => {
+  it('reports recorded client kinds whose sessions are hidden from the requested target', async () => {
     await mkdir(join(home as string, 'cache'), { recursive: true });
     await writeFile(
-      join(home as string, 'cache', 'cli-sessions.json'),
-      JSON.stringify({ version: 1, has_hidden_cli_sessions: true }),
+      join(home as string, 'cache', 'session-import-hint.json'),
+      JSON.stringify({ version: 1, client_kinds: ['cli'] }),
       'utf8',
     );
     try {
-      const res = await authedFetch(server as RunningServer, base, '/api/v1/sessions/hidden-cli-sessions');
-      expect(res.status).toBe(200);
-      const body = (await res.json()) as EnvelopeWire<{ has_hidden_cli_sessions: boolean }>;
-      expect(body.code).toBe(0);
-      expect(body.data).toEqual({ has_hidden_cli_sessions: false });
+      const readHint = async (query: string) => {
+        const res = await authedFetch(server as RunningServer, base, `/api/v1/sessions:import-hint${query}`);
+        expect(res.status).toBe(200);
+        return (await res.json()) as EnvelopeWire<{ client_kinds: string[] }>;
+      };
+
+      expect((await readHint('?target=desktop')).data).toEqual({ client_kinds: ['cli'] });
+      expect((await readHint('?target=cli')).data).toEqual({ client_kinds: [] });
+      expect((await readHint('')).code).toBe(40001);
+      expect((await readHint('?target=cli%2Fweb')).code).toBe(40001);
     } finally {
-      await rm(join(home as string, 'cache', 'cli-sessions.json'), { force: true });
+      await rm(join(home as string, 'cache', 'session-import-hint.json'), { force: true });
     }
   });
 

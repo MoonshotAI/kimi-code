@@ -43,9 +43,9 @@ export function useCliSessionImportNotice(options: CliSessionImportNoticeOptions
       if (!attempted) {
         attempted = true;
         void getClientApi()
-          .getHiddenCliSessionsStatus()
-          .then((status) => {
-            if (status.hasHiddenCliSessions) pending.value = true;
+          .getSessionImportHint('desktop')
+          .then((hint) => {
+            if (hint.clientKinds.includes('cli')) pending.value = true;
           })
           .catch(() => {});
         return;

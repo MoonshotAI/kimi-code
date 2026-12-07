@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto';
 
 import {
   EnvironmentError,
-  hasHiddenCliSessions,
   IBootstrapService,
   IAtomicDocumentStore,
   IEnvironmentService,
@@ -12,6 +11,7 @@ import {
   IProjectAliases,
   environmentBindingId,
   LOCAL_ENVIRONMENT_ID,
+  readSessionImportHint,
   setSessionArchivedBatch,
   type Scope,
   type SessionSummary,
@@ -24,17 +24,18 @@ import { sessionWorkDir } from '@moonshot-ai/agent-core-v2/session/workspaceCont
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
-import { callerClientKind, requestClientKind } from '../lib/requestClientKind';
+import { callerClientKind } from '../lib/requestClientKind';
 import { defineRoute, type GetRouteHost, type PostRouteHost } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import {
   batchSessionsRequestSchema,
   batchSessionsResponseSchema,
-  hiddenCliSessionsStatusResponseSchema,
   listSessionsQuerySchema,
   listSessionsResponseSchema,
   parseSessionFields,
   parseSessionIncludeDomains,
+  sessionImportHintQuerySchema,
+  sessionImportHintResponseSchema,
   type BatchSessionsResponse,
   type ListSessionsQuery,
   type SessionIdProjection,
@@ -627,33 +628,34 @@ export function registerSessionListAndBatchRoutes(
     listRoute.handler as Parameters<SessionListRouteHost['get']>[2],
   );
 
-  const hiddenCliRoute = defineRoute(
+  const importHintRoute = defineRoute(
     {
       method: 'GET',
-      path: '/sessions/hidden-cli-sessions',
-      success: { data: hiddenCliSessionsStatusResponseSchema },
-      errors: {},
+      path: '/sessions::import-hint',
+      querystring: sessionImportHintQuerySchema,
+      success: { data: sessionImportHintResponseSchema },
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: { detailsSchema },
+      },
       description:
-        'Report whether this home has recorded CLI-created sessions that are hidden from Desktop. Reads a cached marker without scanning session directories; non-desktop callers always receive false.',
+        'List the client kinds that have created sessions hidden from the target client. Reads a cached hint without scanning session directories, so a kind stays listed after its sessions are imported.',
       tags: ['sessions'],
-      operationId: 'getHiddenCliSessionsStatus',
+      operationId: 'getSessionImportHint',
     },
     async (req, reply) => {
-      const isDesktopView = visibilityClientKind(requestClientKind(core, req)) === 'desktop';
-      const hasHidden = isDesktopView
-        ? await hasHiddenCliSessions(
-            core.accessor.get(IAtomicDocumentStore),
-            core.accessor.get(IBootstrapService),
-          )
-        : false;
-      reply.send(okEnvelope({ has_hidden_cli_sessions: hasHidden }, req.id));
+      const clientKinds = await readSessionImportHint(
+        core.accessor.get(IAtomicDocumentStore),
+        core.accessor.get(IBootstrapService),
+        req.query.target,
+      );
+      reply.send(okEnvelope({ client_kinds: clientKinds }, req.id));
     },
   );
 
   app.get(
-    hiddenCliRoute.path,
-    hiddenCliRoute.options,
-    hiddenCliRoute.handler as Parameters<SessionListRouteHost['get']>[2],
+    importHintRoute.path,
+    importHintRoute.options,
+    importHintRoute.handler as Parameters<SessionListRouteHost['get']>[2],
   );
 
   for (const action of ['archive', 'restore'] as const) {

@@ -828,14 +828,6 @@ GET /api/v1/sessions response 200<code=50005>.details: any optional
 GET /api/v1/sessions response 200<code=50005>.msg: string
 GET /api/v1/sessions response 200<code=50005>.request_id: string
 GET /api/v1/sessions response 200<code=50005>: object closed
-GET /api/v1/sessions/hidden-cli-sessions response 200.code: enum 0
-GET /api/v1/sessions/hidden-cli-sessions response 200.data.has_hidden_cli_sessions: boolean
-GET /api/v1/sessions/hidden-cli-sessions response 200.data: object closed
-GET /api/v1/sessions/hidden-cli-sessions response 200.details: any optional
-GET /api/v1/sessions/hidden-cli-sessions response 200.msg: string
-GET /api/v1/sessions/hidden-cli-sessions response 200.request_id: string
-GET /api/v1/sessions/hidden-cli-sessions response 200: object closed
-GET /api/v1/sessions/hidden-cli-sessions: operation
 GET /api/v1/sessions/{session_id} param path:session_id: string minLength=1
 GET /api/v1/sessions/{session_id} param query:hosts: enum "include" optional
 GET /api/v1/sessions/{session_id} response 200: oneOf
@@ -1411,6 +1403,18 @@ GET /api/v1/sessions/{session_id}/warnings response 200<code=40930>: shape 9d703
 GET /api/v1/sessions/{session_id}/warnings: operation
 GET /api/v1/sessions/{session_id}: operation
 GET /api/v1/sessions: operation
+GET /api/v1/sessions:import-hint param query:target: enum "acp"|"cli"|"desktop"|"vscode"
+GET /api/v1/sessions:import-hint response 200: oneOf
+GET /api/v1/sessions:import-hint response 200<code=0>.code: enum 0
+GET /api/v1/sessions:import-hint response 200<code=0>.data.client_kinds: array
+GET /api/v1/sessions:import-hint response 200<code=0>.data.client_kinds[]: enum "acp"|"cli"|"cli/rc"|"cli/web"|"desktop"|"desktop/rc"|"vscode"
+GET /api/v1/sessions:import-hint response 200<code=0>.data: object closed
+GET /api/v1/sessions:import-hint response 200<code=0>.details: any optional
+GET /api/v1/sessions:import-hint response 200<code=0>.msg: string
+GET /api/v1/sessions:import-hint response 200<code=0>.request_id: string
+GET /api/v1/sessions:import-hint response 200<code=0>: object closed
+GET /api/v1/sessions:import-hint response 200<code=40001>: shape d4845858
+GET /api/v1/sessions:import-hint: operation
 GET /api/v1/tools param query:session_id: string minLength=1 optional
 GET /api/v1/tools response 200.code: enum 0
 GET /api/v1/tools response 200.data.tools: array

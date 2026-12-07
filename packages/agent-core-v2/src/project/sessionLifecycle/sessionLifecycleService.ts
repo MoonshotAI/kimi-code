@@ -55,8 +55,8 @@ import { IEventService } from '#/app/event/event';
 import { IFlagService } from '#/app/flag/flag';
 import { sessionIndexLine } from '#/app/project/projectAlias';
 import { IProjectService } from '#/app/project/project';
-import { initialVisibility, isVisibleToClient, type ClientKind, type VisibilityClientKind } from '#/app/clientKind/clientKind';
-import { markHiddenCliSession } from '#/app/clientKind/hiddenCliSessionMarker';
+import { initialVisibility, type ClientKind, type VisibilityClientKind } from '#/app/clientKind/clientKind';
+import { markSessionImportHint } from '#/app/clientKind/sessionImportHint';
 import { ISessionPresence, SESSION_PRESENCE_DIR } from '#/app/sessionPresence/sessionPresence';
 import { canonicalPath, resolveWorktreeCheckout, worktreesDirFor } from '#/features/worktree/app/worktreeCheckout';
 import {
@@ -322,9 +322,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       }
       await opts.prepare?.(handle);
       await this.appendSessionIndexEntry(sessionId, workDir, clientKind, visibility);
-      if (clientKind === 'cli' && !isVisibleToClient(visibility, 'desktop')) {
-        await markHiddenCliSession(this.docs, this.bootstrap);
-      }
+      await markSessionImportHint(this.docs, this.bootstrap, clientKind, visibility);
     } catch (error) {
       const sessionDir = handle.accessor.get(ISessionContext).sessionDir;
       this.sessions.delete(sessionId);
@@ -1474,12 +1472,8 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         clientKind,
         visibility,
       );
-      if (
-        clientKind === 'cli' &&
-        !isVisibleToClient(visibility, 'desktop') &&
-        meta.custom?.[PARENT_SESSION_ID_KEY] === undefined
-      ) {
-        await markHiddenCliSession(this.docs, this.bootstrap);
+      if (meta.custom?.[PARENT_SESSION_ID_KEY] === undefined) {
+        await markSessionImportHint(this.docs, this.bootstrap, clientKind, visibility);
       }
       this._onDidForkSession.fire({ sourceSessionId: sourceId, sessionId: targetId });
       const worktree =

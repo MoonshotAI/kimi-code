@@ -51,7 +51,9 @@ import type {
   AppSshConfigHosts,
   AppProviderCopyResult,
   AppWorkspace,
-  HiddenCliSessionsStatus,
+  AppClientKind,
+  AppVisibilityClientKind,
+  SessionImportHint,
   ApprovalResponse,
   DeleteProviderResult,
   FsBrowseResult,
@@ -1709,13 +1711,13 @@ export class DaemonKimiWebApi implements KimiWebApi {
     }
   }
 
-  async getHiddenCliSessionsStatus(): Promise<HiddenCliSessionsStatus> {
-    const data = await this.http.get<{ has_hidden_cli_sessions: boolean }>(
-      '/sessions/hidden-cli-sessions',
-      undefined,
+  async getSessionImportHint(target: AppVisibilityClientKind): Promise<SessionImportHint> {
+    const data = await this.http.get<{ client_kinds: AppClientKind[] }>(
+      '/sessions:import-hint',
+      { target },
       { background: true },
     );
-    return { hasHiddenCliSessions: data.has_hidden_cli_sessions };
+    return { clientKinds: data.client_kinds };
   }
 
   async addWorkspace(input: {
