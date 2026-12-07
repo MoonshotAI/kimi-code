@@ -26,8 +26,8 @@ const CASE_STATUSES = { failed: '', timedOut: '（超时）', interrupted: '（�
 const VERDICTS = ['每次都复现', '时有时无', '复跑都通过', '没有复跑'];
 export const UNIT_JOB = 'Windows unit tests';
 const PARTS = [
-  { key: 'e2e', title: 'E2E' },
-  { key: 'unit', title: 'Windows 单元测试' },
+  { key: 'e2e', title: 'E2E', fullResults: '运行页的摘要里' },
+  { key: 'unit', title: 'Windows 单元测试', fullResults: '各片作业的日志里' },
 ];
 const PULL_REQUEST = /^(.*?)\s*\(#(\d+)\)$/;
 
@@ -116,7 +116,7 @@ function groupedCases(results) {
   return [...groups].toSorted(([left], [right]) => left.localeCompare(right));
 }
 
-function caseLines(groups) {
+function caseLines(groups, fullResults) {
   const lines = [];
   let listed = 0;
   let left = 0;
@@ -126,7 +126,7 @@ function caseLines(groups) {
     listed += Math.min(room, cases.length);
     left += Math.max(0, cases.length - room);
   }
-  if (left > 0) lines.push(`……另有 ${left} 条没列出，完整的结果在运行页的摘要里`);
+  if (left > 0) lines.push(`……另有 ${left} 条没列出，完整的结果在${fullResults}`);
   return lines;
 }
 
@@ -213,11 +213,11 @@ function somethingFailed(jobs, results) {
   return jobReport(jobs).broken.length > 0 || results.some(result => result.unreadable !== undefined || result.errors.length > 0 || result.failures.length > 0);
 }
 
-function caseSection(results) {
+function caseSection(results, fullResults) {
   const groups = groupedCases(results);
   if (groups.length === 0) return [];
   const failures = results.flatMap(result => result.failures);
-  const lines = caseLines(groups);
+  const lines = caseLines(groups, fullResults);
   const reran = failures.length > 0 && results.some(result => result.rerun !== undefined);
   return [heading(failures.length > 0 ? `没通过的用例（${failures.length} 条）` : '用例以外的错误'), plain(reran ? [verdictLine(failures), ...lines] : lines)];
 }
@@ -225,7 +225,7 @@ function caseSection(results) {
 function partSection(run, part, jobs, results, candidates) {
   const ran = jobs.filter(job => job.status === 'completed' && job.conclusion !== 'skipped');
   const { broken, skipped } = jobReport(jobs);
-  const cases = caseSection(results);
+  const cases = caseSection(results, part.fullResults);
   if (broken.length === 0 && cases.length === 0) return ran.length === 0 ? [] : [{ tag: 'hr' }, lark(`**【${part.title}】**${ran.length} 个作业全部通过`)];
   const elements = [{ tag: 'hr' }, lark(`**【${part.title}】**`)];
   if (broken.length > 0) {
@@ -329,7 +329,7 @@ async function candidatesFor(github, run, jobs) {
     const groups = [];
     for (const name of names) {
       const base = bases.get(name);
-      const group = groups.find(entry => entry.base?.sha === base?.sha);
+      const group = groups.find(entry => entry.base?.id === base?.id);
       if (group === undefined) groups.push({ jobs: [name], base });
       else group.jobs.push(name);
     }

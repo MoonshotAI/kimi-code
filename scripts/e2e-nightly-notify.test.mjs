@@ -594,3 +594,31 @@ await test('reads the recent runs and the commits since a base through the same 
     'https://api.example.test/repos/example/repo/compare/aaa...bbb',
   ]);
 });
+
+await test('keeps apart the jobs that last passed in different runs of the same commit, so each links to the run it passed in', async () => {
+  const sha = `41${'b'.repeat(38)}`;
+  const nights = [baseRun(41, 'schedule', '2026-11-25T20:07:00Z', sha), baseRun(39, 'schedule', '2026-11-24T20:07:00Z', sha)];
+  const github = history({
+    asked: [],
+    runs: { push: [], schedule: nights },
+    jobsOf: {
+      42: [job('TUI (optional)', 'failure'), job('ACP (optional)', 'failure'), notifyJob],
+      41: [job('TUI (optional)', 'success'), job('ACP (optional)', 'failure')],
+      39: [job('ACP (optional)', 'success')],
+    },
+  });
+  const posted = [];
+  await notify({ runId: '42', resultsDir: join(tmpdir(), 'e2e-nightly-notify-missing-folder'), github, post: async card => posted.push(card) });
+  assert.deepEqual(sectionsOf(posted[0]), [
+    ['**上次通过以来的提交**', since('TUI (optional)', nights[0], 1), listed(41).join('\n'), since('ACP (optional)', nights[1], 1), '上面已列出的 1 个不再重复'],
+  ]);
+});
+
+await test('points to the shard logs for the Windows unit cases the card leaves out, as those jobs write no run summary', () => {
+  const failures = Array.from({ length: 16 }, (_, index) => ({ project: 'core', file: 'test/a.test.ts', title: `test/a.test.ts > case ${index}`, status: 'failed', note: '' }));
+  const unit = { suite: 'unit', platform: 'win32', shard: { current: 1, total: 6 }, status: 'failed', errors: [], failures };
+  const all = texts(failureCard({ run, jobs: [job(UNIT, 'failure', [], ['windows-latest']), notifyJob], results: [unit] }));
+  const list = all[all.indexOf('**没通过的用例（16 条）**') + 1].split('\n');
+  assert.equal(list.length, 17);
+  assert.equal(list.at(-1), '……另有 1 条没列出，完整的结果在各片作业的日志里');
+});
