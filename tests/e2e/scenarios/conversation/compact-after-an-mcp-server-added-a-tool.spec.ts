@@ -35,7 +35,7 @@ scenario(
     const requests = model.requests('main');
     const request = requests[1];
     expect(requests).toHaveLength(3);
-    expect(request?.texts('assistant').some((text) => text.includes(firstReply))).toBe(false);
+    expect(request?.texts('assistant').filter((text) => text.includes(firstReply))).toHaveLength(1);
     expect(request?.texts('user').some((text) => text.includes(summary))).toBe(true);
     expect(request?.userTextsSinceReply.at(-1)).toBe(next);
     const announced = requests.map((each) => each.remindersSinceReply.join('\n').includes('mcp__docs__lookup'));

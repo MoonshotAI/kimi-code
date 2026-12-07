@@ -28,7 +28,9 @@ import { appService, createCommandRunner, execEnvServices, mcpServices, MOCK_PRO
 import { RESUMED_AGENT_COMPACTED } from '../../../harness/resume-twin';
 import { shapeTool, toolResultCombinations, WRITE_NOTE } from '../../../harness/toolResultShapes';
 import type { RecordedEventEntry } from '../../../snapshot/events';
+import type { ContextMessage } from '#/agent/contextMemory/types';
 import { renderCompactionInstruction } from '#/agent/fullCompaction/compactionInstruction';
+import { shrinkCompactionHistoryAfterOverflow } from '#/agent/fullCompaction/fullCompactionService';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentConversationUndoService } from '#/agent/undo/undo';
@@ -112,16 +114,11 @@ interface PendingBreak {
   readonly since: number;
   readonly sentTo: ReadonlySet<string>;
   readonly declaredFor: Set<string>;
-  readonly goneWithTurn?: string;
 }
 
 interface ThinkingLevelFrom {
   readonly request: number;
   readonly level: string;
-}
-
-interface GoogleContents {
-  readonly contents?: readonly { readonly parts?: readonly { readonly functionResponse?: { readonly id?: string } }[] }[];
 }
 
 export type SequenceProvider = 'kimi' | 'openai' | 'openai_responses' | 'anthropic' | 'google-genai';
@@ -650,18 +647,6 @@ export class Conversation {
     this.pendingBreaks.push({ reason: UNDO_BREAK, part: 'history', kept, since: this.model.requests().length, sentTo, declaredFor: new Set() });
   }
 
-  expectSteerMergedIntoResults(held: ModelRequest): void {
-    const kept = this.resultsMergedInto(held);
-    if (kept !== undefined) this.model.expectCacheBreak(RESULTS_MERGE_BREAK, { at: 'history', keepsBefore: kept });
-  }
-
-  expectNextMessageMergedIntoResults(held: ModelRequest, stoppedTurn: string): void {
-    const kept = this.resultsMergedInto(held);
-    const model = this.model.promptCache().find((entry) => entry.request === held.index)?.model;
-    if (kept === undefined || model === undefined) return;
-    this.pendingBreaks.push({ reason: RESULTS_MERGE_BREAK, part: 'history', kept, since: this.model.requests().length, sentTo: new Set([model]), declaredFor: new Set(), goneWithTurn: stoppedTurn });
-  }
-
   sending(text: string): void {
     this.sentAt.set(text, this.model.requests().length);
   }
@@ -781,15 +766,26 @@ export class Conversation {
     return this.loop().history().at(-1)?.role === 'assistant';
   }
 
-  async compact(rejected = false): Promise<void> {
-    if (rejected) this.model.lane('compaction').script(httpError(400, { message: CONTEXT_TOO_LONG }));
-    this.declarePendingBreaks(rejected);
+  async compact(rejected = false): Promise<boolean> {
+    const prefix = this.summaryPrefix();
+    const cannotComplete = prefix.length === 0 || (rejected && shrinkCompactionHistoryAfterOverflow(prefix, 1).length === 0);
+    if (rejected && prefix.length > 0) this.model.lane('compaction').script(httpError(400, { message: CONTEXT_TOO_LONG }));
+    this.dropBreaksOutsideSummaryPrefix();
+    this.declarePendingBreaks(rejected && !cannotComplete);
     const finished = this.agent.onceAny(['compaction.completed', 'compaction.cancelled', 'compaction.blocked', 'error']);
     this.ledger.act();
+    const historyLength = this.loop().history().length;
     await this.agent.rpc.beginCompaction({});
     const outcome = await finished;
+    if (cannotComplete) {
+      if (outcome !== 'compaction.cancelled') throw new Error(`manual compaction without a shrinkable prefix ended with ${outcome}`);
+      if (this.loop().history().length !== historyLength) throw new Error('cancelled compaction changed the history');
+      await this.settle();
+      return false;
+    }
     if (outcome !== 'compaction.completed') throw new Error(`manual compaction ended with ${outcome}`);
     await this.settle();
+    return true;
   }
 
   async settle(): Promise<void> {
@@ -823,7 +819,7 @@ export class Conversation {
     this.steps.push(step);
     const problems = [...this.model.problems(), ...this.messageProblems(), ...this.unexplainedBreaks(), ...this.breakpointProblems(), ...found, ...this.lifecycleProblems()];
     this.ledger.act();
-    const compactions = this.model.requests('compaction').length;
+    const compactions = this.model.requests('compaction').filter((request) => !this.rejected(request.index)).length;
     const compacted = compactions > this.compactionsChecked;
     this.compactionsChecked = compactions;
     const undoable = this.agent.get(IAgentConversationUndoService).availability().maxTurns;
@@ -1028,6 +1024,32 @@ export class Conversation {
     if (declared.has(thinking)) return undefined;
     this.declaredThinkingBreaks.set(baseline, declared.add(thinking));
     return sent;
+  }
+
+  private summaryPrefix(): readonly ContextMessage[] {
+    const history = this.loop().history();
+    for (let i = history.length - 1; i >= 0; i--) {
+      const message = history[i]!;
+      if (message.role === 'assistant' && message.usage !== undefined) return history.slice(0, i);
+    }
+    return history;
+  }
+
+  private dropBreaksOutsideSummaryPrefix(): void {
+    const history = this.loop().history();
+    const prefix = this.summaryPrefix();
+    if (prefix.length === history.length) return;
+    this.pendingBreaks = this.pendingBreaks.filter((pending) => {
+      if (pending.part !== 'history' || pending.kept === undefined) return true;
+      const kept = pending.kept;
+      const insidePrefix = prefix.some((message) =>
+        message.content.some((part) => part.type === 'text' && part.text.includes(kept)) ||
+        (message.role === 'assistant' && message.toolCalls.some((call) => call.id === kept)),
+      );
+      if (insidePrefix) return true;
+      this.log.push(`  no break declared because ${pending.reason}; compaction summarizes only the prefix before that change`);
+      return false;
+    });
   }
 
   private lastMainRequest(model: string): ModelRequest | undefined {

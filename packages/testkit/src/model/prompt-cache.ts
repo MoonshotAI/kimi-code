@@ -106,6 +106,7 @@ interface Explained {
 }
 
 const AFTER_COMPACTION = 'the history restarts after compaction';
+const PREFIX_COMPACTION = 'compaction summarizes a prefix of the last main request';
 const KEYLESS_PROTOCOLS: ReadonlySet<ProtocolName> = new Set(['google']);
 const UNKEYED_HINT = 'Requests without a prompt cache key carry nothing that tells conversations apart, so every such request to this model counts as one conversation; give each conversation its own model if the test runs several.';
 const UNKEYED_REQUIRED = 'A provider reuses a cached prefix only under the key it was cached with, so every main request of a conversation must send one.';
@@ -240,7 +241,11 @@ export class PromptCacheLedger {
         (candidate) => sameConversation(candidate, thread) && candidate.source.role === 'compaction' && candidate.source.request > baseline.source.request,
       );
       const restartsAfterCompaction = comparison.break?.part === 'history' && compactedSinceBaseline;
-      return restartsAfterCompaction ? { ...comparison, allowance: AFTER_COMPACTION } : comparison;
+      if (restartsAfterCompaction) return { ...comparison, allowance: AFTER_COMPACTION };
+      if (role === 'compaction' && isPrefixCompaction(observation, baseline, comparison.break)) {
+        return { ...comparison, allowance: PREFIX_COMPACTION };
+      }
+      return comparison;
     });
   }
 
@@ -350,6 +355,43 @@ function historyOf(observation: Observation): readonly PromptSegment[] {
 
 function headerOf(observation: Observation): readonly PromptSegment[] {
   return observation.segments.filter((segment) => segment.region !== 'messages');
+}
+
+function isPrefixCompaction(
+  observation: Observation,
+  baseline: Observation,
+  found: PromptCacheBreak | undefined,
+): boolean {
+  if (found === undefined || found.part !== 'history') return false;
+  if (!sameSegments(headerOf(observation), headerOf(baseline))) return false;
+  const replaced = baseline.segments[found.index];
+  if (replaced === undefined) return false;
+  const replacedItem = historyItemOf(replaced.label);
+  if (replacedItem === undefined || replacedItem.role === 'user') return false;
+  const trailing = observation.segments.slice(found.index);
+  const indexes = new Set<string>();
+  let role: string | undefined;
+  for (const segment of trailing) {
+    const item = historyItemOf(segment.label);
+    if (item === undefined) return false;
+    indexes.add(item.index);
+    role ??= item.role;
+  }
+  if (indexes.size !== 1 || role !== 'user') return false;
+  const index = [...indexes][0]!;
+  const observationItem = historyOf(observation).filter((segment) => historyItemOf(segment.label)?.index === index);
+  const baselineItem = baseline.segments
+    .slice(0, found.index)
+    .filter((segment) => historyItemOf(segment.label)?.index === index);
+  return baselineItem.every((segment, position) => {
+    const counterpart = observationItem[position];
+    return counterpart !== undefined && sameSegment(segment, counterpart);
+  });
+}
+
+function historyItemOf(label: string): { readonly index: string; readonly role: string } | undefined {
+  const match = /^(?:messages|contents|input)\[(\d+)\] (\S+)/.exec(label);
+  return match === null ? undefined : { index: match[1]!, role: match[2]! };
 }
 
 function sameSegments(previous: readonly PromptSegment[], next: readonly PromptSegment[]): boolean {

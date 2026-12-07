@@ -683,8 +683,8 @@ export class CompactCommand implements SequenceCommand {
 
   async run(state: SequenceState, conversation: Conversation): Promise<void> {
     const rejected = this.rejected && conversation.canRejectCompaction();
-    await conversation.compact(rejected);
-    state.turnPrompts.length = 0;
+    const compacted = await conversation.compact(rejected);
+    if (compacted) state.turnPrompts.length = 0;
     checkStep(state, conversation, this.toString(rejected));
   }
 

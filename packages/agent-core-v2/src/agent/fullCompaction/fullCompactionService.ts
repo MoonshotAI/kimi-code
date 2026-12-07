@@ -1121,7 +1121,7 @@ function historySafeToCompact(
     .every((message) => isRealUserInput(message) || message.origin?.kind === 'injection');
 }
 
-function shrinkCompactionHistoryAfterOverflow<T extends Message>(
+export function shrinkCompactionHistoryAfterOverflow<T extends Message>(
   messages: readonly T[],
   attempt: number,
   estimateMessage: (message: T) => number = estimateMessageTokens,

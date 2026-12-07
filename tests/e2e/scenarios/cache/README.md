@@ -28,7 +28,7 @@
 |---|---|---|---|
 | `restart-keeps-the-prefix` | A1 | 工具调用、审批、重启一路下来，所有请求在一个前缀上 | #5526 |
 | `going-back-to-an-earlier-session-keeps-its-prefix` | A2 | 开新会话再回到旧会话，旧会话的前缀不变 | #5578 |
-| `manual-compaction-keeps-the-prefix-across-a-restart` | A3 | 手动压缩之后（含重启）前缀延续 | #5578 |
+| `manual-compaction-keeps-the-prefix-across-a-restart` | A3 | 手动压缩之后（含重启）前缀延续，摘要后原样保留压缩前最后一条带 usage 的回复（`M_k`）一次 | #5578；#6087 改为保留 `M_k` |
 | `automatic-compaction-keeps-the-prefix` | A4 | 回合中途触发自动压缩，前缀延续 | #5526 |
 | `undo-breaks-only-the-history` | A5 | 撤销只在历史这一段断开，之后接着延续 | #5578 |
 | `tool-results-keep-the-prefix-across-a-restart-and-a-reload` | A8、A9 | 各种工具返回结果之后重启、重新加载，重建的历史和运行时一字不差 | 修 bug #5640（恢复后工具结果的附注发法不同）；#5659 补了并行工具调用的顺序 |

@@ -27,7 +27,7 @@ scenario(
     await product.waitIdle();
     await product.expectReply(nextReply);
     const request = model.requests('main').at(-1);
-    expect(request?.texts('assistant').some((text) => text.includes(firstReply))).toBe(false);
+    expect(request?.texts('assistant').filter((text) => text.includes(firstReply))).toHaveLength(1);
     expect(request?.texts('user').some((text) => text.includes(summary))).toBe(true);
     expect(request?.userTextsSinceReply.at(-1)).toBe(next);
   },

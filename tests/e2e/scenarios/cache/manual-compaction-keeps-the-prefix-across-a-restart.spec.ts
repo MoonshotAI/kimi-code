@@ -30,7 +30,7 @@ scenario(
     expect(requests).toHaveLength(3);
     for (const request of requests.slice(1)) {
       expect(request.texts('user').some((text) => text.includes(summary))).toBe(true);
-      expect(request.texts('assistant')).not.toContain('The parser tokenizes the input.');
+      expect(request.texts('assistant').filter((text) => text.includes('The parser tokenizes the input.'))).toHaveLength(1);
     }
     expect(requests[2]?.texts('assistant')).toContain('The emitter writes the files.');
     expect(requests.map((request) => request.view.system)).toEqual(requests.map(() => requests[0]?.view.system));
