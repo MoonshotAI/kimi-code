@@ -381,8 +381,8 @@ export class AgentTurnProjection {
       case 'tool.ended': {
         const handler = event.taskId === undefined ? undefined : toolExecutor.handler(event.taskId);
         const snapshot = handler?.snapshot();
-        const prepared = snapshot?.prepared;
-        const result = prepared?.kind === 'execute' || prepared?.kind === 'synthetic' ? prepared.result : undefined;
+        const settled = snapshot?.result === undefined ? undefined : snapshot.prepared;
+        const result = settled?.kind === 'execute' || settled?.kind === 'synthetic' ? settled.result : undefined;
         const stop = result as { stopTurn?: boolean; stopTurnReason?: string } | undefined;
         const toolMessage = event.outcome.message;
         return {
@@ -391,7 +391,7 @@ export class AgentTurnProjection {
             output: result?.output ?? toolMessage.content,
             isError: event.outcome.type === 'succeeded' ? result?.isError : true,
             note: result?.note,
-            durationMs: event.detached ? undefined : prepared?.durationMs,
+            durationMs: toolMessage.attributes?.durationMs,
             stopTurn: stop?.stopTurn,
             stopTurnReason: stop?.stopTurnReason,
           },
