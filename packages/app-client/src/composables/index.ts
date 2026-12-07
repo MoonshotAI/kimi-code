@@ -57,4 +57,5 @@ export * from './useDeviceFs';
 export * from './useWorkspaceActions';
 export * from './useWorkspaceNavigation';
 export * from './useWorkspaceLifecycle';
+export * from './useWorkspaceViews';
 export * from './useWorktreeManageDialogs';

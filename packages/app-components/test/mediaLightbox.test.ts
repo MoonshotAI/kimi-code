@@ -19,8 +19,11 @@ vi.mock('@moonshot-ai/app-client/lib', async (importOriginal) => ({
 }));
 vi.mock('@moonshot-ai/app-client/stores', () => ({
   useWarningsStore: () => ({ push: () => {} }),
-  workspacesStore: () => ({ isLocalWorkspace: workspaceLocation.local.value }),
 }));
+vi.mock('@moonshot-ai/app-client/composables', async () => {
+  const { toRef } = await import('vue');
+  return { useWorkspaceViews: () => ({ isLocalWorkspace: toRef(() => workspaceLocation.local.value) }) };
+});
 
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
