@@ -40,6 +40,7 @@ export {
   type FiberHandle,
   type FiberProvideOptions,
   type RecipeStatics,
+  type ServiceClassRecipe,
   type ServiceRecipe,
 } from '#/_base/di/fiber';
 export { Service } from '#/_base/di/service';
@@ -150,6 +151,7 @@ export { TaskService } from '#/app/task/taskService';
 import '#/app/event/eventBusService';
 import '#/app/event/eventService';
 import '#/app/event/fiberEventResolver';
+export { Emitter } from '#/_base/event';
 export { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 export { IEventService } from '#/app/event/event';
 export * from '#/app/event/errors';
@@ -865,6 +867,7 @@ export * from '#/agent/mcp/mcp';
 export * from '#/agent/mcp/mcpService';
 export * from '#/agent/mcp/mcpDiscoveryOps';
 export * from '#/agent/mcp/mcpFailureOps';
+export { mcpResultToExecutableOutput } from '#/agent/mcp/output';
 export * from '#/mcpCore/config-schema';
 export * from '#/mcpCore/config-override';
 export * from '#/agent/media/mediaReadContext';

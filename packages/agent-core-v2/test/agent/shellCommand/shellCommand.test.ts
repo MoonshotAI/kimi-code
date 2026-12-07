@@ -194,6 +194,8 @@ describe('AgentShellCommandService', () => {
       list: () => [],
       listReferences: () => [],
       resolve: () => undefined,
+      reserve: () => ({ dispose: () => {} }),
+      isReserved: () => false,
     };
     ctx = createTestAgent(agentService(IAgentToolRegistryService, emptyRegistry));
     context = ctx.get(IAgentContextMemoryService);

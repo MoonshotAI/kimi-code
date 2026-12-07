@@ -38,7 +38,7 @@ interface ReadyMessage {
   readonly origin: string;
   readonly port: number;
   readonly telemetry?: { readonly url: string; readonly token: string };
-  readonly browserMcp?: { readonly url: string };
+  readonly browserTestEndpoint?: { readonly url: string };
 }
 
 export function parseBackendReady(line: string): ReadyMessage | null {
@@ -54,10 +54,10 @@ export function parseBackendReady(line: string): ReadyMessage | null {
   const origin = fields['origin'];
   const port = fields['port'];
   if (typeof origin !== 'string' || typeof port !== 'number' || !Number.isInteger(port) || port <= 0) return null;
-  const browserMcpValue = fields['browserMcp'];
-  const browserMcp = typeof browserMcpValue === 'object' && browserMcpValue !== null
-    && typeof (browserMcpValue as Record<string, unknown>)['url'] === 'string'
-    ? { url: (browserMcpValue as Record<string, string>)['url']! }
+  const browserEndpointValue = fields['browserTestEndpoint'];
+  const browserTestEndpoint = typeof browserEndpointValue === 'object' && browserEndpointValue !== null
+    && typeof (browserEndpointValue as Record<string, unknown>)['url'] === 'string'
+    ? { url: (browserEndpointValue as Record<string, string>)['url']! }
     : undefined;
   const telemetry = fields['telemetry'];
   if (
@@ -71,10 +71,10 @@ export function parseBackendReady(line: string): ReadyMessage | null {
         url: (telemetry as Record<string, string>)['url']!,
         token: (telemetry as Record<string, string>)['token']!,
       },
-      ...(browserMcp === undefined ? {} : { browserMcp }),
+      ...(browserTestEndpoint === undefined ? {} : { browserTestEndpoint }),
     };
   }
-  return { type: 'ready', origin, port, ...(browserMcp === undefined ? {} : { browserMcp }) };
+  return { type: 'ready', origin, port, ...(browserTestEndpoint === undefined ? {} : { browserTestEndpoint }) };
 }
 
 function backendExecutable(): { command: string; args: string[]; cwd: string } {
@@ -255,7 +255,7 @@ export async function startDesktopBackendProcess(
     });
   }
   console.log(`[kimi-desktop] embedded server listening on ${ready.origin}`);
-  if (ready.browserMcp !== undefined) console.log(`[kimi-desktop] Browser MCP listening on ${ready.browserMcp.url}`);
+  if (ready.browserTestEndpoint !== undefined) console.log(`[kimi-desktop] Browser test endpoint listening on ${ready.browserTestEndpoint.url}`);
   log.info(`[kimi-desktop-backend] listening on ${ready.origin}`);
   return {
     origin: ready.origin,

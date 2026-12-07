@@ -332,3 +332,17 @@ packages/core/src/loop/turn/create-turn.ts
 # More Playwright e2e specs from the suite this fork does not carry (#5583, #5585).
 tests/e2e/scenarios/conversation/reopening-with-an-unfinished-background-task-waits-for-the-user.spec.ts
 tests/e2e/scenarios/config/permission-rules-from-the-config-file-apply.spec.ts
+# Upstream #5350 native hostBrowser feature & tests: this fork runs kap-server in a Bun
+# sidecar process, so these modules live under apps/desktop/{src,tests}/backend/browser/
+# instead of apps/desktop/{src,tests}/main/browser/.
+apps/desktop/src/main/browser/browser-agent-service.ts
+apps/desktop/src/main/browser/browser-dialog-reminder.ts
+apps/desktop/src/main/browser/browser-feature.ts
+apps/desktop/src/main/browser/browser-host-contract.ts
+apps/desktop/src/main/browser/browser-host.ts
+apps/desktop/src/main/browser/browser-session-service.ts
+apps/desktop/src/main/browser/browser-test-endpoint.ts
+apps/desktop/src/main/browser/browser-tool.ts
+apps/desktop/tests/main/browser/browser-agent-tool.test.ts
+apps/desktop/tests/main/browser/browser-dialog-reminder.test.ts
+apps/desktop/tests/main/browser/browser-tool.test.ts

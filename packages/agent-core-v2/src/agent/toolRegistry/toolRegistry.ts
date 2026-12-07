@@ -32,6 +32,8 @@ export interface IAgentToolRegistryService {
   listLive?(): readonly ToolInfo[];
   listReferences(): readonly ToolReference[];
   resolve(name: string): ExecutableTool | undefined;
+  reserve(name: string): IDisposable;
+  isReserved(name: string): boolean;
 }
 
 export const IAgentToolRegistryService = createDecorator<IAgentToolRegistryService>(

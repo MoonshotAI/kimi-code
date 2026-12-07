@@ -4,11 +4,12 @@ import { startServer, type RunningServer, type ServerHostIdentity } from '@moons
 import { createDesktopAuthTokenService } from './auth';
 import { installGlobalProxyDispatcher, resolveKimiHome } from '@moonshot-ai/kimi-code-sdk';
 
-import { startDesktopBrowserMcp } from './browser/browser-mcp';
-import { createDesktopBrowserAccess, registerDesktopBrowserMcp } from './browser/browser-mcp-registration';
-import { registerDesktopBrowserDialogReminder } from './browser/browser-dialog-reminder';
+import { registerBrowserDialogCleanup } from './browser/browser-dialog-reminder';
+import { HostBrowserFeature } from './browser/browser-feature';
+import { createDesktopBrowserHost, type DesktopBrowserHost as NativeDesktopBrowserHost } from './browser/browser-host';
+import { IHostBrowser } from './browser/browser-host-contract';
+import { startBrowserTestEndpoint, type BrowserTestEndpoint } from './browser/browser-test-endpoint';
 import type { DesktopBrowserHostClient } from './browser/host-client';
-import { localFileAddressUrl } from '../shared/browser-local-file';
 import { startTelemetryInbox, type TelemetryInbox } from './diagnostics/inbox';
 import { wireDesktopTelemetry, type DesktopTelemetryIdentity } from './diagnostics/telemetry';
 
@@ -39,7 +40,7 @@ export interface DesktopBackend {
   readonly port: number;
   readonly token: string;
   readonly telemetry?: { readonly url: string; readonly token: string };
-  readonly browserMcp?: { readonly url: string };
+  readonly browserTestEndpoint?: { readonly url: string };
   close(): Promise<void>;
 }
 
@@ -73,57 +74,59 @@ export async function startDesktopBackend(options: DesktopBackendOptions = {}): 
     version: options.serverVersion ?? '0.0.0',
     platform: `desktop-${process.platform}`,
   };
-  const server: RunningServer = await startServer({
-    host: '127.0.0.1',
-    port: 0,
-    homeDir: options.homeDir ?? resolveKimiHome(),
-    webAssetsDir: options.webAssetsDir,
-    serverVersion: options.serverVersion,
-    env: options.env ?? { ...process.env },
-    logLevel: options.logLevel ?? 'silent',
-    hostIdentity: {
-      ...identity,
-      displayName: identity.displayName ?? 'Kimi Code Desktop',
-    },
-    corsOrigins: ['app://renderer', ...(options.corsOrigins ?? [])],
-    authTokenService: auth,
-    disableAuth: options.disableAuth,
-    debugEndpoints: options.debugEndpoints,
-  });
-  let browserMcp: Awaited<ReturnType<typeof startDesktopBrowserMcp>> | undefined;
-  let browserRegistration: ReturnType<typeof registerDesktopBrowserMcp> | undefined;
-  let dialogReminder: ReturnType<typeof registerDesktopBrowserDialogReminder> | undefined;
-  const telemetry = options.telemetry === undefined ? null : await wireDesktopTelemetry(server.core, options.telemetry);
-  const inbox: TelemetryInbox | undefined = telemetry === null ? undefined : await startTelemetryInbox();
+  const env = options.env ?? { ...process.env };
+  const host = options.browserHost;
+  let nativeHost: NativeDesktopBrowserHost | undefined;
+  let server: RunningServer | undefined;
+  let browserTestEndpoint: BrowserTestEndpoint | undefined;
+  let dialogCleanup: ReturnType<typeof registerBrowserDialogCleanup> | undefined;
+  let telemetry: Awaited<ReturnType<typeof wireDesktopTelemetry>> = null;
+  let inbox: TelemetryInbox | undefined;
   let closePromise: Promise<void> | undefined;
   const closeImpl = async (): Promise<void> => {
     const results = await Promise.allSettled([
-      Promise.resolve().then(() => browserRegistration?.dispose()),
-      Promise.resolve().then(() => dialogReminder?.dispose()),
+      Promise.resolve().then(() => dialogCleanup?.dispose()),
       Promise.resolve().then(() => telemetry?.shutdown()),
       Promise.resolve().then(() => inbox?.close()),
-      Promise.resolve().then(() => browserMcp?.close()),
-      Promise.resolve().then(() => server.close()),
+      Promise.resolve().then(() => browserTestEndpoint?.close()),
+      Promise.resolve().then(() => server?.close()),
+      Promise.resolve().then(() => nativeHost?.dispose()),
     ]);
     const failures = results.filter(result => result.status === 'rejected');
     if (failures.length > 0) throw new AggregateError(failures.map(result => result.reason), 'Server cleanup failed');
   };
   const close = (): Promise<void> => (closePromise ??= closeImpl());
   try {
-    const host = options.browserHost;
     if (host !== undefined) {
       await host.refresh();
-      const access = createDesktopBrowserAccess(host.agentControl, host.subagentControl);
-      browserMcp = await startDesktopBrowserMcp({
-        access,
-        host,
-        localFileAddress: (url) => host.localFilesEnabled() && localFileAddressUrl(url) !== null,
-      });
-      browserRegistration = registerDesktopBrowserMcp(server.core, browserMcp.config, access, host, browserMcp);
-      dialogReminder = registerDesktopBrowserDialogReminder(server.core, {
-        collect: (sessionId) => host.collectDialogs(sessionId),
-        forgetSession: (sessionId) => host.forgetSession(sessionId),
-      });
+      nativeHost = createDesktopBrowserHost(host, host.agentControl, host.subagentControl);
+    }
+    server = await startServer({
+      host: '127.0.0.1',
+      port: 0,
+      homeDir: options.homeDir ?? resolveKimiHome(),
+      webAssetsDir: options.webAssetsDir,
+      serverVersion: options.serverVersion,
+      env,
+      logLevel: options.logLevel ?? 'silent',
+      hostIdentity: {
+        ...identity,
+        displayName: identity.displayName ?? 'Kimi Code Desktop',
+      },
+      corsOrigins: ['app://renderer', ...(options.corsOrigins ?? [])],
+      authTokenService: auth,
+      disableAuth: options.disableAuth,
+      debugEndpoints: options.debugEndpoints,
+      ...(nativeHost === undefined ? {} : { seeds: [[IHostBrowser, nativeHost]], features: [HostBrowserFeature] }),
+    });
+    telemetry = options.telemetry === undefined ? null : await wireDesktopTelemetry(server.core, options.telemetry);
+    inbox = telemetry === null ? undefined : await startTelemetryInbox();
+    if (host !== undefined && nativeHost !== undefined) {
+      dialogCleanup = registerBrowserDialogCleanup(server.core, (sessionId) => host.forgetSession(sessionId));
+      const testToken = options.debugEndpoints === true ? env['KIMI_BROWSER_TEST_TOKEN'] : undefined;
+      if (testToken !== undefined && testToken !== '') {
+        browserTestEndpoint = await startBrowserTestEndpoint(nativeHost, testToken);
+      }
     }
   } catch (error) {
     await close().catch(() => {});
@@ -134,7 +137,7 @@ export async function startDesktopBackend(options: DesktopBackendOptions = {}): 
     port: server.port,
     token: auth.getToken(),
     ...(inbox === undefined ? {} : { telemetry: { url: inbox.url, token: inbox.token } }),
-    ...(browserMcp === undefined ? {} : { browserMcp: { url: browserMcp.url } }),
+    ...(browserTestEndpoint === undefined ? {} : { browserTestEndpoint: { url: browserTestEndpoint.url } }),
     close,
   };
 }

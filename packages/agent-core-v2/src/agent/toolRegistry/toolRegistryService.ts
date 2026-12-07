@@ -1,4 +1,4 @@
-import { toDisposable } from '#/_base/di/lifecycle';
+import { toDisposable, type IDisposable } from '#/_base/di/lifecycle';
 import { Emitter } from '#/_base/event';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { LifecycleScope } from '#/app/scopes';
@@ -61,6 +61,7 @@ export class AgentToolRegistryService implements IAgentToolRegistryService {
   private readonly pendingTools = new Map<string, ToolEntry>();
   private readonly changeEmitter = new Emitter<ToolRegistryChange>();
   readonly onDidChange = this.changeEmitter.event;
+  private readonly reservations = new Map<string, number>();
   private registryRevision = 0;
 
   get revision(): number {
@@ -115,6 +116,22 @@ export class AgentToolRegistryService implements IAgentToolRegistryService {
 
   resolve(name: string): ExecutableTool | undefined {
     return this.tools.get(name)?.tool;
+  }
+
+  reserve(name: string): IDisposable {
+    this.reservations.set(name, (this.reservations.get(name) ?? 0) + 1);
+    let released = false;
+    return toDisposable(() => {
+      if (released) return;
+      released = true;
+      const count = (this.reservations.get(name) ?? 1) - 1;
+      if (count > 0) this.reservations.set(name, count);
+      else this.reservations.delete(name);
+    });
+  }
+
+  isReserved(name: string): boolean {
+    return this.reservations.has(name);
   }
 
   private registration(

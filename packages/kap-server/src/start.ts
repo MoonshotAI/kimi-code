@@ -14,6 +14,7 @@ import {
   IAppendLogStore,
   IConfigService,
   IEventService,
+  IFeatureManager,
   IMcpOAuthService,
   IAgentEnvironmentBindingService,
   IAgentLifecycleService,
@@ -34,6 +35,7 @@ import {
   resolveConfigPath,
   resolveKimiHome,
   resolveLoggingConfig,
+  type ServiceClassRecipe,
   type Scope,
   type ScopeSeed,
 } from '@moonshot-ai/agent-core-v2';
@@ -146,6 +148,7 @@ export interface ServerStartOptions {
   readonly webTitle?: string;
   readonly rpcToken?: string;
   readonly seeds?: ScopeSeed;
+  readonly features?: readonly ServiceClassRecipe[];
   readonly hostIdentity: ServerHostIdentity;
   readonly pluginNodeRunner?: PluginNodeRunner;
   readonly skillDirs?: readonly string[];
@@ -262,6 +265,8 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     },
     [...logSeed(logging), ...(opts.seeds ?? [])],
   );
+  const featureManager = core.accessor.get(IFeatureManager);
+  for (const feature of opts.features ?? []) featureManager.provideUnit(feature);
   const environments = core.accessor.get(IEnvironmentService);
   const legacyAcpBindingSubscription = core.accessor
     .get(ISessionManager)

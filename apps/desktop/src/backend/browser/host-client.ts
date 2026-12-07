@@ -1,6 +1,6 @@
 import type { BrowserRunRequest, BrowserRunResult } from '../../shared/browser-automation';
 import type { BrowserSubagentRun } from '../../shared/browser-run';
-import type { DesktopBrowserAgentControl } from './browser-mcp';
+import type { DesktopBrowserAgentControl } from './browser-tool';
 import type { BrowserDialogReminder, DesktopBrowserHost, DesktopBrowserHostState } from './host';
 import { trySendDesktopEvent } from '../diagnostics/track';
 

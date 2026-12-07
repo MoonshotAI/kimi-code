@@ -50,7 +50,7 @@ const backend = await startDesktopBackend({
   },
 });
 
-process.stdout.write(`${JSON.stringify({ type: 'ready', origin: backend.origin, port: backend.port, ...(backend.telemetry === undefined ? {} : { telemetry: backend.telemetry }), ...(backend.browserMcp === undefined ? {} : { browserMcp: backend.browserMcp }) })}\n`);
+process.stdout.write(`${JSON.stringify({ type: 'ready', origin: backend.origin, port: backend.port, ...(backend.telemetry === undefined ? {} : { telemetry: backend.telemetry }), ...(backend.browserTestEndpoint === undefined ? {} : { browserTestEndpoint: backend.browserTestEndpoint }) })}\n`);
 
 let closing = false;
 async function shutdown(code: number): Promise<void> {

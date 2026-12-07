@@ -363,7 +363,7 @@ packages/kap-server/test/context.test.ts agent/loop/history
 packages/kap-server/test/context.test.ts llm-adapter/contract/tokens
 packages/migration-legacy/test/resume.integration.test.ts _base/utils/workdir-slug
 
-apps/desktop/tests/backend/browser/browser-mcp-registration.test.ts agent/loop/history
+apps/desktop/tests/backend/browser/browser-agent-tool.test.ts agent/loop/history
 
 packages/kap-server/src/routes/config.ts app/config/toml
 packages/kap-server/src/routes/fs.ts app/project/implicitProject

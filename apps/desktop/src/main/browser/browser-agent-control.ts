@@ -1,5 +1,9 @@
-import type { DesktopBrowserAgentControl } from './browser-mcp';
 import { getBrowserPreferences } from '../app/ui-state';
+
+export interface DesktopBrowserAgentControl {
+  enabled(): boolean;
+  onDidChange(listener: (enabled: boolean) => void): () => void;
+}
 
 const listeners = new Set<(enabled: boolean) => void>();
 let current: boolean | undefined;

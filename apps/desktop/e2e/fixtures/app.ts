@@ -64,7 +64,7 @@ export interface Fixtures {
 interface Launch {
   readonly electron: ElectronApplication;
   readonly output: OutputBuffer;
-  readonly mcpUrl: () => string | undefined;
+  readonly browserUrl: () => string | undefined;
   readonly serverOrigin: () => string | undefined;
 }
 
@@ -168,7 +168,7 @@ export const test = base.extend<Options & Fixtures>({
     }
     Object.assign(env, {
       KIMI_CODE_HOME: home,
-      KIMI_BROWSER_MCP_TEST_TOKEN: token,
+      KIMI_BROWSER_TEST_TOKEN: token,
       KIMI_DISABLE_TELEMETRY: '1',
       KIMI_MCP_RECONNECT_INITIAL_DELAY_MS: '600000',
       KIMI_MCP_RECONNECT_MAX_DELAY_MS: '600000',
@@ -193,20 +193,20 @@ export const test = base.extend<Options & Fixtures>({
         env,
       });
       const launchOutput = createOutputBuffer(MAX_CAPTURED_OUTPUT_CHARS);
-      let mcpUrl: string | undefined;
+      let browserUrl: string | undefined;
       let serverOrigin: string | undefined;
       const collect = (chunk: Buffer): void => {
         const text = chunk.toString();
         output.append(text);
         const window = launchOutput.append(text);
-        mcpUrl ??= /Browser MCP listening on (\S+)/.exec(window)?.[1];
+        browserUrl ??= /Browser test endpoint listening on (\S+)/.exec(window)?.[1];
         serverOrigin ??= /embedded server listening on (http:\/\/[^\s/]+)/.exec(window)?.[1];
       };
       electron.process().stdout?.on('data', collect);
       electron.process().stderr?.on('data', collect);
       electron.context().on('dialog', () => undefined);
       await electron.context().tracing.start({ screenshots: true, snapshots: true });
-      return { electron, output: launchOutput, mcpUrl: () => mcpUrl, serverOrigin: () => serverOrigin };
+      return { electron, output: launchOutput, browserUrl: () => browserUrl, serverOrigin: () => serverOrigin };
     };
 
     const traces: Array<{ path: string; clean: boolean }> = [];
@@ -250,7 +250,7 @@ export const test = base.extend<Options & Fixtures>({
       serverOrigin = launch.serverOrigin()!;
       if (quietMode) await window.emulateMedia({ reducedMotion: 'reduce' });
       if (seed !== 'none') await seedRenderer(window, serverOrigin, seed === 'workspace' ? workspace : null, onboarded);
-      await expect.poll(launch.mcpUrl, { message: 'waiting for the browser MCP endpoint in the app log', timeout: 30_000 }).toBeDefined();
+      await expect.poll(launch.browserUrl, { message: 'waiting for the browser test endpoint in the app log', timeout: 30_000 }).toBeDefined();
       return window;
     };
 
@@ -339,8 +339,8 @@ export const test = base.extend<Options & Fixtures>({
             sessionId = /\/sessions\/([^/?#]+)/.exec(window.url())?.[1];
             return sessionId;
           }, { message: 'waiting for the session route' }).toBeDefined();
-          const mcpUrl = current.mcpUrl()!;
-          const agent = await connectBrowserAgent(mcpUrl, token, decodeURIComponent(sessionId!));
+          const browserUrl = current.browserUrl()!;
+          const agent = connectBrowserAgent(browserUrl, token, decodeURIComponent(sessionId!));
           agents.push(agent);
           return agent;
         },

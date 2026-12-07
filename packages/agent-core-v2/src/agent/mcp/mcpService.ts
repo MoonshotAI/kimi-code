@@ -374,6 +374,17 @@ export class AgentMcpService extends Service implements IAgentMcpService {
         });
         continue;
       }
+      if (
+        collision === undefined &&
+        (this.registry.resolve(qualified) !== undefined || this.registry.isReserved(qualified))
+      ) {
+        onUnexpectedError(
+          new Error(
+            `MCP tool "${qualified}" from server "${serverName}" was skipped because a host tool owns that name`,
+          ),
+        );
+        continue;
+      }
       seenInThisCall.set(qualified, tool.name);
       const registration = this._register(
         this.registry.register(

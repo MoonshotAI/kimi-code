@@ -11,11 +11,15 @@ import {
   type ISessionScopeHandle,
 } from '@moonshot-ai/agent-core-v2';
 import { startServer } from '@moonshot-ai/kap-server';
+import { HOST_BROWSER_DIALOGS_REMINDER_VARIANT } from '../../../src/backend/browser/browser-agent-service';
+import { HostBrowserFeature } from '../../../src/backend/browser/browser-feature';
+import { IHostBrowser } from '../../../src/backend/browser/browser-host-contract';
 import {
-  DESKTOP_BROWSER_DIALOGS_REMINDER_VARIANT,
   formatBrowserDialogReminder,
-  registerDesktopBrowserDialogReminder,
+  registerBrowserDialogCleanup,
 } from '../../../src/backend/browser/browser-dialog-reminder';
+import { createDesktopBrowserHost } from '../../../src/backend/browser/browser-host';
+import type { DesktopBrowserHost } from '../../../src/backend/browser/host';
 import {
   configureBrowserDialogs,
   forgetBrowserDialogSession,
@@ -86,7 +90,7 @@ async function mainAgent(session: ISessionScopeHandle): Promise<IAgentScopeHandl
 
 function reminders(agent: IAgentScopeHandle): string[] {
   return agent.accessor.get(IAgentLoopService).history()
-    .filter(message => message.origin?.kind === 'injection' && message.origin.variant === DESKTOP_BROWSER_DIALOGS_REMINDER_VARIANT)
+    .filter(message => message.origin?.kind === 'injection' && message.origin.variant === HOST_BROWSER_DIALOGS_REMINDER_VARIANT)
     .map(message => JSON.stringify(message.content));
 }
 
@@ -110,26 +114,41 @@ it('injects undelivered dialogs once at the start of a main agent turn, per sess
   vi.stubEnv('KIMI_CODE_EXPERIMENTAL_PERSISTENCE_MINIDB_READMODEL', 'false');
   vi.stubEnv('KIMI_CODE_EXPERIMENTAL_SEARCH_WORKER', 'false');
   const home = await mkdtemp(join(tmpdir(), 'desktop-browser-dialog-reminder-'));
+  const queued = new Map<string, BrowserDialogReminder | undefined>();
+  const source = {
+    collect: vi.fn((sessionId: string) => {
+      const reminder = queued.get(sessionId);
+      queued.delete(sessionId);
+      return Promise.resolve(reminder);
+    }),
+    forgetSession: vi.fn(() => forgetBrowserDialogSession(['browser-1'])),
+  };
+  const bridge: DesktopBrowserHost = {
+    url: 'http://127.0.0.1:0',
+    token: 'host-token',
+    state: () => Promise.resolve({ agentControl: true, subagentControl: false, localFiles: false }),
+    localFilesEnabled: () => false,
+    run: () => Promise.reject(new Error('unexpected browser run')),
+    collectDialogs: source.collect,
+    forgetSession: source.forgetSession,
+    restoreSubagentRuns: () => {},
+    revokeSubagentRun: () => {},
+    track: () => {},
+  };
+  const host = createDesktopBrowserHost(bridge, { enabled: () => true, onDidChange: () => () => {} });
   const server = await startServer({
     hostIdentity: { productName: 'test-host', platform: 'test_platform', version: '0.0.0' },
     homeDir: home,
     port: 0,
     logLevel: 'silent',
+    seeds: [[IHostBrowser, host]],
+    features: [HostBrowserFeature],
   });
   let controlled = true;
   configureBrowserDialogs({ isAgentControlled: () => controlled });
   const sessions = server.core.accessor.get(ISessionManager);
   const existing = await sessions.create({ workDir: home });
-  const queued = new Map<string, BrowserDialogReminder | undefined>();
-  const source = {
-    collect: vi.fn(async (sessionId: string) => {
-      const reminder = queued.get(sessionId);
-      queued.delete(sessionId);
-      return reminder;
-    }),
-    forgetSession: vi.fn(() => forgetBrowserDialogSession(['browser-1'])),
-  };
-  const registration = registerDesktopBrowserDialogReminder(server.core, source);
+  const registration = registerBrowserDialogCleanup(server.core, source.forgetSession);
   let closed = false;
   try {
     const createdDir = join(home, 'created');
@@ -170,6 +189,7 @@ it('injects undelivered dialogs once at the start of a main agent turn, per sess
   } finally {
     registration.dispose();
     if (!closed) await server.close();
+    host.dispose();
     await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
 }, 30000);
