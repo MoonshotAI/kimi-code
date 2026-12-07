@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { ELECTRON_BROWSER_PRELOAD, killProcessTree, NETWORK_GUARD_PRELOAD, networkGuardEnv, readNetworkViolations, repoPath, systemBrowserEnv, TIMEOUTS, until } from '@moonshot-ai/testkit/fixtures';
 import { _electron, type ElectronApplication, type Page } from '@playwright/test';
 
-import { StartupFailure, type BrowserControl, type Diagnostic, type KimiAccount, type ReopenState, type SurfaceDriver, type SurfaceLaunch } from '../support/verbs';
+import { StartupFailure, type BrowserControl, type Diagnostic, type KimiAccount, type ReopenState, type SurfaceDriver, type SurfaceLaunch, type TerminalCloseAnswer } from '../support/verbs';
 import { productEnv } from './environment';
 import { offlineStubs } from './offline';
 import { OFFLINE_NAMES, PageDriver, reasonOf } from './page-driver';
@@ -104,6 +104,22 @@ class DesktopDriver extends PageDriver {
 
   answerUpload(choice: 'allow' | 'deny', file: string): Promise<void> {
     return this.window().answerUpload(() => this.app.windows(), choice, file);
+  }
+
+  runInTerminal(command: string): Promise<void> {
+    return this.window().runInTerminal(command);
+  }
+
+  expectTerminal(line: string): Promise<void> {
+    return this.window().expectTerminal(line);
+  }
+
+  closeTerminal(answer?: TerminalCloseAnswer): Promise<void> {
+    return this.window().closeTerminal(answer);
+  }
+
+  quoteTerminalOutput(line: string, text: string): Promise<void> {
+    return this.window().quoteTerminalOutput(line, text);
   }
 
   async startupFailure(error: unknown): Promise<Error> {

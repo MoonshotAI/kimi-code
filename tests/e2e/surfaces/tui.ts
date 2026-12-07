@@ -21,6 +21,7 @@ import type { IPty } from 'node-pty';
 import {
   APPROVAL_PENDING,
   describeApproval,
+  describeTodos,
   describeTool,
   firstPromptOf,
   namesFile,
@@ -36,6 +37,8 @@ import {
   type TargetedToolExpectation,
   type TaskExpectation,
   type TaskStatus,
+  type TodoItem,
+  type TodoStatus,
   type WaitExpectation,
   type WaitOutcome,
   type ApprovalToolName,
@@ -137,6 +140,9 @@ const KEYS = {
   deleteWorktree: '\x18',
   confirmDelete: 'y',
   pasteImage: '\x16',
+  nextTab: '\t',
+  togglePlugin: ' ',
+  removePlugin: 'd',
 } as const;
 
 const USER_MARK = '❯';
@@ -153,7 +159,8 @@ const WORKTREE_KEEP = 'Keep it';
 const WORKTREE_DELETE = 'Delete worktree';
 const DONE_MARK = '●';
 const FAILED_MARK = '✗';
-const TRANSCRIPT_MARKS = [USER_MARK, DONE_MARK, FAILED_MARK] as const;
+const SHELL_MARK = '$';
+const TRANSCRIPT_MARKS = [USER_MARK, DONE_MARK, FAILED_MARK, SHELL_MARK] as const;
 const ENTRY_INDENT = ' ';
 
 const APPROVAL_HINT = '↵ confirm';
@@ -161,6 +168,10 @@ const APPROVAL_RULE = /^─+$/;
 const EDITOR_TOP = /^╭─+╮$/;
 const EDITOR_PROMPT = '│ >';
 const EDITOR_BOTTOM = /^╰─+╯$/;
+const SHELL_MODE_TOP = /^╭ ! shell mode ─+╮$/;
+const SHELL_MODE_KEY = '!';
+const SHELL_RUNNING_HINT = '(ctrl+b to run in background)';
+const SHELL_OUTPUT_INDENT = '   ';
 const IMAGE_PLACEHOLDER = /^\[image #\d+ \(\d+×\d+\)\]$/;
 const UNDO_PICKER = 'Enter select · Esc cancel';
 const UNDO_FAILED = 'Failed to undo:';
@@ -262,6 +273,9 @@ const TASKS_COMMAND = '/tasks';
 const TASK_BROWSER = 'TASK BROWSER';
 const TASK_PREVIEW = '─ Preview Output ─';
 const TASK_LOADING = '[loading…]';
+const TUI_TODO_MARK: { readonly [S in TodoStatus]: string } = { pending: '○', in_progress: '●', done: '✓' };
+const TODO_CARD_HEAD = /^(?:(?:Used|Read) TodoList|Update todos(?: · .*)?)$/;
+const TODO_CARD_ROW = /^ [ │]+([○●✓]) (.+?)\s*$/;
 const TUI_TASK_STATUS: { readonly [S in TaskStatus]: string } = { running: 'running', done: 'completed', failed: 'failed', stopped: 'killed' };
 const MOVED_TO_BACKGROUND = 'to background. /tasks to view.';
 const NOT_MOVED = ['No foreground task running.', 'Task already finished.', 'Command already finished.', 'Command is still starting'];
@@ -305,7 +319,24 @@ const EFFORT_PICKER = 'Select thinking effort';
 const EFFORT_ACTIVE = /\[ [^\]]+ \]/;
 const EFFORT_SEGMENT = /\[ ([^\]]+?) \]|(\S+)/g;
 const EFFORT_SET = 'Thinking set to ';
-const SWITCH_NOTICES = [MODEL_SWITCHED, EFFORT_SET, 'Already using ', 'Saved ', 'Error: '] as const;
+const SUBAGENT_MODEL_COMMAND = '/secondary-model';
+const SUBAGENT_MODEL_PICKER = 'Select a secondary model (subagents)';
+const SUBAGENT_MODEL_SET = 'Secondary model set to ';
+const PLUGINS_COMMAND = '/plugins';
+const PLUGINS_PANEL = 'Plugins';
+const PLUGINS_INSTALLED_HINT = 'Space toggle';
+const PLUGINS_MARKETPLACE_HINT = '↑↓ navigate';
+const PLUGINS_CURATED = 'Third-party plugins from our partners.';
+const PLUGINS_LOADING = 'Loading marketplace…';
+const PLUGINS_UNAVAILABLE = 'Marketplace unavailable: ';
+const PLUGIN_PANEL_ROW = /^(❯ )?(\S(?:.*?\S)?) {2}(\S.*)$/;
+const PLUGIN_INSTALLABLE = /^install(?: v\S+)?$/;
+const PLUGIN_TRUST = 'Install third-party plugin ';
+const PLUGIN_TRUST_CHOICE = 'Trust and install';
+const PLUGIN_REMOVE_CHOICE = 'Remove plugin';
+const PLUGIN_REMOVED = 'Removed ';
+const PLUGIN_COMMAND_FAILED = /^(?:\/plugins failed: |Failed to load plugins: )/;
+const SWITCH_NOTICES = [MODEL_SWITCHED, EFFORT_SET, SUBAGENT_MODEL_SET, 'Failed to save secondary model: ', 'Already using ', 'Saved ', 'Error: '] as const;
 const ADD_DIR_COMMAND = '/add-dir';
 const ADD_DIR_TITLE = 'Add directory to workspace: ';
 const ADD_DIR_FOR_SESSION = `${USER_MARK} Yes, for this session`;
@@ -406,6 +437,21 @@ interface PermissionPicker {
   readonly names: readonly string[];
   readonly cursor: string | undefined;
   readonly current: string | undefined;
+}
+
+type PluginsTab = 'installed' | 'official' | 'curated' | 'custom';
+
+interface PluginsPanel {
+  readonly tab: PluginsTab;
+  readonly loading: boolean;
+  readonly unavailable: string | undefined;
+  readonly rows: readonly PluginsPanelRow[];
+}
+
+interface PluginsPanelRow {
+  readonly name: string;
+  readonly status: string;
+  readonly cursor: boolean;
 }
 
 interface ModelPicker {
@@ -799,6 +845,41 @@ function latestTurn(screen: Screen): Block[] {
   return blocks.slice(blocks.findLastIndex((block) => block.mark === USER_MARK) + 1);
 }
 
+interface ShellRun {
+  readonly output: readonly string[];
+  readonly running: boolean;
+}
+
+function shellRuns(screen: Screen, command: string): ShellRun[] {
+  const rows = screen.transcript;
+  return rows.flatMap((row, index) => {
+    if (row.trimEnd() !== `${ENTRY_INDENT}${SHELL_MARK} ${command}`) return [];
+    const below = rows.slice(index + 1);
+    const end = below.findIndex((next) => next.trim() !== '' && !next.startsWith(SHELL_OUTPUT_INDENT));
+    const output = (end < 0 ? below : below.slice(0, end)).map((next) => next.trim());
+    while (output.at(-1) === '') output.pop();
+    return [{ output, running: output.includes(SHELL_RUNNING_HINT) }];
+  });
+}
+
+function shellModeText(screen: Screen): string | undefined {
+  const lines = screen.viewport.map((row) => row.trim());
+  const top = lines.findLastIndex((line) => SHELL_MODE_TOP.test(line));
+  const bottom = lines.findIndex((line, index) => index > top && EDITOR_BOTTOM.test(line));
+  if (top < 0 || bottom < 0) return undefined;
+  return lines
+    .slice(top + 1, bottom)
+    .map((line, index) =>
+      line
+        .replace(/^│/, '')
+        .replace(/│$/, '')
+        .replace(index === 0 ? /^ ! ?/ : /^ {1,3}/, '')
+        .trimEnd(),
+    )
+    .join('\n')
+    .trimEnd();
+}
+
 function startsEntry(row: string): boolean {
   return TRANSCRIPT_MARKS.some((mark) => row.startsWith(`${ENTRY_INDENT}${mark} `));
 }
@@ -1030,8 +1111,8 @@ function groupsOf(lines: readonly string[]): string[][] {
   return groups.filter((group) => group.length > 0);
 }
 
-function modelPicker(screen: Screen): ModelPicker | undefined {
-  const region = pickerRegion(screen, (line) => line.startsWith(MODEL_PICKER));
+function modelPicker(screen: Screen, title = MODEL_PICKER): ModelPicker | undefined {
+  const region = pickerRegion(screen, (line) => line.startsWith(title));
   const rows = groupsOf(region ?? []).find((group) => group.some((line) => line.startsWith(PICKER_CURSOR)));
   if (rows === undefined) return undefined;
   const items = rows.map((line) => ({ cursor: line.startsWith(PICKER_CURSOR), match: MODEL_PICKER_ROW.exec(line) }));
@@ -1042,6 +1123,26 @@ function modelPicker(screen: Screen): ModelPicker | undefined {
     cursor: names[items.findIndex((item) => item.cursor)],
     current: names[items.findIndex((item) => item.match?.[3] !== undefined)],
   };
+}
+
+function pluginsPanel(screen: Screen): PluginsPanel | undefined {
+  const region = pickerRegion(screen, (line) => line === PLUGINS_PANEL);
+  if (region === undefined || region.length < 4) return undefined;
+  const [hint = '', , , , ...content] = region;
+  const rows = content.flatMap((line) => {
+    const match = PLUGIN_PANEL_ROW.exec(line);
+    return match?.[2] === undefined || match[3] === undefined ? [] : [{ cursor: match[1] !== undefined, name: match[2], status: match[3].split(/ {2,}/)[0] ?? '' }];
+  });
+  const tab: PluginsTab = hint.includes(PLUGINS_INSTALLED_HINT) ? 'installed' : !hint.includes(PLUGINS_MARKETPLACE_HINT) ? 'custom' : content.includes(PLUGINS_CURATED) ? 'curated' : 'official';
+  return { tab, loading: content.includes(PLUGINS_LOADING), unavailable: content.find((line) => line.startsWith(PLUGINS_UNAVAILABLE)), rows };
+}
+
+function choiceCursor(screen: Screen, title: string): string | undefined {
+  return pickerRegion(screen, (line) => line.startsWith(title))?.find((line) => line.startsWith(PICKER_CURSOR))?.slice(PICKER_CURSOR.length);
+}
+
+function pluginNotices(screen: Screen, matches: (line: string) => boolean): string[] {
+  return [...screen.transcript, ...screen.status].map((row) => row.trim()).filter(matches);
 }
 
 function effortPicker(screen: Screen): EffortPicker | undefined {
@@ -1133,6 +1234,20 @@ function showsWait(screen: Screen, expectation: WaitExpectation, steered: readon
   return turnWithSteered(screen, steered).some((block) => block.mark === DONE_MARK && heads.some((head) => block.head === head || block.head.startsWith(`${head} `)));
 }
 
+function todosShown(screen: Screen): readonly string[] | null {
+  const start = screen.transcript.findLastIndex((row) => row.trim().startsWith(NEW_SESSION_NOTICE));
+  const rows = screen.transcript.slice(start + 1);
+  const head = rows.findLastIndex((row) => TODO_CARD_HEAD.test(row.trim().replace(/^[●├└│]\s*/, '')));
+  if (head < 0) return [];
+  const shown: string[] = [];
+  for (const row of rows.slice(head + 1)) {
+    const match = TODO_CARD_ROW.exec(row);
+    if (match !== null) shown.push(`${match[1]} ${match[2]}`);
+    else if (shown.length > 0 || row.trim() !== '') break;
+  }
+  return shown.length === 0 ? null : shown;
+}
+
 function toolHead({ name, target, status }: TargetedToolExpectation): string {
   if (name === 'AskUserQuestion') return ASKED;
   if (name === 'Bash') return `${status === 'running' ? 'Running' : 'Ran'} a command · $ ${target}`;
@@ -1140,7 +1255,7 @@ function toolHead({ name, target, status }: TargetedToolExpectation): string {
 }
 
 function toolStatus(block: Block): ToolStatus | undefined {
-  if (block.mark === USER_MARK) return undefined;
+  if (block.mark === USER_MARK || block.mark === SHELL_MARK) return undefined;
   if (block.mark === DONE_MARK) return UNFINISHED_TOOL.test(block.head) ? 'running' : 'done';
   return squash(block.text).includes(squash(REJECTION_NOTICE)) ? 'rejected' : 'failed';
 }
@@ -2020,6 +2135,41 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     return this.leave('exit()');
   }
 
+  async runShell(command: string): Promise<void> {
+    const screen = await this.readPainted();
+    if (!this.turnOver(screen)) {
+      throw this.failure('runShell() needs an idle product, but a turn is running, a message is queued or an approval is pending.', screen);
+    }
+    this.assertEmptyInput('runShell()', screen);
+    this.write(SHELL_MODE_KEY);
+    await this.wait('the input box to switch to shell mode', (current) => (shellModeText(current) === '' ? true : undefined));
+    this.write(paste(command));
+    await this.wait(`the shell mode input box to hold ${JSON.stringify(command)}`, (current) => (shellModeText(current) === command ? true : undefined));
+    const before = await this.read();
+    this.write(KEYS.enter);
+    await this.wait(`the command ${JSON.stringify(command)} to run and finish`, (current) =>
+      this.appeared(before, current, (shown) => shellRuns(shown, command).length) && shellRuns(current, command).at(-1)?.running === false && !showsActivity(current) && current.input === 'editor' ? true : undefined,
+    );
+    this.recalled = undefined;
+  }
+
+  async expectShellOutput(command: string, line: string): Promise<void> {
+    if (this.fullscreen) {
+      await this.inExpandedView(() => this.checkShellOutput(command, line));
+      return;
+    }
+    await this.checkShellOutput(command, line);
+  }
+
+  private async checkShellOutput(command: string, line: string): Promise<void> {
+    const latest = (screen: Screen): ShellRun | undefined => shellRuns(screen, command).at(-1);
+    const settled = await this.settleConversation(`the output of ${JSON.stringify(command)} to show ${JSON.stringify(line)}`, (screen) => (latest(screen)?.output.includes(line) === true ? true : undefined));
+    if ('found' in settled) return;
+    const run = latest(settled.over);
+    const got = run === undefined ? `the conversation shows no shell command ${JSON.stringify(command)}` : `its output shows:\n${run.output.join('\n')}`;
+    throw this.failure(`expectShellOutput() found no line ${JSON.stringify(line)} in the output of ${JSON.stringify(command)}: ${got}`, settled.over);
+  }
+
   async expectTerminalRestored(): Promise<void> {
     if (!this.left) throw new Error('expectTerminalRestored() reads the shell after the CLI has left; call exit() first.');
     const exitStatus = this.exitStatus;
@@ -2226,6 +2376,23 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     });
     if ('over' in settled) throw this.failure('background() did not see the command move to the background before the turn ended.', settled.over);
     if (settled.found === 'refused') throw this.failure('background() found no running command to move to the background.', await this.read());
+  }
+
+  async expectTodos(todos: readonly TodoItem[]): Promise<void> {
+    if (this.fullscreen) {
+      await this.inExpandedView(() => this.checkTodos(todos));
+      return;
+    }
+    await this.checkTodos(todos);
+  }
+
+  private async checkTodos(todos: readonly TodoItem[]): Promise<void> {
+    const wanted = JSON.stringify(todos.map(({ title, status }) => `${TUI_TODO_MARK[status]} ${title}`));
+    const settled = await this.settleConversation(describeTodos(todos), (screen) => (JSON.stringify(todosShown(screen)) === wanted ? true : undefined));
+    if ('found' in settled) return;
+    const shown = todosShown(settled.over);
+    const got = shown === null ? 'the latest to-do card shows no items' : shown.length === 0 ? 'the conversation shows no to-do list' : `the latest to-do card shows:\n${shown.join('\n')}`;
+    throw this.failure(`expectTodos() wanted ${describeTodos(todos)}, but ${got}`, settled.over);
   }
 
   async expectTask({ description, status, output }: TaskExpectation): Promise<void> {
@@ -2518,6 +2685,167 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     if (!notice.startsWith(`${MODEL_SWITCHED}${name} with thinking `)) {
       throw this.failure(`switchModel() chose ${JSON.stringify(name)}, but the transcript recorded ${JSON.stringify(notice)}.`, await this.read());
     }
+  }
+
+  async setSubagentModel(name: string): Promise<void> {
+    const screen = await this.idleScreen('setSubagentModel()');
+    this.write(paste(SUBAGENT_MODEL_COMMAND));
+    this.write(KEYS.enter);
+    let picker = await this.wait('the subagent model picker to open', (current) => modelPicker(current, SUBAGENT_MODEL_PICKER));
+    if (picker.current === name || !picker.names.includes(name)) {
+      this.write(KEYS.escape);
+      await this.wait('the subagent model picker to close', (current) => (current.input === 'editor' && modelPicker(current, SUBAGENT_MODEL_PICKER) === undefined ? true : undefined));
+      const problem = picker.current === name ? 'that is already the subagent model' : `the picker offers only ${picker.names.map((offered) => JSON.stringify(offered)).join(', ')}`;
+      throw this.failure(`setSubagentModel() asked for ${JSON.stringify(name)}, but ${problem}.`, await this.read());
+    }
+    while (picker.cursor !== name) {
+      const from = picker.cursor;
+      this.write(picker.names.indexOf(name) > picker.names.indexOf(from ?? '') ? KEYS.down : KEYS.up);
+      picker = await this.wait('the subagent model picker to move its cursor', (current) => {
+        const moved = modelPicker(current, SUBAGENT_MODEL_PICKER);
+        return moved !== undefined && moved.cursor !== from ? moved : undefined;
+      });
+    }
+    this.write(KEYS.enter);
+    const notice = await this.switchNotice('the product to say which model subagents use now', screen);
+    if (!notice.startsWith(`${SUBAGENT_MODEL_SET}${name}.`)) {
+      throw this.failure(`setSubagentModel() chose ${JSON.stringify(name)}, but the product said ${JSON.stringify(notice)}.`, await this.read());
+    }
+  }
+
+  async installPlugin(name: string): Promise<void> {
+    const verb = 'installPlugin()';
+    const { before } = await this.openPlugins(verb);
+    const seen: string[] = [];
+    let found: PluginsPanel | undefined;
+    for (const tab of ['official', 'curated'] as const) {
+      this.write(KEYS.nextTab);
+      const shown = await this.wait(`the ${tab} tab of the plugins panel to load`, (current) => {
+        const now = pluginsPanel(current);
+        return now?.tab === tab && !now.loading ? now : undefined;
+      });
+      if (shown.unavailable !== undefined) {
+        await this.closePlugins();
+        throw this.failure(`${verb} found the marketplace unavailable: ${shown.unavailable}`, await this.read());
+      }
+      seen.push(...shown.rows.map((row) => `${row.name} (${row.status})`));
+      if (shown.rows.some((row) => row.name === name)) {
+        found = shown;
+        break;
+      }
+    }
+    const row = found?.rows.find((entry) => entry.name === name);
+    if (found === undefined || row === undefined || !PLUGIN_INSTALLABLE.test(row.status)) {
+      await this.closePlugins();
+      const problem = row === undefined ? `waited for the marketplace to list ${JSON.stringify(name)}, but it lists ${JSON.stringify(seen)}` : `found ${JSON.stringify(name)} already installed: ${row.status}`;
+      throw this.failure(`${verb} ${problem}.`, await this.read());
+    }
+    await this.pluginCursorTo(name, found);
+    this.write(KEYS.enter);
+    const ended = (line: string): boolean => ['Installed ', 'Updated ', 'Migrated ', 'Failed to install ', 'Install cancelled: '].some((prefix) => line.startsWith(`${prefix}${name}`)) || PLUGIN_COMMAND_FAILED.test(line);
+    const asked = await this.wait(`${name} to ask for trust or finish installing`, (current) =>
+      choiceCursor(current, `${PLUGIN_TRUST}${name}?`) !== undefined ? true : this.appeared(before, current, (shown) => pluginNotices(shown, ended).length) ? false : undefined,
+    );
+    if (asked) await this.choose(`${PLUGIN_TRUST}${name}?`, PLUGIN_TRUST_CHOICE);
+    const outcome = await this.wait(`${name} to finish installing`, (current) =>
+      this.appeared(before, current, (shown) => pluginNotices(shown, ended).length) ? { screen: current, notice: pluginNotices(this.since(before, current), ended).at(-1) ?? '' } : undefined,
+    );
+    if (!outcome.notice.startsWith(`Installed ${name}`) && !outcome.notice.startsWith(`Updated ${name}`)) {
+      if (pluginsPanel(outcome.screen) !== undefined) await this.closePlugins();
+      throw this.failure(`${verb} saw ${name} fail to install: ${outcome.notice}`, await this.read());
+    }
+    await this.wait('the message input to come back after the install', (current) => (current.input === 'editor' && pluginsPanel(current) === undefined ? true : undefined));
+  }
+
+  async setPluginEnabled(name: string, enabled: boolean): Promise<void> {
+    const verb = 'setPluginEnabled()';
+    const wanted = enabled ? 'enabled' : 'disabled';
+    const { before, panel } = await this.openPlugins(verb);
+    const row = panel.rows.find((entry) => entry.name === name);
+    if (row === undefined || row.status === wanted) {
+      await this.closePlugins();
+      const problem =
+        row === undefined
+          ? `waited for the installed plugins to list ${JSON.stringify(name)}, but they list ${JSON.stringify(panel.rows.map((entry) => entry.name))}`
+          : `asked to turn ${name} ${enabled ? 'on' : 'off'}, but it is already ${enabled ? 'on' : 'off'}`;
+      throw this.failure(`${verb} ${problem}.`, await this.read());
+    }
+    await this.pluginCursorTo(name, panel);
+    this.write(KEYS.togglePlugin);
+    const failed = await this.wait(`${name} to show as ${wanted}`, (current) => {
+      if (this.appeared(before, current, (shown) => pluginNotices(shown, (line) => PLUGIN_COMMAND_FAILED.test(line)).length)) return pluginNotices(this.since(before, current), (line) => PLUGIN_COMMAND_FAILED.test(line)).at(-1);
+      const now = pluginsPanel(current);
+      return now?.tab === 'installed' && now.rows.find((entry) => entry.name === name)?.status === wanted ? '' : undefined;
+    });
+    await this.closePlugins();
+    if (failed !== '') throw this.failure(`${verb} saw ${name} fail to turn ${enabled ? 'on' : 'off'}: ${failed}`, await this.read());
+  }
+
+  async uninstallPlugin(name: string): Promise<void> {
+    const verb = 'uninstallPlugin()';
+    const { before, panel } = await this.openPlugins(verb);
+    if (!panel.rows.some((entry) => entry.name === name)) {
+      await this.closePlugins();
+      throw this.failure(`${verb} waited for the installed plugins to list ${JSON.stringify(name)}, but they list ${JSON.stringify(panel.rows.map((entry) => entry.name))}.`, await this.read());
+    }
+    await this.pluginCursorTo(name, panel);
+    this.write(KEYS.removePlugin);
+    await this.choose(`Remove ${name} (`, PLUGIN_REMOVE_CHOICE);
+    const removed = (line: string): boolean => line.startsWith(PLUGIN_REMOVED) || PLUGIN_COMMAND_FAILED.test(line);
+    const notice = await this.wait(`${name} to leave the installed plugins`, (current) => {
+      if (!this.appeared(before, current, (shown) => pluginNotices(shown, removed).length)) return undefined;
+      const last = pluginNotices(this.since(before, current), removed).at(-1) ?? '';
+      if (PLUGIN_COMMAND_FAILED.test(last)) return last;
+      const now = pluginsPanel(current);
+      return now?.tab === 'installed' && !now.rows.some((entry) => entry.name === name) ? last : undefined;
+    });
+    await this.closePlugins();
+    if (!notice.startsWith(PLUGIN_REMOVED)) throw this.failure(`${verb} saw ${name} fail to uninstall: ${notice}`, await this.read());
+  }
+
+  private async openPlugins(verb: string): Promise<{ readonly before: Screen; readonly panel: PluginsPanel }> {
+    const before = await this.idleScreen(verb);
+    this.write(paste(PLUGINS_COMMAND));
+    this.write(KEYS.enter);
+    const opened = await this.wait('the plugins panel to open', (current) => {
+      const panel = pluginsPanel(current);
+      if (panel?.tab === 'installed') return { panel };
+      return this.appeared(before, current, (shown) => pluginNotices(shown, (line) => PLUGIN_COMMAND_FAILED.test(line)).length) ? { failed: pluginNotices(this.since(before, current), (line) => PLUGIN_COMMAND_FAILED.test(line)).at(-1) } : undefined;
+    });
+    if ('failed' in opened) throw this.failure(`${verb} could not open the plugins panel: ${opened.failed}`, await this.read());
+    return { before, panel: opened.panel };
+  }
+
+  private async closePlugins(): Promise<void> {
+    this.write(KEYS.escape);
+    await this.wait('the plugins panel to close', (current) => (current.input === 'editor' && pluginsPanel(current) === undefined ? true : undefined));
+  }
+
+  private async pluginCursorTo(name: string, panel: PluginsPanel): Promise<void> {
+    const names = panel.rows.map((row) => row.name);
+    let cursor = panel.rows.find((row) => row.cursor)?.name;
+    while (cursor !== name) {
+      const from = cursor;
+      this.write(names.indexOf(name) > names.indexOf(from ?? '') ? KEYS.down : KEYS.up);
+      cursor = await this.wait('the plugins panel to move its cursor', (current) => {
+        const moved = pluginsPanel(current)?.rows.find((row) => row.cursor)?.name;
+        return moved !== undefined && moved !== from ? moved : undefined;
+      });
+    }
+  }
+
+  private async choose(title: string, choice: string): Promise<void> {
+    let cursor = await this.wait(`the ${JSON.stringify(title)} prompt`, (current) => choiceCursor(current, title));
+    for (let moves = 0; cursor !== choice; moves += 1) {
+      if (moves === 4) throw this.failure(`The ${JSON.stringify(title)} prompt offers no ${JSON.stringify(choice)}.`, await this.read());
+      const from = cursor;
+      this.write(KEYS.down);
+      cursor = await this.wait(`the ${JSON.stringify(title)} prompt to move its cursor`, (current) => {
+        const moved = choiceCursor(current, title);
+        return moved !== undefined && moved !== from ? moved : undefined;
+      });
+    }
+    this.write(KEYS.enter);
   }
 
   async setThinkingEffort(effort: string): Promise<void> {
