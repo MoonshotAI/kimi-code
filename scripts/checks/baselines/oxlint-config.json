@@ -104,27 +104,6 @@
     {
       "env": null,
       "files": [
-        "packages/minidb/src/worker/**/*.ts",
-        "packages/minidb/src/codec.ts",
-        "packages/minidb/src/crc32.ts",
-        "packages/minidb/src/trigram.ts",
-        "packages/minidb/src/text-postings.ts",
-        "packages/minidb/src/text-index/tokenize.ts",
-        "packages/minidb/src/gen-codec.ts",
-        "packages/kap-server/src/search/worker/**/*.ts",
-        "packages/kap-server/src/search/indexCore.ts",
-        "packages/kap-server/src/search/match.ts"
-      ],
-      "globals": null,
-      "plugins": null,
-      "rules": {
-        "import/extensions": "allow"
-      }
-    },
-    {
-      "env": null,
-      "files": [
-        "packages/minidb/**",
         "packages/klient/**",
         "packages/migration-legacy/**",
         "packages/acp-server/test/_helpers/scriptedProvider.ts"
@@ -441,6 +420,7 @@
     "typescript/no-unnecessary-type-arguments": "deny",
     "typescript/no-unnecessary-type-assertion": "allow",
     "typescript/no-unnecessary-type-constraint": "deny",
+    "typescript/no-unsafe-class-instance-assignment": "allow",
     "typescript/no-unsafe-declaration-merging": "deny",
     "typescript/no-unsafe-enum-assignment": "deny",
     "typescript/no-unsafe-type-assertion": "allow",

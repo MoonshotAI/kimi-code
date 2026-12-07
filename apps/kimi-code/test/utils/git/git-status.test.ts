@@ -50,7 +50,12 @@ vi.mock('chokidar', () => {
 
 import type { GitPullRequest, GitStatusSummary } from '@moonshot-ai/kimi-code-sdk';
 
-import { createGitStatusCache, formatGitBadge, type GitStatusSource } from '#/utils/git/git-status';
+import {
+  createGitStatusCache,
+  formatGitBadgeBase,
+  formatPullRequestBadge,
+  type GitStatusSource,
+} from '#/utils/git/git-status';
 
 beforeEach(() => {
   mocks.resolveCommandPath.mockImplementation((command: string) => `/usr/bin/${command}`);
@@ -196,7 +201,7 @@ describe('git status cache', () => {
 
   it('formats badges', () => {
     expect(
-      formatGitBadge({
+      formatGitBadgeBase({
         branch: 'main',
         dirty: true,
         ahead: 2,
@@ -207,7 +212,7 @@ describe('git status cache', () => {
       }),
     ).toBe('main [+12 -3 ↑2↓1]');
     expect(
-      formatGitBadge({
+      formatGitBadgeBase({
         branch: 'main',
         dirty: true,
         ahead: 0,
@@ -288,18 +293,10 @@ describe('git status cache', () => {
   });
 
   it('formats pull request badges as terminal hyperlinks when requested', () => {
-    const linked = formatGitBadge(
+    const linked = formatPullRequestBadge(
       {
-        branch: 'feature/footer',
-        dirty: false,
-        ahead: 0,
-        behind: 0,
-        diffAdded: 0,
-        diffDeleted: 0,
-        pullRequest: {
-          number: 12,
-          url: 'https://github.com/acme/repo/pull/12',
-        },
+        number: 12,
+        url: 'https://github.com/acme/repo/pull/12',
       },
       { linkPullRequest: true },
     );

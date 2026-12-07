@@ -84,11 +84,60 @@ describe('HostProcessService', () => {
     expect(code).not.toBe(0);
   });
 
+  it.skipIf(process.platform === 'win32')('force-kills the whole process group synchronously, including children that ignore SIGTERM', async () => {
+    const svc = ix.get(IHostProcessService);
+    const grandchild = "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)";
+    const proc = await svc.spawn('node', [
+      '-e',
+      `const child = require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(grandchild)}], { stdio: 'ignore' }); console.log(child.pid); process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)`,
+    ]);
+    let firstLine = '';
+    for await (const chunk of proc.stdout) {
+      firstLine += String(chunk);
+      if (firstLine.includes('\n')) break;
+    }
+    const grandchildPid = Number(firstLine.trim());
+    expect(grandchildPid).toBeGreaterThan(0);
+    const isAlive = (pid: number): boolean => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    expect(isAlive(grandchildPid)).toBe(true);
+
+    proc.forceKillSync?.();
+
+    expect(await proc.wait()).not.toBe(0);
+    await vi.waitFor(() => expect(isAlive(grandchildPid)).toBe(false));
+    proc.forceKillSync?.();
+    await proc.dispose();
+  });
+
   it('terminates a process that outlives its timeout', async () => {
     const svc = ix.get(IHostProcessService);
     const proc = await svc.spawn('node', ['-e', 'setTimeout(() => {}, 30000)'], { timeout: 200 });
     const code = await proc.wait();
     expect(code).not.toBe(0);
+  });
+
+  it.skipIf(process.platform === 'win32')('still reaches the processes its group left behind after it exits', async () => {
+    const svc = ix.get(IHostProcessService);
+    const proc = await svc.spawn('node', [
+      '-e',
+      "require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore' }).unref()",
+    ]);
+    try {
+      expect(await proc.wait()).toBe(0);
+      expect(proc.isProcessGroupAlive?.()).toBe(true);
+      await proc.kill('SIGKILL');
+      await expect.poll(() => proc.isProcessGroupAlive?.()).toBe(false);
+    } finally {
+      await proc.kill('SIGKILL');
+      await proc.dispose();
+    }
   });
 
   it.skipIf(process.platform !== 'win32')('executes a batch script resolved from PATH', async () => {
@@ -109,30 +158,34 @@ describe('HostProcessService', () => {
 describe('HostProcessService on Windows', () => {
   let savedPlatform: string;
   let spawnedCommands: string[];
+  let nativeSpawnOptions: Array<{ shell?: boolean; windowsHide?: boolean }>;
   let crossSpawnCalls: Array<{
     command: string;
     args: readonly string[];
-    options: { cwd?: string; env?: Record<string, string> };
+    options: { cwd?: string; env?: Record<string, string>; windowsHide?: boolean };
   }>;
   let crossSpawnError: (Error & { code: string }) | undefined;
   let autoSpawn: boolean;
   let crossSpawnChild: (EventEmitter & { stdin: PassThrough; stdout: PassThrough; stderr: PassThrough }) | undefined;
   let taskkills: Array<{ kill: ReturnType<typeof vi.fn>; unref: ReturnType<typeof vi.fn> }>;
+  let syncSpawns: Array<{ command: string; args: readonly string[]; options: { timeout?: number; windowsHide?: boolean } }>;
 
   beforeEach(() => {
     savedPlatform = process.platform;
     Object.defineProperty(process, 'platform', { value: 'win32' });
     spawnedCommands = [];
+    nativeSpawnOptions = [];
     crossSpawnCalls = [];
     crossSpawnError = undefined;
     autoSpawn = true;
     crossSpawnChild = undefined;
     taskkills = [];
+    syncSpawns = [];
     vi.doMock('cross-spawn', () => ({
       default: (
         command: string,
         args: readonly string[],
-        options: { cwd?: string; env?: Record<string, string> },
+        options: { cwd?: string; env?: Record<string, string>; windowsHide?: boolean },
       ) => {
         crossSpawnCalls.push({ command, args, options });
         if (crossSpawnError !== undefined) throw crossSpawnError;
@@ -151,8 +204,13 @@ describe('HostProcessService on Windows', () => {
     }));
     vi.doMock('node:child_process', async (importOriginal) => ({
       ...(await importOriginal<typeof import('node:child_process')>()),
-      spawn: (command: string, args: readonly string[]) => {
+      spawnSync: (command: string, args: readonly string[], options: { timeout?: number; windowsHide?: boolean }) => {
+        syncSpawns.push({ command, args, options });
+        return { status: 0 };
+      },
+      spawn: (command: string, args: readonly string[], options: { shell?: boolean; windowsHide?: boolean }) => {
         spawnedCommands.push([command, ...args].join(' '));
+        if (command !== 'taskkill') nativeSpawnOptions.push(options);
         const child = Object.assign(new EventEmitter(), {
           pid: 4242,
           stdin: new PassThrough(),
@@ -176,6 +234,22 @@ describe('HostProcessService on Windows', () => {
     vi.doUnmock('node:child_process');
     vi.resetModules();
     Object.defineProperty(process, 'platform', { value: savedPlatform });
+  });
+
+  it('force-kills the process tree with a bounded synchronous taskkill until the process exits', async () => {
+    const { HostProcessService: WindowsHostProcessService } = await import(
+      '#/os/backends/node-local/hostProcessService'
+    );
+    const proc = await new WindowsHostProcessService().spawn('node', ['-e', 'setTimeout(() => {}, 30000)']);
+
+    proc.forceKillSync?.();
+
+    expect(syncSpawns).toEqual([
+      { command: 'taskkill', args: ['/T', '/F', '/PID', '4242'], options: expect.objectContaining({ timeout: 5_000, windowsHide: true }) },
+    ]);
+    crossSpawnChild?.emit('exit', 1);
+    proc.forceKillSync?.();
+    expect(syncSpawns).toHaveLength(1);
   });
 
   it('stops waiting for a taskkill that never exits and terminates it', async () => {
@@ -226,6 +300,17 @@ describe('HostProcessService on Windows', () => {
     await new WindowsHostProcessService().spawn('fake-tool', [], { shell: true });
     expect(crossSpawnCalls).toEqual([]);
     expect(spawnedCommands).toEqual(['fake-tool']);
+  });
+
+  it('hides the console window by default for shell and cross-spawn launches', async () => {
+    const { HostProcessService: WindowsHostProcessService } = await import(
+      '#/os/backends/node-local/hostProcessService'
+    );
+    const svc = new WindowsHostProcessService();
+    await svc.spawn('fake-hook', [], { shell: true });
+    await svc.spawn('fake-tool');
+    expect(nativeSpawnOptions).toEqual([expect.objectContaining({ shell: true, windowsHide: true })]);
+    expect(crossSpawnCalls.map((call) => call.options.windowsHide)).toEqual([true]);
   });
 
   it('normalizes a synchronous spawn failure into HostProcessError', async () => {

@@ -10,6 +10,8 @@ import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceCo
 import { acquireOrWhenReady, pinnedGeneration, IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
+import { IBashParserService } from '#/app/bashParser/bashParser';
+import { analyzeBashReadOnly } from '#/agent/permissionPolicy/policies/bash-read-only';
 import {
   DEFAULT_TOOL_RESULT_MAX_CHARS,
   type ExecutableToolContext,
@@ -39,6 +41,8 @@ import {
 
 const MS_PER_SECOND = 1000;
 
+const READ_ONLY_PARSE_OPTIONS = { timeoutMs: 500, maxNodes: 10_000 } as const;
+
 const BACKGROUND_GUIDANCE =
   'For long-running builds, tests, watchers, or servers that the conversation should not wait on, set `run_in_background=true` with a short `description`; the call returns a task ID. Set `disable_timeout=true` only when the task should run without a timeout. You are notified automatically when the task completes, so return control to the user instead of waiting on it. Use `TaskOutput` only for a non-blocking snapshot, and `TaskStop` only to cancel.';
 
@@ -52,6 +56,11 @@ const TIMEOUT_KILLS_WITH_BACKGROUND =
   'Set `timeout` for possibly long-running commands. A foreground command that hits its timeout is killed. The user can also move a running foreground command to the background at any time.';
 
 const TIMEOUT_KILLS = 'Set `timeout` for possibly long-running commands. A command that hits its timeout is killed.';
+
+interface BashStopContext {
+  readonly reason: unknown;
+  readonly abandon: (result?: ExecutableToolResult) => void;
+}
 
 function timeoutCapS(isBackground: boolean): number {
   return isBackground ? MAX_BACKGROUND_TIMEOUT_S : MAX_TIMEOUT_S;
@@ -83,6 +92,7 @@ export class BashTool implements IBashTool {
     @IAgentTaskOutputService private readonly taskOutputs: IAgentTaskOutputService,
     @IAgentToolPolicyService private readonly toolPolicy: IAgentToolPolicyService,
     @IConfigService private readonly config: IConfigService,
+    @IBashParserService private readonly bashParser?: IBashParserService,
   ) {}
 
   private allowBackground(): boolean {
@@ -119,16 +129,14 @@ export class BashTool implements IBashTool {
   resolveExecution(args: BashInput): ToolExecution {
     const expectedGeneration = this.reviewedGeneration();
     const preview = args.command.length > 50 ? `${args.command.slice(0, 50)}…` : args.command;
-    let stop = ({ abandon }: {
-      readonly reason: unknown;
-      readonly abandon: (result?: ExecutableToolResult) => void;
-    }): void => {
+    let stop = ({ abandon }: BashStopContext): void => {
       abandon({ isError: true, output: 'Aborted before command started' });
     };
     return {
       description: args.run_in_background
         ? `Starting background: ${preview}`
         : `Running: ${preview}`,
+      concurrencySafe: this.isConcurrencySafe(args.command),
       display: {
         kind: 'command',
         command: args.command,
@@ -143,6 +151,18 @@ export class BashTool implements IBashTool {
         stop = next;
       }),
     };
+  }
+
+  private isConcurrencySafe(command: string): boolean {
+    if (this.bashParser === undefined) return false;
+    const readOnly = analyzeBashReadOnly(this.bashParser.parse(command, READ_ONLY_PARSE_OPTIONS));
+    if (readOnly.rejection !== undefined) return false;
+    if (readOnly.hasRiskyWindowsArg !== true) return true;
+    try {
+      return this.environment.inspect().host?.pathClass !== 'win32';
+    } catch {
+      return false;
+    }
   }
 
   private reviewedGeneration(): string | undefined {
@@ -188,10 +208,7 @@ export class BashTool implements IBashTool {
     args: BashInput,
     ctx: ExecutableToolContext,
     expectedGeneration: string | undefined,
-    setStop: (stop: (context: {
-      readonly reason: unknown;
-      readonly abandon: (result?: ExecutableToolResult) => void;
-    }) => void) => void,
+    setStop: (stop: (context: BashStopContext) => void) => void,
   ): Promise<ExecutableToolResult> {
     const { signal, toolCallId, onForegroundTaskStart, taskId = toolCallId, write, set, detach, onDetach } = ctx;
     const validationError = this.validateRunRequest(args, signal);
@@ -215,6 +232,10 @@ export class BashTool implements IBashTool {
           : normalizeTimeoutMs(args.timeout, true)
       : foregroundTimeoutMs;
     const builder = new ToolOutputAccumulator();
+    let stopWhileStarting: BashStopContext | undefined;
+    setStop((context) => {
+      stopWhileStarting = context;
+    });
     let proc: IHostProcess;
     try {
       proc = lease.track(await this.spawn(lease.environment.process!, view, args.cwd, command), this.ctx.sessionId);
@@ -320,7 +341,7 @@ export class BashTool implements IBashTool {
         brief: started.brief,
       };
     });
-    setStop(({ reason, abandon }) => {
+    const stop = ({ reason, abandon }: BashStopContext): void => {
       if (typeof reason === 'string') stopReason = reason;
       else if (isAbortError(reason)) stopReason = userCancellationReason().message;
       else if (reason instanceof Error) stopReason = reason.message;
@@ -333,7 +354,9 @@ export class BashTool implements IBashTool {
         });
       }, graceMs);
       forceHandle.unref?.();
-    });
+    };
+    setStop(stop);
+    if (stopWhileStarting !== undefined) stop(stopWhileStarting);
 
     if (!startsInBackground) onForegroundTaskStart?.(taskId);
     setFields('running', null);

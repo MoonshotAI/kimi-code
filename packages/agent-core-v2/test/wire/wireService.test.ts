@@ -20,6 +20,7 @@ import { WireError, WireErrors } from '#/wire/errors';
 import { IWireService } from '#/wire/wire';
 import { AGENT_WIRE_RECORD_KEY, type WireRecord } from '#/wire/record';
 import { normalizeLegacyTurnSteerRecords } from '#/wire/human';
+import { WireTurnClock } from '#/wire/turnClock';
 
 import { recordingWireLog, registerTestAgentWire, testWireScope, noopLogger } from './stubs';
 
@@ -1571,6 +1572,127 @@ describe('WireService readTaskRestore', () => {
         agentId: 'main',
         keys: ['task-race\0completed\0task:task-race:completed'],
       },
+    ]);
+  });
+});
+
+describe('WireTurnClock', () => {
+  it('preserves explicit prompt ids and retracted slot reuse when no steer expansion occurred', () => {
+    const clock = new WireTurnClock();
+    expect(clock.assignPrompt(2)).toBe(2);
+    clock.cancelQueued(3);
+    expect(clock.nextTurnId).toBe(4);
+    expect(clock.assignPrompt(4)).toBe(4);
+    expect(clock.assignPrompt()).toBe(5);
+    expect(clock.assignPrompt(5)).toBe(5);
+    expect(clock.nextTurnId).toBe(6);
+
+    clock.cancelQueued(6);
+    expect(clock.assignPrompt(6)).toBe(6);
+    expect(clock.nextTurnId).toBe(7);
+  });
+
+  it('clamps explicit prompt ids behind steer-expanded turns unless they are unconsumed retracted slots', () => {
+    const clock = new WireTurnClock();
+    clock.cancelQueued(0);
+    expect(clock.assignPrompt(0)).toBe(0);
+    expect(clock.assignSteer()).toBe(1);
+    expect(clock.assignSteer()).toBe(2);
+    expect(clock.nextTurnId).toBe(3);
+    expect(clock.assignPrompt(1)).toBe(3);
+    expect(clock.nextTurnId).toBe(4);
+
+    clock.cancelQueued(4);
+    expect(clock.assignPrompt(4)).toBe(4);
+    expect(clock.nextTurnId).toBe(5);
+    expect(clock.assignPrompt(4)).toBe(5);
+    expect(clock.nextTurnId).toBe(6);
+  });
+
+  it('expires an unconsumed retracted slot once a later turn takes the next id', () => {
+    const clock = new WireTurnClock();
+    clock.assignSteer();
+    clock.cancelQueued(1);
+    expect(clock.assignPrompt(2)).toBe(2);
+    expect(clock.assignPrompt(1)).toBe(3);
+  });
+});
+
+describe('normalizeLegacyTurnSteerRecords turn clock', () => {
+  const prompt = (text: string, turnId: number): WireRecord => ({
+    type: 'turn.prompt',
+    agentId: 'main',
+    turnId,
+    input: [{ type: 'text', text }],
+    origin: { kind: 'user' },
+  });
+  const steer = (text: string, turnId: number): WireRecord => ({
+    type: 'turn.steer',
+    agentId: 'main',
+    turnId,
+    input: [{ type: 'text', text }],
+    origin: { kind: 'user' },
+  });
+  const ended = (turnId: number): WireRecord => ({ type: 'turn.ended', agentId: 'main', turnId, reason: 'completed' });
+  const promptIds = (records: readonly WireRecord[]) =>
+    records.filter((record) => record.type === 'turn.prompt').map((record) => [
+      (record['input'] as [{ text: string }])[0]!.text,
+      record['turnId'],
+    ]);
+
+  it('clamps explicit prompts after legacy steer expansion', () => {
+    const normalized = normalizeLegacyTurnSteerRecords([
+      prompt('first', 0),
+      steer('user steer', 0),
+      steer('skill steer', 0),
+      ended(0),
+      prompt('second', 1),
+      ended(1),
+    ]);
+    expect(promptIds(normalized)).toEqual([
+      ['first', 0],
+      ['user steer', 1],
+      ['skill steer', 2],
+      ['second', 3],
+    ]);
+    expect(normalized.filter((record) => record.type === 'turn.ended').map((record) => record['turnId'])).toEqual([0, 1, 2, 3]);
+  });
+
+  it('reuses a retracted turn once across steers and clamps the following prompt', () => {
+    const normalized = normalizeLegacyTurnSteerRecords([
+      { type: 'turn.cancel', agentId: 'main', turnId: 0, target: 'queued' },
+      prompt('reused zero', 0),
+      steer('steer one', 0),
+      steer('steer two', 0),
+      ended(0),
+      prompt('clamped next', 1),
+      ended(1),
+      { type: 'turn.cancel', agentId: 'main', turnId: 4, target: 'queued' },
+      prompt('reused four', 4),
+      ended(4),
+      prompt('tail', 5),
+      ended(5),
+    ]);
+    expect(promptIds(normalized)).toEqual([
+      ['reused zero', 0],
+      ['steer one', 1],
+      ['steer two', 2],
+      ['clamped next', 3],
+      ['reused four', 4],
+      ['tail', 5],
+    ]);
+  });
+
+  it('clamps orphan steers without advancing the clock twice', () => {
+    const normalized = normalizeLegacyTurnSteerRecords([
+      steer('orphan', 5),
+      ended(5),
+      prompt('next', 6),
+      ended(6),
+    ]);
+    expect(promptIds(normalized)).toEqual([
+      ['orphan', 5],
+      ['next', 6],
     ]);
   });
 });

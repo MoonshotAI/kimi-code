@@ -1,34 +1,19 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Badge, Button, Icon, IconButton, Link } from '@moonshot-ai/app-ui';
-import { usePlugins, type PluginViewModel } from '@moonshot-ai/app-client/composables';
+import { Badge } from '@moonshot-ai/app-ui';
+import type { PluginViewModel } from '@moonshot-ai/app-client/composables';
 import PluginActions from './PluginActions.vue';
 import PluginIcon from './PluginIcon.vue';
 import PluginStatus from './PluginStatus.vue';
 
 const props = defineProps<{ row: PluginViewModel }>();
-const emit = defineEmits<{ details: [] }>();
+const emit = defineEmits<{ details: []; installed: [row: PluginViewModel] }>();
 const { t } = useI18n();
-const { state, dismissExtensionHint } = usePlugins();
 
 const version = computed(() =>
   props.row.installedPlugin?.version ?? props.row.catalogEntry?.version ?? props.row.capability?.version,
 );
-const showExtensionHint = computed(() =>
-  state.extensionHint && props.row.capability?.id === 'kimi-webbridge',
-);
-
-const CHROME_EXTENSION_URL =
-  'https://chromewebstore.google.com/detail/kimi-webbridge/fldmhceldgbpfpkbgopacenieobmligc';
-const EDGE_EXTENSION_URL =
-  'https://microsoftedge.microsoft.com/addons/detail/kimi-webbridge/bnlffdbcfnanfbknnlaflhlhkocccckg';
-const EXTENSION_GUIDE_URL =
-  'https://www.kimi.com/code/docs/kimi-code-cli/customization/plugins.html#install-the-browser-extension';
-
-function openExternal(url: string): void {
-  window.open(url, '_blank', 'noopener');
-}
 </script>
 
 <template>
@@ -63,35 +48,9 @@ function openExternal(url: string): void {
             </span>
           </span>
         </button>
-        <PluginActions :row="row" install-variant="secondary" />
+        <PluginActions :row="row" install-variant="secondary" @installed="emit('installed', $event)" />
       </div>
       <PluginStatus :row="row" />
-      <div v-if="showExtensionHint" class="pp-ext-hint" role="status">
-        <Icon name="globe" size="md" class="pp-ext-icon" />
-        <span class="pp-ext-title">{{ t('settings.plugins.extensionHintTitle') }}</span>
-        <div class="pp-ext-actions">
-          <Button size="sm" variant="secondary" @click="openExternal(CHROME_EXTENSION_URL)">
-            Chrome
-            <Icon name="external-link" size="sm" />
-          </Button>
-          <Button size="sm" variant="secondary" @click="openExternal(EDGE_EXTENSION_URL)">
-            Edge
-            <Icon name="external-link" size="sm" />
-          </Button>
-          <Link :href="EXTENSION_GUIDE_URL" external variant="muted" class="pp-ext-guide">
-            {{ t('settings.plugins.extensionGuide') }}
-          </Link>
-        </div>
-        <IconButton
-          size="sm"
-          class="pp-ext-close"
-          :label="t('settings.plugins.dismissHint')"
-          :tooltip="t('settings.plugins.dismissHint')"
-          @click="dismissExtensionHint"
-        >
-          <Icon name="close" size="md" />
-        </IconButton>
-      </div>
     </div>
   </article>
 </template>
@@ -172,38 +131,5 @@ function openExternal(url: string): void {
   line-height: var(--leading-relaxed);
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
-}
-
-.pp-ext-hint {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-4);
-  border-top: var(--p-hairline) solid var(--color-line);
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-}
-
-.pp-ext-icon {
-  flex: none;
-  color: var(--color-text-faint);
-}
-
-.pp-ext-title {
-  flex: 1;
-  min-width: 180px;
-}
-
-.pp-ext-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-
-.pp-ext-guide,
-.pp-ext-close {
-  flex: none;
 }
 </style>

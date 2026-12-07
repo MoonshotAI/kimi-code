@@ -152,6 +152,14 @@ await test('imports: the editor SDK, the virtual terminal, node-pty and child_pr
   assert.match(importFindings(DESKTOP, spawn)[0].instead, /allowed only in tests\/e2e\/surfaces\/acp\.ts/);
 });
 
+await test('imports: the fake Kimi services are started only by support/scenario', () => {
+  const services = "import { startKimiServices } from '@moonshot-ai/testkit/services';";
+  assert.deepEqual(importFindings(SUPPORT, services), []);
+  assert.deepEqual(importPatterns(DESKTOP, services), ['@moonshot-ai/testkit/services']);
+  assert.match(importFindings(DESKTOP, services)[0].instead, /allowed only in tests\/e2e\/support\/scenario\.ts/);
+  assert.deepEqual(importPatterns(SCENARIO, services), ['@moonshot-ai/testkit/services']);
+});
+
 await test('imports: scenarios and self-tests see only support/scenario and the testkit script steps', () => {
   const allowed = ["import { edit, read, say } from '@moonshot-ai/testkit/model';", "import { expect, scenario } from '../../support/scenario';"].join('\n');
   assert.deepEqual(importFindings(SCENARIO, allowed), []);

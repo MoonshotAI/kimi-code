@@ -14,8 +14,16 @@ const mocks = vi.hoisted(() => ({
   },
   fetch: vi.fn().mockResolvedValue({ ok: true, text: async () => 'Canary notes' }),
   region: { value: 'mainland-cn' },
+  configuredChannel: null as 'latest' | 'canary' | 'stable' | null,
+  configuredChannelError: null as Error | null,
 }));
 vi.mock('electron', () => ({ app: mocks.app, net: { fetch: mocks.fetch } }));
+vi.mock('../../../src/main/release/configuredChannel', () => ({
+  fetchConfiguredUpdateChannel: vi.fn(async () => {
+    if (mocks.configuredChannelError !== null) throw mocks.configuredChannelError;
+    return mocks.configuredChannel;
+  }),
+}));
 vi.mock('../../../src/main/window/window-registry', () => ({ sendToRenderer: mocks.send, markQuitting: vi.fn() }));
 vi.mock('../../../src/main/diagnostics/track', () => ({ trackDesktopEvent: vi.fn(), trySendDesktopEvent: vi.fn() }));
 vi.mock('../../../src/main/app/ui-state', () => ({ isUpdateAutoDownloadEnabled: () => false, setUpdateAutoDownloadEnabled: vi.fn() }));
@@ -51,6 +59,8 @@ afterEach(() => {
   updater.allowPrerelease = false;
   mocks.app.getVersion.mockReturnValue('1.0.5-canary.108.1.gaaaaaaaa');
   mocks.region.value = 'mainland-cn';
+  mocks.configuredChannel = null;
+  mocks.configuredChannelError = null;
   vi.clearAllMocks();
   vi.useRealTimers();
 });
@@ -86,7 +96,7 @@ for (const region of ['mainland-cn', 'global']) {
 }
 
 describe('channel isolation', () => {
-  it('rejects Canary and Preview candidates on stable', async () => {
+  it('rejects Canary and Preview candidates on latest', async () => {
     vi.useFakeTimers();
     mocks.app.getVersion.mockReturnValue('1.0.5');
     initAutoUpdater(mocks.restart);
@@ -103,7 +113,7 @@ describe('channel isolation', () => {
     initAutoUpdater(mocks.restart);
     expect(updater.allowPrerelease).toBe(true);
   });
-  it('rejects stable and Preview updates on Canary, preserving platform requirements', async () => {
+  it('rejects latest and Preview updates on Canary, preserving platform requirements', async () => {
     vi.useFakeTimers();
     initAutoUpdater(mocks.restart);
     const info = (version: string) => ({ version, files: [], path: '', sha512: '', releaseDate: '' });
@@ -113,7 +123,7 @@ describe('channel isolation', () => {
     expect(supported).toHaveBeenCalledOnce();
   });
 
-  it('keeps stable on latest and disables Preview updates', async () => {
+  it('keeps latest builds on latest and disables Preview updates', async () => {
     vi.useFakeTimers();
     mocks.app.getVersion.mockReturnValue('1.0.5');
     initAutoUpdater(mocks.restart);
@@ -129,5 +139,99 @@ describe('channel isolation', () => {
     mocks.app.getVersion.mockReturnValue('1.0.5-preview.1');
     initAutoUpdater(mocks.restart);
     expect(mocks.feed).not.toHaveBeenCalled();
+  });
+
+  it('maps an explicitly managed latest channel to the published latest feed', async () => {
+    vi.useFakeTimers();
+    mocks.app.getVersion.mockReturnValue('1.0.5');
+    mocks.configuredChannel = 'latest';
+    initAutoUpdater(mocks.restart);
+
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(mocks.feed).toHaveBeenCalledWith(expect.objectContaining({ channel: 'latest' }));
+    expect(mocks.check).toHaveBeenCalledTimes(1);
+  });
+
+  it('switches latest builds to the canary feed when resolved config sets canary', async () => {
+    vi.useFakeTimers();
+    mocks.app.getVersion.mockReturnValue('1.0.5');
+    mocks.configuredChannel = 'canary';
+    initAutoUpdater(mocks.restart);
+
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(updater.allowPrerelease).toBe(true);
+    expect(mocks.feed).toHaveBeenCalledWith(expect.objectContaining({ channel: 'canary' }));
+    const info = (version: string) => ({ version, files: [], path: '', sha512: '', releaseDate: '' });
+    await expect(Promise.resolve(updater.isUpdateSupported(info('1.0.6-canary.1')))).resolves.toBe(true);
+    await expect(Promise.resolve(updater.isUpdateSupported(info('1.0.6')))).resolves.toBe(false);
+    expect(mocks.check).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(30 * 60 * 1000);
+    expect(mocks.check).toHaveBeenCalledTimes(2);
+  });
+
+  it('switches latest builds to the stable feed when resolved config sets stable', async () => {
+    vi.useFakeTimers();
+    mocks.app.getVersion.mockReturnValue('1.0.5');
+    mocks.configuredChannel = 'stable';
+    initAutoUpdater(mocks.restart);
+
+    expect(getUpdateStatus()).toEqual({ state: 'idle' });
+    expect(updater.allowPrerelease).toBe(false);
+    expect(updater.allowDowngrade).toBe(false);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(mocks.feed).toHaveBeenCalledWith({
+      provider: 'generic',
+      url: 'https://code.kimi.com/kimi-code/desktop/',
+      channel: 'stable',
+    });
+    expect(mocks.check).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(30 * 60 * 1000);
+    expect(mocks.check).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(3.5 * 60 * 60 * 1000);
+    expect(mocks.check).toHaveBeenCalledTimes(2);
+
+    const info = (version: string) => ({ version, files: [], path: '', sha512: '', releaseDate: '' });
+    await expect(Promise.resolve(updater.isUpdateSupported(info('1.0.6')))).resolves.toBe(true);
+    await expect(Promise.resolve(updater.isUpdateSupported(info('2.0.0-canary.1')))).resolves.toBe(false);
+    await expect(Promise.resolve(updater.isUpdateSupported(info('2.0.0-preview.1')))).resolves.toBe(false);
+  });
+
+  it('skips the first check when a latest build cannot resolve the configured channel', async () => {
+    vi.useFakeTimers();
+    mocks.app.getVersion.mockReturnValue('1.0.5');
+    mocks.configuredChannelError = new Error('config unavailable');
+    initAutoUpdater(mocks.restart);
+
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(mocks.feed).not.toHaveBeenCalled();
+    expect(mocks.check).not.toHaveBeenCalled();
+  });
+
+  it('keeps the stable feed when a later config refresh fails', async () => {
+    vi.useFakeTimers();
+    mocks.app.getVersion.mockReturnValue('1.0.5');
+    mocks.configuredChannel = 'stable';
+    initAutoUpdater(mocks.restart);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(mocks.check).toHaveBeenCalledTimes(1);
+    expect(mocks.feed).toHaveBeenCalledWith(expect.objectContaining({ channel: 'stable' }));
+
+    mocks.configuredChannel = null;
+    mocks.configuredChannelError = new Error('config unavailable');
+    await vi.advanceTimersByTimeAsync(4 * 60 * 60 * 1000);
+
+    expect(mocks.feed).toHaveBeenCalledTimes(1);
+    expect(mocks.check).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps canary builds on the canary feed even when config sets stable', async () => {
+    vi.useFakeTimers();
+    mocks.configuredChannel = 'stable';
+    initAutoUpdater(mocks.restart);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(mocks.feed).toHaveBeenCalledWith(expect.objectContaining({ channel: 'canary' }));
   });
 });

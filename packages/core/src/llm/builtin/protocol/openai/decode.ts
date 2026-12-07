@@ -7,7 +7,6 @@ import {
 import { v4 as randomUUID } from 'uuid';
 
 import { headersToRecord, parseRetryAfterMs } from '#/llm/protocol/kit/http';
-import { isAbortError, toLlmErrorMessage } from '#/llm/protocol/errors';
 import {
   isTransientHttpStatus,
   toLlmStatusErrorMessage,
@@ -446,6 +445,7 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
         statusCode,
         message,
         retryable: isTransientHttpStatus(statusCode),
+        code,
         ...statusInfo,
       });
     }
@@ -457,6 +457,7 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
         businessCode: error.status,
         message,
         retryable: error.status === undefined || isTransientHttpStatus(error.status),
+        code,
         ...statusInfo,
       });
     }
@@ -483,18 +484,4 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
     return toLlmTransportErrorMessage(error.message);
   }
   return { kind: 'unknown', message: String(error), retryable: false };
-}
-
-export function convertOpenAIError(
-  error: unknown,
-  classifyErrorHook?: (error: unknown) => LlmRemoteErrorMessage | undefined,
-): LlmRemoteErrorMessage {
-  if (isAbortError(error)) {
-    return toLlmErrorMessage(error);
-  }
-  const hooked = classifyErrorHook?.(error);
-  if (hooked !== undefined) {
-    return hooked;
-  }
-  return decodeError(error);
 }

@@ -292,6 +292,8 @@ const CHANGED_REFRESH_RESULT: RefreshProviderModelsResponse = {
 describe("Model catalog refresh", () => {
   beforeEach(() => {
     vi.useFakeTimers();
+    vi.stubEnv("KIMI_CODE_MODEL_CATALOG_REFRESH_ON_START", undefined);
+    vi.stubEnv("KIMI_CODE_MODEL_CATALOG_REFRESH_INTERVAL_MS", undefined);
   });
 
   afterEach(() => {
@@ -515,10 +517,12 @@ describe("Kimi runtime (owns shared SDK sessions for Webviews)", () => {
         platform: "kimi_code_vscode",
       },
       uiMode: "vscode",
+      clientKind: "vscode",
       telemetry: {
         track,
         withContext: withTelemetryContext,
         setContext: setTelemetryContext,
+        flush: expect.any(Function),
       },
     });
     expect(runtime.harness).toBe(sdkFactories.harness as unknown as KimiHarness);

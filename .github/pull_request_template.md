@@ -21,6 +21,14 @@ See https://github.com/MoonshotAI/kimi-code/blob/main/CONTRIBUTING.md for more.
 <!-- Bug PRs only; write N/A for feature PRs. Reproduction steps (or "See linked issue"),
      the root cause, and whether this is a fundamental fix or a workaround. -->
 
+## Tests
+
+<!-- Required for bug and feature PRs. Pick each layer with "测试放哪层" in tests/AGENTS.md.
+     One row per test or guard; for a bug, the primary guard first.
+     | Role (primary guard, extra guard, acceptance, variant) | Rule row (for example S3, L1, A1) | Where (test file and title, rule, or checklist entry) | Evidence |
+     Evidence for a bug guard: the command you ran with the fix reverted and the failing lines,
+     or why no runnable proof exists. Evidence for a feature test: the command you ran and its result. -->
+
 ## Code Changes
 
 <!-- Help the reviewer understand the change without reading the diff.
@@ -48,14 +56,17 @@ See https://github.com/MoonshotAI/kimi-code/blob/main/CONTRIBUTING.md for more.
      If requests to the model change, say whether the next request still extends the cached prefix,
      and name every intended break and its expectCacheBreak. -->
 
-## Verification
+## How This Was Verified
 
-<!-- Prove the PR does what "Requirement or Bug" says: one row per claimed effect.
+<!-- First prove the PR does what "Requirement or Bug" says, one row per claimed effect:
      | Effect | Evidence | How to reproduce |
-     Evidence from real runs on this branch: a test that fails on base and passes here,
-     before/after output or screenshots, before/after numbers, or an experiment for docs and prompts.
-     Paste the key lines, not "verified"; full output in a <details> block.
-     Then the commands you ran and platforms checked. No evidence: "Not verified", why, and the risk. -->
+     Evidence from real runs on this branch: a bug guard that is red without the fix (point to its
+     row under Tests), before/after output or screenshots, before/after numbers, or an experiment
+     for docs and prompts. Paste the key lines, not "verified"; full output in a <details> block.
+     Then list the commands you actually ran and what each reported (exit code, passed and failed counts).
+     For each check you did not run, write "Not verified", why, and the risk; never report an existing
+     failure as a pass. If the change touches paths, subprocesses, shells or terminal input, name the
+     platforms you checked and how. -->
 
 ## Development Notes
 

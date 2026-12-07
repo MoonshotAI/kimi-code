@@ -1,5 +1,7 @@
 import {
+  BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
   ErrorCodes,
+  isBusinessMembershipRevokedCode,
   type AgentReplayRecord,
   type BackgroundTaskInfo,
   type ContextMessage,
@@ -9,7 +11,7 @@ import {
   type Session,
   type ToolCall,
   type ToolInputDisplay,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 
 import { isAgentSwarmRejection } from '../components/messages/agent-swarm-progress';
 import { ToolCallComponent } from '../components/messages/tool-call';
@@ -32,6 +34,7 @@ import type {
   TranscriptEntry,
 } from '../types';
 import { formatErrorMessage, formatErrorPayload } from '../utils/event-payload';
+import { formatCliBusinessMembershipRevokedMessage } from '../utils/business-membership';
 import { formatBackgroundAgentTranscript } from '../utils/background-agent-status';
 import { formatBackgroundTaskTranscript } from '../utils/background-task-status';
 import { modelDisplayName } from '../components/dialogs/model-selector';
@@ -305,6 +308,13 @@ export class SessionReplayRenderer {
     if (reason !== 'failed' || error === undefined) return;
     if (error.code === ErrorCodes.PROVIDER_FILTERED) {
       show(PROVIDER_FILTERED_TURN_STOPPED_NOTICE, 'error');
+    }
+    if (
+      isBusinessMembershipRevokedCode(error.details?.['providerErrorCode']) ||
+      error.message === BUSINESS_MEMBERSHIP_REVOKED_MESSAGE
+    ) {
+      show(`${ERROR_STATUS_PREFIX}${formatCliBusinessMembershipRevokedMessage()}`, 'error');
+      return;
     }
     if (error.code === OAUTH_LOGIN_REQUIRED_CODE) {
       show(`${ERROR_STATUS_PREFIX}${OAUTH_LOGIN_REQUIRED_STARTUP_NOTICE}`, 'error');

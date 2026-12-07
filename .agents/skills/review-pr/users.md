@@ -54,7 +54,7 @@
 |---|---|
 | 旧版本保存的会话 | wire 日志、turn 编号、压缩后的对话记录（#3561、#3866、#3922）；新版本能不能读，回滚后能不能读 |
 | `kimi migrate` 迁移过来的会话 | 从 `~/.kimi/` 迁到 `~/.kimi-code/`，见 `packages/migration-legacy/` |
-| 搜索索引 | minidb 的快照和预写日志 |
+| 会话索引 | 内置的 `node:sqlite` 索引（`cache/session-index-v1.sqlite`），可以重建；不可用时直接读会话文件，旧的 `cache/query-store/` 不再读写 |
 | 后台任务和定时任务 | 程序异常退出后的恢复（#3924） |
 | `kimi export` 导出的文件 | 导出格式 |
 
@@ -82,7 +82,7 @@
 | `packages/agent-core-v2/src/features/externalHooks/` | 对照 `docs/en/customization/hooks.md` 的事件说明 |
 | `packages/agent-core-v2/src/app/git/`、`apps/kimi-code/src/utils/git/` | 对照上面和 git 相关的几类用户：启动前的检查失败，会不会让后台 git 整个悄悄不能用；改写的 git 配置里有没有 `required`、`gpgSign`、`hooksPath` |
 | `.github/workflows/release.yml`、`_native-build.yml`、`manual-native-bundle.yml`、`vscode-publish.yml`，`apps/kimi-code/scripts/native/`、`apps/kimi-code/scripts/check-web-assets.mjs` | 每种安装方式的包是否还齐全 |
-| `packages/migration-legacy/`、`packages/minidb/`、读写 `~/.kimi-code/` 的代码 | 旧数据是否还能读、能迁移 |
+| `packages/migration-legacy/`、`packages/agent-core-v2/src/app/sessionIndex/`、读写 `~/.kimi-code/` 的代码 | 旧数据是否还能读、能迁移 |
 | 新增、删除或改变含义的环境变量读取（不管怎么写、是不是 `KIMI_` 开头） | 对照 `docs/en/configuration/env-vars.md`；三个入口是否一致 |
 | `packages/agent-core-v2/src/app/scopes.ts`、`packages/agent-core-v2/src/features/featureAssemblyService.ts` | 谁依赖原来的启动顺序（#3471 合入 34 分钟后被 #3486 撤回） |
 | `docs/en/**`、`docs/zh/**` 的 reference、configuration、customization 页面 | 改了行为没改文档，或者改了文档没改行为 |

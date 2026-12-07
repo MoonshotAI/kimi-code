@@ -1651,6 +1651,9 @@
                         "name": {
                           "type": "string"
                         },
+                        "provider_error_code": {
+                          "type": "string"
+                        },
                         "request_id": {
                           "type": "string"
                         },
@@ -2467,6 +2470,18 @@
                     "archived_at": {
                       "type": "string"
                     },
+                    "client_kind": {
+                      "enum": [
+                        "desktop",
+                        "desktop/rc",
+                        "cli",
+                        "cli/web",
+                        "cli/rc",
+                        "vscode",
+                        "acp"
+                      ],
+                      "type": "string"
+                    },
                     "created_at": {
                       "type": "string"
                     },
@@ -2552,6 +2567,18 @@
                     },
                     "updated_at": {
                       "type": "string"
+                    },
+                    "visibility": {
+                      "items": {
+                        "enum": [
+                          "desktop",
+                          "cli",
+                          "vscode",
+                          "acp"
+                        ],
+                        "type": "string"
+                      },
+                      "type": "array"
                     },
                     "workspace_id": {
                       "pattern": "^wd_[a-z0-9._-]+_[0-9a-f]{12}$|^wm_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
@@ -3239,6 +3266,18 @@
                       },
                       "type": "array"
                     },
+                    "client_kind": {
+                      "enum": [
+                        "desktop",
+                        "desktop/rc",
+                        "cli",
+                        "cli/web",
+                        "cli/rc",
+                        "vscode",
+                        "acp"
+                      ],
+                      "type": "string"
+                    },
                     "created_at": {
                       "type": "string"
                     },
@@ -3269,6 +3308,18 @@
                       "maximum": 9007199254740991,
                       "minimum": 0,
                       "type": "integer"
+                    },
+                    "visibility": {
+                      "items": {
+                        "enum": [
+                          "desktop",
+                          "cli",
+                          "vscode",
+                          "acp"
+                        ],
+                        "type": "string"
+                      },
+                      "type": "array"
                     }
                   },
                   "required": [
@@ -3410,6 +3461,14 @@
                       "type": "boolean"
                     },
                     "thinking": {},
+                    "update_channel": {
+                      "enum": [
+                        "latest",
+                        "canary",
+                        "stable"
+                      ],
+                      "type": "string"
+                    },
                     "warnings": {
                       "items": {
                         "properties": {
@@ -4230,6 +4289,9 @@
                     "name": {
                       "type": "string"
                     },
+                    "provider_error_code": {
+                      "type": "string"
+                    },
                     "request_id": {
                       "type": "string"
                     },
@@ -4662,6 +4724,9 @@
                         "type": "string"
                       },
                       "name": {
+                        "type": "string"
+                      },
+                      "provider_error_code": {
                         "type": "string"
                       },
                       "request_id": {
@@ -5736,6 +5801,9 @@
                                   "type": "string"
                                 },
                                 "name": {
+                                  "type": "string"
+                                },
+                                "provider_error_code": {
                                   "type": "string"
                                 },
                                 "request_id": {

@@ -37,6 +37,8 @@ import type {
   AppPluginMarketplaceEntry,
   AppPluginSummary,
   AppSession,
+  AppSessionProfileUpdate,
+  UpdateSessionInput,
   AppSessionRatingReport,
   AppSessionRatingOffer,
   ServerMeta,
@@ -65,6 +67,10 @@ import type {
   ListSessionsInput,
   ManagedQuotaResult,
   ManagedUserInfoResult,
+  ManagedWorkspace,
+  ManagedWorkspacesResult,
+  ManagedWorkspaceSwitchResult,
+  ManagedWorkspaceTarget,
   OAuthLoginStartResult,
   OAuthRegion,
   PromptSubmission,
@@ -109,8 +115,27 @@ const OAUTH_REGION_PROBE_TIMEOUT_MS = 5_000;
 
 const AGENT_TURNS_TIMEOUT_MS = 2 * 60_000;
 const FEEDBACK_UPLOAD_TIMEOUT_MS = Infinity;
+const CAPABILITY_PERMISSIONS_TIMEOUT_MS = 250_000;
 
 const WORKTREE_SLOW_REQUEST_TIMEOUT_MS = 2 * 60_000;
+
+function fromWireManagedError(data: {
+  message: string;
+  status?: number;
+  error_code?: string;
+}): {
+  readonly kind: 'error';
+  readonly message: string;
+  readonly status?: number;
+  readonly errorCode?: string;
+} {
+  return {
+    kind: 'error',
+    message: data.message,
+    ...(data.status !== undefined ? { status: data.status } : {}),
+    ...(data.error_code !== undefined ? { errorCode: data.error_code } : {}),
+  };
+}
 
 const VALIDATION_FAILED_CODE = 40001;
 import {
@@ -155,6 +180,7 @@ import {
   toWorktreeLookup,
 } from './mappers';
 import type {
+  WireAgentState,
   WireAuthResult,
   WireCapabilityStatus,
   WireCatalogProvider,
@@ -178,11 +204,13 @@ import type {
   WireMcpAuthBeginResult,
   WireMcpAuthStatus,
   WireMcpServerAuthInspection,
+  WireManagedWorkspacesResult,
   WireModel,
   WireOAuthCancelResult,
   WireOAuthLoginPollResult,
   WireOAuthLoginStartResult,
   WireOAuthRegionResult,
+  WireWorkspaceSwitchResult,
   WirePage,
   WirePluginCapabilities,
   WirePluginMarketplaceEntry,
@@ -622,22 +650,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return toAppSession(data);
   }
 
-  async updateSession(
-    sessionId: string,
-    input: {
-      title?: string;
-      cwd?: string;
-      model?: string;
-      permissionMode?: string;
-      planMode?: boolean;
-      swarmMode?: boolean;
-      towerMode?: boolean;
-      towerBase?: string;
-      goalObjective?: string;
-      goalControl?: 'pause' | 'resume' | 'cancel' | 'edit';
-      thinking?: string;
-    },
-  ): Promise<AppSession> {
+  async updateSession(sessionId: string, input: UpdateSessionInput): Promise<AppSessionProfileUpdate> {
     const body: Record<string, unknown> = {};
     if (input.title !== undefined) body['title'] = input.title;
     if (input.cwd !== undefined) body['metadata'] = { cwd: input.cwd };
@@ -652,11 +665,12 @@ export class DaemonKimiWebApi implements KimiWebApi {
     if (input.goalControl !== undefined) agentConfig['goal_control'] = input.goalControl;
     if (input.thinking !== undefined) agentConfig['thinking'] = input.thinking;
     if (Object.keys(agentConfig).length > 0) body['agent_config'] = agentConfig;
-    const data = await this.http.post<{ session: WireSession }>(
+    const data = await this.http.post<{ session: WireSession; agent?: WireAgentState }>(
       `/sessions/${encodeURIComponent(sessionId)}/profile`,
       body,
     );
-    return toAppSession(data.session);
+    const session = toAppSession(data.session);
+    return data.agent === undefined ? { session } : { session, agent: toAppAgentState(data.agent) };
   }
 
   async evaluateSessionRating(sessionId: string, turnId: string): Promise<AppSessionRatingOffer | null> {
@@ -1178,6 +1192,15 @@ export class DaemonKimiWebApi implements KimiWebApi {
     const data = await this.http.post<WireCapabilityStatus>(
       `/capabilities/${encodeURIComponent(capabilityId)}:install`,
       body,
+    );
+    return toAppCapabilityStatus(data);
+  }
+
+  async requestCapabilityPermissions(capabilityId: string): Promise<AppCapabilityStatus> {
+    const data = await this.http.post<WireCapabilityStatus>(
+      `/capabilities/${encodeURIComponent(capabilityId)}:request-permissions`,
+      {},
+      { timeoutMs: CAPABILITY_PERMISSIONS_TIMEOUT_MS },
     );
     return toAppCapabilityStatus(data);
   }
@@ -1774,6 +1797,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
   async removeWorktree(input: RemoveWorktreeInput): Promise<RemoveWorktreeResult> {
     const body: Record<string, unknown> = { path: input.path };
     if (input.deleteBranch !== undefined) body['delete_branch'] = input.deleteBranch;
+    if (input.batchCount !== undefined) body['batch_count'] = input.batchCount;
     const data = await this.http.post<WireRemoveWorktreeResponse>('/worktrees:remove', body, {
       timeoutMs: WORKTREE_SLOW_REQUEST_TIMEOUT_MS,
     });
@@ -1993,6 +2017,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
       experimental: 'experimental',
       telemetry: 'telemetry',
       disableFeedbackSurvey: 'disable_feedback_survey',
+      updateChannel: 'update_channel',
       raw: 'raw',
     };
     for (const [key, value] of Object.entries(patch)) {
@@ -2090,8 +2115,11 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return { cancelled: data.cancelled, status: data.status };
   }
 
-  async logout(): Promise<{ loggedOut: boolean }> {
-    const data = await this.http.post<WireLogoutResult>('/oauth/logout', {});
+  async logout(options?: { readonly reason?: 'revoked' }): Promise<{ loggedOut: boolean }> {
+    const data = await this.http.post<WireLogoutResult>(
+      '/oauth/logout',
+      options?.reason === 'revoked' ? { reason: 'revoked' } : {},
+    );
     return { loggedOut: data.logged_out };
   }
 
@@ -2101,6 +2129,60 @@ export class DaemonKimiWebApi implements KimiWebApi {
 
   async getUserInfo(): Promise<ManagedUserInfoResult> {
     return this.http.get<ManagedUserInfoResult>('/oauth/userinfo');
+  }
+
+  async listManagedWorkspaces(): Promise<ManagedWorkspacesResult> {
+    const data = await this.http.get<WireManagedWorkspacesResult>('/oauth/workspaces');
+    if (data.kind === 'error') return fromWireManagedError(data);
+    return {
+      kind: 'ok',
+      workspaces: data.workspaces.map((entry): ManagedWorkspace =>
+        entry.kind === 'personal'
+          ? {
+              kind: 'personal',
+              key: entry.key,
+              name: entry.name,
+              current: entry.current,
+              disabled: entry.disabled,
+              switchable: entry.switchable,
+              roles: entry.roles,
+            }
+          : {
+              kind: 'business',
+              key: entry.key,
+              businessId: entry.business_id,
+              name: entry.name,
+              status: entry.status,
+              current: entry.current,
+              disabled: entry.disabled,
+              switchable: entry.switchable,
+              ...(entry.nickname !== undefined ? { nickname: entry.nickname } : {}),
+              roles: entry.roles,
+            },
+      ),
+    };
+  }
+
+  async switchManagedWorkspace(
+    target: ManagedWorkspaceTarget,
+  ): Promise<ManagedWorkspaceSwitchResult> {
+    const wireTarget =
+      target.kind === 'personal'
+        ? { kind: 'personal' as const }
+        : { kind: 'business' as const, business_id: target.businessId };
+    const data = await this.http.post<WireWorkspaceSwitchResult>('/oauth/workspaces/switch', {
+      target: wireTarget,
+    });
+    if (data.kind === 'error') return fromWireManagedError(data);
+    return {
+      kind: 'ok',
+      provider: data.provider,
+      target:
+        data.target.kind === 'personal'
+          ? { kind: 'personal' }
+          : { kind: 'business', businessId: data.target.business_id },
+      ...(data.warning !== undefined ? { warning: data.warning } : {}),
+    };
   }
 
   async getOAuthRegion(): Promise<OAuthRegion | null> {

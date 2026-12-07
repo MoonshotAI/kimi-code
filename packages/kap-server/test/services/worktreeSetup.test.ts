@@ -4,6 +4,13 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import {
+  createGitRepositoryTemplate,
+  gitOutput,
+  startHangingGitRemote,
+  type GitRepositoryTemplate,
+  type HangingGitRemote,
+} from '@moonshot-ai/testkit/fixtures';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { isDirty, listLocalBranches, resolveRemoteRef } from '../../src/services/worktrees/gitRefs';
@@ -16,21 +23,22 @@ import {
   type SetupProgress,
   type WorktreeCreationOptions,
 } from '../../src/services/worktrees/worktreeSetup';
-import { createRepoTemplate, git, type RepoTemplate, useHangingRemote } from '../helpers/gitRepo';
 
 describe('worktree setup engine', () => {
   let scratch: string;
-  let template: RepoTemplate;
-  const hangingRemote = useHangingRemote();
+  let template: GitRepositoryTemplate;
+  let hangingRemote: HangingGitRemote;
 
   beforeAll(async () => {
     scratch = await realpath(await mkdtemp(join(tmpdir(), 'kimi-worktree-setup-')));
-    template = await createRepoTemplate({ 'README.md': 'hello\n' });
+    template = await createGitRepositoryTemplate({ files: { 'README.md': 'hello\n' } });
+    hangingRemote = await startHangingGitRemote();
   });
 
   afterAll(async () => {
     await rm(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     await template.dispose();
+    await hangingRemote.close();
   });
 
   function createRepo(name: string): Promise<string> {
@@ -71,9 +79,9 @@ describe('worktree setup engine', () => {
 
   it('avoids names taken by local branches, remote-tracking branches and directories', async () => {
     const root = await createRepo('collide');
-    git(root, 'branch', 'kimi/0102-beef');
-    git(root, 'update-ref', 'refs/remotes/origin/kimi/0102-beef-2', 'HEAD');
-    git(root, 'remote', 'add', 'origin', join(scratch, 'nowhere.git'));
+    gitOutput(root, 'branch', 'kimi/0102-beef');
+    gitOutput(root, 'update-ref', 'refs/remotes/origin/kimi/0102-beef-2', 'HEAD');
+    gitOutput(root, 'remote', 'add', 'origin', join(scratch, 'nowhere.git'));
     const projectDir = join(scratch, 'collide-worktrees');
     await mkdir(join(projectDir, '0102-beef-3'), { recursive: true });
 
@@ -95,7 +103,7 @@ describe('worktree setup engine', () => {
       kind: 'done',
       value: { branch: 'kimi/0102-beef-4', base: { ref: 'main', remote: false } },
     });
-    expect(git(join(projectDir, '0102-beef-4'), 'rev-parse', '--abbrev-ref', 'HEAD')).toBe(
+    expect(gitOutput(join(projectDir, '0102-beef-4'), 'rev-parse', '--abbrev-ref', 'HEAD')).toBe(
       'kimi/0102-beef-4',
     );
   });
@@ -111,14 +119,14 @@ describe('worktree setup engine', () => {
     expect(await run(second, progress)).toMatchObject({ kind: 'failed', step: 'create' });
 
     expect(progress.steps[0]?.output).toMatch(/EEXIST|already exists/);
-    expect(git(first.target.path, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe(first.target.branch);
-    expect(git(root, 'branch', '--list', first.target.branch)).toContain(first.target.branch);
+    expect(gitOutput(first.target.path, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe(first.target.branch);
+    expect(gitOutput(root, 'branch', '--list', first.target.branch)).toContain(first.target.branch);
   });
 
   it('leaves a checkout that another recreation already put in place untouched', async () => {
     const root = await createRepo('recreate-twice');
     const path = join(scratch, 'recreate-twice-worktrees', 'feature');
-    git(root, 'worktree', 'add', '-q', '-b', 'feature', path);
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'feature', path);
     await writeFile(join(path, 'edit.txt'), 'new work\n');
     const options = { repoRoot: root, osHomeDir: scratch, path, branch: 'feature' };
 
@@ -130,17 +138,17 @@ describe('worktree setup engine', () => {
 
     expect(outcome).toMatchObject({ kind: 'failed', step: 'create' });
     expect(await readFile(join(path, 'edit.txt'), 'utf-8')).toBe('new work\n');
-    expect(git(path, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('feature');
+    expect(gitOutput(path, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('feature');
   });
 
   it('keeps a branch of the same name that appeared after planning', async () => {
     const root = await createRepo('late-branch');
     const creation = await plan(root, 'late-branch');
-    git(root, 'branch', creation.target.branch);
+    gitOutput(root, 'branch', creation.target.branch);
 
     expect(await run(creation)).toMatchObject({ kind: 'failed', step: 'create' });
 
-    expect(git(root, 'branch', '--list', creation.target.branch)).toContain(creation.target.branch);
+    expect(gitOutput(root, 'branch', '--list', creation.target.branch)).toContain(creation.target.branch);
     expect(existsSync(creation.target.path)).toBe(false);
   });
 
@@ -157,7 +165,7 @@ describe('worktree setup engine', () => {
 
     expect(await creation.run(progressOf(creation), controller.signal)).toEqual({ kind: 'stopped', step: 'include' });
     expect(existsSync(creation.target.path)).toBe(false);
-    expect(git(root, 'branch', '--list', creation.target.branch)).toBe('');
+    expect(gitOutput(root, 'branch', '--list', creation.target.branch)).toBe('');
   });
 
   it('stops and removes the worktree when cancelled as the checkout finishes', async () => {
@@ -172,21 +180,21 @@ describe('worktree setup engine', () => {
     expect(await creation.run(progress, controller.signal)).toEqual({ kind: 'stopped', step: 'create' });
     expect(progress.steps).toMatchObject([{ kind: 'create', state: 'stopped' }]);
     expect(existsSync(creation.target.path)).toBe(false);
-    expect(git(root, 'branch', '--list', creation.target.branch)).toBe('');
+    expect(gitOutput(root, 'branch', '--list', creation.target.branch)).toBe('');
   });
 
   it('starts from the branch when a tag has the same name', async () => {
     const root = await createRepo('ambiguous');
-    git(root, 'tag', 'main', git(root, 'commit-tree', '-m', 'tagged', git(root, 'rev-parse', 'HEAD^{tree}')));
+    gitOutput(root, 'tag', 'main', gitOutput(root, 'commit-tree', '-m', 'tagged', gitOutput(root, 'rev-parse', 'HEAD^{tree}')));
     const creation = await plan(root, 'ambiguous');
 
     expect(await run(creation)).toMatchObject({ kind: 'done' });
-    expect(git(creation.target.path, 'rev-parse', 'HEAD')).toBe(git(root, 'rev-parse', 'refs/heads/main'));
+    expect(gitOutput(creation.target.path, 'rev-parse', 'HEAD')).toBe(gitOutput(root, 'rev-parse', 'refs/heads/main'));
   });
 
   it('fails with a timeout and creates nothing when the fetch hangs', async () => {
     const root = await createRepo('fetch-timeout');
-    hangingRemote(root);
+    hangingRemote.addTo(root);
     const creation = await plan(root, 'fetch-timeout', {
       request: { source_branch: 'main', use_remote: true },
       fetchTimeoutMs: 50,
@@ -204,21 +212,21 @@ describe('worktree setup engine', () => {
     ]);
     expect(progress.commandsRan).toBe(1);
     expect(existsSync(creation.target.path)).toBe(false);
-    expect(git(root, 'branch', '--list', 'kimi/*')).toBe('');
+    expect(gitOutput(root, 'branch', '--list', 'kimi/*')).toBe('');
   });
 
   it('resolves the remote branch from the upstream, then by name, without the network', async () => {
     const root = await createRepo('remotes');
-    const head = git(root, 'rev-parse', 'HEAD');
+    const head = gitOutput(root, 'rev-parse', 'HEAD');
     for (const remote of ['origin', 'fork', 'mirror']) {
-      git(root, 'remote', 'add', remote, join(scratch, `${remote}-does-not-exist.git`));
+      gitOutput(root, 'remote', 'add', remote, join(scratch, `${remote}-does-not-exist.git`));
     }
     const track = (remote: string, branch: string) =>
-      git(root, 'update-ref', `refs/remotes/${remote}/${branch}`, head);
+      gitOutput(root, 'update-ref', `refs/remotes/${remote}/${branch}`, head);
 
-    git(root, 'branch', 'tracked');
+    gitOutput(root, 'branch', 'tracked');
     track('fork', 'renamed');
-    git(root, 'branch', '--set-upstream-to=fork/renamed', 'tracked');
+    gitOutput(root, 'branch', '--set-upstream-to=fork/renamed', 'tracked');
     track('origin', 'tracked');
     expect(await resolveRemoteRef(root, 'tracked')).toEqual({
       remote: 'fork',
@@ -228,35 +236,35 @@ describe('worktree setup engine', () => {
       trackingRef: 'refs/remotes/fork/renamed',
     });
 
-    git(root, 'branch', 'single');
+    gitOutput(root, 'branch', 'single');
     track('mirror', 'single');
     expect(await resolveRemoteRef(root, 'single')).toMatchObject({ remote: 'mirror', source: 'same_name', ref: 'mirror/single' });
 
-    git(root, 'branch', 'both');
+    gitOutput(root, 'branch', 'both');
     track('origin', 'both');
     track('fork', 'both');
     expect((await resolveRemoteRef(root, 'both'))?.ref).toBe('origin/both');
-    git(root, 'config', 'remote.pushDefault', 'fork');
+    gitOutput(root, 'config', 'remote.pushDefault', 'fork');
     expect((await resolveRemoteRef(root, 'both'))?.ref).toBe('fork/both');
-    git(root, 'config', 'checkout.defaultRemote', 'origin');
+    gitOutput(root, 'config', 'checkout.defaultRemote', 'origin');
     expect((await resolveRemoteRef(root, 'both'))?.ref).toBe('origin/both');
-    git(root, 'config', '--unset', 'remote.pushDefault');
-    git(root, 'config', 'checkout.defaultRemote', 'fork');
+    gitOutput(root, 'config', '--unset', 'remote.pushDefault');
+    gitOutput(root, 'config', 'checkout.defaultRemote', 'fork');
     expect((await resolveRemoteRef(root, 'both'))?.ref).toBe('fork/both');
 
-    git(root, 'branch', 'ambiguous');
+    gitOutput(root, 'branch', 'ambiguous');
     track('mirror', 'ambiguous');
     track('origin', 'ambiguous');
-    git(root, 'config', 'checkout.defaultRemote', 'elsewhere');
+    gitOutput(root, 'config', 'checkout.defaultRemote', 'elsewhere');
     expect((await resolveRemoteRef(root, 'ambiguous'))?.ref).toBe('origin/ambiguous');
-    git(root, 'update-ref', '-d', 'refs/remotes/origin/ambiguous');
+    gitOutput(root, 'update-ref', '-d', 'refs/remotes/origin/ambiguous');
     track('fork', 'ambiguous');
     expect(await resolveRemoteRef(root, 'ambiguous')).toBeUndefined();
 
-    git(root, 'branch', 'never-pushed');
+    gitOutput(root, 'branch', 'never-pushed');
     expect(await resolveRemoteRef(root, 'never-pushed')).toBeUndefined();
-    git(root, 'branch', 'local-upstream');
-    git(root, 'branch', '--set-upstream-to=main', 'local-upstream');
+    gitOutput(root, 'branch', 'local-upstream');
+    gitOutput(root, 'branch', '--set-upstream-to=main', 'local-upstream');
     expect(await resolveRemoteRef(root, 'local-upstream')).toBeUndefined();
 
     const listed = await listLocalBranches(root);
@@ -276,17 +284,25 @@ describe('worktree setup engine', () => {
   it('lists local branches newest commit first with their remote, and reads HEAD and local changes', async () => {
     const root = await createRepo('branch-list');
     const commitAt = (branch: string, date: string) => {
-      git(root, 'checkout', '-q', '-b', branch, 'main');
-      execFileSync('git', ['commit', '-q', '--allow-empty', '-m', branch], {
+      gitOutput(root, 'checkout', '-q', '-b', branch, 'main');
+      execFileSync('git', ['-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', branch], {
         cwd: root,
-        env: { ...process.env, GIT_COMMITTER_DATE: date, GIT_AUTHOR_DATE: date },
+        env: {
+          ...process.env,
+          GIT_AUTHOR_NAME: 'Dev',
+          GIT_AUTHOR_EMAIL: 'dev@example.com',
+          GIT_COMMITTER_NAME: 'Dev',
+          GIT_COMMITTER_EMAIL: 'dev@example.com',
+          GIT_COMMITTER_DATE: date,
+          GIT_AUTHOR_DATE: date,
+        },
       });
     };
     commitAt('older', '2030-01-01T00:00:00Z');
     commitAt('newest', '2031-06-01T12:00:00Z');
-    git(root, 'checkout', '-q', 'main');
-    git(root, 'remote', 'add', 'fork', join(scratch, 'branch-list-fork-does-not-exist.git'));
-    git(root, 'update-ref', 'refs/remotes/fork/older', 'older');
+    gitOutput(root, 'checkout', '-q', 'main');
+    gitOutput(root, 'remote', 'add', 'fork', join(scratch, 'branch-list-fork-does-not-exist.git'));
+    gitOutput(root, 'update-ref', 'refs/remotes/fork/older', 'older');
 
     const listed = await listLocalBranches(root);
     expect(listed.headBranch).toBe('main');
@@ -296,7 +312,7 @@ describe('worktree setup engine', () => {
     expect(await isDirty(root)).toBe(false);
 
     await writeFile(join(root, 'untracked.txt'), 'x\n');
-    git(root, 'checkout', '-q', '--detach');
+    gitOutput(root, 'checkout', '-q', '--detach');
     expect((await listLocalBranches(root)).headBranch).toBeUndefined();
     expect(await isDirty(root)).toBe(true);
   });

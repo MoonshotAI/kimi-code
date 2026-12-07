@@ -1,30 +1,43 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { Service } from '@moonshot-ai/agent-core-v2/_base/di/service';
 import { CommandContribution } from '@moonshot-ai/agent-core-v2/agent/command/commandContribution';
 import { ToolResultEvent } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
-import { IEventBus } from '@moonshot-ai/agent-core-v2/app/event/eventBus';
+import { IBootstrapService } from '@moonshot-ai/agent-core-v2/app/bootstrap/bootstrap';
+import { IEventBus, ISessionEventBus } from '@moonshot-ai/agent-core-v2/app/event/eventBus';
+import type { EventBusService } from '@moonshot-ai/agent-core-v2/app/event/eventBusService';
 import { IFeatureManager } from '@moonshot-ai/agent-core-v2/app/feature/featureManager';
 import { getLiveSessionById } from '@moonshot-ai/agent-core-v2/app/sessionManager/sessionLookup';
+import { ITelemetryService } from '@moonshot-ai/agent-core-v2/app/telemetry/telemetry';
 import { IAgentLoopService } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
 import { IAgentLifecycleService } from '@moonshot-ai/agent-core-v2/session/agentLifecycle/agentLifecycle';
 import { IWireService } from '@moonshot-ai/agent-core-v2/wire/wire';
 import { streamLlmRequest } from '@moonshot-ai/core/llm/stream';
 import { deferred, slashPathOf } from '@moonshot-ai/testkit/fixtures';
-import { createFakeModel, say } from '@moonshot-ai/testkit/model';
+import {
+  bash,
+  call,
+  createFakeModel,
+  held,
+  reply,
+  say,
+  think,
+  type FakeModel,
+  type ScriptedStep,
+} from '@moonshot-ai/testkit/model';
 import {
   resetModelsDevUpstreamForTest,
   setModelsDevUpstreamForTest,
-} from '@moonshot-ai/agent-core-v2/app/kosongConfig/modelsDevUpstream';
+} from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/modelsDevUpstream';
 
 import type { Klient } from '../../src/index.js';
 import type { KlientChannel } from '../../src/core/channel.js';
 import type { TestEngine } from './engine.js';
-import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 
 export interface KlientConformanceTarget {
   readonly klient: Klient;
@@ -43,6 +56,78 @@ async function waitFor(predicate: () => boolean, timeoutMs: number): Promise<voi
     });
   }
   throw new Error(`waitFor timed out after ${timeoutMs}ms`);
+}
+
+async function startScriptedEventsSession(
+  target: KlientConformanceTarget,
+  modelId: string,
+  script: readonly ScriptedStep[],
+): Promise<{ readonly model: FakeModel; readonly sessionId: string }> {
+  await target.klient.global.kosong.addProvider({
+    id: modelId,
+    model: modelId,
+    protocol: 'openai',
+    baseUrl: 'http://127.0.0.1:1',
+    auth: { method: 'api-key', apiKey: 'conf-key' },
+    maxContextSize: 128_000,
+  });
+  const model = createFakeModel();
+  model.route(modelId, () => true).script(...script);
+  vi.stubGlobal('fetch', model.fetch);
+  const created = await target.klient.global.sessions.create({ workDir: process.cwd() });
+  const agent = target.klient.session(created.id).agent('main');
+  await agent.setModel(modelId);
+  return { model, sessionId: created.id };
+}
+
+async function closeScriptedEventsSession(
+  target: KlientConformanceTarget,
+  modelId: string,
+  model: FakeModel,
+  sessionId: string,
+): Promise<void> {
+  vi.unstubAllGlobals();
+  await model.close();
+  await target.klient.session(sessionId).close();
+  await target.klient.global.kosong.removeProvider(modelId);
+}
+
+function recordAgentEvents(
+  agent: ReturnType<ReturnType<Klient['session']>['agent']>,
+  errors: Error[],
+): { readonly seen: Array<Record<string, unknown>>; readonly dispose: () => void } {
+  const seen: Array<Record<string, unknown>> = [];
+  const subs = [
+    agent.events.onError((error) => errors.push(error)),
+    agent.events.on('turn.started', (event) => seen.push({ ...event })),
+    agent.events.on('assistant.delta', (event) => seen.push({ ...event })),
+    agent.events.on('thinking.delta', (event) => seen.push({ ...event })),
+    agent.events.on('tool.call.delta', (event) => seen.push({ ...event })),
+    agent.events.on('turn.ended', (event) => seen.push({ ...event })),
+  ];
+  return {
+    seen,
+    dispose: () => {
+      for (const sub of subs) sub.dispose();
+    },
+  };
+}
+
+function deltasOf(seen: readonly Record<string, unknown>[], type: string): unknown[] {
+  return seen.filter((event) => event['type'] === type).map((event) => event['delta']);
+}
+
+function mainAgentLoop(target: KlientConformanceTarget, sessionId: string): IAgentLoopService {
+  const live = getLiveSessionById(target.app.accessor, sessionId)!;
+  return live.accessor.get(IAgentLifecycleService).handleOf('main')!.accessor.get(IAgentLoopService);
+}
+
+async function settleTurnEvents(
+  loop: IAgentLoopService,
+  seen: readonly Record<string, unknown>[],
+): Promise<void> {
+  await loop.settled();
+  await waitFor(() => seen.some((event) => event['type'] === 'turn.ended'), 5_000);
 }
 
 export function defineKlientConformance(
@@ -73,7 +158,7 @@ export function defineKlientConformance(
       try {
         const workspaces = target.klient.global.workspaces;
         const created = await workspaces.resolveImplicit(root);
-        expect(created).toMatchObject({ root, kind: 'implicit' });
+        expect(created).toMatchObject({ root: slashPathOf(root), kind: 'implicit' });
 
         const fetched = await workspaces.get(created.id);
         expect(fetched).toEqual(created);
@@ -85,7 +170,7 @@ export function defineKlientConformance(
           id: created.id,
           patch: { additionalDirs: [additionalDir] },
         });
-        expect(withAdditionalDirs?.additionalDirs).toEqual([additionalDir]);
+        expect(withAdditionalDirs?.additionalDirs).toEqual([slashPathOf(additionalDir)]);
 
         const cleared = await workspaces.update({
           id: created.id,
@@ -112,6 +197,12 @@ export function defineKlientConformance(
     });
 
     it('creates a titled session through implicit workspace materialization', async () => {
+      const renamed: Record<string, unknown>[] = [];
+      const telemetrySub = target.app.accessor.get(ITelemetryService).addAppender({
+        track: (record) => {
+          if (record.event === 'session_renamed') renamed.push({ ...record.properties });
+        },
+      });
       const created = await target.klient.global.sessions.create({
         workDir: process.cwd(),
         title: 'conformance session',
@@ -120,10 +211,12 @@ export function defineKlientConformance(
       try {
         expect(created).toMatchObject({
           title: 'conformance session',
+          titleKind: 'custom',
           cwd: slashPathOf(process.cwd()),
           archived: false,
         });
         expect(created.id.length).toBeGreaterThan(0);
+        expect(renamed).toEqual([]);
         expect(await target.klient.global.sessions.get(created.id)).toMatchObject({
           id: created.id,
           title: 'conformance session',
@@ -131,7 +224,10 @@ export function defineKlientConformance(
         const context = await target.klient.session(created.id).agent('main').getContext();
         expect(context.history).toEqual([]);
         expect(typeof context.tokenCount).toBe('number');
+        await target.klient.session(created.id).setTitle('renamed conformance session');
+        expect(renamed).toEqual([{ sessionId: created.id }]);
       } finally {
+        telemetrySub.dispose();
         await target.klient.session(created.id).close();
       }
     });
@@ -304,6 +400,51 @@ export function defineKlientConformance(
       const all = await target.klient.global.config.getAll();
       expect(typeof all).toBe('object');
       expect(Array.isArray(await target.klient.global.config.diagnostics())).toBe(true);
+    });
+
+    it('config.diagnosticsChanged reports a section that breaks, the list once it is fixed, and stops after dispose', async () => {
+      const config = target.klient.global.config;
+      const configPath = target.app.accessor.get(IBootstrapService).configPath;
+      const original = await readFile(configPath, 'utf8').catch(() => '');
+      expect(original).not.toContain('[permission]');
+      const baseline = await config.diagnostics();
+      const broken = `${original}\n[permission]\nrules = "deny everything"\n`;
+      const warning = {
+        domain: 'permission',
+        severity: 'warning',
+        message: 'Ignored invalid config section [permission]: rules[0]: Invalid input: expected object, received string',
+      };
+      const seen: (readonly unknown[])[] = [];
+      const kept: (readonly unknown[])[] = [];
+      const sub = target.klient.events.on('config.diagnosticsChanged', (diagnostics) => {
+        seen.push(diagnostics);
+      });
+      const keptSub = target.klient.events.on('config.diagnosticsChanged', (diagnostics) => {
+        kept.push(diagnostics);
+      });
+      try {
+        await writeFile(configPath, broken);
+        await config.reload();
+        await waitFor(() => seen.some((list) => list.some((item) => JSON.stringify(item) === JSON.stringify(warning))), 5_000);
+
+        await writeFile(configPath, original);
+        await config.reload();
+        await waitFor(() => JSON.stringify(seen.at(-1)) === JSON.stringify(baseline), 5_000);
+
+        sub.dispose();
+        const seenBeforeDispose = seen.length;
+        const keptBeforeBreak = kept.length;
+        await writeFile(configPath, broken);
+        await config.reload();
+        await waitFor(() => kept.length > keptBeforeBreak, 5_000);
+        expect(seen).toHaveLength(seenBeforeDispose);
+      } finally {
+        sub.dispose();
+        keptSub.dispose();
+        await writeFile(configPath, original);
+        await config.reload();
+      }
+      expect(await config.diagnostics()).toEqual(baseline);
     });
 
     it('config replaceSections writes several domains and clears undefined ones', async () => {
@@ -819,6 +960,116 @@ export function defineKlientConformance(
       } finally {
         await target.klient.session(created.id).close();
         await rm(workDir, { recursive: true, force: true });
+      }
+    });
+
+    it('streams contracted turn and delta events from core loop events without leaking raw envelopes', async () => {
+      const modelId = '__klient_events_model__';
+      const { model, sessionId } = await startScriptedEventsSession(target, modelId, [
+        reply(
+          think(['plan ', 'steps']),
+          bash({ command: 'echo hi' }, { id: 'call_events_1', argumentChunks: 2 }),
+        ),
+        say('done after tool'),
+      ]);
+      const errors: Error[] = [];
+      let seen: Array<Record<string, unknown>> = [];
+      try {
+        const agent = target.klient.session(sessionId).agent('main');
+        const recording = recordAgentEvents(agent, errors);
+        seen = recording.seen;
+        try {
+          await agent.prompt({ input: [{ type: 'text', text: 'stream events' }], promptId: 'p-events' });
+          await settleTurnEvents(mainAgentLoop(target, sessionId), seen);
+        } finally {
+          recording.dispose();
+        }
+
+        expect(errors).toEqual([]);
+        expect(seen.some((event) => event['type'] === 'core.loop.event')).toBe(false);
+        expect(seen.every((event) => !('agentId' in event))).toBe(true);
+        expect(seen[0]).toEqual({
+          type: 'turn.started',
+          turnId: 0,
+          promptId: 'p-events',
+          prompt: 'stream events',
+          origin: { kind: 'user' },
+          time: expect.any(Number),
+        });
+        expect(deltasOf(seen, 'thinking.delta')).toEqual(['plan ', 'steps']);
+        const toolDeltas = seen.filter((event) => event['type'] === 'tool.call.delta');
+        expect(toolDeltas.length).toBeGreaterThanOrEqual(2);
+        expect(toolDeltas.every((event) => event['toolCallId'] === 'call_events_1')).toBe(true);
+        expect(
+          toolDeltas
+            .map((event) => (typeof event['argumentsPart'] === 'string' ? event['argumentsPart'] : ''))
+            .join(''),
+        ).toContain('echo hi');
+        expect(deltasOf(seen, 'assistant.delta').join('')).toBe('done after tool');
+        expect(seen.at(-1)).toMatchObject({
+          type: 'turn.ended',
+          turnId: 0,
+          reason: 'completed',
+          continuation: 'none',
+          durationMs: expect.any(Number),
+        });
+        model.verify();
+      } finally {
+        await closeScriptedEventsSession(target, modelId, model, sessionId);
+      }
+    });
+
+    it('streams deltas and turn.ended to a client subscribing mid-turn without a spurious turn.started', async () => {
+      const modelId = '__klient_mid_turn_events_model__';
+      const { model, sessionId } = await startScriptedEventsSession(target, modelId, [
+        held(
+          'mid-step1',
+          reply(
+            think(['mid-plan ', 'steps']),
+            call(
+              'TodoList',
+              { todos: [{ title: 'mid-turn check', status: 'in_progress' }] },
+              { id: 'call_mid_todo', argumentChunks: 2 },
+            ),
+          ),
+        ),
+        say('mid-turn final reply'),
+      ]);
+      const errors: Error[] = [];
+      let seen: Array<Record<string, unknown>> = [];
+      try {
+        const agent = target.klient.session(sessionId).agent('main');
+        await agent.prompt({ input: [{ type: 'text', text: 'stream mid-turn' }], promptId: 'p-mid-events' });
+        await model.hold('mid-step1').reached();
+
+        const live = getLiveSessionById(target.app.accessor, sessionId)!;
+        const sessionBus = live.accessor.get(ISessionEventBus) as EventBusService;
+        const baselineListeners = sessionBus.listenerCounts().perAgent['main'] ?? 0;
+        const recording = recordAgentEvents(agent, errors);
+        seen = recording.seen;
+        try {
+          await waitFor(
+            () => (sessionBus.listenerCounts().perAgent['main'] ?? 0) > baselineListeners,
+            5_000,
+          );
+          model.hold('mid-step1').release();
+          await settleTurnEvents(mainAgentLoop(target, sessionId), seen);
+        } finally {
+          recording.dispose();
+        }
+
+        expect(errors).toEqual([]);
+        expect(seen.some((event) => event['type'] === 'turn.started')).toBe(false);
+        expect(deltasOf(seen, 'thinking.delta')).toEqual(['mid-plan ', 'steps']);
+        const toolDeltas = seen.filter((event) => event['type'] === 'tool.call.delta');
+        expect(toolDeltas.length).toBeGreaterThanOrEqual(2);
+        expect(toolDeltas.every((event) => event['toolCallId'] === 'call_mid_todo')).toBe(true);
+        expect(deltasOf(seen, 'assistant.delta').join('')).toBe('mid-turn final reply');
+        expect(seen.filter((event) => event['type'] === 'turn.ended')).toHaveLength(1);
+        expect(seen.at(-1)).toMatchObject({ type: 'turn.ended', turnId: 0, reason: 'completed' });
+        model.verify();
+      } finally {
+        await closeScriptedEventsSession(target, modelId, model, sessionId);
       }
     });
 

@@ -41,6 +41,11 @@ import {
   type SwarmModeMarkerState,
 } from '../components/messages/swarm-markers';
 import {
+  BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
+  isBusinessMembershipRevokedCode,
+} from '@moonshot-ai/kimi-code-sdk/lite';
+
+import {
   OAUTH_LOGIN_REQUIRED_CODE,
   OAUTH_LOGIN_REQUIRED_STARTUP_NOTICE,
   PROMPT_HOOK_BLOCKED_TURN_STOPPED_NOTICE,
@@ -48,6 +53,7 @@ import {
   TURN_INTERRUPTED_BY_USER_NOTICE,
 } from '../constant/kimi-tui';
 import { buildGoalCompletionMessage } from '../utils/goal-completion';
+import { revokeCliBusinessMembership } from '../utils/business-membership';
 import {
   argsRecord,
   formatErrorPayload,
@@ -102,6 +108,13 @@ export interface SessionEventHost {
   state: TUIState;
   session: Session | undefined;
   aborted: boolean;
+  authFlow?: {
+    handleBusinessMembershipRevoked(
+      workspaceNameFallback?: string,
+      options?: { readonly useFallbackOnly?: boolean },
+    ): Promise<void> | void;
+    lastBusinessWorkspaceName?(): string | undefined;
+  };
   sessionEventUnsubscribe: (() => void) | undefined;
   readonly streamingUI: StreamingUIController;
   readonly programStatus?: ProgramStatusController;
@@ -134,6 +147,9 @@ export interface SessionEventHost {
   shiftQueuedMessage(): QueuedMessage | undefined;
   steerQueuedMessagesIntoRunningTurn(): void;
   acknowledgePromptQueued?(promptId: string): void;
+  acknowledgePromptSubmitted?(promptId: string): void;
+  settlePromptBeforeTurn?(promptId: string): boolean;
+  notePromptTurnStarted?(promptId?: string): void;
   acknowledgeSteerDelivery?(input: unknown, promptIds?: readonly string[]): void;
   acknowledgeSteerTurnPrompt?(promptId: string | undefined, input: unknown, origin: unknown): void;
   acknowledgeSteerTurnStarted?(promptId?: string): void;
@@ -322,7 +338,12 @@ export class SessionEventHandler {
 
     switch (event.type) {
       case 'prompt.queued': this.host.acknowledgePromptQueued?.(event.promptId); break;
-      case 'turn.started': this.handleTurnBegin(event); break;
+      case 'prompt.submitted': this.host.acknowledgePromptSubmitted?.(event.promptId); break;
+      case 'prompt.aborted': this.handlePromptAborted(event, sendQueued); break;
+      case 'turn.started':
+        this.host.notePromptTurnStarted?.(event.promptId);
+        this.handleTurnBegin(event);
+        break;
       case 'turn.ended': this.handleTurnEnd(event, sendQueued); break;
       case 'prompt.completed': this.handlePromptCompleted(event, sendQueued); break;
       case 'turn.step.started': this.handleStepBegin(event); break;
@@ -393,6 +414,7 @@ export class SessionEventHandler {
       this.pluginCommandTurns.set(String(event.turnId), event.origin.pluginId);
     }
     if (event.origin?.kind === 'task') {
+      this.host.streamingUI.backgroundNotificationTurnIds.add(String(event.turnId));
       this.anchorTaskNotificationTurn(event.origin.taskId, event.origin.status);
     }
     this.clearAgentSwarmProgress();
@@ -425,6 +447,16 @@ export class SessionEventHandler {
         stale: event.origin.stale,
       },
     });
+  }
+
+  private handlePromptAborted(
+    event: Extract<Event, { type: 'prompt.aborted' }>,
+    sendQueued: (item: QueuedMessage) => void,
+  ): void {
+    if (this.host.settlePromptBeforeTurn?.(event.promptId) !== true) return;
+    this.host.releaseSteerDelivery?.(event.promptId);
+    this.host.showStatus(TURN_INTERRUPTED_BY_USER_NOTICE, 'error');
+    this.host.streamingUI.settlePromptWithoutTurn(sendQueued);
   }
 
   private handlePromptCompleted(
@@ -1053,6 +1085,19 @@ export class SessionEventHandler {
       this.compactionFailed = true;
       this.host.setAppState({ isCompacting: false });
       this.host.programStatus?.failRequest(formatErrorPayload(event));
+    }
+    if (
+      isBusinessMembershipRevokedCode(event.details?.['providerErrorCode']) ||
+      event.message === BUSINESS_MEMBERSHIP_REVOKED_MESSAGE
+    ) {
+      const message = revokeCliBusinessMembership(this.host, {
+        clearFallback: () => {
+          this.host.setAppState({ managedWorkspace: null });
+          this.host.programStatus?.setAuthRequired(true);
+        },
+      });
+      this.host.showError(message);
+      return;
     }
     if (event.code === OAUTH_LOGIN_REQUIRED_CODE) {
       this.host.programStatus?.setAuthRequired(true);

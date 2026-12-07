@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { catalogProblems, readCatalog } from './e2e-cache-catalog.mjs';
+import { catalogProblems, readCatalog, sourceProblems } from './e2e-cache-catalog.mjs';
 
 const KEEPS_SPEC = 'tests/e2e/scenarios/cache/restart-keeps-the-prefix.spec.ts';
 const BREAKS_SPEC = 'tests/e2e/scenarios/cache/undo-breaks-the-history.spec.ts';
@@ -36,9 +36,13 @@ await test('accepts covered entries of every kind and entries that only record a
   );
 });
 
-await test('reads the entries list and rejects a catalog without one', () => {
-  assert.deepEqual(readCatalog('entries:\n  - id: A1\n').entries, [{ id: 'A1' }]);
-  assert.deepEqual(readCatalog('items: []\n').problems, ['tests/e2e/scenarios/cache/catalog.yaml must have an entries list']);
+await test('reads the entries and sources lists and rejects a catalog without them', () => {
+  const catalog = readCatalog('entries:\n  - id: A1\nsources:\n  - kind: config\n    name: thinking\n');
+  assert.deepEqual(catalog, { entries: [{ id: 'A1' }], sources: [{ kind: 'config', name: 'thinking' }], problems: [] });
+  assert.deepEqual(readCatalog('items: []\n').problems, [
+    'tests/e2e/scenarios/cache/catalog.yaml must have an entries list',
+    'tests/e2e/scenarios/cache/catalog.yaml must have a sources list',
+  ]);
 });
 
 await test('requires an id, an operation, a promise and either coverage or a gap', () => {
@@ -104,4 +108,60 @@ await test('requires every cache scenario to be listed and every id to be unique
     'A1 is listed twice',
     'tests/e2e/scenarios/cache/undo-breaks-the-history.spec.ts is a cache scenario, but no entry in tests/e2e/scenarios/cache/catalog.yaml lists it as explicit coverage',
   ]);
+});
+
+const RESOLVER = { kind: 'resolver', name: 'tool-select', affects: 'request', entries: ['A1'] };
+const METADATA = { kind: 'resolver', name: 'agent-request-metadata', affects: 'nothing', reason: 'It only adds a header; providers cache the body.' };
+const COMPACTION = { kind: 'rebuild', name: 'replaceHistory compaction', file: 'packages/core/src/compaction.ts', affects: 'request', gap: 'Needs the random operation sequence.' };
+const found = [
+  { kind: 'resolver', name: 'tool-select', where: 'packages/core/src/loop.ts:3' },
+  { kind: 'resolver', name: 'agent-request-metadata', where: 'packages/core/src/loop.ts:4' },
+  { kind: 'rebuild', name: 'replaceHistory compaction', file: 'packages/core/src/compaction.ts', where: 'packages/core/src/compaction.ts:9' },
+];
+const checkSources = (sources, present = found) => sourceProblems({ sources, entries: [keeps, breaks], found: present });
+
+await test('accepts sources that cover the code, each with entries, a gap or a reason', () => {
+  assert.deepEqual(checkSources([RESOLVER, METADATA, COMPACTION]), []);
+});
+
+await test('reports code that is not in sources and sources the code no longer has', () => {
+  assert.deepEqual(checkSources([RESOLVER, METADATA, { ...COMPACTION, file: 'packages/core/src/old.ts' }, { kind: 'command', name: 'clear', affects: 'request', entries: ['A5'] }]), [
+    'rebuild replaceHistory compaction in packages/core/src/compaction.ts (packages/core/src/compaction.ts:9) is not in sources; list it with affects: request and the entries that cover what it changes (or a gap), or with affects: nothing and the reason it cannot change what the product sends to the model service',
+    'rebuild replaceHistory compaction in packages/core/src/old.ts is in sources, but the code no longer has it; remove it',
+    'command clear is in sources, but the code no longer has it; remove it',
+  ]);
+});
+
+await test('requires what a source affects, and entries or a gap for the request, a reason for nothing', () => {
+  assert.deepEqual(
+    checkSources([
+      { ...RESOLVER, entries: ['A1', 'Z9'] },
+      { kind: 'resolver', name: 'agent-request-metadata', affects: 'nothing', entries: ['A1'] },
+      { ...COMPACTION, gap: undefined },
+    ]),
+    [
+      'resolver tool-select: entry "Z9" does not exist',
+      'resolver agent-request-metadata: a source that cannot change the request needs a reason that says why',
+      'resolver agent-request-metadata: a source that cannot change the request takes no entries and no gap',
+      'rebuild replaceHistory compaction in packages/core/src/compaction.ts: a source that can change the request needs the entries that cover what it changes, or a gap that says what no test covers yet',
+    ],
+  );
+  assert.deepEqual(checkSources([{ ...RESOLVER, affects: 'maybe' }, METADATA, COMPACTION]), ['resolver tool-select: affects must be one of request, nothing']);
+});
+
+await test('checks the kind, the name, the file of a rebuild, unknown fields and duplicates', () => {
+  assert.deepEqual(
+    checkSources([RESOLVER, { ...RESOLVER }, { ...METADATA, file: 'packages/core/src/loop.ts', entry: 'A1' }, { ...COMPACTION, file: undefined }, { kind: 'hook', affects: 'nothing', reason: 'x' }], []),
+    [
+      'resolver tool-select is listed twice',
+      'resolver agent-request-metadata in packages/core/src/loop.ts: unknown field entry; a source takes kind, name, file, affects, entries, gap, reason',
+      'resolver agent-request-metadata in packages/core/src/loop.ts: only a rebuild takes a file',
+      'rebuild replaceHistory compaction: a rebuild needs the file of its call site',
+      'source 5: kind must be one of resolver, recovery, rebuild, record, command, config',
+      'source 5: name must say which hook it is',
+      'resolver tool-select is in sources, but the code no longer has it; remove it',
+      'resolver agent-request-metadata in packages/core/src/loop.ts is in sources, but the code no longer has it; remove it',
+      'rebuild replaceHistory compaction is in sources, but the code no longer has it; remove it',
+    ],
+  );
 });

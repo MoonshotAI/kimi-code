@@ -21,7 +21,7 @@ const forcedUpgradeProperties = {
   current_version: shortStringSchema,
   minimum_version: shortStringSchema,
   target_version: optionalCappedStringSchema,
-  channel: z.enum(['stable', 'canary']),
+  channel: z.enum(['latest', 'canary', 'stable']),
 };
 
 const feedbackClientErrorProperties = {
@@ -63,6 +63,7 @@ const settingsChangedPropertiesSchema = z.discriminatedUnion('key', [
   z.object({ key: z.literal('prompt-prediction'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
   z.object({ key: z.literal('tower'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
   z.object({ key: z.literal('wait-for'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
+  z.object({ key: z.literal('read-media-merged'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
   z.object({ key: z.literal('native-title-bar'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
   z.object({ key: z.literal('update-auto-download'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
   z.object({ key: z.literal('browser-autoplay'), value: z.enum(['allow', 'block']), ...settingsSourcePanel }),
@@ -101,7 +102,7 @@ export const rendererTrackEventSchema = z.discriminatedUnion('event', [
     event: z.literal('update_prompt_shown'),
     properties: z.object({
       version: optionalCappedStringSchema,
-      channel: z.enum(['stable', 'canary']).optional().catch(undefined),
+      channel: z.enum(['latest', 'canary', 'stable']).optional().catch(undefined),
     }),
   }),
   z.object({
@@ -109,7 +110,7 @@ export const rendererTrackEventSchema = z.discriminatedUnion('event', [
     properties: z.object({
       action: z.enum(['skip', 'download', 'restart', 'retry', 'open-installer']),
       version: optionalCappedStringSchema,
-      channel: z.enum(['stable', 'canary']).optional().catch(undefined),
+      channel: z.enum(['latest', 'canary', 'stable']).optional().catch(undefined),
     }),
   }),
   z.object({
@@ -288,6 +289,47 @@ export const rendererTrackEventSchema = z.discriminatedUnion('event', [
         'mention',
         'deep_link',
       ]),
+      is_worktree: optionalBooleanSchema,
+      worktree_origin: z.enum(['product', 'external']).optional().catch(undefined),
+    }),
+  }),
+  z.object({
+    event: z.literal('worktree_remove_finished'),
+    properties: z.object({
+      trigger: z.enum(['manage_panel', 'delete_session', 'cli_exit', 'cli_panel']),
+      outcome: z.enum(['removed', 'kept', 'kept_in_use', 'failed', 'cancelled']),
+      batch_count: clampedCountSchema,
+      delete_branch: z.boolean(),
+      duration_ms: clampedPerfMsSchema,
+      worktree_origin: z.enum(['product', 'external']).optional().catch(undefined),
+      has_uncommitted: optionalBooleanSchema,
+      unpushed_commits_bucket: z.enum(['0', '1-5', '6-20', '20+']).optional().catch(undefined),
+      failure_reason: z.enum(['in_use', 'session_busy', 'unknown']).optional().catch(undefined),
+      error_code: z.number().int().optional().catch(undefined),
+    }),
+  }),
+  z.object({
+    event: z.literal('worktree_entry_selected'),
+    properties: z.object({
+      source: z.enum(['new_session_picker', 'cli_flag', 'slash_command']),
+      available: z.boolean(),
+    }),
+  }),
+  z.object({
+    event: z.literal('worktree_manage_viewed'),
+    properties: z.object({
+      project_count: clampedCountSchema,
+      worktree_count: clampedCountSchema,
+      total_size_bucket: z.enum(['<100mb', '100mb-1gb', '1-5gb', '5gb+']),
+      disk_reminder_shown: z.boolean(),
+    }),
+  }),
+  z.object({
+    event: z.literal('worktree_artifact_opened'),
+    properties: z.object({
+      target: z.enum(['changes', 'pr']),
+      source: z.enum(['info_panel', 'session_row']),
+      outcome: z.enum(['ok', 'error']),
     }),
   }),
   z.object({
@@ -312,6 +354,14 @@ export const rendererTrackEventSchema = z.discriminatedUnion('event', [
   z.object({
     event: z.literal('logout'),
     properties: z.object({}),
+  }),
+  z.object({
+    event: z.literal('identity_switch'),
+    properties: z.object({
+      from_type: z.enum(['personal', 'enterprise']),
+      to_type: z.enum(['personal', 'enterprise']),
+      enterprise_id: z.string().max(128),
+    }),
   }),
   z.object({
     event: z.literal('plan_usage_card_viewed'),
@@ -444,6 +494,45 @@ export const rendererTrackEventSchema = z.discriminatedUnion('event', [
       duration_ms: clampedPerfMsSchema,
       prediction_chars: clampedCountSchema,
       edited: z.boolean(),
+    }),
+  }),
+  z.object({
+    event: z.literal('webbridge_guide_show'),
+    properties: z.object({
+      plugin_id: z.literal('kimi-webbridge'),
+      entry: z.enum(['install', 'detail']),
+    }),
+  }),
+  z.object({
+    event: z.literal('webbridge_guide_click'),
+    properties: z.object({
+      plugin_id: z.literal('kimi-webbridge'),
+      action: z.enum(['chrome', 'edge', 'later', 'done']),
+      connected: z.boolean(),
+    }),
+  }),
+  z.object({
+    event: z.literal('webbridge_connect_result'),
+    properties: z.object({
+      plugin_id: z.literal('kimi-webbridge'),
+      connected: z.boolean(),
+      duration_ms: optionalDurationSchema,
+    }),
+  }),
+  z.object({
+    event: z.literal('cu_permission_click'),
+    properties: z.object({
+      plugin_id: z.literal('kimi-cu'),
+      entry: z.enum(['install', 'detail']),
+    }),
+  }),
+  z.object({
+    event: z.literal('cu_permission_result'),
+    properties: z.object({
+      plugin_id: z.literal('kimi-cu'),
+      accessibility_granted: z.boolean(),
+      screen_granted: z.boolean(),
+      result: z.enum(['granted', 'partial', 'cancelled']),
     }),
   }),
   z.object({
@@ -584,6 +673,7 @@ export type NotificationKindEvent = RendererEventPayloads['notification_shown'];
 export type OnboardingCompletedEvent = RendererEventPayloads['onboarding_completed'];
 export type OnboardingAbandonedEvent = RendererEventPayloads['onboarding_abandoned'];
 export type SearchExecutedEvent = RendererEventPayloads['search_executed'];
+export type IdentitySwitchEvent = RendererEventPayloads['identity_switch'];
 export type PlanUsageCardViewedEvent = RendererEventPayloads['plan_usage_card_viewed'];
 export type TelemetryConsentChangedEvent = RendererEventPayloads['telemetry_consent_changed'];
 export type RendererErrorEvent = RendererEventPayloads['renderer_error'];

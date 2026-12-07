@@ -74,7 +74,6 @@
         ./packages/kap-server
         ./packages/klient
         ./packages/migration-legacy
-        ./packages/minidb
         ./packages/node-sdk
         ./packages/oauth
         ./packages/pi-tui
@@ -109,7 +108,6 @@
         "@moonshot-ai/core"
         "@moonshot-ai/kap-server"
         "@moonshot-ai/migration-legacy"
-        "@moonshot-ai/minidb"
         "@moonshot-ai/kimi-code-sdk"
         "@moonshot-ai/kimi-code-oauth"
         "@moonshot-ai/klient"
@@ -181,7 +179,7 @@
               inherit (finalAttrs) pname version src pnpmWorkspaces;
               inherit pnpm;
               fetcherVersion = 5;
-              hash = "sha256-c0xC7hBeh45SYA8px0sE3MEtopAEO9bdj6i09J9J3AY=";
+              hash = "sha256-Bp/fna00sS9vNsZNXVHuiineYo5Ah9/939MC3NtJ/SA=";
             };
 
             nativeBuildInputs = [

@@ -1,13 +1,9 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   formatRemoteControlOutput,
   formatRemoteControlStatus,
 } from '#/cli/sub/web/remote-control';
-
-afterEach(() => {
-  vi.unstubAllEnvs();
-});
 
 describe('Remote Control output', () => {
   const outputOptions = {

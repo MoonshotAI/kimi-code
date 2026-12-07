@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import type { Session } from '@moonshot-ai/app-core/client/types';
 import { basename, summarizeGitStatus } from '@moonshot-ai/app-core/lib';
 import { sessionInfoStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { track } from '@moonshot-ai/app-client/contracts';
 import { Badge, Icon, Menu } from '@moonshot-ai/app-ui';
 import SessionPullRequestState from './SessionPullRequestState.vue';
 import SessionWorktreeIcon from './SessionWorktreeIcon.vue';
@@ -28,12 +29,21 @@ const props = defineProps<{
 
 const { t } = useI18n();
 
-function openPullRequest(url: string): void {
-  window.open(url, '_blank', 'noopener');
-}
-
 const record = computed(() => sessionsStore().sessions.find((item) => item.id === props.session.id));
 const worktree = computed(() => sessionWorktreeDisplay(record.value));
+
+function openPullRequest(url: string, inWorktree: boolean): void {
+  if (inWorktree) {
+    track('worktree_artifact_opened', {
+      target: 'pr',
+      source: 'session_row',
+      outcome: url.length > 0 ? 'ok' : 'error',
+    });
+  } else {
+    track('session_menu_action', { action: 'openPr' });
+  }
+  window.open(url, '_blank', 'noopener');
+}
 const home = computed(() => (props.session.hostId === undefined ? workspacesStore().fsHome : null));
 
 const roots = computed<readonly string[]>(() => {
@@ -118,7 +128,7 @@ const directories = computed<HoverDirectory[]>(() => {
         type="button"
         class="shc-line shc-pr"
         :aria-label="t('header.openPr')"
-        @click.stop="openPullRequest(directory.pullRequest.url)"
+        @click.stop="openPullRequest(directory.pullRequest.url, directory.worktree)"
       >
         <Icon :name="pullRequestIcon(directory.pullRequest.state)" size="sm" />
         <span class="shc-pr-number">PR #{{ directory.pullRequest.number }}</span>
@@ -174,10 +184,10 @@ const directories = computed<HoverDirectory[]>(() => {
 .shc-missing,
 .shc-missing > .kw-icon,
 .shc-missing > .swi { color: var(--color-warning); }
-.shc-branch { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); }
+.shc-branch { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-ui); }
 .shc-not-pushed { flex: none; }
 .shc-pr { width: max-content; max-width: 100%; padding: 0; border: 0; background: transparent; text-align: left; cursor: pointer; }
 .shc-pr:hover .shc-pr-number { color: var(--color-accent); }
 .shc-pr:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }
-.shc-pr-number { font-family: var(--font-mono); }
+.shc-pr-number { font-family: var(--font-ui); }
 </style>
