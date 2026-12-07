@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { ELECTRON_BROWSER_PRELOAD, killProcessTree, NETWORK_GUARD_PRELOAD, networkGuardEnv, readNetworkViolations, repoPath, systemBrowserEnv, TIMEOUTS, until } from '@moonshot-ai/testkit/fixtures';
 import { _electron, type ElectronApplication, type Page } from '@playwright/test';
 
-import { StartupFailure, type BrowserControl, type Diagnostic, type KimiAccount, type PageDialogAnswerer, type ReopenState, type SurfaceDriver, type SurfaceLaunch, type TerminalCloseAnswer } from '../support/verbs';
+import { StartupFailure, type BrowserControl, type Diagnostic, type KimiAccount, type PageDialogAnswerer, type ReopenState, type SitePermissionSetting, type SurfaceDriver, type SurfaceLaunch, type TerminalCloseAnswer } from '../support/verbs';
 import { productEnv } from './environment';
 import { offlineStubs } from './offline';
 import { OFFLINE_NAMES, PageDriver, reasonOf } from './page-driver';
@@ -116,6 +116,14 @@ class DesktopDriver extends PageDriver {
 
   closeBrowserTab(title: string): Promise<void> {
     return this.window().closeBrowserTab(title);
+  }
+
+  setSitePermission(permission: string, setting: SitePermissionSetting): Promise<void> {
+    return this.window().setSitePermission(() => this.app.windows(), permission, setting);
+  }
+
+  deleteSiteData(): Promise<void> {
+    return this.window().deleteSiteData(() => this.app.windows());
   }
 
   runInTerminal(command: string): Promise<void> {

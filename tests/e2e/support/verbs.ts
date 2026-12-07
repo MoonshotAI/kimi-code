@@ -244,6 +244,8 @@ export const VERBS = {
   expectPageDialog: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_BROWSER, checksInterface: true },
   answerPageDialog: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_BROWSER, checksInterface: false },
   closeBrowserTab: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_BROWSER, checksInterface: false },
+  setSitePermission: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_BROWSER, checksInterface: false },
+  deleteSiteData: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_BROWSER, checksInterface: false },
   runInTerminal: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_TERMINAL_PANEL, checksInterface: false },
   expectTerminal: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_TERMINAL_PANEL, checksInterface: true },
   closeTerminal: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_TERMINAL_PANEL, checksInterface: false },
@@ -472,6 +474,8 @@ export type WindowSize = 'normal' | 'narrow';
 
 export type BrowserControl = 'on' | 'off';
 export type PageDialogAnswerer = 'agent' | 'user';
+
+export type SitePermissionSetting = 'Ask' | 'Allow' | 'Block';
 export type PlanModeState = 'on' | 'off';
 export type GoalAction = 'pause' | 'resume' | 'cancel';
 export type GoalState = 'active' | 'paused' | 'blocked' | 'none';
@@ -587,6 +591,8 @@ interface VerbSignatures {
   expectPageDialog(message: string, answerer: PageDialogAnswerer): Promise<void>;
   answerPageDialog(message: string, button: string): Promise<void>;
   closeBrowserTab(title: string): Promise<void>;
+  setSitePermission(permission: string, setting: SitePermissionSetting): Promise<void>;
+  deleteSiteData(): Promise<void>;
   runInTerminal(command: string): Promise<void>;
   expectTerminal(line: string): Promise<void>;
   runShell(command: string): Promise<void>;

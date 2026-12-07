@@ -1,6 +1,6 @@
 import { held, say } from '@moonshot-ai/testkit/model';
 
-import { BROWSER_PERMISSION, browse, browseUntil, browserElement, browserTab, expect, lastBrowserText, openBrowserPage, scenario, showsBrowserPage } from '../../support/scenario';
+import { BROWSER_PERMISSION, browse, browserElement, browserTab, expect, lastBrowserText, openBrowserPage, scenario, showsBrowserPage } from '../../support/scenario';
 
 const LEAVE_WARNING = 'Changes you made may not be saved';
 
@@ -15,17 +15,18 @@ scenario(
       browse('page.elements.snapshot', browserTab),
       (request) => browse('page.element.type_text', { ...browserElement(request, 'textbox', 'Draft'), text: 'Unsaved notes' }),
       browse('tab.go_back', browserTab),
-      (request) => held('asked-to-leave', browse('tab.get_state', browserTab(request))),
-      browseUntil(model, 'tab.get_state', showsBrowserPage('Save receipt'), say('You left the editor and the tab went back.')),
+      (request) => held('asked-to-leave', browse('tab.wait_for_load', { ...browserTab(request), state: 'complete' })),
+      say('You left the editor and the tab went back.'),
     );
     await product.send('Write a draft on the editor page, then go back.');
-    const asked = await model.hold('asked-to-leave').reached();
-    const refused = lastBrowserText(asked);
+    const refused = lastBrowserText(await model.hold('asked-to-leave').reached());
     expect(refused).toContain('operation: tab.go_back');
     expect(refused).toContain('ok: false');
     expect(refused).toMatch(/^ +dialog-[\w-]+,[\w-]+,beforeunload,.*,agent,/m);
     await product.expectPageDialog(LEAVE_WARNING, 'agent');
+    expect(site.shown).toEqual(['Save receipt', 'Draft editor']);
     await product.answerPageDialog(LEAVE_WARNING, 'Leave');
+    await expect.poll(() => site.shown).toEqual(['Save receipt', 'Draft editor', 'Save receipt']);
 
     model.hold('asked-to-leave').release();
     await product.waitIdle();

@@ -8,6 +8,7 @@ export interface BrowserSite {
   readonly cancels: number;
   readonly decisions: readonly string[];
   readonly feedback: number;
+  readonly shown: readonly string[];
   readonly waiting: number;
   release(): void;
   close(): Promise<void>;
@@ -69,9 +70,59 @@ const FORM_PAGE = `<!doctype html><html lang="en"><meta charset="utf-8"><title>F
 
 const SENT_PAGE = `<!doctype html><html lang="en"><meta charset="utf-8"><title>Feedback sent</title><h1>Feedback sent</h1></html>`;
 
+const PLACES_PAGE = `<!doctype html><html lang="en"><meta charset="utf-8"><title>Store finder</title>
+<h1>Store finder</h1>
+<button type="button" id="locate">Share location</button>
+<button type="button" id="screen">Share screen</button>
+<button type="button" id="print">Print the list</button>
+<script>const report = (decision) => fetch('/decision', { method: 'POST', body: decision });
+document.getElementById('locate').addEventListener('click', () => {
+  navigator.geolocation.getCurrentPosition(() => report('Location shared'), (error) => report('Location error ' + error.code));
+});
+document.getElementById('screen').addEventListener('click', () => {
+  navigator.mediaDevices.getDisplayMedia({ video: true }).then(() => report('Screen shared'), (error) => report('Screen sharing failed: ' + error.name));
+});
+document.getElementById('print').addEventListener('click', () => {
+  window.print();
+  report('Print returned');
+});
+</script></html>`;
+
+const PROBE_PAGE = `<!doctype html><html lang="en"><meta charset="utf-8"><title>Permission probe</title>
+<h1>Permission probe</h1>
+<button type="button" id="store">Store site data</button>
+<button type="button" id="ask">Ask for permissions</button>
+<script>const report = (decision) => fetch('/decision', { method: 'POST', body: decision });
+navigator.permissions.query({ name: 'geolocation' }).then((location) => report(
+  'notifications ' + Notification.permission + ', location ' + location.state + ', cookie "' + document.cookie + '", stored ' + localStorage.getItem('draft'),
+));
+document.getElementById('store').addEventListener('click', () => {
+  document.cookie = 'crew=seven; max-age=3600; path=/';
+  localStorage.setItem('draft', 'centrifuge seal');
+  report('Site data stored');
+});
+document.getElementById('ask').addEventListener('click', async () => {
+  const notifications = await Notification.requestPermission();
+  navigator.geolocation.getCurrentPosition(
+    () => report('asked: notifications ' + notifications + ', location shared'),
+    (error) => report('asked: notifications ' + notifications + ', location error ' + error.code),
+  );
+});
+</script></html>`;
+
+const MEMBERS_PAGE = `<!doctype html><html lang="en"><meta charset="utf-8"><title>Members only</title><h1>401 Members only</h1></html>`;
+
 const PAGES: Readonly<Record<string, string>> = {
   '/save': SAVE_PAGE, '/upload': UPLOAD_PAGE, '/desk': DESK_PAGE, '/editor': EDITOR_PAGE, '/next': NEXT_PAGE, '/form': FORM_PAGE,
+  '/places': PLACES_PAGE, '/probe': PROBE_PAGE,
 };
+
+const SHOWN = `<script>addEventListener('pageshow', () => navigator.sendBeacon('/shown', document.title));</script>`;
+
+function html(response: ServerResponse, status: number, page: string, headers: Readonly<Record<string, string>> = {}): void {
+  response.writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', ...headers });
+  response.end(page.replace('</html>', `${SHOWN}</html>`));
+}
 
 function readBody(request: NodeJS.ReadableStream): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -88,13 +139,20 @@ export async function startBrowserSite(): Promise<BrowserSite> {
   let feedback = 0;
   const files: string[] = [];
   const decisions: string[] = [];
+  const shown: string[] = [];
   const waiting: ServerResponse[] = [];
   const server = createServer((request, response) => {
     const path = new URL(request.url ?? '/', 'http://127.0.0.1').pathname;
     const page = request.method === 'GET' ? PAGES[path] : undefined;
-    if (page !== undefined) {
-      response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
-      response.end(page);
+    if (request.method === 'GET' && path === '/members') {
+      html(response, 401, MEMBERS_PAGE, { 'www-authenticate': 'Basic realm="Members"' });
+    } else if (page !== undefined) {
+      html(response, 200, page);
+    } else if (request.method === 'POST' && path === '/shown') {
+      void readBody(request).then((title) => {
+        shown.push(title);
+        response.writeHead(204).end();
+      });
     } else if (request.method === 'POST' && path === '/save') {
       saves += 1;
       response.writeHead(204).end();
@@ -103,8 +161,7 @@ export async function startBrowserSite(): Promise<BrowserSite> {
       response.writeHead(204).end();
     } else if (request.method === 'POST' && path === '/feedback') {
       feedback += 1;
-      response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
-      response.end(SENT_PAGE);
+      html(response, 200, SENT_PAGE);
     } else if (request.method === 'POST' && path === '/later') {
       waiting.push(response);
     } else if (request.method === 'POST' && path === '/decision') {
@@ -138,6 +195,7 @@ export async function startBrowserSite(): Promise<BrowserSite> {
     get cancels() { return cancels; },
     get decisions() { return [...decisions]; },
     get feedback() { return feedback; },
+    get shown() { return [...shown]; },
     get waiting() { return waiting.length; },
     release() {
       for (const response of waiting.splice(0)) response.writeHead(204).end();

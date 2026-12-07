@@ -27,7 +27,7 @@ import {
   type WaitOutcome,
   type TaskStatus,
   type TerminalCloseAnswer,
-  type PageDialogAnswerer,
+  type PageDialogAnswerer, type SitePermissionSetting,
   type TodoItem,
   type ApprovalToolName,
   type ApproveOptions,
@@ -222,6 +222,10 @@ const CLOSE_RUNNING_TERMINALS = 'Close running terminals?';
 const TERMINAL_CLOSE_CHOICES: { readonly [A in TerminalCloseAnswer]: string } = { cancel: 'Cancel', terminate: 'Terminate and close' };
 const ADD_TO_CHAT = 'Add to chat';
 const BROWSER_OVERLAY = 'app://renderer/browser-overlay.html';
+const BROWSER_REGION = 'Browser';
+const SITE_INFORMATION = 'Site information';
+const DELETE_SITE_DATA = 'Delete site data';
+const DELETE_SITE_DATA_QUESTION = 'Delete cookies and local data for';
 const AGENT_MARK = /^Agent /;
 const ABOUT_SETTINGS = 'About';
 const TERMINAL_SCREEN_READER = 'Terminal screen reader support';
@@ -2359,6 +2363,58 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     }
     await this.press(verb, CLOSE_TAB, this.panelTabClose(tab));
     await this.wait(`the tab ${JSON.stringify(title)} to close`, async () => ((await tab.count()) === 0 ? true : undefined));
+  }
+
+  async setSitePermission(pages: () => readonly Page[], permission: string, setting: SitePermissionSetting): Promise<void> {
+    const verb = `setSitePermission(${JSON.stringify(permission)}, ${JSON.stringify(setting)})`;
+    const menu = await this.openSiteMenu(pages, verb);
+    const group = menu.getByRole('group', { name: permission, exact: true });
+    if ((await group.count()) !== 1) {
+      const offered = await menu.getByRole('group').evaluateAll((elements) => elements.map((element) => element.getAttribute('aria-label') ?? element.textContent?.trim() ?? ''));
+      await this.closeSiteMenu(menu);
+      throw new Error(`${verb} found no ${JSON.stringify(permission)} choice in the site information menu; it offers ${JSON.stringify(offered)}.\n${await this.describe()}`);
+    }
+    const choice = group.getByRole('tab', { name: setting, exact: true });
+    if ((await choice.getAttribute('aria-selected')) === 'true') {
+      await this.closeSiteMenu(menu);
+      throw new Error(`${verb} found ${JSON.stringify(permission)} already set to ${JSON.stringify(setting)}; nothing was changed.\n${await this.describe()}`);
+    }
+    await this.press(verb, setting, choice);
+    await this.wait(`${JSON.stringify(permission)} to show ${JSON.stringify(setting)} as chosen`, async () => ((await choice.getAttribute('aria-selected')) === 'true' ? true : undefined));
+    await this.closeSiteMenu(menu);
+  }
+
+  async deleteSiteData(pages: () => readonly Page[]): Promise<void> {
+    const verb = 'deleteSiteData()';
+    const menu = await this.openSiteMenu(pages, verb);
+    await this.press(verb, DELETE_SITE_DATA, menu.getByRole('menuitem', { name: DELETE_SITE_DATA, exact: true }));
+    const question = menu.page().getByRole('dialog').filter({ hasText: DELETE_SITE_DATA_QUESTION });
+    await this.wait('the product to ask before deleting the site data', async () => ((await question.isVisible()) ? true : undefined));
+    await this.press(verb, DELETE_SITE_DATA, question.getByRole('button', { name: DELETE_SITE_DATA, exact: true }));
+    await this.wait('the delete question to close', async () => ((await question.isVisible()) ? undefined : true));
+    await this.closeSiteMenu(menu);
+  }
+
+  private async openSiteMenu(pages: () => readonly Page[], verb: string): Promise<Locator> {
+    const button = this.page.getByRole('region', { name: BROWSER_REGION, exact: true }).getByRole('button', { name: SITE_INFORMATION, exact: true });
+    if ((await button.count()) !== 1 || !(await button.isEnabled())) {
+      throw new Error(`${verb} needs a web page open in the browser panel, but the panel has no enabled ${JSON.stringify(SITE_INFORMATION)} button.\n${await this.describe()}`);
+    }
+    await this.press(verb, SITE_INFORMATION, button);
+    return this.wait('the site information menu to open', async () => {
+      for (const page of pages()) {
+        if (page.isClosed() || !page.url().startsWith(BROWSER_OVERLAY)) continue;
+        const menu = page.getByRole('menu');
+        if ((await menu.count()) === 1 && (await menu.isVisible())) return menu;
+      }
+      return undefined;
+    });
+  }
+
+  private async closeSiteMenu(menu: Locator): Promise<void> {
+    if (!(await menu.isVisible())) return;
+    await menu.page().keyboard.press('Escape');
+    await this.wait('the site information menu to close', async () => ((await menu.isVisible()) ? undefined : true));
   }
 
   private async pageDialog(pages: () => readonly Page[], message: string): Promise<Locator | undefined> {

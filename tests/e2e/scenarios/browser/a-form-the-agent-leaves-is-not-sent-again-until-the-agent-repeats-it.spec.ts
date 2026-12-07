@@ -1,6 +1,6 @@
 import { held, say } from '@moonshot-ai/testkit/model';
 
-import { BROWSER_PERMISSION, browse, browseUntil, browserDialog, browserElement, browserTab, expect, lastBrowserText, openBrowserPage, scenario, showsBrowserPage } from '../../support/scenario';
+import { BROWSER_PERMISSION, browse, browserDialog, browserElement, browserTab, expect, openBrowserPage, scenario, showsBrowserPage } from '../../support/scenario';
 
 const REPEAT_FORM = 'This page was submitting a form. After you choose Leave, submit it again.';
 
@@ -14,23 +14,22 @@ scenario(
       (request) => browse('page.element.type_text', { ...browserElement(request, 'textbox', 'Comment'), text: 'Looks good' }),
       browse('page.elements.snapshot', browserTab),
       (request) => browse('page.element.click', browserElement(request, 'button', 'Send feedback')),
-      browseUntil(
-        model,
-        'tab.get_state',
-        (text) => /^ +dialog-[\w-]+,[\w-]+,beforeunload,/m.test(text),
-        (request) => held('asked-to-leave', browse('page.dialog.respond', { ...browserDialog(request, 'beforeunload'), accept: true })),
-        browse('page.elements.snapshot', browserTab),
-        (request) => browse('page.element.click', browserElement(request, 'button', 'Send feedback')),
-        browseUntil(model, 'tab.get_state', showsBrowserPage('Feedback sent'), say('Your feedback is sent.')),
-      ),
+      (request) => held('asked-to-leave', browse('page.dialog.get', browserTab(request))),
+      (request) => browse('page.dialog.respond', { ...browserDialog(request, 'beforeunload'), accept: true }),
+      browse('page.elements.snapshot', browserTab),
+      (request) => browse('page.element.click', browserElement(request, 'button', 'Send feedback')),
+      (request) => held('sent-again', browse('tab.wait_for_load', { ...browserTab(request), state: 'complete' })),
+      say('Your feedback is sent.'),
     );
     await product.send('Send "Looks good" on the feedback form.');
-    const asked = await model.hold('asked-to-leave').reached();
-    expect(lastBrowserText(asked)).toMatch(/^ +dialog-[\w-]+,[\w-]+,beforeunload,.*,agent,/m);
+    await model.hold('asked-to-leave').reached();
     await product.expectPageDialog(REPEAT_FORM, 'agent');
     expect(site.feedback).toBe(0);
 
     model.hold('asked-to-leave').release();
+    await model.hold('sent-again').reached();
+    await expect.poll(() => site.shown).toEqual(['Feedback form', 'Feedback sent']);
+    model.hold('sent-again').release();
     await product.waitIdle();
     const results = model.requests('main').map((request) => request.texts('tool').at(-1) ?? '');
     const left = results.find((text) => text.includes('operation: page.dialog.respond'))!;

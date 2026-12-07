@@ -61,23 +61,6 @@ export function showsBrowserPage(title: string): (text: string) => boolean {
   return (text) => titled.test(text) && /^ {2}loading: false\r?$/m.test(text);
 }
 
-export function browseUntil(model: FakeModel, operation: string, done: (text: string) => boolean, ...then: readonly [Step, ...Step[]]): StepFactory {
-  let started: number | undefined;
-  const poll: StepFactory = (request, context) => {
-    const text = lastBrowserText(request);
-    if (started !== undefined && done(text)) {
-      const [next, ...rest] = then;
-      model.script(...rest);
-      return typeof next === 'function' ? next(request, context) : next;
-    }
-    started ??= Date.now();
-    if (Date.now() - started >= TIMEOUTS.wait) throw new Error(`${operation} never showed the expected state; last browser tool text: ${JSON.stringify(text)}`);
-    model.script(poll);
-    return browse(operation, browserTab(request));
-  };
-  return poll;
-}
-
 export function uploadBrowserFile(model: FakeModel, file: string, ...then: readonly Step[]): Step[] {
   let started = 0;
   const chooser: StepFactory = (request) => {

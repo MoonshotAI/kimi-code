@@ -1,6 +1,6 @@
 # 内置浏览器
 
-agent 控制 Desktop 内置浏览器时用户守得住的边界：用户接管之后，本回合的下一次浏览器操作必须被拒绝；工作区外的文件只有用户明确允许一次，页面才能收到；网页弹出的对话框用户看得到、谁在回答一目了然，用户的回答原样到达页面、也告诉 agent，agent 没看到的变化在下一回合补上一次；有未保存编辑的页面不让走时，要等 agent 或用户选 Stay 或 Leave，Stay 留住编辑，Leave 才离开，被拦下的表单不会自己重发。场景都从暂停的旧 Desktop E2E 迁来（#6069、#PR4），只在有内置浏览器的 Desktop 上跑。
+agent 控制 Desktop 内置浏览器时用户守得住的边界：用户接管之后，本回合的下一次浏览器操作必须被拒绝；工作区外的文件只有用户明确允许一次，页面才能收到；网页弹出的对话框用户看得到、谁在回答一目了然，用户的回答原样到达页面、也告诉 agent，agent 没看到的变化在下一回合补上一次；有未保存编辑的页面不让走时，要等 agent 或用户选 Stay 或 Leave，Stay 留住编辑，Leave 才离开，被拦下的表单不会自己重发；网站要权限时只有用户能答，agent 收到 `WAITING_FOR_USER`；屏幕共享、打印、HTTP 登录对 agent 一律拒绝并各告诉它一次；用户在地址栏改的站点权限、删掉的站点数据，页面真的拿到，重启后不变。场景都从暂停的旧 Desktop E2E 迁来（#6069、#PR4），只在有内置浏览器的 Desktop 上跑。
 
 三类断言（契约、现状、造景）的含义见 [`tests/e2e/README.md`](../../README.md)。
 
@@ -17,6 +17,9 @@ agent 控制 Desktop 内置浏览器时用户守得住的边界：用户接管�
 | `leaving-an-edited-page-waits-and-stay-keeps-the-edits` | agent 在有未保存编辑的页面上导航，工具结果说导航没发生、有一个待回答的离开对话框；用户看得到它标着 agent、写着要去的地址；agent 选 Stay 后还在原页面、编辑还在，再导航一次选 Leave 才真的到了下一页 | #PR4 | 契约：离开前必须有人回答，Stay 不丢编辑，Leave 才离开并重做导航。现状：对话框里的 `Next page: 地址` 文案；标签状态 `loading: false` 且标题是目标页才算到了（刚接受时 url 已变、页面还没加载）。造景：测试站点的 `/editor` 和 `/next` |
 | `the-user-leaves-an-edited-page-for-the-agent-and-going-back-finishes` | agent 在有编辑的页面上后退被拦，用户在浮层里替 agent 点 `Leave`，标签随后退回上一页，agent 的结果里记着「用户离开」 | #PR4 | 契约：用户的 Leave 让被拦的历史后退真的完成，agent 知道是用户答的。现状：离开对话框的 `Changes you made may not be saved` 文案和 `Leave` 按钮。造景：`/save` → `/editor` 两页的历史 |
 | `a-form-the-agent-leaves-is-not-sent-again-until-the-agent-repeats-it` | agent 提交有编辑的 POST 表单被离开对话框拦下，用户看得到「选 Leave 后要重新提交」的说明；agent 选 Leave 后表单不会自己重发、内容还在，工具结果提示要重做；agent 再点一次提交，服务端恰好收到一次 | #PR4 | 契约：POST 表单不被产品自动重发，重做后只到一次，不会重复提交数据。现状：`Leaving the page is allowed now; repeat the action that navigates away.` 提示。造景：`/form` 表单，站点服务端计数 |
+| `a-site-permission-prompt-waits-for-the-user-and-block-reaches-the-page` | agent 点了会请求定位的按钮，浮层弹出「Allow 站点 to use Location?」、没有 agent 标记；agent 接下来点页面被拒绝（`WAITING_FOR_USER`，说明在等网站权限提示），只读的快照照常可用；用户点 `Block` 后页面收到权限被拒（错误码 1），agent 接着能操作 | #PR4 | 契约：网站权限只有用户能给，agent 不能替用户答，也不能在等的时候操作页面。现状：`WAITING_FOR_USER` 的提示文字带 `site permission prompt (location)`。造景：测试站点的 `/places`，页面把结果报给站点服务端 |
+| `screen-sharing-sign-in-and-printing-are-refused-and-the-agent-is-told` | 页面在 agent 控制下调用打印、请求屏幕共享、打开要 HTTP Basic 登录的页面：打印被挡住、页面照常往下走，屏幕共享被拒（`NotAllowedError`），登录被取消、显示 401 页；agent 的工具结果里三条说明各出现恰好一次 | #PR4 | 契约：内置浏览器不支持的请求不会卡住页面，也不会悄悄失败，agent 都知道。现状：三条说明的原文。造景：`/places` 和 `/members`；场景停住模型，等站点收到页面上报或页面显示后再放行，不靠模型反复读状态 |
+| `site-permissions-and-deleted-site-data-reach-the-page-and-survive-a-restart` | 用户在地址栏的站点信息里把通知设成 `Allow`、定位设成 `Block`，页面重新加载后通知已授权、请求定位立即被拒且不弹提示；用户删除站点数据后页面重新加载，cookie 和本地存储没了、两个权限还在；重启后再开这个页面，结果一样 | #PR4 | 契约：用户的站点设置真的作用在页面上，删数据不动权限，重启不丢。现状：「询问」和「阻止」在 `permissions.query` 里都是 `denied`，所以靠真去请求来区分；删数据后面板会自动重新加载这个站点的页面。造景：`/probe` 页把权限、cookie、本地存储报给站点服务端 |
 
 ## 不在这里
 
@@ -29,6 +32,11 @@ agent 控制 Desktop 内置浏览器时用户守得住的边界：用户接管�
 - 关掉标签后浮层里的对话框也不见了：新 E2E 只查 agent 被拒绝，对话框随页面一起消失由 `browser-dialogs.test.ts` 的 `forgets the notices and history of a closed tab` 守着。
 - 下拉框改选时弹出的 alert 和「操作可能在回答后才生效」的提示、改选卡住后报 `ACTION_UNDETERMINED`：旧用例靠页面忙等 17 秒跨过产品超时，时间不确定；提示文字由 `browser-automation.test.ts` 守着，超时由 `browser-page.test.ts` 用假时钟守着。
 - 弹出窗口里的导航被离开对话框拦下、Leave 后重做，以及用户拒绝后不重做：`browser-view.test.ts` 的 `replays a popup navigation after leaving is confirmed and asks to repeat unknown or form navigations` 等用例。
+- 定位选 `Allow once` 后页面拿到坐标：要用 CDP 伪造坐标，新 E2E 不往产品里注入；`Allow once` 只对这个标签生效由 `browser-sites.test.ts` 的 `queues an unset permission without a native modal and scopes allow-once to its tab` 守着，这里用 `Block` 守住「用户的回答到达页面」。
+- 屏幕共享被拒后控制工具栏上的记录角标和「自动处理」的记录文案：角标计数和自动处理记录的渲染由 `browser-control-dialogs.test.ts` 守着（用下载记录造景）。
+- 控制交还用户时页面打开的文件系统选择器被吞、提示用户重试：要故意让主进程的 CDP 调用失败才能造出来，由 `browser-page-dialogs.test.ts` 守着。
+- 站点设置页（`Site settings`）里列出站点、把定位改回 `Ask`：由本组迁移时新增的 `apps/desktop/tests/renderer/browser-sites-panel.test.ts` 守着；站点菜单里的系统权限提示、删除后显示清空的站点由 `browser-site-info.test.ts` 守着，选择按规范化的站点保存由 `browser-sites.test.ts` 的 `persists permission choices by canonical origin` 守着；新 E2E 只看页面真正拿到的权限和数据。
+- 下载（`apps/desktop/e2e/downloads-and-print.spec.ts` 仍留着）：macOS 上 Electron 不认测试设的 `HOME`，agent 下载会写进开发者真实的下载目录；换目录只能走原生选择框，新 E2E 不给原生对话框注入回答。落盘、上限、归属、残片清理由 `browser-view.test.ts` 守着。打印被拒在上面的场景里。
 
 ## 红了先看
 

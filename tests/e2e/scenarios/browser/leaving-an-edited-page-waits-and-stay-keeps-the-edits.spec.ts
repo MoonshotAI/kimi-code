@@ -1,6 +1,6 @@
 import { held, say } from '@moonshot-ai/testkit/model';
 
-import { BROWSER_PERMISSION, browse, browseUntil, browserDialog, browserElement, browserTab, expect, lastBrowserText, openBrowserPage, scenario, showsBrowserPage } from '../../support/scenario';
+import { BROWSER_PERMISSION, browse, browserDialog, browserElement, browserTab, expect, lastBrowserText, openBrowserPage, scenario, showsBrowserPage } from '../../support/scenario';
 
 scenario(
   'shows the user where the agent wants to go when an edited page refuses to leave, keeps the edits when the agent stays, and goes there only when the agent leaves',
@@ -16,14 +16,14 @@ scenario(
       browse('page.elements.snapshot', browserTab),
       (request) => browse('tab.navigate', { ...browserTab(request), url: next }),
       (request) => browse('page.dialog.respond', { ...browserDialog(request, 'beforeunload'), accept: true }),
-      browseUntil(model, 'tab.get_state', showsBrowserPage('Next page'), say('You are on the next page now.')),
+      browse('tab.wait_for_load', (request) => ({ ...browserTab(request), state: 'complete' })),
+      say('You are on the next page now.'),
     );
     await product.send('Write a draft on the editor page, then try to go to the next page.');
-    const asked = await model.hold('asked-to-leave').reached();
-    const refused = lastBrowserText(asked);
+    const refused = lastBrowserText(await model.hold('asked-to-leave').reached());
     expect(refused).toContain('operation: tab.navigate');
     expect(refused).toContain('ok: false');
-    expect(refused).toMatch(/^ +dialog-[\w-]+,[\w-]+,beforeunload,/m);
+    expect(refused).toMatch(/^ +dialog-[\w-]+,[\w-]+,beforeunload,.*,agent,/m);
     await product.expectPageDialog(`Next page: ${next}`, 'agent');
 
     model.hold('asked-to-leave').release();
@@ -37,6 +37,7 @@ scenario(
     const kept = results.filter((text) => text.includes('operation: page.elements.snapshot')).at(-1)!;
     expect(kept).toMatch(/^ +e\d+,textbox,Draft,[^,]*,Unsaved notes,/m);
     expect(showsBrowserPage('Next page')(results.at(-1)!)).toBe(true);
+    expect(site.shown).toEqual(['Draft editor', 'Next page']);
     await product.expectReply('You are on the next page now.');
   },
 );

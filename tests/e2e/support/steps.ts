@@ -142,6 +142,8 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   expectPageDialog: (message, answerer) => `检查内置浏览器弹出了写着${quote(message)}的网页对话框，${answerer === 'agent' ? '标着由 agent 回答' : '没有 agent 的标记，由用户回答'}`,
   answerPageDialog: (message, button) => `用户在写着${quote(message)}的网页对话框里点「${button}」`,
   closeBrowserTab: (title) => `用户关掉内置浏览器里标题为${quote(title)}的标签`,
+  setSitePermission: (permission, setting) => `用户在地址栏的站点信息里把「${permission}」设成「${setting}」`,
+  deleteSiteData: () => '用户在地址栏的站点信息里删除这个站点的数据',
   setPlanMode: (state) => (state === 'on' ? '用户打开计划模式' : '用户关掉计划模式'),
   btw: (question, reply) => `用户用 /btw 问旁路问题${quote(question)}，看到旁路回答${quote(reply)}后回到主对话`,
   startGoal: (objective) => `用户开始一个目标${quote(objective)}`,
