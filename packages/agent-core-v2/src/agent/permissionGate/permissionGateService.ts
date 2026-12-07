@@ -11,9 +11,9 @@ import type { PermissionData } from '#/agent/permissionPolicy/types';
 import { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { legacyExecutionContext, legacyStartingDecision } from '#/agent/toolExecutor/legacyHooks';
+import { runLegacyStarting } from '#/agent/toolExecutor/legacyHooks';
 import type {
-  BeforeExecuteDecision,
+  BeforeToolExecuteEvent,
   ResolvedToolExecutionHookContext,
 } from '#/agent/toolExecutor/toolHooks';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
@@ -35,10 +35,7 @@ export class AgentPermissionGate extends Service implements IAgentPermissionGate
     super();
     this._register(toolExecutor.registerHook({
       permitting: async (context) => {
-        const decision = legacyStartingDecision(
-          context,
-          await this.adjudicate(legacyExecutionContext(context)),
-        );
+        const decision = await runLegacyStarting(context, (event) => this.adjudicate(event));
         return decision !== undefined && 'skipPermitting' in decision ? undefined : decision;
       },
     }));
@@ -58,24 +55,42 @@ export class AgentPermissionGate extends Service implements IAgentPermissionGate
     });
   }
 
-  private async adjudicate(
-    context: ResolvedToolExecutionHookContext,
-  ): Promise<BeforeExecuteDecision | undefined> {
-    const evaluation = await this.policyService.evaluate(context);
-    if (evaluation === undefined) return undefined;
-    const reviewed = await this.reviewer?.(context, evaluation);
-    if (reviewed !== undefined) {
-      this.trackPolicyDecision(context, reviewed);
-      return this.toolApproval.resolvePermissionResolution(reviewed.result, context, reviewed.policyName);
+  private async adjudicate(event: BeforeToolExecuteEvent): Promise<void> {
+    const evaluation = await this.policyService.evaluate(event);
+    if (evaluation === undefined) return;
+    const reviewer = this.reviewer;
+    if (reviewer !== undefined) {
+      event.waitUntil(async () => {
+        const reviewed = await reviewer(event, evaluation);
+        if (reviewed !== undefined) {
+          this.trackPolicyDecision(event, reviewed);
+          return this.toolApproval.resolvePermissionResolution(reviewed.result, event, reviewed.policyName);
+        }
+        this.trackPolicyDecision(event, evaluation);
+        const { result, policyName } = evaluation;
+        if (result.kind === 'ask') return this.toolApproval.requestToolApproval(event, result, policyName);
+        if (result.kind === 'approve') {
+          return result.executionMetadata === undefined ? undefined : { executionMetadata: result.executionMetadata };
+        }
+        const resolved = await this.toolApproval.resolvePermissionResolution(result, event, policyName);
+        return resolved?.veto === undefined ? undefined : { veto: resolved.veto };
+      });
+      return;
     }
-    this.trackPolicyDecision(context, evaluation);
+    this.trackPolicyDecision(event, evaluation);
     const { result, policyName } = evaluation;
-    if (result.kind === 'ask') return this.toolApproval.requestToolApproval(context, result, policyName);
-    if (result.kind === 'approve') {
-      return result.executionMetadata === undefined ? undefined : { executionMetadata: result.executionMetadata };
+    if (result.kind === 'ask') {
+      event.waitUntil(() => this.toolApproval.requestToolApproval(event, result, policyName));
+      return;
     }
-    const resolved = await this.toolApproval.resolvePermissionResolution(result, context, policyName);
-    return resolved?.veto === undefined ? undefined : { veto: resolved.veto };
+    if (result.kind === 'approve') {
+      event.pass(result.executionMetadata);
+      return;
+    }
+    const resolved = await this.toolApproval.resolvePermissionResolution(result, event, policyName);
+    if (resolved?.veto !== undefined) {
+      event.veto(resolved.veto);
+    }
   }
 
   private trackPolicyDecision(

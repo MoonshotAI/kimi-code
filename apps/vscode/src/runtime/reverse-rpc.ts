@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 
-import {
-  formatApprovalReviewTitle,
-  type ApprovalRequest,
-  type ApprovalResponse as CoreApprovalResponse,
-  type QuestionRequest,
-  type QuestionResult,
+import { formatApprovalReviewTitle } from "@moonshot-ai/kimi-code-sdk/lite";
+import type {
+  ApprovalRequest,
+  ApprovalResponse as CoreApprovalResponse,
+  QuestionRequest,
+  QuestionResult,
 } from "@moonshot-ai/kimi-code-sdk";
 
 import type { ApprovalResponse, QuestionRequest as LegacyQuestionRequest } from "../../shared/legacy-sdk";
