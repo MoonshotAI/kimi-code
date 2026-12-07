@@ -7876,4 +7876,105 @@ describe('server-v2 worktree inventory', () => {
       expect(repoCalls()).toBe(2);
     },
   );
+
+  it('relists a TTL-cached repository when an external worktree registers during a slow second-pass source probe', async () => {
+    const repo = await createRepo('ttl-second-pass-repo');
+    const first = join(fixture.scratch, 'ttl-second-pass-first');
+    const added = join(fixture.scratch, 'ttl-second-pass-added');
+    gitOutput(repo, 'worktree', 'add', '-q', '-b', 'ttl-second-pass-first', first);
+    const workspace = await post<{ id: string }>('/workspaces', { root: repo, name: 'ttl-second-pass' });
+    expect(workspace.code).toBe(0);
+
+    const { worktrees, listWorktrees } = scopedWorktrees([workspace.data.id]);
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const listSpy = vi.spyOn(service, 'list');
+    const inventoryProto = WorktreeInventory.prototype as unknown as {
+      repoCacheGenerationStable(
+        ref: { key: string; listDir: string; controlDir: string; sourceStamp: string },
+        cached: unknown,
+        sourceStamp: string,
+      ): Promise<boolean>;
+      worktreeRegistryStamp(controlDir: string): Promise<string>;
+      sourceMarkerStamp(checkoutRoot: string, controlDir?: string, linkedMainDir?: string): Promise<string>;
+    };
+    const originalStable = inventoryProto.repoCacheGenerationStable;
+    const originalRegistryStamp = inventoryProto.worktreeRegistryStamp;
+    const originalSourceStamp = inventoryProto.sourceMarkerStamp;
+    let insideStable = 0;
+    let armed = false;
+    let registryCalls = 0;
+    const secondRegistrySampled = withResolvers();
+    const secondSourceHeld = withResolvers();
+    const releaseSecondSource = withResolvers();
+    const stableSpy = vi
+      .spyOn(inventoryProto, 'repoCacheGenerationStable')
+      .mockImplementation(async function (this: WorktreeInventory, ref, cached, sourceStamp) {
+        if (this !== worktrees.inventory) return originalStable.call(this, ref, cached, sourceStamp);
+        insideStable += 1;
+        try {
+          return await originalStable.call(this, ref, cached, sourceStamp);
+        } finally {
+          insideStable -= 1;
+        }
+      });
+    const registrySpy = vi
+      .spyOn(inventoryProto, 'worktreeRegistryStamp')
+      .mockImplementation(async function (this: WorktreeInventory, controlDir) {
+        const tracked = armed && this === worktrees.inventory && insideStable > 0;
+        const callIndex = tracked ? ++registryCalls : 0;
+        const stamp = await originalRegistryStamp.call(this, controlDir);
+        if (callIndex === 2) secondRegistrySampled.resolve();
+        return stamp;
+      });
+    const sourceSpy = vi
+      .spyOn(inventoryProto, 'sourceMarkerStamp')
+      .mockImplementation(async function (this: WorktreeInventory, checkoutRoot, controlDir, linkedMainDir) {
+        const hold = armed && this === worktrees.inventory && insideStable > 0 && registryCalls === 2;
+        const stamp = await originalSourceStamp.call(this, checkoutRoot, controlDir, linkedMainDir);
+        if (hold) {
+          armed = false;
+          await secondRegistrySampled.promise;
+          secondSourceHeld.resolve();
+          await releaseSecondSource.promise;
+        }
+        return stamp;
+      });
+    const realNow = Date.now.bind(Date);
+    let offset = 870_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(() => {
+      armed = false;
+      secondRegistrySampled.resolve();
+      releaseSecondSource.resolve();
+      sourceSpy.mockRestore();
+      registrySpy.mockRestore();
+      stableSpy.mockRestore();
+      listSpy.mockRestore();
+      clock.mockRestore();
+    });
+    const paths = async (): Promise<string[]> =>
+      (await listWorktrees()).items
+        .filter((item) => item.repo_root === slashPathOf(repo))
+        .map((item) => item.path)
+        .toSorted();
+    const repoCalls = () => listSpy.mock.calls.filter(([cwd]) => resolve(cwd) === resolve(repo)).length;
+
+    expect(await paths()).toEqual([slashPathOf(first)]);
+    expect(repoCalls()).toBe(1);
+
+    armed = true;
+    offset = 870_500;
+    const pending = paths();
+    pending.catch(() => undefined);
+    await secondSourceHeld.promise;
+    gitOutput(repo, 'worktree', 'add', '-q', '-b', 'ttl-second-pass-added', added);
+    releaseSecondSource.resolve();
+
+    expect(await pending).toEqual([slashPathOf(first), slashPathOf(added)].toSorted());
+    expect(repoCalls()).toBe(2);
+
+    offset = 871_000;
+    expect(await paths()).toEqual([slashPathOf(first), slashPathOf(added)].toSorted());
+    expect(repoCalls()).toBe(2);
+  });
 });
