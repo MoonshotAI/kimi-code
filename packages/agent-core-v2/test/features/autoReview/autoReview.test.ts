@@ -25,6 +25,7 @@ import {
   autoReviewCallDecisionsKey,
   type AutoReviewAncestry,
 } from '#/features/autoReview/autoReviewEvents';
+import { resolveAutoReview } from '#/features/autoReview/autoReviewGate';
 import { AUTO_REVIEW_SECTION } from '#/features/autoReview/configSection';
 import {
   buildReviewMessages,
@@ -693,6 +694,7 @@ describe('AutoReviewService', () => {
   let gitStatusAt: ((cwd: string) => Promise<FsGitStatusResponse>) | undefined;
   let recorded: AutoReviewAncestry[];
   let warnings: WarningIssued[];
+  let ownCallDecisions: Record<string, ReviewCallDecision>;
   let sentInputs: SessionReviewInput[];
   let runSessionReview: (input: SessionReviewInput) => Promise<AutoReviewOutcome>;
   let resolveLoopModel: () => { readonly modelAlias: string };
@@ -709,6 +711,7 @@ describe('AutoReviewService', () => {
     gitStatusAt = undefined;
     recorded = [];
     warnings = [];
+    ownCallDecisions = { mkdir: { decision: 'approved' } };
     sentInputs = [];
     runSessionReview = async () => ({ decision: 'allow', risk: 'low' });
     resolveLoopModel = () => ({ modelAlias: 'loop-model' });
@@ -730,7 +733,7 @@ describe('AutoReviewService', () => {
     let onDidRestore: ((ctx: unknown, next: () => Promise<void>) => Promise<void>) | undefined;
     const states = {
       contributeState: () => toDisposable(() => {}),
-      get: (key: unknown) => (key === autoReviewAncestryKey ? ancestry : { mkdir: { decision: 'approved' } }),
+      get: (key: unknown) => (key === autoReviewAncestryKey ? ancestry : ownCallDecisions),
     } as unknown as IAgentStateService;
     const dispatcher = {
       hooks: {
@@ -939,6 +942,36 @@ describe('AutoReviewService', () => {
     runSessionReview = async () => ({ decision: 'failed', kind: 'config', reason: 'HTTP 401' });
     await main.review(reviewContext(), 'fallback-ask');
     expect(warnings).toHaveLength(2);
+  });
+
+  it('denies without re-reviewing when parallel call decisions change during review', async () => {
+    const main = await spawn({ agentId: 'main' });
+    runSessionReview = async () => {
+      ownCallDecisions = {
+        ...ownCallDecisions,
+        sibling: { decision: 'rejected', feedback: 'Do not push to main.' },
+      };
+      return { decision: 'allow', risk: 'low' };
+    };
+
+    const context = reviewContext({ command: 'git push origin main' });
+    const outcome = await main.review(context, 'fallback-ask');
+
+    expect(outcome).toEqual({
+      decision: 'deny',
+      risk: 'medium',
+      reason: 'Parallel approval state changed during review.',
+    });
+    expect(sentInputs).toHaveLength(1);
+    const resolved = resolveAutoReview(
+      context,
+      { policyName: 'auto-mode-approve', result: { kind: 'approve' } },
+      { kind: 'ask' },
+      outcome,
+      'auto',
+    );
+    expect(resolved.result.kind).toBe('deny');
+    expect(warnings).toHaveLength(0);
   });
 
   it('re-reviews once when authorization or cwd changes during review and fails when it changes again', async () => {
