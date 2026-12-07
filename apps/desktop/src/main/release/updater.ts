@@ -6,6 +6,7 @@ import { IPC } from '../ipc/ipc-channels';
 import { log } from '../diagnostics/log';
 import { fetchConfiguredUpdateChannel } from './configuredChannel';
 import { isPreviewVersion } from './release-channel';
+import { isPrPreviewActive } from './pr-preview-runtime';
 import { refreshServerRegion, serverRegionProfile, whenServerRegionSource } from '../server/region';
 import { isUpdateAutoDownloadEnabled, setUpdateAutoDownloadEnabled } from '../app/ui-state';
 import { markQuitting, sendToRenderer } from '../window/window-registry';
@@ -548,7 +549,7 @@ export async function fetchReleaseNotes(version: string): Promise<ReleaseNotes> 
 let controller: UpdateController | null = null;
 
 export function initAutoUpdater(restart: UpdateRestartDeps): void {
-  if (isPreviewVersion(app.getVersion())) {
+  if (isPreviewVersion(app.getVersion()) || isPrPreviewActive()) {
     return;
   }
   const versionChannel = updateChannelFromVersion(app.getVersion());

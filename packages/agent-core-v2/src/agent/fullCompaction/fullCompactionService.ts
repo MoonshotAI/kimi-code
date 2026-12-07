@@ -35,7 +35,7 @@ import {
   errorFromLlmMessage,
   isLlmErrorMessage,
   isRetryableGenerateError,
-} from '#/provider-catalog/errors';
+} from '#/features/providerCatalog/catalog/errors';
 import { createUserMessage, type Message } from '@moonshot-ai/core/llm/message';
 import { emptyUsage, grandTotal, inputTotal, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { IEventBus } from '#/app/event/eventBus';

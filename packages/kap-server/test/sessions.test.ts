@@ -69,6 +69,7 @@ import {
   IProjectInstanceManager,
   IProjectService,
   MAIN_AGENT_ID,
+  SESSION_INDEX_STORE_FILE,
   closeSessionById,
   getLiveSessionById,
   resumeSessionById,
@@ -95,9 +96,10 @@ import { ConversationFeed } from '../src/services/conversation/conversationFeed'
 import { type RunningServer, startServer } from '../src/start';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 import { authHeaders } from './helpers/auth';
+import { PRODUCT_DEFAULT_READ_MODEL, settleSessionIndexReadModel } from './helpers/readModel';
 import { ensureMainAgent } from '../src/transport/mainAgent';
 import { readAgentState, readContextState, readGoalState } from '../src/transport/ws/v1/agentState';
-import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 
 function historyEntries(messages: readonly ContextMessage[]) {
   return messages.map(historyEntryFromContext);
@@ -194,7 +196,7 @@ describe('server-v2 /api/v1/sessions', () => {
     }
   });
 
-  async function restartWithFreshHome(): Promise<void> {
+  async function restartWithFreshHome(seed?: (home: string) => Promise<void>): Promise<void> {
     if (server !== undefined) {
       await server.close();
       server = undefined;
@@ -204,6 +206,7 @@ describe('server-v2 /api/v1/sessions', () => {
       await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 } as never);
     }
     home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-sessions-'));
+    await seed?.(home);
     server = await startServer({
       hostIdentity: TEST_HOST_IDENTITY,
       host: '127.0.0.1',
@@ -2275,6 +2278,7 @@ describe('server-v2 /api/v1/sessions', () => {
 
     afterEach(async () => {
       for (const id of opened) await closeSessionById((server as RunningServer).core.accessor, id);
+      await Promise.all(spawned.map((child) => child.wait()));
       await rm(root, { recursive: true, force: true });
     });
 
@@ -2339,6 +2343,8 @@ describe('server-v2 /api/v1/sessions', () => {
         expect(inMain[0]!.statuses()).toEqual({ home: 'connected' });
         expect(spawned[1]!.exitCode).toBeNull();
       } finally {
+        for (const id of opened) await closeSessionById((server as RunningServer).core.accessor, id);
+        await Promise.all(spawned.map((child) => child.wait()));
         await rm(lab, { recursive: true, force: true });
       }
     }, 30_000);
@@ -2377,6 +2383,7 @@ describe('server-v2 /api/v1/sessions', () => {
 
     const resumed = await resumeSessionById((server as RunningServer).core.accessor, id);
     expect(resumed?.id).toBe(id);
+    await settleSessionIndexReadModel(server as RunningServer);
 
     const archived = await postJson<{ archived: boolean }>(`/api/v1/sessions/${id}:archive`);
     expect(archived.body.code).toBe(0);
@@ -3828,46 +3835,47 @@ describe('server-v2 /api/v1/sessions', () => {
   });
 
   it('lists the union of legacy split buckets for one workspace, in recency order', async () => {
-    await restartWithFreshHome();
     const typedRoot = 'C:\\Users\\Foo\\Proj';
     const lowerRoot = 'c:\\users\\foo\\proj';
     const typedId = encodeWorkDirKey(typedRoot);
     const lowerId = encodeWorkDirKey(lowerRoot);
-    await writeFile(
-      join(home as string, 'projects.json'),
-      JSON.stringify({
-        schema_version: 2,
-        projects: {
-          [typedId]: {
-            root: typedRoot,
-            name: 'proj',
-            kind: 'implicit',
-            created_at: '2024-01-01T00:00:00.000Z',
-            last_opened_at: '2024-01-01T00:00:00.000Z',
-          },
-          [lowerId]: {
-            root: lowerRoot,
-            name: 'proj',
-            kind: 'implicit',
-            created_at: '2024-01-01T00:00:00.000Z',
-            last_opened_at: '2024-01-01T00:00:00.000Z',
-          },
-        },
-        deleted_project_ids: [],
-      }),
-      'utf8',
-    );
-    const seedBucket = async (wsId: string, sid: string, updatedAt: number): Promise<void> => {
-      const dir = join(home as string, 'sessions', wsId, sid);
-      await mkdir(dir, { recursive: true });
+    const seedBucket = async (dir: string, wsId: string, sid: string, updatedAt: number): Promise<void> => {
+      const sessionDir = join(dir, 'sessions', wsId, sid);
+      await mkdir(sessionDir, { recursive: true });
       await writeFile(
-        join(dir, 'state.json'),
+        join(sessionDir, 'state.json'),
         JSON.stringify({ version: 2, cwd: typedRoot, createdAt: 1, updatedAt }),
         'utf8',
       );
     };
-    await seedBucket(typedId, 's-typed', 50);
-    await seedBucket(lowerId, 's-lower', 60);
+    await restartWithFreshHome(async (dir) => {
+      await writeFile(
+        join(dir, 'projects.json'),
+        JSON.stringify({
+          schema_version: 2,
+          projects: {
+            [typedId]: {
+              root: typedRoot,
+              name: 'proj',
+              kind: 'implicit',
+              created_at: '2024-01-01T00:00:00.000Z',
+              last_opened_at: '2024-01-01T00:00:00.000Z',
+            },
+            [lowerId]: {
+              root: lowerRoot,
+              name: 'proj',
+              kind: 'implicit',
+              created_at: '2024-01-01T00:00:00.000Z',
+              last_opened_at: '2024-01-01T00:00:00.000Z',
+            },
+          },
+          deleted_project_ids: [],
+        }),
+        'utf8',
+      );
+      await seedBucket(dir, typedId, 's-typed', 50);
+      await seedBucket(dir, lowerId, 's-lower', 60);
+    });
 
     const workspaces = await getJson<{ items: { id: string }[] }>('/api/v1/workspaces');
     const rep = workspaces.body.data.items[0]?.id as string;
@@ -4513,11 +4521,45 @@ describe('server-v2 /api/v1/sessions (node:sqlite read model)', () => {
     expect(relisted.body.data.items.map((s) => s.id)).toEqual([id]);
   });
 
+  it('keeps the first session of a new project listed after the read model rebuilds for that project', async () => {
+    const project = await mkdtemp(join(tmpdir(), 'kimi-server-v2-sessions-rm-project-'));
+    try {
+      const status = async () =>
+        (await getJson<{ state: string; generation?: number }>('/api/v1/debug/sessionIndex/status')).body.data;
+      const generation = async (): Promise<number> => (await status()).generation ?? 0;
+      const before = await generation();
+      const created = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd: project } });
+      expect(created.body.code).toBe(0);
+      const { id, workspace_id: workspaceId } = created.body.data;
+      await vi.waitFor(
+        async () => {
+          expect(await generation()).toBeGreaterThan(before);
+        },
+        { timeout: 10_000 },
+      );
+      expect((await status()).state).toBe('ready');
+
+      await vi.waitFor(
+        async () => {
+          const listed = await getJson<PageWire>('/api/v1/sessions');
+          expect(listed.body.data.items.map((s) => s.id)).toContain(id);
+          const workspaces = await getJson<{ items: { id: string; session_count: number }[] }>(
+            '/api/v1/workspaces',
+          );
+          expect(workspaces.body.data.items.find((w) => w.id === workspaceId)?.session_count).toBe(1);
+        },
+        { timeout: 5_000 },
+      );
+    } finally {
+      await rm(project, { recursive: true, force: true });
+    }
+  });
+
   it('serves session routes from the authoritative store when the read model cannot open', async () => {
     await (server as RunningServer).close();
     server = undefined;
-    await rm(join(home as string, 'cache', 'session-index-v1.sqlite'), { recursive: true, force: true });
-    await mkdir(join(home as string, 'cache', 'session-index-v1.sqlite'), { recursive: true });
+    await rm(join(home as string, 'database', SESSION_INDEX_STORE_FILE), { recursive: true, force: true });
+    await mkdir(join(home as string, 'database', SESSION_INDEX_STORE_FILE), { recursive: true });
 
     server = await startServer({
       hostIdentity: TEST_HOST_IDENTITY,
@@ -4984,6 +5026,7 @@ describe('POST /api/v1/sessions/{id}:wait and live turns buffer flush', () => {
 const modelFrames: Array<Record<string, unknown>> = [];
 const kapTest = base.extend<KapFixtures<RunningServer>>(kapFixtures({
   startServer,
+  env: PRODUCT_DEFAULT_READ_MODEL,
   onFrame(frame) {
     modelFrames.push(frame);
   },

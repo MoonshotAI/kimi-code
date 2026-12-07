@@ -230,7 +230,7 @@ default_model = "kimi-code/kimi-for-coding-highspeed"
 
 在交互式 TUI 中，也可以用 [`/secondary-model`](../reference/slash-commands.md) 命令（别名 `/subagent-model`）打开模型选择器：选择后写入 `default_model`（已有 models 表而所选别名不在其中时，会一并补一条空描述条目），之后派生的 subagent 立即按新默认值绑定，无需重启会话。
 
-配置 `[secondary_model]` 后，subagent 只会运行在模型池列出的模型上。单独一行 `default_model` 或只有一个条目的 `models` 表会把所有 subagent 固定到该模型。Tower 的 reviewer 默认继承 Tower 当前模型，显式传入池中别名才沿用池模型。池中有两个及以上条目时，main agent 可在每次派生时通过 `Agent`、`AgentSwarm` 和 `TowerSpawn` 的 `model` 参数选择模型。可选模型列表通过系统提醒注入上下文，默认模型标注 `[default]`，因此会话运行中修改 `[secondary_model]` 不会改变工具定义。池 key 只能引用已配置的 [`[models]`](#models) 条目。下面的 `kimi-code/*` 别名由 `/login` 自动提供：
+配置 `[secondary_model]` 后，subagent 只会运行在模型池列出的模型上。单独一行 `default_model` 或只有一个条目的 `models` 表会把所有 subagent 固定到该模型。Tower 的 reviewer 默认继承 Tower 当前模型，显式传入池中别名才沿用池模型。池中有两个及以上条目时，main agent 可在每次派生时通过 `Agent`、`AgentSwarm` 和 Tower 的 `tower.spawn`（在 `TowerExec` 内）的 `model` 参数选择模型。可选模型列表通过系统提醒注入上下文，默认模型标注 `[default]`，因此会话运行中修改 `[secondary_model]` 不会改变工具定义。池 key 只能引用已配置的 [`[models]`](#models) 条目。下面的 `kimi-code/*` 别名由 `/login` 自动提供：
 
 ```toml
 [secondary_model]
@@ -468,7 +468,7 @@ max_chars = 100000
 
 ## `database`
 
-`database` 控制会话索引背后的嵌入式存储引擎。会话索引默认开启，使用基于 Node.js 内置 `node:sqlite` 的单一 SQLite 后端（存储于 `cache/session-index-v1.sqlite`），旧版 minidb 存储已移除。索引不可用时，Kimi Code 会自动回退为直接读取会话文件。
+`database` 控制会话索引背后的嵌入式存储引擎。会话索引默认开启，使用基于 Node.js 内置 `node:sqlite` 的单一 SQLite 后端（存储于 `database/session-index-v4.sqlite`）。索引不可用时，Kimi Code 会自动回退为直接读取会话文件。
 
 | 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |

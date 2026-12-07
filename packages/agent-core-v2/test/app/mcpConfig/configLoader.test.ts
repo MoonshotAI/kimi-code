@@ -1,7 +1,9 @@
 import { mkdtempSync } from 'node:fs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { resolve } from 'node:path';
 import { join } from 'pathe';
+import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ErrorCodes, Error2 } from '#/errors';
@@ -177,7 +179,7 @@ describe('loadMcpServers', () => {
       transport: 'stdio',
       command: 'shared-project',
     });
-    expect(servers['rootOnly']).toEqual({ transport: 'stdio', command: 'root-only', cwd: repoRoot });
+    expect(servers['rootOnly']).toEqual({ transport: 'stdio', command: 'root-only', cwd: slashPathOf(repoRoot) });
     expect(servers['userOnly']).toEqual({ transport: 'stdio', command: 'user-only' });
     expect(servers['projectOnly']).toEqual({ transport: 'http', url: 'https://mcp.example.com' });
   });
@@ -194,7 +196,7 @@ describe('loadMcpServers', () => {
         implicitRoot: { command: './bin/mcp-server' },
         explicitDot: { command: './bin/mcp-server', cwd: '.' },
         nested: { command: 'node', cwd: 'tools/mcp' },
-        absolute: { command: 'node', cwd: '/tmp/mcp-workdir' },
+        absolute: { command: 'node', cwd: resolve('/tmp/mcp-workdir') },
         remote: { url: 'https://mcp.example.com' },
       },
     });
@@ -204,12 +206,12 @@ describe('loadMcpServers', () => {
     expect(servers['implicitRoot']).toEqual({
       transport: 'stdio',
       command: './bin/mcp-server',
-      cwd: repoRoot,
+      cwd: slashPathOf(repoRoot),
     });
     expect(servers['explicitDot']).toEqual({
       transport: 'stdio',
       command: './bin/mcp-server',
-      cwd: repoRoot,
+      cwd: slashPathOf(repoRoot),
     });
     expect(servers['nested']).toEqual({
       transport: 'stdio',
@@ -219,7 +221,7 @@ describe('loadMcpServers', () => {
     expect(servers['absolute']).toEqual({
       transport: 'stdio',
       command: 'node',
-      cwd: '/tmp/mcp-workdir',
+      cwd: slashPathOf(resolve('/tmp/mcp-workdir')),
     });
     expect(servers['remote']).toEqual({
       transport: 'http',

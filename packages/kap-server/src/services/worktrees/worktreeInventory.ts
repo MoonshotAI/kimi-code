@@ -1,5 +1,5 @@
 import { lstat, readdir, realpath, stat } from 'node:fs/promises';
-import { basename, join, sep } from 'node:path';
+import { basename, join, resolve, sep } from 'node:path';
 
 import {
   ErrorCodes,
@@ -71,7 +71,7 @@ function sessionActive(core: Scope, sessionId: string): boolean {
 }
 
 export async function canonical(path: string): Promise<string> {
-  return realpath(path).catch(() => path);
+  return realpath(path).catch(() => resolve(path));
 }
 
 async function isDirectory(path: string): Promise<boolean> {
@@ -144,7 +144,7 @@ export class WorktreeInventory {
           repoRoot: listing.repoRoot,
           branch: worktree.branch,
           origin: worktree.managed ? 'product' : 'external',
-          workspace: projectByRoot.get(listing.repoRoot),
+          workspace: projectByRoot.get(await canonical(listing.repoRoot)),
           exists: !worktree.missing,
         });
       }

@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
+import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { Jimp } from 'jimp';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -91,7 +92,7 @@ describe('SessionMediaStoreService', () => {
   it('materializes at the storage-backed canonical path', async () => {
     const target = await store.materialize(input());
     expect(target).toBe(pathFor('f_1', '.mp4'));
-    expect(target).toBe(join(sessionDir, 'media', 'f_1.mp4'));
+    expect(target).toBe(slashPathOf(join(sessionDir, 'media', 'f_1.mp4')));
     expect(await readFile(target!)).toEqual(BYTES);
   });
 
@@ -106,7 +107,7 @@ describe('SessionMediaStoreService', () => {
     const path = /Original attachment saved at: ("[^\n]+")/.exec(modelText(output))?.[1];
     expect(path).toBeDefined();
     const savedPath = JSON.parse(path!) as string;
-    expect(savedPath.startsWith(join(sessionDir, 'media') + '/')).toBe(true);
+    expect(savedPath.startsWith(slashPathOf(join(sessionDir, 'media')) + '/')).toBe(true);
     expect(savedPath.endsWith('.pdf')).toBe(true);
     expect(await readFile(savedPath)).toEqual(bytes);
   });
@@ -415,7 +416,7 @@ describe('SessionMediaStoreService', () => {
     const file = await store.open('f_1');
 
     expect(file).toMatchObject({
-      path: join(sessionDir, 'media', 'f_1.mp4'),
+      path: slashPathOf(join(sessionDir, 'media', 'f_1.mp4')),
       name: 'original clip.mp4',
       mediaType: 'video/mp4',
       size: BYTES.length,
@@ -469,7 +470,7 @@ describe('SessionMediaStoreService', () => {
     await expect(store.read(evil)).resolves.toBeUndefined();
     await expect(store.materialize(input({ fileId: evil }))).resolves.toBeUndefined();
     await expect(store.resolveDisplayPath(evil)).resolves.toBeUndefined();
-    expect(store.pathFor('f_1', '.mp4')).toBe(join(sessionDir, 'media', 'f_1.mp4'));
+    expect(store.pathFor('f_1', '.mp4')).toBe(slashPathOf(join(sessionDir, 'media', 'f_1.mp4')));
   });
 });
 

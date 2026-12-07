@@ -160,7 +160,9 @@ describe('acp-server session/close', () => {
       environmentId: 'test-remote',
       cwd: homeDir,
     });
-    expect(agent.accessor.get(IAgentEnvironmentService).acquire().environment.identity.environmentId).toBe('test-remote');
+    const lease = agent.accessor.get(IAgentEnvironmentService).acquire();
+    expect(lease.environment.identity.environmentId).toBe('test-remote');
+    lease.dispose();
     const binding = agent.accessor.get(IAgentEnvironmentBindingService);
     remote.setStatus('disconnected');
     await c.send('session/close', { sessionId: created.id });

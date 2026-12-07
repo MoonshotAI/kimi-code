@@ -25,7 +25,7 @@ async function engineRegistrationOrder(load: () => Promise<unknown>) {
       import('@moonshot-ai/agent-core-v2/app/event/event2'),
       import('@moonshot-ai/agent-core-v2/app/config/configSectionContributions'),
       import('@moonshot-ai/agent-core-v2/_base/di/scope'),
-      import('@moonshot-ai/agent-core-v2/provider-catalog/provider/provider-definition'),
+      import('@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/provider/provider-definition'),
     ]);
   return {
     events: [...EVENT2_REGISTRY.keys()],

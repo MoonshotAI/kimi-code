@@ -36,9 +36,14 @@ vi.mock('@moonshot-ai/kimi-telemetry', async () => {
 
 vi.mock('#/utils/open-url', () => ({ openUrl: vi.fn() }));
 
+vi.mock('#/cli/headless-exit', () => ({
+  finalizeHeadlessRun: vi.fn(async () => undefined),
+}));
+
 import { createKimiHarness, type ManagedWorkspace } from '@moonshot-ai/kimi-code-sdk';
 import { flushTelemetry, initializeTelemetry } from '@moonshot-ai/kimi-telemetry';
 
+import { finalizeHeadlessRun } from '#/cli/headless-exit';
 import { registerLoginCommand } from '#/cli/sub/login';
 import { CLI_SHUTDOWN_TIMEOUT_MS } from '#/constant/app';
 import { currentKimiProfile } from '#/utils/region';
@@ -72,6 +77,7 @@ describe('kimi login', () => {
     vi.mocked(createKimiHarness).mockClear();
     vi.mocked(initializeTelemetry).mockClear();
     vi.mocked(flushTelemetry).mockClear();
+    vi.mocked(finalizeHeadlessRun).mockClear();
     exitSpy = vi.spyOn(process, 'exit').mockImplementation(((code?: number | string | null) => {
       throw new ExitCalled(code);
     }) as never);
@@ -81,7 +87,16 @@ describe('kimi login', () => {
   afterEach(() => {
     exitSpy.mockRestore();
     stderrSpy.mockRestore();
+    process.exitCode = undefined;
   });
+
+  function expectExitCode(code: number): void {
+    expect(exitSpy).not.toHaveBeenCalled();
+    expect(process.exitCode).toBe(code);
+    expect(finalizeHeadlessRun).toHaveBeenCalledTimes(1);
+    expect(finalizeHeadlessRun).toHaveBeenCalledWith(process, [process.stdout, process.stderr], expect.any(Function));
+    expect(vi.mocked(finalizeHeadlessRun).mock.calls[0]?.[2]()).toBe(code);
+  }
 
   it('registers a `login` subcommand on the program', () => {
     const program = new Command('kimi');
@@ -98,7 +113,7 @@ describe('kimi login', () => {
     const program = new Command('kimi').exitOverride();
     registerLoginCommand(program);
 
-    await expect(program.parseAsync(['node', 'kimi', 'login'])).rejects.toThrow(ExitCalled);
+    await program.parseAsync(['node', 'kimi', 'login']);
 
     expect(mockLogin).toHaveBeenCalledTimes(1);
     expect(mockLogin).toHaveBeenCalledWith(
@@ -108,7 +123,45 @@ describe('kimi login', () => {
         onDeviceCode: expect.any(Function),
       }),
     );
-    expect(exitSpy).toHaveBeenCalledWith(0);
+    expectExitCode(0);
+  });
+
+  it.each([
+    ['succeeds', 0, () => mockLogin.mockResolvedValue({ providerName: 'kimi-code', ok: true })],
+    ['fails', 1, () => mockLogin.mockRejectedValue(new Error('boom'))],
+  ] as const)('leaves the process to exit on its own when the login %s instead of exiting at once', async (_outcome, code, setup) => {
+    setup();
+
+    const program = new Command('kimi').exitOverride();
+    registerLoginCommand(program);
+
+    await program.parseAsync(['node', 'kimi', 'login']);
+
+    expectExitCode(code);
+  });
+
+  it('prints "Login cancelled." and exits 1 when the user presses Ctrl+C during the login', async () => {
+    const before = process.listeners('SIGINT');
+    let pressCtrlC: (() => void) | undefined;
+    mockLogin.mockImplementation(
+      (_providerName: string | undefined, options: { signal: AbortSignal }) =>
+        new Promise((_resolve, reject) => {
+          options.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+          const handler = process.listeners('SIGINT').find((listener) => !before.includes(listener));
+          pressCtrlC = () => handler?.('SIGINT');
+        }),
+    );
+
+    const program = new Command('kimi').exitOverride();
+    registerLoginCommand(program);
+    const parsing = program.parseAsync(['node', 'kimi', 'login']);
+    await vi.waitFor(() => expect(pressCtrlC).toBeDefined());
+    pressCtrlC?.();
+    await parsing;
+
+    const written = stderrSpy.mock.calls.map((call: unknown[]) => String(call[0])).join('');
+    expect(written).toContain('Login cancelled.\n');
+    expectExitCode(1);
   });
 
   it('initializes telemetry with the profile endpoint and flushes before exiting', async () => {
@@ -117,7 +170,7 @@ describe('kimi login', () => {
     const program = new Command('kimi').exitOverride();
     registerLoginCommand(program);
 
-    await expect(program.parseAsync(['node', 'kimi', 'login'])).rejects.toThrow(ExitCalled);
+    await program.parseAsync(['node', 'kimi', 'login']);
 
     expect(initializeTelemetry).toHaveBeenCalledTimes(1);
     const endpoint = vi.mocked(initializeTelemetry).mock.calls[0]![0].endpoint;
@@ -127,7 +180,7 @@ describe('kimi login', () => {
     expect(resolved?.length).toBeGreaterThan(0);
     expect(flushTelemetry).toHaveBeenCalledWith({ timeoutMs: CLI_SHUTDOWN_TIMEOUT_MS });
     expect(vi.mocked(flushTelemetry).mock.invocationCallOrder[0]).toBeLessThan(
-      exitSpy.mock.invocationCallOrder[0]!,
+      vi.mocked(finalizeHeadlessRun).mock.invocationCallOrder[0]!,
     );
   });
 
@@ -138,16 +191,14 @@ describe('kimi login', () => {
     const program = new Command('kimi').exitOverride();
     registerLoginCommand(program);
 
-    await expect(
-      program.parseAsync(['node', 'kimi', 'login', '--region', requested]),
-    ).rejects.toThrow(ExitCalled);
+    await program.parseAsync(['node', 'kimi', 'login', '--region', requested]);
 
     const init = vi.mocked(initializeTelemetry).mock.calls[0]![0];
     expect(init.region).toBe(requested);
     expect(init.resolveRegion?.().region).toBe(requested);
     const endpoint = typeof init.endpoint === 'function' ? init.endpoint() : init.endpoint;
     expect(endpoint).toBe(KIMI_REGION_PROFILES[requested].telemetryEndpoint);
-    expect(exitSpy).toHaveBeenCalledWith(1);
+    expectExitCode(1);
   });
 
   it('prints device code prompt to stderr', async () => {
@@ -176,7 +227,7 @@ describe('kimi login', () => {
     const program = new Command('kimi').exitOverride();
     registerLoginCommand(program);
 
-    await expect(program.parseAsync(['node', 'kimi', 'login'])).rejects.toThrow(ExitCalled);
+    await program.parseAsync(['node', 'kimi', 'login']);
 
     const writtenChunks = stderrSpy.mock.calls.map((call: unknown[]) => String(call[0]));
     expect(writtenChunks.some((chunk: string) => chunk.includes('ABCD-EFGH'))).toBe(true);
@@ -184,7 +235,7 @@ describe('kimi login', () => {
       true,
     );
     expect(openUrl).toHaveBeenCalledWith('https://example.com/v?code=ABCD-EFGH');
-    expect(exitSpy).toHaveBeenCalledWith(0);
+    expectExitCode(0);
   });
 
   it('still prints device code prompt when opening the browser fails', async () => {
@@ -216,7 +267,7 @@ describe('kimi login', () => {
     const program = new Command('kimi').exitOverride();
     registerLoginCommand(program);
 
-    await expect(program.parseAsync(['node', 'kimi', 'login'])).rejects.toThrow(ExitCalled);
+    await program.parseAsync(['node', 'kimi', 'login']);
 
     const writtenChunks = stderrSpy.mock.calls.map((call: unknown[]) => String(call[0]));
     expect(writtenChunks.some((chunk: string) => chunk.includes('ABCD-EFGH'))).toBe(true);
@@ -224,7 +275,7 @@ describe('kimi login', () => {
       true,
     );
     expect(openUrl).toHaveBeenCalledWith('https://example.com/v?code=ABCD-EFGH');
-    expect(exitSpy).toHaveBeenCalledWith(0);
+    expectExitCode(0);
   });
 
   it('exits 1 when auth.login throws', async () => {
@@ -233,11 +284,11 @@ describe('kimi login', () => {
     const program = new Command('kimi').exitOverride();
     registerLoginCommand(program);
 
-    await expect(program.parseAsync(['node', 'kimi', 'login'])).rejects.toThrow(ExitCalled);
+    await program.parseAsync(['node', 'kimi', 'login']);
 
     const writtenChunks = stderrSpy.mock.calls.map((call: unknown[]) => String(call[0]));
     expect(writtenChunks.some((chunk: string) => chunk.includes('boom'))).toBe(true);
-    expect(exitSpy).toHaveBeenCalledWith(1);
+    expectExitCode(1);
   });
 
   it('prints "Login cancelled" with the original message when the user denies authorization', async () => {
@@ -248,7 +299,7 @@ describe('kimi login', () => {
     const program = new Command('kimi').exitOverride();
     registerLoginCommand(program);
 
-    await expect(program.parseAsync(['node', 'kimi', 'login'])).rejects.toThrow(ExitCalled);
+    await program.parseAsync(['node', 'kimi', 'login']);
 
     const writtenChunks = stderrSpy.mock.calls.map((call: unknown[]) => String(call[0]));
     expect(
@@ -256,7 +307,7 @@ describe('kimi login', () => {
         chunk.includes('Login cancelled: Authorization denied: The resource owner denied the request'),
       ),
     ).toBe(true);
-    expect(exitSpy).toHaveBeenCalledWith(1);
+    expectExitCode(1);
   });
 
   const PERSONAL_WORKSPACE: Extract<ManagedWorkspace, { kind: 'personal' }> = {
@@ -303,12 +354,12 @@ describe('kimi login', () => {
     const program = new Command('kimi').exitOverride();
     registerLoginCommand(program);
 
-    await expect(program.parseAsync(['node', 'kimi', 'login'])).rejects.toThrow(ExitCalled);
+    await program.parseAsync(['node', 'kimi', 'login']);
 
     const written = stderrSpy.mock.calls.map((call: unknown[]) => String(call[0])).join('');
     expect(written).toContain('Logged in to Acme Studio. Run /workspace to switch.\n');
     expect(mockGetAccountProfile).toHaveBeenCalledWith('managed:kimi-code');
-    expect(exitSpy).toHaveBeenCalledWith(0);
+    expectExitCode(0);
   });
 
   it('prints Personal workspace and /workspace switch hint when a multi-workspace account logs into personal workspace', async () => {
@@ -331,11 +382,11 @@ describe('kimi login', () => {
     const program = new Command('kimi').exitOverride();
     registerLoginCommand(program);
 
-    await expect(program.parseAsync(['node', 'kimi', 'login'])).rejects.toThrow(ExitCalled);
+    await program.parseAsync(['node', 'kimi', 'login']);
 
     const written = stderrSpy.mock.calls.map((call: unknown[]) => String(call[0])).join('');
     expect(written).toContain('Logged in to Personal workspace. Run /workspace to switch.\n');
-    expect(exitSpy).toHaveBeenCalledWith(0);
+    expectExitCode(0);
   });
 
   it('prints the active business workspace without /workspace switch hint for single-business-workspace accounts', async () => {
@@ -356,12 +407,12 @@ describe('kimi login', () => {
     const program = new Command('kimi').exitOverride();
     registerLoginCommand(program);
 
-    await expect(program.parseAsync(['node', 'kimi', 'login'])).rejects.toThrow(ExitCalled);
+    await program.parseAsync(['node', 'kimi', 'login']);
 
     const written = stderrSpy.mock.calls.map((call: unknown[]) => String(call[0])).join('');
     expect(written).toContain('Logged in to Acme Studio.\n');
     expect(written).not.toContain('Run /workspace to switch.');
-    expect(exitSpy).toHaveBeenCalledWith(0);
+    expectExitCode(0);
   });
 
   it.each([
@@ -417,12 +468,12 @@ describe('kimi login', () => {
       const program = new Command('kimi').exitOverride();
       registerLoginCommand(program);
 
-      await expect(program.parseAsync(['node', 'kimi', 'login'])).rejects.toThrow(ExitCalled);
+      await program.parseAsync(['node', 'kimi', 'login']);
 
       const written = stderrSpy.mock.calls.map((call: unknown[]) => String(call[0])).join('');
       expect(written).toContain('Logged in to kimi-code.\n');
       expect(written).not.toContain('Run /workspace to switch.');
-      expect(exitSpy).toHaveBeenCalledWith(0);
+      expectExitCode(0);
     },
   );
 });

@@ -9,7 +9,7 @@ import {
   oauthManagedWorkspacesResultSchema,
   oauthRegionResultSchema,
   oauthWorkspaceSwitchResponseSchema,
-} from '@moonshot-ai/agent-core-v2/app/auth/oauthProtocol';
+} from '@moonshot-ai/agent-core-v2/features/auth/oauthProtocol';
 import {
   isBusinessMembershipRevokedCode,
   KIMI_CODE_PROVIDER_NAME,

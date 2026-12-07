@@ -9,6 +9,7 @@ import { createFakeModel, type FakeModel, type FakeModelOptions } from '#/model/
 import { startKimiServices, type KimiServices, type KimiServicesOptions } from '#/services/kimi-services';
 
 export * from '#/vitest/preset';
+export * from '#/vitest/timers';
 
 export type Use<T> = (value: T) => Promise<void>;
 

@@ -13,14 +13,14 @@ import {
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
 import { reconcileProviderCredentialUpdate } from '@moonshot-ai/kimi-code-oauth/provider-credential';
-import { setDefaultModelResponseSchema } from '@moonshot-ai/agent-core-v2/provider-catalog/model/catalog';
-import { refreshProviderModelsResponseSchema } from '@moonshot-ai/agent-core-v2/app/kosongConfig/discovery';
+import { setDefaultModelResponseSchema } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/model/catalog';
+import { refreshProviderModelsResponseSchema } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/discovery';
 import {
   DEFAULT_MODEL_SECTION,
   DEFAULT_PROVIDER_SECTION,
   MODELS_SECTION,
   PROVIDERS_SECTION,
-} from '@moonshot-ai/agent-core-v2/app/kosongConfig/configSection';
+} from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/configSection';
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
@@ -44,7 +44,7 @@ import {
 import { enqueueProviderWrite } from '../services/providerWrites';
 import { type ActionTable, runAction } from './action-dispatch';
 import { parseActionSuffix } from './action-suffix';
-import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 
 interface ModelCatalogRouteHost {
   get(

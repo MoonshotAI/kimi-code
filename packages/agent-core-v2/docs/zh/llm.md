@@ -40,7 +40,7 @@ packages/agent-core-v2/src/human/
 ├── provider-catalog/          refresh/upsert/remove 状态机与双源模型合并
 └── media/                     媒体缓存、ref、resolver、store、上传与 Kimi 上传
 
-packages/agent-core-v2/src/provider-catalog/
+packages/agent-core-v2/src/features/providerCatalog/catalog/
 ├── providerCatalogService.ts  App 作用域的配置、catalog、协议与 requester Service
 ├── configuration-store.ts     模型与供应商共享的记录存储及变更事件
 ├── model/                     记录类型、runtime 投影 helper、OAuth/model auth 与预算
@@ -58,7 +58,7 @@ packages/agent-core-v2/src/agent/loop/
 └── requestObservation.ts      每次运行的观测器（request trace、usage、事件与 telemetry）
 ```
 
-宿主组合位于 `agent/loop/` 与 `provider-catalog/`：`loopService.ts`、`projector.ts` 和 `projection.ts` 是随 Loop 构造的普通对象，不是 scoped Service。唯一的 App 作用域 `ProviderCatalogService` 负责模型与供应商配置 CRUD 及变更事件、catalog 查询与 runtime 投影、协议 capability/identity/base-id/supported-protocol 元数据，并通过 `createRequester` 统一初始化 core requester。`AgentLoopService.syncRequester` 把同一个 Service 与 Profile、model、completion budget 和 execution 组合起来，在配置、目录或 Profile 变更时调用 `loop.setRequester`（下一 Turn 生效）。Agent 策略（ToolSelect、媒体工具、结构、媒体解析、请求归因请求头、凭据/结构/媒体恢复）直接注册在 `loop.policy` 上。profile、Loop 和 klient 直接传递 `LlmRequestPart`、完整 `LlmRequest`、`LlmRunEvent` 和 `LlmOutcome`，不经过翻译层。
+宿主组合位于 `agent/loop/` 与 `features/providerCatalog/catalog/`：`loopService.ts`、`projector.ts` 和 `projection.ts` 是随 Loop 构造的普通对象，不是 scoped Service。唯一的 App 作用域 `ProviderCatalogService` 负责模型与供应商配置 CRUD 及变更事件、catalog 查询与 runtime 投影、协议 capability/identity/base-id/supported-protocol 元数据，并通过 `createRequester` 统一初始化 core requester。`AgentLoopService.syncRequester` 把同一个 Service 与 Profile、model、completion budget 和 execution 组合起来，在配置、目录或 Profile 变更时调用 `loop.setRequester`（下一 Turn 生效）。Agent 策略（ToolSelect、媒体工具、结构、媒体解析、请求归因请求头、凭据/结构/媒体恢复）直接注册在 `loop.policy` 上。profile、Loop 和 klient 直接传递 `LlmRequestPart`、完整 `LlmRequest`、`LlmRunEvent` 和 `LlmOutcome`，不经过翻译层。
 
 请求生命周期：`AgentLoopService.syncRequester` 携带 protocol、model、endpoint、凭据头、超时 fetch、可选 `LlmEndpoint.files` 与 Agent 作用域 execution 调用 `ProviderCatalogService.createRequester` → 普通 Turn 使用 Turn 开始时锁定的底座 requester，旁路 operation 直接调用 `loop.requester.with(...)` 传入自己的 content、模型预算、`attributes`（`kind`、`turnId`、`logFields`、`promptCacheProbe`）与重试 policy → 每个 Step 或旁路只执行一次 `generate`，core 的 `LoopLlmRunObserver.start(request)` 为本次运行创建独立观测对象；`runLlmRequest` 根据最终 profile 计算 usedTokens，并从 requester memory 恢复 generate 局部 recovery ledger → 每个 attempt 先应用继承和新提出的重写，再依次执行 `loop.policy` 中的 ToolSelect、媒体工具、结构、媒体与请求归因 resolver，在 run 入口发出一次 `llm.started`，随后在每个 attempt 入口发出 `llm.requested` 并记录 resolved request → 协议 legalize/pipeline 编码；非动态模型仅移除 `deferred` 元数据，所有工具声明继续参与转换 → client 使用 `sendStream`，非流式则 `send` + replay → settle 产生 outcome 与流式事实 → Loop 或 klient 消费同一套 `LlmRunEvent`，klient 直接使用 `streamLlmRequest`。ReadMediaFile 始终注册且只生成 `kimi-file` 引用；模型同时不支持图片和视频时，媒体工具 resolver 隐藏其 schema、调用与结果，媒体 resolver 再把引用转换为模型能力提示、上传后的 file-id 或内联 base64。full compaction 与 prompt prediction 共用同一 `loop.requester`、`loop.policy` 和运行观测器，request trace、usage 与 telemetry 统一归 Loop 观测。
 

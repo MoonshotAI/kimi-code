@@ -93,6 +93,7 @@ export interface PromptPipelineDeps {
     },
   ) => Promise<void>;
   upsertSessionSorted: (session: AppSession) => void;
+  watchDraftEntry: () => () => boolean;
 }
 
 export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineDeps) {
@@ -111,6 +112,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     lastAgentTurnId,
     selectSession,
     upsertSessionSorted,
+    watchDraftEntry,
   } = deps;
   const { pushOperationFailure } = useWarningActions();
   const pushSendFailure = createSendFailureNotifier({
@@ -336,6 +338,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
   async function createDraftSession(workspaceId: string, opts?: { local?: boolean }): Promise<string | null> {
     const ws = workspacesStore().mergedWorkspaces.find((w) => w.id === workspaceId);
     if (!ws) return null;
+    const stillOnStartingDraft = watchDraftEntry();
     const sessionSource = consumeSessionIntent('sidebar');
     const draftThinking = modeStore().thinking;
     const draftThinkingExplicit = modeStore().draftThinkingExplicit;
@@ -370,6 +373,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
       ...(isWorktree ? { worktree_origin: 'product' } : {}),
     });
     await selectSession(session.id, {
+      urlMode: stillOnStartingDraft() ? 'replace' : 'push',
       skipTrack: true,
       skipStatusRefresh: true,
     });

@@ -8,6 +8,7 @@ import {
   RevealInFolderKey,
   type OpenInAppEntry,
 } from '@moonshot-ai/app-client/contracts';
+import { useDeviceFs } from '@moonshot-ai/app-client/composables';
 import { useWarningsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
 import { Icon, Menu, MenuItem } from '@moonshot-ai/app-ui';
@@ -24,6 +25,7 @@ const revealInFolder = inject(RevealInFolderKey, undefined);
 const openWithDefaultApp = inject(OpenWithDefaultAppKey, undefined);
 const openInService = inject(OpenInServiceKey, undefined);
 const insertPathMention = inject(InsertPathMentionKey, undefined);
+const { getFsHome } = useDeviceFs();
 const localWorkspace = computed(() => workspacesStore().isLocalWorkspace);
 
 const state = useFileContextMenuState();
@@ -39,7 +41,7 @@ watch(
     homePending.value = open && (path === '~' || path.startsWith('~/'));
     if (!homePending.value) return;
     try {
-      const { home } = await workspacesStore().getFsHome(workspacesStore().visibleWorkspace?.hostId);
+      const { home } = await getFsHome(workspacesStore().visibleWorkspace?.hostId);
       if (seq === homeSeq) homePath.value = home;
     } finally {
       if (seq === homeSeq) homePending.value = false;

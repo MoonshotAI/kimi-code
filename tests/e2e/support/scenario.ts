@@ -24,6 +24,7 @@ import {
   until,
 } from '@moonshot-ai/testkit/fixtures';
 import { fakeModelConfig, historyFeatures, startFakeModel, type FakeModel, type FakeProviderOptions } from '@moonshot-ai/testkit/model';
+import { startKimiServices, type KimiServices } from '@moonshot-ai/testkit/services';
 import { expect, test as base, type TestInfo } from '@playwright/test';
 
 import { startAcp } from '../surfaces/acp';
@@ -62,6 +63,8 @@ import {
 
 export { expect };
 
+export { solidPng } from '@moonshot-ai/testkit/fixtures';
+
 export interface SurfaceOptions {
   surface: Surface | undefined;
   variant: Variant | undefined;
@@ -88,14 +91,16 @@ export interface ScenarioGit {
 }
 
 export interface ScenarioOptions {
-  readonly workspace?: Readonly<Record<string, string>>;
+  readonly workspace?: Readonly<Record<string, string | Uint8Array>>;
   readonly homeFiles?: Readonly<Record<string, string>>;
   readonly git?: ScenarioGit;
   readonly clock?: string;
   readonly provider?: ScenarioProvider;
   readonly config?: KimiConfig;
   readonly mcp?: Readonly<Record<string, ScenarioMcpServer>>;
+  readonly kimiAccount?: true | 'only';
   readonly workspaceTrust?: SurfaceLaunch['workspaceTrust'];
+  readonly args?: readonly string[];
   readonly except?: Readonly<Partial<Record<Surface, string>>>;
   readonly onlyOn?: readonly Surface[];
   readonly reason?: string;
@@ -115,6 +120,7 @@ export interface Workspace {
 export interface ScenarioContext<S extends Surface> {
   readonly product: ProductOn<S>;
   readonly model: FakeModel;
+  readonly kimi: KimiServices;
   readonly workspace: Workspace;
   readonly mcp: (name: string) => McpServerHandle;
   readonly clock: (time: string) => Promise<void>;
@@ -126,6 +132,7 @@ export type ScenarioBody<S extends Surface> = (context: ScenarioContext<S>) => P
 interface RunningContext {
   readonly product: Actions;
   readonly model: FakeModel;
+  readonly kimi: KimiServices;
   readonly workspace: Workspace;
   readonly mcp: (name: string) => McpServerHandle;
   readonly clock: (time: string) => Promise<void>;
@@ -155,9 +162,19 @@ type FramePolicy = 'every-step' | 'on-failure';
 
 type CaseKind = 'scenario' | 'self-test';
 
-const REBUILDS: ReadonlySet<Verb> = new Set<Verb>(['restart', 'restartDuringTurn', 'reopenOnAnotherPort', 'reload', 'reloadPage', 'openSession', 'fork']);
+const REBUILDS: ReadonlySet<Verb> = new Set<Verb>(['restart', 'restartDuringTurn', 'reopenOnAnotherPort', 'reload', 'reloadPage', 'startServer', 'openSession', 'fork']);
+
+const TRUST_PROMPTS: Readonly<Record<NonNullable<SurfaceLaunch['workspaceTrust']>, { readonly on: readonly Surface[]; readonly elsewhere: string }>> = {
+  trust: { on: ['tui', 'desktop', 'web'], elsewhere: 'kimi acp never asks whether to trust the folder an editor opens.' },
+  exit: { on: ['tui'], elsewhere: 'only the terminal UI quits when the user declines; Desktop and Web keep the window open and block sending instead.' },
+};
+
+const DRIVER_ARGS: ReadonlySet<string> = new Set(['-c', '--continue', '-C', '-S', '--session', '-r', '--resume', '-p', '--prompt', '--output-format']);
 
 const SELF_TEST_KINDS = ['positive', 'negative'] as const;
+const SIGNED_IN_TOKEN = 'e2e-signed-in-token';
+const NO_AUTO_TITLES: KimiConfig = { extra: { auto_session_title: false } };
+const GOAL_SUBCOMMANDS: ReadonlySet<string> = new Set(['status', 'next', 'replace', 'pause', 'resume', 'cancel', '--']);
 const SELF_TEST_DIRECTORY = fileURLToPath(new URL('../self-test/', import.meta.url));
 
 function startSurface(surface: Surface, launch: SurfaceLaunch): Promise<SurfaceDriver<Surface>> {
@@ -194,7 +211,7 @@ function workspaceKey(path: string): string {
   return normalized.split(sep).join('/');
 }
 
-async function seedFiles(root: string, files: Readonly<Record<string, string>>): Promise<void> {
+async function seedFiles(root: string, files: Readonly<Record<string, string | Uint8Array>>): Promise<void> {
   for (const [path, content] of Object.entries(files)) {
     const target = join(root, workspaceKey(path));
     await mkdir(dirname(target), { recursive: true });
@@ -211,9 +228,16 @@ async function readIfPresent(path: string): Promise<string | undefined> {
   }
 }
 
-function promptCheck(verb: 'send' | 'queue' | 'steer' | 'openSession' | 'btw'): (text: string) => void {
+function promptCheck(verb: 'send' | 'mention' | 'attach' | 'pasteImage' | 'queue' | 'steer' | 'openSession' | 'btw' | 'startGoal'): (text: string) => void {
   return (text) => {
-    if (!/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u.test(text) || text !== text.trim()) {
+    const lines = text.split('\n');
+    if (verb === 'send' && lines.length > 1) {
+      if (text !== text.trim() || lines.some((line) => !/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]*$/u.test(line) || line !== line.trimEnd())) {
+        throw new Error(
+          `send() takes printable text without surrounding spaces; its lines are joined by "\\n", may be blank or indented, and end without spaces. Got ${JSON.stringify(text)}`,
+        );
+      }
+    } else if (!/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u.test(text) || text !== text.trim()) {
       throw new Error(`${verb}() takes one line of printable text without surrounding spaces, got ${JSON.stringify(text)}`);
     }
     if (text.endsWith('\\')) {
@@ -253,7 +277,7 @@ function assertToolExpectation(expectation: ToolExpectation): void {
   }
 }
 
-function lineCheck(verb: 'expectError' | 'expectAbsent' | 'rejectWithFeedback' | 'answer' | 'answerOther' | 'switchModel' | 'btw'): (text: string) => void {
+function lineCheck(verb: 'expectError' | 'expectAbsent' | 'rejectWithFeedback' | 'revisePlan' | 'expectPlanReview' | 'approvePlan' | 'answer' | 'answerOther' | 'switchModel' | 'btw'): (text: string) => void {
   return (text) => {
     if (!/^[ -~]+$/.test(text) || text !== text.trim()) {
       throw new Error(`${verb}() takes one line of printable ASCII without surrounding spaces, got ${JSON.stringify(text)}`);
@@ -289,6 +313,30 @@ function assertApprovalExpectation(expectation: ApprovalExpectation): void {
   }
 }
 
+function assertObjective(objective: string): void {
+  promptCheck('startGoal')(objective);
+  const first = objective.split(/\s+/)[0] ?? '';
+  if (GOAL_SUBCOMMANDS.has(first)) {
+    throw new Error(`startGoal() cannot take an objective that starts with ${JSON.stringify(first)}: the terminal UI reads /goal ${first} as a subcommand. Got ${JSON.stringify(objective)}`);
+  }
+}
+
+function workspaceFileCheck(verb: 'mention' | 'attach' | 'pasteImage'): (path: string) => void {
+  return (path) => {
+    if (!/^[!-~]+$/.test(path) || workspaceKey(path) !== path || path.endsWith('/')) {
+      throw new Error(`${verb}() takes a file as a normalized path relative to the workspace, without spaces, like "src/app.ts", got ${JSON.stringify(path)}`);
+    }
+  };
+}
+
+function assertPastedImage(path: string, text: string): void {
+  workspaceFileCheck('pasteImage')(path);
+  promptCheck('pasteImage')(text);
+  if (!/\.(?:png|jpe?g|gif|webp)$/i.test(path)) {
+    throw new Error(`pasteImage() pastes an image file (.png, .jpg, .jpeg, .gif or .webp), got ${JSON.stringify(path)}`);
+  }
+}
+
 function assertWorkspaceDirectory(path: string): void {
   if (!/^[!-~]+$/.test(path) || workspaceKey(path) !== path) {
     throw new Error(`addDir() takes a directory as a normalized path relative to the workspace, without spaces, like "docs", got ${JSON.stringify(path)}`);
@@ -300,10 +348,24 @@ function assertWorkspaceDirectory(path: string): void {
 
 const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => void } = {
   send: promptCheck('send'),
+  pasteImage: assertPastedImage,
+  mention: (path, text) => {
+    workspaceFileCheck('mention')(path);
+    promptCheck('mention')(text);
+  },
+  attach: (path, text) => {
+    workspaceFileCheck('attach')(path);
+    promptCheck('attach')(text);
+  },
   queue: promptCheck('queue'),
   steer: promptCheck('steer'),
   expectTool: assertToolExpectation,
   rejectWithFeedback: lineCheck('rejectWithFeedback'),
+  approvePlan: (approach) => {
+    if (approach !== undefined) lineCheck('approvePlan')(approach);
+  },
+  revisePlan: lineCheck('revisePlan'),
+  expectPlanReview: lineCheck('expectPlanReview'),
   answer: lineCheck('answer'),
   answerOther: lineCheck('answerOther'),
   expectApproval: assertApprovalExpectation,
@@ -318,6 +380,7 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
     promptCheck('btw')(question);
     lineCheck('btw')(reply);
   },
+  startGoal: assertObjective,
 };
 
 
@@ -347,6 +410,8 @@ class ScenarioSession {
   private readonly declared = new Map<string, string | undefined>();
   private home: TestHome | undefined;
   private model: FakeModel | undefined;
+  private kimi: KimiServices | undefined;
+  private kimiOnly = false;
   private readonly mcpServers = new Map<string, FakeMcpHttpServer>();
   private readonly editorMcpServers: EditorMcpServer[] = [];
   private driver: SurfaceDriver<Surface> | undefined;
@@ -391,19 +456,27 @@ class ScenarioSession {
     this.gitWorkspace = options.git !== undefined;
     const model = await startFakeModel({ requirePromptCacheKey: true });
     this.model = model;
-    let config = mergeKimiConfig(fakeModelConfig(model, options.provider), options.config ?? {});
+    const kimi = options.kimiAccount === undefined ? undefined : await startKimiServices({ accessToken: SIGNED_IN_TOKEN, model });
+    this.kimi = kimi;
+    this.kimiOnly = options.kimiAccount === 'only';
+    const defaults = mergeKimiConfig(this.kimiOnly ? {} : fakeModelConfig(model, options.provider), kimi === undefined ? {} : NO_AUTO_TITLES);
+    let config = mergeKimiConfig(defaults, options.config ?? {});
     await writeKimiConfig(home.dataDir, config);
     await this.startMcpServers(home, options.mcp);
     if (options.clock !== undefined) await writeFile(clockFileOf(home), timeOf(options.clock));
     const startupStep = this.workspaceTrust === undefined ? '启动产品，等到可以输入' : '启动产品，处理工作区信任提示';
     await base.step(startupStep, async () => {
-      this.driver = await this.launch({ home, model, workspaceTrust: this.workspaceTrust, ...this.launchOptions() });
+      this.driver = await this.launch({ home, model, workspaceTrust: this.workspaceTrust, ...(options.args === undefined ? {} : { args: options.args }), ...this.launchOptions() });
       this.baseline = await this.workTreeSnapshot(home.workspace);
       if (frames === 'every-step') await this.show('00 启动完成');
     });
     return {
       product: this.userActions(),
       model,
+      get kimi(): KimiServices {
+        if (kimi === undefined) throw new Error('kimi is the fake Kimi account the product signs in to; give the scenario the kimiAccount option to start it.');
+        return kimi;
+      },
       workspace: this.workspace(home.workspace),
       mcp: (name) => this.mcpServer(name),
       clock: (time) =>
@@ -479,6 +552,7 @@ class ScenarioSession {
     } finally {
       await this.driver?.kill();
       await model?.close();
+      await this.kimi?.close();
       for (const server of this.mcpServers.values()) await server.close();
       if (clean) await home.remove();
       else testInfo.annotations.push({ type: 'test home', description: home.root });
@@ -498,6 +572,9 @@ class ScenarioSession {
       const before = this.requestCount();
       try {
         (PRECHECKS[verb] as ((...values: readonly unknown[]) => void) | undefined)?.(...args);
+        if ((verb === 'signIn' || verb === 'signOut') && this.kimi === undefined) {
+          throw new Error(`${verb}() signs in to or out of the fake Kimi account; give the scenario the kimiAccount option.`);
+        }
         await this.dispatch(verb, args);
       } catch (error) {
         this.failedStep = `${number} ${title}`;
@@ -540,11 +617,12 @@ class ScenarioSession {
     const method: unknown = Reflect.get(driver, verb);
     if (typeof method !== 'function') throw new Error(`The ${this.surface} driver does not implement ${verb}().`);
     await Reflect.apply(method, driver, args);
-    if (verb === 'send' || verb === 'queue' || verb === 'steer' || verb === 'submit') {
+    if (verb === 'send' || verb === 'queue' || verb === 'steer' || verb === 'submit' || verb === 'startGoal') {
       const prompt = String(args[0]);
       this.conversation.title ??= prompt;
       this.conversation.lastPrompt = prompt;
     }
+    if (verb === 'mention' || verb === 'attach' || verb === 'pasteImage') this.conversation.lastPrompt = String(args[1]);
     if (verb === 'undo') this.conversation.lastPrompt = undefined;
     if (verb === 'newSession' || verb === 'addWorkspace') {
       this.conversation = {};
@@ -573,9 +651,13 @@ class ScenarioSession {
     }
   }
 
-  private launchOptions(): Pick<SurfaceLaunch, 'variant' | 'editorMcpServers'> {
+  private launchOptions(): Pick<SurfaceLaunch, 'variant' | 'editorMcpServers' | 'kimiAccount'> {
+    const kimi = this.kimi;
     return {
       ...(this.variant === undefined ? {} : { variant: this.variant }),
+      ...(kimi === undefined
+        ? {}
+        : { kimiAccount: { baseUrl: kimi.baseUrl, oauthHost: kimi.origin, modelName: kimi.modelName, modelDisplayName: kimi.modelDisplayName, nickname: kimi.nickname, only: this.kimiOnly, signIns: () => kimi.signIns() } }),
       ...(this.editorMcpServers.length === 0 ? {} : { editorMcpServers: this.editorMcpServers }),
     };
   }
@@ -724,6 +806,11 @@ class ScenarioSession {
     } catch (error) {
       problems.push(`The fake model reported problems:\n${problemOf(error)}`);
     }
+    try {
+      this.kimi?.verify();
+    } catch (error) {
+      problems.push(`The fake Kimi services reported problems:\n${problemOf(error)}`);
+    }
     const keys = [...new Set(model.promptCache().filter((entry) => entry.role === 'main' && !entry.rejected).map((entry) => entry.cacheKey))];
     if (keys.length > this.conversations.length) {
       problems.push(
@@ -824,8 +911,21 @@ function assertScenarioOptions(title: string, options: ScenarioOptions): void {
   if (fromEditor.some(([, server]) => server.deferred !== undefined)) {
     throw new Error(`Scenario "${title}" sets deferred on an MCP server the editor passes; an ACP editor cannot mark a server as deferred.`);
   }
-  if (options.workspaceTrust !== undefined && (options.onlyOn?.length !== 1 || options.onlyOn[0] !== 'tui')) {
-    throw new Error(`Scenario "${title}" sets workspaceTrust without limiting the scenario to TUI.`);
+  if (options.args !== undefined) {
+    if (options.onlyOn?.length !== 1 || options.onlyOn[0] !== 'tui') {
+      throw new Error(`Scenario "${title}" passes command-line arguments, which only the terminal UI takes from the user; limit the scenario to TUI.`);
+    }
+    const owned = options.args.filter((arg) => DRIVER_ARGS.has(arg.split('=')[0] ?? arg));
+    if (owned.length > 0) {
+      throw new Error(`Scenario "${title}" passes ${owned.join(', ')}: the driver starts the product interactively and reopens it with --continue, so it owns these arguments.`);
+    }
+  }
+  if (options.workspaceTrust !== undefined) {
+    const { on, elsewhere } = TRUST_PROMPTS[options.workspaceTrust];
+    const outside = SURFACES.filter((surface) => notApplicableReason(options, surface) === undefined && !on.includes(surface));
+    if (outside.length > 0) {
+      throw new Error(`Scenario "${title}" sets workspaceTrust: '${options.workspaceTrust}' but runs on ${outside.join(', ')}: ${elsewhere} Leave them out with except or onlyOn.`);
+    }
   }
   for (const [surface, reason] of Object.entries(options.except ?? {})) {
     if (reason.trim() === '') throw new Error(`Scenario "${title}" excludes ${surface} without a reason.`);
@@ -841,6 +941,9 @@ function assertScenarioOptions(title: string, options: ScenarioOptions): void {
   }
   if (options.onlyOn === undefined && options.reason !== undefined) {
     throw new Error(`Scenario "${title}" gives a reason without onlyOn; put per-surface reasons in except.`);
+  }
+  if (options.kimiAccount === 'only' && options.provider !== undefined) {
+    throw new Error(`Scenario "${title}" makes the Kimi account the only provider, so the product has no configured provider; the account's model takes the place of provider.`);
   }
   if (options.noRequestAfterRebuild?.trim() === '') {
     throw new Error(`Scenario "${title}" gives noRequestAfterRebuild without a reason.`);

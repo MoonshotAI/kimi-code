@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 
 import {
   Error2,
@@ -19,7 +19,7 @@ import {
   activateSkillResultSchema,
   listSkillsResponseSchema,
 } from '../src/protocol/rest-skill';
-import { createGitWorktree } from '@moonshot-ai/testkit/fixtures';
+import { createGitWorktree, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { type RunningServer, startServer } from '../src/start';
@@ -490,7 +490,7 @@ describe('server-v2 /api/v1 skills', () => {
       expect(notice?.text).toContain(`${noteBytes.length} bytes`);
       const attachedPath = /bytes\): (.+) — open it with the Read tool$/.exec(notice?.text ?? '')?.[1];
       expect(attachedPath).toBeDefined();
-      expect(attachedPath).toContain('/attachments/');
+      expect(attachedPath).toContain(`${sep}attachments${sep}`);
       expect(await readFile(attachedPath!)).toEqual(noteBytes);
     });
 
@@ -683,14 +683,14 @@ describe('server-v2 /api/v1 skills', () => {
       const workspaceSkills = listSkillsResponseSchema.parse(workspaceResponse.body.data).skills;
       expect(workspaceSkills.some((skill) => skill.name === 'e2e-primary')).toBe(true);
       expect(workspaceSkills.some((skill) => skill.name === 'e2e-secondary')).toBe(true);
-      expect(workspaceSkills.find((skill) => skill.name === 'e2e-shared')?.path).toContain(primary);
+      expect(workspaceSkills.find((skill) => skill.name === 'e2e-shared')?.path).toContain(slashPathOf(primary));
       const sharedVariants = workspaceSkills.filter((skill) => skill.name === 'e2e-shared');
       expect(sharedVariants).toHaveLength(2);
       expect(sharedVariants.map((skill) => skill.workspace_dir)).toEqual([
-        await realpath(primary),
-        await realpath(secondary),
+        slashPathOf(await realpath(primary)),
+        slashPathOf(await realpath(secondary)),
       ]);
-      const secondaryShared = sharedVariants.find((skill) => skill.path.includes(secondary))!;
+      const secondaryShared = sharedVariants.find((skill) => skill.path.includes(slashPathOf(secondary)))!;
 
       const created = await postJson<{ id: string }>('/api/v1/sessions', { workspace_id: wid });
       expect(created.body.code).toBe(0);
@@ -735,7 +735,7 @@ describe('server-v2 /api/v1 skills', () => {
       await createMainAgent(sid);
       const listed = await getJson<{ skills: SkillWire[] }>(`/api/v1/sessions/${sid}/skills`);
       const variants = listSkillsResponseSchema.parse(listed.body.data).skills;
-      const selected = variants.find((skill) => skill.name === 'e2e-preflight' && skill.path.includes(secondary))!;
+      const selected = variants.find((skill) => skill.name === 'e2e-preflight' && skill.path.includes(slashPathOf(secondary)))!;
 
       const submitted = await postJson<{ prompt_id: string }>(`/api/v1/sessions/${sid}/prompts`, {
         content: [{ type: 'text', text: 'Use the secondary variant.' }],

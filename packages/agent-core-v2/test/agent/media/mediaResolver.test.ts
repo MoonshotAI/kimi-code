@@ -3,6 +3,7 @@ import { mkdtemp, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
+import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 
 import { Jimp } from 'jimp';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -26,8 +27,8 @@ import { createPolicyRegistry } from '@moonshot-ai/core/llm/policy/registry';
 import { buildDaemonFileUrl } from '#/agent/media/mediaRef';
 import { IAgentMediaResolverService } from '#/agent/media/mediaResolver';
 import { mcpResultToExecutableOutput } from '#/agent/mcp/output';
-import type { ImageUploader, VideoUploader } from '#/provider-catalog/model/media';
-import type { Model } from '#/provider-catalog/model/catalog';
+import type { ImageUploader, VideoUploader } from '#/features/providerCatalog/catalog/model/media';
+import type { Model } from '#/features/providerCatalog/catalog/model/catalog';
 import type { LlmFiles, LlmCredentialProvider, LlmRequest } from '@moonshot-ai/core/llm/request';
 import type { InitializedLlmRequester } from '@moonshot-ai/core/llm/requester';
 import { streamLlmRequest } from '@moonshot-ai/core/llm/stream';
@@ -45,7 +46,7 @@ import { type GetResult, IFileService } from '#/app/file/fileService';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import type { ContentPart, ImageURLPart, Message, VideoURLPart } from '@moonshot-ai/core/llm/message';
 import type { LlmOutcome, LlmRunEvent } from '@moonshot-ai/core/llm/response';
-import type { Protocol } from '#/provider-catalog/protocol/protocol';
+import type { Protocol } from '#/features/providerCatalog/catalog/protocol/protocol';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
 import { JsonAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
@@ -54,8 +55,8 @@ import { makeSessionContext } from '#/session/sessionContext/sessionContext';
 
 import { registerStateServices } from '../../state/stubs';
 import { createStaticCredentialProvider } from '#human/credentials/credentials';
-import { ImageUploadUnsupportedError } from '#/provider-catalog/errors';
-import { ProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { ImageUploadUnsupportedError } from '#/features/providerCatalog/catalog/errors';
+import { ProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 const FILE_ID = 'file_abc';
 const VIDEO_BYTES = Buffer.from('tiny fake mp4 bytes');
@@ -1921,7 +1922,7 @@ describe('AgentMediaResolverService media labels', () => {
       [imageMessage(url, { type: 'image_url', imageUrl: { url, name: 'alias.png' } })],
       request.request({ content: { messages: [] } }),
     );
-    const path = includeUserPaths ? ` path="${join(sessionDir, 'session', 'media', `${fileId}.png`)}"` : '';
+    const path = includeUserPaths ? ` path="${slashPathOf(join(sessionDir, 'session', 'media', `${fileId}.png`))}"` : '';
     expect(message!.content).toEqual([
       { type: 'text', text: `<image name="alias.png"${path}>` },
       { type: 'image_url', imageUrl: { url: PNG_DATA_URL } },

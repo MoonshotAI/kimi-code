@@ -16,7 +16,7 @@ function makeJob(overrides: Partial<AppCronJob> = {}): AppCronJob {
     cron: '0 9 * * 1-5',
     prompt: 'Summarize yesterday commits\nsecond line',
     recurring: true,
-    createdAt: '2026-11-30T01:00:00.000Z',
+    createdAt: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
     lastFiredAt: null,
     nextFireAt: '2026-12-01T01:00:00.000Z',
     stale: false,

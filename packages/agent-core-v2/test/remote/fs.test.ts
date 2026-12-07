@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { FileEditService } from '#/app/edit/fileEditService';
+import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 import { HostFsError } from '#/os/interface/hostFsErrors';
 
 import { RemoteExecConnection } from '#/remote/client/connection';
@@ -57,12 +58,16 @@ describe('fs group over a subprocess loopback', () => {
     expect(calls.mock.calls.map(([method]) => method)).toEqual(['fs/readFile']);
   });
 
-  it('returns metadata without bytes for directories and devices', async () => {
-    for (const target of [workDir, '/dev/null']) {
-      const head = await fs.readFileHead(target, 5);
-      expect(head.stat.isFile).toBe(false);
-      expect(head.bytes.byteLength).toBe(0);
-    }
+  it('returns metadata without bytes for directories', async () => {
+    const head = await fs.readFileHead(workDir, 5);
+    expect(head.stat.isFile).toBe(false);
+    expect(head.bytes.byteLength).toBe(0);
+  });
+
+  it.skipIf(process.platform === 'win32')('returns metadata without bytes for devices', async () => {
+    const head = await fs.readFileHead('/dev/null', 5);
+    expect(head.stat.isFile).toBe(false);
+    expect(head.bytes.byteLength).toBe(0);
   });
 
   it('edits a small file with one read and one write RPC', async () => {
@@ -273,15 +278,19 @@ describe('fs protocol semantics', () => {
   it('reports capped directory listings on the wire and rejects them through the filesystem interface', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'remote-exec-readdir-cap-'));
     const smallDir = await mkdtemp(join(tmpdir(), 'remote-exec-readdir-small-'));
+    const overLimit = Array.from({ length: FS_READ_DIRECTORY_MAX_ENTRIES + 1 }, (_, index) => ({
+      name: `entry-${String(index).padStart(6, '0')}`,
+      isFile: false,
+      isDirectory: true,
+      isSymbolicLink: false,
+    }));
+    const hostReaddir = HostFileSystem.prototype.readdir;
+    const readdir = vi
+      .spyOn(HostFileSystem.prototype, 'readdir')
+      .mockImplementation(function (this: HostFileSystem, path: string) {
+        return path === dir ? Promise.resolve(overLimit) : hostReaddir.call(this, path);
+      });
     try {
-      const total = FS_READ_DIRECTORY_MAX_ENTRIES + 1;
-      for (let start = 0; start < total; start += 1000) {
-        await Promise.all(
-          Array.from({ length: Math.min(1000, total - start) }, (_, index) =>
-            writeFile(join(dir, `entry-${String(start + index).padStart(6, '0')}`), ''),
-          ),
-        );
-      }
       await writeFile(join(smallDir, 'a'), '');
       const loopback = createInProcessLoopback();
       const raw = new RawClient(loopback);
@@ -327,10 +336,11 @@ describe('fs protocol semantics', () => {
         await adapterLoopback.host.done;
       }
     } finally {
+      readdir.mockRestore();
       await rm(dir, { recursive: true, force: true });
       await rm(smallDir, { recursive: true, force: true });
     }
-  }, 60_000);
+  });
 });
 
 describe('requireAbsolutePath', () => {

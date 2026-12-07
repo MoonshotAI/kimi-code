@@ -4,10 +4,10 @@ import { join } from 'node:path';
 import { TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import type { BrowserContext, Page } from '@playwright/test';
 
-import type { ApprovalExpectation, ApproveOptions, Diagnostic, Frame, PermissionMode, PlanModeState, ReopenState, SessionBadge, SurfaceDriver, TaskExpectation, ToolExpectation } from '../support/verbs';
-import { RendererSurface, type MenuPage } from './renderer';
+import type { ApprovalExpectation, ApproveOptions, CustomProvider, Diagnostic, FeedbackOptions, Frame, GoalAction, GoalState, KimiAccount, PermissionMode, PlanModeState, ReopenState, SessionBadge, SurfaceDriver, TaskExpectation, ToolExpectation } from '../support/verbs';
+import { RendererSurface, WELCOME_DIALOG, type MenuPage } from './renderer';
 
-export const WELCOME_DIALOG = 'Welcome to Kimi Code';
+const TRUST_DIALOG = 'Trust this project';
 
 export const OFFLINE_NAMES = '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1';
 
@@ -39,10 +39,13 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
   private renderer: RendererSurface | undefined;
   private page: Page | undefined;
   private lastPage = 'The page never became ready.';
+  private readonly signInAccount: KimiAccount | undefined;
+  private unfinishedSetup: (() => Promise<void>) | undefined;
 
-  protected constructor(context: BrowserContext, root: string, name: string, launch: number) {
+  protected constructor(context: BrowserContext, root: string, name: string, launch: number, account: KimiAccount | undefined) {
     this.context = context;
     this.name = name;
+    this.signInAccount = account;
     this.trace = join(root, `${name}-${launch}-trace.zip`);
     context.on('request', (request) => {
       if (reachesBeyondThisMachine(request.url())) this.beyond.push(`${request.method()} ${request.url()}`);
@@ -68,6 +71,27 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
   abstract networkViolations(): Promise<readonly string[]>;
 
   abstract diagnostics(): Promise<readonly Diagnostic[]>;
+
+  protected abstract openedInBrowser(): readonly string[];
+
+  protected abstract visitSignInPage(url: string): Promise<void>;
+
+  protected abstract leaveSignInPage(url: string): Promise<void>;
+
+  async signIn(): Promise<void> {
+    await this.window().signIn();
+    const finish = this.unfinishedSetup;
+    this.unfinishedSetup = undefined;
+    if (finish !== undefined) await finish();
+  }
+
+  signOut(): Promise<void> {
+    return this.window().signOut();
+  }
+
+  sendFeedback(text: string, options: FeedbackOptions = {}): Promise<void> {
+    return this.window().sendFeedback(text, options);
+  }
 
   send(text: string): Promise<void> {
     return this.window().send(text);
@@ -95,6 +119,22 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   expectApproval(expectation: ApprovalExpectation): Promise<void> {
     return this.window().expectApproval(expectation);
+  }
+
+  approvePlan(approach?: string): Promise<void> {
+    return this.window().approvePlan(approach);
+  }
+
+  revisePlan(feedback: string): Promise<void> {
+    return this.window().revisePlan(feedback);
+  }
+
+  rejectPlanAndExit(): Promise<void> {
+    return this.window().rejectPlanAndExit();
+  }
+
+  expectPlanReview(text: string): Promise<void> {
+    return this.window().expectPlanReview(text);
   }
 
   answer(option: string): Promise<void> {
@@ -253,6 +293,14 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().useSkill(name);
   }
 
+  mention(path: string, text: string): Promise<void> {
+    return this.window().mention(path, text);
+  }
+
+  attach(path: string, text: string): Promise<void> {
+    return this.window().attach(path, text);
+  }
+
   setPlanMode(state: PlanModeState): Promise<void> {
     return this.window().setPlanMode(state);
   }
@@ -261,8 +309,50 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().btw(question, reply);
   }
 
+  startGoal(objective: string): Promise<void> {
+    return this.window().startGoal(objective);
+  }
+
+  controlGoal(action: GoalAction): Promise<void> {
+    return this.window().controlGoal(action);
+  }
+
+  expectGoal(state: GoalState): Promise<void> {
+    return this.window().expectGoal(state);
+  }
+
+  addProvider(provider: CustomProvider): Promise<void> {
+    return this.window().addProvider(provider);
+  }
+
+  deleteProvider(name: string): Promise<void> {
+    return this.window().deleteProvider(name);
+  }
+
+  sendWithoutModel(text: string): Promise<void> {
+    return this.window().sendWithoutModel(text);
+  }
+
   idle(): Promise<boolean> {
     return this.window().idle();
+  }
+
+  protected sendUnanswered(text: string): Promise<void> {
+    return this.window().sendWithoutServer(text);
+  }
+
+  protected watchReconnect(): () => boolean {
+    const page = this.page;
+    if (page === undefined) throw new Error(`The ${this.name} page is not ready.`);
+    let answered = false;
+    const listen = (socket: { on(event: 'framereceived', handler: () => void): unknown }): void => {
+      socket.on('framereceived', () => {
+        answered = true;
+        page.off('websocket', listen);
+      });
+    };
+    page.on('websocket', listen);
+    return () => answered;
   }
 
   protected resizeWindow(viewport: { readonly width: number; readonly height: number }): Promise<void> {
@@ -271,6 +361,27 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   protected switchBrowserControl(enabled: boolean): Promise<void> {
     return this.window().setBrowserControl(enabled);
+  }
+
+  protected async skipWelcome(page: Page): Promise<void> {
+    const welcome = page.getByRole('dialog', { name: WELCOME_DIALOG });
+    await welcome.waitFor({ state: 'visible', timeout: TIMEOUTS.server });
+    await welcome.getByRole('button', { name: 'Skip', exact: true }).click({ timeout: TIMEOUTS.wait });
+    await welcome.waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
+  }
+
+  protected async keepWelcomeForSignIn(page: Page, finish: () => Promise<void>): Promise<boolean> {
+    if (this.signInAccount?.only !== true) return false;
+    await page.getByRole('dialog', { name: WELCOME_DIALOG }).waitFor({ state: 'visible', timeout: TIMEOUTS.server });
+    this.unfinishedSetup = finish;
+    return true;
+  }
+
+  protected async trustWorkspace(page: Page): Promise<void> {
+    const dialog = page.getByRole('dialog', { name: TRUST_DIALOG });
+    await dialog.waitFor({ state: 'visible', timeout: TIMEOUTS.server });
+    await dialog.getByRole('button', { name: 'Trust project' }).click({ timeout: TIMEOUTS.wait });
+    await dialog.waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
   }
 
   protected async awaitResumed(lastPrompt: string | undefined): Promise<void> {
@@ -290,6 +401,9 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     await page.getByRole('combobox', { name: 'Message input' }).waitFor({ state: 'visible', timeout: TIMEOUTS.server });
     if (page.url() !== before) throw new Error(`reloadPage() came back at ${page.url()} instead of ${before}.\n${await this.window().describe()}`);
     await this.window().awaitConversation(size);
+    if (await page.getByRole('dialog', { name: WELCOME_DIALOG }).isVisible()) {
+      throw new Error(`The welcome dialog came back after reloadPage(); a returning user should not be onboarded again.\n${await this.window().describe()}`);
+    }
   }
 
   protected async startTrace(): Promise<void> {
@@ -304,7 +418,15 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   protected show(page: Page, workspace: string, menus: MenuPage): void {
     this.page = page;
-    this.renderer = new RendererSurface(page, workspace, menus);
+    const account = this.signInAccount;
+    this.renderer = new RendererSurface(
+      page,
+      workspace,
+      menus,
+      account === undefined
+        ? undefined
+        : { account, opened: () => this.openedInBrowser(), visit: (url) => this.visitSignInPage(url), leave: (url) => this.leaveSignInPage(url) },
+    );
   }
 
   protected async leave(): Promise<void> {

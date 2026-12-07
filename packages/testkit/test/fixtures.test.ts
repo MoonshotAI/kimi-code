@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, execSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { request as httpRequest } from 'node:http';
 import { existsSync, realpathSync } from 'node:fs';
@@ -15,7 +15,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { WaitTimeoutError } from '#/errors';
 import { CLI_BUILD_ENV, KIMI_SERVICE_URL, kimiCliBuild, kimiCliCommand, kimiCliEnv, kimiServiceStubs } from '#/fixtures/cli';
@@ -31,19 +31,20 @@ import {
   runGit,
   startHangingGitRemote,
 } from '#/fixtures/git';
-import { createTestHome, osHomeEnv, PRODUCT_RECORD_MAX_BYTES, productRecords, type TestHome } from '#/fixtures/home';
+import { createTestHome, osHomeEnv, PRODUCT_RECORD_MAX_BYTES, productRecords, UNUSUAL_PATH_PART, type TestHome } from '#/fixtures/home';
 import { fakeMcpServer, readMcpCalls, readMcpStarts, writeMcpConfig, type McpServerEntry } from '#/fixtures/mcp';
 import { startFakeMcpHttpServer } from '#/fixtures/mcp-http';
 import { BROKEN_DATA_URLS, dataUrl, mp4Header, ONE_PIXEL_PNG_BASE64, solidPng } from '#/fixtures/media';
 import { installNetworkGuard, isLoopback, tcpTargetOf } from '#/fixtures/network';
 import { createNormalizer, FIXED_TIME, normalize, slashPathOf } from '#/fixtures/normalize';
-import { killProcessTree, readNetworkViolations, TestProcess, type StartTestProcessOptions } from '#/fixtures/process';
+import { killProcessTree, nodeShellCommand, readNetworkViolations, TestProcess, type StartTestProcessOptions } from '#/fixtures/process';
 import { repoPath } from '#/fixtures/repo';
 import { contentDigest, directoryChanges, snapshotDirectory } from '#/fixtures/snapshot';
 import { deferred, gate, until, waitForEvent } from '#/fixtures/wait';
-import { zipArchive } from '#/fixtures/zip';
+import { zipArchive, zipDirectory } from '#/fixtures/zip';
 import { fakeModelConfig } from '#/model/provider-config';
 import { useKimiServices } from '#/vitest/index';
+import { holdTimeout, nextTimeout } from '#/vitest/timers';
 
 const BLOCKED_CONNECTION = `await new Promise((resolve) => {
   connect({ host: 'blocked.example.test', port: 443, lookup: (_host, _options, callback) => callback(new Error('lookup disabled')) }).once('error', resolve);
@@ -294,7 +295,7 @@ describe('TestProcess', () => {
     }
   }, 20_000);
 
-  it('reaps the process group of a child that already exited while a grandchild still holds its output', async () => {
+  it.skipIf(process.platform === 'win32')('reaps the process group of a child that already exited while a grandchild still holds its output', async () => {
     const home = await createTestHome('testkit-process');
     try {
       const child = await startScript(home, [
@@ -407,6 +408,14 @@ describe('killProcessTree', () => {
       if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) killProcessTree(child.pid);
     }
   }, 15_000);
+});
+
+describe('nodeShellCommand', () => {
+  it('runs the source unchanged through the platform shell, escapes and shell metacharacters included', () => {
+    const source = 'process.stdout.write(JSON.stringify(["a\\nb", "say \\"hi\\"", "50% & $HOME > `x` | %PATH%"]))';
+    const output = execSync(nodeShellCommand(source), { encoding: 'utf8' });
+    expect(JSON.parse(output)).toEqual(['a\nb', 'say "hi"', '50% & $HOME > `x` | %PATH%']);
+  });
 });
 
 describe('testEnv', () => {
@@ -560,16 +569,38 @@ describe('useIsolatedTestProcess', () => {
     expect(homedir()).toBe(home);
     expect(home).not.toBe(userInfo().homedir);
     expect(dirname(home ?? '')).toBe(realpathSync(dirname(tmpdir())));
-    expect(basename(home ?? '')).toMatch(/^testkit-process-/);
+    expect(basename(home ?? '').startsWith(`testkit-process${UNUSUAL_PATH_PART}-`)).toBe(true);
     expect(process.env['USERPROFILE']).toBe(home);
     expect(process.env['XDG_CONFIG_HOME']).toBe(join(home ?? '', '.config'));
   });
 
   it('points TMPDIR, TMP and TEMP at a temp folder of the test file\'s own, next to its home', () => {
     const temp = tmpdir();
-    expect(basename(temp)).toMatch(/^tk-/);
+    expect(basename(temp).startsWith(`tk${UNUSUAL_PATH_PART}-`)).toBe(true);
     expect(realpathSync(dirname(temp))).toBe(dirname(process.env['HOME'] ?? ''));
     for (const key of ['TMPDIR', 'TMP', 'TEMP']) expect(process.env[key]).toBe(temp);
+  });
+
+  it('names the home folder the way native realpath does', () => {
+    const home = process.env['HOME'] ?? '';
+    expect(realpathSync.native(home)).toBe(home);
+  });
+
+  it.runIf(process.platform === 'win32')('expands 8.3 short names in the temp folder, as native realpath does on Windows', () => {
+    const temp = tmpdir();
+    expect(realpathSync.native(temp)).toBe(temp);
+  });
+
+  it('names every test home with a space and a non-ASCII character, also outside the preset temp folder', async () => {
+    expect(UNUSUAL_PATH_PART).toContain(' ');
+    expect(UNUSUAL_PATH_PART).toMatch(/[^\x00-\x7f]/);
+    const testHome = await createTestHome('unusual-path');
+    try {
+      expect(basename(testHome.root).startsWith(`unusual-path${UNUSUAL_PATH_PART}-`)).toBe(true);
+      for (const path of [testHome.home, testHome.dataDir, testHome.workspace]) expect(path.startsWith(testHome.root)).toBe(true);
+    } finally {
+      await testHome.remove();
+    }
   });
 
   it('removes what the test file and its child processes leave in the temp folder', async () => {
@@ -949,6 +980,35 @@ describe('zipArchive', () => {
     expect(archive.readUInt32LE(central)).toBe(0x02014b50);
     expect(archive.includes(Buffer.from('skills/demo/SKILL.md'))).toBe(true);
   });
+
+  it('zips a directory under slash-separated names in sorted order, with an entry per folder', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'zip-directory-'));
+    await mkdir(join(root, 'skills', 'demo'), { recursive: true });
+    await writeFile(join(root, 'skills', 'demo', 'SKILL.md'), 'hi');
+    await writeFile(join(root, 'kimi.plugin.json'), '{"name":"demo"}');
+
+    expect(Buffer.from(await zipDirectory(root))).toEqual(Buffer.from(zipArchive({
+      'kimi.plugin.json': '{"name":"demo"}',
+      'skills/': '',
+      'skills/demo/': '',
+      'skills/demo/SKILL.md': 'hi',
+    })));
+  });
+
+  it('keeps every file of a directory in name order, also numeric names and names an object key would swallow', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'zip-directory-names-'));
+    for (const name of ['2', '10', '__proto__']) await writeFile(join(root, name), name);
+
+    const archive = Buffer.from(await zipDirectory(root));
+    const names: string[] = [];
+    for (let offset = 0; archive.readUInt32LE(offset) === 0x04034b50;) {
+      const nameLength = archive.readUInt16LE(offset + 26);
+      names.push(archive.toString('utf8', offset + 30, offset + 30 + nameLength));
+      offset += 30 + nameLength + archive.readUInt32LE(offset + 18);
+    }
+
+    expect(names).toEqual(['10', '2', '__proto__']);
+  });
 });
 
 describe('normalize', () => {
@@ -1036,6 +1096,81 @@ describe('wait helpers', () => {
     door.open();
     await door.wait();
     expect(door.isOpen).toBe(true);
+  });
+
+  it('nextTimeout settles once a timer of exactly that delay is scheduled, without moving the fake clock', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const fakeSetTimeout = globalThis.setTimeout;
+      const fired: number[] = [];
+      let settled = false;
+      const armed = nextTimeout(300).then(() => {
+        settled = true;
+      });
+      setTimeout(() => fired.push(100), 100);
+      await Promise.resolve();
+      expect(settled).toBe(false);
+      setTimeout(() => fired.push(300), 300);
+      await armed;
+      expect(fired).toEqual([]);
+      expect(globalThis.setTimeout).toBe(fakeSetTimeout);
+      await vi.advanceTimersByTimeAsync(299);
+      expect(fired).toEqual([100]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fired).toEqual([100, 300]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('holdTimeout keeps the timer of that delay until the test fires it and schedules other delays normally', async () => {
+    const realSetTimeout = globalThis.setTimeout;
+    const fired: string[] = [];
+    let scheduled = false;
+    const held = holdTimeout(60_000);
+    void held.scheduled.then(() => {
+      scheduled = true;
+    });
+    const other = setTimeout(() => fired.push('other'), 30_000);
+    await Promise.resolve();
+    expect(scheduled).toBe(false);
+    clearTimeout(other);
+    setTimeout((label: string) => fired.push(label), 60_000, 'held');
+    await held.scheduled;
+    expect(globalThis.setTimeout).toBe(realSetTimeout);
+    expect(fired).toEqual([]);
+    held.fire();
+    expect(fired).toEqual(['held']);
+    expect(() => held.fire()).toThrow('no setTimeout of 60000ms has been scheduled');
+  });
+
+  it('nextTimeout leaves the real setTimeout in place when fake timers are torn down before mocks are restored', async () => {
+    const realSetTimeout = globalThis.setTimeout;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const armed = nextTimeout(5);
+      setTimeout(() => undefined, 5);
+      await armed;
+    } finally {
+      vi.useRealTimers();
+    }
+    vi.restoreAllMocks();
+    expect(globalThis.setTimeout).toBe(realSetTimeout);
+  });
+
+  it('holdTimeout puts setTimeout back when the test ends before the code under test schedules that delay', () => {
+    const realSetTimeout = globalThis.setTimeout;
+    onTestFinished(() => {
+      expect(globalThis.setTimeout).toBe(realSetTimeout);
+    });
+    void holdTimeout(7);
+    expect(globalThis.setTimeout).not.toBe(realSetTimeout);
+  });
+
+  it('refuses a second timer wait while the first is still waiting', () => {
+    void nextTimeout(5);
+    expect(() => holdTimeout(6)).toThrow('another nextTimeout or holdTimeout is still waiting for its timer');
+    expect(() => nextTimeout(5)).toThrow('another nextTimeout or holdTimeout is still waiting for its timer');
   });
 });
 
