@@ -16,7 +16,7 @@
 import {
   reconcileSecondaryModelCatalogChange,
   type SecondaryModelConfig,
-} from '@moonshot-ai/agent-core-v2/session/subagent/configSection';
+} from '@moonshot-ai/agent-core-v2/session/subagent/secondaryModelSchema';
 
 import type { ConfigDiagnostics, KimiConfig } from '#/types';
 

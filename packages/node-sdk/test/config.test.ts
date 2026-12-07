@@ -1,6 +1,6 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -263,5 +263,37 @@ base_url = "https://api.example.test/v1"
         '\n# example-hook: managed Kimi hook - do not edit\n[[hooks]]\nevent = "Stop"\ncommand = "example-hook run"\n[models."acme/new"]\nprovider = "acme"\nmodel = "new"\nmax_context_size = 262144\n',
       ),
     ).toBe(true);
+  });
+
+  it('serializes secondaryModel through the side-effect-free schema module without importing configSection', async () => {
+    const srcConfigDir = resolve(import.meta.dirname, '..', 'src', 'config');
+    const [schemaSource, tomlSource] = await Promise.all([
+      readFile(join(srcConfigDir, 'schema.ts'), 'utf-8'),
+      readFile(join(srcConfigDir, 'toml.ts'), 'utf-8'),
+    ]);
+    expect(schemaSource).not.toContain('session/subagent/configSection');
+    expect(tomlSource).not.toContain('session/subagent/configSection');
+
+    expect(
+      configToTomlData({
+        providers: {},
+        secondaryModel: {
+          followMain: true,
+          providers: ['acme', 'acme'],
+          rule: '   ',
+          models: {
+            'acme/fast': 'quick',
+            'acme/deep': { description: 'hard', effort: 'high' },
+          },
+        },
+      })['secondary_model'],
+    ).toEqual({
+      follow_main: true,
+      providers: ['acme'],
+      models: {
+        'acme/fast': 'quick',
+        'acme/deep': { description: 'hard', effort: 'high' },
+      },
+    });
   });
 });

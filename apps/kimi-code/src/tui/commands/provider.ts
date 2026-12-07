@@ -15,6 +15,7 @@ import {
 import { createKimiCodeUserAgent } from '#/cli/host-identity';
 import { fetchCatalogOrBuiltIn } from '#/utils/catalog-fetch';
 import { refreshKimiRegion } from '#/utils/region';
+import { saveProviderWithReconciledSecondaryModel } from '#/utils/secondary-model-reconcile';
 import { ChoicePickerComponent } from '../components/dialogs/choice-picker';
 import {
   CustomRegistryImportDialogComponent,
@@ -291,25 +292,20 @@ async function handleCatalogProviderAdd(host: SlashCommandHost): Promise<void> {
   const apiKey = await promptApiKey(host, entry.name ?? providerId);
   if (apiKey === undefined) return;
 
-  const existingConfig = await host.harness.getConfig();
-  if (existingConfig.providers[providerId] !== undefined) {
-    await host.harness.removeProvider(providerId);
-  }
-
-  const config = await host.harness.getConfig();
-  applyCatalogProvider(config, {
-    providerId,
-    wire,
-    baseUrl,
-    apiKey,
-    models,
-    selectedModelId: '',
-    thinking: false,
-  });
-
-  await host.harness.setConfig({
-    providers: config.providers,
-    models: config.models,
+  await saveProviderWithReconciledSecondaryModel(host.harness, providerId, (config) => {
+    applyCatalogProvider(config, {
+      providerId,
+      wire,
+      baseUrl,
+      apiKey,
+      models,
+      selectedModelId: '',
+      thinking: false,
+    });
+    return {
+      providers: config.providers,
+      models: config.models,
+    };
   });
 
   await host.authFlow.refreshConfigAfterLogin();

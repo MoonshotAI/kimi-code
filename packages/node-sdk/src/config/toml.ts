@@ -11,7 +11,7 @@ import {
   type DomainUpdate,
   planConfigWriteback,
 } from '@moonshot-ai/agent-core-v2/app/config/tomlWriteback';
-import { secondaryModelToToml } from '@moonshot-ai/agent-core-v2/session/subagent/configSection';
+import { secondaryModelToToml } from '@moonshot-ai/agent-core-v2/session/subagent/secondaryModelSchema';
 import { parse as parseToml, stringify as stringifyToml, TomlError } from 'smol-toml';
 
 import { ErrorCodes, KimiError } from '#/errors';
