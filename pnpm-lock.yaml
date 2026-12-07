@@ -21,6 +21,9 @@ patchedDependencies:
   markstream-vue@2.0.19:
     hash: e379fa73cafd4b419eba05e1f2666d9749b11ca264bb8384635b219c60356a1d
     path: patches/markstream-vue@2.0.19.patch
+  playwright-core@1.63.0:
+    hash: 9a0ec865e51f202635c57bedafbb16334c2b942fa80a3d8d14eeb929249f46e7
+    path: patches/playwright-core@1.63.0.patch
 
 importers:
 
@@ -20696,11 +20699,11 @@ snapshots:
       pvutils: 1.2.0
       tslib: 2.8.1
 
-  playwright-core@1.63.0: {}
+  playwright-core@1.63.0(patch_hash=9a0ec865e51f202635c57bedafbb16334c2b942fa80a3d8d14eeb929249f46e7): {}
 
   playwright@1.63.0:
     dependencies:
-      playwright-core: 1.63.0
+      playwright-core: 1.63.0(patch_hash=9a0ec865e51f202635c57bedafbb16334c2b942fa80a3d8d14eeb929249f46e7)
 
   plist@3.1.0:
     dependencies:
