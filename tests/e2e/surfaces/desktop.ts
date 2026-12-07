@@ -98,6 +98,14 @@ class DesktopDriver extends PageDriver {
     return this.switchBrowserControl(state === 'on');
   }
 
+  takeOverBrowser(): Promise<void> {
+    return this.window().takeOverBrowser(() => this.app.windows());
+  }
+
+  answerUpload(choice: 'allow' | 'deny', file: string): Promise<void> {
+    return this.window().answerUpload(() => this.app.windows(), choice, file);
+  }
+
   async startupFailure(error: unknown): Promise<Error> {
     const page = await this.readPage();
     const diagnostics = await this.diagnostics();

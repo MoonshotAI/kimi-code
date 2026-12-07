@@ -237,6 +237,14 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().newSession();
   }
 
+  newWorktreeSession(): Promise<void> {
+    return this.window().newWorktreeSession();
+  }
+
+  deleteWorktree(choice: 'keep' | 'delete', uncommittedFiles: number): Promise<void> {
+    return this.window().deleteWorktree(choice, uncommittedFiles);
+  }
+
   fork(): Promise<void> {
     return this.window().fork();
   }
@@ -247,6 +255,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   archiveSession(title: string): Promise<void> {
     return this.window().archiveSession(title);
+  }
+
+  restoreSession(title: string): Promise<void> {
+    return this.window().restoreSession(title);
   }
 
   expectSessions(titles: readonly string[]): Promise<void> {
@@ -283,6 +295,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   openSession(title: string): Promise<void> {
     return this.window().openSession(title);
+  }
+
+  searchSession(query: string, title: string): Promise<void> {
+    return this.window().searchSession(query, title);
   }
 
   reload(): Promise<void> {
@@ -473,7 +489,7 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     ].join('\n');
   }
 
-  private window(): RendererSurface {
+  protected window(): RendererSurface {
     if (this.renderer === undefined) throw new Error(`The ${this.name} page is not ready.`);
     return this.renderer;
   }
