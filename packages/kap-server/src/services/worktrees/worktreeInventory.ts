@@ -137,6 +137,7 @@ interface IndexedSession {
 
 interface SessionIndexSnapshot {
   readonly byDir: ReadonlyMap<string, readonly IndexedSession[]>;
+  readonly canonicalByCwd: ReadonlyMap<string, string>;
 }
 
 const IN_USE_OUTPUT = /resource busy|being used by another process|permission denied|directory not empty/i;
@@ -1083,34 +1084,39 @@ export class WorktreeInventory {
     unselectedListDirs: readonly string[],
     unselectedWatched: ReadonlyMap<string, string>,
   ): Promise<boolean> {
-    const checks: readonly (() => Promise<boolean>)[] = [
-      ...stampedSelected.map(({ ref, cached }) => () => this.cachedRepoWorktreesChanged(ref, cached)),
+    const samples: readonly (() => Promise<string | undefined>)[] = [
+      ...stampedSelected.map(
+        ({ ref, cached }) =>
+          async () =>
+            (await this.cachedRepoWorktreesChanged(ref, cached))
+              ? undefined
+              : `${cached.worktreesStamp}|${ref.sourceStamp}`,
+      ),
       ...watchedRoots.map((root) => async () => {
+        const expected = watched.get(root)!;
         const [stamp, repointed] = await Promise.all([
           this.watchedRootStamp(root),
           this.watchedRootRepointed(root, watchedResolutions.get(root)!),
         ]);
-        return repointed || stamp !== watched.get(root);
+        return repointed || stamp !== expected ? undefined : stamp;
       }),
-      ...unselectedListDirs.map(
-        (dir) => async () => (await this.watchedRootStamp(dir)) !== unselectedWatched.get(dir),
-      ),
+      ...unselectedListDirs.map((dir) => async () => {
+        const expected = unselectedWatched.get(dir)!;
+        const stamp = await this.watchedRootStamp(dir);
+        return stamp === expected ? stamp : undefined;
+      }),
     ];
-    if (checks.length === 0) return false;
-    const completionOrder: number[] = [];
-    const changed = await Promise.all(
-      checks.map(async (check, index) => {
-        const result = await check();
-        completionOrder.push(index);
-        return result;
-      }),
-    );
-    if (changed.some(Boolean)) return true;
-    if (checks.length === 1) return false;
-    for (const index of completionOrder) {
-      if (await checks[index]!()) return true;
+    if (samples.length === 0) return false;
+    if (samples.length === 1) return (await samples[0]!()) === undefined;
+    let previous: readonly (string | undefined)[] | undefined;
+    for (let attempt = 0; attempt < LISTING_MARKER_ATTEMPTS; attempt += 1) {
+      const current = await Promise.all(samples.map((sample) => sample()));
+      if (current.some((stamp) => stamp === undefined)) return true;
+      const prior = previous;
+      if (prior !== undefined && current.every((stamp, index) => stamp === prior[index])) return false;
+      previous = current;
     }
-    return false;
+    return true;
   }
 
   private async find(path: string): Promise<KnownWorktree> {
@@ -1130,7 +1136,9 @@ export class WorktreeInventory {
     const now = Date.now();
     const cached = this.sessionCaches.get(key);
     if (!force && cached !== undefined && cached.expiresAt > now) {
-      return cached.value;
+      if (!(await this.sessionAliasesChanged(cached.value)) && this.sessionCaches.get(key) === cached) {
+        return cached.value;
+      }
     }
     const pending = this.sessionFlights.get(key);
     if (force && pending !== undefined) {
@@ -1180,7 +1188,15 @@ export class WorktreeInventory {
         if (dirname(dir) === dir) break;
       }
     }
-    return { byDir };
+    return { byDir, canonicalByCwd };
+  }
+
+  private async sessionAliasesChanged(snapshot: SessionIndexSnapshot): Promise<boolean> {
+    if (snapshot.canonicalByCwd.size === 0) return false;
+    const cwds = [...snapshot.canonicalByCwd.keys()];
+    const before = [...snapshot.canonicalByCwd.values()];
+    const current = await mapConcurrent(cwds, REALPATH_CONCURRENCY, (cwd) => canonical(cwd));
+    return before.some((key, index) => current[index] !== key);
   }
 
   private async sessionsByDirectory(force = false, filter?: WorktreeVisibilityFilter): Promise<SessionsByDirectory> {
