@@ -530,6 +530,102 @@ describe('useWorkspaceState — abortCurrentPrompt', () => {
     expect(apiMock.cancelSession).not.toHaveBeenCalled();
     expect(promptStore().optimisticMessagesBySession.sess_1?.map((message) => message.id)).toEqual(['m2']);
   });
+
+  it('stops a prompt before the client sends it, so the server never receives it', async () => {
+    apiMock.submitPrompt.mockReset();
+    let settle: ((ok: boolean) => void) | undefined;
+    const workspace = createWorkspaceRig(createState(), {
+      ...createDeps(),
+      activity: computed(() => 'idle'),
+      whenSessionProfileSettled: () => new Promise<boolean>((done) => { settle = done; }),
+      promptIdToAbort: (sid: string) => {
+        const pending = promptStore().optimisticMessagesBySession[sid]?.at(-1);
+        return pending?.metadata?.['kimiWeb.promptId'] as string | undefined;
+      },
+    });
+
+    const sent = workspace.sendPrompt(workspace.createPromptEnvelope({ text: 'Delete every log file.' }));
+    await vi.waitFor(() => expect(settle).toBeDefined());
+    expect(promptStore().optimisticMessagesBySession.sess_1).toHaveLength(1);
+
+    expect(await workspace.abortCurrentPrompt()).toBe(true);
+    expect(promptStore().optimisticMessagesBySession.sess_1 ?? []).toEqual([]);
+    settle?.(true);
+
+    expect(await sent).toBe('ok');
+    expect(apiMock.submitPrompt).not.toHaveBeenCalled();
+    expect(apiMock.abortPrompt).not.toHaveBeenCalled();
+    expect(apiMock.cancelSession).not.toHaveBeenCalled();
+    expect(promptStore().inFlightBySession.sess_1).toBe(false);
+  });
+
+  it('keeps a queued prompt dropped when it is stopped and its settings write then fails', async () => {
+    apiMock.submitPrompt.mockReset();
+    apiMock.submitPrompt.mockResolvedValue({ promptId: 'p', userMessageId: 'p', status: 'queued' });
+    const settles: ((ok: boolean) => void)[] = [];
+    const workspace = createWorkspaceRig(createState(), {
+      ...createDeps(),
+      activity: computed(() => 'idle'),
+      whenSessionProfileSettled: () => (settles.length === 0 ? new Promise<boolean>((done) => { settles.push(done); }) : Promise.resolve(true)),
+      promptIdToAbort: (sid: string) => {
+        const pending = promptStore().optimisticMessagesBySession[sid]?.at(-1);
+        return pending?.metadata?.['kimiWeb.promptId'] as string | undefined;
+      },
+    });
+    promptStore().queuedBySession = {
+      sess_1: [
+        { text: 'stopped head', attachments: undefined },
+        { text: 'next in line', attachments: undefined },
+      ],
+    };
+
+    workspace.resumeQueueIfIdle('sess_1');
+    await vi.waitFor(() => expect(settles).toHaveLength(1));
+    expect(await workspace.abortCurrentPrompt()).toBe(true);
+    settles[0]?.(false);
+
+    await vi.waitFor(() => expect(apiMock.submitPrompt).toHaveBeenCalledTimes(1));
+    expect(apiMock.submitPrompt).toHaveBeenCalledWith(
+      'sess_1',
+      expect.objectContaining({ content: [{ type: 'text', text: 'next in line' }] }),
+    );
+    expect(promptStore().queuedBySession.sess_1 ?? []).toEqual([]);
+    expect(promptStore().queueFlushFailureFor('sess_1')).toBeUndefined();
+  });
+
+  it('drops a queued prompt stopped before the client sends it and sends the next one instead', async () => {
+    apiMock.submitPrompt.mockReset();
+    apiMock.submitPrompt.mockResolvedValue({ promptId: 'p', userMessageId: 'p', status: 'queued' });
+    const settles: ((ok: boolean) => void)[] = [];
+    const workspace = createWorkspaceRig(createState(), {
+      ...createDeps(),
+      activity: computed(() => 'idle'),
+      whenSessionProfileSettled: () => (settles.length === 0 ? new Promise<boolean>((done) => { settles.push(done); }) : Promise.resolve(true)),
+      promptIdToAbort: (sid: string) => {
+        const pending = promptStore().optimisticMessagesBySession[sid]?.at(-1);
+        return pending?.metadata?.['kimiWeb.promptId'] as string | undefined;
+      },
+    });
+    promptStore().queuedBySession = {
+      sess_1: [
+        { text: 'stopped head', attachments: undefined },
+        { text: 'next in line', attachments: undefined },
+      ],
+    };
+
+    workspace.resumeQueueIfIdle('sess_1');
+    await vi.waitFor(() => expect(settles).toHaveLength(1));
+    expect(await workspace.abortCurrentPrompt()).toBe(true);
+    settles[0]?.(true);
+
+    await vi.waitFor(() => expect(apiMock.submitPrompt).toHaveBeenCalledTimes(1));
+    expect(apiMock.submitPrompt).toHaveBeenCalledWith(
+      'sess_1',
+      expect.objectContaining({ content: [{ type: 'text', text: 'next in line' }] }),
+    );
+    expect(promptStore().queuedBySession.sess_1 ?? []).toEqual([]);
+    expect(promptStore().queueFlushFailureFor('sess_1')).toBeUndefined();
+  });
 });
 
 describe('useWorkspaceState — exportSession', () => {
