@@ -669,8 +669,10 @@ describe('TowerSpawnOp', () => {
     async (kind) => {
       secondaryModel = {
         defaultModel: 'cheap/fast',
-        defaultEffort: 'low',
-        models: { 'cheap/fast': 'fast and cheap', 'smart/slow': 'careful and thorough' },
+        models: {
+          'cheap/fast': 'fast and cheap',
+          'smart/slow': { description: 'careful and thorough', effort: 'low' },
+        },
       };
       modelMeta['smart/slow'] = {
         spec: {
@@ -739,8 +741,8 @@ describe('TowerSpawnOp', () => {
     expect(activityLog).toMatch(/spawn .*model=cheap\/fast/);
   });
 
-  it('passes [secondary_model].default_effort to the spawned worker', async () => {
-    secondaryModel = { model: 'cheap/fast', defaultEffort: 'low' };
+  it('passes the pool entry effort to the spawned worker', async () => {
+    secondaryModel = { defaultModel: 'cheap/fast', models: { 'cheap/fast': { effort: 'low' } } };
     modelMeta['cheap/fast'] = {
       spec: {
         provider: 'test',
@@ -882,8 +884,8 @@ describe('TowerSpawnOp', () => {
     await expectNoWorkerSpawnSideEffects();
   });
 
-  it('rejects an unsupported [secondary_model].default_effort before any spawn side effect', async () => {
-    secondaryModel = { model: 'cheap/fast', defaultEffort: 'max' };
+  it('rejects an unsupported pool entry effort before any spawn side effect', async () => {
+    secondaryModel = { defaultModel: 'cheap/fast', models: { 'cheap/fast': { effort: 'max' } } };
     modelMeta['cheap/fast'] = {
       spec: {
         provider: 'test',
@@ -897,7 +899,7 @@ describe('TowerSpawnOp', () => {
 
     expect(result.isError).toBe(true);
     expect(result.output).toContain(
-      '[secondary_model].default_effort "max" is not supported by model "cheap/fast". Supported efforts: low, high.',
+      '[secondary_model.models]."cheap/fast".effort "max" is not supported by model "cheap/fast". Supported efforts: low, high.',
     );
     await expectNoWorkerSpawnSideEffects();
   });

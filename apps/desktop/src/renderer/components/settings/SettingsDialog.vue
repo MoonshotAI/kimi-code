@@ -20,6 +20,7 @@ import { canSetDockIconChoice, useDockIconChoice, type DockIconChoice } from '..
 import {
   buildSecondaryModelPatch,
   commitLevel,
+  readSecondaryModelEntry,
   defaultThinkingLevelFor,
   effortLabel,
   logWarn,
@@ -681,7 +682,9 @@ function formatConfigModelLabel(id: string, raw: unknown, provider?: string): st
 const secondaryModel = computed(
   () => props.config?.secondaryModel?.defaultModel ?? props.config?.secondaryModel?.model ?? '',
 );
-const secondaryModelEffort = computed(() => props.config?.secondaryModel?.defaultEffort ?? '');
+const secondaryModelEffort = computed(
+  () => readSecondaryModelEntry(props.config?.secondaryModel?.models?.[secondaryModel.value]).effort,
+);
 
 const modelInfoById = computed(() =>
   Object.fromEntries((props.models ?? []).map((model) => [model.id, model])),

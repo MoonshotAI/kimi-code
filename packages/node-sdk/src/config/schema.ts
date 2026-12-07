@@ -12,6 +12,14 @@ import {
 import { HookDefSchema } from '@moonshot-ai/agent-core-v2/features/externalHooks/hookConfig';
 import { ProtocolSchema } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/protocol/protocol';
 import { EnvironmentsSectionSchema } from '@moonshot-ai/agent-core-v2/remote/declaration/remoteEnvironmentDeclaration';
+import {
+  SecondaryModelConfigSchema,
+  SecondaryModelEntryObjectSchema,
+  SecondaryModelEntrySchema,
+  type SecondaryModelConfig,
+  type SecondaryModelEntry,
+  type SecondaryModelEntryObject,
+} from '@moonshot-ai/agent-core-v2/session/subagent/secondaryModelSchema';
 import { z } from 'zod';
 
 import { ErrorCodes, KimiError } from '#/errors';
@@ -97,14 +105,14 @@ export const ModelAliasSchema = ModelAliasBaseSchema.extend({
 
 export type ModelAlias = z.infer<typeof ModelAliasSchema>;
 
-export const SecondaryModelConfigSchema = z.object({
-  model: z.string().min(1).optional(),
-  defaultModel: z.string().min(1).optional(),
-  models: z.record(z.string(), z.string()).optional(),
-  defaultEffort: z.string().optional(),
-});
-
-export type SecondaryModelConfig = z.infer<typeof SecondaryModelConfigSchema>;
+export {
+  SecondaryModelConfigSchema,
+  SecondaryModelEntryObjectSchema,
+  SecondaryModelEntrySchema,
+  type SecondaryModelConfig,
+  type SecondaryModelEntry,
+  type SecondaryModelEntryObject,
+};
 
 export const ThinkingConfigSchema = z.object({
   enabled: z.boolean().optional(),

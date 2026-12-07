@@ -723,7 +723,7 @@ async function performSecondaryModelSave(host: SlashCommandHost, alias: string):
   try {
     const config = await host.harness.getConfig({ reload: true });
     const existing = config.secondaryModel?.models;
-    const patch: { defaultModel: string; models?: Record<string, string> } = {
+    const patch: { defaultModel: string; models?: NonNullable<typeof existing> } = {
       defaultModel: alias,
     };
     if (existing !== undefined) {
