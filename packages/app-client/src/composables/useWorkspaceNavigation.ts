@@ -5,6 +5,7 @@ import { hostsStore } from '../stores/hosts';
 import { promptStore } from '../stores/prompt';
 import { sessionsStore } from '../stores/sessions';
 import { workspacesStore } from '../stores/workspaces';
+import { useWorkspaceViews } from './useWorkspaceViews';
 
 export interface WorkspaceNavigation {
   selectSession: (sessionId: string, opts?: { skipTrack?: boolean }) => Promise<void>;
@@ -16,6 +17,7 @@ export interface WorkspaceNavigation {
 
 export function useWorkspaceNavigation(navigation: WorkspaceNavigation) {
   const store = workspacesStore();
+  const { activeWorkspaceId } = useWorkspaceViews();
 
   function leaveActiveSession(): void {
     navigation.setActiveSessionId(undefined);
@@ -56,7 +58,7 @@ export function useWorkspaceNavigation(navigation: WorkspaceNavigation) {
   }
 
   function openNewSessionDraft(): boolean {
-    const wsId = store.activeWorkspaceId;
+    const wsId = activeWorkspaceId.value;
     if (wsId && openWorkspaceDraft(wsId, { entry: 'newChat' })) return true;
     const fallback = store.workspacesView.find((workspace) => !hostsStore().blocked(workspace.hostId));
     if (fallback) return openWorkspaceDraft(fallback.id, { entry: 'newChat' });

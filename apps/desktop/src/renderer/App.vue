@@ -213,8 +213,14 @@ provide(SubagentEffortKey, (effort: string | undefined): string | undefined =>
 const { confirm, confirmWithCheckbox, isConfirmOpen, settle: settleConfirm, busy: confirmBusy } = useConfirmDialog();
 
 const workspaces = workspacesStore();
-const { activeWorkspaceId } = storeToRefs(workspaces);
-const { visibleWorkspace, activePanelRoot, isLocalWorkspace, defaultCreateHostId } = useWorkspaceViews();
+const {
+  activeWorkspaceId,
+  visibleWorkspace,
+  activePanelRoot,
+  isLocalWorkspace,
+  defaultCreateHostId,
+  removeWorkspaceMessage,
+} = useWorkspaceViews();
 const { browseFs, searchFs, getFsHome, mkdirFs, fetchWorkspaceProjectConfigDirs } = useDeviceFs();
 const { mobileWorkspaceGroups, pinnedSessions, attentionBySession, attentionByWorkspace } =
   storeToRefs(sessionViews);
@@ -1649,7 +1655,7 @@ async function confirmDeleteWorkspace(id: string): Promise<void> {
     .map((s) => s.id);
   const confirmed = await confirm({
     title: t('sidebar.removeWorkspace'),
-    message: workspaces.removeWorkspaceMessage(id, t),
+    message: removeWorkspaceMessage(id, t),
     confirmLabel: t('workspace.removeAction'),
     variant: 'danger',
     action: async () => {

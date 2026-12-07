@@ -1,5 +1,6 @@
 import { computed } from 'vue';
 import type { WorkspaceView } from '@moonshot-ai/app-core/client/types';
+import type { Translator } from '@moonshot-ai/app-core/contracts';
 import { panelRoots, type PanelRoots } from '@moonshot-ai/app-core/lib';
 import { hostsStore } from '../stores/hosts';
 import { sessionsStore } from '../stores/sessions';
@@ -8,8 +9,18 @@ import { workspacesStore } from '../stores/workspaces';
 function createWorkspaceViews() {
   const store = workspacesStore();
 
+  function firstAvailableWorkspaceId(excludedIds?: ReadonlySet<string>): string | null {
+    return store.workspacesView.find((w) => !excludedIds?.has(w.id) && !hostsStore().unavailable(w.hostId))?.id ?? null;
+  }
+
+  const activeWorkspaceId = computed<string | null>(() => {
+    const id = store.storedActiveWorkspaceId;
+    if (id && store.visibleWorkspaceIds.has(id)) return id;
+    return firstAvailableWorkspaceId();
+  });
+
   const visibleWorkspace = computed<WorkspaceView | null>(() => {
-    const id = store.activeWorkspaceId;
+    const id = activeWorkspaceId.value;
     return id ? store.workspaceById.get(id) ?? null : null;
   });
 
@@ -33,12 +44,31 @@ function createWorkspaceViews() {
     return undefined;
   }
 
+  function removeWorkspaceMessage(id: string, tr: Translator): string {
+    const workspace = store.mergedWorkspaces.find((w) => w.id === id);
+    const name = store.workspaceById.get(id)?.name ?? id;
+    const hostId = workspace?.hostId;
+    if (hostId !== undefined) {
+      const device = hostsStore().hostLabel(hostId, tr);
+      return tr(
+        hostsStore().unavailable(hostId)
+          ? 'workspace.removeWorkspaceConfirmHostOffline'
+          : 'workspace.removeWorkspaceConfirmHost',
+        { name, device },
+      );
+    }
+    return tr(workspace?.kind === 'managed' ? 'workspace.removeWorkspaceConfirmProject' : 'workspace.removeWorkspaceConfirmDir', { name });
+  }
+
   return {
+    activeWorkspaceId,
+    firstAvailableWorkspaceId,
     visibleWorkspace,
     isLocalWorkspace,
     activePanelRoots,
     activePanelRoot,
     defaultCreateHostId,
+    removeWorkspaceMessage,
   };
 }
 

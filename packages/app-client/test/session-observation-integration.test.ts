@@ -426,7 +426,7 @@ it('cascades cleanup when an SSH host is removed and restores sessions when re-a
 
   h.event('', { type: 'hostsChanged', hosts: [] });
   expect(h.sessionsStore().activeSessionId).toBeUndefined();
-  expect(workspacesStore().activeWorkspaceId).toBe('ws1');
+  expect(h.client.activeWorkspaceId.value).toBe('ws1');
   expect(workspacesStore().workspaces.map((w) => w.id)).toEqual(['ws1']);
   expect(workspacesStore().trustErrorByWorkspaceId['remote-ws']).toBeUndefined();
   expect(workspacesStore().trustLoadingByWorkspaceId['remote-ws']).toBe(false);

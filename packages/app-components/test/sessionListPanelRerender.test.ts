@@ -17,8 +17,10 @@ const fakes = vi.hoisted(() => ({
     unreadBySession: Record<string, boolean>;
   },
   sessions: null as unknown as { activeSessionId: string | null },
-  workspaces: null as unknown as {
+  workspaceViews: null as unknown as {
     activeWorkspaceId: string | null;
+  },
+  workspaces: null as unknown as {
     workspaceSortMode: string;
     pinnedWorkspaceIds: string[];
     workspaces: Array<{ id: string }>;
@@ -33,6 +35,13 @@ vi.mock('@moonshot-ai/app-client/stores', () => ({
   hostsStore: () => ({ displayState: () => 'local', unavailable: () => false, blocked: () => false }),
 }));
 
+vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
+  const { toRef } = await import('vue');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    useWorkspaceViews: () => ({ activeWorkspaceId: toRef(() => fakes.workspaceViews.activeWorkspaceId) }),
+  };
+});
 vi.mock('@moonshot-ai/app-client/client', () => ({
   SESSIONS_EXPAND_BATCH: 20,
   useKimiWebClient: () => fakes.client,
@@ -129,8 +138,8 @@ beforeEach(() => {
     unreadBySession: {},
   });
   fakes.sessions = reactive({ activeSessionId: 's-0-0' });
+  fakes.workspaceViews = reactive({ activeWorkspaceId: 'ws-0' });
   fakes.workspaces = reactive({
-    activeWorkspaceId: 'ws-0',
     workspaceSortMode: 'recent',
     pinnedWorkspaceIds: [],
     workspaces: Array.from({ length: GROUPS }, (_, i) => ({ id: `ws-${i}` })),
