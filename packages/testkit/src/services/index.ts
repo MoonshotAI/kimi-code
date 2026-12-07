@@ -14,6 +14,8 @@ export {
   type ServiceFailure,
   type ServiceHold,
   type ServiceRequest,
+  type SignIn,
+  type SignInState,
   type TitleReply,
   type UploadRecord,
 } from '#/services/kimi-services';

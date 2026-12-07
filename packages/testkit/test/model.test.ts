@@ -27,7 +27,7 @@ import {
   thinkSigned,
   withUsage,
 } from '#/model/steps';
-import { agent, bash, exitPlanMode, read, taskStop, todoList, updateGoal } from '#/model/tools';
+import { agent, bash, exitPlanMode, read, taskStop, todoList, updateGoal, write, writePlan } from '#/model/tools';
 import type { ModelRequest, ReplyStep, StepContext } from '#/model/types';
 import { historyFeatures } from '#/model/view';
 
@@ -601,6 +601,30 @@ describe('requests', () => {
       { type: 'text', text: 'Delegating' },
       { type: 'call', call: { name: 'Agent', args: { prompt: 'look', description: 'scout' } } },
     ]);
+  });
+
+  it('writes the plan to the plan file that the latest reminder names', async () => {
+    const model = fakeModel();
+    model.script(say('Planning.'));
+    await collect(clientOf(model), [
+      { role: 'user', content: 'Plan it.\n<system-reminder>\nPlan mode is active.\n\nPlan file: /plans/first.md\n</system-reminder>' },
+      { role: 'assistant', content: 'Noted.' },
+      { role: 'user', content: '<system-reminder>\nPlan mode is still active.\n\nPlan file: /plans/second.md\n</system-reminder>' },
+    ]);
+    const [request] = model.requests();
+    if (request === undefined) throw new Error('the model recorded no request');
+    const context: StepContext = { lane: 'main', call: 0, signal: new AbortController().signal };
+    expect(await writePlan('# Plan\n')(request, context)).toEqual(write({ path: '/plans/second.md', content: '# Plan\n' }));
+  });
+
+  it('refuses to write a plan when no reminder names a plan file', async () => {
+    const model = fakeModel();
+    model.script(say('Hello.'));
+    await collect(clientOf(model));
+    const [request] = model.requests();
+    if (request === undefined) throw new Error('the model recorded no request');
+    const context: StepContext = { lane: 'main', call: 0, signal: new AbortController().signal };
+    expect(() => writePlan('# Plan\n')(request, context)).toThrow(/found no "Plan file: <path>" line/);
   });
 
   it('waits for requests by index or predicate with a clear timeout', async () => {

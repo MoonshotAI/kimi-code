@@ -12,7 +12,8 @@ const MAX_ENTRIES = 9;
 export type LaunchActionPayload =
   | { action: 'new-chat' }
   | { action: 'open-workspace'; root: string; newChat?: boolean }
-  | { action: 'open-session'; sessionId: string };
+  | { action: 'open-session'; sessionId: string }
+  | { action: 'pr-preview'; pr: number };
 
 interface JumpListBridge {
   setJumpList?: (workspaces: JumpListWorkspaceEntry[]) => void;

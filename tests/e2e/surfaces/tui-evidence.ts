@@ -1,6 +1,9 @@
 const ANCHOR_ROWS = 6;
 const MIN_ANCHOR_ROWS = 2;
 const CUT_SHORT = '…';
+const FULLSCREEN_DEFAULT_NOTICE = 'Kimi Code now starts in fullscreen by default.';
+
+export const TURN_STOPPED = 'Interrupted by user';
 
 export function squash(text: string): string {
   return text.replaceAll(/\s+/g, '');
@@ -75,4 +78,15 @@ export function mayRead(shown: string, text: string): boolean {
 
 export function pinnedProvesSent(pinned: string | undefined, latest: string | undefined, text: string): boolean {
   return pinned !== undefined && mayRead(pinned, text) && (latest === undefined || !mayRead(latest, text));
+}
+
+export function lastEntryStopsTheTurn(transcript: readonly string[]): boolean {
+  return withoutFullscreenNotice(transcript).findLast((row) => row.trim() !== '')?.trimStart().startsWith(TURN_STOPPED) === true;
+}
+
+function withoutFullscreenNotice(rows: readonly string[]): readonly string[] {
+  const title = rows.findLastIndex((row) => row.trim() === FULLSCREEN_DEFAULT_NOTICE);
+  if (title < 0) return rows;
+  const end = rows.findIndex((row, index) => index > title && row.trim() === '');
+  return [...rows.slice(0, title), ...(end < 0 ? [] : rows.slice(end))];
 }

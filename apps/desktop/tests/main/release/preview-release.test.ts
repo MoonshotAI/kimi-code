@@ -100,7 +100,13 @@ describe('Preview distribution', () => {
     const config = require(configPath);
     expect(config.appId).toBe(appId);
     expect(config.productName).toBe(productName);
-    expect(config.protocols).toHaveLength(canary || preview ? 0 : 1);
+    expect(config.protocols).toEqual(
+      preview
+        ? []
+        : canary
+          ? [{ name: 'Kimi Code Canary', role: 'Viewer', schemes: ['kimi-code-canary'] }]
+          : [{ name: 'Kimi Code', role: 'Viewer', schemes: ['kimi-code'] }],
+    );
     expect(config.publish === null).toBe(preview);
     if (preview) expect(config.mac.artifactName).toBe('KimiCodePreview-${version}-${os}-${arch}.${ext}');
     if (preview) {
