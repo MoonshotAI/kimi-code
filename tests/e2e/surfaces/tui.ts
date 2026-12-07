@@ -21,6 +21,7 @@ import type { IPty } from 'node-pty';
 import {
   APPROVAL_PENDING,
   describeApproval,
+  describeTodos,
   describeTool,
   firstPromptOf,
   namesFile,
@@ -36,6 +37,8 @@ import {
   type TargetedToolExpectation,
   type TaskExpectation,
   type TaskStatus,
+  type TodoItem,
+  type TodoStatus,
   type WaitExpectation,
   type WaitOutcome,
   type ApprovalToolName,
@@ -265,6 +268,9 @@ const TASKS_COMMAND = '/tasks';
 const TASK_BROWSER = 'TASK BROWSER';
 const TASK_PREVIEW = '─ Preview Output ─';
 const TASK_LOADING = '[loading…]';
+const TUI_TODO_MARK: { readonly [S in TodoStatus]: string } = { pending: '○', in_progress: '●', done: '✓' };
+const TODO_CARD_HEAD = /^(?:(?:Used|Read) TodoList|Update todos(?: · .*)?)$/;
+const TODO_CARD_ROW = /^ [ │]+([○●✓]) (.+?)\s*$/;
 const TUI_TASK_STATUS: { readonly [S in TaskStatus]: string } = { running: 'running', done: 'completed', failed: 'failed', stopped: 'killed' };
 const MOVED_TO_BACKGROUND = 'to background. /tasks to view.';
 const NOT_MOVED = ['No foreground task running.', 'Task already finished.', 'Command already finished.', 'Command is still starting'];
@@ -1186,6 +1192,20 @@ function turnWithSteered(screen: Screen, steered: readonly string[]): Block[] {
 function showsWait(screen: Screen, expectation: WaitExpectation, steered: readonly string[]): boolean {
   const heads = waitHeads(expectation);
   return turnWithSteered(screen, steered).some((block) => block.mark === DONE_MARK && heads.some((head) => block.head === head || block.head.startsWith(`${head} `)));
+}
+
+function todosShown(screen: Screen): readonly string[] | null {
+  const start = screen.transcript.findLastIndex((row) => row.trim().startsWith(NEW_SESSION_NOTICE));
+  const rows = screen.transcript.slice(start + 1);
+  const head = rows.findLastIndex((row) => TODO_CARD_HEAD.test(row.trim().replace(/^[●├└│]\s*/, '')));
+  if (head < 0) return [];
+  const shown: string[] = [];
+  for (const row of rows.slice(head + 1)) {
+    const match = TODO_CARD_ROW.exec(row);
+    if (match !== null) shown.push(`${match[1]} ${match[2]}`);
+    else if (shown.length > 0 || row.trim() !== '') break;
+  }
+  return shown.length === 0 ? null : shown;
 }
 
 function toolHead({ name, target, status }: TargetedToolExpectation): string {
@@ -2281,6 +2301,23 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     });
     if ('over' in settled) throw this.failure('background() did not see the command move to the background before the turn ended.', settled.over);
     if (settled.found === 'refused') throw this.failure('background() found no running command to move to the background.', await this.read());
+  }
+
+  async expectTodos(todos: readonly TodoItem[]): Promise<void> {
+    if (this.fullscreen) {
+      await this.inExpandedView(() => this.checkTodos(todos));
+      return;
+    }
+    await this.checkTodos(todos);
+  }
+
+  private async checkTodos(todos: readonly TodoItem[]): Promise<void> {
+    const wanted = JSON.stringify(todos.map(({ title, status }) => `${TUI_TODO_MARK[status]} ${title}`));
+    const settled = await this.settleConversation(describeTodos(todos), (screen) => (JSON.stringify(todosShown(screen)) === wanted ? true : undefined));
+    if ('found' in settled) return;
+    const shown = todosShown(settled.over);
+    const got = shown === null ? 'the latest to-do card shows no items' : shown.length === 0 ? 'the conversation shows no to-do list' : `the latest to-do card shows:\n${shown.join('\n')}`;
+    throw this.failure(`expectTodos() wanted ${describeTodos(todos)}, but ${got}`, settled.over);
   }
 
   async expectTask({ description, status, output }: TaskExpectation): Promise<void> {

@@ -1,4 +1,4 @@
-import { changedLinesOf, PERMISSION_MODE_NAMES, waitOutcome, wantedChanges, wantedOutput, type Actions, type ApprovalExpectation, type FileChange, type GitFileStatus, type GoalAction, type GoalState, type SessionBadge, type WaitOutcome, type TaskStatus, type ToolExpectation, type ToolStatus, type Verb } from './verbs';
+import { changedLinesOf, PERMISSION_MODE_NAMES, waitOutcome, wantedChanges, wantedOutput, type Actions, type ApprovalExpectation, type FileChange, type GitFileStatus, type GoalAction, type GoalState, type SessionBadge, type WaitOutcome, type TaskStatus, type TodoStatus, type ToolExpectation, type ToolStatus, type Verb } from './verbs';
 
 const LONGEST_QUOTE = 60;
 
@@ -23,6 +23,8 @@ const GOAL_STATE_STEPS: { readonly [S in GoalState]: string } = {
 };
 
 const TASK_STATUS_WORDS: { readonly [S in TaskStatus]: string } = { running: '正在跑', done: '已完成', failed: '失败了', stopped: '已停止' };
+
+const TODO_STATUS_WORDS: { readonly [S in TodoStatus]: string } = { pending: '待办', in_progress: '进行中', done: '已完成' };
 
 const GIT_STATUS_WORDS: { readonly [S in GitFileStatus]: string } = { added: '新增', modified: '修改', deleted: '删除' };
 
@@ -142,6 +144,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   startGoal: (objective) => `用户开始一个目标${quote(objective)}`,
   controlGoal: (action) => GOAL_ACTION_STEPS[action],
   expectGoal: (state) => GOAL_STATE_STEPS[state],
+  expectTodos: (todos) => (todos.length === 0 ? '检查没有待办清单' : `检查待办清单依次是${todos.map(({ title, status }) => `${quote(title)}（${TODO_STATUS_WORDS[status]}）`).join('、')}`),
   addProvider: (provider) => `用户在设置里添加 OpenAI 兼容的自定义服务商${quote(provider.name)}`,
   deleteProvider: (name) => `用户在设置里删除服务商${quote(name)}`,
   sendWithoutModel: (text) => `用户发送${quote(text)}，产品先要求选择模型、什么也没发`,

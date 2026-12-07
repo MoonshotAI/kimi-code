@@ -2,7 +2,7 @@ import { realpathSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { TestHome } from '@moonshot-ai/testkit/fixtures';
-import type { FakeModel } from '@moonshot-ai/testkit/model';
+import type { FakeModel, TodoItem } from '@moonshot-ai/testkit/model';
 
 export const SURFACES = ['tui', 'acp', 'desktop', 'web'] as const;
 
@@ -232,6 +232,7 @@ export const VERBS = {
   startGoal: { on: ['tui', 'desktop', 'web'], absentBecause: NO_GOAL_OVER_ACP, checksInterface: false },
   controlGoal: { on: ['tui', 'desktop', 'web'], absentBecause: NO_GOAL_OVER_ACP, checksInterface: false },
   expectGoal: { on: ['tui', 'desktop', 'web'], absentBecause: NO_GOAL_OVER_ACP, checksInterface: true },
+  expectTodos: { on: SURFACES, checksInterface: true },
   addProvider: { on: ['desktop', 'web'], absentBecause: PROVIDERS_IN_SETTINGS, checksInterface: false },
   deleteProvider: { on: ['desktop', 'web'], absentBecause: PROVIDERS_IN_SETTINGS, checksInterface: false },
   sendWithoutModel: { on: ['desktop', 'web'], absentBecause: PROVIDERS_IN_SETTINGS, checksInterface: true },
@@ -450,6 +451,14 @@ export type PlanModeState = 'on' | 'off';
 export type GoalAction = 'pause' | 'resume' | 'cancel';
 export type GoalState = 'active' | 'paused' | 'blocked' | 'none';
 
+export type { TodoItem };
+
+export type TodoStatus = TodoItem['status'];
+
+export function describeTodos(todos: readonly TodoItem[]): string {
+  return todos.length === 0 ? 'no to-do list' : `the to-do list ${todos.map(({ title, status }) => `${JSON.stringify(title)} ${status}`).join(', ')}`;
+}
+
 export interface ProviderModel {
   readonly id: string;
   readonly contextSize: number;
@@ -553,6 +562,7 @@ interface VerbSignatures {
   startGoal(objective: string): Promise<void>;
   controlGoal(action: GoalAction): Promise<void>;
   expectGoal(state: GoalState): Promise<void>;
+  expectTodos(todos: readonly TodoItem[]): Promise<void>;
   addProvider(provider: CustomProvider): Promise<void>;
   deleteProvider(name: string): Promise<void>;
   sendWithoutModel(text: string): Promise<void>;

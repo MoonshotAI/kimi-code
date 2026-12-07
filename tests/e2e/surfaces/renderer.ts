@@ -8,6 +8,7 @@ import {
   APPROVAL_PENDING,
   PLAN_REVIEW_PENDING,
   describeApproval,
+  describeTodos,
   describeTool,
   firstPromptOf,
   namesFile,
@@ -25,6 +26,7 @@ import {
   type WaitExpectation,
   type WaitOutcome,
   type TaskStatus,
+  type TodoItem,
   type ApprovalToolName,
   type ApproveOptions,
   type DriverActionsOn,
@@ -98,6 +100,8 @@ const STOP_TASK = 'stop';
 const RENDERER_TASK_STATUS: { readonly [S in TaskStatus]: string } = { running: 'running', done: 'Done', failed: 'Failed', stopped: 'Stopped' };
 const TASKS_PILL = /^(?:Bash|Background tasks)\b/;
 const BACKGROUND_WORK = / \d+ running$/;
+const TODO_PILL = /^Progress \d+\/\d+$/;
+const TODO_TITLES = '.dock-work-panel.panel-todos .tc-name';
 const RUNNING_COUNT = /(\d+)\s*$/;
 const BACKGROUND_NOTICE = /From background \((?:Agent|Bash)\)/;
 const SETTINGS = 'Settings';
@@ -907,6 +911,37 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       );
     } finally {
       if (!opened && (await pill.getAttribute('aria-pressed')) === 'true') await this.press('stopTask()', 'the background tasks, to close them', pill);
+    }
+  }
+
+  async expectTodos(todos: readonly TodoItem[]): Promise<void> {
+    const verb = 'expectTodos()';
+    const wanted = todos.length === 0 ? null : `Progress ${todos.filter(({ status }) => status === 'done').length}/${todos.length}`;
+    const pill = this.page.locator(`.dock-workbar${SHOWN}`).getByRole('button', { name: TODO_PILL }).first();
+    const progress = async (): Promise<string | null> => ((await pill.count()) === 0 ? null : pill.getAttribute('aria-label'));
+    const button = (label: string | null): string => (label === null ? 'no to-do button' : `the to-do button ${JSON.stringify(label)}`);
+    if ((await this.settleConversation(`${button(wanted)} above the message input`, async () => (await progress()) === wanted, [pill])) === 'over') {
+      throw new Error(`${verb} wanted ${describeTodos(todos)}, but the conversation shows ${button(await progress())} where ${button(wanted)} belongs.\n${await this.describe()}`);
+    }
+    if (wanted === null) return;
+    const titles = todos.map(({ title }) => title);
+    const opened = (await pill.getAttribute('aria-pressed')) === 'true';
+    if (!opened) await this.press(verb, wanted, pill);
+    let shown: readonly string[] = [];
+    try {
+      await until(
+        `the to-do list to show ${titles.map((title) => JSON.stringify(title)).join(', ')}`,
+        async () => {
+          shown = (await this.page.locator(TODO_TITLES).allTextContents()).map((text) => text.trim());
+          return JSON.stringify(shown) === JSON.stringify(titles) ? true : undefined;
+        },
+        { timeoutMs: TIMEOUTS.wait },
+      );
+    } catch (cause) {
+      if (!(cause instanceof WaitTimeoutError)) throw cause;
+      throw new Error(`${verb} wanted ${describeTodos(todos)}, but the list ${JSON.stringify(wanted)} opens shows ${shown.length === 0 ? 'no items' : shown.map((title) => JSON.stringify(title)).join(', ')}.\n${await this.describe()}`, { cause });
+    } finally {
+      if (!opened && (await pill.getAttribute('aria-pressed')) === 'true') await this.press(verb, `${wanted}, to close it`, pill);
     }
   }
 

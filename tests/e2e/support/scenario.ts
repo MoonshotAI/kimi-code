@@ -63,6 +63,7 @@ import {
   type SurfaceLaunch,
   type SurfacesOf,
   type ToolExpectation,
+  type TodoItem,
   type TurnChanges,
   type Verb,
 } from './verbs';
@@ -385,6 +386,22 @@ function assertGitChanges(files: GitChanges): void {
   }
 }
 
+const MOST_TODOS_ON_A_CARD = 3;
+
+function assertTodos(todos: readonly TodoItem[]): void {
+  if (todos.length > MOST_TODOS_ON_A_CARD) {
+    throw new Error(`expectTodos() reads at most ${MOST_TODOS_ON_A_CARD} items: the terminal UI folds a longer to-do list behind ctrl+o. Got ${todos.length}`);
+  }
+  for (const { title } of todos) {
+    if (!/^[ -~]+$/.test(title) || title !== title.trim()) {
+      throw new Error(`expectTodos() takes each title as one line of printable ASCII without surrounding spaces, got ${JSON.stringify(title)}`);
+    }
+  }
+  if (new Set(todos.map(({ title }) => title)).size !== todos.length) {
+    throw new Error(`expectTodos() needs distinct titles, so each one names a single item. Got ${JSON.stringify(todos.map(({ title }) => title))}`);
+  }
+}
+
 function imageFileCheck(verb: 'pasteImage' | 'addAttachment' | 'removeAttachment', action: string): (path: string) => void {
   return (path) => {
     workspaceFileCheck(verb)(path);
@@ -435,6 +452,7 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
   expectApproval: assertApprovalExpectation,
   expectTurnChanges: assertTurnChanges,
   expectGitChanges: assertGitChanges,
+  expectTodos: assertTodos,
   expectError: lineCheck('expectError'),
   expectAbsent: lineCheck('expectAbsent'),
   openSession: promptCheck('openSession'),
