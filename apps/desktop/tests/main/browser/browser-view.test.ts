@@ -3,7 +3,8 @@ import { app, clipboard, shell } from 'electron';
 import { browserUserAgentOverride } from '../../../src/shared/browser-user-agent';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ensureBrowserDebugger, setBrowserInputActive, suspendBrowserMouseTouch } from '../../../src/main/browser/browser-debugger';
 import * as control from '../../../src/main/browser/browser-control';
@@ -399,7 +400,6 @@ import {
   browserReload,
   browserStopLoading,
   browserStopFind,
-  browserUserAgent,
   browserZoom,
   captureBrowserScreenshot,
   updateBrowserFocusEmulation,
@@ -439,10 +439,7 @@ import { setAutomaticDownloadPath } from '../../../src/main/browser/downloads';
 import { noteBrowserDownloadsFailure } from '../../../src/main/browser/browser-data';
 import { configureBrowserSitePermissions } from '../../../src/main/browser/browser-sites';
 import { asBrowserBounds, asBrowserFavicon } from '../../../src/shared/browser';
-import {
-  asBrowserDeviceModeRequest,
-  isBrowserDeviceState,
-} from '../../../src/shared/browser-device';
+import { asBrowserDeviceModeRequest } from '../../../src/shared/browser-device';
 
 function answerLinkClickQuery(contents: { executeJavaScriptInIsolatedWorld: ReturnType<typeof vi.fn> }, answer: boolean | Error | 'pending'): void {
   contents.executeJavaScriptInIsolatedWorld.mockImplementation(async (_world: number, scripts: Array<{ code: string }>) => {
@@ -564,15 +561,6 @@ describe('browser-view URL policy', () => {
     expect(url.searchParams.get('q')).toBe(query);
   });
 
-  it('removes Electron/app-shell tokens but preserves the Chromium identity', () => {
-    const ua = browserUserAgent(
-      'Mozilla/5.0 Chrome/144.0.0.0 Safari/537.36 Electron/43.1.1 kimi-code-app/0.0.20',
-    );
-    expect(ua).toContain('Chrome/144.0.0.0');
-    expect(ua).not.toContain('Electron/');
-    expect(ua).not.toContain('kimi-code-app/');
-  });
-
   it('validates and rounds renderer geometry', () => {
     expect(asBrowserBounds({ x: 10.2, y: 20.7, width: 300.4, height: 199.6 })).toEqual({
       x: 10,
@@ -641,21 +629,6 @@ describe('browser-view URL policy', () => {
         scaleMode: 'fit',
       }),
     ).toBeNull();
-    expect(
-      isBrowserDeviceState({
-        profileId: 'pixel-7',
-        orientation: 'portrait',
-        width: 412,
-        height: 915,
-        deviceScaleFactor: 2.625,
-        mobile: true,
-        touch: true,
-        scaleMode: 'fit',
-        requestedScale: 1,
-        displayScale: 0.5,
-        maxDisplayScale: 0.5,
-      }),
-    ).toBe(true);
   });
 });
 
@@ -4615,7 +4588,7 @@ it('attaches a restored page at its final bounds in a single insert', async () =
 
 describe('browser-view local HTML files', () => {
   const browserId = 'browser-local';
-  const page = 'file:///Users/me/site/index.html';
+  const page = pathToFileURL(resolve('/Users/me/site/index.html')).href;
   let host: ReturnType<typeof createHost>;
 
   beforeEach(() => {
@@ -4676,9 +4649,10 @@ describe('browser-view local HTML files', () => {
     const state = await navigateBrowser(browserId, `${page}?tab=1#top`, { localFile: true });
     expect(state).toMatchObject({ url: `${page}?tab=1#top`, loading: false });
     expect(mocks.FakeWebContentsView.instances.at(-1)!.webContents.loadURL).toHaveBeenLastCalledWith(`${page}?tab=1#top`);
-    await navigateBrowser(browserId, '/Users/me/site/other page.png', { localFile: true });
-    expect(getBrowserState(browserId).url).toBe('file:///Users/me/site/other%20page.png');
-    await expect(navigateBrowser(browserId, `/Users/${'x'.repeat(5_000)}`, { localFile: true })).rejects.toThrow('too long');
+    const image = resolve('/Users/me/site/other page.png');
+    await navigateBrowser(browserId, image, { localFile: true });
+    expect(getBrowserState(browserId).url).toBe(pathToFileURL(image).href);
+    await expect(navigateBrowser(browserId, resolve('/Users', 'x'.repeat(5_000)), { localFile: true })).rejects.toThrow('too long');
   });
 
   it('marks a local file page as refused for agents until local files are allowed', async () => {

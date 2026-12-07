@@ -71,6 +71,13 @@ describe('createKimiI18n', () => {
     expect(i18n.global.t('tools.cron.field.cron')).toBe('Cron 表达式');
   });
 
+  it('renders the worktree base row copy in en and zh', () => {
+    const i18n = createKimiI18n({ locale: 'en' });
+    expect(i18n.global.t('worktreeSession.createdFrom', { ref: 'origin/main' })).toBe('Worktree from origin/main');
+    i18n.global.locale.value = 'zh';
+    expect(i18n.global.t('worktreeSession.createdFrom', { ref: 'origin/main' })).toBe('工作树-基于 origin/main 创建');
+  });
+
   it('renders workspace section heading in en and zh', () => {
     const i18n = createKimiI18n({ locale: 'en' });
     expect(i18n.global.t('account.workspaceSection')).toBe('Workspace');

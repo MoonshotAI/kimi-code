@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { createUserMessage, extractText, type ToolCall } from '@moonshot-ai/core/llm/message';
+import { createUserMessage, extractText } from '@moonshot-ai/core/llm/message';
+import { batch, call, httpError, say, type Step } from '@moonshot-ai/testkit/model';
 import type { LoopToolExecutor } from '@moonshot-ai/core/loop/create-loop';
 import {
   loopProjection,
@@ -10,17 +11,17 @@ import {
   type FullLoopLlmRequester,
   type LoopRecord,
 } from '@moonshot-ai/core/loop/index';
-import { createMockProviderRequester, type MockProviderResponse } from '../../../harness/scripted-generate';
+import { testkitRequester, useTestkitModels } from '../../../harness';
 import { createTestLoop as createLoop } from './factory';
 import { textToolContent, type ToolReturn } from '#/tool/executor';
 import { executorFrom, successfulExecutor } from './executor';
 
-function requester(responses: MockProviderResponse[]): FullLoopLlmRequester {
-  return createMockProviderRequester(() => {
-    const next = responses.shift();
-    if (next === undefined) throw new Error('boom');
-    return next;
-  });
+const newModel = useTestkitModels({ checkCalls: false });
+
+function requester(...steps: readonly Step[]): FullLoopLlmRequester {
+  const model = newModel();
+  model.script(...steps);
+  return testkitRequester(model);
 }
 
 function record(loop: Loop): LoopRecord[] {
@@ -51,14 +52,11 @@ function once(loop: Loop, match: (event: LoopEmitted) => boolean): Promise<void>
 }
 
 const prompt = (text: string) => createUserMessage(text);
-const done = (text: string, toolCalls: ToolCall[] = []): MockProviderResponse => ({
-  parts: [{ type: 'text', text }, ...toolCalls],
-});
-const call = (id: string, name: string): ToolCall => ({ type: 'function', id, name, arguments: '{}' });
+const callTool = (id: string, name: string) => call(name, {}, { id });
 
 describe('loop record', () => {
   it('folds durable loop events back into the loop history and recovers interrupted turns', async () => {
-    const scripted = requester([done('hi')]);
+    const scripted = requester(say('hi'), httpError(500, { message: 'boom' }));
     const loop = createLoop({
       requester: scripted,
       executor: successfulExecutor(['lookup', 'bg', 'slow'], ''),
@@ -80,7 +78,7 @@ describe('loop record', () => {
       [1, 'failed'],
     ]);
     const restored = createLoop({
-      requester: requester([]),
+      requester: requester(),
       executor: successfulExecutor(['lookup', 'bg', 'slow'], ''),
       input: { messages: state.messages, nextTurnId: state.nextTurnId },
     });
@@ -101,7 +99,7 @@ describe('loop record', () => {
         });
       },
     );
-    const acting = requester([done('', [call('call-slow', 'slow'), call('call-bg', 'bg')])]);
+    const acting = requester(batch(callTool('call-slow', 'slow'), callTool('call-bg', 'bg')));
     const working = createLoop({
       requester: acting,
       executor,
@@ -156,7 +154,7 @@ describe('loop record', () => {
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
     expect(live).toHaveLength(recordsAtClose);
 
-    const answering = requester([done('next')]);
+    const answering = requester(say('next'));
     const recovered = createLoop({
       requester: answering,
       executor,
@@ -222,7 +220,7 @@ describe('loop record', () => {
       },
     };
     const loop = createLoop({
-      requester: requester([done('', [call('call-fast', 'fast'), call('call-stuck', 'stuck')])]),
+      requester: requester(batch(callTool('call-fast', 'fast'), callTool('call-stuck', 'stuck'))),
       executor,
     });
     const events: LoopEmitted[] = [];

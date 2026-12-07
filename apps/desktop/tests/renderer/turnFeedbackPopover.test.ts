@@ -78,7 +78,6 @@ afterEach(() => {
   app = undefined;
   container.remove();
   document.body.innerHTML = '';
-  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 

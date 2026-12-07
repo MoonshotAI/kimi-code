@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 
 import { readMcpLeftChildren, readMcpStarts } from '@moonshot-ai/testkit/fixtures';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import type { EnvironmentLease, EnvironmentStatus } from '#/environment/environment';
 import { EnvironmentError, environmentIsReady } from '#/environment/environmentRegistry';
@@ -380,8 +380,8 @@ describe('StdioMcpClient', () => {
   it('inherits parent process env so PATH/HOME survive; config.env overrides on conflict', async () => {
     const parentOnly = `KIMI_TEST_PARENT_${Date.now()}_${Math.random().toString(36).slice(2)}`;
     const shared = `KIMI_TEST_SHARED_${Date.now()}_${Math.random().toString(36).slice(2)}`;
-    process.env[parentOnly] = 'from-parent';
-    process.env[shared] = 'from-parent';
+    vi.stubEnv(parentOnly, 'from-parent');
+    vi.stubEnv(shared, 'from-parent');
     const client = createClient({
       transport: 'stdio',
       ...mockStdioServer(),
@@ -394,8 +394,6 @@ describe('StdioMcpClient', () => {
       const overridden = await client.callTool('read_env', { name: shared });
       expect(overridden.content).toEqual([{ type: 'text', text: 'from-config' }]);
     } finally {
-      delete process.env[parentOnly];
-      delete process.env[shared];
       await client.close();
     }
   }, 15000);
@@ -675,6 +673,10 @@ describe('StdioMcpClient', () => {
   });
 
   it('does not hang when the process outlives its closed stdout', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     const stdout = new PassThrough();
     stdout.end();
     const fakeProc: IHostProcess = {
@@ -712,7 +714,20 @@ describe('StdioMcpClient', () => {
         defaultCwd: process.cwd(),
       },
     );
-    await expect(client.connect()).rejects.toThrow(/Connection closed/);
+    try {
+      let settled = false;
+      const connecting = client.connect().finally(() => {
+        settled = true;
+      });
+      const rejected = expect(connecting).rejects.toThrow(/Connection closed/);
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(999);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await rejected;
+    } finally {
+      await vi.runAllTimersAsync();
+    }
   }, 10000);
 
   function stubServerProcess(): { readonly process: IHostProcess; readonly signals: (NodeJS.Signals | undefined)[] } {

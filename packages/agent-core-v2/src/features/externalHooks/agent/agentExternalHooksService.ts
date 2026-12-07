@@ -11,9 +11,14 @@ import {
   type FullCompactionTask,
 } from '#/agent/fullCompaction/fullCompaction';
 import type { CompactionResult } from '#/agent/fullCompaction/types';
+import {
+  lastUserMessage,
+  onCoreTurnLifecycle,
+  turnOutcomeResult,
+  type CoreTurnEndResult,
+  type CoreTurnStart,
+} from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService, type AfterStepContext, type PromptSubmitContext } from '#/agent/loop/loop';
-import { TurnStarted } from '#/agent/loop/turnEvents';
-import { TurnEnded } from '#/agent/loop/turnOps';
 import { PromptQueued } from '#/agent/prompt/promptEvents';
 import type { AgentTaskInfo } from '#/agent/task/task';
 import { TaskStarted } from '#/agent/task/taskOps';
@@ -272,26 +277,30 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
 
   private registerTurnHooks(): void {
     this._register(
-      this.eventBus.subscribe(TurnStarted, (e) => this.notifyTurnStarted(e)),
-    );
-    this._register(
-      this.eventBus.subscribe(TurnEnded, (e) => this.notifyTurnEnded(e)),
+      onCoreTurnLifecycle(
+        this.eventBus,
+        {
+          onStarted: (_turnId, _envelope, started) => this.notifyTurnStarted(started),
+          onEnded: (event) => this.notifyTurnEnded(event.turnId, turnOutcomeResult(event.outcome)),
+        },
+        { fallbackMessage: () => lastUserMessage(this.loop.rawHistory()) },
+      ),
     );
   }
 
-  private notifyTurnStarted(event: TurnStarted): void {
-    if (event.origin.kind === 'system_trigger' && event.origin.name === 'stop_hook') {
-      this.stopHookContinuationTurnIds.add(event.turnId);
+  private notifyTurnStarted({ turnId, origin, prompt }: CoreTurnStart): void {
+    if (origin.kind === 'system_trigger' && origin.name === 'stop_hook') {
+      this.stopHookContinuationTurnIds.add(turnId);
     }
     this.fireAndForget(
       'TurnStarted',
       {
-        turnId: event.turnId,
-        originKind: event.origin.kind,
-        originName: 'name' in event.origin ? event.origin.name : undefined,
-        prompt: event.prompt,
+        turnId,
+        originKind: origin.kind,
+        originName: 'name' in origin ? origin.name : undefined,
+        prompt,
       },
-      event.origin.kind,
+      origin.kind,
     );
   }
 
@@ -346,7 +355,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
   private async runPreToolUse(
     context: ToolPrepareContext<unknown, LegacyToolAgentContext>,
   ): Promise<ToolDecision | void> {
-    await this.runner.ready;
+    await this.runner.settled();
     if (!this.runner.hasHooksFor('PreToolUse')) return;
     context.signal.throwIfAborted();
     const toolInput = isPlainRecord(context.args) ? context.args : {};
@@ -382,7 +391,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
     const output = toolOutputText(ctx.result.output);
     const isError = ctx.result.isError === true;
     const event = isError ? 'PostToolUseFailure' : 'PostToolUse';
-    await this.runner.ready;
+    await this.runner.settled();
     if (!this.runner.hasHooksFor(event)) return;
     const payload = {
       toolName: ctx.toolCall.name,
@@ -491,17 +500,17 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
     return false;
   }
 
-  private notifyTurnEnded(event: TurnEnded): void {
-    const stopHookContinuation = this.stopHookContinuationTurnIds.delete(event.turnId);
-    const facts = this.stepFactsByTurn.get(event.turnId);
-    this.stepFactsByTurn.delete(event.turnId);
-    if (event.reason === 'failed' && event.error !== undefined) {
-      this.notifyStopFailure(event.error, new AbortController().signal);
+  private notifyTurnEnded(turnId: number, result: CoreTurnEndResult): void {
+    const stopHookContinuation = this.stopHookContinuationTurnIds.delete(turnId);
+    const facts = this.stepFactsByTurn.get(turnId);
+    this.stepFactsByTurn.delete(turnId);
+    if (result.reason === 'failed' && result.error !== undefined) {
+      this.notifyStopFailure(result.error, new AbortController().signal);
     }
-    if (event.reason === 'cancelled') {
-      this.fireAndForget('Interrupt', { turnId: event.turnId, reason: 'cancelled' });
+    if (result.reason === 'cancelled') {
+      this.fireAndForget('Interrupt', { turnId, reason: 'cancelled' });
     }
-    if (event.reason !== 'completed' || facts === undefined) return;
+    if (result.reason !== 'completed' || facts === undefined) return;
     if (this.loop.snapshot().hasPendingRequests) return;
     const responseText = lastAssistantText(this.loop.history());
     this.stopHookQueue = this.stopHookQueue
@@ -536,7 +545,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
   ): Promise<void> {
     const signal = this.stopHookAbortController.signal;
     signal.throwIfAborted();
-    await this.runner.ready;
+    await this.runner.settled();
     if (!this.runner.hasHooksFor('Stop')) return;
     await this.wire.flush().catch(() => undefined);
 

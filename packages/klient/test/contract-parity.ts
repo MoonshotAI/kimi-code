@@ -21,7 +21,7 @@ import type { IAgentShellCommandService } from '@moonshot-ai/agent-core-v2/agent
 import type { IAgentSkillService } from '@moonshot-ai/agent-core-v2/features/skill/skillService';
 import type { ContentPart } from '@moonshot-ai/agent-core-v2/human/message';
 import type { PlanData } from '@moonshot-ai/agent-core-v2/features/plan/plan';
-import type { UsageStatus } from '@moonshot-ai/agent-core-v2/agent/usage/usage';
+import type { UsageStatus } from '@moonshot-ai/agent-core-v2/features/usage/agent/usage';
 import type { SkillSummary } from '@moonshot-ai/agent-core-v2/features/skill/catalog/types';
 import type { McpServerEntry } from '@moonshot-ai/agent-core-v2/mcpCore/connection-manager';
 import type {
@@ -55,7 +55,7 @@ import type {
 import type {
   ApprovalRequest,
   ApprovalResponse,
-} from '@moonshot-ai/agent-core-v2/agent/interaction/approval';
+} from '@moonshot-ai/agent-core-v2/features/interaction/approval';
 import type {
   Interaction,
   InteractionResolution,
@@ -67,19 +67,20 @@ import type {
   QuestionRequest,
   QuestionResponse,
   QuestionResult,
-} from '@moonshot-ai/agent-core-v2/agent/interaction/question';
+} from '@moonshot-ai/agent-core-v2/features/interaction/question';
 import type {
   AgentMeta,
   SessionMeta,
   SessionMetadataChangedEvent,
   SessionMetaPatch,
 } from '@moonshot-ai/agent-core-v2/session/sessionMetadata/sessionMetadata';
+import type { SessionSnapshot } from '@moonshot-ai/agent-core-v2/session/sessionSnapshot/sessionSnapshot';
 import type { ISessionPromptPredictionService } from '@moonshot-ai/agent-core-v2/features/promptPrediction/promptPrediction';
-import type { ISessionTitleService } from '@moonshot-ai/agent-core-v2/session/sessionTitle/sessionTitle';
+import type { ISessionTitleService } from '@moonshot-ai/agent-core-v2/features/sessionTitle/sessionTitle';
 import type {
   AuthStatus,
   IOAuthService,
-} from '@moonshot-ai/agent-core-v2/app/auth/auth';
+} from '@moonshot-ai/agent-core-v2/features/auth/auth';
 import type { IBootstrapService } from '@moonshot-ai/agent-core-v2/app/bootstrap/bootstrap';
 import type {
   ConfigDiagnostic,
@@ -100,12 +101,12 @@ import type {
   FsBrowseResponse,
   FsHomeResponse,
 } from '@moonshot-ai/agent-core-v2/app/hostFolderBrowser/hostFolderBrowser';
-import type { ModelRecord } from '@moonshot-ai/agent-core-v2/provider-catalog/model/model';
-import type { IProviderDiscoveryService } from '@moonshot-ai/agent-core-v2/app/kosongConfig/discovery';
+import type { ModelRecord } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/model/model';
+import type { IProviderDiscoveryService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/discovery';
 import type {
   ImportCustomRegistryOptions,
   ImportCustomRegistryResult,
-} from '@moonshot-ai/agent-core-v2/app/kosongConfig/modelsDevImport';
+} from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/modelsDevImport';
 import {
   importCustomRegistryOptionsSchema,
   importCustomRegistryResultSchema,
@@ -128,7 +129,7 @@ import type {
   PluginUpdateStatus,
   ReloadSummary,
 } from '@moonshot-ai/agent-core-v2/app/plugin/types';
-import type { ProviderConfig } from '@moonshot-ai/agent-core-v2/provider-catalog/provider/provider';
+import type { ProviderConfig } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/provider/provider';
 import type {
   SessionListQuery,
   SessionSummary,
@@ -231,6 +232,7 @@ import {
   sessionMetaPatchSchema,
   sessionMetaSchema,
   sessionMetadataChangedEventSchema,
+  sessionSnapshotSchema,
 } from '../src/contract/session/metadata.js';
 import {
   questionAnswersSchema,
@@ -331,7 +333,7 @@ import {
 
 import type { AssertWire, MutableDeep } from './helpers/typeAssert.js';
 import type { AgentFacade, AgentSteerEntry } from '../src/core/facade/agent.js';
-import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 
 type AssertEngineToWire<TSchema extends z.ZodType, TEngine> = [MutableDeep<TEngine>] extends [
   z.infer<TSchema>,
@@ -515,6 +517,7 @@ type AssertStringProps<T> = T extends Record<string, string> ? true : never;
 const _envProps: _bootstrapStringProps = true;
 
 const _sessionMeta: AssertWire<typeof sessionMetaSchema, SessionMeta> = true;
+const _sessionSnapshot: AssertWire<typeof sessionSnapshotSchema, SessionSnapshot> = true;
 const _agentMeta: AssertWire<typeof agentMetaSchema, AgentMeta> = true;
 const _sessionMetaPatch: AssertWire<typeof sessionMetaPatchSchema, SessionMetaPatch> = true;
 const _sessionMetadataChangedEvent: AssertWire<

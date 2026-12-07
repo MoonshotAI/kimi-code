@@ -5,7 +5,7 @@ import {
   type CatalogModel,
   type ModelAlias,
   type ThinkingEffort,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 

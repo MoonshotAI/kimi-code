@@ -3,9 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DaemonApiError, DaemonNetworkError } from '@moonshot-ai/app-core/api';
 import type { KimiWebApi } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { traceKeyEvent } from '../src/lib/trace';
+import { useWarningActions } from '../src/composables/useWarningActions';
 import { configStore, setConfigHooks } from '../src/stores/config';
+import { connectionStore } from '../src/stores/connection';
 import { warningsStore, operationFailureNotice, warningDetail } from '../src/stores/warnings';
 import { sessionsStore } from '../src/stores/sessions';
 
@@ -75,7 +78,7 @@ describe('warningsStore config warnings', () => {
       defaultModel: 'org-final-model',
       warnings: [{ message: 'Ignoring unknown keys in managed policy file /etc/kimi/code/policy.toml: models.allowd_models' }],
     });
-    initClientApi({ getConfig } as never);
+    initClientApi(createFakeKimiWebApi({ getConfig } as never));
     setConfigHooks({
       pushOperationFailure: warningsStore().pushOperationFailure,
       pushConfigWarnings: warningsStore().pushConfigWarnings,
@@ -95,21 +98,22 @@ describe('warningsStore config warnings', () => {
   });
 });
 
-describe('warningsStore refreshSessionWarnings', () => {
+describe('useWarningActions refreshSessionWarnings', () => {
   const getSessionWarnings = vi.fn<KimiWebApi['getSessionWarnings']>();
 
   beforeEach(() => {
     getSessionWarnings.mockReset();
     warningsStore().forgetSessionWarnings('s1');
     sessionsStore().setSessions([{ id: 's1', cwd: '/repo' } as never]);
-    initClientApi({ getSessionWarnings } as never);
+    initClientApi(createFakeKimiWebApi({ getSessionWarnings } as never));
     setKimiClientDeps({
       t: (key) => key,
     });
   });
 
   it('skips an already cancelled read', () => {
-    warningsStore().refreshSessionWarnings('s1', { signal: AbortSignal.abort() });
+    const { refreshSessionWarnings } = useWarningActions();
+    refreshSessionWarnings('s1', { signal: AbortSignal.abort() });
     expect(getSessionWarnings).not.toHaveBeenCalled();
   });
 
@@ -121,18 +125,19 @@ describe('warningsStore refreshSessionWarnings', () => {
     getSessionWarnings
       .mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve; }))
       .mockResolvedValue(list);
+    const { refreshSessionWarnings } = useWarningActions();
 
-    warningsStore().refreshSessionWarnings('s1', options);
+    refreshSessionWarnings('s1', options);
     expect(getSessionWarnings).toHaveBeenCalledWith('s1', options);
     controller.abort();
     resolveFirst(list);
     await Promise.resolve();
     expect(warningsStore().warnings).toEqual([]);
 
-    warningsStore().refreshSessionWarnings('s1');
+    refreshSessionWarnings('s1');
     await vi.waitFor(() => expect(warningsStore().warnings).toHaveLength(1));
     expect(getSessionWarnings).toHaveBeenLastCalledWith('s1');
-    warningsStore().refreshSessionWarnings('s1');
+    refreshSessionWarnings('s1');
     await Promise.resolve();
     expect(warningsStore().warnings).toHaveLength(1);
   });
@@ -140,8 +145,9 @@ describe('warningsStore refreshSessionWarnings', () => {
   it('does not turn cancellation into an operation failure', async () => {
     const controller = new AbortController();
     getSessionWarnings.mockRejectedValue(new DOMException('cancelled', 'AbortError'));
+    const { refreshSessionWarnings } = useWarningActions();
 
-    warningsStore().refreshSessionWarnings('s1', { signal: controller.signal });
+    refreshSessionWarnings('s1', { signal: controller.signal });
     controller.abort();
     await Promise.resolve();
     await Promise.resolve();
@@ -283,5 +289,34 @@ describe('warningsStore pushOperationFailure', () => {
       title: 'warnings.daemonApiTitle',
       message: 'goal already exists',
     });
+  });
+});
+
+describe('useWarningActions pushOperationFailure', () => {
+  afterEach(() => {
+    sessionsStore().setActiveSessionId(undefined);
+    connectionStore().markDisconnected();
+  });
+
+  it('attaches the active session and connection state when sessionId is not explicit', () => {
+    sessionsStore().setActiveSessionId('s-active');
+    connectionStore().markConnected();
+    const { pushOperationFailure } = useWarningActions();
+
+    pushOperationFailure('load', new Error('boom'));
+
+    const details = warningsStore().warnings[0]?.details ?? [];
+    expect(details).toContainEqual({ label: 'warnings.details.sessionId', value: 's-active' });
+    expect(details).toContainEqual({ label: 'warnings.details.connection', value: 'connected' });
+  });
+
+  it('prefers an explicit sessionId over the active session', () => {
+    sessionsStore().setActiveSessionId('s-active');
+    const { pushOperationFailure } = useWarningActions();
+
+    pushOperationFailure('respondApproval', new Error('boom'), { sessionId: 's-explicit' });
+
+    const details = warningsStore().warnings[0]?.details ?? [];
+    expect(details).toContainEqual({ label: 'warnings.details.sessionId', value: 's-explicit' });
   });
 });

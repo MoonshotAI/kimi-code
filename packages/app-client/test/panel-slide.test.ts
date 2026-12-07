@@ -11,7 +11,7 @@ beforeEach(() => {
   vi.stubGlobal('cancelAnimationFrame', (id: number) => { frames.delete(id); });
   vi.stubGlobal('getComputedStyle', () => ({ transitionDuration: '0.26s' }));
 });
-afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
+afterEach(() => { vi.useRealTimers(); });
 
 function setup() {
   const visible = ref(false);

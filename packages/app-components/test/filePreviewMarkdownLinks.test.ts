@@ -36,7 +36,6 @@ afterEach(() => {
   app?.unmount();
   app = null;
   host.remove();
-  vi.unstubAllGlobals();
 });
 
 function mount(path: string, openFile: (target: { path: string }) => void, openImage: OpenMarkdownImage = () => {}): HTMLElement {

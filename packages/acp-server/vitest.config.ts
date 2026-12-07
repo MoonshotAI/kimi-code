@@ -39,5 +39,6 @@ export default defineConfig({
   test: {
     name: 'acp-server',
     include: ['test/**/*.{test,e2e}.ts'],
+    setupFiles: ['test/setup.ts'],
   },
 });

@@ -1,9 +1,9 @@
-import { relative } from 'node:path';
+import { relative, sep } from 'node:path';
 
 import type { Component } from '@moonshot-ai/pi-tui';
 import { truncateToWidth, visibleWidth } from '@moonshot-ai/pi-tui';
 import chalk from 'chalk';
-import { effectiveModelAlias } from '@moonshot-ai/kimi-code-sdk';
+import { effectiveModelAlias } from '@moonshot-ai/kimi-code-sdk/lite';
 
 import { ALL_TIPS, TRANSCRIPT_GROUPING_TIP, type ToolbarTip } from '#/tui/constant/tips';
 import { transcriptGroupingActive } from '#/tui/config';
@@ -166,7 +166,7 @@ function formatWorktreeCwd(worktree: NonNullable<AppState['worktree']>, cwd: str
   const subdir = relative(worktree.root, cwd);
   const label = `${chalk.hex(colors.textDim)('worktree')} ${chalk.hex(colors.accent)(worktree.name)}`;
   const outside = subdir === '' || subdir === '..' || subdir.startsWith('../') || subdir.startsWith('..\\');
-  return outside ? label : `${label}${chalk.hex(colors.textDim)(`/${subdir}`)}`;
+  return outside ? label : `${label}${chalk.hex(colors.textDim)(`${sep}${subdir}`)}`;
 }
 
 export function formatFooterGitBadge(status: GitStatus, colors: ColorPalette): string {

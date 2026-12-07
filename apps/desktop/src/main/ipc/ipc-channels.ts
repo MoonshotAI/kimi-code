@@ -26,9 +26,14 @@ export const IPC = {
   remoteControlRestoreFinished: 'kimi:remote-control-restore-finished',
   canaryGetInfo: 'kimi:canary-get-info',
   canaryImportStableSettings: 'kimi:canary-import-stable-settings',
-  runtimeEnvironmentGet: 'kimi:runtime-environment-get',
+  prPreviewGetState: 'kimi:pr-preview-get-state',
+  prPreviewStart: 'kimi:pr-preview-start',
+  prPreviewCancel: 'kimi:pr-preview-cancel',
+  prPreviewExit: 'kimi:pr-preview-exit',
+  prPreviewDismissRollback: 'kimi:pr-preview-dismiss-rollback',
+  prPreviewProgress: 'kimi:pr-preview-progress',
+  runtimeEnvironmentGetState: 'kimi:runtime-environment-get-state',
   runtimeEnvironmentSave: 'kimi:runtime-environment-save',
-  runtimeEnvironmentReset: 'kimi:runtime-environment-reset',
   trayAttention: 'kimi:tray-attention',
   traySelectSession: 'kimi:tray-select-session',
   dockIconChoice: 'kimi:dock-icon-choice',
@@ -212,6 +217,7 @@ export type RendererEventChannel =
   | typeof IPC.quitConfirmCancel
   | typeof IPC.fullscreenChanged
   | typeof IPC.updateStatus
+  | typeof IPC.prPreviewProgress
   | typeof IPC.remoteControlRestoreFinished
   | typeof IPC.traySelectSession
   | typeof IPC.launchAction

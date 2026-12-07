@@ -5,6 +5,7 @@ import type { Writable } from 'node:stream';
 import { join } from 'pathe';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { deferred } from '@moonshot-ai/testkit/fixtures';
 
 import { IAgentTaskService, type AgentTaskInfo } from '#/agent/task/task';
 import { AgentTaskService } from '#/agent/task/taskService';
@@ -105,7 +106,9 @@ function pendingProcess(exitOnKill = 143): {
   proc: IHostProcess;
   killSpy: ReturnType<typeof vi.fn>;
   resolve: (exitCode: number) => void;
+  started: Promise<void>;
 } {
+  const started = deferred();
   let resolveWait!: (code: number) => void;
   const waitPromise = new Promise<number>((resolve) => {
     resolveWait = resolve;
@@ -125,13 +128,17 @@ function pendingProcess(exitOnKill = 143): {
     get exitCode() {
       return currentExitCode;
     },
-    wait: () => waitPromise,
+    wait: () => {
+      started.resolve();
+      return waitPromise;
+    },
     kill: killSpy as unknown as IHostProcess['kill'],
     dispose: vi.fn().mockResolvedValue(undefined) as IHostProcess['dispose'],
   };
   return {
     proc,
     killSpy,
+    started: started.promise,
     resolve: (exitCode) => {
       if (currentExitCode !== null) return;
       currentExitCode = exitCode;
@@ -573,12 +580,20 @@ describe('AgentTaskService', () => {
   });
 
   it('auto-backgrounds a foreground task instead of killing it when its deadline fires', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const pending = pendingProcess();
     const ctx = processContext(pending.proc);
     try {
       const handler = startBashTask(ctx, { command: 'sleep', description: 'demo', run_in_background: false, timeout: 1 });
+      await pending.started;
+      await vi.advanceTimersByTimeAsync(999);
+      expect(handler.snapshot().detached).toBe(false);
+      expect(pending.killSpy).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(handler.snapshot().detached).toBe(true);
       expect(await handler).toMatchObject({ detached: true });
       expect(ctx.get(IAgentTaskService).getTask(handler.taskId)?.status).toBe('running');
+      expect(pending.killSpy).not.toHaveBeenCalled();
       await ctx.get(IAgentTaskService).stop(handler.taskId);
     } finally {
       await ctx.dispose();
@@ -586,10 +601,17 @@ describe('AgentTaskService', () => {
   });
 
   it('kills a foreground task on timeout when auto-background is not enabled', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const pending = pendingProcess();
     const ctx = processContext(pending.proc, { bashAutoBackgroundOnTimeout: false });
     try {
       const handler = startBashTask(ctx, { command: 'sleep', description: 'demo', run_in_background: false, timeout: 1 });
+      await pending.started;
+      await vi.advanceTimersByTimeAsync(999);
+      expect(ctx.get(IAgentTaskService).getTask(handler.taskId)?.status).toBe('running');
+      expect(pending.killSpy).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(pending.killSpy).toHaveBeenCalledWith('SIGTERM');
       await handler.wait();
       expect(ctx.get(IAgentTaskService).getTask(handler.taskId)?.status).toBe('timed_out');
     } finally {
@@ -694,13 +716,6 @@ describe('AgentTaskService', () => {
     const fixture = createAgentTaskService();
     expect(fixture.manager.getTask('bash-deadbeef')).toBeUndefined();
     expect(await fixture.manager.readOutput('bash-deadbeef')).toBe('');
-  });
-
-  it('stop returns terminal info for an already-exited task', async () => {
-    const fixture = createAgentTaskService();
-    const task = await controlled(fixture, { completion: Promise.resolve('done') });
-    await fixture.manager.wait(task.handler.taskId);
-    expect((await fixture.manager.stop(task.handler.taskId))?.status).toBe('completed');
   });
 
   it('getTask on an unknown id does not create persisted state', async () => {

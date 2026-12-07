@@ -1,6 +1,6 @@
 {
   "name": "kimi-code-app",
-  "version": "1.5.1",
+  "version": "1.6.0",
   "private": true,
   "description": "Kimi Code Desktop — Everything you love about Kimi Code, now on desktop",
   "author": "Moonshot AI",
@@ -81,7 +81,7 @@
     "typescript": "6.0.2",
     "unplugin-icons": "^23.0.0",
     "uuid": "14.0.1",
-    "vite": "^6.3.3",
+    "vite": "^6.4.6",
     "vitest": "4.1.4",
     "vue": "^3.5.35",
     "vue-i18n": "^11.4.5",

@@ -1,4 +1,5 @@
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, expect, it, vi } from 'vitest';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { nextTick } from 'vue';
 import type { AppConfig, AppEvent, AppGoal, AppSession, AppSkill, KimiEventHandlers, KimiWebApi, PromptSubmission, PromptSubmitResult, ReadRequestOptions } from '@moonshot-ai/app-core/api';
 import type { CompactionItem, ConversationFrame, ConversationTurn, ToolCallItem } from '@moonshot-ai/app-core/conversation';
@@ -40,10 +41,13 @@ function deferred<T>() {
 
 const cleanups: (() => void)[] = [];
 
+beforeAll(async () => {
+  await import('../src/client/useKimiWebClient');
+});
+
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup();
   vi.restoreAllMocks();
-  vi.unstubAllGlobals();
 });
 
 async function setup() {
@@ -79,9 +83,9 @@ async function setup() {
     getConfig: vi.fn(async () => ({ providers: {}, defaultModel: 'remote-model' })),
     listProviders: vi.fn(async () => []),
   };
+  const hostDeviceApi = createFakeKimiWebApi(hostApi as never);
   const api = {
-    deviceApi: (hostId: string | undefined) => (hostId === 'dev' ? hostApi : api),
-    getMeta: vi.fn(async () => null),
+    deviceApi: (hostId: string | undefined) => (hostId === 'dev' ? hostDeviceApi : clientApi),
     connectEvents: vi.fn((next: KimiEventHandlers) => {
       handlers = next;
       return {
@@ -108,7 +112,8 @@ async function setup() {
     generateSessionTitle: vi.fn<KimiWebApi['generateSessionTitle']>().mockResolvedValue(null),
     getFileUrl: (id: string) => `file:${id}`,
   };
-  initClientApi(api as never);
+  const clientApi = createFakeKimiWebApi(api as never);
+  initClientApi(clientApi);
   setKimiClientDeps({ t: key => key });
   sessionsStore().setSessions(sessions);
   workspacesStore().workspaces = [{ id: 'ws1', root: '/workspace', name: 'workspace', sessionCount: 3 }];
@@ -883,6 +888,7 @@ it('requeues a failed queued /compact at the head and drops it after the retry b
     'compact',
     expect.any(Error),
     { sessionId: 'a' },
+    expect.anything(),
   );
 });
 
@@ -1017,6 +1023,7 @@ it('does not requeue a /compact whose POST rejects after the compaction ended an
     'compact',
     expect.anything(),
     expect.anything(),
+    expect.anything(),
   );
 });
 
@@ -1094,7 +1101,7 @@ it('refreshes skills once when a local save responds before its workspace event'
   h.api.updateWorkspace.mockResolvedValue(updated);
 
   await expect(
-    workspacesStore().saveWorkspace({ id: 'ws1', additionalDirs: ['/rest-first'] }),
+    h.client.saveWorkspace({ id: 'ws1', additionalDirs: ['/rest-first'] }),
   ).resolves.toBe(true);
   await vi.waitFor(() => {
     expect(h.api.listSkillsForWorkspace).toHaveBeenCalledTimes(1);
@@ -1123,7 +1130,7 @@ it('refreshes skills once when a workspace event precedes a local primary respon
   const updated = { ...current, root: '/primary', additionalDirs: ['/workspace'] };
   const response = deferred<Awaited<ReturnType<KimiWebApi['setWorkspacePrimary']>>>();
   h.api.setWorkspacePrimary.mockReturnValue(response.promise);
-  const saving = workspacesStore().setWorkspacePrimary({ id: 'ws1', path: '/primary' });
+  const saving = h.client.setWorkspacePrimary({ id: 'ws1', path: '/primary' });
   await vi.waitFor(() => expect(h.api.setWorkspacePrimary).toHaveBeenCalledOnce());
 
   h.event('a', { type: 'workspaceUpdated', workspace: updated });

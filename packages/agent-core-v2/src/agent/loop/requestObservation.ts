@@ -7,7 +7,7 @@ import { retryErrorFields } from '#/_base/utils/retry';
 import { WarningIssued } from '#/agent/profile/profileOps';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
-import { cacheProbeUsage } from '#/agent/usage/cacheProbe';
+import { cacheProbeUsage } from '#/features/usage/agent/cacheProbe';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import type { ApiErrorEvent, CacheBreakDetectedEvent } from '#/app/telemetry/events';
 import { unwrapErrorCause } from '#/errors';
@@ -23,18 +23,18 @@ import {
   errorDiagnostics,
   isLlmErrorMessage,
   isRetryableGenerateError,
-} from '#/provider-catalog/errors';
+} from '#/features/providerCatalog/catalog/errors';
 import { IEventDispatcher } from '#/state/eventDispatcher';
-import { ISessionTokenCountingService } from '#/session/tokenCounting/sessionTokenCounting';
-import { ISessionUsageService } from '#/session/usage/sessionUsage';
+import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
+import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 import { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
 import { defineState } from '#/state/state';
 import { summarizeProjectionRepairs, type ProjectionAnomaly } from './projection';
 import { hasStrictStructureRecovery } from './projectionPolicy';
 import { llmRequestTraceKey, LlmToolsSnapshot, llmToolsSnapshotPayload } from './llmRequestOps';
-import type { AgentLLMRequestLogFields, AgentLLMRequestSource } from '#/agent/usage/usage';
+import type { AgentLLMRequestLogFields, AgentLLMRequestSource } from '#/features/usage/agent/usage';
 import type { LoopLlmRunObservation, LoopLlmRunObserver, LoopRequestRuntime } from '@moonshot-ai/core/loop/index';
-import { requestModelOf, type RequestModel } from '#/provider-catalog/requester';
+import { requestModelOf, type RequestModel } from '#/features/providerCatalog/catalog/requester';
 import {
   agentLLMRequestLogFields,
   requestSourceOf,
@@ -275,15 +275,6 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
           ...retryErrorFields(event.error),
         });
       }
-      return;
-    }
-    if (event.reason === 'invalid_tool_arguments') {
-      this.log.warn('tool call arguments invalid; requesting a corrected tool call', {
-        model: request.model.spec.name,
-        ...request.logFields,
-        attempt: event.failedAttempt,
-        ...retryErrorFields(event.error),
-      });
       return;
     }
     if (event.reason !== 'recovery') return;

@@ -14,3 +14,8 @@
 
 - **公开协议的字段名使用 `snake_case`。** 这条约定适用于请求体、查询字符串、响应的 `data` 载荷和 WebSocket 帧。文档明确标注为透传的载荷除外。
 - **核心流程变化时同步更新内置协议指南。** 运行中的二进制通过 `GET /api/v1/kap.md` 直接提供 `packages/kap-server/docs/kap.md`。修改连接建立流程（`kimi web --json`、`server.token` / `instances`）、核心会话、对话或交互接口，或 `meta.capabilities` 时，都要更新这份指南。连接建立流程有变时，还要同步更新公开技能 `skills/use-kimi-code/SKILL.md` 和双语用户指南 `docs/{en,zh}/guides/other-agents.md`。`docs/kap.md` 保持简明（约 500 行），字段级定义由运行中的服务通过 `/openapi.json` 和 `/asyncapi.json` 提供。
+
+## 测试
+
+- **单测按生产默认打开会话索引的读模型**（`[database] base`），和用户走同一条路。testkit 的 `UNIT_TEST_SWITCHES` 为提速把它关掉，kap-server 用 `test/helpers/readModel.ts` 的 `PRODUCT_DEFAULT_READ_MODEL` 去掉这个关闭值：`test/setup.ts` 传给 `useIsolatedTestProcess`，`test/globalSetup.ts` 删掉主进程里的变量，`kapFixtures(...)` 经 `env` 传入（testkit 启动服务端时会重新套一遍 `UNIT_TEST_SWITCHES`）。新增 `kapFixtures` 调用时同样传 `env: PRODUCT_DEFAULT_READ_MODEL`。
+- 读模型是磁盘上会话数据的投影。服务端启动后绕过服务端直接写盘的会话，要等下一次对账（最长约 60 秒）才出现在列表和计数里。模拟旧版本留下的数据时，在服务端启动之前写盘；其他情况经服务端或引擎接口写。确实只能走旧路径的用例，用 `vi.stubEnv` 把开关设成 `'0'`，并把原因写进 `describe` 或用例名。

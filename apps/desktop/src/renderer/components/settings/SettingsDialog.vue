@@ -57,8 +57,8 @@ import {
 import RemoteControlPanel from '../remote-control/RemoteControlPanel.vue';
 import { useRemoteControl } from '../../composables/useRemoteControl';
 import RuntimeEnvironmentDialog from './RuntimeEnvironmentDialog.vue';
-import { createRuntimeEnvironmentVersionTrigger, runtimeEnvironmentBridge } from '../../lib/runtimeEnvironment';
-import type { RuntimeEnvironmentOverrides } from '../../../shared/runtime-environment';
+import { createRuntimeEnvironmentVersionTrigger } from '../../lib/runtimeEnvironment';
+import { useRuntimeEnvironment } from '../../composables/useRuntimeEnvironment';
 
 const { t } = useI18n();
 const providerCatalog = modelsStore();
@@ -133,6 +133,13 @@ const waitForToggleEnabled = computed(
 const waitForLockedByEnv = computed(() => waitForFeature.value?.source === 'env');
 const waitForLocked = computed(() => waitForLockedByEnv.value || labProfilePending.value);
 
+const readMediaMergedFeature = computed(() => findExperimentalFeature('read_media_merged'));
+const readMediaMergedToggleEnabled = computed(
+  () => readMediaMergedFeature.value?.enabled ?? configStore().experimentalFlags['read_media_merged'] === true,
+);
+const readMediaMergedLockedByEnv = computed(() => readMediaMergedFeature.value?.source === 'env');
+const readMediaMergedLocked = computed(() => readMediaMergedLockedByEnv.value || labProfilePending.value);
+
 const sessionMentionsFeature = computed(() => findExperimentalFeature('session_mentions'));
 const sessionMentionsToggleEnabled = computed(
   () => sessionMentionsFeature.value?.enabled ?? sessionMentions.value,
@@ -199,6 +206,12 @@ async function onNotifyUserChange(on: boolean): Promise<void> {
 async function onWaitForChange(on: boolean): Promise<void> {
   if (await configStore().setExperimentalFlag('wait_for', on)) {
     track('settings_changed', { key: 'wait-for', value: on ? 'on' : 'off', source_panel: 'settings' });
+  }
+}
+
+async function onReadMediaMergedChange(on: boolean): Promise<void> {
+  if (await configStore().setExperimentalFlag('read_media_merged', on)) {
+    track('settings_changed', { key: 'read-media-merged', value: on ? 'on' : 'off', source_panel: 'settings' });
   }
 }
 
@@ -515,39 +528,16 @@ const appVersionText =
     ? __KIMI_CLIENT_VERSION__
     : '-';
 
+const runtimeEnv = useRuntimeEnvironment();
 const runtimeEnvironmentOpen = ref(false);
-const runtimeEnvironmentOverrides = ref<RuntimeEnvironmentOverrides>({});
 
 async function openRuntimeEnvironment(): Promise<void> {
-  const bridge = runtimeEnvironmentBridge();
-  if (bridge?.getRuntimeEnvironmentOverrides === undefined) return;
-  try {
-    const result = await bridge.getRuntimeEnvironmentOverrides();
-    if (result.status === 'ok') {
-      runtimeEnvironmentOverrides.value = result.overrides;
-      runtimeEnvironmentOpen.value = true;
-    } else if (result.status === 'error') {
-      await confirm({
-        title: t('settings.runtimeEnvironmentTitle'),
-        message: t('settings.runtimeEnvironmentLoadFailed'),
-        confirmLabel: t('common.close'),
-        variant: 'primary',
-      });
-    }
-  } catch {
-    await confirm({
-      title: t('settings.runtimeEnvironmentTitle'),
-      message: t('settings.runtimeEnvironmentLoadFailed'),
-      confirmLabel: t('common.close'),
-      variant: 'primary',
-    });
-  }
+  await runtimeEnv.refreshState();
+  if (!runtimeEnv.available.value) return;
+  runtimeEnvironmentOpen.value = true;
 }
 
 const onAppVersionClick = createRuntimeEnvironmentVersionTrigger(openRuntimeEnvironment);
-
-const coreRefText =
-  typeof __KIMI_CORE_REF__ === 'string' && __KIMI_CORE_REF__.trim() ? __KIMI_CORE_REF__ : '-';
 
 const daemonEndpoint = serverEndpointLabel();
 const copiedServerVersion = ref(false);
@@ -1357,13 +1347,6 @@ defineExpose({ confirmDiscard });
               </span>
               <button class="rvalue app-version-trigger" type="button" @click="onAppVersionClick">{{ appVersionText }}</button>
             </div>
-            <div v-if="desktopBridge" class="row">
-              <span class="rlabel">
-                {{ t('settings.coreRef') }}
-                <span class="hint">{{ t('settings.coreRefHint') }}</span>
-              </span>
-              <span class="rvalue">{{ coreRefText }}</span>
-            </div>
             <div v-if="!desktopBridge" class="row">
               <span class="rlabel">
                 {{ t('settings.serverVersion') }}
@@ -1591,6 +1574,21 @@ defineExpose({ confirmDiscard });
             </div>
             <div class="row">
               <span class="rlabel">
+                {{ t('settings.lab.readMediaMerged') }}
+                <span class="hint">{{ t('settings.lab.readMediaMergedHint') }}</span>
+                <span v-if="readMediaMergedLockedByEnv && readMediaMergedFeature" class="hint">
+                  {{ t('settings.lab.lockedByEnv', { env: readMediaMergedFeature.env }) }}
+                </span>
+              </span>
+              <Switch
+                :model-value="readMediaMergedToggleEnabled"
+                :disabled="readMediaMergedLocked"
+                :label="t('settings.lab.readMediaMerged')"
+                @update:model-value="onReadMediaMergedChange"
+              />
+            </div>
+            <div class="row">
+              <span class="rlabel">
                 {{ t('settings.lab.sessionMentions') }}
                 <span class="hint">{{ t('settings.lab.sessionMentionsHint') }}</span>
                 <span v-if="sessionMentionsLockedByEnv && sessionMentionsFeature" class="hint">
@@ -1735,11 +1733,7 @@ defineExpose({ confirmDiscard });
         </div>
       </section>
     </div>
-    <RuntimeEnvironmentDialog
-      v-if="runtimeEnvironmentOpen"
-      :overrides="runtimeEnvironmentOverrides"
-      @close="runtimeEnvironmentOpen = false"
-    />
+    <RuntimeEnvironmentDialog v-model:open="runtimeEnvironmentOpen" />
   </Dialog>
 </template>
 

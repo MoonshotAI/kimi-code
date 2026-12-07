@@ -96,8 +96,7 @@ export class AgentSwarmProgressEstimator {
     this.maxBoostGain = clampPositiveRatio(options.maxBoostGain, DEFAULT_MAX_BOOST_GAIN);
   }
 
-  ensureMember(memberKey: string, nowMs: number): void {
-    void nowMs;
+  ensureMember(memberKey: string, _nowMs: number): void {
     this.getOrCreateMember(memberKey);
   }
 

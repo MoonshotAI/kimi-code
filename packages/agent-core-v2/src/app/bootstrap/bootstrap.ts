@@ -15,6 +15,7 @@ import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageSe
 import { FileSkillDiscovery } from '#/features/skill/catalog/fileSkillDiscovery';
 import { ISkillDiscovery } from '#/features/skill/catalog/skillDiscovery';
 import type { ExperimentalProfile, ExperimentalSurface } from '#/app/flag/flagRegistry';
+import type { ClientKind } from '#/app/clientKind/clientKind';
 
 export type HostUiCapability = 'update_panel';
 
@@ -28,6 +29,7 @@ export interface HostArgs {
   readonly uiCapabilities?: readonly HostUiCapability[];
   readonly surface?: ExperimentalSurface;
   readonly experimentalProfile?: ExperimentalProfile;
+  readonly clientKind?: ClientKind;
 }
 
 export interface HostArgsInput {
@@ -40,6 +42,7 @@ export interface HostArgsInput {
   readonly uiCapabilities?: readonly HostUiCapability[];
   readonly surface?: ExperimentalSurface;
   readonly experimentalProfile?: ExperimentalProfile;
+  readonly clientKind?: ClientKind;
 }
 
 export function resolveExperimentalSurface(
@@ -81,6 +84,7 @@ export function resolveHostArgs(
       surface,
       input?.experimentalProfile,
     ),
+    clientKind: input?.clientKind,
   };
 }
 
@@ -127,6 +131,7 @@ export interface IBootstrapService {
   getEnv(name: string): string | undefined;
   scope(name: PersistenceScopeName): string;
   readonly configKey: string;
+  readonly clientKind: ClientKind | undefined;
 }
 
 export const IBootstrapService: ServiceIdentifier<IBootstrapService> =

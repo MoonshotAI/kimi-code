@@ -1,10 +1,5 @@
 import { estimateUsedContextTokens } from '#/llm/context-usage';
-import {
-  createSystemMessage,
-  TOOL_ARGUMENT_CORRECTION_ORIGIN,
-  type SystemMessage,
-  type ToolDescription,
-} from '#/llm/message';
+import type { ToolDescription } from '#/llm/message';
 import { isAbortError, toLlmErrorMessage } from '#/llm/protocol/errors';
 import type { LlmRequest } from '#/llm/request';
 import type { LlmOutcome, LlmRunEvent, LlmRunRequested, LlmRunStarted } from '#/llm/response';
@@ -226,18 +221,17 @@ export async function runLlmRequest(
 /**
  * Drives the attempts of one LLM request.
  *
- * For each attempt, applies recovery and resolvers, adds any temporary correction,
- * calls runAttempt, emits request/retry events, and enforces retry delays,
- * attempt limits, and cancellation.
+ * For each attempt, applies recovery and resolvers, calls runAttempt,
+ * emits request/retry events, and enforces retry delays, attempt limits,
+ * and cancellation.
  *
  * Invariants:
  * - Each attempt settles through an independent accumulator.
  * - Retry partial assistant messages never enter conversation history; only the final outcome can.
  * - Failed-attempt usage never contributes to a successful outcome or session usage.
- * - Invalid tool calls never execute; corrections use only a temporary SystemMessage.
- * - Bounded invalid-argument retries are immediate; infinite retries use Retry-After or backoff.
+ * - Retries use Retry-After when provided, otherwise exponential backoff.
  * - Cancellation prevents further attempts, including while waiting for a retry delay.
- * - Final non-invalid failures may be salvaged; invalid-argument failures retain no text.
+ * - Final failures may salvage usable assistant text without tool calls.
  *
  * State:
  * buildAttempt(N) -> apply recovery/resolvers -> settle
@@ -256,20 +250,9 @@ async function runAttempts(
   const policy = request.policy ?? {};
   const ledger = createRecoveryLedger(recoveries.read(request));
   let attempt = 1;
-  // Currently only set for invalid tool-call arguments to guide the next generation.
-  let toolArgumentCorrectionMessage: SystemMessage | undefined;
   const maxAttempts = resolveMaxAttempts(policy.retry);
   while (!signal.aborted) {
-    const requestForAttempt = toolArgumentCorrectionMessage === undefined
-      ? request
-      : {
-          ...request,
-          content: {
-            ...request.content,
-            messages: [...request.content.messages, toolArgumentCorrectionMessage],
-          },
-        };
-    const recoveredRequest = ledger.apply(requestForAttempt);
+    const recoveredRequest = ledger.apply(request);
     let resolvedRequest = recoveredRequest;
     let recoveryRequest = recoveredRequest;
     for (const resolver of listOf(policy.resolvers)) {
@@ -319,15 +302,6 @@ async function runAttempts(
     if (result.type === 'done' || result.type === 'aborted') {
       return result;
     }
-    // Invalid arguments set a temporary correction. It survives transient failures
-    // without a salvaged message and is cleared when another failure has output.
-    if (result.error.kind === 'invalid_tool_arguments') {
-      toolArgumentCorrectionMessage = createSystemMessage(result.error.message, {
-        origin: { kind: TOOL_ARGUMENT_CORRECTION_ORIGIN },
-      });
-    } else if (result.message !== undefined) {
-      toolArgumentCorrectionMessage = undefined;
-    }
 
     const proposal = await proposeFirst(listOf(policy.recoveries), {
       error: result.error,
@@ -363,13 +337,10 @@ async function runAttempts(
     }
 
     if (shouldRetry(policy.retry, attempt, result.error, listOf(policy.retryables))) {
-      const invalidToolArguments = result.error.kind === 'invalid_tool_arguments';
-      const delayMs = invalidToolArguments && policy.retry?.infiniteRetry !== true
-        ? 0
-        : (readRetryAfterMs(result.error) ?? retryBackoffDelay(attempt - 1));
+      const delayMs = readRetryAfterMs(result.error) ?? retryBackoffDelay(attempt - 1);
       const retry: LlmRunEvent = {
         type: 'llm.retry',
-        reason: invalidToolArguments ? 'invalid_tool_arguments' : 'backoff',
+        reason: 'backoff',
         failedAttempt: attempt,
         nextAttempt: attempt + 1,
         maxAttempts,
