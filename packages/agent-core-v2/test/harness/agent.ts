@@ -24,7 +24,7 @@ import type { AgentTaskInfo } from '#/agent/task/task';
 import { IAgentBlobService } from '#/agent/blob/agentBlobService';
 import { AgentBlobServiceImpl } from '#/agent/blob/agentBlobServiceImpl';
 import { ProjectStateService } from '#/project/state/projectStateService';
-import { IHostEnvironment } from '#/os/interface/hostEnvironment';
+import { IHostEnvironment, type PathClass } from '#/os/interface/hostEnvironment';
 import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 import '#/features/reminder/reminderFeature';
 import { BUILTIN_REPLAYABLE_STATE_KEYS } from '../state/builtinReplayableKeys';
@@ -658,7 +658,7 @@ export function homeDirServices(homeDir: string | undefined): TestAgentServiceOv
   });
 }
 
-export function hostEnvironmentServices(homeDir: string): TestAgentServiceOverride {
+export function hostEnvironmentServices(homeDir: string, pathClass: PathClass = 'posix'): TestAgentServiceOverride {
   return appServices((reg) => {
     reg.defineInstance(
       IHostEnvironment,
@@ -669,7 +669,7 @@ export function hostEnvironmentServices(homeDir: string): TestAgentServiceOverri
         osVersion: 'test',
         shellName: 'bash',
         shellPath: '/bin/bash',
-        pathClass: 'posix',
+        pathClass,
         homeDir,
         ready: Promise.resolve(),
       } satisfies IHostEnvironment,
