@@ -16,21 +16,21 @@ import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { getLiveSessionById } from '#/app/sessionManager/sessionLookup';
 import { drainAppendLogRetirements } from '#/persistence/backends/node-fs/appendLogStore';
 import { drainQueryStoreDisposals } from '#/persistence/backends/sqlite/sqliteQueryStore';
-import { importCliSessionsBatch } from '#/project/sessionLifecycle/importCliSessions';
+import { importSessionsBatch } from '#/project/sessionLifecycle/importSessions';
 import type { SessionMeta } from '#/session/sessionMetadata/sessionMetadata';
 import { drainSessionMetadataWrites } from '#/session/sessionMetadata/sessionMetadataService';
 
 import { stubClientIdentity } from '../../app/bootstrap/stubs';
 
-describe('importCliSessionsBatch', () => {
+describe('importSessionsBatch', () => {
   let homeDir: string;
   let workDir: string;
   let app: Scope | undefined;
   let accessor: ServicesAccessor;
 
   beforeEach(async () => {
-    homeDir = await mkdtemp(join(tmpdir(), 'kimi-import-cli-home-'));
-    workDir = await mkdtemp(join(tmpdir(), 'kimi-import-cli-work-'));
+    homeDir = await mkdtemp(join(tmpdir(), 'kimi-import-sessions-home-'));
+    workDir = await mkdtemp(join(tmpdir(), 'kimi-import-sessions-work-'));
     app = bootstrap(
       {
         homeDir,
@@ -89,7 +89,7 @@ describe('importCliSessionsBatch', () => {
     expect(getLiveSessionById(accessor, 'cli-cold')).toBeUndefined();
     expect(before.visibility).toEqual(['cli']);
 
-    const outcomes = await importCliSessionsBatch(accessor, ['cli-cold']);
+    const outcomes = await importSessionsBatch(accessor, ['cli-cold'], 'desktop');
     await accessor.get(ISessionIndexMirror).drain();
 
     expect(outcomes).toEqual([{ id: 'cli-cold', ok: true, visibility: ['cli', 'desktop'] }]);
@@ -110,8 +110,8 @@ describe('importCliSessionsBatch', () => {
     const sessions = accessor.get(ISessionManager);
     await sessions.create({ workDir, sessionId: 'cli-live', clientKind: 'cli' });
 
-    const first = await importCliSessionsBatch(accessor, ['cli-live']);
-    const second = await importCliSessionsBatch(accessor, ['cli-live']);
+    const first = await importSessionsBatch(accessor, ['cli-live'], 'desktop');
+    const second = await importSessionsBatch(accessor, ['cli-live'], 'desktop');
 
     expect(first).toEqual([{ id: 'cli-live', ok: true, visibility: ['cli', 'desktop'] }]);
     expect(second).toEqual([{ id: 'cli-live', ok: true, visibility: ['cli', 'desktop'] }]);
@@ -127,14 +127,14 @@ describe('importCliSessionsBatch', () => {
     await sessions.archive('cli-archived');
     await sessions.close('cli-archived');
 
-    const outcomes = await importCliSessionsBatch(accessor, ['cli-archived']);
+    const outcomes = await importSessionsBatch(accessor, ['cli-archived'], 'desktop');
     expect(outcomes[0]?.ok).toBe(true);
     const disk = await readDiskMeta('cli-archived');
     expect(disk.archived).toBe(true);
     expect(disk.visibility).toEqual(['cli', 'desktop']);
   });
 
-  it('rejects non-CLI sessions, child sessions, and missing ids without touching them', async () => {
+  it('imports sessions from any client kind, including child sessions, and reports missing ids', async () => {
     const sessions = accessor.get(ISessionManager);
     await sessions.create({ workDir, sessionId: 'vsc', clientKind: 'vscode' });
     await sessions.create({ workDir, sessionId: 'parent', clientKind: 'cli' });
@@ -143,18 +143,34 @@ describe('importCliSessionsBatch', () => {
       newSessionId: 'child',
       clientKind: 'cli',
     });
+    await sessions.close('vsc');
     await sessions.close('parent');
     await sessions.close('child');
 
-    const outcomes = await importCliSessionsBatch(accessor, ['vsc', 'child', 'missing']);
+    const outcomes = await importSessionsBatch(accessor, ['vsc', 'child', 'missing'], 'desktop');
 
     expect(outcomes).toEqual([
-      { id: 'vsc', ok: false, reason: 'not_importable', message: 'session vsc is not an importable CLI session' },
-      { id: 'child', ok: false, reason: 'not_importable', message: 'session child is not an importable CLI session' },
+      { id: 'vsc', ok: true, visibility: ['vscode', 'desktop'] },
+      { id: 'child', ok: true, visibility: ['cli', 'desktop'] },
       { id: 'missing', ok: false, reason: 'not_found', message: 'session missing does not exist' },
     ]);
-    expect((await readDiskMeta('vsc')).visibility).toEqual(['vscode']);
-    expect((await readDiskMeta('child')).visibility).toEqual(['cli']);
+    expect((await readDiskMeta('vsc')).visibility).toEqual(['vscode', 'desktop']);
+    expect((await readDiskMeta('child')).visibility).toEqual(['cli', 'desktop']);
+  });
+
+  it('widens visibility to the requested target and leaves sessions already visible to it untouched', async () => {
+    const sessions = accessor.get(ISessionManager);
+    await sessions.create({ workDir, sessionId: 'cli-target', clientKind: 'cli' });
+    await sessions.close('cli-target');
+    const before = await readDiskMeta('cli-target');
+
+    const toCli = await importSessionsBatch(accessor, ['cli-target'], 'cli');
+    expect(toCli).toEqual([{ id: 'cli-target', ok: true, visibility: ['cli'] }]);
+    expect(await readDiskMeta('cli-target')).toEqual(before);
+
+    const toVscode = await importSessionsBatch(accessor, ['cli-target'], 'vscode');
+    expect(toVscode).toEqual([{ id: 'cli-target', ok: true, visibility: ['cli', 'vscode'] }]);
+    expect((await readDiskMeta('cli-target')).visibility).toEqual(['cli', 'vscode']);
   });
 
   it('leaves the session untouched when widening the parent project fails', async () => {
@@ -165,7 +181,7 @@ describe('importCliSessionsBatch', () => {
       new Error('projects.json write failed'),
     );
 
-    const outcomes = await importCliSessionsBatch(accessor, ['cli-rollback']);
+    const outcomes = await importSessionsBatch(accessor, ['cli-rollback'], 'desktop');
 
     expect(outcomes).toEqual([
       { id: 'cli-rollback', ok: false, reason: 'error', message: 'projects.json write failed' },

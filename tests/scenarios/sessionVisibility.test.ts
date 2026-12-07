@@ -206,15 +206,11 @@ async function seedMatrixSessions(
   return seeded;
 }
 
-async function readHiddenCliStatus(
-  started: StartedClient,
-  headers: Record<string, string> = {},
-): Promise<boolean> {
-  const data = await started.client.rest.request<{ has_hidden_cli_sessions: boolean }>(
-    '/api/v1/sessions/hidden-cli-sessions',
-    { headers },
-  );
-  return data.has_hidden_cli_sessions;
+async function readImportHint(started: StartedClient, target: string): Promise<string[]> {
+  const data = await started.client.rest.get<{ client_kinds: string[] }>('/api/v1/sessions:import-hint', {
+    target,
+  });
+  return data.client_kinds;
 }
 
 
@@ -272,16 +268,17 @@ test('desktop and CLI hosts enforce the full client visibility matrix', async ({
   }
 }, 60_000);
 
-test('exposes the hidden CLI session marker only to desktop hosts without backfilling or marking web creates', async ({ testHome, model }) => {
+test('computes the session import hint from the requested target without backfilling or marking web creates', async ({ testHome, model }) => {
   const homeDir = testHome.dataDir;
   await model.listen();
   await writeKimiConfig(homeDir, fakeModelConfig(model));
   const seeded = await seedMatrixSessions(homeDir, testHome.root);
   const source = seeded.find((s) => s.kind === 'desktop')!;
+  const hintPath = join(homeDir, 'cache', 'session-import-hint.json');
 
   const initialDesktop = await startClientServer(homeDir, 'desktop');
   try {
-    expect(await readHiddenCliStatus(initialDesktop)).toBe(false);
+    expect(await readImportHint(initialDesktop, 'desktop')).toEqual([]);
   } finally {
     await initialDesktop.close();
   }
@@ -296,92 +293,83 @@ test('exposes the hidden CLI session marker only to desktop hosts without backfi
       body: { cwd: source.workDir, title: 'created from vscode' },
     });
     expect(vscodeCreated.client_kind).toBe('vscode');
-    expect(await readHiddenCliStatus(cliWeb)).toBe(false);
-
-    const duringCreate = await startClientServer(homeDir, 'desktop');
-    try {
-      expect(await readHiddenCliStatus(duringCreate)).toBe(false);
-    } finally {
-      await duringCreate.close();
-    }
+    expect(await readImportHint(cliWeb, 'desktop')).toEqual([]);
 
     await mkdir(join(homeDir, 'cache'), { recursive: true });
-    await writeFile(
-      join(homeDir, 'cache', 'cli-sessions.json'),
-      JSON.stringify({ version: 1, has_hidden_cli_sessions: true }),
-      'utf8',
-    );
-    expect(await readHiddenCliStatus(cliWeb)).toBe(false);
+    await writeFile(hintPath, JSON.stringify({ version: 1, client_kinds: ['cli'] }), 'utf8');
+    expect(await readImportHint(cliWeb, 'desktop')).toEqual(['cli']);
+    expect(await readImportHint(cliWeb, 'cli')).toEqual([]);
   } finally {
     await cliWeb.close();
   }
 
   const desktop = await startClientServer(homeDir, 'desktop');
   try {
-    expect(await readHiddenCliStatus(desktop)).toBe(true);
-    expect(await readHiddenCliStatus(desktop, { 'x-kimi-access-channel': 'rc' })).toBe(true);
+    expect(await readImportHint(desktop, 'desktop')).toEqual(['cli']);
+    expect(await readImportHint(desktop, 'cli')).toEqual([]);
   } finally {
     await desktop.close();
   }
 
-  await rm(join(homeDir, 'cache', 'cli-sessions.json'), { force: true });
+  await rm(hintPath, { force: true });
   const afterCacheClear = await startClientServer(homeDir, 'desktop');
   try {
-    expect(await readHiddenCliStatus(afterCacheClear)).toBe(false);
+    expect(await readImportHint(afterCacheClear, 'desktop')).toEqual([]);
   } finally {
     await afterCacheClear.close();
   }
 }, 60_000);
 
-test('lists and imports CLI sessions into Desktop with server grouping, search, pagination, WS updates, and host guards', async ({ testHome, model }) => {
+test('lists and imports sessions for an explicit target with server grouping, search, pagination, and WS updates', async ({ testHome, model }) => {
   const homeDir = testHome.dataDir;
   await model.listen();
   await writeKimiConfig(homeDir, fakeModelConfig(model));
   const seeded = await seedMatrixSessions(homeDir, testHome.root);
   const [cliA, cliB] = seeded.filter((s) => s.kind === 'cli');
-  const vscode = seeded.find((s) => s.kind === 'vscode')!;
   type CandidatePage = {
     total: number;
-    groups: { key: string; cwd?: string; total: number; items: { id: string; cwd?: string; archived: boolean }[] }[];
+    groups: {
+      key: string;
+      cwd?: string;
+      total: number;
+      items: { id: string; client_kind?: string; cwd?: string; archived: boolean }[];
+    }[];
     next_cursor?: string;
   };
+  const listImportable = (client: KapClient, query: Record<string, string>) =>
+    client.rest.get<CandidatePage>('/api/v1/sessions:importable', query);
+  const errorCodeOf = async (response: Response) => ((await response.json()) as { code: number }).code;
 
   const desktop = await startClientServer(homeDir, 'desktop');
   try {
-    const p1 = await desktop.client.rest.get<CandidatePage>('/api/v1/sessions/import-candidates', {
-      limit: '1',
-    });
+    const p1 = await listImportable(desktop.client, { target: 'desktop', limit: '1' });
     expect(p1.total).toBe(2);
     expect(p1.groups).toHaveLength(1);
     expect(p1.groups[0]).toMatchObject({ key: cliA!.workDir, cwd: cliA!.workDir, total: 2 });
-    expect(p1.groups[0]!.items.map((item) => item.id)).toEqual([cliA!.id]);
+    expect(p1.groups[0]!.items).toMatchObject([{ id: cliA!.id, client_kind: 'cli' }]);
     expect(p1.next_cursor).toBeDefined();
 
-    const p2 = await desktop.client.rest.get<CandidatePage>('/api/v1/sessions/import-candidates', {
-      limit: '1',
-      cursor: p1.next_cursor!,
-    });
+    const p2 = await listImportable(desktop.client, { target: 'desktop', limit: '1', cursor: p1.next_cursor! });
     expect(p2.groups).toHaveLength(1);
     expect(p2.groups[0]!.key).toBe(cliB!.workDir);
     expect(p2.groups[0]!.items.map((item) => item.id)).toEqual([cliB!.id]);
     expect(p2.next_cursor).toBeUndefined();
 
-    const byDir = await desktop.client.rest.get<CandidatePage>('/api/v1/sessions/import-candidates', {
-      q: 'WS-CLI',
-    });
-    expect(byDir.total).toBe(2);
-    const byTitle = await desktop.client.rest.get<CandidatePage>('/api/v1/sessions/import-candidates', {
-      q: 'visibility_marker_cli',
-    });
-    expect(byTitle.total).toBe(2);
-    const byId = await desktop.client.rest.get<CandidatePage>('/api/v1/sessions/import-candidates', {
-      session_id: cliA!.id,
-    });
+    expect((await listImportable(desktop.client, { target: 'desktop', q: 'WS-CLI' })).total).toBe(2);
+    expect((await listImportable(desktop.client, { target: 'desktop', q: 'visibility_marker_cli' })).total).toBe(2);
+    expect((await listImportable(desktop.client, { target: 'desktop', client_kinds: 'cli' })).total).toBe(2);
+    const byId = await listImportable(desktop.client, { target: 'desktop', session_id: cliA!.id });
     expect(byId.total).toBe(1);
     expect(byId.groups[0]!.items.map((item) => item.id)).toEqual([cliA!.id]);
 
-    const badCursor = await desktop.client.rest.raw('/api/v1/sessions/import-candidates?cursor=%%%invalid');
-    expect(((await badCursor.json()) as { code: number }).code).toBe(40922);
+    expect(await errorCodeOf(await desktop.client.rest.raw('/api/v1/sessions:importable?target=desktop&cursor=%%%invalid'))).toBe(40922);
+    expect(await errorCodeOf(await desktop.client.rest.raw('/api/v1/sessions:importable'))).toBe(40001);
+    expect(await errorCodeOf(await desktop.client.rest.raw('/api/v1/sessions:importable?target=desktop&client_kinds=vscode'))).toBe(40001);
+    expect(
+      await errorCodeOf(
+        await desktop.client.rest.raw('/api/v1/sessions:import', { method: 'POST', body: { ids: [cliA!.id] } }),
+      ),
+    ).toBe(40001);
 
     const socket = await desktop.client.connect();
     desktop.sockets.push(socket);
@@ -389,14 +377,13 @@ test('lists and imports CLI sessions into Desktop with server grouping, search, 
     const imported = await desktop.client.rest.post<{
       succeeded: number;
       failed: number;
-      results: { id: string; ok: boolean }[];
-    }>('/api/v1/sessions:import', { ids: [cliA!.id, vscode.id, 'missing-session'] });
+      results: { id: string; ok: boolean; error?: { code: number } }[];
+    }>('/api/v1/sessions:import', { ids: [cliA!.id, 'missing-session'], target: 'desktop' });
     expect(imported.succeeded).toBe(1);
-    expect(imported.failed).toBe(2);
+    expect(imported.failed).toBe(1);
     expect(imported.results).toMatchObject([
       { id: cliA!.id, ok: true },
-      { id: vscode.id, ok: false },
-      { id: 'missing-session', ok: false },
+      { id: 'missing-session', ok: false, error: { code: 40401 } },
     ]);
 
     await socket.waitFor(
@@ -421,7 +408,7 @@ test('lists and imports CLI sessions into Desktop with server grouping, search, 
     expect(wsCli?.session_count).toBe(1);
     expect(wsCli?.visibility).toEqual(['cli', 'desktop']);
 
-    const remaining = await desktop.client.rest.get<CandidatePage>('/api/v1/sessions/import-candidates');
+    const remaining = await listImportable(desktop.client, { target: 'desktop' });
     expect(remaining.total).toBe(1);
     expect(remaining.groups.flatMap((group) => group.items.map((item) => item.id))).toEqual([cliB!.id]);
   } finally {
@@ -430,14 +417,15 @@ test('lists and imports CLI sessions into Desktop with server grouping, search, 
 
   const cliWeb = await startClientServer(homeDir, 'cli');
   try {
-    const hiddenFromCli = await cliWeb.client.rest.get<CandidatePage>('/api/v1/sessions/import-candidates');
-    expect(hiddenFromCli).toEqual({ total: 0, groups: [] });
-    const rejected = await cliWeb.client.rest.raw('/api/v1/sessions:import', {
-      method: 'POST',
-      body: { ids: [cliB!.id] },
+    const forDesktop = await listImportable(cliWeb.client, { target: 'desktop' });
+    expect(forDesktop.groups.flatMap((group) => group.items.map((item) => item.id))).toEqual([cliB!.id]);
+    expect(await listImportable(cliWeb.client, { target: 'cli' })).toEqual({ total: 0, groups: [] });
+
+    const intoCli = await cliWeb.client.rest.post<{ succeeded: number; failed: number }>('/api/v1/sessions:import', {
+      ids: [cliB!.id],
+      target: 'cli',
     });
-    const envelope = (await rejected.json()) as { code: number };
-    expect(envelope.code).not.toBe(0);
+    expect(intoCli).toMatchObject({ succeeded: 1, failed: 0 });
     expect((await cliWeb.client.session(cliB!.id))['visibility']).toEqual(['cli']);
   } finally {
     await cliWeb.close();

@@ -440,31 +440,41 @@ export interface BatchSessionResponse {
   failed: number;
 }
 
-export interface HiddenCliSessionsStatus {
-  hasHiddenCliSessions: boolean;
+export interface SessionImportHint {
+  clientKinds: AppClientKind[];
 }
 
-export interface AppImportableCliSession {
+export interface AppImportableSession {
   id: string;
   title?: string;
+  clientKind?: AppClientKind;
   workspaceId: string;
   cwd?: string;
   updatedAt: string;
   archived: boolean;
 }
 
-export interface AppImportableCliSessionGroup {
+export interface AppImportableSessionGroup {
   key: string;
   cwd?: string;
   workspaceId: string;
   total: number;
-  items: AppImportableCliSession[];
+  items: AppImportableSession[];
 }
 
-export interface AppImportableCliSessionsPage {
+export interface AppImportableSessionsPage {
   total: number;
-  groups: AppImportableCliSessionGroup[];
+  groups: AppImportableSessionGroup[];
   nextCursor?: string;
+}
+
+export interface ListImportableSessionsOptions {
+  target: AppVisibilityClientKind;
+  clientKinds?: AppClientKind[];
+  q?: string;
+  sessionId?: string;
+  limit?: number;
+  cursor?: string;
 }
 
 export interface AppWorkspace {
@@ -1423,13 +1433,8 @@ export interface KimiWebApi {
   sessionWorktreeAction(sessionId: string, action: SessionWorktreeAction, input?: SessionWorktreeRetryInput): Promise<AppSession>;
   archiveSessions(ids: string[]): Promise<BatchSessionResponse>;
   restoreSessions(ids: string[]): Promise<BatchSessionResponse>;
-  listImportableCliSessions(options?: {
-    q?: string;
-    sessionId?: string;
-    limit?: number;
-    cursor?: string;
-  }): Promise<AppImportableCliSessionsPage>;
-  importCliSessions(ids: string[]): Promise<BatchSessionResponse>;
+  listImportableSessions(options: ListImportableSessionsOptions): Promise<AppImportableSessionsPage>;
+  importSessions(ids: string[], target: AppVisibilityClientKind): Promise<BatchSessionResponse>;
   getAgentTurns(
     sessionId: string,
     agentId: string,
@@ -1501,7 +1506,7 @@ export interface KimiWebApi {
   connectEvents(handlers: KimiEventHandlers): KimiEventConnection;
 
   listWorkspaces(): Promise<AppWorkspace[]>;
-  getHiddenCliSessionsStatus(): Promise<HiddenCliSessionsStatus>;
+  getSessionImportHint(target: AppVisibilityClientKind): Promise<SessionImportHint>;
   addWorkspace(input: { root: string; name?: string; additionalDirs?: string[]; idempotencyKey: string; hostId?: string }): Promise<AppWorkspace>;
   updateWorkspace(id: string, input: { name?: string; additionalDirs?: string[] }): Promise<AppWorkspace>;
   setWorkspacePrimary(id: string, path: string): Promise<AppWorkspace>;

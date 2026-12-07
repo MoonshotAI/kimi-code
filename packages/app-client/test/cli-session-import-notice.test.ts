@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, nextTick, ref, type App, type Ref } from 'vue';
 
+import type { AppClientKind, AppVisibilityClientKind } from '@moonshot-ai/app-core/api';
 import {
   loadCliSessionImportNoticeDismissed,
   saveCliSessionImportNoticeDismissed,
@@ -58,19 +59,19 @@ describe('useCliSessionImportNotice', () => {
 
   function mountNotice(options: {
     enabled?: Ref<boolean>;
-    hasHiddenCliSessions?: boolean;
+    clientKinds?: AppClientKind[];
     fail?: boolean;
     events?: CliSessionImportNoticeEvent[];
     overrides?: Parameters<typeof createFakeKimiWebApi>[0];
   }) {
-    const getHiddenCliSessionsStatus = options.fail
+    const getSessionImportHint = options.fail
       ? vi.fn(async () => {
           throw new Error('server restarting');
         })
-      : vi.fn(async () => ({
-          hasHiddenCliSessions: options.hasHiddenCliSessions ?? true,
+      : vi.fn(async (_target: AppVisibilityClientKind) => ({
+          clientKinds: options.clientKinds ?? ['cli'],
         }));
-    initClientApi(createFakeKimiWebApi({ getHiddenCliSessionsStatus, ...options.overrides }));
+    initClientApi(createFakeKimiWebApi({ getSessionImportHint, ...options.overrides }));
     const enabled = options.enabled ?? ref(true);
     host = document.createElement('div');
     document.body.append(host);
@@ -85,21 +86,21 @@ describe('useCliSessionImportNotice', () => {
     });
     app.use(createKimiI18n({ locale: 'zh' }));
     app.mount(host);
-    return { getHiddenCliSessionsStatus, enabled };
+    return { getSessionImportHint, enabled };
   }
 
   it('does not probe outside the desktop app', async () => {
     vi.stubGlobal('kimiDesktop', undefined);
-    const { getHiddenCliSessionsStatus } = mountNotice({});
+    const { getSessionImportHint } = mountNotice({});
     await flushMicrotasks();
-    expect(getHiddenCliSessionsStatus).not.toHaveBeenCalled();
+    expect(getSessionImportHint).not.toHaveBeenCalled();
   });
 
   it('waits until enabled and skips probing when already dismissed', async () => {
     saveCliSessionImportNoticeDismissed(true);
     const dismissedProbe = mountNotice({});
     await flushMicrotasks();
-    expect(dismissedProbe.getHiddenCliSessionsStatus).not.toHaveBeenCalled();
+    expect(dismissedProbe.getSessionImportHint).not.toHaveBeenCalled();
     app?.unmount();
 
     saveCliSessionImportNoticeDismissed(false);
@@ -108,23 +109,27 @@ describe('useCliSessionImportNotice', () => {
     const enabled = ref(false);
     const pending = mountNotice({ enabled });
     await flushMicrotasks();
-    expect(pending.getHiddenCliSessionsStatus).not.toHaveBeenCalled();
+    expect(pending.getSessionImportHint).not.toHaveBeenCalled();
 
     enabled.value = true;
     await vi.waitFor(() => expect(confirmDialog.current.value?.title).toBe(NOTICE_TITLE));
-    expect(pending.getHiddenCliSessionsStatus).toHaveBeenCalledTimes(1);
+    expect(pending.getSessionImportHint).toHaveBeenCalledTimes(1);
+    expect(pending.getSessionImportHint).toHaveBeenCalledWith('desktop');
   });
 
-  it('does not open the dialog or mark dismissed when there are no hidden CLI sessions', async () => {
-    const events: CliSessionImportNoticeEvent[] = [];
-    const { getHiddenCliSessionsStatus } = mountNotice({ hasHiddenCliSessions: false, events });
-    await vi.waitFor(() => expect(getHiddenCliSessionsStatus).toHaveBeenCalledTimes(1));
-    await flushMicrotasks();
+  it.each<[AppClientKind[]]>([[[]], [['vscode']]])(
+    'does not open the dialog or mark dismissed when the hint lists %j without CLI',
+    async (clientKinds) => {
+      const events: CliSessionImportNoticeEvent[] = [];
+      const { getSessionImportHint } = mountNotice({ clientKinds, events });
+      await vi.waitFor(() => expect(getSessionImportHint).toHaveBeenCalledTimes(1));
+      await flushMicrotasks();
 
-    expect(confirmDialog.current.value).toBeNull();
-    expect(loadCliSessionImportNoticeDismissed()).toBe(false);
-    expect(events).toEqual([]);
-  });
+      expect(confirmDialog.current.value).toBeNull();
+      expect(loadCliSessionImportNoticeDismissed()).toBe(false);
+      expect(events).toEqual([]);
+    },
+  );
 
   it('shows a single-button primary notice and latches dismissal on confirm', async () => {
     const events: CliSessionImportNoticeEvent[] = [];
@@ -170,9 +175,9 @@ describe('useCliSessionImportNotice', () => {
   it('waits for an already-open confirm dialog to settle before showing the notice', async () => {
     void confirmDialog.confirm({ title: 'Quit Kimi Code?' });
     const events: CliSessionImportNoticeEvent[] = [];
-    const { getHiddenCliSessionsStatus } = mountNotice({ events });
+    const { getSessionImportHint } = mountNotice({ events });
 
-    await vi.waitFor(() => expect(getHiddenCliSessionsStatus).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(getSessionImportHint).toHaveBeenCalledTimes(1));
     await flushMicrotasks();
     expect(confirmDialog.current.value?.title).toBe('Quit Kimi Code?');
     expect(events).toEqual([]);
@@ -184,9 +189,9 @@ describe('useCliSessionImportNotice', () => {
 
   it('leaves dismissal untouched when the status request fails', async () => {
     const events: CliSessionImportNoticeEvent[] = [];
-    const { getHiddenCliSessionsStatus } = mountNotice({ fail: true, events });
+    const { getSessionImportHint } = mountNotice({ fail: true, events });
 
-    await vi.waitFor(() => expect(getHiddenCliSessionsStatus).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(getSessionImportHint).toHaveBeenCalledTimes(1));
     await flushMicrotasks();
 
     expect(confirmDialog.current.value).toBeNull();
@@ -200,10 +205,10 @@ describe('useCliSessionImportNotice', () => {
     const snapshot = deferred<{ revision: number; values: Record<string, unknown> }>();
     const getUiPreferences = vi.fn(() => snapshot.promise);
     const events: CliSessionImportNoticeEvent[] = [];
-    const { getHiddenCliSessionsStatus } = mountNotice({ events, overrides: { getUiPreferences } });
+    const { getSessionImportHint } = mountNotice({ events, overrides: { getUiPreferences } });
 
     await flushMicrotasks();
-    expect(getHiddenCliSessionsStatus).not.toHaveBeenCalled();
+    expect(getSessionImportHint).not.toHaveBeenCalled();
 
     snapshot.resolve({
       revision: 1,
@@ -213,7 +218,7 @@ describe('useCliSessionImportNotice', () => {
     await nextTick();
     await flushMicrotasks();
 
-    expect(getHiddenCliSessionsStatus).not.toHaveBeenCalled();
+    expect(getSessionImportHint).not.toHaveBeenCalled();
     expect(confirmDialog.current.value).toBeNull();
     expect(events).toEqual([]);
   });
@@ -224,16 +229,16 @@ describe('useCliSessionImportNotice', () => {
     const snapshot = deferred<{ revision: number; values: Record<string, unknown> }>();
     const getUiPreferences = vi.fn(() => snapshot.promise);
     const events: CliSessionImportNoticeEvent[] = [];
-    const { getHiddenCliSessionsStatus } = mountNotice({ events, overrides: { getUiPreferences } });
+    const { getSessionImportHint } = mountNotice({ events, overrides: { getUiPreferences } });
 
     await flushMicrotasks();
-    expect(getHiddenCliSessionsStatus).not.toHaveBeenCalled();
+    expect(getSessionImportHint).not.toHaveBeenCalled();
 
     snapshot.resolve({ revision: 1, values: {} });
     await uiPreferencesStore().refresh();
     await nextTick();
     await vi.waitFor(() => expect(confirmDialog.current.value?.title).toBe(NOTICE_TITLE));
-    expect(getHiddenCliSessionsStatus).toHaveBeenCalledTimes(1);
+    expect(getSessionImportHint).toHaveBeenCalledTimes(1);
     expect(events).toEqual(['shown']);
   });
 });

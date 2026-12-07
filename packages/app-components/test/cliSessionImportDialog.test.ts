@@ -2,7 +2,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, h, nextTick, type App } from 'vue';
 
-import type { AppImportableCliSession, AppImportableCliSessionGroup } from '@moonshot-ai/app-core/api';
+import type {
+  AppImportableSession,
+  AppImportableSessionGroup,
+  AppVisibilityClientKind,
+} from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
 import { cliSessionImportStore, sessionsStore } from '@moonshot-ai/app-client/stores';
 import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
@@ -26,7 +30,7 @@ function minutesAgo(minutes: number): string {
   return new Date(Date.now() - minutes * 60_000).toISOString();
 }
 
-function candidate(id: string, title: string, cwd: string, mins: number): AppImportableCliSession {
+function candidate(id: string, title: string, cwd: string, mins: number): AppImportableSession {
   return {
     id,
     title,
@@ -37,13 +41,13 @@ function candidate(id: string, title: string, cwd: string, mins: number): AppImp
   };
 }
 
-function groupOf(cwd: string, items: AppImportableCliSession[], total = items.length): AppImportableCliSessionGroup {
+function groupOf(cwd: string, items: AppImportableSession[], total = items.length): AppImportableSessionGroup {
   return { key: cwd, cwd, workspaceId: items[0]!.workspaceId, total, items };
 }
 
-function groupByCwd(items: readonly AppImportableCliSession[]): AppImportableCliSessionGroup[] {
+function groupByCwd(items: readonly AppImportableSession[]): AppImportableSessionGroup[] {
   const sorted = items.toSorted((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
-  const byDir = new Map<string, AppImportableCliSession[]>();
+  const byDir = new Map<string, AppImportableSession[]>();
   for (const item of sorted) {
     const list = byDir.get(item.cwd!) ?? [];
     list.push(item);
@@ -77,10 +81,10 @@ describe('CliSessionImportDialog', () => {
   });
 
   function mountDialog(
-    items: AppImportableCliSession[],
+    items: AppImportableSession[],
     overrides: Parameters<typeof createFakeKimiWebApi>[0] = {},
   ) {
-    const listImportableCliSessions = vi.fn(
+    const listImportableSessions = vi.fn(
       async (options?: { q?: string; sessionId?: string; cursor?: string; limit?: number }) => {
         let matched = items;
         if (options?.sessionId !== undefined) {
@@ -97,12 +101,12 @@ describe('CliSessionImportDialog', () => {
         return { total: matched.length, groups: groupByCwd(matched) };
       },
     );
-    const importCliSessions = vi.fn(async (ids: string[]) => ({
+    const importSessions = vi.fn(async (ids: string[], _target: AppVisibilityClientKind) => ({
       results: ids.map((id) => ({ id, ok: true as const })),
       succeeded: ids.length,
       failed: 0,
     }));
-    initClientApi(createFakeKimiWebApi({ listImportableCliSessions, importCliSessions, ...overrides }));
+    initClientApi(createFakeKimiWebApi({ listImportableSessions, importSessions, ...overrides }));
     const events: { event: 'opened' | 'completed'; payload: CliSessionImportDialogTrack }[] = [];
     host = document.createElement('div');
     document.body.append(host);
@@ -115,7 +119,7 @@ describe('CliSessionImportDialog', () => {
     });
     app.use(createKimiI18n({ locale: 'zh' }));
     app.mount(host);
-    return { listImportableCliSessions, importCliSessions, events };
+    return { listImportableSessions, importSessions, events };
   }
 
   function dirRows(): HTMLElement[] {
@@ -196,7 +200,7 @@ describe('CliSessionImportDialog', () => {
       candidate('s1', '旧会话', '/Users/test/dev/kimi-code', 120),
       candidate('m1', '新会话', '/Users/test/dev/mira', 5),
     ];
-    const { importCliSessions, events } = mountDialog(candidates, {
+    const { importSessions, events } = mountDialog(candidates, {
       getSession: async (id) => {
         const found = candidates.find((item) => item.id === id)!;
         return {
@@ -230,8 +234,9 @@ describe('CliSessionImportDialog', () => {
     submitButton().click();
 
     await vi.waitFor(() => expect(store.dialogOpen).toBe(false));
-    expect(importCliSessions).toHaveBeenCalledTimes(1);
-    expect(importCliSessions.mock.calls[0]![0].toSorted()).toEqual(['m1', 's1']);
+    expect(importSessions).toHaveBeenCalledTimes(1);
+    expect(importSessions.mock.calls[0]![0].toSorted()).toEqual(['m1', 's1']);
+    expect(importSessions.mock.calls[0]![1]).toBe('desktop');
     expect(sessionsStore().sessions.map((s) => s.id)).toEqual(['m1', 's1']);
     await vi.waitFor(() => expect(selectSession).toHaveBeenCalledWith('m1'));
     expect(events[1]).toEqual({
@@ -249,13 +254,13 @@ describe('CliSessionImportDialog', () => {
   });
 
   it('shows loading states, appends the next page into the same directory group, and selects only loaded group items', async () => {
-    const p1 = deferred<{ total: number; groups: AppImportableCliSessionGroup[]; nextCursor?: string }>();
-    const p2 = deferred<{ total: number; groups: AppImportableCliSessionGroup[]; nextCursor?: string }>();
-    const listImportableCliSessions = vi
+    const p1 = deferred<{ total: number; groups: AppImportableSessionGroup[]; nextCursor?: string }>();
+    const p2 = deferred<{ total: number; groups: AppImportableSessionGroup[]; nextCursor?: string }>();
+    const listImportableSessions = vi
       .fn()
       .mockImplementationOnce(() => p1.promise)
       .mockImplementationOnce(() => p2.promise);
-    mountDialog([], { listImportableCliSessions });
+    mountDialog([], { listImportableSessions });
 
     const opening = store.openDialog();
     await nextTick();
@@ -281,7 +286,12 @@ describe('CliSessionImportDialog', () => {
     moreButton.click();
     await nextTick();
     expect(store.loadingMore).toBe(true);
-    expect(listImportableCliSessions).toHaveBeenLastCalledWith({ limit: 50, cursor: 'cursor-1' });
+    expect(listImportableSessions).toHaveBeenLastCalledWith({
+      target: 'desktop',
+      clientKinds: ['cli'],
+      limit: 50,
+      cursor: 'cursor-1',
+    });
 
     p2.resolve({
       total: 3,

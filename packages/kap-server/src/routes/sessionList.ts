@@ -2,11 +2,11 @@ import { createHash } from 'node:crypto';
 
 import {
   EnvironmentError,
-  hasHiddenCliSessions,
   IBootstrapService,
   IAtomicDocumentStore,
   IEnvironmentService,
-  importCliSessionsBatch,
+  IMPORTABLE_CLIENT_KINDS,
+  importSessionsBatch,
   InvalidGroupCursorError,
   visibilityClientKind,
   ISessionIndex,
@@ -14,6 +14,7 @@ import {
   IProjectAliases,
   environmentBindingId,
   LOCAL_ENVIRONMENT_ID,
+  readSessionImportHint,
   setSessionArchivedBatch,
   type Scope,
   type SessionSummary,
@@ -26,19 +27,21 @@ import { sessionWorkDir } from '@moonshot-ai/agent-core-v2/session/workspaceCont
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
-import { callerClientKind, requestClientKind } from '../lib/requestClientKind';
+import { callerClientKind } from '../lib/requestClientKind';
 import { defineRoute, type GetRouteHost, type PostRouteHost } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import {
   batchSessionsRequestSchema,
   batchSessionsResponseSchema,
-  hiddenCliSessionsStatusResponseSchema,
-  importableCliSessionsQuerySchema,
-  importableCliSessionsResponseSchema,
+  importableSessionsQuerySchema,
+  importableSessionsResponseSchema,
+  importSessionsRequestSchema,
   listSessionsQuerySchema,
   listSessionsResponseSchema,
   parseSessionFields,
   parseSessionIncludeDomains,
+  sessionImportHintQuerySchema,
+  sessionImportHintResponseSchema,
   type BatchSessionsResponse,
   type ListSessionsQuery,
   type SessionIdProjection,
@@ -632,62 +635,58 @@ export function registerSessionListAndBatchRoutes(
     listRoute.handler as Parameters<SessionListRouteHost['get']>[2],
   );
 
-  const hiddenCliRoute = defineRoute(
+  const importHintRoute = defineRoute(
     {
       method: 'GET',
-      path: '/sessions/hidden-cli-sessions',
-      success: { data: hiddenCliSessionsStatusResponseSchema },
-      errors: {},
+      path: '/sessions::import-hint',
+      querystring: sessionImportHintQuerySchema,
+      success: { data: sessionImportHintResponseSchema },
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: { detailsSchema },
+      },
       description:
-        'Report whether this home has recorded CLI-created sessions that are hidden from Desktop. Reads a cached marker without scanning session directories; non-desktop callers always receive false.',
+        'List the client kinds that have created sessions hidden from the target client. Reads a cached hint without scanning session directories, so a kind stays listed after its sessions are imported.',
       tags: ['sessions'],
-      operationId: 'getHiddenCliSessionsStatus',
+      operationId: 'getSessionImportHint',
     },
     async (req, reply) => {
-      const isDesktopView = visibilityClientKind(requestClientKind(core, req)) === 'desktop';
-      const hasHidden = isDesktopView
-        ? await hasHiddenCliSessions(
-            core.accessor.get(IAtomicDocumentStore),
-            core.accessor.get(IBootstrapService),
-          )
-        : false;
-      reply.send(okEnvelope({ has_hidden_cli_sessions: hasHidden }, req.id));
+      const clientKinds = await readSessionImportHint(
+        core.accessor.get(IAtomicDocumentStore),
+        core.accessor.get(IBootstrapService),
+        req.query.target,
+      );
+      reply.send(okEnvelope({ client_kinds: clientKinds }, req.id));
     },
   );
 
   app.get(
-    hiddenCliRoute.path,
-    hiddenCliRoute.options,
-    hiddenCliRoute.handler as Parameters<SessionListRouteHost['get']>[2],
+    importHintRoute.path,
+    importHintRoute.options,
+    importHintRoute.handler as Parameters<SessionListRouteHost['get']>[2],
   );
 
-  const importCandidatesRoute = defineRoute(
+  const importableRoute = defineRoute(
     {
       method: 'GET',
-      path: '/sessions/import-candidates',
-      querystring: importableCliSessionsQuerySchema,
-      success: { data: importableCliSessionsResponseSchema },
+      path: '/sessions::importable',
+      querystring: importableSessionsQuerySchema,
+      success: { data: importableSessionsResponseSchema },
       errors: {
         [ErrorCode.VALIDATION_FAILED]: { detailsSchema },
         [ErrorCode.PAGE_TOKEN_MISMATCH]: {},
       },
       description:
-        'Search CLI-created sessions (including archived ones) that are not yet visible to Desktop, grouped by working directory on the server and paginated by cursor. q matches title, directory, or session id; session_id matches an exact session. Non-desktop callers always receive an empty result.',
+        'Search sessions created by client_kinds (default: every importable kind) that are hidden from the target client, including archived ones, grouped by working directory on the server and paginated by cursor. q matches title, directory, or session id; session_id matches an exact session.',
       tags: ['sessions'],
-      operationId: 'listImportableCliSessions',
+      operationId: 'listImportableSessions',
     },
     async (req, reply) => {
-      const isDesktopView = visibilityClientKind(requestClientKind(core, req)) === 'desktop';
-      if (!isDesktopView) {
-        reply.send(okEnvelope({ total: 0, groups: [] }, req.id));
-        return;
-      }
       const index = core.accessor.get(ISessionIndex);
       try {
         const page = await index.listByDirectory({
           includeArchived: true,
-          clientKinds: ['cli'],
-          hiddenFrom: 'desktop',
+          clientKinds: asArray(req.query.client_kinds) ?? IMPORTABLE_CLIENT_KINDS,
+          hiddenFrom: req.query.target,
           limit: req.query.limit ?? 50,
           ...(req.query.q === undefined ? {} : { text: req.query.q }),
           ...(req.query.session_id === undefined ? {} : { sessionId: req.query.session_id }),
@@ -701,6 +700,7 @@ export function registerSessionListAndBatchRoutes(
           items: group.items.map((summary) => ({
             id: summary.id,
             title: summary.title,
+            client_kind: summary.clientKind,
             workspace_id: summary.workspaceId,
             cwd: group.cwd,
             updated_at: new Date(summary.updatedAt).toISOString(),
@@ -734,38 +734,28 @@ export function registerSessionListAndBatchRoutes(
   );
 
   app.get(
-    importCandidatesRoute.path,
-    importCandidatesRoute.options,
-    importCandidatesRoute.handler as Parameters<SessionListRouteHost['get']>[2],
+    importableRoute.path,
+    importableRoute.options,
+    importableRoute.handler as Parameters<SessionListRouteHost['get']>[2],
   );
 
   const importRoute = defineRoute(
     {
       method: 'POST',
       path: '/sessions::import',
-      body: batchSessionsRequestSchema,
+      body: importSessionsRequestSchema,
       success: { data: batchSessionsResponseSchema },
       errors: {
         [ErrorCode.VALIDATION_FAILED]: { detailsSchema },
       },
       description:
-        'Batch-import CLI-created sessions into Desktop by widening their visibility (and their parent project visibility) to include Desktop without materializing cold sessions. Only available to desktop hosts.',
+        'Batch-import sessions into the target client by adding it to their visibility and to their project visibility, without materializing cold sessions. Sessions already visible to the target succeed unchanged.',
       tags: ['sessions'],
+      operationId: 'importSessions',
     },
     async (req, reply) => {
-      const isDesktopView = visibilityClientKind(requestClientKind(core, req)) === 'desktop';
-      if (!isDesktopView) {
-        reply.send(
-          errEnvelope(
-            ErrorCode.VALIDATION_FAILED,
-            'CLI session import is only available for desktop hosts',
-            req.id,
-          ),
-        );
-        return;
-      }
       const ids = [...new Set(req.body.ids)];
-      const outcomes = await importCliSessionsBatch(core.accessor, ids);
+      const outcomes = await importSessionsBatch(core.accessor, ids, req.body.target);
       await core.accessor.get(ISessionIndexMirror).drain();
       const results: BatchItemResult[] = outcomes.map((outcome) => {
         if (outcome.ok) {
@@ -776,7 +766,7 @@ export function registerSessionListAndBatchRoutes(
           id: outcome.id,
           ok: false,
           error: {
-            code: outcome.reason === 'not_found' ? ErrorCode.SESSION_NOT_FOUND : ErrorCode.VALIDATION_FAILED,
+            code: outcome.reason === 'not_found' ? ErrorCode.SESSION_NOT_FOUND : ErrorCode.INTERNAL_ERROR,
             message: outcome.message,
           },
         };

@@ -3637,6 +3637,18 @@
         ],
         "type": "object"
       },
+      "GetSessionsImportHintResponseOkClientKind": {
+        "enum": [
+          "desktop",
+          "desktop/rc",
+          "cli",
+          "cli/web",
+          "cli/rc",
+          "vscode",
+          "acp"
+        ],
+        "type": "string"
+      },
       "GetSessionsInteractionsResponseOkItems": {
         "items": {
           "oneOf": [
@@ -3975,18 +3987,6 @@
           "request_id"
         ],
         "type": "object"
-      },
-      "GetWorkspacesResponseItemClientKind": {
-        "enum": [
-          "desktop",
-          "desktop/rc",
-          "cli",
-          "cli/web",
-          "cli/rc",
-          "vscode",
-          "acp"
-        ],
-        "type": "string"
       },
       "GetWorkspacesResponseItemVisibility": {
         "items": {
@@ -5337,6 +5337,22 @@
         ],
         "type": "object"
       },
+      "PostSessionsArchiveRequest": {
+        "properties": {
+          "ids": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "type": "object"
+      },
       "PostSessionsExportResponse": {
         "additionalProperties": false,
         "properties": {
@@ -5416,22 +5432,6 @@
             "$ref": "#/components/schemas/ErrorWorktreeStateInvalid"
           }
         ]
-      },
-      "PostSessionsImportRequest": {
-        "properties": {
-          "ids": {
-            "items": {
-              "minLength": 1,
-              "type": "string"
-            },
-            "minItems": 1,
-            "type": "array"
-          }
-        },
-        "required": [
-          "ids"
-        ],
-        "type": "object"
       },
       "PostSessionsImportResponse": {
         "oneOf": [
@@ -6355,7 +6355,7 @@
             "type": "array"
           },
           "client_kind": {
-            "$ref": "#/components/schemas/GetWorkspacesResponseItemClientKind"
+            "$ref": "#/components/schemas/GetSessionsImportHintResponseOkClientKind"
           },
           "created_at": {},
           "id": {
@@ -6469,7 +6469,7 @@
           },
           "archived_at": {},
           "client_kind": {
-            "$ref": "#/components/schemas/GetWorkspacesResponseItemClientKind"
+            "$ref": "#/components/schemas/GetSessionsImportHintResponseOkClientKind"
           },
           "created_at": {},
           "cwd": {
@@ -14472,234 +14472,6 @@
         ]
       }
     },
-    "/api/v1/sessions/hidden-cli-sessions": {
-      "get": {
-        "description": "Report whether this home has recorded CLI-created sessions that are hidden from Desktop. Reads a cached marker without scanning session directories; non-desktop callers always receive false.",
-        "operationId": "getHiddenCliSessionsStatus",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": false,
-                  "properties": {
-                    "code": {
-                      "enum": [
-                        0
-                      ],
-                      "type": "number"
-                    },
-                    "data": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "has_hidden_cli_sessions": {
-                          "type": "boolean"
-                        }
-                      },
-                      "required": [
-                        "has_hidden_cli_sessions"
-                      ],
-                      "type": "object"
-                    },
-                    "details": {},
-                    "msg": {
-                      "type": "string"
-                    },
-                    "request_id": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "msg",
-                    "data",
-                    "request_id"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Default Response"
-          }
-        },
-        "tags": [
-          "sessions"
-        ]
-      }
-    },
-    "/api/v1/sessions/import-candidates": {
-      "get": {
-        "description": "Search CLI-created sessions (including archived ones) that are not yet visible to Desktop, grouped by working directory on the server and paginated by cursor. q matches title, directory, or session id; session_id matches an exact session. Non-desktop callers always receive an empty result.",
-        "operationId": "listImportableCliSessions",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "q",
-            "required": false,
-            "schema": {
-              "maxLength": 200,
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "session_id",
-            "required": false,
-            "schema": {
-              "maxLength": 200,
-              "minLength": 1,
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "maximum": 100,
-              "minimum": 1,
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "cursor",
-            "required": false,
-            "schema": {
-              "minLength": 1,
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "oneOf": [
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "enum": [
-                            0
-                          ],
-                          "type": "number"
-                        },
-                        "data": {
-                          "additionalProperties": false,
-                          "properties": {
-                            "groups": {
-                              "items": {
-                                "additionalProperties": false,
-                                "properties": {
-                                  "cwd": {
-                                    "type": "string"
-                                  },
-                                  "items": {
-                                    "items": {
-                                      "additionalProperties": false,
-                                      "properties": {
-                                        "archived": {
-                                          "type": "boolean"
-                                        },
-                                        "cwd": {
-                                          "type": "string"
-                                        },
-                                        "id": {
-                                          "type": "string"
-                                        },
-                                        "title": {
-                                          "type": "string"
-                                        },
-                                        "updated_at": {
-                                          "type": "string"
-                                        },
-                                        "workspace_id": {
-                                          "type": "string"
-                                        }
-                                      },
-                                      "required": [
-                                        "id",
-                                        "workspace_id",
-                                        "updated_at",
-                                        "archived"
-                                      ],
-                                      "type": "object"
-                                    },
-                                    "type": "array"
-                                  },
-                                  "key": {
-                                    "type": "string"
-                                  },
-                                  "total": {
-                                    "maximum": 9007199254740991,
-                                    "minimum": 0,
-                                    "type": "integer"
-                                  },
-                                  "workspace_id": {
-                                    "type": "string"
-                                  }
-                                },
-                                "required": [
-                                  "key",
-                                  "workspace_id",
-                                  "total",
-                                  "items"
-                                ],
-                                "type": "object"
-                              },
-                              "type": "array"
-                            },
-                            "next_cursor": {
-                              "type": "string"
-                            },
-                            "total": {
-                              "maximum": 9007199254740991,
-                              "minimum": 0,
-                              "type": "integer"
-                            }
-                          },
-                          "required": [
-                            "total",
-                            "groups"
-                          ],
-                          "type": "object"
-                        },
-                        "details": {},
-                        "msg": {
-                          "type": "string"
-                        },
-                        "request_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "msg",
-                        "data",
-                        "request_id"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ErrorValidationFailedWithDetails"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ErrorPageTokenMismatch"
-                    }
-                  ]
-                }
-              }
-            },
-            "description": "Default Response"
-          }
-        },
-        "tags": [
-          "sessions"
-        ]
-      }
-    },
     "/api/v1/sessions/{session_id}": {
       "get": {
         "description": "Get a session by ID. hosts=include also looks the session up on each SSH host and tags it with host_id; when it is not found and a host cannot answer, the result is HOST_UNAVAILABLE",
@@ -21355,7 +21127,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PostSessionsImportRequest"
+                "$ref": "#/components/schemas/PostSessionsArchiveRequest"
               }
             }
           },
@@ -21380,12 +21152,36 @@
     },
     "/api/v1/sessions:import": {
       "post": {
-        "description": "Batch-import CLI-created sessions into Desktop by widening their visibility (and their parent project visibility) to include Desktop without materializing cold sessions. Only available to desktop hosts.",
+        "description": "Batch-import sessions into the target client by adding it to their visibility and to their project visibility, without materializing cold sessions. Sessions already visible to the target succeed unchanged.",
+        "operationId": "importSessions",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PostSessionsImportRequest"
+                "properties": {
+                  "ids": {
+                    "items": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  "target": {
+                    "enum": [
+                      "desktop",
+                      "cli",
+                      "vscode",
+                      "acp"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "ids",
+                  "target"
+                ],
+                "type": "object"
               }
             }
           },
@@ -21408,6 +21204,302 @@
         ]
       }
     },
+    "/api/v1/sessions:import-hint": {
+      "get": {
+        "description": "List the client kinds that have created sessions hidden from the target client. Reads a cached hint without scanning session directories, so a kind stays listed after its sessions are imported.",
+        "operationId": "getSessionImportHint",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "enum": [
+                "desktop",
+                "cli",
+                "vscode",
+                "acp"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "client_kinds": {
+                              "items": {
+                                "$ref": "#/components/schemas/GetSessionsImportHintResponseOkClientKind"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "client_kinds"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailedWithDetails"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "sessions"
+        ]
+      }
+    },
+    "/api/v1/sessions:importable": {
+      "get": {
+        "description": "Search sessions created by client_kinds (default: every importable kind) that are hidden from the target client, including archived ones, grouped by working directory on the server and paginated by cursor. q matches title, directory, or session id; session_id matches an exact session.",
+        "operationId": "listImportableSessions",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "enum": [
+                "desktop",
+                "cli",
+                "vscode",
+                "acp"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "client_kinds",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "cli"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "items": {
+                    "enum": [
+                      "cli"
+                    ],
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                }
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "maxLength": 200,
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "session_id",
+            "required": false,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "groups": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "cwd": {
+                                    "type": "string"
+                                  },
+                                  "items": {
+                                    "items": {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "archived": {
+                                          "type": "boolean"
+                                        },
+                                        "client_kind": {
+                                          "$ref": "#/components/schemas/GetSessionsImportHintResponseOkClientKind"
+                                        },
+                                        "cwd": {
+                                          "type": "string"
+                                        },
+                                        "id": {
+                                          "type": "string"
+                                        },
+                                        "title": {
+                                          "type": "string"
+                                        },
+                                        "updated_at": {
+                                          "type": "string"
+                                        },
+                                        "workspace_id": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "id",
+                                        "workspace_id",
+                                        "updated_at",
+                                        "archived"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    "type": "array"
+                                  },
+                                  "key": {
+                                    "type": "string"
+                                  },
+                                  "total": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "workspace_id": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "key",
+                                  "workspace_id",
+                                  "total",
+                                  "items"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "next_cursor": {
+                              "type": "string"
+                            },
+                            "total": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "total",
+                            "groups"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailedWithDetails"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorPageTokenMismatch"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "sessions"
+        ]
+      }
+    },
     "/api/v1/sessions:restore": {
       "post": {
         "description": "Batch-restore sessions by id ({ ids }, <= 5000 unique). Per-item results — a missing session folds into its own item; cold sessions are patched without materialization.",
@@ -21415,7 +21507,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PostSessionsImportRequest"
+                "$ref": "#/components/schemas/PostSessionsArchiveRequest"
               }
             }
           },
@@ -22411,7 +22503,7 @@
                                 "type": "array"
                               },
                               "client_kind": {
-                                "$ref": "#/components/schemas/GetWorkspacesResponseItemClientKind"
+                                "$ref": "#/components/schemas/GetSessionsImportHintResponseOkClientKind"
                               },
                               "created_at": {},
                               "host_id": {

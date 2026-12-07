@@ -1,7 +1,7 @@
 import type { ServicesAccessor } from '#/_base/di/instantiation';
 import { isVisibleToClient, type VisibilityClientKind } from '#/app/clientKind/clientKind';
 import { IProjectService } from '#/app/project/project';
-import { ISessionIndex, PARENT_SESSION_ID_KEY } from '#/app/sessionIndex/sessionIndex';
+import { ISessionIndex } from '#/app/sessionIndex/sessionIndex';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { getLiveSessionById } from '#/app/sessionManager/sessionLookup';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
@@ -11,63 +11,58 @@ import { withColdSessionMeta } from './internal/coldSessionMeta';
 
 type SessionImportItemResult =
   | { ok: true; visibility: readonly VisibilityClientKind[] | undefined }
-  | { ok: false; reason: 'not_found' | 'not_importable' | 'error'; message: string };
+  | { ok: false; reason: 'not_found' | 'error'; message: string };
 
 export type SessionImportBatchItemOutcome = SessionImportItemResult & { id: string };
 
-async function importCliSession(
+function notFound(sessionId: string): SessionImportItemResult {
+  return { ok: false, reason: 'not_found', message: `session ${sessionId} does not exist` };
+}
+
+async function importSession(
   accessor: ServicesAccessor,
   sessionId: string,
+  target: VisibilityClientKind,
 ): Promise<SessionImportItemResult> {
   const manager = accessor.get(ISessionManager);
   await manager.whenResumeSettled(sessionId).catch(() => undefined);
   return manager.withLifecycleSerialization(sessionId, async () => {
     const summary = await accessor.get(ISessionIndex).get(sessionId);
-    if (summary === undefined) {
-      return { ok: false as const, reason: 'not_found' as const, message: `session ${sessionId} does not exist` };
-    }
-    if (summary.clientKind !== 'cli' || summary.custom?.[PARENT_SESSION_ID_KEY] !== undefined) {
-      return {
-        ok: false as const,
-        reason: 'not_importable' as const,
-        message: `session ${sessionId} is not an importable CLI session`,
-      };
-    }
-    if (isVisibleToClient(summary.visibility, 'desktop')) {
+    if (summary === undefined) return notFound(sessionId);
+    if (isVisibleToClient(summary.visibility, target)) {
       return { ok: true as const, visibility: summary.visibility };
     }
 
-    await accessor.get(IProjectService).addVisibleClients(summary.workspaceId, ['desktop']);
+    await accessor.get(IProjectService).addVisibleClients(summary.workspaceId, [target]);
 
     const live = getLiveSessionById(accessor, sessionId);
     if (live !== undefined) {
       const metadata = live.accessor.get(ISessionMetadata);
-      const widened = await metadata.addVisibleClients(['desktop']);
+      const widened = await metadata.addVisibleClients([target]);
       return { ok: true as const, visibility: widened ?? (await metadata.read()).visibility };
     }
 
-    const visibility = await withColdSessionMeta(accessor, sessionId, async ({ persisted, write }) => {
-      if (persisted.visibility === undefined || persisted.visibility.includes('desktop')) {
-        return persisted.visibility;
+    const updated = await withColdSessionMeta(accessor, sessionId, async ({ persisted, write }) => {
+      if (persisted.visibility === undefined || persisted.visibility.includes(target)) {
+        return { visibility: persisted.visibility };
       }
-      const next = [...persisted.visibility, 'desktop'] as const;
-      await write({ ...persisted, visibility: next });
-      return next;
+      const visibility = [...persisted.visibility, target];
+      await write({ ...persisted, visibility });
+      return { visibility };
     });
-    if (visibility === undefined) {
-      return { ok: false as const, reason: 'not_found' as const, message: `session ${sessionId} does not exist` };
-    }
-    return { ok: true as const, visibility };
+    if (updated === undefined) return notFound(sessionId);
+    return { ok: true as const, visibility: updated.visibility };
   });
 }
 
-export async function importCliSessionsBatch(
+export async function importSessionsBatch(
   accessor: ServicesAccessor,
   ids: readonly string[],
+  target: VisibilityClientKind,
 ): Promise<SessionImportBatchItemOutcome[]> {
   return mapBatchOrdered(ids, async (id): Promise<SessionImportBatchItemOutcome> => {
     try {
-      const outcome = await importCliSession(accessor, id);
+      const outcome = await importSession(accessor, id, target);
       return { id, ...outcome };
     } catch (error) {
       return {

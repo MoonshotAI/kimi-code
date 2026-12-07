@@ -51,8 +51,11 @@ import type {
   AppSshConfigHosts,
   AppProviderCopyResult,
   AppWorkspace,
-  AppImportableCliSessionsPage,
-  HiddenCliSessionsStatus,
+  AppClientKind,
+  AppImportableSessionsPage,
+  AppVisibilityClientKind,
+  ListImportableSessionsOptions,
+  SessionImportHint,
   ApprovalResponse,
   DeleteProviderResult,
   FsBrowseResult,
@@ -248,6 +251,10 @@ import type {
 } from './wire';
 import { DaemonEventSocket } from './ws';
 import type { ConversationTurnsPage } from '../../conversation/types';
+
+function nonEmpty(value: string | undefined): string | undefined {
+  return value === undefined || value.length === 0 ? undefined : value;
+}
 
 function safeExportFileName(contentDisposition: string | undefined, fallback: string): string {
   if (contentDisposition === undefined) return fallback;
@@ -791,17 +798,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return this.http.post<WireBatchSessionResponse>('/sessions:restore', { ids });
   }
 
-  async listImportableCliSessions(options?: {
-    q?: string;
-    sessionId?: string;
-    limit?: number;
-    cursor?: string;
-  }): Promise<AppImportableCliSessionsPage> {
-    const params: Record<string, string> = {};
-    if (options?.q !== undefined && options.q.length > 0) params['q'] = options.q;
-    if (options?.sessionId !== undefined && options.sessionId.length > 0) params['session_id'] = options.sessionId;
-    if (options?.limit !== undefined) params['limit'] = String(options.limit);
-    if (options?.cursor !== undefined && options.cursor.length > 0) params['cursor'] = options.cursor;
+  async listImportableSessions(options: ListImportableSessionsOptions): Promise<AppImportableSessionsPage> {
     const data = await this.http.get<{
       total: number;
       groups: {
@@ -812,6 +809,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
         items: {
           id: string;
           title?: string;
+          client_kind?: AppClientKind;
           workspace_id: string;
           cwd?: string;
           updated_at: string;
@@ -820,8 +818,15 @@ export class DaemonKimiWebApi implements KimiWebApi {
       }[];
       next_cursor?: string;
     }>(
-      '/sessions/import-candidates',
-      Object.keys(params).length > 0 ? params : undefined,
+      '/sessions:importable',
+      {
+        target: options.target,
+        client_kinds: options.clientKinds,
+        q: nonEmpty(options.q),
+        session_id: nonEmpty(options.sessionId),
+        limit: options.limit,
+        cursor: nonEmpty(options.cursor),
+      },
       { background: true },
     );
     return {
@@ -834,6 +839,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
         items: group.items.map((item) => ({
           id: item.id,
           title: item.title,
+          clientKind: item.client_kind,
           workspaceId: item.workspace_id,
           cwd: item.cwd,
           updatedAt: item.updated_at,
@@ -844,8 +850,8 @@ export class DaemonKimiWebApi implements KimiWebApi {
     };
   }
 
-  async importCliSessions(ids: string[]): Promise<BatchSessionResponse> {
-    return this.http.post<WireBatchSessionResponse>('/sessions:import', { ids });
+  async importSessions(ids: string[], target: AppVisibilityClientKind): Promise<BatchSessionResponse> {
+    return this.http.post<WireBatchSessionResponse>('/sessions:import', { ids, target });
   }
 
   async createFeedback(input: CreateFeedbackInput): Promise<{ feedback_id: number }> {
@@ -1767,13 +1773,13 @@ export class DaemonKimiWebApi implements KimiWebApi {
     }
   }
 
-  async getHiddenCliSessionsStatus(): Promise<HiddenCliSessionsStatus> {
-    const data = await this.http.get<{ has_hidden_cli_sessions: boolean }>(
-      '/sessions/hidden-cli-sessions',
-      undefined,
+  async getSessionImportHint(target: AppVisibilityClientKind): Promise<SessionImportHint> {
+    const data = await this.http.get<{ client_kinds: AppClientKind[] }>(
+      '/sessions:import-hint',
+      { target },
       { background: true },
     );
-    return { hasHiddenCliSessions: data.has_hidden_cli_sessions };
+    return { clientKinds: data.client_kinds };
   }
 
   async addWorkspace(input: {

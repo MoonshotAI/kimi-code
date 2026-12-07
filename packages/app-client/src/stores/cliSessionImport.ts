@@ -2,7 +2,9 @@ import { computed, ref } from 'vue';
 import { defineStore } from 'pinia';
 
 import type {
-  AppImportableCliSessionGroup,
+  AppClientKind,
+  AppImportableSessionGroup,
+  AppVisibilityClientKind,
   BatchSessionResponse,
 } from '@moonshot-ai/app-core/api';
 import { hasDesktopBridge, isDesktop, parseSessionIdOrLink } from '@moonshot-ai/app-core/lib';
@@ -12,6 +14,8 @@ import { clientPinia } from './pinia';
 
 const PAGE_SIZE = 50;
 const SEARCH_DEBOUNCE_MS = 200;
+const IMPORT_TARGET: AppVisibilityClientKind = 'desktop';
+const IMPORT_CLIENT_KINDS: AppClientKind[] = ['cli'];
 
 interface CandidateQuery {
   readonly q?: string;
@@ -31,7 +35,7 @@ function queryOfInput(raw: string): CandidateQuery {
 export const useCliSessionImportStore = defineStore('kimi.cliSessionImport', () => {
   const hasHiddenCliSessions = ref(false);
   const candidateCount = ref(0);
-  const groups = ref<AppImportableCliSessionGroup[]>([]);
+  const groups = ref<AppImportableSessionGroup[]>([]);
   const nextCursor = ref<string | undefined>(undefined);
   const dialogOpen = ref(false);
   const loading = ref(false);
@@ -50,8 +54,8 @@ export const useCliSessionImportStore = defineStore('kimi.cliSessionImport', () 
   async function refreshSummary(): Promise<void> {
     if (!desktopApp.value) return;
     try {
-      const marker = await getClientApi().getHiddenCliSessionsStatus();
-      hasHiddenCliSessions.value = marker.hasHiddenCliSessions;
+      const hint = await getClientApi().getSessionImportHint(IMPORT_TARGET);
+      hasHiddenCliSessions.value = hint.clientKinds.includes('cli');
     } catch {}
   }
 
@@ -71,7 +75,12 @@ export const useCliSessionImportStore = defineStore('kimi.cliSessionImport', () 
     loadError.value = false;
     loadMoreError.value = false;
     try {
-      const data = await getClientApi().listImportableCliSessions({ ...query, limit: PAGE_SIZE });
+      const data = await getClientApi().listImportableSessions({
+        target: IMPORT_TARGET,
+        clientKinds: IMPORT_CLIENT_KINDS,
+        ...query,
+        limit: PAGE_SIZE,
+      });
       if (seq !== listRequestSeq) return;
       groups.value = data.groups;
       candidateCount.value = data.total;
@@ -114,7 +123,9 @@ export const useCliSessionImportStore = defineStore('kimi.cliSessionImport', () 
     loadingMore.value = true;
     loadMoreError.value = false;
     try {
-      const data = await getClientApi().listImportableCliSessions({
+      const data = await getClientApi().listImportableSessions({
+        target: IMPORT_TARGET,
+        clientKinds: IMPORT_CLIENT_KINDS,
         ...activeQuery,
         limit: PAGE_SIZE,
         cursor,
@@ -156,7 +167,7 @@ export const useCliSessionImportStore = defineStore('kimi.cliSessionImport', () 
     }
     importing.value = true;
     try {
-      const result = await getClientApi().importCliSessions(ids);
+      const result = await getClientApi().importSessions(ids, IMPORT_TARGET);
       const succeededIds = new Set(
         result.results.filter((item) => item.ok).map((item) => item.id),
       );

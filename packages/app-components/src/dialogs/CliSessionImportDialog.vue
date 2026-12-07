@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue';
 
-import type { AppImportableCliSession } from '@moonshot-ai/app-core/api';
+import type { AppImportableSession } from '@moonshot-ai/app-core/api';
 import { basename } from '@moonshot-ai/app-core/lib';
 import { nextToastKey, toast, useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { useCliSessionImportActions, useDeviceFs } from '@moonshot-ai/app-client/composables';
@@ -29,7 +29,7 @@ interface DirectoryGroup {
   readonly key: string;
   readonly name: string;
   readonly path: string;
-  readonly sessions: readonly AppImportableCliSession[];
+  readonly sessions: readonly AppImportableSession[];
 }
 
 const { t } = useKimiI18n();
