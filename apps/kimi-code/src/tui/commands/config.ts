@@ -4,6 +4,7 @@ import {
   isKimiError,
   type BetaMasterSwitchState,
   type ExperimentalFeatureState,
+  type KimiConfig,
   type ModelAlias,
   type PermissionMode,
   type Session,
@@ -235,6 +236,21 @@ export async function handleModelCommand(host: SlashCommandHost, args: string): 
 
 const SECONDARY_MODEL_FOLLOW_ARGS = new Set(['follow', 'reset', 'clear', 'off']);
 
+function currentSecondarySelection(secondary: KimiConfig['secondaryModel']): {
+  isPool: boolean;
+  alias: string;
+} {
+  const aliases = new Set(Object.keys(secondary?.models ?? {}));
+  const lone =
+    secondary?.defaultModel ?? (secondary?.models === undefined ? secondary?.model : undefined);
+  if (lone !== undefined) aliases.add(lone);
+  const isPool =
+    (secondary?.providers?.length ?? 0) > 0 ||
+    aliases.size > 1 ||
+    (secondary?.followMain === true && aliases.size > 0);
+  return { isPool, alias: isPool ? '' : ([...aliases][0] ?? '') };
+}
+
 export async function handleSecondaryModelCommand(host: SlashCommandHost, args: string): Promise<void> {
   const alias = args.trim();
   const normalized = alias.toLowerCase();
@@ -261,22 +277,10 @@ export async function handleSecondaryModelCommand(host: SlashCommandHost, args: 
     host.showError(`Unknown model alias: ${alias}`);
     return;
   }
-  const secondary = (await host.harness.getConfig()).secondaryModel;
-  const modelKeys = Object.keys(secondary?.models ?? {});
-  const hasListedModels = modelKeys.length > 0 || (secondary?.providers?.length ?? 0) > 0;
-  const replacesPool =
-    (secondary?.followMain === true && hasListedModels) ||
-    (secondary?.providers?.length ?? 0) > 0 ||
-    modelKeys.length > 1 ||
-    (secondary?.defaultModel !== undefined &&
-      secondary.models !== undefined &&
-      !Object.hasOwn(secondary.models, secondary.defaultModel));
-  const current = replacesPool
-    ? ''
-    : (secondary?.defaultModel ??
-      secondary?.model ??
-      (modelKeys.length === 1 ? modelKeys[0]! : ''));
-  const title = replacesPool
+  const { isPool, alias: current } = currentSecondarySelection(
+    (await host.harness.getConfig()).secondaryModel,
+  );
+  const title = isPool
     ? ' Select a subagent model (replaces current pool)'
     : ' Select a secondary model (subagents)';
   showSecondaryModelPicker(host, models, current, alias.length > 0 ? alias : undefined, title);
@@ -762,12 +766,7 @@ async function performSecondaryModelSave(host: SlashCommandHost, alias: string):
     for (const key of existingKeys) {
       if (key !== alias) models[key] = null;
     }
-    const hasListedModels = existingKeys.length > 0 || (secondary?.providers?.length ?? 0) > 0;
-    replacedPool =
-      (secondary?.followMain === true && hasListedModels) ||
-      (secondary?.providers?.length ?? 0) > 0 ||
-      existingKeys.length > 1 ||
-      (secondary?.defaultModel !== undefined && secondary.defaultModel !== alias);
+    replacedPool = currentSecondarySelection(secondary).isPool;
     await host.harness.setConfig({
       secondaryModel: {
         ...(secondary?.defaultModel !== undefined ? { defaultModel: null } : {}),

@@ -157,6 +157,26 @@ describe('handleSecondaryModelCommand', () => {
     expect(host.showStatus.mock.calls[0]![0]).toContain('Replaced the previous candidate pool.');
   });
 
+  it.each([
+    ['a lone default_model', { defaultModel: 'cheap' }, false],
+    ['a lone models entry', { models: { cheap: 'fast' } }, false],
+    ['follow_main with default_model', { followMain: true, defaultModel: 'cheap' }, true],
+    ['default_model outside models', { defaultModel: 'cheap', models: { primary: '' } }, true],
+  ])('agrees between the picker title and the saved note for %s', async (_name, secondaryModel, isPool) => {
+    const { host } = makeHost({ secondaryModel });
+
+    await pick(host, 'k2');
+
+    expect(mountedPicker(host).title).toBe(
+      isPool
+        ? ' Select a subagent model (replaces current pool)'
+        : ' Select a secondary model (subagents)',
+    );
+    expect(host.showStatus.mock.calls[0]![0].includes('Replaced the previous candidate pool.')).toBe(
+      isPool,
+    );
+  });
+
   it('pre-selects a valid alias argument and rejects unknown aliases including "all"', async () => {
     const { host } = makeHost();
     await handleSecondaryModelCommand(host, 'primary');
