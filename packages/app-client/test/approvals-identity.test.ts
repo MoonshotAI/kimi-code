@@ -13,6 +13,7 @@ beforeEach(() => {
 import type { AppApprovalRequest, AppQuestionRequest } from '@moonshot-ai/app-core/api';
 import { approvalsStore } from '../src/stores/approvals';
 import { sessionViewsStore } from '../src/stores/sessionViews';
+import { useSessionViews } from '../src/composables/useSessionViews';
 
 function approval(id: string): AppApprovalRequest {
   return {
@@ -86,18 +87,18 @@ describe('approvals store list identity', () => {
 
   it('keeps pendingBySession and attentionBySession identity when equal lists are re-set', () => {
     const store = approvalsStore();
-    const views = sessionViewsStore();
+    const { pendingBySession, attentionBySession } = useSessionViews();
     const a1 = approval('a1');
     store.setSessionApprovals('s1', [a1]);
     store.setSessionQuestions('s1', []);
-    const pendingBefore = views.pendingBySession;
-    const attentionBefore = views.attentionBySession;
+    const pendingBefore = pendingBySession.value;
+    const attentionBefore = attentionBySession.value;
     expect(pendingBefore['s1']).toEqual({ approvals: 1, questions: 0 });
 
     store.setSessionApprovals('s1', [a1]);
     store.setSessionQuestions('s1', []);
 
-    expect(views.pendingBySession).toBe(pendingBefore);
-    expect(views.attentionBySession).toBe(attentionBefore);
+    expect(pendingBySession.value).toBe(pendingBefore);
+    expect(attentionBySession.value).toBe(attentionBefore);
   });
 });

@@ -36,10 +36,18 @@ vi.mock('@moonshot-ai/app-client/stores', () => ({
 }));
 
 vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
-  const { toRef } = await import('vue');
+  const { computed, toRef } = await import('vue');
   return {
     ...(await importOriginal<Record<string, unknown>>()),
     useWorkspaceViews: () => ({ activeWorkspaceId: toRef(() => fakes.workspaceViews.activeWorkspaceId) }),
+    useSessionViews: () => ({
+      workspaceGroups: computed(() => fakes.views.workspaceGroups),
+      unpinnedWorkspaceGroups: computed(() => fakes.views.unpinnedWorkspaceGroups),
+      pinnedWorkspaceGroups: computed(() => fakes.views.pinnedWorkspaceGroups),
+      pinnedSessions: computed(() => fakes.views.pinnedSessions),
+      pinnedEntries: computed(() => fakes.views.pinnedEntries),
+      pendingBySession: computed(() => fakes.views.pendingBySession),
+    }),
   };
 });
 vi.mock('@moonshot-ai/app-client/client', () => ({

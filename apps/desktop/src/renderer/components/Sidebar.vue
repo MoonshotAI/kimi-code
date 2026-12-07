@@ -29,7 +29,7 @@ import { useSidebarTabs } from '@moonshot-ai/app-core/composables';
 import { resolvedBindingKeys, shortcutTooltip } from '../composables/useShortcuts';
 import { canOpenDirectoryInNative, openDirectoryInNative } from '../lib/nativeOpenIn';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { useWorkspaceViews } from '@moonshot-ai/app-client/composables';
+import { useSessionViews, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
 import { sessionViewsStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { track } from '@moonshot-ai/app-client/contracts';
 import type { SessionCreatedSource } from '../../shared/track-events';
@@ -96,9 +96,12 @@ const sessionViews = sessionViewsStore();
 const workspaces = workspacesStore();
 const sessionStore = sessionsStore();
 
-const sessions = computed(() => sessionViews.sessionsForView);
-const pinnedSessions = computed(() => sessionViews.pinnedSessions);
-const pendingBySession = computed(() => sessionViews.pendingBySession);
+const {
+  sessionsForView: sessions,
+  pinnedSessions,
+  pendingBySession,
+  workspaceGroups,
+} = useSessionViews();
 const unreadBySession = computed(() => sessionViews.unreadBySession);
 const { activeWorkspaceId } = useWorkspaceViews();
 const activeId = computed(() => sessionStore.activeSessionId ?? '');
@@ -132,7 +135,7 @@ function onSearchButtonClick(): void {
   openSearch();
 }
 
-const searchWorkspaces = computed(() => sessionViews.workspaceGroups.map((g) => g.workspace));
+const searchWorkspaces = computed(() => workspaceGroups.value.map((g) => g.workspace));
 
 function onSearchSelectSession(sessionId: string): void {
   emit('select', { sessionId, source: 'search' });

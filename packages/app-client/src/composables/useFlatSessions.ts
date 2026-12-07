@@ -8,6 +8,7 @@ import {
 import { sessionsStore } from '../stores/sessions';
 import { sessionViewsStore } from '../stores/sessionViews';
 import { workspacesStore } from '../stores/workspaces';
+import { useSessionViews } from './useSessionViews';
 import { useWarningActions } from './useWarningActions';
 
 const FLAT_LOAD_MORE_MAX_PAGES = 5;
@@ -15,6 +16,7 @@ const FLAT_LOAD_MORE_MAX_PAGES = 5;
 export function useFlatSessions() {
   const list = sessionListStore();
   const { pushOperationFailure } = useWarningActions();
+  const { unpinnedFlatSessionsAll } = useSessionViews();
 
   function isTombstoned(sessionId: string): boolean {
     return list.hasArchiveTombstone(sessionId) || list.hasDeletedTombstone(sessionId);
@@ -99,7 +101,7 @@ export function useFlatSessions() {
         await fetchFlatSessionsFirstPage(options);
         if (
           opts?.excludePinnedWorkspaces !== true ||
-          sessionViewsStore().unpinnedFlatSessionsAll.length >=
+          unpinnedFlatSessionsAll.value.length >=
             (opts.minUnpinnedCount ?? FLAT_SESSIONS_PAGE_SIZE)
         ) {
           return;
@@ -129,7 +131,7 @@ export function useFlatSessions() {
           excludePinnedWorkspaces: opts?.excludePinnedWorkspaces,
         });
         if (opts?.excludePinnedWorkspaces === true && opts.minUnpinnedCount !== undefined) {
-          if (sessionViewsStore().unpinnedFlatSessionsAll.length >= opts.minUnpinnedCount) break;
+          if (unpinnedFlatSessionsAll.value.length >= opts.minUnpinnedCount) break;
         } else if (added > 0) {
           break;
         }
@@ -148,7 +150,7 @@ export function useFlatSessions() {
     if (
       list.flatSessionsSeeded &&
       list.flatSessionsHasMore &&
-      sessionViewsStore().unpinnedFlatSessionsAll.length < minUnpinnedCount
+      unpinnedFlatSessionsAll.value.length < minUnpinnedCount
     ) {
       await loadMoreFlatSessions({
         excludePinnedWorkspaces: true,
