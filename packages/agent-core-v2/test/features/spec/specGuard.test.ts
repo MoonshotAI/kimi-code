@@ -5,6 +5,7 @@ import { createServices, type TestInstantiationService } from '#/_base/di/test';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import type { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
+import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import {
   type ApprovalResponse,
   type PermissionMode,
@@ -19,8 +20,12 @@ import {
   type BeforeExecuteDecision,
   type ResolvedToolExecutionHookContext,
 } from '#/agent/toolExecutor/toolHooks';
+import { IConfigService } from '#/app/config/config';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
+import { SpecPreflightReviewed, specRunKey } from '#/features/spec/run/specRunOps';
+import { specRevisionSha256 } from '#/features/spec/specRevision';
+import { specKey } from '#/features/spec/specOps';
 import {
   IAgentSpecService,
   SPEC_ALL_FILES,
@@ -35,6 +40,7 @@ import { BlobStoreService } from '#/persistence/backends/node-fs/blobStoreServic
 import { IBlobStore } from '#/persistence/interface/blobStore';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { ToolAccesses, type ToolResult } from '#/tool/toolContract';
+import { IEventDispatcher } from '#/state/eventDispatcher';
 import { type ToolCall } from '#human/llm/message';
 
 import { stubPermissionModeService } from '../../agent/permissionMode/stubs';
@@ -53,6 +59,17 @@ const signal = new AbortController().signal;
 const WORK_DIR = '/ws';
 const SPEC_ID = 'spec-1';
 const SPEC_DIR = `${WORK_DIR}/${SPEC_DIR_NAME}/${SPEC_ID}`;
+const VALID_TASKS = `# tasks
+
+### T1.1 Work
+
+- Covers: R1
+- Acceptance:
+  - Verify: \`bun test\`
+  - Pass: exit code 0
+  - Evidence: test output
+  - Report: T1.1
+`;
 
 type AskResult = Extract<PermissionPolicyResult, { kind: 'ask' }>;
 
@@ -181,6 +198,10 @@ describe('AgentSpecService write guard', () => {
       additionalServices: (reg) => {
         registerTestAgentWireServices(reg);
         reg.defineInstance(
+          IAgentScopeContext,
+          makeAgentScopeContext({ agentId: 'main', agentScope: 'spec-test' }),
+        );
+        reg.defineInstance(
           IHostFileSystem,
           createFakeHostFs({
             mkdir,
@@ -216,6 +237,7 @@ describe('AgentSpecService write guard', () => {
         );
         reg.defineInstance(ITelemetryService, { ...recordingTelemetry(records), setContext });
         reg.defineInstance(IAgentStateService, new AgentStateService());
+        reg.defineInstance(IConfigService, { get: () => undefined } as unknown as IConfigService);
         reg.define(IAgentSpecService, AgentSpecService);
       },
     });
@@ -239,6 +261,39 @@ describe('AgentSpecService write guard', () => {
   ): Promise<BeforeExecuteDecision | undefined> {
     return executorEvents.fireBeforeExecute(ctx);
   }
+
+  it('prepares and starts a run after preflight passes', async () => {
+    const svc = await enterSpec();
+    const requirements = '# Requirements\n\n### R1 — Work\n';
+    const design = '# Design\n';
+    files.set(`${SPEC_DIR}/requirements.md`, requirements);
+    files.set(`${SPEC_DIR}/design.md`, design);
+    files.set(`${SPEC_DIR}/tasks.md`, VALID_TASKS);
+    const draftSha256 = specRevisionSha256({
+      'requirements.md': requirements,
+      'design.md': design,
+      'tasks.md': VALID_TASKS,
+    });
+    const dispatcher = ix.get(IEventDispatcher);
+    const state = ix.get(IAgentStateService);
+    await dispatcher.dispatch(
+      new SpecPreflightReviewed({
+        agentId: 'main',
+        id: SPEC_ID,
+        draftSha256,
+        ok: true,
+        at: 1,
+      }),
+    );
+
+    const preparation = await svc.prepareApproval();
+    expect(preparation.revisionSha256).toBe(draftSha256);
+    svc.approve();
+    await dispatcher.flush();
+
+    expect(state.get(specRunKey).phase).toBe('implementing');
+    expect(state.get(specKey).active).toBe(true);
+  });
 
   it('allows a write inside the spec directory', async () => {
     await enterSpec();

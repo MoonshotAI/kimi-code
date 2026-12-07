@@ -1,0 +1,1 @@
+Spec-goal run active. Contract frozen; writes to requirements.md, design.md and tasks.md are rejected. Keep working through tasks.md, record progress in progress.md, and submit when every requirement and task is verifiably met. Do not stop to report progress.

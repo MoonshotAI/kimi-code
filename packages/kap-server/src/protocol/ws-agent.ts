@@ -18,6 +18,12 @@ export const agentStateSchema = z.object({
   permission_mode: z.enum(['manual', 'yolo', 'auto']).optional(),
   plan_mode: z.boolean(),
   spec_mode: z.boolean().optional(),
+  spec_goal: z
+    .object({
+      phase: z.enum(['implementing', 'verifying', 'blocked', 'complete']),
+      round: z.number().int().nonnegative(),
+    })
+    .optional(),
   swarm_mode: z.boolean(),
   hello_world_mode: z.boolean().optional(),
   tower_mode: z.boolean(),

@@ -17,6 +17,7 @@ export interface AgentStatusUpdatedEvent {
   readonly contextUsage?: number;
   readonly planMode?: boolean;
   readonly specMode?: boolean;
+  readonly specGoal?: { readonly phase: string; readonly round: number };
   readonly swarmMode?: boolean;
   readonly helloWorldMode?: boolean;
   readonly helloWorldStage?: string;

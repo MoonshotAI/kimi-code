@@ -589,6 +589,12 @@ export const agentStatusUpdatedEventSchema = z.object({
   contextUsage: z.number().optional(),
   planMode: z.boolean().optional(),
   specMode: z.boolean().optional(),
+  specGoal: z
+    .object({
+      phase: z.enum(['implementing', 'verifying', 'blocked', 'complete']),
+      round: z.number(),
+    })
+    .optional(),
   swarmMode: z.boolean().optional(),
   helloWorldMode: z.boolean().optional(),
   helloWorldStage: z.string().optional(),

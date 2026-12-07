@@ -12,6 +12,7 @@ import {
   MAIN_AGENT_ID,
   planKey,
   specKey,
+  specRunKey,
   type IAgentScopeHandle,
   type ServiceIdentifier,
 } from '@moonshot-ai/agent-core-v2';
@@ -45,6 +46,7 @@ export function readAgentState(handle: IAgentScopeHandle, running: boolean): Age
     permission_mode: optionalService(handle, IAgentPermissionModeService)?.mode,
     plan_mode: planActive(handle),
     spec_mode: specActive(handle),
+    spec_goal: specGoal(handle),
     swarm_mode: optionalService(handle, IAgentSwarmService)?.isActive === true,
     hello_world_mode: optionalService(handle, IAgentHelloWorldService)?.isActive === true,
     tower_mode: optionalService(handle, IAgentTowerService)?.isActive === true,
@@ -108,6 +110,23 @@ function planActive(handle: IAgentScopeHandle): boolean {
 function specActive(handle: IAgentScopeHandle): boolean {
   const states = optionalService(handle, IAgentStateService);
   return states?.has(specKey) === true && states.get(specKey).active;
+}
+
+function specGoal(
+  handle: IAgentScopeHandle,
+): { phase: 'implementing' | 'verifying' | 'blocked' | 'complete'; round: number } | undefined {
+  const states = optionalService(handle, IAgentStateService);
+  if (states?.has(specRunKey) !== true) return undefined;
+  const run = states.get(specRunKey);
+  if (
+    run.phase !== 'implementing' &&
+    run.phase !== 'verifying' &&
+    run.phase !== 'blocked' &&
+    run.phase !== 'complete'
+  ) {
+    return undefined;
+  }
+  return { phase: run.phase, round: run.round };
 }
 
 export function optionalService<T>(

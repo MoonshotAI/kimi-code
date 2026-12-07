@@ -68,6 +68,11 @@ export interface AppState {
   specMode: boolean;
   /** Which spec stage is in progress, mirrored from the session status. */
   specStage?: 'specify' | 'plan' | 'tasks' | 'implement';
+  /** Live spec-goal phase and verification round, mirrored from the session status. */
+  specGoal?: {
+    phase: 'implementing' | 'verifying' | 'blocked' | 'complete';
+    round: number;
+  };
   /** Resolved profile name from --agent/--agent-file, carried to the
    * lazy-created first session when the TUI starts session-less. */
   agentProfile?: string;

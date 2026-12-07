@@ -10,6 +10,7 @@ import {
   recordingTelemetry as captureTelemetry,
   type TelemetryRecord,
 } from '../../../app/telemetry/stubs';
+import { draftReviewStub } from '../stubs';
 import {
   createTestAgent,
   execEnvServices,
@@ -101,7 +102,7 @@ describe('AgentPlanService without an EnterPlanMode tool', () => {
 
 describe('ExitPlanModeTool', () => {
   it('refuses to exit when plan mode is inactive', async () => {
-    const result = await executeTool(new ExitPlanModeTool(planService({ status: null })), {
+    const result = await executeTool(new ExitPlanModeTool(planService({ status: null }), draftReviewStub()), {
       turnId: 7,
       toolCallId: 'call_exit_plan',
       args: {},
@@ -122,7 +123,7 @@ describe('ExitPlanModeTool', () => {
       path: undefined,
     } as unknown as NonNullable<PlanData>;
 
-    const result = await executeTool(new ExitPlanModeTool(planService({ status })), {
+    const result = await executeTool(new ExitPlanModeTool(planService({ status }), draftReviewStub()), {
       turnId: 7,
       toolCallId: 'call_exit_plan',
       args: {},
@@ -137,7 +138,7 @@ describe('ExitPlanModeTool', () => {
   });
 
   it('exposes options[].description as optional with a default of empty string', () => {
-    const parameters = new ExitPlanModeTool(planService()).parameters as {
+    const parameters = new ExitPlanModeTool(planService(), draftReviewStub()).parameters as {
       properties: {
         options: {
           items: {

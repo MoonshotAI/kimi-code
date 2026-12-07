@@ -20,7 +20,17 @@ describe('builtin agent profiles', () => {
 
   it('caps the default profile delegation at non-spawning profiles', () => {
     const agent = profile('agent');
-    expect(agent.subagents).toEqual(['coder', 'explore', 'plan']);
+    expect(agent.subagents).toEqual([
+      'coder',
+      'explore',
+      'plan',
+      'draft-reviewer',
+      'spec-verifier',
+    ]);
+  });
+
+  it('exposes the spec submission tool to the default profile', () => {
+    expect(profile('agent').tools).toContain('SpecSubmitForReview');
   });
 
   it('exposes the advisor tool to the default profile only', () => {

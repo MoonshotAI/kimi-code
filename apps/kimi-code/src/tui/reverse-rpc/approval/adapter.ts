@@ -456,15 +456,67 @@ function adaptDisplay(display: ToolInputDisplay): DisplayBlock[] {
           }),
         },
       ];
-    case 'plan_review':
-      return [];
-    case 'spec_review':
-      return display.documents.map((document) => ({
-        type: 'file_content' as const,
-        path: document.name,
-        content: document.content,
-        language: 'markdown',
-      }));
+    case 'plan_review': {
+      const preflight = display.preflight;
+      if (preflight === undefined) return [];
+      return [
+        {
+          type: 'brief' as const,
+          text: [
+            t(
+              preflight.ok
+                ? 'tui.approvalDescriptions.preflightPassed'
+                : 'tui.approvalDescriptions.preflightBlocked',
+              { summary: preflight.summary },
+            ),
+            ...preflight.findings
+              .filter((finding) => finding.severity === 'blocking')
+              .map((finding) =>
+                t('tui.approvalDescriptions.preflightFinding', {
+                  area: finding.area,
+                  finding: finding.finding,
+                }),
+              ),
+          ].join('\n'),
+        },
+      ];
+    }
+    case 'spec_review': {
+      const preflight = display.preflight;
+      const brief =
+        preflight === undefined
+          ? []
+          : [
+              {
+                type: 'brief' as const,
+                text: [
+                  t(
+                    preflight.ok
+                      ? 'tui.approvalDescriptions.preflightPassed'
+                      : 'tui.approvalDescriptions.preflightBlocked',
+                    { summary: preflight.summary },
+                  ),
+                  ...preflight.findings
+                    .filter((finding) => finding.severity === 'blocking')
+                    .map((finding) =>
+                      t('tui.approvalDescriptions.preflightFinding', {
+                        area: finding.area,
+                        finding: finding.finding,
+                      }),
+                    ),
+                ].join('\n'),
+              },
+            ];
+      return [
+        ...brief,
+        ...display.documents.map((document) => ({
+          type: 'file_content' as const,
+          path: document.name,
+          content: document.content,
+          language: 'markdown',
+        })),
+      ];
+    }
     case 'goal_start': {
       const lines = [
         t('tui.approvalDescriptions.goalStartBrief', { objective: display.objective }),

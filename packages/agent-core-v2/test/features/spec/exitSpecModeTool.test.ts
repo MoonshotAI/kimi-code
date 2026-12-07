@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
 
 import type { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
+import type { IDraftReviewService } from '#/features/draftReview/draftReview';
 import { IAgentSpecService, type SpecData } from '#/features/spec/spec';
 import { ExitSpecModeTool } from '#/features/spec/tools/exit-spec-mode/exitSpecModeTool';
 import type { ToolExecution, ToolResult } from '#/tool/toolContract';
@@ -10,11 +11,23 @@ import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/st
 const SPEC_DIR = '/ws/specs/spec-1';
 const REQUIRED = ['requirements.md', 'design.md', 'tasks.md'] as const;
 
+const VALID_TASKS = `# tasks
+
+### T1.1 Implement the change
+
+- Covers: R1
+- Acceptance:
+  - Verify: \`bun test\`
+  - Pass: exit code 0
+  - Evidence: test output
+  - Report: section T1.1
+`;
+
 function completeSpec(contents: Partial<Record<(typeof REQUIRED)[number], string>> = {}): SpecData {
   const files: Record<string, string> = {};
   const missing: SpecData['missing'][number][] = [];
   for (const name of REQUIRED) {
-    const content = contents[name] ?? `# ${name}`;
+    const content = contents[name] ?? (name === 'tasks.md' ? VALID_TASKS : `# ${name}`);
     files[name] = content;
     if (content.trim().length === 0) missing.push(name);
   }
@@ -58,7 +71,18 @@ function specService({ status = completeSpec(), readText }: SpecStubOptions = {}
     exit,
     clear: mock(async () => {}),
     recordRevision,
+    recordPreflight: mock(async () => {}),
+    recordVerification: mock(async () => {}),
     status: mock(async () => status),
+    prepareApproval: mock(async () => ({
+      id: 'spec-1',
+      revisionKey: 'spec/spec-1/v1.md',
+      revisionSha256: 'sha',
+    })),
+    approve: mock(),
+    resume: mock(async () => {}),
+    discard: mock(async () => {}),
+    assertContractIntact: mock(async () => true),
     activeSpecDir: () => (status === null ? null : status.dir),
   };
   void readText;
@@ -69,6 +93,7 @@ function toolFor(options: {
   readonly mode?: IAgentPermissionModeService['mode'];
   readonly spec?: SpecStubOptions;
   readonly records: TelemetryRecord[];
+  readonly draftReview?: IDraftReviewService;
 }): {
   readonly tool: ExitSpecModeTool;
   readonly exit: ReturnType<typeof mock>;
@@ -81,6 +106,10 @@ function toolFor(options: {
     service,
     permissionMode(options.mode ?? 'manual'),
     recordingTelemetry(options.records),
+    options.draftReview ?? {
+      _serviceBrand: undefined,
+      review: async () => ({ ok: true, summary: 'ready', findings: [], checked: [] }),
+    },
   );
   return { tool, exit, recordRevision, readText };
 }
@@ -165,21 +194,103 @@ describe('ExitSpecModeTool telemetry and read cost', () => {
     expect(eventsNamed(records, 'spec_resolved')[0]?.properties?.['outcome']).toBe('approved');
   });
 
-  it('names the progress file in the handoff on the non-interactive path', async () => {
+  it('reports that the spec-goal run started on the reviewed path', async () => {
     const { tool } = toolFor({ records, mode: 'manual' });
 
     const result = await runTool(tool);
 
-    expect(result.output).toContain('tasks.md');
-    expect(result.output).toContain('progress.md');
+    expect(result.output).toContain('Spec approved');
+    expect(result.output).toContain('spec-goal run started');
   });
 
-  it('names the progress file in the handoff on the auto path', async () => {
+  it('reports that the spec-goal run started on the auto path', async () => {
     const { tool } = toolFor({ records, mode: 'auto' });
 
     const result = await runTool(tool);
 
-    expect(result.output).not.toContain('Work through');
-    expect(result.output).toContain('progress.md');
+    expect(result.output).toContain('without user review');
+    expect(result.output).toContain('continues automatically');
+  });
+  it('rejects tasks.md that do not meet the acceptance format', async () => {
+    const { tool, exit, recordRevision } = toolFor({
+      records,
+      spec: {
+        status: completeSpec({
+          'tasks.md': '# tasks\n\n### T1.1 Work\n\n- Covers: R1\n',
+        }),
+      },
+    });
+
+    const result = await runTool(tool);
+
+    expect(result.isError).toBe(true);
+    expect(result.output).toContain('T1.1');
+    expect(result.output).toContain('Verify:');
+    expect(recordRevision).not.toHaveBeenCalled();
+    expect(exit).not.toHaveBeenCalled();
+  });
+
+  it('rejects a requirement that no task covers', async () => {
+    const { tool, exit } = toolFor({
+      records,
+      spec: {
+        status: completeSpec({
+          'requirements.md': '# Requirements\n\n### R1 — One\n\n### R2 — Two\n',
+        }),
+      },
+    });
+
+    const result = await runTool(tool);
+
+    expect(result.isError).toBe(true);
+    expect(result.output).toContain('R2');
+    expect(exit).not.toHaveBeenCalled();
+  });
+
+  it('blocks on a blocking preflight finding', async () => {
+    const { tool, exit } = toolFor({
+      records,
+      draftReview: {
+        _serviceBrand: undefined,
+        review: async () => ({
+          ok: false,
+          summary: 'not ready',
+          findings: [
+            {
+              severity: 'blocking' as const,
+              area: 'tasks' as const,
+              finding: 'T1 has no evidence',
+              requiredFix: 'add evidence',
+            },
+          ],
+          checked: [],
+        }),
+      },
+    });
+
+    const result = await runTool(tool);
+
+    expect(result.isError).toBe(true);
+    expect(result.output).toContain('T1 has no evidence');
+    expect(result.output).toContain('add evidence');
+    expect(exit).not.toHaveBeenCalled();
+  });
+
+  it('fails closed when the preflight reviewer is unavailable', async () => {
+    const { tool, exit } = toolFor({
+      records,
+      draftReview: {
+        _serviceBrand: undefined,
+        review: async () => {
+          throw new Error('reviewer down');
+        },
+      },
+    });
+
+    const result = await runTool(tool);
+
+    expect(result.isError).toBe(true);
+    expect(result.output).toContain('reviewer down');
+    expect(exit).not.toHaveBeenCalled();
   });
 });

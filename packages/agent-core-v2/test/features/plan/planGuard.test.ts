@@ -105,6 +105,7 @@ function planReviewDisplay(
   const display: ToolInputDisplay = {
     kind: 'plan_review',
     plan: input.plan ?? '# Plan',
+    preflight: { ok: true, summary: 'ready', findings: [] },
   };
   const path = 'path' in input ? input.path : PLAN_PATH;
   if (path !== undefined) {

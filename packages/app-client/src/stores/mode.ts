@@ -1,6 +1,6 @@
 import { computed, reactive, ref } from 'vue';
 import { defineStore } from 'pinia';
-import type { ThinkingLevel } from '@moonshot-ai/app-core/api';
+import type { AppSpecRun, ThinkingLevel } from '@moonshot-ai/app-core/api';
 import {
   markPlanPending,
   markSwarmPending,
@@ -72,6 +72,7 @@ export const useModeStore = defineStore('kimi.mode', () => {
   const pendingTowerBySession = ref<Record<string, number>>({});
   const goalModeBySession = ref<Record<string, boolean>>(loadModeMapFromStorage(STORAGE_KEYS.goalMode));
   const specModeBySession = ref<Record<string, boolean>>({});
+  const specGoalBySession = ref<Record<string, AppSpecRun>>({});
   const helloWorldModeBySession = ref<Record<string, boolean>>({});
   const draftModes = reactive<{ planMode: boolean; specMode: boolean; swarmMode: boolean; helloWorldMode: boolean; towerMode: boolean; towerBase?: string; goalMode: boolean }>({
     planMode: false,
@@ -96,6 +97,10 @@ export const useModeStore = defineStore('kimi.mode', () => {
     const sid = sessionsStore().activeSessionId;
     if (!sid) return draftModes.specMode;
     return specModeBySession.value[sid] ?? false;
+  });
+  const specGoal = computed<AppSpecRun | null>(() => {
+    const sid = sessionsStore().activeSessionId;
+    return sid ? (specGoalBySession.value[sid] ?? null) : null;
   });
   const swarmMode = computed<boolean>(() => {
     const sid = sessionsStore().activeSessionId;
@@ -294,6 +299,7 @@ export const useModeStore = defineStore('kimi.mode', () => {
     planArmedBySession.value = {};
     pendingPlanBySession.value = {};
     specModeBySession.value = {};
+    specGoalBySession.value = {};
     swarmModeBySession.value = {};
     pendingSwarmBySession.value = {};
     helloWorldModeBySession.value = {};
@@ -318,6 +324,7 @@ export const useModeStore = defineStore('kimi.mode', () => {
     planArmedBySession,
     pendingPlanBySession,
     specModeBySession,
+    specGoalBySession,
     swarmModeBySession,
     pendingSwarmBySession,
     helloWorldModeBySession,
@@ -328,6 +335,7 @@ export const useModeStore = defineStore('kimi.mode', () => {
     planMode,
     planArmed,
     specMode,
+    specGoal,
     swarmMode,
     helloWorldMode,
     towerMode,

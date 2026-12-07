@@ -339,6 +339,21 @@ describe('FooterComponent', () => {
     const off = new FooterComponent(appState);
     expect(off.render(120).join('\n')).not.toContain('tower');
   });
+
+  it('shows the spec-goal phase instead of the authoring stage during a run', () => {
+    const running = new FooterComponent({
+      ...appState,
+      specMode: true,
+      specStage: 'implement',
+      specGoal: { phase: 'verifying', round: 2 },
+    });
+    const runningLine = stripAnsi(running.render(160)[0] ?? '');
+    expect(runningLine).toContain('spec-goal:verifying 2');
+    expect(runningLine).not.toContain('spec:implement');
+
+    const authoring = new FooterComponent({ ...appState, specMode: true, specStage: 'tasks' });
+    expect(stripAnsi(authoring.render(160)[0] ?? '')).toContain('spec:tasks');
+  });
 });
 
 describe('FooterComponent overrides', () => {

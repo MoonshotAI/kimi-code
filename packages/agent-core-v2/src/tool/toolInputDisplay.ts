@@ -70,12 +70,30 @@ export type ToolInputDisplay =
       kind: 'plan_review';
       plan: string;
       path?: string | undefined;
+      preflight?: {
+        readonly ok: boolean;
+        readonly summary: string;
+        readonly findings: readonly {
+          readonly severity: 'blocking' | 'suggestion';
+          readonly area: string;
+          readonly finding: string;
+        }[];
+      } | undefined;
       options?: readonly { label: string; description: string }[] | undefined;
     }
   | {
       kind: 'spec_review';
       dir: string;
       documents: readonly { readonly name: string; readonly content: string }[];
+      preflight?: {
+        readonly ok: boolean;
+        readonly summary: string;
+        readonly findings: readonly {
+          readonly severity: 'blocking' | 'suggestion';
+          readonly area: string;
+          readonly finding: string;
+        }[];
+      } | undefined;
       options?: readonly { label: string; description: string }[] | undefined;
     }
   | {

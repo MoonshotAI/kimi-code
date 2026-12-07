@@ -13,6 +13,7 @@ import { IAgentPlanService } from '#/features/plan/plan';
 import { PlanModeEnter, planKey } from '#/features/plan/planOps';
 import { IAgentSpecService } from '#/features/spec/spec';
 import { SpecModeEnter, specKey } from '#/features/spec/specOps';
+import { specRunKey } from '#/features/spec/run/specRunOps';
 import { IAgentSuperAgentModeService } from '#/features/superAgent/mode/superAgentMode';
 import { SuperAgentModeEnter } from '#/features/superAgent/mode/superAgentModeOps';
 import { IAgentSwarmService } from '#/features/swarm/agent/swarm';
@@ -69,6 +70,7 @@ export class AgentModeMutexService extends Disposable implements IAgentModeMutex
     this._register(
       eventBus.subscribe(SpecModeEnter, () => {
         this.evictConflictsOf('spec');
+        this.pauseActiveGoal('Paused after spec mode entered');
       }),
     );
     this._register(
@@ -86,6 +88,9 @@ export class AgentModeMutexService extends Disposable implements IAgentModeMutex
     this._register(
       eventBus.subscribe(GoalUpdated, (event) => {
         if (event.snapshot?.status !== 'active') return;
+        if (this.specRunActive()) {
+          this.pauseActiveGoal('Paused during spec-goal run');
+        }
         if (this.tower.isActive) {
           void this.dispatcher
             .dispatch(
@@ -137,6 +142,11 @@ export class AgentModeMutexService extends Disposable implements IAgentModeMutex
   }
 
   private async runSwitchTo(target: ExclusiveReviewMode): Promise<void> {
+    if (target !== 'spec' && this.specRunActive()) {
+      throw new Error(
+        `A spec-goal is running. Finish it, or cancel it with /spec off, before entering ${target} mode.`,
+      );
+    }
     const previous = this.activeModes();
     const toLeave = previous.filter((mode) => mode !== target && !isAllowedPair(mode, target));
     if (previous.includes(target) && toLeave.length === 0) return;
@@ -242,6 +252,13 @@ export class AgentModeMutexService extends Disposable implements IAgentModeMutex
           break;
       }
     }
+  }
+
+  private specRunActive(): boolean {
+    const states = this.agentState;
+    if (!states.has(specRunKey)) return false;
+    const run = states.get(specRunKey);
+    return run.phase === 'implementing' || run.phase === 'verifying';
   }
 
   private pauseActiveGoal(reason: string): void {

@@ -9,9 +9,17 @@ import type { UsageStatus } from './usage';
 
 export type { TokenUsage } from '#human/llm/usage';
 
+export type SpecGoalPhase = 'implementing' | 'verifying' | 'blocked' | 'complete';
+
+export interface SpecGoalStatus {
+  readonly phase: SpecGoalPhase;
+  readonly round: number;
+}
+
 export interface AgentStatusUpdatedPayload {
   readonly agentId: string;
   usage?: UsageStatus;
+  specGoal?: SpecGoalStatus;
   swarmMode?: boolean;
   helloWorldMode?: boolean;
   helloWorldStage?: HelloWorldStage;
@@ -95,6 +103,7 @@ export interface AgentStatusUpdatedEvent {
   readonly contextUsage?: number;
   readonly planMode?: boolean;
   readonly specMode?: boolean;
+  readonly specGoal?: SpecGoalStatus;
   readonly swarmMode?: boolean;
   readonly helloWorldMode?: boolean;
   readonly helloWorldStage?: HelloWorldStage;

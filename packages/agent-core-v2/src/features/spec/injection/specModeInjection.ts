@@ -3,6 +3,7 @@ import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory'
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentStateService } from '#/agent/state/agentState';
 import type { IAgentReminderService } from '#/features/reminder/reminderService';
+import { specRunKey } from '#/features/spec/run/specRunOps';
 import { IAgentSpecService } from '#/features/spec/spec';
 import { defineState } from '#/state/state';
 
@@ -29,6 +30,8 @@ export class SpecModeInjection extends Service {
 
     this._register(
       injector.register(SPEC_MODE_INJECTION_VARIANT, async ({ lastInjectedAt: injectedAt }) => {
+        const run = this.states.get(specRunKey);
+        if (run.phase === 'implementing' || run.phase === 'verifying') return undefined;
         const data = await this.spec.status();
         if (data === null) {
           if (!this.states.get(specWasActiveKey)) return undefined;

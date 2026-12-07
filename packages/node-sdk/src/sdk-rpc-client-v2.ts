@@ -2254,6 +2254,16 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     return mutex.switchTo('spec');
   }
 
+  override async resumeSpec(input: SessionIdRpcInput): Promise<void> {
+    const agent = await this.agentScope(input.sessionId);
+    await agent.accessor.get(IAgentSpecService).resume();
+  }
+
+  override async discardSpec(input: SessionIdRpcInput): Promise<void> {
+    const agent = await this.agentScope(input.sessionId);
+    await agent.accessor.get(IAgentSpecService).discard();
+  }
+
   override async getPlan(input: SessionIdRpcInput): Promise<SessionPlan> {
     const agent = await this.agentFacade(input.sessionId);
     return agent.getPlan();

@@ -209,8 +209,33 @@ export async function handleSpecCommand(host: SlashCommandHost, args: string): P
   }
 
   const subcmd = args.trim().toLowerCase();
-  if (subcmd !== '' && subcmd !== 'on' && subcmd !== 'off') {
+  if (subcmd !== '' && subcmd !== 'on' && subcmd !== 'off' && subcmd !== 'resume') {
     host.showError(t('tui.messages.configUnknownSpecSubcommand', { subcmd }));
+    return;
+  }
+
+  if (subcmd === 'resume') {
+    try {
+      await session.resumeSpec();
+      host.setAppState({ specMode: true });
+      host.showNotice(t('tui.statusMessages.specResumed'));
+    } catch (error) {
+      host.showError(
+        t('tui.statusMessages.failedToResumeSpecMode', { msg: formatErrorMessage(error) }),
+      );
+    }
+    return;
+  }
+
+  if (subcmd === 'off' && !host.state.appState.specMode) {
+    try {
+      await session.discardSpec();
+      host.showNotice(t('tui.statusMessages.specModeOff'));
+    } catch (error) {
+      host.showError(
+        t('tui.statusMessages.failedToSetSpecMode', { msg: formatErrorMessage(error) }),
+      );
+    }
     return;
   }
 

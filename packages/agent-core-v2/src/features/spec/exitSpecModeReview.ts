@@ -27,6 +27,9 @@ export class ExitSpecModeReview {
     const display = context.execution.display;
     if (display?.kind !== 'spec_review') return undefined;
     if (display.documents.length === 0) return undefined;
+    if (display.preflight === undefined || !display.preflight.ok) {
+      return this.preflightResult(display);
+    }
     return this.toolApproval.requestToolApproval(
       context,
       {
@@ -38,6 +41,22 @@ export class ExitSpecModeReview {
     );
   }
 
+  private preflightResult(display: SpecReviewDisplay): BeforeExecuteDecision {
+    const lines = ['Spec preflight review did not pass. Fix the findings and call ExitSpecMode again.'];
+    const findings = display.preflight?.findings ?? [];
+    for (const finding of findings) {
+      if (finding.severity !== 'blocking') continue;
+      lines.push(`- [${finding.area}] ${finding.finding}`);
+    }
+    if (lines.length === 1) lines.push(`- ${display.preflight?.summary ?? 'preflight review is unavailable'}`);
+    return {
+      veto: {
+        isError: false,
+        output: lines.join('\n'),
+      },
+    };
+  }
+
   private approvalResult(
     result: ApprovalResponse,
     display: SpecReviewDisplay,
@@ -46,13 +65,24 @@ export class ExitSpecModeReview {
       return this.rejectedApprovalResult(result);
     }
 
-    const selected = selectedSpecOption(display.options, result.selectedLabel);
-    this.spec.exit();
+    try {
+      this.spec.approve();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Failed to start the spec-goal run.';
+      return {
+        kind: 'result',
+        result: {
+          isError: true,
+          output: `Failed to start the spec-goal run: ${message}`,
+        },
+      };
+    }
 
     this.telemetry.track2('spec_resolved', {
       outcome: 'approved',
     } as SpecResolvedEvent);
 
+    const selected = selectedSpecOption(display.options, result.selectedLabel);
     const optionPrefix =
       selected === undefined
         ? ''
@@ -61,7 +91,7 @@ export class ExitSpecModeReview {
       kind: 'result',
       result: {
         isError: false,
-        output: `Exited spec mode. ${optionPrefix}Spec saved to: ${display.dir}\n\nWork through ${display.dir}/tasks.md, recording progress in ${display.dir}/progress.md as you go.`,
+        output: `Spec approved. ${optionPrefix}The spec-goal run started at ${display.dir} and continues automatically until independent verification passes.`,
       },
     };
   }

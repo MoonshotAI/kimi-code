@@ -503,6 +503,10 @@ export abstract class SDKRpcClientBase {
 
   abstract setSpecMode(input: SetSessionSpecModeRpcInput): Promise<void>;
 
+  abstract resumeSpec(input: SessionIdRpcInput): Promise<void>;
+
+  abstract discardSpec(input: SessionIdRpcInput): Promise<void>;
+
   abstract setSwarmMode(input: SetSessionSwarmModeRpcInput): Promise<void>;
 
   abstract setHelloWorldMode(input: SetSessionHelloWorldModeRpcInput): Promise<void>;

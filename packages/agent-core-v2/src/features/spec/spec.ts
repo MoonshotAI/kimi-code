@@ -13,7 +13,19 @@ export const SPEC_REQUIRED_FILES = [
   SPEC_TASKS_FILE,
 ] as const;
 
+export const SPEC_REVIEW_FILE = 'spec-review.md';
+export const SPEC_VERIFICATION_FILE = 'verification.md';
+export const SPEC_ACCEPTANCE_REPORT_FILE = 'acceptance-report.md';
+
+export const SPEC_GENERATED_FILES = [
+  SPEC_REVIEW_FILE,
+  SPEC_VERIFICATION_FILE,
+  SPEC_ACCEPTANCE_REPORT_FILE,
+] as const;
+
 export const SPEC_ALL_FILES = [...SPEC_REQUIRED_FILES, SPEC_PROGRESS_FILE] as const;
+
+export const SPEC_CLEANUP_FILES = [...SPEC_ALL_FILES, ...SPEC_GENERATED_FILES] as const;
 
 export type SpecRequiredFile = (typeof SPEC_REQUIRED_FILES)[number];
 
@@ -30,14 +42,45 @@ export interface SpecData {
   readonly stage: SpecStage;
 }
 
+export interface SpecPreflightInput {
+  readonly id: string;
+  readonly draftSha256: string;
+  readonly ok: boolean;
+  readonly summary?: string;
+  readonly reviewerAgentId?: string;
+  readonly report: string;
+}
+
+export interface SpecApprovalPreparation {
+  readonly id: string;
+  readonly revisionKey: string;
+  readonly revisionSha256: string;
+}
+
+export interface SpecVerificationInput {
+  readonly id: string;
+  readonly round: number;
+  readonly ok: boolean;
+  readonly reason: string;
+  readonly missing: readonly string[];
+  readonly report: string;
+}
+
 export interface IAgentSpecService {
   readonly _serviceBrand: undefined;
 
   enter(id?: string): Promise<void>;
+  prepareApproval(id?: string): Promise<SpecApprovalPreparation>;
+  approve(): void;
+  resume(): Promise<void>;
+  discard(): Promise<void>;
   cancel(id?: string): void;
   exit(id?: string): void;
   clear(): Promise<void>;
+  assertContractIntact(): Promise<boolean>;
   recordRevision(data?: SpecData): Promise<void>;
+  recordPreflight(input: SpecPreflightInput): Promise<void>;
+  recordVerification(input: SpecVerificationInput): Promise<void>;
   status(): Promise<SpecData | null>;
   activeSpecDir(): string | null;
 }

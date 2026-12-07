@@ -2242,12 +2242,34 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
       if (!status.active || !status.spec) {
         client.notify({ severity: 'info', title: t('commands.spec.inactive') });
       } else {
-        client.notify({
-          severity: 'info',
-          title: t('commands.spec.statusSummary', {
+        const lines = [
+          t('commands.spec.statusSummary', {
             id: status.spec.id,
             stage: status.spec.stage,
             progress: status.spec.progress,
+          }),
+        ];
+        if (status.run) {
+          lines.push(
+            t('commands.spec.runSummary', {
+              phase: status.run.phase,
+              round: String(status.run.round),
+            }),
+          );
+        }
+        client.notify({ severity: 'info', title: lines.join('\n') });
+      }
+    } else if (arg === 'resume') {
+      const sid = client.activeSessionId.value;
+      if (!sid) return;
+      try {
+        await getKimiWebApi().resumeSessionSpec(sid);
+        client.notify({ severity: 'info', title: t('commands.spec.resumed') });
+      } catch (error) {
+        client.notify({
+          severity: 'warning',
+          title: t('commands.spec.resumeFailed', {
+            msg: error instanceof Error ? error.message : String(error),
           }),
         });
       }

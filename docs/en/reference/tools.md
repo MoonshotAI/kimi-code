@@ -130,7 +130,8 @@ Plan mode is a constrained working state: once entered, `Write` and `Edit` are r
 | Tool | Default Approval | Description |
 | --- | --- | --- |
 | `EnterSpecMode` | Auto-allow | Enter Spec mode |
-| `ExitSpecMode` | Auto-allow (requires user to confirm the spec) | Exit Spec mode and submit the spec |
+| `ExitSpecMode` | Auto-allow (requires user to confirm the spec) | Submit the spec for preflight review and start the spec-goal run |
+| `SpecSubmitForReview` | Auto-allow | Submit the implementation for independent verification during a spec-goal run |
 
 Spec mode agrees a written contract before any code changes. It differs from Plan mode in what it leaves behind: a plan is a per-session scratch file, while a spec is a set of documents written into `specs/<id>/` **inside your repository**, so they are committed with the code and read again by later sessions and teammates.
 
@@ -140,15 +141,17 @@ Spec mode requires three documents, and `ExitSpecMode` is rejected while any of 
 
 - `requirements.md` — what to build: the goal, who it is for, the boundaries, and what is explicitly out of scope.
 - `design.md` — how to build it: the concrete approach, the constraints, and the alternatives rejected.
-- `tasks.md` — how to verify it: work split small enough to finish and to check, each task carrying acceptance criteria.
+- `tasks.md` — how to verify it: work split small enough to finish and to check, each task carrying `Covers:` and `Verify:` / `Pass:` / `Evidence:` / `Report:` acceptance details.
 
 A fourth file, `progress.md`, is a working note that records implementation progress after approval. It is optional and never gates `ExitSpecMode`; it is meant for whoever reads the spec next.
 
 **`EnterSpecMode`** accepts no parameters; upon success it returns workflow guidance and the spec directory path. Entering while spec mode is already active is rejected.
 
-**`ExitSpecMode`** reads the three documents from the spec directory, presents them to the user for approval, then exits Spec mode. Rejecting the review keeps spec mode active so the Agent can revise; "Reject and Exit" deactivates spec mode without approval. The optional `options` parameter works exactly as it does for `ExitPlanMode` — 1–3 alternative approaches the user picks between, with the same uniqueness and reserved-word rules. The selected approach is carried into the Agent's instructions so only that approach is executed.
+**`ExitSpecMode`** validates the acceptance structure, runs an independent draft preflight, and presents the three documents to the user for approval. Blocking preflight findings return to the Agent without showing the approval dialog. Rejecting the review keeps spec mode active so the Agent can revise; "Reject and Exit" deactivates spec mode without approval. The optional `options` parameter works exactly as it does for `ExitPlanMode` — 1–3 alternative approaches the user picks between, with the same uniqueness and reserved-word rules.
 
-In Never Ask mode the spec is submitted without an interactive review; the Agent is told explicitly that the user has not approved it.
+Approval **freezes** the three documents and starts a persistent **spec-goal run**. The run continues automatically across turns while it implements `tasks.md`, recording progress in `progress.md`; it does not stop to ask whether to continue. When the Agent believes every requirement and task is met, it calls `SpecSubmitForReview` with a Markdown acceptance report covering every task id. A fresh, read-only `spec-verifier` re-runs the checks and inspects the repository; only a pass completes the run. A failed verdict returns the missing items and the run continues. `/spec resume` resumes a blocked run after the blocker is cleared; `/spec off` cancels an active run or discards a blocked one.
+
+In Never Ask mode the spec is preflighted and approved without the interactive dialog; the Agent is told explicitly that the user has not approved it, and the autonomous spec-goal run still starts.
 
 ## Goal Mode
 

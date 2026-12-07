@@ -115,11 +115,18 @@ describe('kap-server TUI parity routes', () => {
 
   it('toggles spec_mode and reads GET /api/v1/sessions/:id/spec', async () => {
     const sessionId = await createSession();
-    const initial = await requestJson<{ active: boolean; spec: unknown }>(
+    const initial = await requestJson<{ active: boolean; spec: unknown; run: unknown }>(
       `/api/v1/sessions/${sessionId}/spec`,
     );
     expect(initial.code).toBe(0);
     expect(initial.data.active).toBe(false);
+    expect(initial.data.run).toBeNull();
+
+    const refusedResume = await requestJson<unknown>(
+      `/api/v1/sessions/${sessionId}/spec::resume`,
+      { method: 'POST', body: JSON.stringify({}) },
+    );
+    expect(refusedResume.code).not.toBe(0);
 
     const enter = await requestJson<unknown>(`/api/v1/sessions/${sessionId}/profile`, {
       method: 'POST',

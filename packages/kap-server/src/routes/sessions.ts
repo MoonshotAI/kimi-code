@@ -5,6 +5,7 @@ import {
   IAgentPlanService,
   IAgentProfileService,
   IAgentSpecService,
+  IAgentStateService,
   IAgentFullCompactionService,
   IAgentGoalService,
   IAgentLifecycleService,
@@ -30,6 +31,7 @@ import {
   IEventService,
   IWireService,
   SessionCreated,
+  specRunKey,
   ISessionManager,
   IProjectInstanceManager,
   IProjectService,
@@ -101,6 +103,7 @@ import {
   sessionCancelResponseSchema,
   sessionHelloWorldResponseSchema,
   sessionSpecResponseSchema,
+  type SpecRunWire,
   sessionWarningsResponseSchema,
   startBtwSessionResponseSchema,
   takeoverSessionResponseSchema,
@@ -965,16 +968,7 @@ export function registerSessionsRoutes(
     async (req, reply) => {
       try {
         const agent = await resolveMainAgent(core, req.params.session_id);
-        const spec = await agent.accessor.get(IAgentSpecService).status();
-        reply.send(
-          okEnvelope(
-            {
-              active: spec !== null,
-              spec: spec === null ? null : { ...spec, missing: [...spec.missing] },
-            },
-            req.id,
-          ),
-        );
+        reply.send(okEnvelope(await readSessionSpec(agent), req.id));
       } catch (error) {
         sendMappedError(reply, req, error);
       }
@@ -984,6 +978,35 @@ export function registerSessionsRoutes(
     sessionSpecRoute.path,
     sessionSpecRoute.options,
     sessionSpecRoute.handler as Parameters<SessionRouteHost['get']>[2],
+  );
+
+  const sessionSpecResumeRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/sessions/{session_id}/spec::resume',
+      params: sessionIdParamSchema,
+      success: { data: sessionSpecResponseSchema },
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: { detailsSchema },
+        [ErrorCode.SESSION_NOT_FOUND]: {},
+      },
+      description: 'Resume a blocked spec-goal run for a session',
+      tags: ['sessions'],
+    },
+    async (req, reply) => {
+      try {
+        const agent = await resolveMainAgent(core, req.params.session_id);
+        await agent.accessor.get(IAgentSpecService).resume();
+        reply.send(okEnvelope(await readSessionSpec(agent), req.id));
+      } catch (error) {
+        sendMappedError(reply, req, error);
+      }
+    },
+  );
+  app.post(
+    sessionSpecResumeRoute.path,
+    sessionSpecResumeRoute.options,
+    sessionSpecResumeRoute.handler as Parameters<SessionRouteHost['post']>[2],
   );
 
   const sessionHelloWorldRoute = defineRoute(
@@ -2153,6 +2176,30 @@ function buildValidationEnvelope(
     data: null,
     request_id: requestId,
     details,
+  };
+}
+
+async function readSessionSpec(agent: IAgentScopeHandle) {
+  const spec = await agent.accessor.get(IAgentSpecService).status();
+  const states = agent.accessor.get(IAgentStateService);
+  const run = states.has(specRunKey) ? states.get(specRunKey) : undefined;
+  const wireRun: SpecRunWire | null =
+    run === undefined || run.phase === 'idle'
+      ? null
+      : {
+          phase: run.phase,
+          round: run.round,
+          blockedKind: run.blockedKind,
+          blockedReason: run.blockedReason,
+          lastVerdict:
+            run.lastVerdict === undefined
+              ? undefined
+              : { ...run.lastVerdict, missing: [...run.lastVerdict.missing] },
+        };
+  return {
+    active: spec !== null,
+    spec: spec === null ? null : { ...spec, missing: [...spec.missing] },
+    run: wireRun,
   };
 }
 

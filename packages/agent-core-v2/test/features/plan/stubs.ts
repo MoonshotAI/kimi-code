@@ -2,6 +2,7 @@ import * as posixPath from 'node:path/posix';
 
 import { Event } from '#/_base/event';
 import type { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
+import type { IDraftReviewService } from '#/features/draftReview/draftReview';
 import type { HostFileStat, IHostFileSystem } from '#/os/interface/hostFileSystem';
 import type { Environment, EnvironmentPath, EnvironmentStatus } from '#/environment/environment';
 
@@ -18,6 +19,13 @@ function posixEnvironmentPath(): EnvironmentPath {
     resolve: (...paths) => posixPath.resolve(...paths),
     basename: (path) => posixPath.basename(path),
     dirname: (path) => posixPath.dirname(path),
+  };
+}
+
+export function draftReviewStub(): IDraftReviewService {
+  return {
+    _serviceBrand: undefined,
+    review: async () => ({ ok: true, summary: 'ready', findings: [], checked: [] }),
   };
 }
 

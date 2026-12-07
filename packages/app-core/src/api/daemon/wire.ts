@@ -316,6 +316,10 @@ export interface WireAgentStateFrame extends WireAgentFrameBase {
   permission_mode?: 'manual' | 'yolo' | 'auto';
   plan_mode: boolean;
   spec_mode?: boolean;
+  spec_goal?: {
+    phase: 'implementing' | 'verifying' | 'blocked' | 'complete';
+    round: number;
+  };
   swarm_mode: boolean;
   hello_world_mode?: boolean;
   tower_mode: boolean;

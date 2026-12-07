@@ -67,11 +67,14 @@ export default {
     noMatch: 'No message matches the search.',
   },
   spec: {
-    desc: 'Spec-driven workflow: /spec [on|off|status]',
+    desc: 'Spec-driven workflow: /spec [on|off|resume|status]',
     enabled: 'Entered spec mode.',
     disabled: 'Exited spec mode.',
     inactive: 'Spec mode is not active in this session.',
     statusSummary: 'Spec {id} ({stage}): {progress}',
+    runSummary: 'spec-goal {phase} (round {round})',
+    resumed: 'Spec-goal resumed.',
+    resumeFailed: 'Could not resume spec-goal: {msg}',
     unknownSubcommand: 'Unknown /spec subcommand: {subcmd}',
   },
   helloWorld: {

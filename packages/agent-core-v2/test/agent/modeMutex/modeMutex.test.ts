@@ -21,6 +21,7 @@ import { IAgentPlanService } from '#/features/plan/plan';
 import { PlanModeEnter, planKey } from '#/features/plan/planOps';
 import { IAgentSpecService } from '#/features/spec/spec';
 import { specKey } from '#/features/spec/specOps';
+import { specRunKey } from '#/features/spec/run/specRunOps';
 import { IAgentSuperAgentModeService } from '#/features/superAgent/mode/superAgentMode';
 import { SuperAgentModeEnter } from '#/features/superAgent/mode/superAgentModeOps';
 import { IAgentSwarmService } from '#/features/swarm/agent/swarm';
@@ -67,6 +68,7 @@ describe('AgentModeMutexService', () => {
     state = ix.get(IAgentStateService);
     state.contributeState(planKey);
     state.contributeState(specKey);
+    state.contributeState(specRunKey);
     swarmActive = false;
     helloWorldActive = false;
     towerActive = false;
@@ -319,6 +321,16 @@ describe('AgentModeMutexService', () => {
       await mutex.switchTo('spec');
       expect(state.get(planKey).active).toBe(false);
       expect(state.get(specKey).active).toBe(true);
+    });
+
+    it('refuses another review mode while a spec-goal is running', async () => {
+      await mutex.switchTo('spec');
+      state.set(specRunKey, { phase: 'implementing', round: 0, turns: 1, verifierErrors: 0 });
+
+      await expect(mutex.switchTo('plan')).rejects.toThrow(/spec-goal is running/);
+
+      expect(state.get(specKey).active).toBe(true);
+      expect(planEnter).not.toHaveBeenCalled();
     });
 
     it('evicts an active spec mode when entering plan', async () => {

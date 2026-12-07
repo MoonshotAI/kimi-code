@@ -1367,6 +1367,9 @@ export default {
       taskStopBrief: '停止任务 {{taskId}}：{{description}}',
       goalStartBrief: '启动目标：{{objective}}',
       goalCompletionCriterion: '完成条件：{{criterion}}',
+      preflightPassed: '预审通过：{{summary}}',
+      preflightBlocked: '预审未通过：{{summary}}',
+      preflightFinding: '[{{area}}] {{finding}}',
     },
     dangerPatterns: {
       recursiveDelete: '递归删除',
@@ -2368,6 +2371,8 @@ export default {
       specModeOff: '规格模式：关',
       specModeAlreadyOn: '规格模式已开启',
       specModeAlreadyOff: '规格模式已关闭',
+      specResumed: 'spec-goal 已恢复',
+      failedToResumeSpecMode: '恢复 spec-goal 失败：{{msg}}',
       specModeDidNotEnter: '引擎未进入规格模式',
       specModeDidNotLeave: '引擎未退出规格模式',
       failedToSetSpecMode: '设置规格模式失败：{{msg}}',

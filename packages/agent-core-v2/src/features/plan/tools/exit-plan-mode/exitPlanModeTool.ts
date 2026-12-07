@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto';
+
+import { IDraftReviewService, type DraftReviewVerdict } from '#/features/draftReview/draftReview';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 
 import {
@@ -29,6 +32,24 @@ interface PlanReviewApproval {
   readonly selectedLabel?: string;
 }
 
+function formatPlanPreflightFailure(
+  verdict: DraftReviewVerdict | undefined,
+  error: string | undefined,
+): string {
+  const lines = ['Plan preflight review did not pass. Fix the blocking findings and call ExitPlanMode again.'];
+  if (verdict === undefined) {
+    lines.push(`- ${error ?? 'preflight review is unavailable'}`);
+    return lines.join('\n');
+  }
+  for (const finding of verdict.findings) {
+    if (finding.severity !== 'blocking') continue;
+    lines.push(`- [${finding.area}] ${finding.finding}`);
+    lines.push(`  Required fix: ${finding.requiredFix}`);
+  }
+  if (lines.length === 1) lines.push(`- ${verdict.summary}`);
+  return lines.join('\n');
+}
+
 function planReviewApproval(metadata: unknown): PlanReviewApproval | undefined {
   if (typeof metadata !== 'object' || metadata === null) return undefined;
   const review = (metadata as { planReview?: unknown }).planReview;
@@ -53,7 +74,13 @@ export class ExitPlanModeTool implements IExitPlanModeTool {
   readonly description: string = DESCRIPTION;
   readonly parameters: Record<string, unknown> = toInputJsonSchema(ExitPlanModeInputSchema);
 
-  constructor(@IAgentPlanService private readonly planMode: IAgentPlanService) {}
+  private preflight: DraftReviewVerdict | undefined;
+  private preflightError: string | undefined;
+
+  constructor(
+    @IAgentPlanService private readonly planMode: IAgentPlanService,
+    @IDraftReviewService private readonly draftReview: IDraftReviewService,
+  ) {}
 
   async resolveExecution(args: ExitPlanModeInput): Promise<ToolExecution> {
     return {
@@ -74,14 +101,43 @@ export class ExitPlanModeTool implements IExitPlanModeTool {
       return undefined;
     }
     if (data === null || data.content.trim().length === 0) return undefined;
+    this.preflight = undefined;
+    this.preflightError = undefined;
     try {
       await this.planMode.recordRevision();
     } catch {
     }
+    const draftSha256 = createHash('sha256').update(data.content).digest('hex');
+    try {
+      this.preflight = await this.draftReview.review({
+        kind: 'plan',
+        draft: data.content,
+        draftSha256,
+      });
+    } catch (error) {
+      this.preflightError = error instanceof Error ? error.message : String(error);
+    }
+    const preflight =
+      this.preflight === undefined
+        ? {
+            ok: false,
+            summary: this.preflightError ?? 'preflight review is unavailable',
+            findings: [],
+          }
+        : {
+            ok: this.preflight.ok,
+            summary: this.preflight.summary,
+            findings: this.preflight.findings.map((finding) => ({
+              severity: finding.severity,
+              area: finding.area,
+              finding: finding.finding,
+            })),
+          };
     const display: ToolInputDisplay = {
       kind: 'plan_review',
       plan: data.content,
       path: data.path ?? undefined,
+      preflight,
     };
     if (args.options !== undefined && args.options.length >= 2) {
       display.options = args.options;
@@ -104,6 +160,13 @@ export class ExitPlanModeTool implements IExitPlanModeTool {
 
     const resolvedPlan = await this.resolvePlan();
     if (!resolvedPlan.ok) return resolvedPlan.error;
+
+    if (this.preflight === undefined || !this.preflight.ok) {
+      return {
+        isError: true,
+        output: formatPlanPreflightFailure(this.preflight, this.preflightError),
+      };
+    }
 
     const approval = planReviewApproval(ctx.metadata);
     if (approval === undefined) {

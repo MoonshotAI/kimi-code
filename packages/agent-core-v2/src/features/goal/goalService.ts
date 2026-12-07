@@ -32,6 +32,7 @@ import { TurnEnded } from '#/agent/loop/turnOps';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import type { PermissionMode } from '#/agent/permissionPolicy/types';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import type { BeforeToolExecuteEvent } from '#/agent/toolExecutor/toolHooks';
@@ -48,6 +49,7 @@ import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { ErrorCodes, Error2, toKimiErrorPayload, type KimiErrorPayload } from '#/errors';
 import { GoalInjection, GOAL_WAIT_FOR_GUIDANCE } from '#/features/goal/injection/goalInjection';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
+import { specRunKey } from '#/features/spec/run/specRunOps';
 import {
   IAgentLifecycleService,
   MAIN_AGENT_ID,
@@ -281,6 +283,17 @@ function reminderOf(runtime: AgentActorContext<GoalRuntimeState>) {
   return runtime.get(IAgentReminderService);
 }
 
+function assertNoSpecRun(context: GoalOperationContext): void {
+  const states = context.runtime.get(IAgentStateService);
+  if (!states.has(specRunKey)) return;
+  const run = states.get(specRunKey);
+  if (run.phase !== 'implementing' && run.phase !== 'verifying') return;
+  throw new Error2(
+    ErrorCodes.GOAL_STATUS_INVALID,
+    'A spec-goal run is active. Finish it, or cancel it with /spec off, before starting or resuming a goal.',
+  );
+}
+
 function assertSupportedAgent(context: GoalOperationContext): void {
   if (context.runtime.agent.agentId === MAIN_AGENT_ID) return;
   throw new Error2(
@@ -322,6 +335,7 @@ async function createGoal(
   actor: GoalActor = 'user',
 ): Promise<GoalSnapshot> {
   assertSupportedAgent(context);
+  assertNoSpecRun(context);
   assertGoalDriverAvailable(context);
   const objective = validateObjective(context, input.objective);
   prepareForGoalCreation(context, input.replace === true);
@@ -433,6 +447,7 @@ async function resumeGoal(
   actor: GoalActor = 'user',
 ): Promise<GoalSnapshot> {
   assertSupportedAgent(context);
+  assertNoSpecRun(context);
   const state = requireState(context);
   if (state.status === 'active') return toSnapshot(context, state);
   assertGoalDriverAvailable(context);

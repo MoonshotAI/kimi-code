@@ -2237,6 +2237,10 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return this.http.get<AppSpecStatus>(`/sessions/${encodeURIComponent(sessionId)}/spec`);
   }
 
+  resumeSessionSpec(sessionId: string): Promise<AppSpecStatus> {
+    return this.http.post<AppSpecStatus>(`/sessions/${encodeURIComponent(sessionId)}/spec::resume`, {});
+  }
+
   async getSessionGoalQueue(sessionId: string): Promise<AppUpcomingGoal[]> {
     const data = await this.http.get<WireGoalQueue>(
       `/sessions/${encodeURIComponent(sessionId)}/goal-queue`,

@@ -1,8 +1,18 @@
-import { onUnexpectedError } from '#/_base/errors/unexpectedError';
+import { createHash } from 'node:crypto';
+
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import type { SpecSubmittedEvent } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { IAgentSpecService, SPEC_REQUIRED_FILES, type SpecData } from '#/features/spec/spec';
+import { IDraftReviewService, type DraftReviewVerdict } from '#/features/draftReview/draftReview';
+import {
+  IAgentSpecService,
+  SPEC_REQUIREMENTS_FILE,
+  SPEC_REQUIRED_FILES,
+  SPEC_TASKS_FILE,
+  type SpecData,
+} from '#/features/spec/spec';
+import { validateSpecAcceptance, type SpecAcceptanceIssue } from '#/features/spec/run/specAcceptanceLint';
+import { specRevisionBytes } from '#/features/spec/specRevision';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import {
   RepoMutations,
@@ -24,33 +34,38 @@ export class ExitSpecModeTool implements IExitSpecModeTool {
   readonly description: string = DESCRIPTION;
   readonly parameters: Record<string, unknown> = toInputJsonSchema(ExitSpecModeInputSchema);
 
-  private revisionError: Error | undefined;
+  private acceptanceIssues: readonly SpecAcceptanceIssue[] = [];
+  private preflight: DraftReviewVerdict | undefined;
+  private preflightError: string | undefined;
+  private preparationError: string | undefined;
+  private preflightCache:
+    | { readonly draftSha256: string; readonly verdict: DraftReviewVerdict }
+    | undefined;
 
   constructor(
     @IAgentSpecService private readonly spec: IAgentSpecService,
     @IAgentPermissionModeService private readonly permissionMode: IAgentPermissionModeService,
     @ITelemetryService private readonly telemetry: ITelemetryService,
+    @IDraftReviewService private readonly draftReview: IDraftReviewService,
   ) {}
-
-  private takeRevisionWarning(): string {
-    const error = this.revisionError;
-    if (error === undefined) return '';
-    this.revisionError = undefined;
-    return `\n\nWarning: this revision could not be snapshotted (${error.message}) — it will not appear in history.`;
-  }
 
   async resolveExecution(args: ExitSpecModeInput): Promise<ToolExecution> {
     return {
       description: 'Presenting spec and exiting spec mode',
       display: await this.resolveSpecReviewDisplay(args),
       approvalRule: this.name,
-      execute: () => this.execution(args),
+      execute: (_ctx) => this.execution(args),
     };
   }
 
   private async resolveSpecReviewDisplay(
     args: ExitSpecModeInput,
   ): Promise<ToolInputDisplay | undefined> {
+    this.acceptanceIssues = [];
+    this.preflight = undefined;
+    this.preflightError = undefined;
+    this.preparationError = undefined;
+
     let data: SpecData | null;
     try {
       data = await this.spec.status();
@@ -58,13 +73,62 @@ export class ExitSpecModeTool implements IExitSpecModeTool {
       return undefined;
     }
     if (data === null || !data.complete) return undefined;
+
+    this.acceptanceIssues = validateSpecAcceptance(
+      data.files[SPEC_TASKS_FILE] ?? '',
+      data.files[SPEC_REQUIREMENTS_FILE] ?? '',
+    );
+    if (this.acceptanceIssues.length > 0) return undefined;
+
+    const draftSha256 = createHash('sha256').update(specRevisionBytes(data.files)).digest('hex');
     try {
-      await this.spec.recordRevision(data);
-      this.revisionError = undefined;
+      if (this.preflightCache?.draftSha256 !== draftSha256) {
+        const verdict = await this.draftReview.review({
+          kind: 'spec',
+          draft: specRevisionBytes(data.files).toString('utf8'),
+          draftSha256,
+        });
+        await this.spec.recordPreflight({
+          id: data.id,
+          draftSha256,
+          ok: verdict.ok,
+          summary: verdict.summary,
+          report: formatPreflightReport(draftSha256, verdict),
+        });
+        this.preflightCache = { draftSha256, verdict };
+      }
+      this.preflight = this.preflightCache?.verdict;
     } catch (error) {
-      onUnexpectedError(error);
-      this.revisionError = error instanceof Error ? error : new Error(String(error));
+      this.preflightError = error instanceof Error ? error.message : String(error);
     }
+
+    if (this.preflight?.ok === true) {
+      try {
+        await this.spec.prepareApproval(data.id);
+      } catch (error) {
+        this.preparationError = error instanceof Error ? error.message : String(error);
+        this.preflightError = this.preparationError;
+        this.preflight = undefined;
+      }
+    }
+
+    const preflight =
+      this.preflight === undefined
+        ? {
+            ok: false,
+            summary: this.preflightError ?? 'preflight review is unavailable',
+            findings: [],
+          }
+        : {
+            ok: this.preflight.ok,
+            summary: this.preflight.summary,
+            findings: this.preflight.findings.map((finding) => ({
+              severity: finding.severity,
+              area: finding.area,
+              finding: finding.finding,
+            })),
+          };
+
     const display: ToolInputDisplay = {
       kind: 'spec_review',
       dir: data.dir,
@@ -72,6 +136,7 @@ export class ExitSpecModeTool implements IExitSpecModeTool {
         name,
         content: data.files[name] ?? '',
       })),
+      preflight,
     };
     if (args.options !== undefined && args.options.length >= 2) {
       display.options = args.options;
@@ -96,36 +161,110 @@ export class ExitSpecModeTool implements IExitSpecModeTool {
       };
     }
 
+    if (this.acceptanceIssues.length > 0) {
+      return {
+        isError: true,
+        output: formatAcceptanceIssues(this.acceptanceIssues),
+      };
+    }
+
+    if (this.preflight === undefined) {
+      return {
+        isError: true,
+        output: `Spec preflight review did not pass: ${this.preflightError ?? 'review unavailable'}. Fix the draft and call ExitSpecMode again.`,
+      };
+    }
+
+    if (!this.preflight.ok) {
+      return {
+        isError: true,
+        output: formatPreflightFailure(this.preflight),
+      };
+    }
+
+    if (this.preparationError !== undefined) {
+      return {
+        isError: true,
+        output: `The spec cannot be approved: ${this.preparationError}`,
+      };
+    }
+
     this.telemetry.track2('spec_submitted', {
       file_count: SPEC_REQUIRED_FILES.filter((name) => (status.files[name] ?? '').trim().length > 0)
         .length,
     } as SpecSubmittedEvent);
 
-    const failed = this.exitSpecMode();
+    const failed = this.approveSpec();
     if (failed !== undefined) return failed;
 
     if (this.permissionMode.mode === 'auto') {
       this.telemetry.track2('spec_resolved', { outcome: 'approved_without_review' });
       return {
         isError: false,
-        output: `Exited spec mode. Spec saved to: ${status.dir} — work through ${status.dir}/tasks.md, recording progress in ${status.dir}/progress.md as you go.\nNote: this spec was auto-approved without user review — the user has NOT explicitly approved it. Follow the user's original instructions on whether to proceed with execution; if they asked you to stop, wait, or only summarize, do not start executing.${this.takeRevisionWarning()}`,
+        output: `Spec approved without user review. The spec-goal run started at ${status.dir} and continues automatically until independent verification passes.\nNote: the user has NOT explicitly approved this spec. Follow the user's original instructions on whether to proceed; if they asked you to stop, wait, or only summarize, do not start executing.`,
       };
     }
 
     this.telemetry.track2('spec_resolved', { outcome: 'approved' });
     return {
       isError: false,
-      output: `Exited spec mode. Spec saved to: ${status.dir}\n\nWork through ${status.dir}/tasks.md, recording progress in ${status.dir}/progress.md as you go.${this.takeRevisionWarning()}`,
+      output: `Spec approved. The spec-goal run started at ${status.dir} and continues automatically until independent verification passes.`,
     };
   }
 
-  private exitSpecMode(): ExecutableToolResult | undefined {
+  private approveSpec(): ExecutableToolResult | undefined {
     try {
-      this.spec.exit();
+      this.spec.approve();
       return undefined;
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Failed to exit spec mode.';
-      return { isError: true, output: `Failed to exit spec mode: ${message}` };
+      const message = error instanceof Error ? error.message : 'Failed to start the spec-goal run.';
+      return { isError: true, output: `Failed to start the spec-goal run: ${message}` };
     }
   }
+}
+
+function formatAcceptanceIssues(issues: readonly SpecAcceptanceIssue[]): string {
+  const lines = [
+    'The spec cannot be approved: tasks.md does not meet the acceptance format.',
+    'Every task needs a Covers: line and Verify:, Pass:, Evidence:, Report: fields.',
+  ];
+  for (const issue of issues) lines.push(`- ${issue.taskId}: ${issue.message}`);
+  return lines.join('\n');
+}
+
+function formatPreflightFailure(verdict: DraftReviewVerdict): string {
+  const lines = ['Spec preflight review did not pass. Fix the blocking findings and try again.'];
+  for (const finding of verdict.findings) {
+    if (finding.severity !== 'blocking') continue;
+    lines.push(`- [${finding.area}] ${finding.finding}`);
+    lines.push(`  Required fix: ${finding.requiredFix}`);
+  }
+  if (lines.length === 1) lines.push(`- ${verdict.summary}`);
+  return lines.join('\n');
+}
+
+function formatPreflightReport(draftSha256: string, verdict: DraftReviewVerdict): string {
+  const lines = [
+    '# Spec Preflight Review',
+    '',
+    `- draft sha256: ${draftSha256}`,
+    `- verdict: ${verdict.ok ? 'passed' : 'blocked'}`,
+    `- summary: ${verdict.summary}`,
+    '',
+    '## Findings',
+    '',
+  ];
+  if (verdict.findings.length === 0) {
+    lines.push('(none)');
+  } else {
+    for (const finding of verdict.findings) {
+      lines.push(
+        `- [${finding.severity}] ${finding.area}: ${finding.finding} (required fix: ${finding.requiredFix})`,
+      );
+    }
+  }
+  lines.push('', '## Checked', '');
+  if (verdict.checked.length === 0) lines.push('(none)');
+  else for (const item of verdict.checked) lines.push(`- ${item}`);
+  return `${lines.join('\n')}\n`;
 }

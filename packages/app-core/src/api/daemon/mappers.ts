@@ -410,6 +410,7 @@ export function toAppAgentState(frame: WireAgentStateFrame): AppAgentState {
     permissionMode: frame.permission_mode,
     planMode: frame.plan_mode,
     specMode: frame.spec_mode,
+    specGoal: frame.spec_goal,
     swarmMode: frame.swarm_mode,
     helloWorldMode: frame.hello_world_mode,
     towerMode: frame.tower_mode,

@@ -10,6 +10,23 @@ import type { ITelemetryService } from '#/app/telemetry/telemetry';
 
 import type { IAgentPlanService } from './plan';
 
+function planPreflightResult(
+  display: Extract<NonNullable<ResolvedToolExecutionHookContext['execution']['display']>, { kind: 'plan_review' }>,
+): BeforeExecuteDecision {
+  const lines = ['Plan preflight review did not pass. Fix the findings and call ExitPlanMode again.'];
+  const preflight = display.preflight;
+  if (preflight === undefined) {
+    lines.push('- preflight review is unavailable');
+  } else {
+    for (const finding of preflight.findings) {
+      if (finding.severity !== 'blocking') continue;
+      lines.push(`- [${finding.area}] ${finding.finding}`);
+    }
+    if (lines.length === 1) lines.push(`- ${preflight.summary}`);
+  }
+  return { veto: { isError: false, output: lines.join('\n') } };
+}
+
 const PLAN_REVIEW_NON_INTERACTIVE_MESSAGE =
   'Nobody can review this plan in a non-interactive run, so plan mode stays active for the rest of this run and you cannot edit files other than the plan file.';
 
@@ -26,6 +43,9 @@ export class ExitPlanModeReview {
     const display = context.execution.display;
     if (display?.kind !== 'plan_review') return undefined;
     if (display.plan.trim().length === 0) return undefined;
+    if (display.preflight === undefined || !display.preflight.ok) {
+      return planPreflightResult(display);
+    }
     this.trackPlanTelemetry('plan_submitted', {
       has_options: display.options !== undefined && display.options.length >= 2,
     });

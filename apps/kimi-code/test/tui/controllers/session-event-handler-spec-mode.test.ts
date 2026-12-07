@@ -66,6 +66,32 @@ describe('spec mode status updates', () => {
     );
   });
 
+  it('applies the spec-goal phase and round', () => {
+    const { handler, host } = makeHarness();
+
+    handler.handleEvent(
+      statusUpdate({ specMode: true, specGoal: { phase: 'verifying', round: 2 } }),
+      mock(),
+    );
+
+    expect(host.setAppState).toHaveBeenCalledWith(
+      expect.objectContaining({
+        specMode: true,
+        specGoal: { phase: 'verifying', round: 2 },
+      }),
+    );
+  });
+
+  it('clears the spec-goal phase when spec mode is left', () => {
+    const { handler, host } = makeHarness();
+
+    handler.handleEvent(statusUpdate({ specMode: false }), mock());
+
+    expect(host.setAppState).toHaveBeenCalledWith(
+      expect.objectContaining({ specGoal: undefined }),
+    );
+  });
+
   it('does not touch the stage when spec mode is entered', () => {
     const { handler, host } = makeHarness();
 

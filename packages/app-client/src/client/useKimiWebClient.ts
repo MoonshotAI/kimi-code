@@ -600,6 +600,14 @@ function applyMainAgentState(sessionId: string, state: AppAgentState): void {
   if (state.specMode !== undefined) {
     modeStore().specModeBySession = { ...modeStore().specModeBySession, [sessionId]: state.specMode };
   }
+  if (state.specGoal !== undefined) {
+    modeStore().specGoalBySession = { ...modeStore().specGoalBySession, [sessionId]: state.specGoal };
+  }
+  if (state.specMode === false) {
+    const next = { ...modeStore().specGoalBySession };
+    delete next[sessionId];
+    modeStore().specGoalBySession = next;
+  }
   if (state.helloWorldMode !== undefined) {
     modeStore().helloWorldModeBySession = {
       ...modeStore().helloWorldModeBySession,
@@ -3671,6 +3679,7 @@ export function useKimiWebClient() {
     planMode,
     planArmed,
     specMode: computed(() => modeStore().specMode),
+    specGoal: computed(() => modeStore().specGoal),
     swarmMode,
     helloWorldMode: computed(() => modeStore().helloWorldMode),
     towerMode,

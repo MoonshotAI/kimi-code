@@ -72,7 +72,7 @@ Operation data lives in `.git/kimi-operation-log` inside the repository. By defa
 | `/auto` | — | Open the permission mode list with Never Ask preselected; press `Enter` to confirm. In this mode, everything runs and is decided automatically; only plans in Plan mode wait for your review | Yes |
 | `/plan [on\|off]` | — | Toggle Plan mode. Without arguments, flips the current state; explicitly passing `on`/`off` forces the setting. Simply toggling does not create an empty plan file | Yes |
 | `/plan clear` | — | Clear the current plan | No |
-| `/spec [on\|off]` | — | Toggle Spec mode. Without arguments, flips the current state; explicitly passing `on`/`off` forces the setting. Unlike Plan mode, a spec is written into your repository as a long-lived artifact — see [Built-in Tools](./tools.md#spec-mode) | No |
+| `/spec [on\|off\|resume]` | — | Toggle Spec mode. Without arguments, flips the current state; `on`/`off` force the setting; `off` also discards a blocked spec-goal; `resume` continues a blocked spec-goal after the blocker is cleared. Unlike Plan mode, a spec is written into your repository as a long-lived artifact — see [Built-in Tools](./tools.md#spec-mode) | No |
 | `/effort` | `/thinking` | Switch the thinking effort | Yes |
 | `/workflow <name> [<args>...]` | — | Run or manage workflows (list, status, cancel, or run by name) | Yes |
 | `/swarm on\|off` | — | Turn swarm mode on or off without sending a prompt. `AgentSwarm` only runs while swarm mode is on. | No |

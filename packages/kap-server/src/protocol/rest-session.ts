@@ -605,9 +605,42 @@ export const specDataSchema = z.object({
 });
 export type SpecDataWire = z.infer<typeof specDataSchema>;
 
+export const specRunPhaseSchema = z.enum([
+  'implementing',
+  'verifying',
+  'complete',
+  'blocked',
+  'cancelled',
+]);
+
+export const specBlockedKindSchema = z.enum([
+  'budget',
+  'verifier_error',
+  'contract_tamper',
+  'spec_defect',
+  'impossible',
+  'other',
+]);
+
+export const specRunWireSchema = z.object({
+  phase: specRunPhaseSchema,
+  round: z.number(),
+  blockedKind: specBlockedKindSchema.optional(),
+  blockedReason: z.string().optional(),
+  lastVerdict: z
+    .object({
+      ok: z.boolean(),
+      reason: z.string(),
+      missing: z.array(z.string()),
+    })
+    .optional(),
+});
+export type SpecRunWire = z.infer<typeof specRunWireSchema>;
+
 export const sessionSpecResponseSchema = z.object({
   active: z.boolean(),
   spec: specDataSchema.nullable(),
+  run: specRunWireSchema.nullable(),
 });
 export type SessionSpecResponse = z.infer<typeof sessionSpecResponseSchema>;
 

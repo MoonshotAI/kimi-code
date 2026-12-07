@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { randomUUID } from 'node:crypto';
 
-import { join } from 'pathe';
+import { basename, join } from 'pathe';
 
 import { Service } from '#/_base/di/service';
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
@@ -17,6 +17,7 @@ import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import type { BeforeToolExecuteEvent } from '#/agent/toolExecutor/toolHooks';
 import { ContextUndone } from '#/agent/undo/undoService';
 import { AgentStatusUpdated } from '#/agent/usage/usageEvents';
+import { IConfigService } from '#/app/config/config';
 import { IEventBus } from '#/app/event/eventBus';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { Error2 } from '#/errors';
@@ -24,6 +25,7 @@ import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { IBlobStore } from '#/persistence/interface/blobStore';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
+import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { isWithinDirectoryResolved } from '#/tool/path-access';
 import type { ToolFileAccess } from '#/tool/toolContract';
@@ -33,13 +35,32 @@ import { ExitSpecModeReview } from './exitSpecModeReview';
 import { SpecModeInjection } from './injection/specModeInjection';
 import {
   IAgentSpecService,
-  SPEC_ALL_FILES,
+  SPEC_CLEANUP_FILES,
   SPEC_DIR_NAME,
+  SPEC_GENERATED_FILES,
   SPEC_PROGRESS_FILE,
   SPEC_REQUIRED_FILES,
+  SPEC_REQUIREMENTS_FILE,
+  SPEC_REVIEW_FILE,
+  SPEC_TASKS_FILE,
+  SPEC_VERIFICATION_FILE,
+  type SpecApprovalPreparation,
   type SpecData,
+  type SpecPreflightInput,
   type SpecStage,
+  type SpecVerificationInput,
 } from './spec';
+import { resolveSpecRunConfig } from './configSection';
+import { validateSpecAcceptance } from './run/specAcceptanceLint';
+import {
+  SpecPreflightReviewed,
+  SpecRunCancelled,
+  SpecRunResumed,
+  SpecRunStarted,
+  SpecRunVerified,
+  specRunKey,
+} from './run/specRunOps';
+import { specRevisionBytes, specRevisionSha256 } from './specRevision';
 import { SpecModeCancel, SpecModeEnter, SpecModeExit, SpecRevision, specKey } from './specOps';
 
 export class AgentSpecService extends Service implements IAgentSpecService {
@@ -47,6 +68,7 @@ export class AgentSpecService extends Service implements IAgentSpecService {
 
   private readonly review: ExitSpecModeReview;
   private readonly writeDenied: string;
+  private pendingApproval: SpecApprovalPreparation | undefined;
 
   constructor(
     @IHostFileSystem private readonly hostFs: IHostFileSystem,
@@ -62,10 +84,12 @@ export class AgentSpecService extends Service implements IAgentSpecService {
     @IAgentStateService private readonly agentState: IAgentStateService,
     @IAgentContextMemoryService private readonly context: IAgentContextMemoryService,
     @IAgentReminderService reminder: IAgentReminderService,
+    @IConfigService private readonly configService: IConfigService,
   ) {
     super();
     this.review = new ExitSpecModeReview(this, this.toolApproval, this.telemetry);
     this.agentState.contributeState(specKey);
+    this.agentState.contributeState(specRunKey);
     this.writeDenied =
       'Spec mode is active. You may only write inside the current spec directory. ' +
       'Call ExitSpecMode to exit spec mode before editing other files.';
@@ -78,6 +102,7 @@ export class AgentSpecService extends Service implements IAgentSpecService {
     );
     this._register(
       eventBus.subscribe(ContextUndone, () => {
+        this.cancelRun('undo');
         this.restoreTelemetryMode();
         void this.dispatcher
           .dispatch(
@@ -129,7 +154,139 @@ export class AgentSpecService extends Service implements IAgentSpecService {
     }
   }
 
+  async prepareApproval(id?: string): Promise<SpecApprovalPreparation> {
+    if (this.agentCtx.agentId !== MAIN_AGENT_ID) {
+      throw new Error2(SpecErrors.codes.SPEC_MODE_INVALID, 'Spec-goal is only supported on the main agent');
+    }
+    const status = await this.status();
+    if (status === null) {
+      throw new Error2(SpecErrors.codes.SPEC_MODE_INVALID, 'No active spec to approve');
+    }
+    if (id !== undefined && id !== status.id) {
+      throw new Error2(SpecErrors.codes.SPEC_MODE_INVALID, 'The active spec does not match the approved id');
+    }
+    if (!status.complete) {
+      throw new Error2(SpecErrors.codes.SPEC_INCOMPLETE, 'The spec is incomplete');
+    }
+    const issues = validateSpecAcceptance(
+      status.files[SPEC_TASKS_FILE] ?? '',
+      status.files[SPEC_REQUIREMENTS_FILE] ?? '',
+    );
+    if (issues.length > 0) {
+      throw new Error2(
+        SpecErrors.codes.SPEC_INCOMPLETE,
+        `tasks.md acceptance is invalid: ${issues.map((issue) => `${issue.taskId}: ${issue.message}`).join('; ')}`,
+      );
+    }
+    const draftSha256 = specRevisionSha256(status.files);
+    const run = this.agentState.get(specRunKey);
+    if (
+      run.preflight === undefined ||
+      !run.preflight.ok ||
+      run.preflight.draftSha256 !== draftSha256
+    ) {
+      throw new Error2(SpecErrors.codes.SPEC_MODE_INVALID, 'Spec preflight review is missing or stale');
+    }
+
+    await this.recordRevision(status);
+    const version = this.agentState.get(specKey).revisionCount?.[status.id];
+    if (version === undefined) {
+      throw new Error2(SpecErrors.codes.SPEC_MODE_INVALID, 'Failed to snapshot the approved spec');
+    }
+    this.pendingApproval = {
+      id: status.id,
+      revisionKey: `spec/${status.id}/v${String(version)}.md`,
+      revisionSha256: draftSha256,
+    };
+    return this.pendingApproval;
+  }
+
+  approve(): void {
+    const approval = this.pendingApproval;
+    if (approval === undefined) {
+      throw new Error2(SpecErrors.codes.SPEC_MODE_INVALID, 'Spec approval was not prepared');
+    }
+    this.pendingApproval = undefined;
+    void this.dispatcher
+      .dispatch(
+        new SpecRunStarted({
+          agentId: this.agentCtx.agentId,
+          id: approval.id,
+          revisionKey: approval.revisionKey,
+          revisionSha256: approval.revisionSha256,
+        }),
+      )
+      .catch(onUnexpectedError);
+  }
+
+  async resume(): Promise<void> {
+    if (this.agentCtx.agentId !== MAIN_AGENT_ID) {
+      throw new Error2(SpecErrors.codes.SPEC_MODE_INVALID, 'Spec-goal is only supported on the main agent');
+    }
+    const run = this.agentState.get(specRunKey);
+    if (run.phase !== 'blocked' || run.specId === undefined) {
+      throw new Error2(SpecErrors.codes.SPEC_MODE_INVALID, 'No blocked spec-goal to resume');
+    }
+    const active = this.agentState.get(specKey);
+    if (active.active && active.id !== run.specId) {
+      throw new Error2(SpecErrors.codes.SPEC_MODE_INVALID, 'Another spec is active');
+    }
+    if (run.preflight === undefined || !run.preflight.ok || run.preflight.draftSha256 !== run.revisionSha256) {
+      throw new Error2(SpecErrors.codes.SPEC_MODE_INVALID, 'The approved preflight no longer matches the frozen spec');
+    }
+    if (!(await this.assertContractIntact())) {
+      throw new Error2(SpecErrors.codes.SPEC_WRITE_DENIED, 'Restore the frozen spec to the approved revision before resuming');
+    }
+    if (run.blockedKind === 'spec_defect') {
+      throw new Error2(SpecErrors.codes.SPEC_MODE_INVALID, 'The spec has a defect; discard it and create a new spec');
+    }
+    const config = resolveSpecRunConfig(this.configService);
+    if (run.blockedKind === 'budget') {
+      if (config.maxTurns > 0 && run.turns >= config.maxTurns) {
+        throw new Error2(SpecErrors.codes.SPEC_MODE_INVALID, `Raise spec.run.maxTurns above ${String(run.turns)} before resuming`);
+      }
+      if (config.maxVerificationRounds > 0 && run.round >= config.maxVerificationRounds) {
+        throw new Error2(
+          SpecErrors.codes.SPEC_MODE_INVALID,
+          `Raise spec.run.maxVerificationRounds above ${String(run.round)} before resuming`,
+        );
+      }
+    }
+    if (!active.active) await this.enter(run.specId);
+    await this.dispatcher.dispatch(
+      new SpecRunResumed({ agentId: this.agentCtx.agentId, id: run.specId }),
+    );
+  }
+
+  async discard(): Promise<void> {
+    const run = this.agentState.get(specRunKey);
+    if (run.phase !== 'blocked' || run.specId === undefined) return;
+    await this.dispatcher.dispatch(
+      new SpecRunCancelled({ agentId: this.agentCtx.agentId, id: run.specId, reason: 'discarded' }),
+    );
+  }
+
+  async assertContractIntact(): Promise<boolean> {
+    const run = this.agentState.get(specRunKey);
+    if (run.specId === undefined || run.revisionSha256 === undefined) return false;
+    const dir = this.specDirPathFor(run.specId);
+    const files: Record<string, string> = {};
+    for (const name of SPEC_REQUIRED_FILES) {
+      files[name] = await this.readSpecFile(dir, name);
+    }
+    return specRevisionSha256(files) === run.revisionSha256;
+  }
+
+  private cancelRun(reason: string): void {
+    const run = this.agentState.get(specRunKey);
+    if (run.phase !== 'implementing' && run.phase !== 'verifying') return;
+    if (run.specId === undefined) return;
+    void this.dispatcher
+      .dispatch(new SpecRunCancelled({ agentId: this.agentCtx.agentId, id: run.specId, reason }))
+      .catch(onUnexpectedError);
+  }
   cancel(id?: string): void {
+    this.cancelRun('cancel');
     void this.dispatcher
       .dispatch(new SpecModeCancel({ agentId: this.agentCtx.agentId, id }))
       .catch(onUnexpectedError);
@@ -137,6 +294,7 @@ export class AgentSpecService extends Service implements IAgentSpecService {
   }
 
   exit(id?: string): void {
+    this.cancelRun('exit');
     void this.dispatcher
       .dispatch(new SpecModeExit({ agentId: this.agentCtx.agentId, id }))
       .catch(onUnexpectedError);
@@ -146,7 +304,7 @@ export class AgentSpecService extends Service implements IAgentSpecService {
   async clear(): Promise<void> {
     const dir = this.activeSpecDir();
     if (dir === null) return;
-    for (const name of SPEC_ALL_FILES) {
+    for (const name of SPEC_CLEANUP_FILES) {
       try {
         await this.hostFs.remove(join(dir, name));
       } catch {}
@@ -159,11 +317,7 @@ export class AgentSpecService extends Service implements IAgentSpecService {
     const id = state.id;
     const current = data ?? (await this.documentData(id));
     if (current === null) return;
-    const parts: string[] = [];
-    for (const name of SPEC_REQUIRED_FILES) {
-      parts.push(`# ${name}\n\n${current.files[name] ?? ''}`);
-    }
-    const bytes = Buffer.from(parts.join('\n\n'), 'utf8');
+    const bytes = specRevisionBytes(current.files);
     const version = (state.revisionCount?.[id] ?? 0) + 1;
     const key = `spec/${id}/v${version}.md`;
     await this.blobs.put(this.agentCtx.scope(), key, bytes);
@@ -175,6 +329,42 @@ export class AgentSpecService extends Service implements IAgentSpecService {
         key,
         sha256: createHash('sha256').update(bytes).digest('hex'),
         bytes: bytes.byteLength,
+      }),
+    );
+  }
+
+  async recordPreflight(input: SpecPreflightInput): Promise<void> {
+    const dir = this.specDirPathFor(input.id);
+    await this.hostFs.writeText(join(dir, SPEC_REVIEW_FILE), input.report);
+    await this.dispatcher.dispatch(
+      new SpecPreflightReviewed({
+        agentId: this.agentCtx.agentId,
+        id: input.id,
+        draftSha256: input.draftSha256,
+        ok: input.ok,
+        at: Date.now(),
+        reviewerAgentId: input.reviewerAgentId,
+        summary: input.summary,
+      }),
+    );
+  }
+
+  async recordVerification(input: SpecVerificationInput): Promise<void> {
+    const dir = this.specDirPathFor(input.id);
+    const bytes = Buffer.from(input.report, 'utf8');
+    const reportKey = `spec/${input.id}/verify/v${String(input.round)}.md`;
+    await this.hostFs.writeText(join(dir, SPEC_VERIFICATION_FILE), input.report);
+    await this.blobs.put(this.agentCtx.scope(), reportKey, bytes);
+    await this.dispatcher.dispatch(
+      new SpecRunVerified({
+        agentId: this.agentCtx.agentId,
+        id: input.id,
+        round: input.round,
+        ok: input.ok,
+        reason: input.reason,
+        missing: input.missing,
+        reportKey,
+        reportSha256: createHash('sha256').update(bytes).digest('hex'),
       }),
     );
   }
@@ -221,6 +411,12 @@ export class AgentSpecService extends Service implements IAgentSpecService {
     const dir = this.activeSpecDir();
     if (dir === null) return;
 
+    const run = this.agentState.get(specRunKey);
+    if (run.phase === 'implementing' || run.phase === 'verifying') {
+      this.guardRunToolExecution(event, dir);
+      return;
+    }
+
     const toolName = event.toolCall.name;
     if (toolName === 'ExitSpecMode') {
       if (this.modeService.mode !== 'auto') {
@@ -264,6 +460,65 @@ export class AgentSpecService extends Service implements IAgentSpecService {
         );
         if (contained !== true) {
           return { veto: denyToolExecution(this.toolApproval.formatDenyMessage(this.writeDenied)) };
+        }
+      }
+      return { executionMetadata: undefined };
+    });
+  }
+
+  private guardRunToolExecution(event: BeforeToolExecuteEvent, dir: string): void {
+    const toolName = event.toolCall.name;
+    if (toolName === 'ExitSpecMode') {
+      event.veto(
+        denyToolExecution(
+          this.toolApproval.formatDenyMessage(
+            'This spec is already approved. The run ends when independent verification passes, or when the user cancels it.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    if (toolName === 'CronCreate' || toolName === 'CronDelete') {
+      event.veto(
+        denyToolExecution(
+          this.toolApproval.formatDenyMessage(
+            `${toolName} is not available during a spec-goal run.`,
+          ),
+        ),
+      );
+      return;
+    }
+
+    if (toolName === 'TaskStop') return;
+
+    const accesses = event.execution.accesses ?? [];
+    const writes = accesses.filter(
+      (access): access is ToolFileAccess =>
+        access.kind === 'file' &&
+        (access.operation === 'write' || access.operation === 'readwrite'),
+    );
+    if (writes.length === 0) return;
+
+    const frozen = new Set<string>([...SPEC_REQUIRED_FILES, ...SPEC_GENERATED_FILES]);
+    event.waitUntil(async () => {
+      for (const access of writes) {
+        const name = basename(access.path);
+        if (!frozen.has(name)) continue;
+        const contained = await isWithinDirectoryResolved(
+          access.path,
+          dir,
+          this.hostFs,
+          pathClassFor(),
+        );
+        if (contained === true) {
+          return {
+            veto: denyToolExecution(
+              this.toolApproval.formatDenyMessage(
+                `${name} is frozen after spec approval. Write only progress.md, or cancel the run with /spec off.`,
+              ),
+            ),
+          };
         }
       }
       return { executionMetadata: undefined };

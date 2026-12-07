@@ -698,8 +698,16 @@ export class FooterComponent implements Component {
     }
     if (state.towerMode) modes.push(chalk.hex(colors.accent).bold('tower'));
     if (state.specMode) {
-      const stage = state.specStage;
-      modes.push(chalk.hex(colors.accent).bold(stage === undefined ? 'spec' : `spec:${stage}`));
+      const goal = state.specGoal;
+      if (goal !== undefined) {
+        const round = goal.phase === 'verifying' ? ` ${String(goal.round)}` : '';
+        modes.push(
+          chalk.hex(colors.accent).bold(`spec-goal:${goal.phase}${round}`),
+        );
+      } else {
+        const stage = state.specStage;
+        modes.push(chalk.hex(colors.accent).bold(stage === undefined ? 'spec' : `spec:${stage}`));
+      }
     }
     if (modes.length > 0) slots['mode'] = [modes.join(' ')];
 

@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { IAgentSpecRunService } from '#/features/spec/run/specRun';
+import { ISpecVerifierService } from '#/features/spec/run/specVerifier';
 import { IAgentSpecService } from '#/features/spec/spec';
 
 import { runWillBeginStepHooks, type StubLoop } from '../../../agent/loop/stubs';
@@ -47,6 +49,16 @@ function appendAssistantTurn(
 }
 
 describe('SpecModeInjection reminder variants', () => {
+  it('resolves the spec-goal run and verifier services', async () => {
+    const resolved = createTestAgent(execEnvServices({ hostFs: createFakeHostFs() }));
+    try {
+      expect(resolved.get(IAgentSpecRunService)).toBeDefined();
+      expect(resolved.get(ISpecVerifierService)).toBeDefined();
+    } finally {
+      await resolved.dispose();
+    }
+  });
+
   let ctx: TestAgentContext;
   let context: IAgentContextMemoryService;
   let spec: IAgentSpecService;

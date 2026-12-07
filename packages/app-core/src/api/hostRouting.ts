@@ -29,6 +29,7 @@ const ROUTES = {
   getSession: 'session',
   updateSession: 'session',
   getSessionSpec: 'session',
+  resumeSessionSpec: 'session',
   getSessionGoalQueue: 'session',
   appendSessionGoalQueueItem: 'session',
   updateSessionGoalQueueItem: 'session',

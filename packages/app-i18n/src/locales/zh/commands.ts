@@ -67,11 +67,14 @@ export default {
     noMatch: '没有匹配搜索的消息。',
   },
   spec: {
-    desc: 'Spec 驱动开发模式：/spec [on|off|status]',
+    desc: 'Spec 驱动开发模式：/spec [on|off|resume|status]',
     enabled: '已进入 Spec 模式。',
     disabled: '已退出 Spec 模式。',
     inactive: '当前会话未开启 Spec 模式。',
     statusSummary: 'Spec {id}（{stage}）：{progress}',
+    runSummary: 'spec-goal {phase}（第 {round} 轮）',
+    resumed: 'spec-goal 已恢复。',
+    resumeFailed: '恢复 spec-goal 失败：{msg}',
     unknownSubcommand: '未知的 /spec 子命令：{subcmd}',
   },
   helloWorld: {

@@ -11,6 +11,8 @@ function makeHost(
     engineRefuses?: boolean;
     /** The confirm read rejects, so the command cannot verify the switch. */
     statusReadFails?: boolean;
+    resumeFails?: boolean;
+    discardFails?: boolean;
   } = {},
 ) {
   let engineMode = overrides.specMode ?? false;
@@ -22,6 +24,13 @@ function makeHost(
     getStatus: mock(async () => {
       if (overrides.statusReadFails) throw new Error('status unavailable');
       return { specMode: engineMode };
+    }),
+    resumeSpec: mock(async () => {
+      if (overrides.resumeFails) throw new Error('no blocked run');
+      engineMode = true;
+    }),
+    discardSpec: mock(async () => {
+      if (overrides.discardFails) throw new Error('discard failed');
     }),
   };
   const hasSession = overrides.hasSession ?? true;
@@ -95,6 +104,33 @@ describe('handleSpecCommand — confirms the mode actually took', () => {
     expect(session.setSpecMode).toHaveBeenCalledWith(false);
     expect(host.setAppState).toHaveBeenCalledWith({ specMode: false });
     expect(host.showError).not.toHaveBeenCalled();
+  });
+
+  it('resumes a blocked spec-goal', async () => {
+    const { host, session } = makeHost();
+
+    await handleSpecCommand(host, 'resume');
+
+    expect(session.resumeSpec).toHaveBeenCalled();
+    expect(host.setAppState).toHaveBeenCalledWith({ specMode: true });
+    expect(host.showNotice).toHaveBeenCalled();
+  });
+
+  it('reports a refused resume', async () => {
+    const { host } = makeHost({ resumeFails: true });
+
+    await handleSpecCommand(host, 'resume');
+
+    expect(host.showError).toHaveBeenCalled();
+  });
+
+  it('discards a blocked run when spec mode is already off', async () => {
+    const { host, session } = makeHost();
+
+    await handleSpecCommand(host, 'off');
+
+    expect(session.discardSpec).toHaveBeenCalled();
+    expect(host.showNotice).toHaveBeenCalled();
   });
 
   it('enters spec mode when the confirm read fails', async () => {

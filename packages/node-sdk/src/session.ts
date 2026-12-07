@@ -497,6 +497,16 @@ export class Session {
     await this.rpc.setSpecMode({ sessionId: this.id, enabled });
   }
 
+  async resumeSpec(): Promise<void> {
+    this.ensureOpen();
+    await this.rpc.resumeSpec({ sessionId: this.id });
+  }
+
+  async discardSpec(): Promise<void> {
+    this.ensureOpen();
+    await this.rpc.discardSpec({ sessionId: this.id });
+  }
+
   async clearPlan(): Promise<void> {
     this.ensureOpen();
     await this.rpc.clearPlan({ sessionId: this.id });

@@ -1000,15 +1000,18 @@ export class SessionEventHandler {
     }
     if (event.planMode !== undefined) patch.planMode = event.planMode;
     if (event.specMode !== undefined) patch.specMode = event.specMode;
+    if (event.specGoal !== undefined) patch.specGoal = event.specGoal;
+    if (event.specMode === true && event.specGoal === undefined) patch.specGoal = undefined;
     if (event.swarmMode !== undefined) patch.swarmMode = event.swarmMode;
     if (event.helloWorldMode !== undefined) patch.helloWorldMode = event.helloWorldMode;
     if (event.helloWorldStage !== undefined) patch.helloWorldStage = event.helloWorldStage;
     if (event.towerMode !== undefined) patch.towerMode = event.towerMode;
     if (event.specMode === false) {
-      // Leaving spec mode invalidates the stage: the footer renders
-      // `spec:${stage}` and a stale value would label the next spec with the
-      // previous one's progress.
+      // Leaving spec mode invalidates the stage and the spec-goal phase: the
+      // footer renders `spec:${stage}` / `spec-goal:${phase}` and a stale
+      // value would label the next spec with the previous one's progress.
       patch.specStage = undefined;
+      patch.specGoal = undefined;
     }
     if (event.helloWorldMode === false) {
       // Same reasoning as the spec stage: a stale hello-world stage would

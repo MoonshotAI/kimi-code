@@ -75,6 +75,9 @@ const KIMI_TO_PROTOCOL: Record<string, ErrorCode> = {
   [ErrorCodes.AUTH_TOKEN_MISSING]: ErrorCode.AUTH_TOKEN_MISSING,
   [ErrorCodes.AUTH_MODEL_NOT_RESOLVED]: ErrorCode.AUTH_MODEL_NOT_RESOLVED,
   [ErrorCodes.SESSION_INIT_FAILED]: ErrorCode.SESSION_INIT_FAILED,
+  [ErrorCodes.SPEC_MODE_INVALID]: ErrorCode.VALIDATION_FAILED,
+  [ErrorCodes.SPEC_INCOMPLETE]: ErrorCode.VALIDATION_FAILED,
+  [ErrorCodes.SPEC_WRITE_DENIED]: ErrorCode.VALIDATION_FAILED,
 };
 
 export interface UnmappedCodeReporter {

@@ -130,7 +130,8 @@ Plan 模式是一种受约束的工作状态：进入后 `Write` 与 `Edit` 只�
 | 工具 | 默认审批 | 说明 |
 | --- | --- | --- |
 | `EnterSpecMode` | 自动放行 | 进入 Spec 模式 |
-| `ExitSpecMode` | 自动放行（需用户确认规格） | 退出 Spec 模式并提交规格 |
+| `ExitSpecMode` | 自动放行（需用户确认规格） | 提交规格预审并启动 spec-goal 运行 |
+| `SpecSubmitForReview` | 自动放行 | 在 spec-goal 运行中提交实现，触发独立验收 |
 
 Spec 模式在动代码之前先就书面契约达成一致。它与 Plan 模式的差别在于留下的东西：plan 是每个会话的临时草稿，而 spec 是一组写进**你的仓库**里 `specs/<id>/` 的文档，会随代码一起提交，并被之后的会话和同事再次读到。
 
@@ -140,15 +141,17 @@ Spec 模式要求三份文档，任何一份缺失或为空时 `ExitSpecMode` �
 
 - `requirements.md` —— 做什么：目标、面向谁、边界，以及明确不在范围内的部分。
 - `design.md` —— 怎么做：具体方案、约束，以及被否决的替代方案。
-- `tasks.md` —— 怎么验证：拆分到可完成、可独立检查的粒度，每项带验收标准。
+- `tasks.md` —— 怎么验证：拆分到可完成、可独立检查的粒度，每项带 `Covers:` 与 `Verify:` / `Pass:` / `Evidence:` / `Report:` 验收细节。
 
 第四份文件 `progress.md` 是记录实施进度的工作笔记。它可选，且**永远不会**阻塞 `ExitSpecMode`；它是留给下一个读这份 spec 的人的。
 
 **`EnterSpecMode`** 不接受任何参数，进入成功后返回工作流指引及 spec 目录路径。已在 Spec 模式时再次进入会被拒绝。
 
-**`ExitSpecMode`** 读取 spec 目录中的三份文档，将其呈现给用户审批后退出 Spec 模式。驳回审阅会保持 Spec 模式开启，让 Agent 继续修订；"Reject and Exit" 则在未获批准的情况下直接关闭 Spec 模式。可选参数 `options` 的用法与 `ExitPlanMode` 完全一致——1–3 个备选方案供用户选择，唯一性与保留词规则相同。被选中的方案会写进 Agent 的指令，确保只执行该方案。
+**`ExitSpecMode`** 先校验验收结构并运行独立预审，再把三份文档呈现给用户审批。预审有 blocking 时直接返回 findings，不弹审批框。驳回审阅会保持 Spec 模式开启，让 Agent 继续修订；"Reject and Exit" 则在未获批准的情况下直接关闭 Spec 模式。可选参数 `options` 的用法与 `ExitPlanMode` 完全一致——1–3 个备选方案供用户选择，唯一性与保留词规则相同。
 
-在「完全自动」模式下，spec 不会经过交互式审阅就直接提交；此时会明确告知 Agent：用户并未批准它。
+审批通过会**冻结**三份文档，并启动一个持久化的 **spec-goal** 运行。运行会跨轮次自动推进 `tasks.md`，把进度写进 `progress.md`，不会停下来询问是否继续。当 Agent 认为全部 requirement 与 task 都已满足时，调用 `SpecSubmitForReview`，提交覆盖每个 task id 的 Markdown 验收报告。一个全新的只读 `spec-verifier` 会重新跑验收命令并检查仓库；只有通过才完成运行。失败时返回缺失项并继续。`/spec resume` 在阻塞条件解除后恢复运行；`/spec off` 取消运行或丢弃 blocked 运行。
+
+在「完全自动」模式下，spec 会完成预审并自动批准，不弹交互审阅框；但会明确告知 Agent：用户并未批准它，spec-goal 运行仍会启动。
 
 ## Goal 模式
 

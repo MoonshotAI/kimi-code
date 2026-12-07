@@ -1426,6 +1426,9 @@ export default {
       taskStopBrief: 'Stop task {{taskId}}: {{description}}',
       goalStartBrief: 'Start goal: {{objective}}',
       goalCompletionCriterion: 'Done when: {{criterion}}',
+      preflightPassed: 'Preflight passed: {{summary}}',
+      preflightBlocked: 'Preflight blocked: {{summary}}',
+      preflightFinding: '[{{area}}] {{finding}}',
     },
     dangerPatterns: {
       recursiveDelete: 'recursive delete',
@@ -2475,6 +2478,8 @@ export default {
       specModeOff: 'Spec mode: OFF',
       specModeAlreadyOn: 'Spec mode is already on',
       specModeAlreadyOff: 'Spec mode is already off',
+      specResumed: 'Spec-goal resumed',
+      failedToResumeSpecMode: 'Failed to resume spec-goal: {{msg}}',
       specModeDidNotEnter: 'the engine did not enter spec mode',
       specModeDidNotLeave: 'the engine did not leave spec mode',
       failedToSetSpecMode: 'Failed to set spec mode: {{msg}}',

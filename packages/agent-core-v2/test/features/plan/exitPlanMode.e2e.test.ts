@@ -49,7 +49,7 @@ import { createReminderStub } from '../reminder/stubs';
 import { createFakeHostFs } from '../../tools/fixtures/fake-exec';
 import { registerTestAgentWireServices } from '../../wire/stubs';
 import { stubPermissionModeService } from '../../agent/permissionMode/stubs';
-import { stubPlanEnvironment } from './stubs';
+import { draftReviewStub, stubPlanEnvironment } from './stubs';
 import { stubLoopWithHooks } from '../../agent/loop/stubs';
 import { registerLogServices } from '../../_base/log/stubs';
 import { registerStateServices } from '../../state/stubs';
@@ -201,7 +201,7 @@ describe('ExitPlanMode approval branches end to end', () => {
     const plan = ix.get(IAgentPlanService);
     if ((await plan.status()) === null) await plan.enter(PLAN_ID);
 
-    const tool = new ExitPlanModeTool(plan);
+    const tool = new ExitPlanModeTool(plan, draftReviewStub());
     const registration = ix.get(IAgentToolRegistryService).register(tool);
     const call: ToolCall = {
       type: 'function',

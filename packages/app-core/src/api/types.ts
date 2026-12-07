@@ -486,6 +486,10 @@ export interface AppAgentState {
   permissionMode?: 'manual' | 'yolo' | 'auto';
   planMode: boolean;
   specMode?: boolean;
+  specGoal?: {
+    phase: 'implementing' | 'verifying' | 'blocked' | 'complete';
+    round: number;
+  };
   swarmMode: boolean;
   helloWorldMode?: boolean;
   towerMode: boolean;
@@ -1361,6 +1365,7 @@ export interface KimiWebApi {
     clientId: string,
   ): Promise<{ revision: number; imported: string[]; skipped: string[] }>;
   getSessionSpec(sessionId: string): Promise<AppSpecStatus>;
+  resumeSessionSpec(sessionId: string): Promise<AppSpecStatus>;
   getSessionGoalQueue(sessionId: string): Promise<AppUpcomingGoal[]>;
   appendSessionGoalQueueItem(sessionId: string, objective: string): Promise<AppUpcomingGoal[]>;
   updateSessionGoalQueueItem(
@@ -1478,9 +1483,24 @@ export interface AppSpecData {
   stage: AppSpecStage;
 }
 
+export interface AppSpecRun {
+  phase: 'implementing' | 'verifying' | 'complete' | 'blocked' | 'cancelled';
+  round: number;
+  blockedKind?:
+    | 'budget'
+    | 'verifier_error'
+    | 'contract_tamper'
+    | 'spec_defect'
+    | 'impossible'
+    | 'other';
+  blockedReason?: string;
+  lastVerdict?: { ok: boolean; reason: string; missing: string[] };
+}
+
 export interface AppSpecStatus {
   active: boolean;
   spec: AppSpecData | null;
+  run?: AppSpecRun | null;
 }
 
 export type AppHelloWorldStage =

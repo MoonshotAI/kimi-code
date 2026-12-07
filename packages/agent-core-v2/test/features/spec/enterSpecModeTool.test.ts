@@ -59,7 +59,18 @@ function specService(): IAgentSpecService {
     }),
     clear: mock(() => Promise.resolve()),
     recordRevision: mock(() => Promise.resolve()),
+    recordPreflight: mock(() => Promise.resolve()),
+    recordVerification: mock(() => Promise.resolve()),
     status: mock(() => Promise.resolve(active)),
+    prepareApproval: mock(async () => ({
+      id: 'spec-1',
+      revisionKey: 'spec/spec-1/v1.md',
+      revisionSha256: 'sha',
+    })),
+    approve: mock(),
+    resume: mock(async () => {}),
+    discard: mock(async () => {}),
+    assertContractIntact: mock(async () => true),
     activeSpecDir: () => active?.dir ?? null,
   };
 }

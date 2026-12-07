@@ -52,6 +52,7 @@ const REMINDER_VARIANT_PRIORITY = new Map<string, number>([
   ['permission_mode', 5],
   ['plan_mode', 6],
   ['spec_mode', 6],
+  ['spec_run', 6],
   ['tower_mode', 6],
   ['swarm_mode', 6],
   ['hello_world_mode', 6],

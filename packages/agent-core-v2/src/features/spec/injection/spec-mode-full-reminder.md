@@ -4,7 +4,7 @@ Workflow:
   1. Investigate — Glob, Grep, Read.
   2. Requirements — write the requirements document: goal, audience, boundaries, and what is explicitly out of scope.
   3. Design — write the design document: the concrete approach (files, functions, contracts), the constraints, and the alternatives you rejected and why.
-  4. Tasks — write the tasks document: work split small enough to finish and to check, each task carrying acceptance criteria.
+  4. Tasks — write the tasks document: work split small enough to finish and to check, each task carrying acceptance criteria. `Report:` describes the section the independent verifier writes in the runtime-generated `verification.md`; the implementer never edits that file and records progress in `progress.md` instead.
   5. Exit — call ExitSpecMode for the user's approval.
 
 ## What decides quality

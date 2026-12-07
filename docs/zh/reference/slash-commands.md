@@ -72,7 +72,7 @@ Operation Log 把每次改变本地 Git 仓库的前台工具调用记录为一�
 | `/auto` | — | 打开权限模式列表并预选 "Never Ask"，按 `Enter` 确认开启。该模式下所有操作和判断自动完成，只有 Plan 模式下的计划会等你审阅 | 是 |
 | `/plan [on\|off]` | — | 切换 Plan 模式。不带参数时翻转；显式传 `on`/`off` 时强制设置。单纯切换不会创建空计划文件 | 是 |
 | `/plan clear` | — | 清除当前 plan 方案 | 否 |
-| `/spec [on\|off]` | — | 切换 Spec 模式。不带参数时翻转；显式传 `on`/`off` 时强制设置。与 Plan 模式不同，spec 会作为长期产物写入你的仓库——见[内置工具](./tools.md#spec-模式) | 否 |
+| `/spec [on\|off\|resume]` | — | 切换 Spec 模式。不带参数时翻转；`on`/`off` 强制设置；`off` 也会丢弃 blocked 的 spec-goal；`resume` 在阻塞条件解除后继续 blocked 的 spec-goal。与 Plan 模式不同，spec 会作为长期产物写入你的仓库——见[内置工具](./tools.md#spec-模式) | 否 |
 | `/effort` | `/thinking` | 切换思考模式 | 是 |
 | `/swarm on\|off` | — | 开启或关闭 swarm mode，但不发送提示词。`AgentSwarm` 仅在 swarm mode 开启时才会运行。 | 否 |
 | `/swarm <task>` | — | 先开启 swarm mode，再把 `<task>` 作为普通提示词发送。如果该轮次正常完成，swarm mode 会自动关闭。若当前是 `manual` 权限模式，启动前会提示是否切换到「必要时询问」或「完全自动」模式。 | 否 |

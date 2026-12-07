@@ -9,6 +9,7 @@ import { ExitPlanModeTool } from '#/features/plan/tools/exit-plan-mode/exitPlanM
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 
 import { executeTool } from '../../../tools/fixtures/execute-tool';
+import { draftReviewStub } from '../stubs';
 
 const signal = new AbortController().signal;
 
@@ -39,7 +40,7 @@ async function reviewDisplay(
   service: IAgentPlanService,
   args: ExitPlanModeInput,
 ): Promise<ToolInputDisplay | undefined> {
-  const execution = await new ExitPlanModeTool(service).resolveExecution(args);
+  const execution = await new ExitPlanModeTool(service, draftReviewStub()).resolveExecution(args);
   if ('isError' in execution && execution.isError === true) {
     throw new Error('expected a runnable ExitPlanMode execution');
   }
@@ -131,6 +132,7 @@ describe('ExitPlanMode review display', () => {
       kind: 'plan_review',
       plan: '# Plan',
       path: '/tmp/kimi-plan.md',
+      preflight: { ok: true, summary: 'ready', findings: [] },
     });
   });
 
@@ -141,6 +143,7 @@ describe('ExitPlanMode review display', () => {
       kind: 'plan_review',
       plan: '# Plan',
       path: '/tmp/kimi-plan.md',
+      preflight: { ok: true, summary: 'ready', findings: [] },
       options,
     });
   });
@@ -175,7 +178,7 @@ describe('ExitPlanMode review display', () => {
       status: async () => ({ id: 'test-plan', content: '   ', path: '/tmp/kimi-plan.md' }),
     };
 
-    const result = await executeTool(new ExitPlanModeTool(service), {
+    const result = await executeTool(new ExitPlanModeTool(service, draftReviewStub()), {
       turnId: 7,
       toolCallId: 'call_exit_empty',
       args: {},
@@ -192,7 +195,7 @@ describe('ExitPlanMode without a review', () => {
   it('keeps plan mode active instead of exiting when the plan was not reviewed', async () => {
     const exit = jest.fn();
 
-    const result = await executeTool(new ExitPlanModeTool({ ...planService(), exit }), {
+    const result = await executeTool(new ExitPlanModeTool({ ...planService(), exit }, draftReviewStub()), {
       turnId: 7,
       toolCallId: 'call_exit_unreviewed',
       args: { options },
@@ -207,7 +210,7 @@ describe('ExitPlanMode without a review', () => {
 
   it('tells the model that only the user can turn plan mode on when plan mode is off', async () => {
     const result = await executeTool(
-      new ExitPlanModeTool({ ...planService(), status: async () => null }),
+      new ExitPlanModeTool({ ...planService(), status: async () => null }, draftReviewStub()),
       {
         turnId: 7,
         toolCallId: 'call_exit_inactive',
@@ -227,7 +230,7 @@ describe('ExitPlanMode approved review', () => {
   it('exits plan mode and returns the approved plan with the chosen option', async () => {
     const exit = jest.fn();
 
-    const result = await executeTool(new ExitPlanModeTool({ ...planService(), exit }), {
+    const result = await executeTool(new ExitPlanModeTool({ ...planService(), exit }, draftReviewStub()), {
       turnId: 7,
       toolCallId: 'call_exit_approved',
       args: { options },
@@ -247,7 +250,7 @@ describe('ExitPlanMode approved review', () => {
   it('returns the approved plan without an option prefix when no label was selected', async () => {
     const exit = jest.fn();
 
-    const result = await executeTool(new ExitPlanModeTool({ ...planService(), exit }), {
+    const result = await executeTool(new ExitPlanModeTool({ ...planService(), exit }, draftReviewStub()), {
       turnId: 7,
       toolCallId: 'call_exit_approved_plain',
       args: { options },
@@ -265,11 +268,14 @@ describe('ExitPlanMode approved review', () => {
     const exit = jest.fn();
 
     const result = await executeTool(
-      new ExitPlanModeTool({
-        ...planService(),
-        exit,
-        status: async () => ({ id: 'test-plan', content: '# Plan', path: null }),
-      }),
+      new ExitPlanModeTool(
+        {
+          ...planService(),
+          exit,
+          status: async () => ({ id: 'test-plan', content: '# Plan', path: null }),
+        },
+        draftReviewStub(),
+      ),
       {
         turnId: 7,
         toolCallId: 'call_exit_approved_no_path',

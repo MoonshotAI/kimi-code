@@ -26,6 +26,7 @@ import { userToolKey } from '#/agent/userTool/userToolOps';
 import { fileHistoryKey } from '#/features/fileHistory/fileHistoryOps';
 import { helloWorldKey, helloWorldRunKey } from '#/features/helloWorld/helloWorldOps';
 import { planKey } from '#/features/plan/planOps';
+import { specRunKey } from '#/features/spec/run/specRunOps';
 import { specKey } from '#/features/spec/specOps';
 import { superAgentModeKey } from '#/features/superAgent/mode/superAgentModeOps';
 import { swarmKey } from '#/features/swarm/swarmOps';
@@ -58,6 +59,7 @@ export const BUILTIN_REPLAYABLE_STATE_KEYS: readonly ReplayableStateKey<any>[] =
   fileHistoryKey,
   planKey,
   specKey,
+  specRunKey,
   swarmKey,
   helloWorldKey,
   helloWorldRunKey,
