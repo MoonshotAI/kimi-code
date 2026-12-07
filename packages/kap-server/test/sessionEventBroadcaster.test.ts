@@ -71,6 +71,7 @@ import { mapError } from '../src/transport/errors';
 import {
   type BroadcastDelivery,
   type BroadcastFrame,
+  type BroadcastLogger,
   type BroadcastTarget,
   SessionEventBroadcaster,
 } from '../src/transport/ws/v1/sessionEventBroadcaster';
@@ -2274,8 +2275,9 @@ describe('SessionEventBroadcaster', () => {
   describe('agent frames', () => {
     function makeBroadcasterForAgents(
       metaAgents?: Record<string, { type?: string; parentAgentId?: string }>,
+      logger?: BroadcastLogger,
     ): SessionEventBroadcaster {
-      return new SessionEventBroadcaster({ core: makeCore(sessions, eventBus, metaAgents), conversations: conversationService() });
+      return new SessionEventBroadcaster({ core: makeCore(sessions, eventBus, metaAgents), conversations: conversationService(), logger });
     }
 
     function shellTask(taskId: string, status: AgentTaskInfo['status'], detached = true): AgentTaskInfo {
@@ -2603,6 +2605,106 @@ describe('SessionEventBroadcaster', () => {
       const agentFrames = stateFramesOf(view).filter((frame) => frame.type === 'agent');
       expect(agentFrames).toHaveLength(2);
       expect(agentFrames[1]).toMatchObject({ model: 'k3' });
+    });
+
+    it('pushes fallback context state when a subagent or side-chat model is retired by a catalog refresh', async () => {
+      const lc = new FakeLifecycle();
+      lc.addAgent('main');
+      const sub = lc.addAgent('agent-1');
+      const btw = lc.addAgent('btw-1');
+      let retired = false;
+      for (const handle of [sub, btw]) {
+        withAgentState(handle);
+        Object.assign(handle.accessor.get(IAgentLoopService) as Record<string, unknown>, {
+          getModel: () => 'legacy-provider/retired-model',
+          resolveModelContext: () => {
+            if (retired) {
+              throw new Error2(
+                ErrorCodes.CONFIG_INVALID,
+                'Model "legacy-provider/retired-model" is not configured in config.toml.',
+                { details: { model: 'legacy-provider/retired-model' } },
+              );
+            }
+            return { model: { maxContextSize: 65_536 } };
+          },
+        });
+        handle.set(IProviderCatalogService, {
+          getDefaultModelId: () => 'k2',
+          get: () => ({ spec: { maxContextSize: 1000 } }),
+        });
+      }
+      sessions.set('s1', lc);
+      bc = makeBroadcasterForAgents();
+
+      const view = collectingTarget();
+      await bc.subscribe('s1', view.target, ['main', 'agent-1', 'btw-1']);
+      expect(stateFramesOf(view)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ type: 'context', agent_id: 'agent-1', max_context_tokens: 65_536 }),
+          expect.objectContaining({ type: 'context', agent_id: 'btw-1', max_context_tokens: 65_536 }),
+        ]),
+      );
+      const subscribed = stateFramesOf(view).length;
+
+      retired = true;
+      eventBus.emit({
+        type: 'event.model_catalog.changed',
+        payload: {
+          changed: [{ provider_id: 'legacy-provider', provider_name: 'Legacy Provider', added: 0, removed: 1 }],
+          unchanged: [],
+          failed: [],
+        },
+      });
+
+      await vi.waitFor(() => {
+        expect(stateFramesOf(view).slice(subscribed)).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ type: 'context', agent_id: 'agent-1', max_context_tokens: 1000 }),
+            expect.objectContaining({ type: 'context', agent_id: 'btw-1', max_context_tokens: 1000 }),
+          ]),
+        );
+      });
+    });
+
+    it('logs and skips unexpected agent state read failures instead of throwing from background pushes', async () => {
+      const lc = new FakeLifecycle();
+      const sub = lc.addAgent('agent-1');
+      let failure: Error2 | undefined = new Error2(ErrorCodes.CONFIG_INVALID, 'provider settings are invalid', {
+        details: { model: 'broken' },
+      });
+      sub.set(ISessionUsageService, { status: () => undefined });
+      sub.set(ISessionTokenCountingService, { statusSize: () => 10 });
+      Object.assign(sub.accessor.get(IAgentLoopService) as Record<string, unknown>, {
+        getModel: () => 'broken',
+        resolveModelContext: () => {
+          if (failure !== undefined) throw failure;
+          return { model: { maxContextSize: 1000 } };
+        },
+      });
+      sessions.set('s1', lc);
+      const logger = { warn: vi.fn() };
+      bc = makeBroadcasterForAgents(undefined, logger);
+
+      const view = collectingTarget();
+      await bc.subscribe('s1', view.target, ['agent-1']);
+      expect(logger.warn).toHaveBeenCalledTimes(2);
+      expect(stateFramesOf(view).filter((frame) => frame.type === 'context')).toEqual([]);
+
+      sub.bus.emit(agentEvent('agent.status.updated', { contextTokens: 10 }));
+      await vi.waitFor(() => expect(logger.warn).toHaveBeenCalledTimes(3));
+      expect(logger.warn).toHaveBeenLastCalledWith(
+        expect.objectContaining({ sessionId: 's1', agentId: 'agent-1', err: failure }),
+        expect.stringContaining('agent state'),
+      );
+
+      failure = undefined;
+      sub.bus.emit(agentEvent('agent.status.updated', { contextTokens: 10 }));
+      await vi.waitFor(() => {
+        expect(stateFramesOf(view)).toContainEqual(
+          expect.objectContaining({ type: 'context', agent_id: 'agent-1', context_tokens: 10, max_context_tokens: 1000 }),
+        );
+      });
+      expect(logger.warn).toHaveBeenCalledTimes(3);
     });
 
     it('pushes todo, goal and permission changes and stays quiet when nothing changed', async () => {
