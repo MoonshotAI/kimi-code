@@ -966,6 +966,32 @@ describe('DaemonKimiWebApi.connectEvents', () => {
       { type: 'uiPreferencesChanged', revision: 7, changed: { 'sidebar.pinned_sessions': ['session-1'] } },
     ]);
   });
+
+  it('delivers a usage frame as the agent usage update', () => {
+    FakeWebSocket.instances = [];
+    vi.stubGlobal('WebSocket', FakeWebSocket as unknown as typeof WebSocket);
+    const usage: Array<[string, string, { contextTokens: number; contextLimit?: number }]> = [];
+    connection = createApi().connectEvents({
+      onEvent() {},
+      onAgentUsage(sessionId, agentId, update) {
+        usage.push([sessionId, agentId, update]);
+      },
+      onError() {},
+      onConnectionChange() {},
+    });
+    const socket = firstSocket();
+
+    socket.emit({
+      type: 'usage',
+      session_id: 's1',
+      agent_id: 'main',
+      event_created_at: '2026-01-01T00:00:00.000Z',
+      context_tokens: 120,
+      max_context_tokens: 4000,
+    });
+
+    expect(usage).toEqual([['s1', 'main', { contextTokens: 120, contextLimit: 4000 }]]);
+  });
 });
 
 describe('DaemonKimiWebApi.startOAuthLogin', () => {

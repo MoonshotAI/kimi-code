@@ -331,6 +331,12 @@ export interface WireContextFrame extends WireAgentFrameBase {
   max_context_tokens?: number;
 }
 
+export interface WireUsageFrame extends WireAgentFrameBase {
+  type: 'usage';
+  context_tokens: number;
+  max_context_tokens?: number;
+}
+
 export interface WireGoalState {
   objective: string;
   status: 'active' | 'paused' | 'blocked' | 'complete';
@@ -365,7 +371,7 @@ export interface WireTodoFrame extends WireAgentFrameBase {
   items: { title: string; status: 'pending' | 'in_progress' | 'done' }[];
 }
 
-export type WireAgentFeedFrame = WireAgentStateFrame | WireContextFrame | WireGoalFrame | WireTodoFrame;
+export type WireAgentFeedFrame = WireAgentStateFrame | WireContextFrame | WireUsageFrame | WireGoalFrame | WireTodoFrame;
 
 export type WireFsKind = 'file' | 'directory' | 'symlink';
 

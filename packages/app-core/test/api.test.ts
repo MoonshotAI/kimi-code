@@ -380,10 +380,7 @@ describe('DaemonEventSocket injection', () => {
 
     expect(types).toContain('ui_preferences');
     expect(handled.has('ui_preferences')).toBe(true);
-    // The server also publishes a periodic `usage` agent-feed frame that no
-    // client socket forwards (upstream's document does not declare it), so it
-    // is the one published type this guard does not require.
-    expect(types.filter((type) => !handled.has(type)).filter((type) => type !== 'usage')).toEqual([]);
+    expect(types.filter((type) => !handled.has(type))).toEqual([]);
   });
 });
 

@@ -2857,6 +2857,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
             handlers.onAgentState?.(sessionId, agentId, toAppAgentState(frame));
             return;
           case 'context':
+          case 'usage':
             handlers.onAgentUsage?.(sessionId, agentId, {
               contextTokens: frame.context_tokens,
               contextLimit: frame.max_context_tokens,
