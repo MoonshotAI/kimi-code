@@ -163,6 +163,31 @@ describe('TowerExecTool', () => {
     }, { enter: false, initialize: false });
   });
 
+  it('resets the main tower auto-wake counter on inbox ack and advancing actions, but not read-only calls', async (context) => {
+    await withTowerAgent(context, async (agent) => {
+      const tower = agent.get(IAgentTowerService);
+      const execTool = agent.get(ITowerExecTool);
+      const driven = tower as unknown as { consecutiveAutoWakes: number };
+
+      driven.consecutiveAutoWakes = 5;
+      await executeTool(execTool, { args: { code: 'await tower.status(); await tower.missions(); console.log("read");' }, ...execContext('wake_read_only') });
+      expect(tower.autoWakeState().consecutive).toBe(5);
+
+      const ackRun = await executeTool(execTool, { args: { code: 'await tower.inbox.ack({ message_ids: ["seed-1"] }); console.log("acked");' }, ...execContext('wake_ack') });
+      expect(ackRun.isError).toBeFalsy();
+      expect(tower.autoWakeState().consecutive).toBe(0);
+
+      driven.consecutiveAutoWakes = 4;
+      await executeTool(execTool, { args: { code: 'const m = await tower.mission({ id: "missing" }).catch((e) => null); console.log(m === null);' }, ...execContext('wake_failed') });
+      expect(tower.autoWakeState().consecutive).toBe(4);
+
+      const planRun = await executeTool(execTool, { args: { code: 'const p = await tower.plan({ missions: [{ title: "Wake progress", scope: ["src/wake/**"] }] }); console.log(p.ok);' }, ...execContext('wake_plan') });
+      expect(planRun.isError).toBeFalsy();
+      expect(outputText(planRun)).toBe('true');
+      expect(tower.autoWakeState().consecutive).toBe(0);
+    });
+  });
+
   it('validates read API arguments, documents typed contracts, and distills status, missions, gate, and inbox without hidden side effects', async (context) => {
     await withTowerAgent(context, async (agent, repo) => {
       const description = agent.get(ITowerExecTool).description;

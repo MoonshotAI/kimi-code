@@ -163,6 +163,7 @@ beforeEach(async () => {
         isBranchLeased: () => false,
         withBranchLease: <T>(_branch: string, execute: () => Promise<T>) => execute(),
         autoWakeState: () => ({ consecutive: 0, limit: 8, paused: false }),
+        noteProgress: () => {},
       });
       reg.defineInstance(ISessionManager, {
         get: (id: string) => (liveSessionIds.includes(id) ? {} : undefined),
