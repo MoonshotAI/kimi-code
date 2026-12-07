@@ -546,6 +546,16 @@ sources:
     entries: [A1, A6, A9]
 
   - kind: record
+    name: auto_review.ancestry_recorded
+    affects: nothing
+    reason: Snapshots ancestor authorization for the separate Auto Review request; the main agent's history and tools are unchanged.
+
+  - kind: record
+    name: auto_review.decision
+    affects: nothing
+    reason: Audit record of a review outcome; the tool outcome reaches the model only through context records.
+
+  - kind: record
     name: changeNotifier.snapshot
     affects: request
     entries: [A1, B7, C4, E1]
@@ -1145,6 +1155,11 @@ sources:
     name: yolo
     affects: request
     entries: [B1]
+
+  - kind: config
+    name: autoReview
+    affects: nothing
+    reason: Model, thinking effort, and deadline for the separate Auto Review request; main loop requests are unchanged.
 
   - kind: config
     name: background

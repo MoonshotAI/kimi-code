@@ -6,7 +6,7 @@ import { describe, expect, it, test as base, vi } from 'vitest';
 import { call, finishWith, held, reply, say } from '@moonshot-ai/testkit/model';
 
 import { SyncDescriptor } from '#/_base/di/descriptors';
-import { DisposableStore } from '#/_base/di/lifecycle';
+import { Disposable, DisposableStore } from '#/_base/di/lifecycle';
 import type { ISessionScopeHandle, IAgentScopeHandle } from '#/_base/di/scope';
 import {
   createServices,
@@ -275,7 +275,7 @@ function registerHookTestServices(reg: ServiceRegistration, cwd = '/tmp'): void 
   reg.definePartialInstance(ISessionExternalHooksService, {
     takeSessionStartContext: () => undefined,
   });
-  reg.definePartialInstance(IAgentPermissionGate, {});
+  reg.definePartialInstance(IAgentPermissionGate, { registerReviewer: () => Disposable.None });
   reg.definePartialInstance(IAgentTaskService, {});
 }
 
@@ -686,7 +686,7 @@ describe('IExternalHooksRunnerService integration', () => {
           reg.definePartialInstance(ISessionExternalHooksService, {
             takeSessionStartContext: () => undefined,
           });
-          reg.definePartialInstance(IAgentPermissionGate, {});
+          reg.definePartialInstance(IAgentPermissionGate, { registerReviewer: () => Disposable.None });
           reg.definePartialInstance(IAgentFullCompactionService, {
             hooks: createHooks(['onWillCompact']),
           });
@@ -900,7 +900,7 @@ describe('IExternalHooksRunnerService integration', () => {
           reg.definePartialInstance(ISessionExternalHooksService, {
             takeSessionStartContext: () => undefined,
           });
-          reg.definePartialInstance(IAgentPermissionGate, {});
+          reg.definePartialInstance(IAgentPermissionGate, { registerReviewer: () => Disposable.None });
           reg.definePartialInstance(IAgentFullCompactionService, {
             hooks: createHooks(['onWillCompact']),
           });
@@ -1586,7 +1586,7 @@ describe('IExternalHooksRunnerService integration', () => {
           reg.definePartialInstance(ISessionExternalHooksService, {
             takeSessionStartContext: () => undefined,
           });
-          reg.definePartialInstance(IAgentPermissionGate, {});
+          reg.definePartialInstance(IAgentPermissionGate, { registerReviewer: () => Disposable.None });
           reg.definePartialInstance(IAgentFullCompactionService, {
             hooks: createHooks(['onWillCompact']),
           });
