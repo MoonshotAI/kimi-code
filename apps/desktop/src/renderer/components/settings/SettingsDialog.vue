@@ -57,8 +57,8 @@ import {
 import RemoteControlPanel from '../remote-control/RemoteControlPanel.vue';
 import { useRemoteControl } from '../../composables/useRemoteControl';
 import RuntimeEnvironmentDialog from './RuntimeEnvironmentDialog.vue';
-import { createRuntimeEnvironmentVersionTrigger, runtimeEnvironmentBridge } from '../../lib/runtimeEnvironment';
-import type { RuntimeEnvironmentOverrides } from '../../../shared/runtime-environment';
+import { createRuntimeEnvironmentVersionTrigger } from '../../lib/runtimeEnvironment';
+import { useRuntimeEnvironment } from '../../composables/useRuntimeEnvironment';
 
 const { t } = useI18n();
 const providerCatalog = modelsStore();
@@ -528,39 +528,16 @@ const appVersionText =
     ? __KIMI_CLIENT_VERSION__
     : '-';
 
+const runtimeEnv = useRuntimeEnvironment();
 const runtimeEnvironmentOpen = ref(false);
-const runtimeEnvironmentOverrides = ref<RuntimeEnvironmentOverrides>({});
 
 async function openRuntimeEnvironment(): Promise<void> {
-  const bridge = runtimeEnvironmentBridge();
-  if (bridge?.getRuntimeEnvironmentOverrides === undefined) return;
-  try {
-    const result = await bridge.getRuntimeEnvironmentOverrides();
-    if (result.status === 'ok') {
-      runtimeEnvironmentOverrides.value = result.overrides;
-      runtimeEnvironmentOpen.value = true;
-    } else if (result.status === 'error') {
-      await confirm({
-        title: t('settings.runtimeEnvironmentTitle'),
-        message: t('settings.runtimeEnvironmentLoadFailed'),
-        confirmLabel: t('common.close'),
-        variant: 'primary',
-      });
-    }
-  } catch {
-    await confirm({
-      title: t('settings.runtimeEnvironmentTitle'),
-      message: t('settings.runtimeEnvironmentLoadFailed'),
-      confirmLabel: t('common.close'),
-      variant: 'primary',
-    });
-  }
+  await runtimeEnv.refreshState();
+  if (!runtimeEnv.available.value) return;
+  runtimeEnvironmentOpen.value = true;
 }
 
 const onAppVersionClick = createRuntimeEnvironmentVersionTrigger(openRuntimeEnvironment);
-
-const coreRefText =
-  typeof __KIMI_CORE_REF__ === 'string' && __KIMI_CORE_REF__.trim() ? __KIMI_CORE_REF__ : '-';
 
 const daemonEndpoint = serverEndpointLabel();
 const copiedServerVersion = ref(false);
@@ -1370,13 +1347,6 @@ defineExpose({ confirmDiscard });
               </span>
               <button class="rvalue app-version-trigger" type="button" @click="onAppVersionClick">{{ appVersionText }}</button>
             </div>
-            <div v-if="desktopBridge" class="row">
-              <span class="rlabel">
-                {{ t('settings.coreRef') }}
-                <span class="hint">{{ t('settings.coreRefHint') }}</span>
-              </span>
-              <span class="rvalue">{{ coreRefText }}</span>
-            </div>
             <div v-if="!desktopBridge" class="row">
               <span class="rlabel">
                 {{ t('settings.serverVersion') }}
@@ -1763,11 +1733,7 @@ defineExpose({ confirmDiscard });
         </div>
       </section>
     </div>
-    <RuntimeEnvironmentDialog
-      v-if="runtimeEnvironmentOpen"
-      :overrides="runtimeEnvironmentOverrides"
-      @close="runtimeEnvironmentOpen = false"
-    />
+    <RuntimeEnvironmentDialog v-model:open="runtimeEnvironmentOpen" />
   </Dialog>
 </template>
 

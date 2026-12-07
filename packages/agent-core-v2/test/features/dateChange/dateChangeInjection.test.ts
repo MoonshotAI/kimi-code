@@ -26,6 +26,7 @@ import {
   type TestAgentContext,
 } from '../../harness';
 import { runWillBeginStepHooks } from '../../agent/loop/stubs';
+import { hostPathClass } from '../../mcpCore/stubs';
 
 const TEST_TIME_ZONE = 'Asia/Shanghai';
 const INITIAL_INSTANT = '2026-07-29T04:00:00.000Z';
@@ -232,7 +233,7 @@ describe('AgentDateChangeService', () => {
     const homeDir = await mkdtemp(join(tmpdir(), 'kimi-date-bind-home-'));
     try {
       await ctx.dispose();
-      ctx = createTestAgent(appService(IHostClock, clock), hostEnvironmentServices(homeDir));
+      ctx = createTestAgent(appService(IHostClock, clock), hostEnvironmentServices(homeDir, hostPathClass));
       context = ctx.get(IAgentLoopService);
       loop = ctx.get(IAgentLoopService);
       profile = ctx.get(IAgentLoopService);

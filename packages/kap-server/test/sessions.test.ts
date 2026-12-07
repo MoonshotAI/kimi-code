@@ -2277,6 +2277,7 @@ describe('server-v2 /api/v1/sessions', () => {
 
     afterEach(async () => {
       for (const id of opened) await closeSessionById((server as RunningServer).core.accessor, id);
+      await Promise.all(spawned.map((child) => child.wait()));
       await rm(root, { recursive: true, force: true });
     });
 
@@ -2341,6 +2342,8 @@ describe('server-v2 /api/v1/sessions', () => {
         expect(inMain[0]!.statuses()).toEqual({ home: 'connected' });
         expect(spawned[1]!.exitCode).toBeNull();
       } finally {
+        for (const id of opened) await closeSessionById((server as RunningServer).core.accessor, id);
+        await Promise.all(spawned.map((child) => child.wait()));
         await rm(lab, { recursive: true, force: true });
       }
     }, 30_000);

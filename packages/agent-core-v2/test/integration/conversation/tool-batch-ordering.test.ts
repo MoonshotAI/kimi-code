@@ -6,7 +6,10 @@ import { call, reply, say } from '@moonshot-ai/testkit/model';
 import { verifyModelOnce } from '@moonshot-ai/testkit/vitest';
 import { expect, test as base } from 'vitest';
 
-import { createTestAgent, permissionModeServices, type AgentTestContext } from '../../harness/agent';
+import { HostEnvironmentService } from '#/os/backends/node-local/hostEnvironmentService';
+import { IHostEnvironment } from '#/os/interface/hostEnvironment';
+
+import { appService, createTestAgent, permissionModeServices, type AgentTestContext } from '../../harness/agent';
 import { testkitAgentFixtures, type TestkitAgentFixtures } from '../../harness/testkit';
 
 interface OrderingFixtures extends TestkitAgentFixtures {
@@ -17,8 +20,10 @@ const test = base.extend<OrderingFixtures>({
   ...testkitAgentFixtures(),
   agent: async ({ model }, use) => {
     const workDir = mkdtempSync(join(tmpdir(), 'tool-batch-ordering-'));
+    const host = new HostEnvironmentService();
+    await host.ready;
     const agent = Object.assign(
-      createTestAgent({ cwd: workDir, model }, permissionModeServices('yolo')),
+      createTestAgent({ cwd: workDir, model }, permissionModeServices('yolo'), appService(IHostEnvironment, host)),
       { workDir },
     );
     try {

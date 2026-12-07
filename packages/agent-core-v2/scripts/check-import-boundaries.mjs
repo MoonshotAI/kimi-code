@@ -29,9 +29,13 @@ const PIPELINE_INTERNAL_MODULE_RE =
   /\/llm\/builtin\/protocol\/[^/]+\/(?:format|lower|patterns|reasoning-key)$/;
 const TEST_DIR_RE = /\/test(?:\/|$)/;
 
+function slashed(path) {
+  return path.replaceAll('\\', '/');
+}
+
 function pipelineInternalViolation(absFile, targetAbs, specifier) {
-  if (!PIPELINE_INTERNAL_MODULE_RE.test(targetAbs)) return undefined;
-  if (PIPELINE_DIR_RE.test(absFile) || TEST_DIR_RE.test(absFile)) return undefined;
+  if (!PIPELINE_INTERNAL_MODULE_RE.test(slashed(targetAbs))) return undefined;
+  if (PIPELINE_DIR_RE.test(slashed(absFile)) || TEST_DIR_RE.test(slashed(absFile))) return undefined;
   return `protocol format modules are internal to the requester pipeline ('${specifier}') — only llm/builtin protocol/provider code and tests may import format/lower/patterns; everyone else speaks contract/requester`;
 }
 
@@ -43,7 +47,7 @@ function remoteServerViolation(absFile, specifier) {
 }
 
 function remoteAskpassViolation(absFile, specifier) {
-  if (absFile !== REMOTE_ASKPASS_FILE || specifier.startsWith('node:')) return undefined;
+  if (slashed(absFile) !== slashed(REMOTE_ASKPASS_FILE) || specifier.startsWith('node:')) return undefined;
   return `the SSH askpass helper stays light: src/remote/askpass.ts may import only node builtins ('${specifier}') — the CLI process entry loads it before any engine module`;
 }
 
@@ -55,11 +59,11 @@ function osRemoteBackendViolation(absFile, specifier) {
 }
 
 function remoteServerConsumerViolation(absFile, specifier) {
-  if (isInside(REMOTE_SERVER_ROOT, absFile) || TEST_DIR_RE.test(absFile)) {
+  if (isInside(REMOTE_SERVER_ROOT, absFile) || TEST_DIR_RE.test(slashed(absFile))) {
     return undefined;
   }
   const targetAbs = resolveIntraV2(specifier, absFile);
-  if (targetAbs === undefined || !REMOTE_SERVER_MODULE_RE.test(stripTs(targetAbs))) {
+  if (targetAbs === undefined || !REMOTE_SERVER_MODULE_RE.test(slashed(stripTs(targetAbs)))) {
     return undefined;
   }
   return `engine code never imports the remote executor ('${specifier}') — only tests and the CLI exec-server entry may touch src/remote/server; engine code speaks the client side (#/remote)`;

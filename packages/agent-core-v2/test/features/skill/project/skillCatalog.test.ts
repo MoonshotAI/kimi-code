@@ -2,6 +2,7 @@ import { mkdtemp, mkdir, realpath, rename, rm, symlink, writeFile } from 'node:f
 import { tmpdir } from 'node:os';
 import { parse } from 'node:path';
 
+import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { join } from 'pathe';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -402,7 +403,7 @@ describe('WorkspaceSkillCatalogService', () => {
       expect(
         catalog.catalog.getSkill(
           'shared',
-          await realpath(join(secondary, '.kimi-code', 'skills', 'shared', 'SKILL.md')),
+          slashPathOf(await realpath(join(secondary, '.kimi-code', 'skills', 'shared', 'SKILL.md'))),
         )?.description,
       ).toBe('from secondary');
       expect(
@@ -413,7 +414,7 @@ describe('WorkspaceSkillCatalogService', () => {
       ).toBeUndefined();
       const watchedPaths = watchMockState.calls.map((call) => call.path);
       for (const dir of [primary, secondary, third]) {
-        expect(watchedPaths).toContain(await realpath(dir));
+        expect(watchedPaths).toContain(slashPathOf(await realpath(dir)));
       }
     } finally {
       host.dispose();
@@ -452,10 +453,10 @@ describe('WorkspaceSkillCatalogService', () => {
       expect(catalog.catalog.getSkill('secondary-team')?.description).toBe('from secondary');
       expect(catalog.catalog.getSkill('shared-team')?.description).toBe('from primary');
       expect(catalog.catalog.getSkillRoots()).toEqual([
-        await realpath(join(primary, 'team-skills')),
-        await realpath(join(secondary, 'team-skills')),
+        slashPathOf(await realpath(join(primary, 'team-skills'))),
+        slashPathOf(await realpath(join(secondary, 'team-skills'))),
       ]);
-      expect(catalog.catalog.getModelSkillListing()).toContain(`- \`${await realpath(join(secondary, 'team-skills'))}\``);
+      expect(catalog.catalog.getModelSkillListing()).toContain(`- \`${slashPathOf(await realpath(join(secondary, 'team-skills')))}\``);
     } finally {
       host.dispose();
       await rm(base, { recursive: true, force: true });
@@ -507,7 +508,7 @@ describe('WorkspaceSkillCatalogService', () => {
 
       expect(await firstChange).toEqual(expect.arrayContaining(['added-project', 'added-team']));
       expect(catalog.catalog.getSkill('added-team')?.description).toBe('added-team');
-      expect(catalog.catalog.getSkillRoots()).toContain(await realpath(join(added, 'team-skills')));
+      expect(catalog.catalog.getSkillRoots()).toContain(slashPathOf(await realpath(join(added, 'team-skills'))));
     } finally {
       host.dispose();
       await rm(base, { recursive: true, force: true });
@@ -520,7 +521,7 @@ describe('WorkspaceSkillCatalogService', () => {
     const secondary = join(base, 'secondary');
     await seedCatalogSkill(primary, 'primary-only', 'from primary');
     await seedCatalogSkill(secondary, 'secondary-only', 'from secondary');
-    const secondaryRoot = await realpath(secondary);
+    const secondaryRoot = slashPathOf(await realpath(secondary));
     watchMockState.factory = (path) => ({
       ready: path === secondaryRoot
         ? Promise.reject(new Error('unwatchable'))
@@ -570,7 +571,7 @@ describe('WorkspaceSkillCatalogService', () => {
 
       expect(catalog.catalog.getSkill('primary-only')).toBeDefined();
       expect(catalog.catalog.getSkill('session-only')).toBeUndefined();
-      expect(watchMockState.calls.map((call) => call.path)).not.toContain(await realpath(secondary));
+      expect(watchMockState.calls.map((call) => call.path)).not.toContain(slashPathOf(await realpath(secondary)));
     } finally {
       host.dispose();
       await rm(base, { recursive: true, force: true });
@@ -670,7 +671,7 @@ describe('WorkspaceSkillCatalogService', () => {
       expect(catalog.catalog.getSkill('third-only')).toBeUndefined();
 
       await seedCatalogSkill(secondary, 'secondary-only', 'secondary v2');
-      const secondaryWatchers = watchers.get(await realpath(secondary));
+      const secondaryWatchers = watchers.get(slashPathOf(await realpath(secondary)));
       expect(secondaryWatchers?.length).toBeGreaterThan(0);
       let changed = waitForEvents(catalog.onDidChange, 1);
       secondaryWatchers!.at(-1)!.fire();
@@ -691,7 +692,7 @@ describe('WorkspaceSkillCatalogService', () => {
       expect(catalog.catalog.getSkill('third-only')?.description).toBe('third v1');
 
       await seedCatalogSkill(third, 'third-only', 'third v2');
-      const thirdWatchers = watchers.get(await realpath(third));
+      const thirdWatchers = watchers.get(slashPathOf(await realpath(third)));
       expect(thirdWatchers?.length).toBeGreaterThan(0);
       changed = waitForEvents(catalog.onDidChange, 1);
       thirdWatchers!.at(-1)!.fire();
@@ -1119,7 +1120,7 @@ describe('WorkspaceSkillCatalogService', () => {
         const catalog = workspace.accessor.get(IProjectSkillCatalog);
         await catalog.load();
 
-        expect(catalog.catalog.getSkillRoots()).toEqual([skillRoot]);
+        expect(catalog.catalog.getSkillRoots()).toEqual([slashPathOf(skillRoot)]);
       } finally {
         host.dispose();
       }

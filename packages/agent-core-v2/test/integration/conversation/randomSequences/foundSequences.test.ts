@@ -177,6 +177,27 @@ const FOUND: readonly { readonly finding: string; readonly sequence: SavedSequen
       ],
     },
   },
+  {
+    finding: 'two stops while a batch waits for approval end the turn before its denied call settles, and the resumed agent sends the interrupted result the live agent sent',
+    sequence: {
+      config: { provider: 'google-genai', images: false, thinking: false, smallWindow: true, toolLoading: false, hooks: true },
+      commands: [
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [['denied', 'text+noNote', 'text+noNote']], thinking: false, answers: ['stop', 'stop'], retry: { step: 0, cause: 'stream error' } }, kind: 'prompt' } },
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, hold: { interruption: 'steer', step: 0, partial: false } } },
+      ],
+    },
+  },
+  {
+    finding: 'two stops while a batch with a background call waits for approval end the turn before its denied call settles, and the resumed agent sends the interrupted result the live agent sent',
+    sequence: {
+      config: { provider: 'openai_responses', images: false, thinking: false, smallWindow: false, toolLoading: true, hooks: false },
+      commands: [
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [['denied', 'background', 'text+noNote']], thinking: false, answers: ['stop', 'stop'] }, kind: 'prompt' } },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, kind: 'prompt' } },
+        { type: 'SwarmCommand', fields: {} },
+      ],
+    },
+  },
 ];
 
 describe('sequences that nightly exploration found keep the prompt cache', () => {

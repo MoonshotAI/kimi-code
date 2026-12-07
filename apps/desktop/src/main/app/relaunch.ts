@@ -1,0 +1,13 @@
+import { app } from 'electron';
+import { markCleanExit } from './launch-state';
+import { restoreRuntimeEnvironmentForRelaunch } from './runtime-environment';
+
+export function scheduleDesktopRelaunch(): void {
+  restoreRuntimeEnvironmentForRelaunch();
+  setImmediate(() => {
+    markCleanExit();
+    const filteredArgs = process.argv.slice(1).filter((arg) => arg !== '--no-pr-preview');
+    app.relaunch({ args: filteredArgs });
+    app.exit(0);
+  });
+}
