@@ -83,6 +83,7 @@ export {
 export { repoPath } from '#/fixtures/repo';
 export { createNormalizer, FIXED_TIME, normalize, slashPathOf, type NormalizeOptions, type Normalizer } from '#/fixtures/normalize';
 export { contentDigest, directoryChanges, snapshotDirectory, type DirectoryChange, type DirectorySnapshot } from '#/fixtures/snapshot';
+export { ELECTRON_BROWSER_PRELOAD, SYSTEM_BROWSER_LOG_ENV, systemBrowserEnv } from '#/fixtures/system-browser';
 export { TIMEOUTS } from '#/fixtures/timeouts';
 export {
   deferred,

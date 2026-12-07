@@ -34,6 +34,7 @@
 
 | 目录 | 保障什么 |
 |---|---|
+| [`account/`](scenarios/account/README.md) | 用 Kimi 账号登录后用账号的模型聊天，重启、令牌过期、退出再登录之后对话接得上 |
 | [`agents/`](scenarios/agents/README.md) | 后台子 agent 并行、等审批、各自交回结果 |
 | [`approval/`](scenarios/approval/README.md) | 审批前看得到要做什么，批准、拒绝、停止的结果和用户选的一样，权限模式生效且保留 |
 | [`cache/`](scenarios/cache/README.md) | 用户操作之后，请求仍然延续 prompt 缓存前缀 |

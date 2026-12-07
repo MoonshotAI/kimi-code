@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { TIMEOUTS, until, WaitTimeoutError } from '@moonshot-ai/testkit/fixtures';
+import type { AccountLogin, KimiAccount } from '@moonshot-ai/testkit/model';
 import type { Locator, Page } from '@playwright/test';
 
 import {
@@ -160,6 +161,32 @@ const OUTSIDE_SIDEBARS = ':not(aside *, [role="complementary"] *)';
 
 export type MenuPage = () => Promise<Page>;
 
+export const WELCOME_DIALOG = 'Welcome to Kimi Code';
+const WIZARD_CONTINUE = 'Continue';
+const SIGN_IN_DIALOG = 'Sign in to Kimi Code';
+const ACCOUNT_SIGN_IN_CARD = /^(?:Sign in with Kimi|Kimi Code)\b/;
+const SIGN_IN_FAILURES = ['Sign-in cancelled', 'Device code expired', 'Sign-in failed', 'Lost connection'];
+const SIGN_IN_RETRY = 'Retry';
+const NOT_SIGNED_IN = 'Not signed in';
+const SIGN_IN_ITEM = 'Sign in';
+const SIGN_OUT_ITEM = 'Sign out';
+const SIGN_OUT_DIALOG = 'Sign out';
+
+export interface RendererSignIn {
+  readonly account: KimiAccount;
+  readonly opened: () => readonly string[];
+}
+
+function opensVerification(url: string, login: AccountLogin): boolean {
+  try {
+    const opened = new URL(url);
+    const expected = new URL(login.verificationUrl);
+    return opened.origin === expected.origin && opened.pathname === expected.pathname && opened.searchParams.get('user_code') === login.userCode;
+  } catch {
+    return false;
+  }
+}
+
 type CardHandle = NonNullable<Awaited<ReturnType<Locator['elementHandle']>>>;
 
 type Ask = 'approval' | 'question' | 'plan';
@@ -248,11 +275,92 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   private recalled: string | undefined;
   private steered: string[] = [];
   private reports: BackgroundReports | undefined;
+  private readonly signIn: RendererSignIn | undefined;
 
-  constructor(page: Page, workspace: string, menus: MenuPage) {
+  constructor(page: Page, workspace: string, menus: MenuPage, signIn: RendererSignIn | undefined) {
     this.page = page;
     this.workspace = workspace;
     this.menus = menus;
+    this.signIn = signIn;
+  }
+
+  async login(): Promise<void> {
+    const signIn = this.signIn;
+    if (signIn === undefined) throw new Error('login() needs the fake Kimi account; start the scenario with account: "signed-out".');
+    const wizard = this.page.getByRole('dialog', { name: WELCOME_DIALOG });
+    const dialog = this.page.getByRole('dialog', { name: SIGN_IN_DIALOG });
+    const issued = signIn.account.logins().length;
+    let flow: Locator;
+    if (await wizard.isVisible()) {
+      flow = wizard;
+      if (!(await this.signInRetry(flow).isVisible())) {
+        await this.press('login()', `the ${WIZARD_CONTINUE} button`, wizard.getByRole('button', { name: WIZARD_CONTINUE, exact: true }));
+      }
+    } else if (await dialog.isVisible()) {
+      flow = dialog;
+    } else {
+      if (!(await this.idle())) {
+        throw new Error(`login() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+      }
+      if ((await this.userMenuState(signIn.account)) === 'signed-in') {
+        throw new Error(`login() found ${signIn.account.nickname} signed in already: the user menu offers no ${SIGN_IN_ITEM}.\n${await this.describe()}`);
+      }
+      await this.press('login()', 'the user menu', this.userMenu(NOT_SIGNED_IN));
+      await this.press('login()', `the ${SIGN_IN_ITEM} menu item`, this.page.getByRole('menuitem', { name: SIGN_IN_ITEM, exact: true }));
+      flow = dialog;
+    }
+    if (await this.signInRetry(flow).isVisible()) {
+      await this.press('login()', `the ${SIGN_IN_RETRY} button`, this.signInRetry(flow));
+    } else {
+      const card = flow.getByRole('button', { name: ACCOUNT_SIGN_IN_CARD }).first();
+      await this.wait('a Kimi sign-in card to become available', async () => ((await card.isVisible()) && (await card.isEnabled()) ? true : undefined));
+      await this.press('login()', 'the Kimi sign-in card', card);
+    }
+    const login = await this.wait('the product to start a sign-in with the account', () => Promise.resolve(signIn.account.logins()[issued]));
+    await this.wait(`the product to open the verification page for ${login.userCode} in the browser`, () =>
+      Promise.resolve(signIn.opened().some((url) => opensVerification(url, login)) ? true : undefined),
+    );
+    if (login.state === 'pending') signIn.account.approve(login.userCode);
+    await this.page.bringToFront();
+    const outcome = await this.wait('the sign-in to finish', async () => {
+      if (!(await flow.isVisible())) return 'finished';
+      for (const failure of SIGN_IN_FAILURES) if (await flow.getByText(failure, { exact: true }).isVisible()) return failure;
+      return undefined;
+    });
+    if (outcome !== 'finished') throw new Error(`login() saw the product report that the sign-in did not finish: ${outcome}.\n${await this.describe()}`);
+    await this.wait(`the user menu to show ${signIn.account.nickname}`, async () => ((await this.userMenuState(signIn.account)) === 'signed-in' ? true : undefined));
+  }
+
+  async logout(): Promise<void> {
+    const signIn = this.signIn;
+    if (signIn === undefined) throw new Error('logout() needs the fake Kimi account; start the scenario with account: "signed-out".');
+    if (!(await this.idle())) {
+      throw new Error(`logout() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    }
+    if ((await this.userMenuState(signIn.account)) === 'signed-out') {
+      throw new Error(`logout() found nobody signed in: the user menu shows ${NOT_SIGNED_IN} and offers ${SIGN_IN_ITEM} instead of ${SIGN_OUT_ITEM}.\n${await this.describe()}`);
+    }
+    await this.press('logout()', 'the user menu', this.userMenu(signIn.account.nickname));
+    await this.press('logout()', `the ${SIGN_OUT_ITEM} menu item`, this.page.getByRole('menuitem', { name: SIGN_OUT_ITEM, exact: true }));
+    const confirm = this.page.getByRole('dialog', { name: SIGN_OUT_DIALOG, exact: true });
+    await this.press('logout()', CONFIRM, confirm.getByRole('button', { name: CONFIRM, exact: true }));
+    await this.wait(`the user menu to show ${NOT_SIGNED_IN}`, async () => ((await this.userMenuState(signIn.account)) === 'signed-out' ? true : undefined));
+  }
+
+  private signInRetry(flow: Locator): Locator {
+    return flow.getByRole('button', { name: SIGN_IN_RETRY, exact: true });
+  }
+
+  private userMenu(name: string): Locator {
+    return this.page.locator(MENU_BUTTON).filter({ hasText: name });
+  }
+
+  private userMenuState(account: KimiAccount): Promise<'signed-in' | 'signed-out'> {
+    return this.wait('the user menu to show who is signed in', async () => {
+      if (await this.userMenu(NOT_SIGNED_IN).isVisible()) return 'signed-out';
+      if (await this.userMenu(account.nickname).isVisible()) return 'signed-in';
+      return undefined;
+    });
   }
 
   async send(text: string): Promise<void> {

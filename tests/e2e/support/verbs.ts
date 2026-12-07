@@ -2,7 +2,7 @@ import { realpathSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { TestHome } from '@moonshot-ai/testkit/fixtures';
-import type { FakeModel } from '@moonshot-ai/testkit/model';
+import type { FakeModel, KimiAccount } from '@moonshot-ai/testkit/model';
 
 export const SURFACES = ['tui', 'acp', 'desktop', 'web'] as const;
 
@@ -173,6 +173,8 @@ export const VERBS = {
   setBrowserControl: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_BROWSER, checksInterface: false },
   setPlanMode: { on: SURFACES, checksInterface: false },
   btw: { on: ['tui', 'desktop', 'web'], absentBecause: NO_SIDE_QUESTION_OVER_ACP, checksInterface: false },
+  login: { on: SURFACES, checksInterface: false },
+  logout: { on: SURFACES, checksInterface: false },
 } as const satisfies Readonly<Record<string, VerbSpec>>;
 
 export type Verb = keyof typeof VERBS;
@@ -434,6 +436,8 @@ interface VerbSignatures {
   setBrowserControl(state: BrowserControl): Promise<void>;
   setPlanMode(state: PlanModeState): Promise<void>;
   btw(question: string, reply: string): Promise<void>;
+  login(): Promise<void>;
+  logout(): Promise<void>;
 }
 
 export type Actions = { readonly [Name in Verb]: VerbSignatures[Name] };
@@ -494,6 +498,7 @@ export interface EditorMcpServer {
 export interface SurfaceLaunch {
   readonly home: TestHome;
   readonly model: FakeModel;
+  readonly account?: KimiAccount;
   readonly workspaceTrust?: 'trust' | 'exit';
   readonly args?: readonly string[];
   readonly reopen?: Reopen;

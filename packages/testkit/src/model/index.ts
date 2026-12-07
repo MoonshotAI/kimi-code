@@ -3,6 +3,17 @@ export { callProblems, messageProblems } from '#/model/checks';
 export type { ChunkingOptions } from '#/model/chunking';
 export { createFakeModel, startFakeModel, type FakeModel, type FakeModelOptions, type RequestTarget } from '#/model/fake-model';
 export type { Hold } from '#/model/holds';
+export {
+  startKimiAccount,
+  type AccountEndpoint,
+  type AccountLogin,
+  type AccountLoginState,
+  type AccountRequest,
+  type KimiAccount,
+  type KimiAccountOptions,
+} from '#/model/kimi-account';
+export type { PlaybackSink } from '#/model/playback';
+export type { IncomingRequest } from '#/model/transport';
 export type { FileUpload, UploadState } from '#/model/uploads';
 export type { BuiltInLaneName, Lane, LaneMatcher } from '#/model/lanes';
 export type { CacheBreakOptions, CacheBreakPart, PromptCacheBreak, PromptCacheEntry, PromptRegion } from '#/model/prompt-cache';

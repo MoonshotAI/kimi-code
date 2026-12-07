@@ -17,7 +17,6 @@
     "apps/desktop/e2e/leave-page.spec.ts": 1,
     "apps/desktop/e2e/lifecycle-connection.spec.ts": 4,
     "apps/desktop/e2e/lifecycle-model-errors.spec.ts": 2,
-    "apps/desktop/e2e/lifecycle-onboarding.spec.ts": 2,
     "apps/desktop/e2e/permissions-and-unsupported-requests.spec.ts": 1,
     "apps/desktop/e2e/sessions-background.spec.ts": 2,
     "apps/desktop/e2e/sessions-lifecycle.spec.ts": 2,

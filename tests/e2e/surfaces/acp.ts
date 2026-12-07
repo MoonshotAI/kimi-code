@@ -10,11 +10,14 @@ import {
   PROTOCOL_VERSION,
   RequestError,
   type AnyMessage,
+  type AuthMethod,
+  type AuthMethodTerminal,
   type ClientConnection,
   type ContentBlock,
   type CreateTerminalRequest,
   type JsonRpcId,
   type McpServer,
+  type NewSessionResponse,
   type PermissionOption,
   type ReadTextFileRequest,
   type RequestPermissionRequest,
@@ -30,6 +33,7 @@ import {
   type WriteTextFileRequest,
 } from '@agentclientprotocol/sdk';
 import { killProcessTree, kimiCliCommand, kimiCliEnv, TestProcess, TIMEOUTS, until, type TestHome } from '@moonshot-ai/testkit/fixtures';
+import type { KimiAccount } from '@moonshot-ai/testkit/model';
 
 import { quote, TOOL_STATUS_WORDS } from '../support/steps';
 import {
@@ -65,6 +69,7 @@ import {
 import { editorServedFile, type WireEvent } from './acp-evidence';
 import { productEnv } from './environment';
 import { offlineStubs } from './offline';
+import { standInBrowser, type StandInBrowser } from './system-browser';
 
 const IMAGE_TYPES: Readonly<Record<string, string>> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
 
@@ -99,6 +104,8 @@ const QUESTION_SKIP = { optionId: 'q0_skip', name: 'Skip', kind: 'reject_once' }
 const REJECTION_NOTICE = 'was not run because the user rejected the approval request';
 const INVALID_REQUEST = -32600;
 const INVALID_PARAMS = -32602;
+const AUTH_REQUIRED = -32000;
+const TERMINAL_SIGN_IN = 'kimi acp --login';
 
 const COMPACT_COMMAND = '/compact';
 const COMPACTION_DONE = 'Compaction completed.';
@@ -330,6 +337,18 @@ function tailOf(bytes: Buffer, limit: number | undefined): { text: string; trunc
   return { text: bytes.subarray(start).toString('utf8'), truncated: true };
 }
 
+type TerminalAuthMethod = AuthMethodTerminal & { type: 'terminal' };
+
+interface SignIn {
+  readonly account: KimiAccount;
+  readonly browser: StandInBrowser | undefined;
+  readonly env: Readonly<Record<string, string>>;
+}
+
+function offersTerminalSignIn(method: AuthMethod): method is TerminalAuthMethod {
+  return 'type' in method && method.type === 'terminal';
+}
+
 class AcpDriver implements SurfaceDriver<'acp'> {
   private readonly proc: TestProcess;
   private readonly home: TestHome;
@@ -364,9 +383,13 @@ class AcpDriver implements SurfaceDriver<'acp'> {
   private readonly leftSessions = new Set<string>();
   private leftSessionUpdates = 0;
   private turn: Turn | undefined;
+  private readonly signIn: SignIn | undefined;
+  private terminalAuth: TerminalAuthMethod | undefined;
+  private signedOut = false;
 
-  constructor(proc: TestProcess, home: TestHome, bare: boolean, mcpServers: readonly EditorMcpServer[]) {
+  constructor(proc: TestProcess, home: TestHome, bare: boolean, mcpServers: readonly EditorMcpServer[], signIn: SignIn | undefined) {
     this.proc = proc;
+    this.signIn = signIn;
     this.home = home;
     this.bare = bare;
     this.mcpServers = mcpServers.map(({ name, url }) => ({ type: 'http', name, url, headers: [] }));
@@ -409,7 +432,7 @@ class AcpDriver implements SurfaceDriver<'acp'> {
       'the agent to answer initialize',
       this.connection.agent.request(methods.agent.initialize, {
         protocolVersion: PROTOCOL_VERSION,
-        clientCapabilities: this.bare ? {} : { fs: { readTextFile: true, writeTextFile: true }, terminal: true, session: { notices: {} } },
+        clientCapabilities: this.bare ? { auth: { terminal: true } } : { fs: { readTextFile: true, writeTextFile: true }, terminal: true, session: { notices: {} }, auth: { terminal: true } },
       }),
     );
     if (initialized.protocolVersion !== PROTOCOL_VERSION) {
@@ -423,11 +446,19 @@ class AcpDriver implements SurfaceDriver<'acp'> {
       fork: (sessions?.fork ?? undefined) !== undefined,
       delete: (sessions?.delete ?? undefined) !== undefined,
     };
+    this.terminalAuth = initialized.authMethods?.find(offersTerminalSignIn);
     if (resume === undefined) {
-      const session = await this.response(
-        'the agent to create a session',
-        this.connection.agent.request(methods.agent.session.new, { cwd: this.home.workspace, mcpServers: this.mcpServers }),
-      );
+      const session = await this.createSession('the agent to create a session');
+      if (session === undefined) {
+        if (this.signIn === undefined) {
+          throw new Error(`kimi acp answered session/new with authRequired, but the scenario gave the editor no account to sign in to.\n${this.describe()}`);
+        }
+        this.signedOut = true;
+        return;
+      }
+      if (this.signIn !== undefined) {
+        throw new Error(`kimi acp created session ${session.sessionId} for an editor that never signed in; a new install must answer session/new with authRequired until the user signs in.\n${this.describe()}`);
+      }
       this.sessionId = session.sessionId;
       this.openedMode = session.modes?.currentModeId;
       this.openedConfig = session.configOptions ?? [];
@@ -795,6 +826,89 @@ class AcpDriver implements SurfaceDriver<'acp'> {
     this.restored = false;
     this.prompts = [];
     this.turn = undefined;
+  }
+
+  async login(): Promise<void> {
+    if (this.signIn === undefined) throw new Error('login() needs the fake Kimi account; start the scenario with account: "signed-out".');
+    if (!this.turnOver() || this.permissions.length > 0) {
+      throw new Error(`login() needs an idle product, but a turn is running or an approval is pending.\n${this.describe()}`);
+    }
+    if (!this.signedOut) {
+      throw new Error(`login() found the editor signed in already: kimi acp has not answered it with authRequired, so an editor offers no sign-in.\n${this.describe()}`);
+    }
+    const method = this.terminalAuth;
+    if (method === undefined) throw new Error(`login() found no terminal sign-in among the auth methods kimi acp offered in initialize.\n${this.describe()}`);
+    await this.signInInTerminal(this.signIn, method);
+    if (this.sessionId !== '') {
+      this.signedOut = false;
+      return;
+    }
+    const session = await this.createSession('the agent to create a session after the sign-in');
+    if (session === undefined) throw new Error(`login() finished ${TERMINAL_SIGN_IN}, but kimi acp still answers session/new with authRequired.\n${this.describe()}`);
+    this.signedOut = false;
+    this.sessionId = session.sessionId;
+    this.openedMode = session.modes?.currentModeId;
+    this.openedConfig = session.configOptions ?? [];
+  }
+
+  private async signInInTerminal({ account, browser, env }: SignIn, method: TerminalAuthMethod): Promise<void> {
+    const issued = account.logins().length;
+    const terminal = TestProcess.start({
+      label: TERMINAL_SIGN_IN,
+      command: kimiCliCommand(),
+      args: ['acp', ...(method.args ?? [])],
+      cwd: this.home.workspace,
+      env: { ...env, ...method.env },
+      logDir: this.home.root,
+      fetchStubs: offlineStubs(),
+    });
+    try {
+      const login = await this.wait(`${TERMINAL_SIGN_IN} to show a verification code`, () => {
+        const started = account.logins()[issued];
+        if (started !== undefined && terminal.stderrTail().includes(started.userCode)) return started;
+        return terminal.exit() === undefined ? undefined : null;
+      });
+      if (login === null) throw new Error(`login() ran ${TERMINAL_SIGN_IN}, but it exited before it showed a verification code.\n${terminal.describe()}`);
+      if (browser !== undefined) {
+        await this.wait(`${TERMINAL_SIGN_IN} to open ${login.verificationUrl} in the browser`, () => (browser.opened().includes(login.verificationUrl) ? true : undefined));
+      }
+      if (login.state === 'pending') account.approve(login.userCode);
+      const exit = await this.wait(`${TERMINAL_SIGN_IN} to finish`, () => terminal.exit());
+      if (exit.code !== 0) {
+        throw new Error(`login() saw ${TERMINAL_SIGN_IN} report that the sign-in did not finish (exit code ${String(exit.code)}):\n${terminal.stderrTail()}`);
+      }
+    } finally {
+      if (terminal.exit() === undefined) await terminal.forceKill();
+    }
+  }
+
+  async logout(): Promise<void> {
+    if (!this.turnOver() || this.permissions.length > 0) {
+      throw new Error(`logout() needs an idle product, but a turn is running or an approval is pending.\n${this.describe()}`);
+    }
+    if (this.signedOut) {
+      throw new Error(`logout() found nobody signed in: kimi acp last answered the editor with authRequired, so there is nobody to sign out.\n${this.describe()}`);
+    }
+    await this.response('the agent to sign out', this.connection.agent.request(methods.agent.logout, {}));
+    const session = await this.createSession('the agent to answer session/new after the sign-out');
+    if (session !== undefined) {
+      throw new Error(`logout() asked kimi acp to sign out, but it still created session ${session.sessionId} without asking the editor to sign in.\n${this.describe()}`);
+    }
+    this.signedOut = true;
+  }
+
+  private async createSession(label: string): Promise<NewSessionResponse | undefined> {
+    const outcome = await this.response(
+      label,
+      this.connection.agent.request(methods.agent.session.new, { cwd: this.home.workspace, mcpServers: this.mcpServers }).then(
+        (session) => ({ session }),
+        (error: unknown) => {
+          if (property(error, 'code') === AUTH_REQUIRED) return { authRequired: true as const };
+          throw error;
+        },
+      ),
+    );
+    return 'session' in outcome ? outcome.session : undefined;
   }
 
   async openSession(title: string): Promise<void> {
@@ -1503,18 +1617,21 @@ class AcpDriver implements SurfaceDriver<'acp'> {
   }
 }
 
-export async function startAcp({ home, reopen, variant, editorMcpServers }: SurfaceLaunch): Promise<SurfaceDriver<'acp'>> {
+export async function startAcp({ home, reopen, variant, editorMcpServers, account }: SurfaceLaunch): Promise<SurfaceDriver<'acp'>> {
+  const env = productEnv(home, {}, account);
+  const browser = account === undefined ? undefined : await standInBrowser(home.root);
+  if (browser !== undefined) Object.assign(env, browser.env(env['PATH'] ?? ''));
   const proc = TestProcess.start({
     label: 'kimi acp',
     command: kimiCliCommand(),
     args: ['acp'],
     cwd: home.workspace,
-    env: productEnv(home),
+    env,
     logDir: home.root,
     stdin: true,
     fetchStubs: offlineStubs(),
   });
-  const driver = new AcpDriver(proc, home, variant === 'bare-editor', editorMcpServers ?? []);
+  const driver = new AcpDriver(proc, home, variant === 'bare-editor', editorMcpServers ?? [], account === undefined ? undefined : { account, browser, env });
   try {
     await driver.open(reopen?.state.sessionId);
   } catch (error) {

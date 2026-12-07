@@ -23,7 +23,7 @@ import {
   type TestHome,
   until,
 } from '@moonshot-ai/testkit/fixtures';
-import { fakeModelConfig, historyFeatures, startFakeModel, type FakeModel, type FakeProviderOptions } from '@moonshot-ai/testkit/model';
+import { fakeModelConfig, historyFeatures, startFakeModel, startKimiAccount, type FakeModel, type FakeProviderOptions, type KimiAccount } from '@moonshot-ai/testkit/model';
 import { expect, test as base, type TestInfo } from '@playwright/test';
 
 import { startAcp } from '../surfaces/acp';
@@ -85,6 +85,8 @@ export interface McpServerHandle {
   disconnect(): Promise<void>;
 }
 
+export type ScenarioAccount = Pick<KimiAccount, 'modelName' | 'accessToken' | 'logins' | 'requests' | 'declineNext' | 'expireAccessToken'>;
+
 export interface ScenarioGit {
   readonly branches?: Readonly<Record<string, Readonly<Record<string, string>>>>;
 }
@@ -95,6 +97,7 @@ export interface ScenarioOptions {
   readonly git?: ScenarioGit;
   readonly clock?: string;
   readonly provider?: ScenarioProvider;
+  readonly account?: 'signed-out';
   readonly config?: KimiConfig;
   readonly mcp?: Readonly<Record<string, ScenarioMcpServer>>;
   readonly workspaceTrust?: SurfaceLaunch['workspaceTrust'];
@@ -118,6 +121,7 @@ export interface Workspace {
 export interface ScenarioContext<S extends Surface> {
   readonly product: ProductOn<S>;
   readonly model: FakeModel;
+  readonly account: ScenarioAccount;
   readonly workspace: Workspace;
   readonly mcp: (name: string) => McpServerHandle;
   readonly clock: (time: string) => Promise<void>;
@@ -129,6 +133,7 @@ export type ScenarioBody<S extends Surface> = (context: ScenarioContext<S>) => P
 interface RunningContext {
   readonly product: Actions;
   readonly model: FakeModel;
+  readonly account: ScenarioAccount;
   readonly workspace: Workspace;
   readonly mcp: (name: string) => McpServerHandle;
   readonly clock: (time: string) => Promise<void>;
@@ -381,6 +386,7 @@ class ScenarioSession {
   private readonly declared = new Map<string, string | undefined>();
   private home: TestHome | undefined;
   private model: FakeModel | undefined;
+  private account: KimiAccount | undefined;
   private readonly mcpServers = new Map<string, FakeMcpHttpServer>();
   private readonly editorMcpServers: EditorMcpServer[] = [];
   private driver: SurfaceDriver<Surface> | undefined;
@@ -425,7 +431,8 @@ class ScenarioSession {
     this.gitWorkspace = options.git !== undefined;
     const model = await startFakeModel({ requirePromptCacheKey: true });
     this.model = model;
-    let config = mergeKimiConfig(fakeModelConfig(model, options.provider), options.config ?? {});
+    if (options.account === 'signed-out') this.account = await startKimiAccount(model);
+    let config = mergeKimiConfig(options.account === 'signed-out' ? {} : fakeModelConfig(model, options.provider), options.config ?? {});
     await writeKimiConfig(home.dataDir, config);
     await this.startMcpServers(home, options.mcp);
     if (options.clock !== undefined) await writeFile(clockFileOf(home), timeOf(options.clock));
@@ -435,9 +442,14 @@ class ScenarioSession {
       this.baseline = await this.workTreeSnapshot(home.workspace);
       if (frames === 'every-step') await this.show('00 启动完成');
     });
+    const account = this.account;
     return {
       product: this.userActions(),
       model,
+      get account(): ScenarioAccount {
+        if (account === undefined) throw new Error('account is the fake Kimi account a signed-out product signs in to; start the scenario with account: "signed-out".');
+        return account;
+      },
       workspace: this.workspace(home.workspace),
       mcp: (name) => this.mcpServer(name),
       clock: (time) =>
@@ -512,6 +524,7 @@ class ScenarioSession {
       clean = passed;
     } finally {
       await this.driver?.kill();
+      await this.account?.close();
       await model?.close();
       for (const server of this.mcpServers.values()) await server.close();
       if (clean) await home.remove();
@@ -532,6 +545,9 @@ class ScenarioSession {
       const before = this.requestCount();
       try {
         (PRECHECKS[verb] as ((...values: readonly unknown[]) => void) | undefined)?.(...args);
+        if ((verb === 'login' || verb === 'logout') && this.account === undefined) {
+          throw new Error(`${verb}() signs in to or out of the fake Kimi account; start the scenario with account: "signed-out" so the product has an account and no configured model.`);
+        }
         await this.dispatch(verb, args);
       } catch (error) {
         this.failedStep = `${number} ${title}`;
@@ -608,9 +624,10 @@ class ScenarioSession {
     }
   }
 
-  private launchOptions(): Pick<SurfaceLaunch, 'variant' | 'editorMcpServers'> {
+  private launchOptions(): Pick<SurfaceLaunch, 'variant' | 'editorMcpServers' | 'account'> {
     return {
       ...(this.variant === undefined ? {} : { variant: this.variant }),
+      ...(this.account === undefined ? {} : { account: this.account }),
       ...(this.editorMcpServers.length === 0 ? {} : { editorMcpServers: this.editorMcpServers }),
     };
   }
@@ -759,6 +776,11 @@ class ScenarioSession {
     } catch (error) {
       problems.push(`The fake model reported problems:\n${problemOf(error)}`);
     }
+    try {
+      this.account?.verify();
+    } catch (error) {
+      problems.push(`The fake Kimi account reported problems:\n${problemOf(error)}`);
+    }
     const keys = [...new Set(model.promptCache().filter((entry) => entry.role === 'main' && !entry.rejected).map((entry) => entry.cacheKey))];
     if (keys.length > this.conversations.length) {
       problems.push(
@@ -889,6 +911,9 @@ function assertScenarioOptions(title: string, options: ScenarioOptions): void {
   }
   if (options.onlyOn === undefined && options.reason !== undefined) {
     throw new Error(`Scenario "${title}" gives a reason without onlyOn; put per-surface reasons in except.`);
+  }
+  if (options.account !== undefined && options.provider !== undefined) {
+    throw new Error(`Scenario "${title}" starts signed out of a Kimi account, so the product has no configured provider; the account's model takes the place of provider.`);
   }
   if (options.noRequestAfterRebuild?.trim() === '') {
     throw new Error(`Scenario "${title}" gives noRequestAfterRebuild without a reason.`);

@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
 import { kimiCliCommand, repoPath, TIMEOUTS, until } from '@moonshot-ai/testkit/fixtures';
+import type { KimiAccount } from '@moonshot-ai/testkit/model';
 import { chromium, test, type BrowserContext, type Page } from '@playwright/test';
 
 import { StartupFailure, type Diagnostic, type ReopenState, type SurfaceDriver, type SurfaceLaunch, type WindowSize } from '../support/verbs';
@@ -26,6 +27,7 @@ interface WebLaunch {
   readonly launch: number;
   readonly lastPrompt: string | undefined;
   readonly workspaceTrust: SurfaceLaunch['workspaceTrust'];
+  readonly account: KimiAccount | undefined;
 }
 
 class WebDriver extends PageDriver {
@@ -38,8 +40,8 @@ class WebDriver extends PageDriver {
   private open = true;
   private size: WindowSize;
 
-  constructor(server: TerminalProcess, context: BrowserContext, { size, root, workspace, port, launch, lastPrompt, workspaceTrust }: WebLaunch) {
-    super(context, root, 'web', launch);
+  constructor(server: TerminalProcess, context: BrowserContext, { size, root, workspace, port, launch, lastPrompt, workspaceTrust, account }: WebLaunch) {
+    super(context, root, 'web', launch, account);
     this.size = size;
     this.server = server;
     this.workspace = workspace;
@@ -148,7 +150,16 @@ class WebDriver extends PageDriver {
       await this.awaitResumed(this.lastPrompt);
       return;
     }
+    if (await this.keepWelcomeForSignIn(page, () => this.finishStartup(page))) return;
     await this.skipWelcome(page);
+    await this.finishStartup(page);
+  }
+
+  protected openedInBrowser(): readonly string[] {
+    return this.context.pages().map((page) => page.url());
+  }
+
+  private async finishStartup(page: Page): Promise<void> {
     await page.getByRole('status', { name: 'Connecting…' }).first().waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
     await this.addProject(page);
     await page.getByRole('button', { name: basename(this.workspace), exact: true }).waitFor({ state: 'visible', timeout: TIMEOUTS.server });
@@ -186,7 +197,7 @@ function launchPort(reopen: SurfaceLaunch['reopen'], ownPorts: PortRange): strin
   return String(ownPorts.low + ((Number(previous) - ownPorts.low + 1) % count));
 }
 
-export async function startWeb({ home, reopen, workspaceTrust }: SurfaceLaunch): Promise<SurfaceDriver<'web'>> {
+export async function startWeb({ home, reopen, workspaceTrust, account }: SurfaceLaunch): Promise<SurfaceDriver<'web'>> {
   const assets = repoPath('apps', 'kimi-code', 'web-dist', 'index.html');
   if (!existsSync(assets)) throw new Error(`${assets} does not exist; build the web assets first with "pnpm sync:web".`);
   const ownPorts = workerWebPorts(test.info().parallelIndex);
@@ -196,7 +207,7 @@ export async function startWeb({ home, reopen, workspaceTrust }: SurfaceLaunch):
     command: kimiCliCommand(),
     args: ['web', '--port', wanted ?? String(ownPorts.low), '--no-open'],
     cwd: home.workspace,
-    env: productEnv(home, { FORCE_COLOR: '0', ...(workspaceTrust === undefined ? {} : { KIMI_CODE_TRUST_WORKSPACE: undefined }) }),
+    env: productEnv(home, { FORCE_COLOR: '0', ...(workspaceTrust === undefined ? {} : { KIMI_CODE_TRUST_WORKSPACE: undefined }) }, account),
     logDir: home.root,
     fetchStubs: offlineStubs(),
     ...SERVER_TERMINAL,
@@ -227,7 +238,7 @@ export async function startWeb({ home, reopen, workspaceTrust }: SurfaceLaunch):
       locale: 'en-US',
       viewport: VIEWPORTS[size],
     });
-    driver = new WebDriver(server, context, { size, root: home.root, workspace: home.workspace, port, launch: reopen?.launch ?? 1, lastPrompt: reopen?.lastPrompt, workspaceTrust });
+    driver = new WebDriver(server, context, { size, root: home.root, workspace: home.workspace, port, launch: reopen?.launch ?? 1, lastPrompt: reopen?.lastPrompt, workspaceTrust, account });
     await driver.ready(address);
     return driver;
   } catch (error) {

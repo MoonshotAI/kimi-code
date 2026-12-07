@@ -3,13 +3,15 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { killProcessTree, NETWORK_GUARD_PRELOAD, networkGuardEnv, readNetworkViolations, repoPath, TIMEOUTS, until } from '@moonshot-ai/testkit/fixtures';
-import { _electron, type ElectronApplication } from '@playwright/test';
+import { ELECTRON_BROWSER_PRELOAD, killProcessTree, NETWORK_GUARD_PRELOAD, networkGuardEnv, readNetworkViolations, repoPath, systemBrowserEnv, TIMEOUTS, until } from '@moonshot-ai/testkit/fixtures';
+import type { KimiAccount } from '@moonshot-ai/testkit/model';
+import { _electron, type ElectronApplication, type Page } from '@playwright/test';
 
 import { StartupFailure, type BrowserControl, type Diagnostic, type ReopenState, type SurfaceDriver, type SurfaceLaunch } from '../support/verbs';
 import { productEnv } from './environment';
 import { offlineStubs } from './offline';
 import { OFFLINE_NAMES, PageDriver, reasonOf } from './page-driver';
+import { browserLogOf, openedIn } from './system-browser';
 
 const MAIN_PAGE = 'app://renderer/';
 const MENU_OVERLAY = 'app://renderer/browser-overlay.html';
@@ -20,6 +22,7 @@ interface DesktopLaunch {
   readonly launch: number;
   readonly lastPrompt: string | undefined;
   readonly workspaceTrust: SurfaceLaunch['workspaceTrust'];
+  readonly account: KimiAccount | undefined;
 }
 
 class DesktopDriver extends PageDriver {
@@ -30,11 +33,13 @@ class DesktopDriver extends PageDriver {
   private readonly reopening: boolean;
   private readonly lastPrompt: string | undefined;
   private readonly workspaceTrust: SurfaceLaunch['workspaceTrust'];
+  private readonly browserLog: string;
   private output = '';
   private exit: { readonly code: number | null; readonly signal: string | null } | undefined;
 
-  constructor(app: ElectronApplication, root: string, workspace: string, networkLog: string, { launch, lastPrompt, workspaceTrust }: DesktopLaunch) {
-    super(app.context(), root, 'desktop', launch);
+  constructor(app: ElectronApplication, root: string, workspace: string, networkLog: string, { launch, lastPrompt, workspaceTrust, account }: DesktopLaunch) {
+    super(app.context(), root, 'desktop', launch, account);
+    this.browserLog = browserLogOf(root);
     this.reopening = launch > 1;
     this.lastPrompt = lastPrompt;
     this.workspaceTrust = workspaceTrust;
@@ -61,12 +66,21 @@ class DesktopDriver extends PageDriver {
     await page.waitForLoadState('domcontentloaded', { timeout: TIMEOUTS.server });
     if (!this.reopening) {
       if (this.workspaceTrust === 'trust') await this.trustWorkspace(page);
+      if (await this.keepWelcomeForSignIn(page, () => this.finishStartup(page))) return;
       await this.skipWelcome(page);
-      await page.getByRole('button', { name: basename(this.workspace), exact: true }).waitFor({ state: 'visible', timeout: TIMEOUTS.server });
     }
+    await this.finishStartup(page);
+  }
+
+  private async finishStartup(page: Page): Promise<void> {
+    if (!this.reopening) await page.getByRole('button', { name: basename(this.workspace), exact: true }).waitFor({ state: 'visible', timeout: TIMEOUTS.server });
     await page.getByRole('status', { name: 'Connecting…' }).first().waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
     await page.getByRole('combobox', { name: 'Message input' }).waitFor({ state: 'visible', timeout: TIMEOUTS.server });
     if (this.reopening) await this.awaitResumed(this.lastPrompt);
+  }
+
+  protected openedInBrowser(): readonly string[] {
+    return openedIn(this.browserLog);
   }
 
   reopenState(): ReopenState {
@@ -210,7 +224,7 @@ class DesktopDriver extends PageDriver {
   }
 }
 
-export async function startDesktop({ home, reopen, workspaceTrust }: SurfaceLaunch): Promise<SurfaceDriver<'desktop'>> {
+export async function startDesktop({ home, reopen, workspaceTrust, account }: SurfaceLaunch): Promise<SurfaceDriver<'desktop'>> {
   const desktop = repoPath('apps', 'desktop');
   for (const built of [join(desktop, 'out', 'main.cjs'), join(desktop, 'desktop-dist', 'index.html')]) {
     if (!existsSync(built)) throw new Error(`${built} does not exist; build the Desktop app first with "pnpm --filter kimi-code-app run build".`);
@@ -221,7 +235,7 @@ export async function startDesktop({ home, reopen, workspaceTrust }: SurfaceLaun
   const workspace = reopen === undefined ? [`--workspace=${home.workspace}`] : [];
   const windowsHome = process.platform === 'win32' ? { HOME: undefined, HOMEDRIVE: '', HOMEPATH: '' } : {};
   const app = await _electron.launch({
-    args: ['-r', fileURLToPath(NETWORK_GUARD_PRELOAD), desktop, `--user-data-dir=${join(home.root, 'user-data')}`, '--lang=en-US', ...workspace, OFFLINE_NAMES],
+    args: ['-r', fileURLToPath(NETWORK_GUARD_PRELOAD), '-r', fileURLToPath(ELECTRON_BROWSER_PRELOAD), desktop, `--user-data-dir=${join(home.root, 'user-data')}`, '--lang=en-US', ...workspace, OFFLINE_NAMES],
     cwd: home.workspace,
     env: {
       ...productEnv(home, {
@@ -231,12 +245,13 @@ export async function startDesktop({ home, reopen, workspaceTrust }: SurfaceLaun
         KIMI_DESKTOP_E2E: process.env['E2E_HEADED'] === '1' ? '1' : 'quiet',
         KIMI_DESKTOP_NO_SHELL_ENV: '1',
         ...(workspaceTrust === undefined ? {} : { KIMI_CODE_TRUST_WORKSPACE: undefined }),
-      }),
+      }, account),
       ...networkGuardEnv(networkLog, offlineStubs()),
+      ...systemBrowserEnv(browserLogOf(home.root)),
     },
     timeout: TIMEOUTS.server,
   });
-  const driver = new DesktopDriver(app, home.root, home.workspace, networkLog, { launch, lastPrompt: reopen?.lastPrompt, workspaceTrust });
+  const driver = new DesktopDriver(app, home.root, home.workspace, networkLog, { launch, lastPrompt: reopen?.lastPrompt, workspaceTrust, account });
   try {
     await driver.ready();
     const expectedBash = process.env['E2E_EXPECT_WINDOWS_BASH'];

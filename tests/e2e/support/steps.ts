@@ -102,6 +102,8 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   setBrowserControl: (state) => (state === 'off' ? '用户在设置里关掉「让 agent 控制内置浏览器」' : '用户在设置里打开「让 agent 控制内置浏览器」'),
   setPlanMode: (state) => (state === 'on' ? '用户打开计划模式' : '用户关掉计划模式'),
   btw: (question, reply) => `用户用 /btw 问旁路问题${quote(question)}，看到旁路回答${quote(reply)}后回到主对话`,
+  login: () => '用户登录 Kimi 账号，在浏览器里确认授权',
+  logout: () => '用户退出 Kimi 账号',
 };
 
 export const DISK_TITLES = {
