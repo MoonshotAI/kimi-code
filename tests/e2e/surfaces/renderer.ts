@@ -2,7 +2,6 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { TIMEOUTS, until, WaitTimeoutError } from '@moonshot-ai/testkit/fixtures';
-import type { AccountLogin, KimiAccount } from '@moonshot-ai/testkit/model';
 import type { Locator, Page } from '@playwright/test';
 
 import {
@@ -28,6 +27,8 @@ import {
   type ApprovalToolName,
   type ApproveOptions,
   type DriverActionsOn,
+  type KimiAccount,
+  type KimiSignIn,
   type PermissionMode,
   type GoalAction,
   type GoalState,
@@ -38,10 +39,6 @@ import {
   type CustomProvider,
   type FeedbackOptions,
 } from '../support/verbs';
-
-function literalPattern(text: string): string {
-  return text.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
-}
 
 const REJECTION_NOTICE = 'was not run because the user rejected the approval request';
 const TOOL_LABELS: Readonly<Record<Exclude<ToolName, 'AskUserQuestion'>, string>> = { Read: 'Read', Edit: 'Edit', Write: 'Write', Bash: 'Run', WaitFor: 'Wait' };
@@ -152,7 +149,6 @@ const BROWSER_SETTINGS = 'Browser';
 const AGENT_BROWSER_CONTROL = 'Let agents control the built-in browser';
 const PLAN_PLACEHOLDER = 'What should the agent plan for?';
 const ADD_MENU = 'Add';
-const FILES_ITEM = 'Files';
 const PLAN_ITEM = /^Plan/;
 const ADD_FILES = /^Files\b/;
 const PLAN_PILL = 'Plan';
@@ -199,9 +195,7 @@ const PICK_MODEL_DIALOG = 'Choose a model';
 const CANNOT_CONNECT = 'Cannot connect';
 const NO_SERVICE = 'No response from the Kimi Code service.';
 const NOT_SIGNED_IN = 'Not signed in';
-const SIGN_IN = 'Sign in';
 const SIGN_IN_DIALOG = 'Sign in to Kimi Code';
-const SIGN_IN_CHOICE = /Sign in with /;
 const FEEDBACK_COMMAND = '/feedback';
 const FEEDBACK_LABEL = 'feedback';
 const FEEDBACK_DIALOG = 'Send feedback';
@@ -225,9 +219,11 @@ const SIGN_OUT_DIALOG = 'Sign out';
 export interface RendererSignIn {
   readonly account: KimiAccount;
   readonly opened: () => readonly string[];
+  readonly visit: (url: string) => Promise<void>;
+  readonly leave: (url: string) => Promise<void>;
 }
 
-function opensVerification(url: string, login: AccountLogin): boolean {
+function opensVerification(url: string, login: KimiSignIn): boolean {
   try {
     const opened = new URL(url);
     const expected = new URL(login.verificationUrl);
@@ -340,75 +336,77 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   private recalled: string | undefined;
   private steered: string[] = [];
   private reports: BackgroundReports | undefined;
-  private readonly signIn: RendererSignIn | undefined;
+  private readonly kimi: RendererSignIn | undefined;
 
-  constructor(page: Page, workspace: string, menus: MenuPage, signIn: RendererSignIn | undefined) {
+  constructor(page: Page, workspace: string, menus: MenuPage, kimi: RendererSignIn | undefined) {
     this.page = page;
     this.workspace = workspace;
     this.menus = menus;
-    this.signIn = signIn;
+    this.kimi = kimi;
   }
 
-  async login(): Promise<void> {
-    const signIn = this.signIn;
-    if (signIn === undefined) throw new Error('login() needs the fake Kimi account; start the scenario with account: "signed-out".');
+  async signIn(): Promise<void> {
+    const signIn = this.kimi;
+    if (signIn === undefined) throw new Error('signIn() needs the fake Kimi account; give the scenario the kimiAccount option.');
     const wizard = this.page.getByRole('dialog', { name: WELCOME_DIALOG });
     const dialog = this.page.getByRole('dialog', { name: SIGN_IN_DIALOG });
-    const issued = signIn.account.logins().length;
+    const issued = signIn.account.signIns().length;
     let flow: Locator;
     if (await wizard.isVisible()) {
       flow = wizard;
       if (!(await this.signInRetry(flow).isVisible())) {
-        await this.press('login()', `the ${WIZARD_CONTINUE} button`, wizard.getByRole('button', { name: WIZARD_CONTINUE, exact: true }));
+        await this.press('signIn()', `the ${WIZARD_CONTINUE} button`, wizard.getByRole('button', { name: WIZARD_CONTINUE, exact: true }));
       }
     } else if (await dialog.isVisible()) {
       flow = dialog;
     } else {
       if (!(await this.idle())) {
-        throw new Error(`login() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+        throw new Error(`signIn() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
       }
       if ((await this.userMenuState(signIn.account)) === 'signed-in') {
-        throw new Error(`login() found ${signIn.account.nickname} signed in already: the user menu offers no ${SIGN_IN_ITEM}.\n${await this.describe()}`);
+        throw new Error(`signIn() found ${signIn.account.nickname} signed in already: the user menu offers no ${SIGN_IN_ITEM}.\n${await this.describe()}`);
       }
-      await this.press('login()', 'the user menu', this.userMenu(NOT_SIGNED_IN));
-      await this.press('login()', `the ${SIGN_IN_ITEM} menu item`, this.page.getByRole('menuitem', { name: SIGN_IN_ITEM, exact: true }));
+      await this.press('signIn()', 'the user menu', this.userMenu(NOT_SIGNED_IN));
+      await this.press('signIn()', `the ${SIGN_IN_ITEM} menu item`, this.page.getByRole('menuitem', { name: SIGN_IN_ITEM, exact: true }));
       flow = dialog;
     }
     if (await this.signInRetry(flow).isVisible()) {
-      await this.press('login()', `the ${SIGN_IN_RETRY} button`, this.signInRetry(flow));
+      await this.press('signIn()', `the ${SIGN_IN_RETRY} button`, this.signInRetry(flow));
     } else {
       const card = flow.getByRole('button', { name: ACCOUNT_SIGN_IN_CARD }).first();
       await this.wait('a Kimi sign-in card to become available', async () => ((await card.isVisible()) && (await card.isEnabled()) ? true : undefined));
-      await this.press('login()', 'the Kimi sign-in card', card);
+      await this.press('signIn()', 'the Kimi sign-in card', card);
     }
-    const login = await this.wait('the product to start a sign-in with the account', () => Promise.resolve(signIn.account.logins()[issued]));
+    const login = await this.wait('the product to start a sign-in with the account', () => Promise.resolve(signIn.account.signIns()[issued]));
     await this.wait(`the product to open the verification page for ${login.userCode} in the browser`, () =>
       Promise.resolve(signIn.opened().some((url) => opensVerification(url, login)) ? true : undefined),
     );
-    if (login.state === 'pending') signIn.account.approve(login.userCode);
+    await signIn.visit(login.verificationUrl);
+    await this.wait(`the verification page for ${login.userCode} to reach the account`, () => Promise.resolve(signIn.account.signIns()[issued]?.state === 'pending' ? undefined : true));
+    await signIn.leave(login.verificationUrl);
     await this.page.bringToFront();
     const outcome = await this.wait('the sign-in to finish', async () => {
       if (!(await flow.isVisible())) return 'finished';
       for (const failure of SIGN_IN_FAILURES) if (await flow.getByText(failure, { exact: true }).isVisible()) return failure;
       return undefined;
     });
-    if (outcome !== 'finished') throw new Error(`login() saw the product report that the sign-in did not finish: ${outcome}.\n${await this.describe()}`);
+    if (outcome !== 'finished') throw new Error(`signIn() saw the product report that the sign-in did not finish: ${outcome}.\n${await this.describe()}`);
     await this.wait(`the user menu to show ${signIn.account.nickname}`, async () => ((await this.userMenuState(signIn.account)) === 'signed-in' ? true : undefined));
   }
 
-  async logout(): Promise<void> {
-    const signIn = this.signIn;
-    if (signIn === undefined) throw new Error('logout() needs the fake Kimi account; start the scenario with account: "signed-out".');
+  async signOut(): Promise<void> {
+    const signIn = this.kimi;
+    if (signIn === undefined) throw new Error('signOut() needs the fake Kimi account; give the scenario the kimiAccount option.');
     if (!(await this.idle())) {
-      throw new Error(`logout() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+      throw new Error(`signOut() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
     }
     if ((await this.userMenuState(signIn.account)) === 'signed-out') {
-      throw new Error(`logout() found nobody signed in: the user menu shows ${NOT_SIGNED_IN} and offers ${SIGN_IN_ITEM} instead of ${SIGN_OUT_ITEM}.\n${await this.describe()}`);
+      throw new Error(`signOut() found nobody signed in: the user menu shows ${NOT_SIGNED_IN} and offers ${SIGN_IN_ITEM} instead of ${SIGN_OUT_ITEM}.\n${await this.describe()}`);
     }
-    await this.press('logout()', 'the user menu', this.userMenu(signIn.account.nickname));
-    await this.press('logout()', `the ${SIGN_OUT_ITEM} menu item`, this.page.getByRole('menuitem', { name: SIGN_OUT_ITEM, exact: true }));
+    await this.press('signOut()', 'the user menu', this.userMenu(signIn.account.nickname));
+    await this.press('signOut()', `the ${SIGN_OUT_ITEM} menu item`, this.page.getByRole('menuitem', { name: SIGN_OUT_ITEM, exact: true }));
     const confirm = this.page.getByRole('dialog', { name: SIGN_OUT_DIALOG, exact: true });
-    await this.press('logout()', CONFIRM, confirm.getByRole('button', { name: CONFIRM, exact: true }));
+    await this.press('signOut()', CONFIRM, confirm.getByRole('button', { name: CONFIRM, exact: true }));
     await this.wait(`the user menu to show ${NOT_SIGNED_IN}`, async () => ((await this.userMenuState(signIn.account)) === 'signed-out' ? true : undefined));
   }
 
@@ -436,86 +434,6 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     const before = await this.conversationSize();
     await this.typeMessage('send()', text);
     await this.enter(text, before);
-    this.steered = [];
-  }
-
-  async sendMention(text: string, path: string): Promise<void> {
-    if (!(await this.idle())) {
-      throw new Error(`sendMention() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
-    }
-    await this.assertEmptyInput('sendMention()');
-    const before = await this.conversationSize();
-    const name = path.slice(path.lastIndexOf('/') + 1);
-    const folder = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
-    await this.press('sendMention()', 'the message input', this.composer());
-    await this.page.keyboard.type(`${text} @${name}`);
-    const menu = this.page.getByRole('listbox');
-    const option = menu.getByRole('option', { name: new RegExp(`^${literalPattern(name)}${folder === '' ? '' : `\\s+${literalPattern(folder)}`}\\s*$`) });
-    try {
-      await option.waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
-    } catch (cause) {
-      const offered = await menu.getByRole('option').allTextContents();
-      throw new Error(`sendMention() found no ${JSON.stringify(path)} to mention: the mention menu offered ${JSON.stringify(offered)}.\n${await this.describe()}`, { cause });
-    }
-    const offered = await menu.getByRole('option').count();
-    const selected = menu.getByRole('option', { selected: true });
-    for (let presses = 0; (await option.getAttribute('aria-selected')) !== 'true'; presses += 1) {
-      if (presses >= offered) throw new Error(`sendMention() could not move the selection of the mention menu to ${JSON.stringify(path)}.\n${await this.describe()}`);
-      const current = await selected.textContent();
-      await this.page.keyboard.press('ArrowDown');
-      await this.wait('the mention menu to move its selection', async () => ((await selected.textContent()) === current ? undefined : true));
-    }
-    await this.page.keyboard.press('Enter');
-    await menu.waitFor({ state: 'hidden', timeout: TIMEOUTS.wait });
-    const held = await this.composerText();
-    if (held.includes('@') || !held.startsWith(`${text} `) || !held.includes(name)) {
-      throw new Error(`sendMention() picked ${JSON.stringify(path)}, but the message input holds ${JSON.stringify(held)} instead of the prompt and a tag for the file.\n${await this.describe()}`);
-    }
-    const send = this.page.getByRole('button', { name: SEND, exact: true, disabled: false });
-    await this.wait('the Send button to become enabled', async () => (await send.isVisible()) || undefined);
-    await this.page.keyboard.press('Enter');
-    this.recalled = undefined;
-    const sent = this.conversation()
-      .locator(`xpath=./*[@role="listitem" and number(@aria-posinset) > ${before}]`)
-      .filter({ hasNot: this.page.locator(REPLY_LIST) })
-      .filter({ hasText: text })
-      .filter({ has: this.page.getByRole('button', { name, exact: true }) });
-    await this.wait(`the user message ${JSON.stringify(text)} with a tag for ${JSON.stringify(path)} to appear in the conversation`, async () => ((await sent.count()) > 0 ? true : undefined));
-    this.steered = [];
-  }
-
-  async sendAttachment(text: string, path: string): Promise<void> {
-    if (!(await this.idle())) {
-      throw new Error(`sendAttachment() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
-    }
-    await this.assertEmptyInput('sendAttachment()');
-    const file = join(this.workspace, ...path.split('/'));
-    if (!existsSync(file)) throw new Error(`sendAttachment() found no ${JSON.stringify(path)} to attach: the workspace has no such file.\n${await this.describe()}`);
-    const before = await this.conversationSize();
-    const name = path.slice(path.lastIndexOf('/') + 1);
-    await this.press('sendAttachment()', 'the message input', this.composer());
-    await this.page.keyboard.type(text);
-    const area = this.composerArea();
-    await this.press('sendAttachment()', ADD_MENU, area.getByRole('button', { name: ADD_MENU, exact: true }));
-    const [chooser] = await Promise.all([
-      this.page.waitForEvent('filechooser', { timeout: TIMEOUTS.wait }),
-      this.press('sendAttachment()', FILES_ITEM, area.getByRole('menuitem', { name: startingWith(FILES_ITEM) })),
-    ]);
-    await chooser.setFiles(file);
-    const thumbnail = area.getByRole('list', { name: MEDIA_RAIL, exact: true }).getByRole('button', { name, exact: true });
-    await this.wait(`the message input to show the attachment ${JSON.stringify(name)}`, async () =>
-      (await thumbnail.count()) > 0 || (await this.composerText()).slice(text.length).includes(name) ? true : undefined,
-    );
-    const send = this.page.getByRole('button', { name: SEND, exact: true, disabled: false });
-    await this.wait(`the Send button to become enabled once ${JSON.stringify(name)} is uploaded`, async () => (await send.isVisible()) || undefined);
-    await this.page.keyboard.press('Enter');
-    this.recalled = undefined;
-    const sent = this.conversation()
-      .locator(`xpath=./*[@role="listitem" and number(@aria-posinset) > ${before}]`)
-      .filter({ hasNot: this.page.locator(REPLY_LIST) })
-      .filter({ hasText: text })
-      .filter({ has: this.page.getByRole('button', { name, exact: true }) });
-    await this.wait(`the user message ${JSON.stringify(text)} with the attachment ${JSON.stringify(name)} to appear in the conversation`, async () => ((await sent.count()) > 0 ? true : undefined));
     this.steered = [];
   }
 
@@ -1748,26 +1666,6 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     if (after !== before) {
       throw new Error(`sendWithoutModel() saw the conversation grow from ${before} to ${after} entries although the product asked for a model.\n${await this.describe()}`);
     }
-  }
-
-  async startSignIn(): Promise<void> {
-    if (!(await this.idle())) {
-      throw new Error(`signIn() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
-    }
-    const account = this.page.getByRole('button', { name: NOT_SIGNED_IN, exact: true });
-    if ((await account.count()) === 0) throw new Error(`signIn() found no ${JSON.stringify(NOT_SIGNED_IN)} account button; the user is signed in already.\n${await this.describe()}`);
-    await this.press('signIn()', `the ${JSON.stringify(NOT_SIGNED_IN)} account button`, account);
-    await this.press('signIn()', `the ${JSON.stringify(SIGN_IN)} menu item`, this.page.getByRole('menuitem', { name: SIGN_IN, exact: true }));
-    const dialog = this.page.getByRole('dialog', { name: SIGN_IN_DIALOG, exact: true });
-    await this.press('signIn()', 'the sign-in choice', dialog.getByRole('button', { name: SIGN_IN_CHOICE }).first());
-  }
-
-  async finishSignIn(): Promise<void> {
-    const dialog = this.page.getByRole('dialog', { name: SIGN_IN_DIALOG, exact: true });
-    const account = this.page.getByRole('button', { name: NOT_SIGNED_IN, exact: true });
-    await this.wait('the sign-in dialog to close and the account button to show the signed-in user', async () =>
-      !(await dialog.isVisible()) && (await account.count()) === 0 ? true : undefined,
-    );
   }
 
   async sendFeedback(text: string, options: FeedbackOptions): Promise<void> {

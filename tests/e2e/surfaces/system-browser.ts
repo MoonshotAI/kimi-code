@@ -34,3 +34,9 @@ export async function standInBrowser(root: string): Promise<StandInBrowser | und
     opened: () => openedIn(log),
   };
 }
+
+export async function loadSignInPage(url: string): Promise<void> {
+  const page = await fetch(url);
+  await page.text();
+  if (!page.ok) throw new Error(`The sign-in page ${url} answered ${String(page.status)}.`);
+}

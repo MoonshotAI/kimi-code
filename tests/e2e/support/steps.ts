@@ -46,9 +46,7 @@ function toolCheck(expectation: ToolExpectation): string {
 
 export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Actions[Name]>) => string } = {
   send: (text) => `用户发送${quote(text)}`,
-  sendMention: (text, path) => `用户发送${quote(text)}，用 @ 提到${quote(path)}`,
-  sendAttachment: (text, path) => `用户附上文件${quote(path)}，发送${quote(text)}`,
-  sendPastedImage: (text, path) => `用户从剪贴板粘贴图片${quote(path)}，发送${quote(text)}`,
+  pasteImage: (path, text) => `用户从剪贴板粘贴图片${quote(path)}，发送${quote(text)}`,
   attach: (path, text) => `用户在输入框里用「Add → Files」附上${quote(path)}，接着写${quote(text)}发送`,
   mention: (path, text) => `用户在输入框里用 @ 提到${quote(path)}，接着写${quote(text)}发送`,
   queue: (text) => `用户趁回合还在进行，把${quote(text)}排进队列`,
@@ -113,8 +111,6 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   setBrowserControl: (state) => (state === 'off' ? '用户在设置里关掉「让 agent 控制内置浏览器」' : '用户在设置里打开「让 agent 控制内置浏览器」'),
   setPlanMode: (state) => (state === 'on' ? '用户打开计划模式' : '用户关掉计划模式'),
   btw: (question, reply) => `用户用 /btw 问旁路问题${quote(question)}，看到旁路回答${quote(reply)}后回到主对话`,
-  login: () => '用户登录 Kimi 账号，在浏览器里确认授权',
-  logout: () => '用户退出 Kimi 账号',
   startGoal: (objective) => `用户开始一个目标${quote(objective)}`,
   controlGoal: (action) => GOAL_ACTION_STEPS[action],
   expectGoal: (state) => GOAL_STATE_STEPS[state],
@@ -124,7 +120,8 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   stopServer: () => '用户在终端里按 Ctrl+C 停掉 kimi web，页面开着不关',
   startServer: () => '用户在终端里用同一个端口重新启动 kimi web，页面不刷新，自己连回来',
   sendWithoutServer: (text) => `用户发送${quote(text)}，提示连不上服务，消息没有发出、文字回到输入框`,
-  signIn: () => '用户从账号菜单登录 Kimi 账号，在产品打开的授权页里同意',
+  signIn: () => '用户登录 Kimi 账号，在产品打开的授权页里同意',
+  signOut: () => '用户退出 Kimi 账号',
   sendFeedback: (text, options) => `用户用 /feedback 提交反馈${quote(text)}，${options?.conversation === true ? '勾选附上这段对话' : '不附对话'}`,
 };
 

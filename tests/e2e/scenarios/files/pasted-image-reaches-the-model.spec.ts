@@ -7,16 +7,20 @@ function userImages(request: ModelRequest | undefined): number {
 }
 
 scenario(
-  'sends an attached image to a model that reads images, and sends it again with the history after a restart',
+  'sends an image pasted into the terminal to a model that reads images, and sends it again with the history after a restart',
   {
     workspace: { 'screenshot.png': solidPng(16, 12, [200, 30, 30, 255]) },
     provider: { capabilities: ['image_in'] },
-    except: { tui: 'The terminal UI has no file picker; it takes images only by pasting them, which pasted-image-reaches-the-model covers.' },
+    onlyOn: ['tui'],
+    reason: 'Only the terminal UI pastes an image from the clipboard; Desktop, Web and an editor attach it, which attached-image-reaches-the-model covers.',
+    exceptPlatforms: {
+      win32: 'On Windows the terminal UI reads images only through the native clipboard module, and a test cannot stand in for it without taking over the real clipboard.',
+    },
   },
   async ({ product, model }) => {
     model.script(say('A red rectangle.'), say('Still a red rectangle.'));
 
-    await product.sendAttachment('What is in this screenshot?', 'screenshot.png');
+    await product.pasteImage('screenshot.png', 'What is in this screenshot?');
     await product.waitIdle();
     await product.expectReply('A red rectangle.');
 

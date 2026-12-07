@@ -15,7 +15,7 @@ import {
   until,
   WaitTimeoutError,
 } from '@moonshot-ai/testkit/fixtures';
-import { FAKE_PROVIDER_DEFAULTS, type KimiAccount } from '@moonshot-ai/testkit/model';
+import { FAKE_PROVIDER_DEFAULTS } from '@moonshot-ai/testkit/model';
 import type { IPty } from 'node-pty';
 
 import {
@@ -45,6 +45,7 @@ import {
   type PermissionMode,
   type GoalAction,
   type GoalState,
+  type KimiAccount,
   type PlanModeState,
   type ReopenState,
   type SurfaceDriver,
@@ -58,7 +59,7 @@ import {
 import { productEnv } from './environment';
 import { lastEntryStopsTheTurn, mayRead, pinnedProvesSent, rowsSince, squash, TURN_STOPPED } from './tui-evidence';
 import { offlineStubs } from './offline';
-import { standInBrowser, type StandInBrowser } from './system-browser';
+import { loadSignInPage, standInBrowser, type StandInBrowser } from './system-browser';
 import { loadNodePty } from './terminal-process';
 
 const TERMINAL_NAME = 'xterm-256color';
@@ -524,24 +525,6 @@ function composerText(screen: Screen): string | undefined {
     )
     .join('\n')
     .trimEnd();
-}
-
-interface Suggestion {
-  readonly label: string;
-  readonly selected: boolean;
-}
-
-function suggestionsBelowInput(screen: Screen): readonly Suggestion[] {
-  const lines = screen.viewport.map((row) => row.trim());
-  const top = lines.findLastIndex((line, index) => EDITOR_TOP.test(line) && lines[index + 1]?.startsWith(EDITOR_PROMPT) === true);
-  const bottom = lines.findIndex((line, index) => index > top && EDITOR_BOTTOM.test(line));
-  if (top < 0 || bottom < 0) return [];
-  return lines.slice(bottom + 1).flatMap((line) => {
-    const row = line.replace(/^│/, '').replace(/│$/, '').trim();
-    const selected = row.startsWith('→ ');
-    const label = (selected ? row.slice(2) : row).split(/\s{2,}/)[0]?.trim() ?? '';
-    return label === '' ? [] : [{ label, selected }];
-  });
 }
 
 interface MentionChoice {
@@ -1371,7 +1354,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     },
   ) {
     this.pty = pty;
-    this.models = account === undefined ? models : [...models, account.modelName];
+    this.models = account === undefined ? models : [...models, account.modelName, account.modelDisplayName];
     this.clipboard = clipboard;
     this.account = account;
     this.browser = browser;
@@ -1423,7 +1406,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
       this.write(KEYS.enter);
     }
     await this.wait('the TUI to show its editor and the session model', (screen) =>
-      screen.input === 'editor' && screen.viewport.some((line) => namesSessionModel(line, this.models) || (this.account !== undefined && line.includes(NO_MODEL))) ? true : undefined,
+      screen.input === 'editor' && screen.viewport.some((line) => namesSessionModel(line, this.models) || (this.account?.only === true && line.includes(NO_MODEL))) ? true : undefined,
     );
     this.assertKeyboard();
     const { lastPrompt } = this;
@@ -1841,66 +1824,15 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     this.steered = [];
   }
 
-  async sendMention(text: string, path: string): Promise<void> {
+  async pasteImage(path: string, text: string): Promise<void> {
     const screen = await this.readPainted();
     if (!this.turnOver(screen)) {
-      throw this.failure('sendMention() needs an idle product, but a turn is running, a message is queued or an approval is pending.', screen);
+      throw this.failure('pasteImage() needs an idle product, but a turn is running, a message is queued or an approval is pending.', screen);
     }
-    this.assertEmptyInput('sendMention()', screen);
-    const name = path.split('/').at(-1) ?? path;
-    this.write(paste(`${text} `));
-    let typed = `${text} `;
-    for (const key of `@${name}`) {
-      typed += key;
-      this.write(key);
-      await this.wait(`the input box to echo ${JSON.stringify(key)}`, (current) => (composerText(current) === typed ? true : undefined));
-    }
-    let offered: readonly Suggestion[] = [];
-    const listed = async (): Promise<Suggestion | undefined> => {
-      offered = suggestionsBelowInput(await this.read());
-      return offered.some((suggestion) => suggestion.label === name) ? offered.find((suggestion) => suggestion.selected) : undefined;
-    };
-    const notOffered = async (): Promise<Error> =>
-      this.failure(`sendMention() found no ${JSON.stringify(path)} to mention: the completion menu for @${name} offered ${JSON.stringify(offered.map((suggestion) => suggestion.label))}.`, await this.read());
-    let selected: Suggestion;
-    try {
-      selected = await until(`the completion menu to offer ${JSON.stringify(name)}`, listed, { timeoutMs: TIMEOUTS.wait });
-    } catch (cause) {
-      if (!(cause instanceof WaitTimeoutError)) throw cause;
-      throw await notOffered();
-    }
-    if (offered.filter((suggestion) => suggestion.label === name).length > 1) {
-      throw this.failure(`sendMention() cannot tell ${JSON.stringify(path)} apart: the completion menu lists files by name and offers more than one ${JSON.stringify(name)}; give the file a name of its own.`, await this.read());
-    }
-    for (let moves = 0; selected.label !== name; moves += 1) {
-      if (moves >= offered.length) throw await notOffered();
-      const before: string = selected.label;
-      this.write(KEYS.down);
-      selected = await this.wait('the completion menu to move to the next file', (current): Suggestion | undefined => {
-        const now = suggestionsBelowInput(current).find((suggestion) => suggestion.selected);
-        return now !== undefined && now.label !== before ? now : undefined;
-      });
-    }
-    this.write('\t');
-    const completed = `${text} @${path}`;
-    const accepted = await this.wait('the completion menu to close', (current) => (suggestionsBelowInput(current).some((suggestion) => suggestion.selected) ? undefined : current));
-    const held = composerText(accepted);
-    if (held !== completed) {
-      throw this.failure(`sendMention() accepted ${JSON.stringify(name)} from the completion menu, but the input box holds ${JSON.stringify(held)} instead of ${JSON.stringify(completed)}.`, accepted);
-    }
-    await this.enter(completed, screen);
-    this.steered = [];
-  }
-
-  async sendPastedImage(text: string, path: string): Promise<void> {
-    const screen = await this.readPainted();
-    if (!this.turnOver(screen)) {
-      throw this.failure('sendPastedImage() needs an idle product, but a turn is running, a message is queued or an approval is pending.', screen);
-    }
-    this.assertEmptyInput('sendPastedImage()', screen);
-    if (this.clipboard === undefined) throw this.failure(`sendPastedImage() has no stand-in clipboard on ${process.platform}.`, screen);
+    this.assertEmptyInput('pasteImage()', screen);
+    if (this.clipboard === undefined) throw this.failure(`pasteImage() has no stand-in clipboard on ${process.platform}.`, screen);
     const file = join(this.workspace, ...path.split('/'));
-    if (!existsSync(file)) throw this.failure(`sendPastedImage() found no ${JSON.stringify(path)} to copy: the workspace has no such file.`, screen);
+    if (!existsSync(file)) throw this.failure(`pasteImage() found no ${JSON.stringify(path)} to copy: the workspace has no such file.`, screen);
     await writeFile(this.clipboard, process.platform === 'darwin' ? file : pathToFileURL(file).href);
     try {
       this.write(paste(`${text} `));
@@ -2469,11 +2401,11 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     throw this.failure(`setPlanMode() asked to turn plan mode ${state}, but the transcript did not record "${PLAN_SET[state]}".`, answered);
   }
 
-  async login(): Promise<void> {
-    const account = this.signInAccount('login()');
-    const before = await this.idleScreen('login()');
-    this.assertEmptyInput('login()', before);
-    const earlier = account.logins().length;
+  async signIn(): Promise<void> {
+    const account = this.signInAccount('signIn()');
+    const before = await this.idleScreen('signIn()');
+    this.assertEmptyInput('signIn()', before);
+    const earlier = account.signIns().length;
     this.write(paste(LOGIN_COMMAND));
     this.write(KEYS.enter);
     await this.wait(`the platform picker to offer ${JSON.stringify(CODING_PLAN_PLATFORM)} first`, (screen) =>
@@ -2482,15 +2414,15 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     this.write(KEYS.enter);
     const login = await this.wait('the sign-in box to show the verification code the account issued', (screen) => {
       if (this.appeared(before, screen, (shown) => commandNoteCount(shown, ALREADY_LOGGED_IN))) return 'already' as const;
-      const issued = account.logins()[earlier];
+      const issued = account.signIns()[earlier];
       if (issued === undefined) return undefined;
       return screen.viewport.some((row) => row.includes(VERIFICATION_CODE) && row.includes(issued.userCode)) ? issued : undefined;
     });
-    if (login === 'already') throw this.failure(`login() found someone signed in already: the CLI answered ${JSON.stringify(ALREADY_LOGGED_IN)} instead of starting a sign-in`, await this.read());
+    if (login === 'already') throw this.failure(`signIn() found someone signed in already: the CLI answered ${JSON.stringify(ALREADY_LOGGED_IN)} instead of starting a sign-in`, await this.read());
     if (this.browser !== undefined) {
       await this.wait(`the CLI to open ${login.verificationUrl} in the browser`, () => (this.browser?.opened().includes(login.verificationUrl) === true ? true : undefined));
     }
-    if (login.state === 'pending') account.approve(login.userCode);
+    await loadSignInPage(login.verificationUrl);
     const outcome = await this.wait('the CLI to report how the sign-in ended', (screen) => {
       if (this.appeared(before, screen, (shown) => rowsReading(shown, LOGGED_IN))) return 'signed-in' as const;
       return LOGIN_FAILURES.some((failure) => this.appeared(before, screen, (shown) => rowsReading(shown, failure))) ? ('failed' as const) : undefined;
@@ -2500,17 +2432,17 @@ class TuiDriver implements SurfaceDriver<'tui'> {
         const detail = commandNotes(current).findLast((row) => LOGIN_FAILURE_DETAIL.test(row));
         return detail === undefined || current.input !== 'editor' ? undefined : { current, detail };
       });
-      throw this.failure(`login() saw the CLI report that the sign-in did not finish: ${screen.detail}`, screen.current);
+      throw this.failure(`signIn() saw the CLI report that the sign-in did not finish: ${screen.detail}`, screen.current);
     }
-    await this.wait(`the CLI to finish the sign-in and show ${account.modelName} as the session model`, (screen) =>
-      screen.input === 'editor' && screen.viewport.some((line) => namesSessionModel(line, [account.modelName])) ? true : undefined,
+    await this.wait(`the CLI to finish the sign-in and show ${account.modelDisplayName} as the session model`, (screen) =>
+      screen.input === 'editor' && screen.viewport.some((line) => namesSessionModel(line, [account.modelDisplayName])) ? true : undefined,
     );
   }
 
-  async logout(): Promise<void> {
-    this.signInAccount('logout()');
-    const before = await this.idleScreen('logout()');
-    this.assertEmptyInput('logout()', before);
+  async signOut(): Promise<void> {
+    this.signInAccount('signOut()');
+    const before = await this.idleScreen('signOut()');
+    this.assertEmptyInput('signOut()', before);
     this.write(paste(LOGOUT_COMMAND));
     this.write(KEYS.enter);
     const asked = await this.wait('the CLI to ask which account to log out of, or say there is none', (screen) => {
@@ -2518,7 +2450,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
       if (!screen.viewport.some((row) => row.trim() === LOGOUT_PICKER)) return undefined;
       return screen.viewport.some((row) => row.trim().startsWith(`${PICKER_CURSOR}${CODING_PLAN_ACCOUNT}`)) ? ('picker' as const) : undefined;
     });
-    if (asked === 'nobody') throw this.failure(`logout() found nobody signed in: the CLI answered ${JSON.stringify(NOTHING_TO_LOG_OUT)}`, await this.read());
+    if (asked === 'nobody') throw this.failure(`signOut() found nobody signed in: the CLI answered ${JSON.stringify(NOTHING_TO_LOG_OUT)}`, await this.read());
     this.write(KEYS.enter);
     await this.wait(`the CLI to report ${JSON.stringify(LOGGED_OUT)}`, (screen) =>
       screen.input === 'editor' && this.appeared(before, screen, (shown) => commandNoteCount(shown, LOGGED_OUT)) ? true : undefined,
@@ -2526,7 +2458,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
   }
 
   private signInAccount(verb: string): KimiAccount {
-    if (this.account === undefined) throw new Error(`${verb} needs the fake Kimi account; start the scenario with account: "signed-out".`);
+    if (this.account === undefined) throw new Error(`${verb} needs the fake Kimi account; give the scenario the kimiAccount option.`);
     return this.account;
   }
 
@@ -3256,7 +3188,7 @@ async function standInClipboard(root: string): Promise<StandInClipboard | undefi
   return { file, env: (path) => ({ ...reader.env, PATH: [bin, path].join(delimiter) }) };
 }
 
-export async function startTui({ home, reopen, variant, workspaceTrust, account, kimiAccount, args: given = [] }: SurfaceLaunch): Promise<SurfaceDriver<'tui'>> {
+export async function startTui({ home, reopen, variant, workspaceTrust, kimiAccount, args: given = [] }: SurfaceLaunch): Promise<SurfaceDriver<'tui'>> {
   const command = kimiCliCommand();
   if (!existsSync(command.entry)) {
     throw new Error(`The CLI entry ${command.entry} does not exist; build the CLI before running against its bundle.`);
@@ -3268,7 +3200,7 @@ export async function startTui({ home, reopen, variant, workspaceTrust, account,
   const args = [...preloads, command.entry, ...(reopen === undefined ? given : ['--continue'])];
   const { spawn } = await loadNodePty();
   const size = reopen?.state.size ?? 'normal';
-  const env = productEnv(home, kimiAccount ?? account, {
+  const env = productEnv(home, kimiAccount, {
     TERM: TERMINAL_NAME,
     TERM_PROGRAM: undefined,
     LC_TERMINAL: undefined,
@@ -3279,7 +3211,7 @@ export async function startTui({ home, reopen, variant, workspaceTrust, account,
   });
   const clipboard = await standInClipboard(home.root);
   if (clipboard !== undefined) Object.assign(env, clipboard.env(env['PATH'] ?? ''));
-  const browser = account === undefined ? undefined : await standInBrowser(home.root);
+  const browser = kimiAccount === undefined ? undefined : await standInBrowser(home.root);
   if (browser !== undefined) Object.assign(env, browser.env(env['PATH'] ?? ''));
   const options = {
     name: TERMINAL_NAME,
@@ -3299,7 +3231,7 @@ export async function startTui({ home, reopen, variant, workspaceTrust, account,
   }
   const flagged = modelFlag(given);
   const models = [...(reopen?.state.models ?? []), ...(flagged === undefined ? [] : [flagged])];
-  const driver = new TuiDriver(pty, networkLog, exitMarker, { workspace: home.workspace, lastPrompt: reopen?.lastPrompt, size, kitty: variant === 'kitty-keyboard', fullscreen: variant !== 'regular', models, clipboard: clipboard?.file, account, browser });
+  const driver = new TuiDriver(pty, networkLog, exitMarker, { workspace: home.workspace, lastPrompt: reopen?.lastPrompt, size, kitty: variant === 'kitty-keyboard', fullscreen: variant !== 'regular', models, clipboard: clipboard?.file, account: kimiAccount, browser });
   try {
     await driver.ready(reopen === undefined ? workspaceTrust : undefined);
   } catch (error) {

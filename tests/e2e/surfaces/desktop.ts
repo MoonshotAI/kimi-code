@@ -4,14 +4,13 @@ import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { ELECTRON_BROWSER_PRELOAD, killProcessTree, NETWORK_GUARD_PRELOAD, networkGuardEnv, readNetworkViolations, repoPath, systemBrowserEnv, TIMEOUTS, until } from '@moonshot-ai/testkit/fixtures';
-import type { KimiAccount } from '@moonshot-ai/testkit/model';
 import { _electron, type ElectronApplication, type Page } from '@playwright/test';
 
-import { StartupFailure, type BrowserControl, type Diagnostic, type ReopenState, type SurfaceDriver, type SurfaceLaunch } from '../support/verbs';
+import { StartupFailure, type BrowserControl, type Diagnostic, type KimiAccount, type ReopenState, type SurfaceDriver, type SurfaceLaunch } from '../support/verbs';
 import { productEnv } from './environment';
 import { offlineStubs } from './offline';
 import { OFFLINE_NAMES, PageDriver, reasonOf } from './page-driver';
-import { browserLogOf, openedIn } from './system-browser';
+import { browserLogOf, loadSignInPage, openedIn } from './system-browser';
 
 const MAIN_PAGE = 'app://renderer/';
 const MENU_OVERLAY = 'app://renderer/browser-overlay.html';
@@ -81,6 +80,14 @@ class DesktopDriver extends PageDriver {
 
   protected openedInBrowser(): readonly string[] {
     return openedIn(this.browserLog);
+  }
+
+  protected visitSignInPage(url: string): Promise<void> {
+    return loadSignInPage(url);
+  }
+
+  protected leaveSignInPage(): Promise<void> {
+    return Promise.resolve();
   }
 
   reopenState(): ReopenState {
@@ -224,7 +231,7 @@ class DesktopDriver extends PageDriver {
   }
 }
 
-export async function startDesktop({ home, reopen, workspaceTrust, account, kimiAccount }: SurfaceLaunch): Promise<SurfaceDriver<'desktop'>> {
+export async function startDesktop({ home, reopen, workspaceTrust, kimiAccount }: SurfaceLaunch): Promise<SurfaceDriver<'desktop'>> {
   const desktop = repoPath('apps', 'desktop');
   for (const built of [join(desktop, 'out', 'main.cjs'), join(desktop, 'desktop-dist', 'index.html')]) {
     if (!existsSync(built)) throw new Error(`${built} does not exist; build the Desktop app first with "pnpm --filter kimi-code-app run build".`);
@@ -239,7 +246,7 @@ export async function startDesktop({ home, reopen, workspaceTrust, account, kimi
     args: ['-r', fileURLToPath(NETWORK_GUARD_PRELOAD), '-r', fileURLToPath(ELECTRON_BROWSER_PRELOAD), ...softwareRendering, desktop, `--user-data-dir=${join(home.root, 'user-data')}`, '--lang=en-US', ...workspace, OFFLINE_NAMES],
     cwd: home.workspace,
     env: {
-      ...productEnv(home, kimiAccount ?? account, {
+      ...productEnv(home, kimiAccount, {
         ...windowsHome,
         ELECTRON_RUN_AS_NODE: undefined,
         LANG: 'en_US.UTF-8',
@@ -252,7 +259,7 @@ export async function startDesktop({ home, reopen, workspaceTrust, account, kimi
     },
     timeout: TIMEOUTS.server,
   });
-  const driver = new DesktopDriver(app, home.root, home.workspace, networkLog, { launch, lastPrompt: reopen?.lastPrompt, workspaceTrust, account });
+  const driver = new DesktopDriver(app, home.root, home.workspace, networkLog, { launch, lastPrompt: reopen?.lastPrompt, workspaceTrust, account: kimiAccount });
   try {
     await driver.ready();
     const expectedBash = process.env['E2E_EXPECT_WINDOWS_BASH'];

@@ -19,12 +19,12 @@ scenario(
   'gives the model an attached file it can open, and keeps the attachment in the conversation after a restart',
   {
     workspace: { 'notes.txt': NOTES },
-    except: { tui: 'The terminal UI has no file picker; it takes images only by pasting them, which pasted-image-reaches-the-model covers.' },
+    except: { tui: 'The terminal UI has no file picker: it attaches only an image pasted from the clipboard, which pasted-image-reaches-the-model covers.' },
   },
   async ({ product, model }) => {
     model.script(readTheAttachedFile, say('Bump the version, then tag.'), say('Yes, two steps.'));
 
-    await product.sendAttachment('What does this checklist ask for?', 'notes.txt');
+    await product.attach('notes.txt', 'What does this checklist ask for?');
     await product.waitIdle();
     await product.expectReply('Bump the version, then tag.');
 

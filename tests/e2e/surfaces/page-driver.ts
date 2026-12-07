@@ -2,10 +2,9 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
-import type { KimiAccount } from '@moonshot-ai/testkit/model';
 import type { BrowserContext, Page } from '@playwright/test';
 
-import type { ApprovalExpectation, ApproveOptions, CustomProvider, Diagnostic, FeedbackOptions, Frame, GoalAction, GoalState, PermissionMode, PlanModeState, ReopenState, SessionBadge, SurfaceDriver, TaskExpectation, ToolExpectation } from '../support/verbs';
+import type { ApprovalExpectation, ApproveOptions, CustomProvider, Diagnostic, FeedbackOptions, Frame, GoalAction, GoalState, KimiAccount, PermissionMode, PlanModeState, ReopenState, SessionBadge, SurfaceDriver, TaskExpectation, ToolExpectation } from '../support/verbs';
 import { RendererSurface, WELCOME_DIALOG, type MenuPage } from './renderer';
 
 const TRUST_DIALOG = 'Trust this project';
@@ -75,27 +74,27 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   protected abstract openedInBrowser(): readonly string[];
 
-  async login(): Promise<void> {
-    await this.window().login();
+  protected abstract visitSignInPage(url: string): Promise<void>;
+
+  protected abstract leaveSignInPage(url: string): Promise<void>;
+
+  async signIn(): Promise<void> {
+    await this.window().signIn();
     const finish = this.unfinishedSetup;
     this.unfinishedSetup = undefined;
     if (finish !== undefined) await finish();
   }
 
-  logout(): Promise<void> {
-    return this.window().logout();
+  signOut(): Promise<void> {
+    return this.window().signOut();
+  }
+
+  sendFeedback(text: string, options: FeedbackOptions = {}): Promise<void> {
+    return this.window().sendFeedback(text, options);
   }
 
   send(text: string): Promise<void> {
     return this.window().send(text);
-  }
-
-  sendMention(text: string, path: string): Promise<void> {
-    return this.window().sendMention(text, path);
-  }
-
-  sendAttachment(text: string, path: string): Promise<void> {
-    return this.window().sendAttachment(text, path);
   }
 
   queue(text: string): Promise<void> {
@@ -342,24 +341,6 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().sendWithoutServer(text);
   }
 
-  protected submitFeedback(text: string, options: FeedbackOptions): Promise<void> {
-    return this.window().sendFeedback(text, options);
-  }
-
-  protected async signInThroughTab(): Promise<void> {
-    const opened = this.context.waitForEvent('page', { timeout: TIMEOUTS.wait }).then(
-      (tab) => tab,
-      (cause: unknown) => (cause instanceof Error ? cause : new Error(String(cause))),
-    );
-    await this.window().startSignIn();
-    const tab = await opened;
-    if (tab instanceof Error) {
-      throw new Error(`signIn() chose to sign in, but the product opened no browser tab for the sign-in page: ${tab.message}\n${await this.window().describe()}`, { cause: tab });
-    }
-    await this.window().finishSignIn();
-    await tab.close();
-  }
-
   protected watchReconnect(): () => boolean {
     const page = this.page;
     if (page === undefined) throw new Error(`The ${this.name} page is not ready.`);
@@ -390,7 +371,7 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
   }
 
   protected async keepWelcomeForSignIn(page: Page, finish: () => Promise<void>): Promise<boolean> {
-    if (this.signInAccount === undefined) return false;
+    if (this.signInAccount?.only !== true) return false;
     await page.getByRole('dialog', { name: WELCOME_DIALOG }).waitFor({ state: 'visible', timeout: TIMEOUTS.server });
     this.unfinishedSetup = finish;
     return true;
@@ -438,7 +419,14 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
   protected show(page: Page, workspace: string, menus: MenuPage): void {
     this.page = page;
     const account = this.signInAccount;
-    this.renderer = new RendererSurface(page, workspace, menus, account === undefined ? undefined : { account, opened: () => this.openedInBrowser() });
+    this.renderer = new RendererSurface(
+      page,
+      workspace,
+      menus,
+      account === undefined
+        ? undefined
+        : { account, opened: () => this.openedInBrowser(), visit: (url) => this.visitSignInPage(url), leave: (url) => this.leaveSignInPage(url) },
+    );
   }
 
   protected async leave(): Promise<void> {
