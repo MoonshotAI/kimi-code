@@ -280,6 +280,8 @@ const PROJECT_SESSIONS = 'Project sessions';
 const SESSION_TABS_HINT = 'Tab switch';
 const SESSION_TAB_COUNT = 3;
 const SESSION_PICKER_CANCEL = 'Esc cancel';
+const SESSION_SEARCH = 'Search: ';
+const SESSION_SEARCH_PENDING = ['searching all…', 'loading more…'] as const;
 const SESSION_POINTER = '❯ ';
 const SESSION_CURRENT = '← current';
 const SESSION_TITLE_END = '  ';
@@ -607,7 +609,9 @@ function sessionCards(screen: Screen): readonly SessionCard[] | undefined {
   const end = rows.findIndex((row, index) => index > hint && APPROVAL_RULE.test(row));
   if (title < 0 || hint < 0 || end < 0) return undefined;
   const groups: string[][] = [[]];
-  for (const row of rows.slice(hint + 1, end)) {
+  const body = rows.slice(hint + 1, end);
+  const search = rows[title]?.endsWith(')') === true ? -1 : body.findIndex((row) => row.startsWith(SESSION_SEARCH));
+  for (const row of body.filter((_, index) => index !== search)) {
     if (row === '') groups.push([]);
     else groups.at(-1)?.push(row);
   }
@@ -1783,7 +1787,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     this.assertEmptyInput('openSession()', before);
     this.write(paste(SESSIONS_COMMAND));
     this.write(KEYS.enter);
-    let cards = await this.showProjectSessions(await this.wait('the session picker to list the sessions', (screen) => sessionCards(screen)));
+    const cards = await this.showProjectSessions(await this.wait('the session picker to list the sessions', (screen) => sessionCards(screen)));
     const target = cards.find((card) => card.title === title);
     if (target === undefined || target.current) {
       const listed = cards.length === 0 ? '(no sessions)' : cards.map((card) => `${card.title}${card.current ? ` ${SESSION_CURRENT}` : ''}`).join('\n');
@@ -1795,10 +1799,45 @@ class TuiDriver implements SurfaceDriver<'tui'> {
       await this.wait('the session picker to close', (screen) => (screen.input === 'editor' ? true : undefined));
       throw this.failure(problem, await this.read());
     }
+    await this.resumePickedSession('openSession()', title, cards, target);
+  }
+
+  async searchSession(query: string, title: string): Promise<void> {
+    const before = await this.read();
+    if (!this.turnOver(before)) throw this.failure('searchSession() needs an idle product: a turn is running, a message is queued or an approval is pending.', before);
+    this.assertEmptyInput('searchSession()', before);
+    this.write(paste(SESSIONS_COMMAND));
+    this.write(KEYS.enter);
+    await this.showProjectSessions(await this.wait('the session picker to list the sessions', (screen) => sessionCards(screen)));
+    this.write(paste(query));
+    const cards = await this.wait(`the session picker to search for ${JSON.stringify(query)}`, (screen) =>
+      screen.viewport.some((row) => row.trim() === `${SESSION_SEARCH}${query}`) && !SESSION_SEARCH_PENDING.some((pending) => screen.text.includes(pending)) ? sessionCards(screen) : undefined,
+    );
+    const matching = cards.filter((card) => card.title === title);
+    if (matching.length !== 1 || matching[0]!.current) {
+      const listed = cards.length === 0 ? '(no matches)' : cards.map((card) => `${card.title}${card.current ? ` ${SESSION_CURRENT}` : ''}`).join('\n');
+      const problem =
+        matching.length === 0
+          ? `found no session titled ${JSON.stringify(title)} among the results`
+          : matching.length > 1
+            ? `found ${matching.length} sessions titled ${JSON.stringify(title)} among the results`
+            : `found that the session titled ${JSON.stringify(title)} is the session already open`;
+      this.write(KEYS.escape);
+      await this.wait('the session picker to clear the search', (screen) =>
+        sessionPickerTitle(screen) !== undefined && !screen.viewport.some((row) => row.trim().startsWith(SESSION_SEARCH)) ? true : undefined,
+      );
+      await this.closeSessionPicker();
+      throw this.failure(`searchSession() searched for ${JSON.stringify(query)} and ${problem}. The results are:\n${listed}`, await this.read());
+    }
+    await this.resumePickedSession('searchSession()', title, cards, matching[0]!);
+  }
+
+  private async resumePickedSession(verb: string, title: string, shown: readonly SessionCard[], target: SessionCard): Promise<void> {
+    let cards = shown;
     for (let moves = 0; cards.find((card) => card.selected)?.id !== target.id; moves += 1) {
       const from = cards.findIndex((card) => card.selected);
       const to = cards.findIndex((card) => card.id === target.id);
-      if (from < 0 || moves > cards.length) throw this.failure(`openSession() could not move the session picker's selection to ${JSON.stringify(title)}.`, await this.read());
+      if (from < 0 || moves > cards.length) throw this.failure(`${verb} could not move the session picker's selection to ${JSON.stringify(title)}.`, await this.read());
       const left = cards[from]?.id;
       this.write(to > from ? KEYS.down : KEYS.up);
       cards = await this.wait(`the session picker to move its selection toward ${JSON.stringify(title)}`, (screen) => {
@@ -1815,12 +1854,12 @@ class TuiDriver implements SurfaceDriver<'tui'> {
       if (userMessages(screen, firstPrompt) > 0) return 'resumed' as const;
       return this.fullscreen ? ('scrolled' as const) : undefined;
     });
-    if (outcome === 'failed') throw this.failure(`openSession() picked ${JSON.stringify(title)}, but the terminal UI could not resume it.`, await this.read());
+    if (outcome === 'failed') throw this.failure(`${verb} picked ${JSON.stringify(title)}, but the terminal UI could not resume it.`, await this.read());
     if (outcome === 'scrolled') {
       const resumed = await this.read();
       const whole = await this.readAcrossPages(resumed, showsConversationStart);
       if (userMessages(whole, firstPrompt) === 0) {
-        throw this.failure(`openSession() resumed session ${target.id}, but its conversation does not show ${JSON.stringify(firstPrompt)}. It shows:\n${conversationEntries(whole)}`, resumed);
+        throw this.failure(`${verb} resumed session ${target.id}, but its conversation does not show ${JSON.stringify(firstPrompt)}. It shows:\n${conversationEntries(whole)}`, resumed);
       }
     }
     this.turn = undefined;

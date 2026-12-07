@@ -168,7 +168,7 @@ type FramePolicy = 'every-step' | 'on-failure';
 
 type CaseKind = 'scenario' | 'self-test';
 
-const REBUILDS: ReadonlySet<Verb> = new Set<Verb>(['restart', 'restartDuringTurn', 'reopenOnAnotherPort', 'reload', 'reloadPage', 'startServer', 'openSession', 'fork']);
+const REBUILDS: ReadonlySet<Verb> = new Set<Verb>(['restart', 'restartDuringTurn', 'reopenOnAnotherPort', 'reload', 'reloadPage', 'startServer', 'openSession', 'searchSession', 'fork']);
 
 const TRUST_PROMPTS: Readonly<Record<NonNullable<SurfaceLaunch['workspaceTrust']>, { readonly on: readonly Surface[]; readonly elsewhere: string }>> = {
   trust: { on: ['tui', 'desktop', 'web'], elsewhere: 'kimi acp never asks whether to trust the folder an editor opens.' },
@@ -234,7 +234,7 @@ async function readIfPresent(path: string): Promise<string | undefined> {
   }
 }
 
-function promptCheck(verb: 'send' | 'mention' | 'attach' | 'pasteImage' | 'queue' | 'steer' | 'openSession' | 'btw' | 'startGoal'): (text: string) => void {
+function promptCheck(verb: 'send' | 'mention' | 'attach' | 'pasteImage' | 'queue' | 'steer' | 'openSession' | 'searchSession' | 'btw' | 'startGoal'): (text: string) => void {
   return (text) => {
     const lines = text.split('\n');
     if (verb === 'send' && lines.length > 1) {
@@ -283,7 +283,7 @@ function assertToolExpectation(expectation: ToolExpectation): void {
   }
 }
 
-function lineCheck(verb: 'expectError' | 'expectAbsent' | 'rejectWithFeedback' | 'revisePlan' | 'expectPlanReview' | 'approvePlan' | 'answer' | 'answerOther' | 'switchModel' | 'btw'): (text: string) => void {
+function lineCheck(verb: 'expectError' | 'expectAbsent' | 'rejectWithFeedback' | 'revisePlan' | 'expectPlanReview' | 'approvePlan' | 'answer' | 'answerOther' | 'switchModel' | 'btw' | 'searchSession'): (text: string) => void {
   return (text) => {
     if (!/^[ -~]+$/.test(text) || text !== text.trim()) {
       throw new Error(`${verb}() takes one line of printable ASCII without surrounding spaces, got ${JSON.stringify(text)}`);
@@ -378,6 +378,10 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
   expectError: lineCheck('expectError'),
   expectAbsent: lineCheck('expectAbsent'),
   openSession: promptCheck('openSession'),
+  searchSession: (query, title) => {
+    lineCheck('searchSession')(query);
+    promptCheck('searchSession')(title);
+  },
   useSkill: assertSkillName,
   switchModel: lineCheck('switchModel'),
   setThinkingEffort: assertEffort,
@@ -640,8 +644,8 @@ class ScenarioSession {
       this.conversation = { ...(title === undefined ? {} : { title: `Fork: ${title}` }), ...(lastPrompt === undefined ? {} : { lastPrompt }) };
       this.conversations.push(this.conversation);
     }
-    if (verb === 'openSession') {
-      const title = String(args[0]);
+    if (verb === 'openSession' || verb === 'searchSession') {
+      const title = String(args[verb === 'openSession' ? 0 : 1]);
       this.conversation = this.conversations.find((conversation) => conversation.title === title) ?? { title };
     }
   }

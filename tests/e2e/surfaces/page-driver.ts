@@ -257,6 +257,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().archiveSession(title);
   }
 
+  restoreSession(title: string): Promise<void> {
+    return this.window().restoreSession(title);
+  }
+
   expectSessions(titles: readonly string[]): Promise<void> {
     return this.window().expectSessions(titles);
   }
@@ -291,6 +295,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   openSession(title: string): Promise<void> {
     return this.window().openSession(title);
+  }
+
+  searchSession(query: string, title: string): Promise<void> {
+    return this.window().searchSession(query, title);
   }
 
   reload(): Promise<void> {

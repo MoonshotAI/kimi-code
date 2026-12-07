@@ -116,6 +116,15 @@ const NO_UNCOMMITTED_FILES = /There are no uncommitted (?:files|or unpushed chan
 const UNRECOVERABLE = 'cannot be recovered after deletion.';
 const ALSO_DELETE_BRANCH = /^Also delete (?:the )?local branch/;
 const DELETION_FAILED = 'Deletion failed';
+const ARCHIVED_SETTINGS = 'Archived Sessions';
+const ARCHIVED_TITLE = 'Archived sessions';
+const ARCHIVED_ROW = '.archive-row';
+const ARCHIVED_NAME = '.archive-name';
+const ARCHIVED_LOADING = 'Loading all archived sessions…';
+const RESTORE = 'Restore';
+const SEARCH = /^Search\b/;
+const SEARCH_DIALOG = 'Search sessions and projects';
+const SEARCH_RESULT_TITLE = '.sd-title';
 const COMPACT_COMMAND = '/compact';
 const COMPACTED = /^Context compacted/;
 const COMPACTION_FAILED = 'Context compaction failed';
@@ -1467,6 +1476,34 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     await this.wait(`the sidebar to drop the session ${JSON.stringify(title)}`, async () => ((await this.sessionRow(target).count()) === 0 ? true : undefined));
   }
 
+  async restoreSession(title: string): Promise<void> {
+    const settings = await this.openSettings('restoreSession()', ARCHIVED_SETTINGS);
+    try {
+      const rows = settings.locator(ARCHIVED_ROW);
+      let previous: string | undefined;
+      const archived = await this.wait(`the ${JSON.stringify(ARCHIVED_TITLE)} list to finish loading`, async () => {
+        if (!(await settings.getByRole('heading', { name: ARCHIVED_TITLE, exact: true }).isVisible()) || (await settings.getByText(ARCHIVED_LOADING, { exact: true }).isVisible())) return undefined;
+        const names = (await rows.locator(ARCHIVED_NAME).allTextContents()).map((name) => name.trim());
+        const reading = JSON.stringify(names);
+        const settled = reading === previous;
+        previous = reading;
+        return settled ? names : undefined;
+      });
+      const matching = archived.filter((name) => name === title).length;
+      if (matching !== 1) {
+        const problem = matching === 0 ? `found no archived session titled ${JSON.stringify(title)}` : `found ${matching} archived sessions titled ${JSON.stringify(title)}`;
+        throw new Error(`restoreSession() ${problem}. ${ARCHIVED_SETTINGS} lists ${JSON.stringify(archived)}.\n${await this.describe()}`);
+      }
+      const row = rows.filter({ has: this.page.locator(ARCHIVED_NAME).getByText(title, { exact: true }) });
+      await this.press('restoreSession()', `${RESTORE} on the archived session ${JSON.stringify(title)}`, row.getByRole('button', { name: RESTORE, exact: true }));
+      await this.wait(`the session ${JSON.stringify(title)} to leave ${ARCHIVED_SETTINGS} and come back to the sidebar`, async () =>
+        (await row.count()) === 0 && (await this.sessionRows()).some((shown) => shown.title === title) ? true : undefined,
+      );
+    } finally {
+      await this.closeSettings('restoreSession()', settings);
+    }
+  }
+
   async expectSessions(titles: readonly string[]): Promise<void> {
     const wanted = titles.toSorted();
     let previous: string | undefined;
@@ -1637,8 +1674,56 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       throw new Error(`openSession() ${problem}. The sidebar lists ${describeRows(rows, current)}.\n${await this.describe()}`);
     }
     const target = others[0]!.id;
-    const prompt = firstPromptOf(title);
     await this.press('openSession()', `the session ${JSON.stringify(title)} in the sidebar`, this.sessionRow(target).locator(SESSION_TITLE));
+    await this.showOpenedSession('openSession()', title, target);
+  }
+
+  async searchSession(query: string, title: string): Promise<void> {
+    if (await this.questionShown()) {
+      throw new Error(`searchSession() cannot leave the open session while a question waits for an answer; answer or dismiss it first.\n${await this.describe()}`);
+    }
+    const current = this.openSessionId();
+    const titled = (await this.sessionRows()).filter((row) => row.title === title);
+    const target = titled.filter((row) => row.id !== current);
+    await this.press('searchSession()', 'the Search button in the sidebar', this.sidebar().getByRole('button', { name: SEARCH }));
+    const dialog = this.page.getByRole('dialog', { name: SEARCH_DIALOG, exact: true });
+    const results = dialog.getByRole('option').filter({ has: this.page.locator(SEARCH_RESULT_TITLE) });
+    try {
+      await this.fill('searchSession()', 'the search box', dialog.getByPlaceholder(SEARCH_DIALOG, { exact: true }), query);
+      let previous: string | undefined;
+      const found = await this.wait(`the search for ${JSON.stringify(query)} to list its sessions`, async () => {
+        const titles = (await results.locator(SEARCH_RESULT_TITLE).allTextContents()).map((text) => text.trim());
+        const reading = JSON.stringify(titles);
+        const settled = reading === previous;
+        previous = reading;
+        return settled ? titles : undefined;
+      });
+      const matching = found.filter((shown) => shown === title).length;
+      if (matching !== 1 || target.length !== 1) {
+        const problem =
+          matching === 0
+            ? `found no session titled ${JSON.stringify(title)} among the results`
+            : matching > 1
+              ? `found ${matching} sessions titled ${JSON.stringify(title)} among the results`
+              : titled.length > target.length
+                ? `found that the session titled ${JSON.stringify(title)} is the session already open`
+                : target.length === 0
+                  ? `found no session titled ${JSON.stringify(title)} in the sidebar, so it cannot tell which session the result opens`
+                  : `found ${target.length} sessions titled ${JSON.stringify(title)} in the sidebar`;
+        throw new Error(`searchSession() searched for ${JSON.stringify(query)} and ${problem}. The search lists ${JSON.stringify(found)}.\n${await this.describe()}`);
+      }
+      await this.press('searchSession()', `the result ${JSON.stringify(title)}`, results.filter({ has: this.page.locator(SEARCH_RESULT_TITLE).getByText(title, { exact: true }) }));
+    } finally {
+      if (await dialog.isVisible()) {
+        await this.page.keyboard.press('Escape');
+        await this.wait('the search to close', async () => ((await dialog.isVisible()) ? undefined : true));
+      }
+    }
+    await this.showOpenedSession('searchSession()', title, target[0]!.id);
+  }
+
+  private async showOpenedSession(verb: string, title: string, target: string): Promise<void> {
+    const prompt = firstPromptOf(title);
     let cutOff = false;
     const outcome = await this.wait(`the conversation of the session ${JSON.stringify(title)} to show its first prompt`, async () => {
       if (this.openSessionId() !== target || !((await this.idle()) || (await this.approvalShown()))) return undefined;
@@ -1648,11 +1733,11 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       return before && cutOff ? ('cut off' as const) : undefined;
     });
     if (outcome === 'cut off') {
-      await this.scrollToStart('openSession()');
+      await this.scrollToStart(verb);
       const opened = (await this.userMessages(1, prompt).count()) > 0;
-      await this.returnToLatest('openSession()');
+      await this.returnToLatest(verb);
       if (!opened) {
-        throw new Error(`openSession() opened ${JSON.stringify(title)} and scrolled up to its first message, but the first prompt ${JSON.stringify(prompt)} is not there.\n${await this.describe()}`);
+        throw new Error(`${verb} opened ${JSON.stringify(title)} and scrolled up to its first message, but the first prompt ${JSON.stringify(prompt)} is not there.\n${await this.describe()}`);
       }
     }
     this.recalled = undefined;

@@ -169,6 +169,7 @@ export const VERBS = {
   fork: { on: SURFACES, checksInterface: false },
   deleteSession: { on: SURFACES, checksInterface: false },
   archiveSession: { on: ['desktop', 'web'], absentBecause: NO_ARCHIVE, checksInterface: false },
+  restoreSession: { on: ['desktop', 'web'], absentBecause: NO_ARCHIVE, checksInterface: false },
   expectSessions: { on: SURFACES, checksInterface: true },
   expectSessionBadge: { on: ['desktop', 'web'], absentBecause: NO_SESSION_BADGES, checksInterface: true },
   removeWorkspace: { on: ['web'], absentBecause: PROJECTS_ON_THE_WEB, checksInterface: false },
@@ -187,6 +188,11 @@ export const VERBS = {
     checksInterface: true,
   },
   openSession: { on: SURFACES, checksInterface: false },
+  searchSession: {
+    on: ['tui', 'desktop', 'web'],
+    absentBecause: { acp: 'ACP has no search: session/list takes only a folder and a cursor, and the editor filters the list itself.' },
+    checksInterface: false,
+  },
   reload: { on: ['tui', 'desktop', 'web'], absentBecause: NO_RELOAD_OVER_ACP, checksInterface: false },
   init: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_INITS, checksInterface: false },
   useSkill: { on: SURFACES, checksInterface: false },
@@ -466,6 +472,7 @@ interface VerbSignatures {
   fork(): Promise<void>;
   deleteSession(title: string): Promise<void>;
   archiveSession(title: string): Promise<void>;
+  restoreSession(title: string): Promise<void>;
   expectSessions(titles: readonly string[]): Promise<void>;
   expectSessionBadge(title: string, badge: SessionBadge): Promise<void>;
   removeWorkspace(): Promise<void>;
@@ -477,6 +484,7 @@ interface VerbSignatures {
   exit(): Promise<void>;
   expectTerminalRestored(): Promise<void>;
   openSession(title: string): Promise<void>;
+  searchSession(query: string, title: string): Promise<void>;
   reload(): Promise<void>;
   init(): Promise<void>;
   useSkill(name: string): Promise<void>;

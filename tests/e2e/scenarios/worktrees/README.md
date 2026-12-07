@@ -8,7 +8,7 @@
 
 | 场景 | 保障什么 | 来源 | 改动须知 |
 |---|---|---|---|
-| `deleting-a-worktree-with-uncommitted-work-asks-first-and-cancelling-keeps-it` | 删除确认说出的未提交文件数和实际一致；取消后 worktree 和里面的文件原样还在；确认后 worktree 目录没了，两个会话都还在列表里，主检出的文件没变、会话能接着聊，请求里没有 worktree 会话的提示词 | #6012 | 契约：取消不丢文件，删除只删这个 worktree，不动主检出和会话历史。现状：TUI 建的 worktree 没有分支，Desktop 和 Web 建的有 `kimi/` 分支，场景不断言分支。造景：git 仓库里 POSIX 会自动批准写文件，场景给 Write 配了 `permission.ask`，各平台都走审批 |
+| `deleting-a-worktree-with-uncommitted-work-asks-first-and-cancelling-keeps-it` | 删除确认说出的未提交文件数和实际一致；取消后 worktree 和里面的文件原样还在；确认后 worktree 目录没了，两个会话都还在列表里，主检出的文件没变、会话能接着聊，请求里没有 worktree 会话的提示词 | #6069 | 契约：取消不丢文件，删除只删这个 worktree，不动主检出和会话历史。现状：TUI 建的 worktree 没有分支，Desktop 和 Web 建的有 `kimi/` 分支，场景不断言分支。造景：git 仓库里 POSIX 会自动批准写文件，场景给 Write 配了 `permission.ask`，各平台都走审批 |
 
 ## 不在这里
 
