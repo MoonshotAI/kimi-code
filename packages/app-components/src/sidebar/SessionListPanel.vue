@@ -27,7 +27,7 @@ import { useSidebarTabs, useAppearance } from '@moonshot-ai/app-core/composables
 import { SESSIONS_EXPAND_BATCH, useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { devicesStore, sessionViewsStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import WorkspaceIcon from '../WorkspaceIcon.vue';
-import DeviceNotice from '../DeviceNotice.vue';
+import { openDeviceSettings } from '@moonshot-ai/app-client/composables';
 import { track } from '@moonshot-ai/app-client/contracts';
 import { Icon, IconButton, Menu, MenuItem, Tooltip, useOverlayScrollbar } from '@moonshot-ai/app-ui';
 import PinnedSessionList from '../PinnedSessionList.vue';
@@ -70,7 +70,6 @@ const emit = defineEmits<{
   deleteWorkspace: [id: string];
   openWorkspaceDirectory: [path: string];
   'update:statusTab': [tab: 'open' | 'done' | 'workspaces'];
-  login: [];
 }>();
 
 const client = useKimiWebClient();
@@ -888,7 +887,10 @@ defineExpose({
       @mouseenter="onSessionsListMouseEnter"
       @mouseleave="onSessionsListMouseLeave"
     >
-      <DeviceNotice v-if="deviceScope !== undefined" class="side-device-notice" stacked :device-id="deviceScope" @login="emit('login')" />
+      <div v-if="scopeBlocked" class="empty">
+        {{ t('sidebar.deviceUnreachable') }} ·
+        <button type="button" class="side-device-details" @click="openDeviceSettings(deviceScope)">{{ t('sidebar.deviceDetails') }}</button>
+      </div>
       <template v-if="statusTab === 'open'">
         <template v-if="listMode === 'flat'">
           <SessionRow
@@ -1347,12 +1349,18 @@ defineExpose({
     visibility 0s linear var(--duration-fast);
 }
 
-.side-device-notice {
-  margin: var(--space-1) var(--space-2) var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-md);
-  background: var(--color-fill-2);
+.side-device-details {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--color-text-muted);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
 }
+.side-device-details:hover { color: var(--color-text); }
+.side-device-details:focus-visible { outline: none; border-radius: var(--radius-sm); box-shadow: var(--p-focus-ring); }
 
 .show-more-row {
   display: flex;

@@ -444,7 +444,6 @@ function onLogoClick(): void {
         @edit-workspace="emit('editWorkspace', $event)"
         @generate-title="(id, done) => emit('generateTitle', id, done)"
         @delete-workspace="(id) => emit('deleteWorkspace', id)"
-        @login="emit('login')"
       />
 
       <!-- Footer: account area (user menu) pinned under the session list, with

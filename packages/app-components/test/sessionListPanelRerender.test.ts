@@ -44,15 +44,10 @@ vi.mock('@moonshot-ai/app-client/stores', () => ({
   workspacesStore: () => fakes.workspaces,
   devicesStore: () => ({
     devices: fakes.devices,
-    connecting: {},
     displayName: (id: string) => fakes.devices.find((device) => device.id === id)?.name,
     displayState: (id: string | undefined) => (id === undefined ? 'local' : fakes.deviceStates[id] ?? 'local'),
     unavailable: () => false,
     blocked: (id: string | undefined) => id !== undefined && fakes.deviceStates[id] !== undefined && fakes.deviceStates[id] !== 'ready',
-    deviceFor: (id: string | undefined) => fakes.devices.find((device) => device.id === id),
-    upgradeStatus: () => undefined,
-    canUpgrade: () => false,
-    install: () => undefined,
   }),
 }));
 
@@ -167,6 +162,7 @@ beforeEach(() => {
   });
   fakes.devices = [];
   fakes.deviceStates = {};
+  fakes.openDeviceSettings.mockClear();
   fakes.client = {
     flatSessions: ref([]),
     flatSessionsHasMore: ref(false),
@@ -241,7 +237,7 @@ describe('SessionListPanel device scope', () => {
     expect(fakes.openDeviceSettings).toHaveBeenCalledExactlyOnceWith();
   });
 
-  it('says why a device that cannot connect has nothing to list instead of reporting no projects', async () => {
+  it('says a device cannot connect instead of reporting no projects and links to its details', async () => {
     app?.unmount();
     fakes.devices = [{ id: 'dev-1', connection: 'account', name: 'Work Mac' }];
     fakes.deviceStates = { 'dev-1': 'outdated' };
@@ -253,9 +249,10 @@ describe('SessionListPanel device scope', () => {
     app.mount(host);
     await nextTick();
 
-    expect(host.querySelector('.side-device-notice.device-notice--stacked .device-notice-title')?.textContent).toContain('Work Mac');
-    expect(host.querySelector('.side-device-notice .device-notice-reconnect')).not.toBeNull();
-    expect([...host.querySelectorAll<HTMLElement>('.empty')].filter((empty) => empty.style.display !== 'none')).toEqual([]);
+    const visibleEmpty = [...host.querySelectorAll<HTMLElement>('.empty')].filter((empty) => empty.style.display !== 'none');
+    expect(visibleEmpty.map((empty) => empty.textContent?.replace(/\s+/g, ' ').trim())).toEqual(["Can't connect to this device · View details"]);
+    visibleEmpty[0]!.querySelector<HTMLButtonElement>('.side-device-details')!.click();
+    expect(fakes.openDeviceSettings).toHaveBeenCalledExactlyOnceWith('dev-1');
 
     host.querySelector<HTMLButtonElement>('.dss')!.click();
     await vi.waitFor(() => expect(host.querySelector('.dss-menu')).not.toBeNull());

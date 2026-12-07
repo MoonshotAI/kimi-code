@@ -7,6 +7,8 @@ export default {
   deviceWaiting: '{n} waiting for you',
   deviceRunning: '{n} running',
   deviceScopeConnect: 'Connect another device…',
+  deviceUnreachable: "Can't connect to this device",
+  deviceDetails: 'View details',
   viewSwitcher: 'List options',
   viewGroup: 'View',
   viewFlat: 'Flat list',

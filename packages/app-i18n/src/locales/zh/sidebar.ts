@@ -7,6 +7,8 @@ export default {
   deviceWaiting: '{n} 个等你',
   deviceRunning: '{n} 个在跑',
   deviceScopeConnect: '连接其他设备…',
+  deviceUnreachable: '无法连接这台设备',
+  deviceDetails: '查看详情',
   viewSwitcher: '列表管理',
   viewGroup: '视图',
   viewFlat: '平铺列表',
