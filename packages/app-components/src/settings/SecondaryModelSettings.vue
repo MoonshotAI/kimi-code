@@ -82,6 +82,13 @@ const optionById = computed(() => {
   return map;
 });
 
+const pickerGroups = computed<SecondaryModelGroup[]>(() => [
+  ...props.groups,
+  ...allProviders.value
+    .filter((provider) => !props.groups.some((group) => group.provider === provider))
+    .map((provider) => ({ provider, options: [] })),
+]);
+
 const selectedAliases = computed(() => items.value.map((item) => item.alias));
 const followOnly = computed(
   () => followMain.value && items.value.length === 0 && allProviders.value.length === 0,
@@ -475,7 +482,7 @@ onBeforeUnmount(() => {
             {{ candidatesHint }}
           </span>
         </span>
-        <div v-if="groups.length > 0" class="select-wrap">
+        <div v-if="pickerGroups.length > 0" class="select-wrap">
           <SecondaryModelPicker
             :summary="summaryText"
             :error="hasInvalidEmptyPool"
@@ -483,7 +490,7 @@ onBeforeUnmount(() => {
             :follow-disabled="followOnly"
             :selected="selectedAliases"
             :all-providers="allProviders"
-            :groups="groups"
+            :groups="pickerGroups"
             @toggle-follow="onToggleFollow"
             @toggle-model="onToggleModel"
             @toggle-provider="onToggleProvider"

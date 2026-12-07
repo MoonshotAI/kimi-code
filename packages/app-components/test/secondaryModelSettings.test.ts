@@ -682,6 +682,21 @@ describe('SecondaryModelSettings', () => {
     expect(host.querySelector('.sm-picker')?.classList.contains('has-error')).toBe(false);
   });
 
+  it('lists a selected provider that is no longer configured so the user can uncheck it', async () => {
+    mount({ followMain: true, providers: ['gone'] });
+    expect(trigger().textContent?.trim()).toBe('跟随当前会话 · gone（暂无可用模型）');
+
+    await openDropdown();
+    const goneAll = menuOption('全部模型', 2);
+    expect(goneAll.getAttribute('aria-selected')).toBe('true');
+    expect(goneAll.disabled).toBe(false);
+    goneAll.click();
+    await nextTick();
+
+    expect(updates.at(-1)).toBeNull();
+    expect(trigger().textContent?.trim()).toBe('跟随当前会话');
+  });
+
   it('marks unknown configured models as unavailable without showing a false no-thinking label', () => {
     mount({ models: { 'deleted/model': '旧模型描述', 'kimi/k2': '' } });
     const staleRow = modelRow('deleted/model');
