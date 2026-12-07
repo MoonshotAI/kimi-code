@@ -54,7 +54,7 @@ import {
   type WindowSize,
 } from '../support/verbs';
 import { productEnv } from './environment';
-import { mayRead, pinnedProvesSent, rowsSince, squash } from './tui-evidence';
+import { lastEntryStopsTheTurn, mayRead, pinnedProvesSent, rowsSince, squash, TURN_STOPPED } from './tui-evidence';
 import { offlineStubs } from './offline';
 import { loadNodePty } from './terminal-process';
 
@@ -153,7 +153,6 @@ const READ_GROUP_FILE = /^[├└]─ (.+?)(?: · (.+))?$/;
 const READ_GROUP_PENDING = 'reading…';
 const READ_GROUP_FAILED = 'failed';
 const TURN_COMPLETED = 'Worked for ';
-const TURN_STOPPED = 'Interrupted by user';
 const BACKGROUND_WORK = /\[\d+ (?:tasks?|agents?) running\]/g;
 const DIFF_ROW = /^\d+ ([+-]) (.*)$/;
 const TURN_FAILED = 'Error: [';
@@ -1166,7 +1165,7 @@ function showsConversationStart(screen: Screen): boolean {
 }
 
 function endsWithStopNotice(screen: Screen): boolean {
-  return screen.transcript.findLast((row) => row.trim() !== '')?.trimStart().startsWith(TURN_STOPPED) === true;
+  return lastEntryStopsTheTurn(screen.transcript);
 }
 
 function groupedReads(screen: Screen): GroupedRead[] {
