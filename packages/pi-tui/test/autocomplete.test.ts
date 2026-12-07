@@ -225,12 +225,12 @@ describe("CombinedAutocompleteProvider", () => {
 			setupFolder(outsideDir, { files: { "notes/plan.md": "plan" } });
 			const provider = new CombinedAutocompleteProvider([], baseDir, requireFdPath());
 			const slashOutsideDir = outsideDir.replace(/\\/g, "/");
-			for (const prefix of [`@${outsideDir}${sep}notes${sep}pl`, `@${slashOutsideDir}/notes/pl`]) {
+			for (const prefix of [`@"${outsideDir}${sep}notes${sep}pl`, `@"${slashOutsideDir}/notes/pl`]) {
 				const result = await getSuggestions(provider, [prefix], 0, prefix.length);
 				assert.ok(result, prefix);
 				assert.deepStrictEqual(
 					result.items.map((item) => item.value),
-					[`@${slashOutsideDir}/notes/plan.md`],
+					[`@"${slashOutsideDir}/notes/plan.md"`],
 					prefix,
 				);
 			}
