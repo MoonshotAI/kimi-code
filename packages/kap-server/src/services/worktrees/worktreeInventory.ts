@@ -323,6 +323,7 @@ export class WorktreeInventory {
   private readonly sizeAbort = new AbortController();
   private readonly sizeJobs = new Map<string, { readonly workspaceId?: string; readonly scanSeq: number }>();
   private scanSeq = 0;
+  private unstableRegistrySeq = 0;
   private reconciledScan?: ReconciledScan;
   private closed = false;
   private readonly removing = new Set<string>();
@@ -475,27 +476,26 @@ export class WorktreeInventory {
     return `${validation}:${locked}`;
   }
 
+  private async worktreeRegistrySample(worktreesDir: string): Promise<string> {
+    const [dirStamp, entries] = await Promise.all([
+      this.statStamp(worktreesDir),
+      this.fs.readdir(worktreesDir).catch(() => []),
+    ]);
+    const names = entries.map((entry) => entry.name).toSorted();
+    const stamps = await mapConcurrent(names, REALPATH_CONCURRENCY, (name) =>
+      this.worktreeEntryStamp(worktreesDir, name),
+    );
+    return `${dirStamp}:${names.map((name, index) => `${name}=${stamps[index]}`).join(',')}`;
+  }
+
   private async worktreeRegistryStamp(controlDir: string): Promise<string> {
     const worktreesDir = join(controlDir, 'worktrees');
     for (let attempt = 0; ; attempt += 1) {
-      const [beforeDirStamp, entries] = await Promise.all([
-        this.statStamp(worktreesDir),
-        this.fs.readdir(worktreesDir).catch(() => []),
-      ]);
-      const names = entries.map((entry) => entry.name).toSorted();
-      const stamps = await mapConcurrent(names, REALPATH_CONCURRENCY, (name) =>
-        this.worktreeEntryStamp(worktreesDir, name),
-      );
-      const [afterDirStamp, afterEntries] = await Promise.all([
-        this.statStamp(worktreesDir),
-        this.fs.readdir(worktreesDir).catch(() => []),
-      ]);
-      const afterNames = afterEntries.map((entry) => entry.name).toSorted();
-      if (afterDirStamp === beforeDirStamp && afterNames.join('\0') === names.join('\0')) {
-        return `${beforeDirStamp}:${names.map((name, index) => `${name}=${stamps[index]}`).join(',')}`;
-      }
+      const before = await this.worktreeRegistrySample(worktreesDir);
+      const after = await this.worktreeRegistrySample(worktreesDir);
+      if (before === after) return after;
       if (attempt + 1 >= LISTING_MARKER_ATTEMPTS) {
-        return `${beforeDirStamp}->${afterDirStamp}:${afterNames.map((name) => `${name}=unstable`).join(',')}`;
+        return `unstable:${++this.unstableRegistrySeq}:${after}`;
       }
     }
   }
@@ -577,10 +577,22 @@ export class WorktreeInventory {
       this.sourceMarkerStamp(ref.listDir, ref.controlDir, ref.linkedMainDir),
     ]);
     if (afterStamp !== current.stamp || afterSourceStamp !== sourceStamp) return undefined;
-    const afterWorktreesStamp = await this.worktreeRegistryStamp(ref.controlDir);
-    return afterWorktreesStamp === current.worktreesStamp && this.repoListings.get(ref.key) === current
-      ? current
-      : undefined;
+    return (await this.repoCacheGenerationStable(ref, current, sourceStamp)) ? current : undefined;
+  }
+
+  private async repoCacheGenerationStable(ref: RepoRef, cached: CachedRepo, sourceStamp: string): Promise<boolean> {
+    let previous: string | undefined;
+    for (let attempt = 0; attempt < LISTING_MARKER_ATTEMPTS; attempt += 1) {
+      const worktrees = await this.worktreeRegistryStamp(ref.controlDir);
+      const source = await this.sourceMarkerStamp(ref.listDir, ref.controlDir, ref.linkedMainDir);
+      if (worktrees !== cached.worktreesStamp || source !== sourceStamp || this.repoListings.get(ref.key) !== cached) {
+        return false;
+      }
+      const generation = `${worktrees}|${source}`;
+      if (generation === previous) return true;
+      previous = generation;
+    }
+    return false;
   }
 
   private async cachedReposChanged(repos: readonly SnapshotRepo[]): Promise<boolean> {
@@ -806,8 +818,7 @@ export class WorktreeInventory {
     if (markersChanged || repointed || this.repoListings.get(ref.key) !== cached) return true;
     const sourceStamp = await this.sourceMarkerStamp(ref.listDir, ref.controlDir, ref.linkedMainDir);
     if (sourceStamp !== ref.sourceStamp || this.repoListings.get(ref.key) !== cached) return true;
-    const registryStamp = await this.worktreeRegistryStamp(ref.controlDir);
-    return registryStamp !== cached.worktreesStamp || this.repoListings.get(ref.key) !== cached;
+    return !(await this.repoCacheGenerationStable(ref, cached, sourceStamp));
   }
 
   private async checkoutRepointed(ref: RepoRef): Promise<boolean> {
