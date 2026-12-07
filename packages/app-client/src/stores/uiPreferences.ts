@@ -1,8 +1,13 @@
 import { ref } from 'vue';
 import { defineStore } from 'pinia';
 import { v4 as randomUUID } from 'uuid';
-import { isDaemonApiError, isDaemonNetworkError } from '@moonshot-ai/app-core/api';
-import { legacyUiPreferenceValues, uiPreferences, type UiPreferencesMode } from '@moonshot-ai/app-core/lib';
+import { isDaemonApiError, isDaemonNetworkError, type AppUiPreferences } from '@moonshot-ai/app-core/api';
+import {
+  importLocalUiPreferenceWrites,
+  localUiPreferencesToImport,
+  uiPreferences,
+  type UiPreferencesMode,
+} from '@moonshot-ai/app-core/lib';
 import { getClientApi } from '../client/api';
 import type { OperationFailureReporter } from '../contracts';
 import { clientPinia } from './pinia';
@@ -44,30 +49,27 @@ export const useUiPreferencesStore = defineStore('kimi.uiPreferences', () => {
   });
   uiPreferences.onQueued(() => scheduleFlush());
 
-  async function loadSnapshot(): Promise<void> {
+  async function fetchSnapshot(): Promise<AppUiPreferences> {
     const api = getClientApi();
     const snapshot = await api.getUiPreferences();
-    if (uiPreferences.imported && snapshot.revision > 0) {
-      uiPreferences.applySnapshot(snapshot);
-      return;
-    }
-    const legacy = legacyUiPreferenceValues();
+    if (uiPreferences.imported && snapshot.revision > 0) return snapshot;
+    const legacy = localUiPreferencesToImport();
     if (Object.keys(legacy).length === 0) {
       uiPreferences.markImported();
-      uiPreferences.applySnapshot(snapshot);
-      return;
+      return snapshot;
     }
-    if (snapshot.revision > 0) uiPreferences.applySnapshot(snapshot);
     await api.importUiPreferences(legacy, clientId);
     uiPreferences.markImported();
-    uiPreferences.applySnapshot(await api.getUiPreferences());
+    return api.getUiPreferences();
   }
 
   async function load(): Promise<void> {
     try {
-      await loadSnapshot();
+      const snapshot = await fetchSnapshot();
+      uiPreferences.applySnapshot(snapshot);
       for (const event of buffered) uiPreferences.applyEvent(event.revision, event.changed);
     } catch (error) {
+      importLocalUiPreferenceWrites();
       if (isNotFound(error)) uiPreferences.fallBackToLocal();
       else if (!isUnreachable(error)) uiPreferencesHooks?.pushOperationFailure('loadUiPreferences', error);
     } finally {

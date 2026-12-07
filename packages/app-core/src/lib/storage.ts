@@ -226,7 +226,7 @@ function writePreference<T>(pref: UiPreferenceBinding<T>, value: T): void {
 }
 
 uiPreferences.onChange((keys) => {
-  if (uiPreferences.mode !== 'server' || !uiPreferences.imported) return;
+  if (uiPreferences.mode !== 'server') return;
   const changed = new Set(keys);
   for (const pref of Object.values(PREF) as readonly UiPreferenceBinding<unknown>[]) {
     if (changed.has(pref.key)) writeLegacyPreference(pref, readPreference(pref));
@@ -240,6 +240,20 @@ export function legacyUiPreferenceValues(): Record<string, unknown> {
     if (value !== undefined) values[pref.key] = value;
   }
   return values;
+}
+
+let importLocalValues = false;
+
+uiPreferences.onBind(() => {
+  importLocalValues = Object.keys(legacyUiPreferenceValues()).length > 0;
+});
+
+export function localUiPreferencesToImport(): Record<string, unknown> {
+  return importLocalValues ? legacyUiPreferenceValues() : {};
+}
+
+export function importLocalUiPreferenceWrites(): void {
+  importLocalValues = true;
 }
 
 export function loadUnread(key: string = STORAGE_KEYS.unread): Record<string, boolean> {
