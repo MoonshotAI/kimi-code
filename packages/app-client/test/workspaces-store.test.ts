@@ -1,5 +1,5 @@
 
-import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, afterEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { nextTick } from 'vue';
 
 const memStorage = new Map<string, string>();
@@ -32,8 +32,10 @@ import { noopProductTracker, setProductTracker } from '../src/contracts';
 import { useWorkspaceTrustActions } from '../src/composables/useWorkspaceTrustActions';
 import { useWorkspaceLoader } from '../src/composables/useWorkspaceLoader';
 import { useDeviceFs } from '../src/composables/useDeviceFs';
+import { useWorkspaceActions } from '../src/composables/useWorkspaceActions';
 import { hostsStore } from '../src/stores/hosts';
 import { sessionsStore } from '../src/stores/sessions';
+import { warningsStore } from '../src/stores/warnings';
 import { SESSIONS_INITIAL_PAGE_SIZE, setWorkspacesHooks, workspacesStore } from '../src/stores/workspaces';
 import type { SessionGroupsMapping } from '../src/stores/workspaces';
 
@@ -1409,11 +1411,12 @@ describe('createWorkspace', () => {
 
 describe('saveWorkspace', () => {
   const apiMock: Record<string, unknown> = {};
-  const pushOperationFailure = vi.fn();
   const refreshWorkspaceSkills = vi.fn();
+  const { saveWorkspace } = useWorkspaceActions({ refreshWorkspaceSkills });
+  let pushOperationFailure: MockInstance<ReturnType<typeof warningsStore>['pushOperationFailure']>;
 
   beforeEach(() => {
-    pushOperationFailure.mockReset();
+    pushOperationFailure = vi.spyOn(warningsStore(), 'pushOperationFailure').mockImplementation(() => {});
     refreshWorkspaceSkills.mockReset();
     setWorkspacesHooks({
       selectSession: vi.fn(async () => {}),
@@ -1421,14 +1424,13 @@ describe('saveWorkspace', () => {
       setMainView: vi.fn(),
       setSessionLoading: vi.fn(),
       setActiveSessionId: vi.fn(),
-      refreshWorkspaceSkills,
-      pushOperationFailure,
     });
     initClientApi(createFakeKimiWebApi(apiMock as never));
     setKimiClientDeps({ t: (key) => key });
   });
 
   afterEach(() => {
+    pushOperationFailure.mockRestore();
     setWorkspacesHooks(null);
     resetClientApi();
     resetKimiClientDeps();
@@ -1443,7 +1445,7 @@ describe('saveWorkspace', () => {
     const store = workspacesStore();
     store.workspaces = [makeWorkspace('wm_1', '/a', { name: 'Old' })];
 
-    const ok = await store.saveWorkspace({ id: 'wm_1', name: 'Team', additionalDirs: ['/b'] });
+    const ok = await saveWorkspace({ id: 'wm_1', name: 'Team', additionalDirs: ['/b'] });
 
     expect(ok).toBe(true);
     expect(updateWorkspace).toHaveBeenCalledWith('wm_1', {
@@ -1467,7 +1469,7 @@ describe('saveWorkspace', () => {
     const store = workspacesStore();
     store.workspaces = [makeWorkspace('wm_1', '/a', { name: 'Old', additionalDirs: [] })];
 
-    const ok = await store.saveWorkspace({
+    const ok = await saveWorkspace({
       id: 'wm_1',
       name: 'New',
       additionalDirs: ['/a'],
@@ -1496,7 +1498,7 @@ describe('saveWorkspace', () => {
     const store = workspacesStore();
     store.workspaces = [makeWorkspace('wm_1', '/a', { name: 'Old', additionalDirs: ['/b'] })];
 
-    const ok = await store.saveWorkspace({
+    const ok = await saveWorkspace({
       id: 'wm_1',
       name: 'New',
       additionalDirs: ['/a'],
@@ -1523,7 +1525,7 @@ describe('saveWorkspace', () => {
     const store = workspacesStore();
     store.workspaces = [makeWorkspace('wm_1', 'C:/repo/a', { name: 'Old', additionalDirs: ['C:/repo/b'] })];
 
-    const ok = await store.saveWorkspace({
+    const ok = await saveWorkspace({
       id: 'wm_1',
       name: 'New',
       additionalDirs: ['C:/repo/a'],
@@ -1545,7 +1547,7 @@ describe('saveWorkspace', () => {
     const store = workspacesStore();
     store.workspaces = [makeWorkspace('wm_1', 'C:/repo/a', { name: 'Old', additionalDirs: [] })];
 
-    const ok = await store.saveWorkspace({ id: 'wm_1', name: 'New', primary: 'C:\\repo\\a' });
+    const ok = await saveWorkspace({ id: 'wm_1', name: 'New', primary: 'C:\\repo\\a' });
 
     expect(ok).toBe(true);
     expect(setWorkspacePrimary).not.toHaveBeenCalled();
@@ -1560,7 +1562,7 @@ describe('saveWorkspace', () => {
     const store = workspacesStore();
     store.workspaces = [makeWorkspace('wm_1', '/a', { name: 'Old' })];
 
-    const ok = await store.saveWorkspace({ id: 'wm_1', name: 'New' });
+    const ok = await saveWorkspace({ id: 'wm_1', name: 'New' });
 
     expect(ok).toBe(true);
     expect(updateWorkspace).toHaveBeenCalledWith('wm_1', { name: 'New' });
@@ -1575,10 +1577,10 @@ describe('saveWorkspace', () => {
     const store = workspacesStore();
     store.workspaces = [makeWorkspace('wm_1', '/a', { name: 'Old' })];
 
-    const ok = await store.saveWorkspace({ id: 'wm_1', name: 'New', additionalDirs: ['/b'] });
+    const ok = await saveWorkspace({ id: 'wm_1', name: 'New', additionalDirs: ['/b'] });
 
     expect(ok).toBe(false);
-    expect(pushOperationFailure).toHaveBeenCalledWith('saveWorkspace', expect.any(DaemonApiError), { message: undefined });
+    expect(pushOperationFailure).toHaveBeenCalledWith('saveWorkspace', expect.any(DaemonApiError), { message: undefined }, expect.anything());
     expect(loadWorkspaceNameOverridesById()).toEqual({});
     expect(store.workspaces[0]!.name).toBe('Old');
   });
@@ -1597,10 +1599,10 @@ describe('saveWorkspace', () => {
     const store = workspacesStore();
     store.workspaces = [makeWorkspace('wm_1', '/a')];
 
-    const ok = await store.saveWorkspace({ id: 'wm_1', additionalDirs: ['/b', '/b/'] });
+    const ok = await saveWorkspace({ id: 'wm_1', additionalDirs: ['/b', '/b/'] });
 
     expect(ok).toBe(false);
-    expect(pushOperationFailure).toHaveBeenCalledWith('saveWorkspace', error, { message: 'workspace.dialog.duplicateDir' });
+    expect(pushOperationFailure).toHaveBeenCalledWith('saveWorkspace', error, { message: 'workspace.dialog.duplicateDir' }, expect.anything());
     expect(translate).toHaveBeenCalledWith('workspace.dialog.duplicateDir', { directory: '/b' });
   });
 
@@ -1612,7 +1614,7 @@ describe('saveWorkspace', () => {
     const store = workspacesStore();
     store.workspaces = [makeWorkspace('wm_1', '/a')];
 
-    expect(await store.saveWorkspace({
+    expect(await saveWorkspace({
       id: 'wm_1',
       additionalDirs: ['/b', '/c', '/d'],
       projectConfigDirs: ['/b', '/c'],
