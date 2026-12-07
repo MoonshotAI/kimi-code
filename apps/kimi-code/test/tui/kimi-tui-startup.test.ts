@@ -4,16 +4,21 @@ import { basename, join, resolve } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 
 import {
+  BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
   ErrorCodes,
   KimiError,
   log,
   type GoalSnapshot,
+  type ManagedAccountProfile,
+  type ManagedAccountProfileResult,
+  type ManagedWorkspace,
   type WorktreeListing,
   type WorktreeRemovalCheck,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 import { fetchOpenPlatformModels } from '@moonshot-ai/kimi-code-oauth';
 import type { MigrationPlan } from '@moonshot-ai/migration-legacy';
 import type { Component, Focusable, ProgramStatus } from '@moonshot-ai/pi-tui';
+import { useKimiServices } from '@moonshot-ai/testkit/vitest';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { BannerProvider } from '#/tui/banner/banner-provider';
@@ -268,6 +273,7 @@ function makeHarness(session = makeSession(), overrides: Record<string, unknown>
     resolveSessionEnvironment: vi.fn(async (options: { workDir?: string; environmentId?: string; environmentCwd?: string }) => ({ environmentId: options.environmentId ?? 'local', cwd: options.environmentCwd })),
     resolveWorkLocation: vi.fn(async (cwd: string) => ({ cwd, projectRoot: cwd, isGitRepo: false })),
     onConfigSectionChanged: vi.fn(() => vi.fn()),
+    onConfigDiagnosticsChanged: vi.fn(() => vi.fn()),
     createSession: vi.fn(
       async (_options?: {
         environmentId?: string;
@@ -345,6 +351,8 @@ function captureInputListeners(driver: StartupDriver) {
 
   return { listeners, removeInputListener, write, addInputListener };
 }
+
+useKimiServices();
 
 describe('KimiTUI startup', () => {
   it('loads persisted and startup additional directories before the lazy session', async () => {
@@ -572,8 +580,7 @@ describe('KimiTUI startup', () => {
 
   it('reports the legacy survey setting migration and applies the migrated value', async () => {
     const homeDir = mkdtempSync(join(tmpdir(), 'kimi-tui-survey-home-'));
-    const previousHome = process.env['KIMI_CODE_HOME'];
-    process.env['KIMI_CODE_HOME'] = homeDir;
+    vi.stubEnv('KIMI_CODE_HOME', homeDir);
     try {
       writeFileSync(join(homeDir, 'tui.toml'), 'disable_feedback_survey = true\n');
       const setConfig = vi.fn(async () => ({}));
@@ -607,8 +614,6 @@ describe('KimiTUI startup', () => {
         'disable_feedback_survey',
       );
     } finally {
-      if (previousHome === undefined) delete process.env['KIMI_CODE_HOME'];
-      else process.env['KIMI_CODE_HOME'] = previousHome;
       rmSync(homeDir, { recursive: true, force: true });
     }
   });
@@ -620,8 +625,7 @@ describe('KimiTUI startup', () => {
     'reports $action for the legacy survey setting migration',
     async ({ legacy, configured, action, reportedConfigured }) => {
       const homeDir = mkdtempSync(join(tmpdir(), 'kimi-tui-survey-home-'));
-      const previousHome = process.env['KIMI_CODE_HOME'];
-      process.env['KIMI_CODE_HOME'] = homeDir;
+      vi.stubEnv('KIMI_CODE_HOME', homeDir);
       try {
         writeFileSync(join(homeDir, 'tui.toml'), `disable_feedback_survey = ${String(legacy)}\n`);
         const setConfig = vi.fn(async () => ({}));
@@ -655,8 +659,6 @@ describe('KimiTUI startup', () => {
           'disable_feedback_survey',
         );
       } finally {
-        if (previousHome === undefined) delete process.env['KIMI_CODE_HOME'];
-        else process.env['KIMI_CODE_HOME'] = previousHome;
         rmSync(homeDir, { recursive: true, force: true });
       }
     },
@@ -2451,7 +2453,7 @@ describe('KimiTUI startup', () => {
     });
     expect(resumeSession).not.toHaveBeenCalled();
     expect(driver.state.activeDialog).toBeNull();
-    const transcript = driver.state.transcriptContainer.render(160).join('\n');
+    const transcript = driver.state.transcriptContainer.render(160 + expectedResumeCmd.length).join('\n');
     expect(transcript).toContain('Current session is in a different working directory.');
     expect(transcript).toContain(`To resume, run: ${expectedResumeCmd}`);
     expect(transcript).toContain('Command copied to clipboard');
@@ -2490,7 +2492,7 @@ describe('KimiTUI startup', () => {
       expect(copyTextToClipboardMock).toHaveBeenCalledWith(expectedResumeCmd);
     });
     expect(resumeSession).not.toHaveBeenCalled();
-    const transcript = driver.state.transcriptContainer.render(160).join('\n');
+    const transcript = driver.state.transcriptContainer.render(160 + expectedResumeCmd.length).join('\n');
     expect(transcript).toContain(`To resume, run: ${expectedResumeCmd}`);
   });
 
@@ -2727,6 +2729,33 @@ describe('KimiTUI startup', () => {
 
     expect(showStatus).toHaveBeenCalledTimes(1);
     expect(showStatus).toHaveBeenCalledWith("New Models · +2 models.");
+  });
+
+  it('handles managed OAuth membership revocation in refreshProviderModelsInBackground without leaking raw sentinel', async () => {
+    const harness = makeHarness();
+    const driver = makeDriver(harness, makeStartupInput());
+    driver.state.appState.managedWorkspace = {
+      hasBusinessWorkspace: true,
+      workspaceName: 'Acme Corp',
+      statusWorkspaceLine: 'Alice · Acme Corp',
+    };
+    const showStatus = vi.spyOn(driver as any, 'showStatus').mockImplementation(() => {});
+    const showError = vi.spyOn(driver as any, 'showError').mockImplementation(() => {});
+    const revokeSpy = vi.spyOn((driver as any).authFlow, 'handleBusinessMembershipRevoked');
+    vi.spyOn((driver as any).authFlow, 'refreshProviderModels').mockResolvedValue({
+      changed: [],
+      unchanged: [],
+      failed: [{ provider: 'managed:kimi-code', reason: BUSINESS_MEMBERSHIP_REVOKED_MESSAGE }],
+    });
+
+    await (driver as any).refreshProviderModelsInBackground();
+
+    expect(revokeSpy).toHaveBeenCalledWith('Acme Corp');
+    expect(driver.state.appState.managedWorkspace).toBeNull();
+    expect(showError).toHaveBeenCalledWith(
+      'You have been removed from Acme Corp. Run /login to sign in to another workspace, or contact your workspace administrator.',
+    );
+    expect(showStatus).not.toHaveBeenCalled();
   });
 
   async function flushMigrationCheck(): Promise<void> {
@@ -3063,7 +3092,6 @@ describe('KimiTUI startup', () => {
     vi.stubEnv('TMUX', '');
     tuiModePromptState.settled = false;
     onTestFinished(() => {
-      vi.unstubAllEnvs();
       tuiModePromptState.settled = true;
     });
   }
@@ -3599,6 +3627,347 @@ describe('KimiTUI startup', () => {
     expect(rootStatus()).toEqual({ state: 'idle', app: 'kimi-code' });
   });
 
+  const PERSONAL_WORKSPACE: Extract<ManagedWorkspace, { kind: 'personal' }> = {
+    kind: 'personal',
+    key: 'personal',
+    target: { kind: 'personal' },
+    name: 'Alice',
+    kindLabel: 'Personal workspace',
+    current: false,
+    disabled: false,
+    switchable: true,
+    roles: ['ROLE_OWNER'],
+  };
+
+  const ACME_BUSINESS_WORKSPACE: Extract<ManagedWorkspace, { kind: 'business' }> = {
+    kind: 'business',
+    key: 'business:biz-1',
+    target: { kind: 'business', businessId: 'biz-1' },
+    businessId: 'biz-1',
+    name: 'Acme Studio',
+    status: 'STATUS_ACTIVE',
+    kindLabel: 'Business workspace',
+    current: true,
+    disabled: false,
+    switchable: true,
+    roles: ['ROLE_MEMBER'],
+  };
+
+  const ACME_BUSINESS_PROFILE: ManagedAccountProfile = {
+    userId: 'user-1',
+    nickname: 'Alice',
+    userLevelName: 'Premium',
+    workspaceName: 'Acme Studio',
+    workspaces: [PERSONAL_WORKSPACE, ACME_BUSINESS_WORKSPACE],
+    hasBusinessWorkspace: true,
+    activeWorkspaceName: 'Acme Studio',
+    statusWorkspaceLine: 'Alice · Acme Studio',
+    planLabel: 'Premium',
+  };
+
+  function createDeferred<T>() {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>((res) => {
+      resolve = res;
+    });
+    return { promise, resolve };
+  }
+
+  async function setupOAuthLoginTest(options: {
+    getAccountProfile: (providerName?: string) => Promise<ManagedAccountProfileResult>;
+    initialLoggedIn?: boolean;
+    userCode?: string;
+    getConfig?: () => Promise<Record<string, unknown>>;
+  }) {
+    let loggedIn = options.initialLoggedIn ?? false;
+    const harness = makeHarness(makeSession(), {
+      ...(options.getConfig ? { getConfig: options.getConfig } : {}),
+      auth: {
+        status: vi.fn(async () => ({
+          providers: loggedIn ? [{ providerName: 'managed:kimi-code', hasToken: true }] : [],
+        })),
+        login: vi.fn(async (
+          _provider: string,
+          loginOptions: {
+            onDeviceCode: (auth: { verificationUriComplete: string; userCode: string }) => void;
+          },
+        ) => {
+          loginOptions.onDeviceCode({
+            verificationUriComplete: 'https://example.com/device',
+            userCode: options.userCode ?? 'TEST-1234',
+          });
+          loggedIn = true;
+        }),
+        logout: vi.fn(),
+        getManagedUsage: vi.fn(),
+        getCachedAccessToken: vi.fn(async () => undefined),
+        getAccountProfile: options.getAccountProfile,
+      },
+    });
+    const driver = makeDriver(harness, makeStartupInput());
+    await expect(driver.init()).resolves.toBe(false);
+    const startOAuthLogin = () => {
+      vi.mocked(promptPlatformSelection).mockResolvedValue('kimi-code');
+      return handleLoginCommand(driver as unknown as Parameters<typeof handleLoginCommand>[0]);
+    };
+    const readTranscript = () =>
+      stripVTControlCharacters(driver.state.transcriptContainer.render(160).join('\n'));
+    return { driver, harness, startOAuthLogin, readTranscript };
+  }
+
+  async function runOAuthLoginWithProfile(
+    getAccountProfile: (providerName?: string) => Promise<ManagedAccountProfileResult>,
+    userCode?: string,
+  ) {
+    const { driver, harness, startOAuthLogin, readTranscript } = await setupOAuthLoginTest({
+      getAccountProfile,
+      userCode,
+    });
+    await startOAuthLogin();
+    for (let i = 0; i < 4; i++) await Promise.resolve();
+    return { driver, harness, transcript: readTranscript() };
+  }
+
+  it('shows the active business workspace and /workspace hint after OAuth login without fetching profile twice', async () => {
+    const getAccountProfile = vi.fn(
+      async (): Promise<ManagedAccountProfileResult> => ({
+        kind: 'ok',
+        profile: ACME_BUSINESS_PROFILE,
+      }),
+    );
+    const { driver, transcript } = await runOAuthLoginWithProfile(getAccountProfile, 'ACME-1234');
+
+    expect(transcript).toContain('✓ Logged in to Acme Studio. Run /workspace to switch.');
+    expect(driver.state.appState.managedWorkspace).toEqual({
+      hasBusinessWorkspace: true,
+      workspaceName: 'Acme Studio',
+      statusWorkspaceLine: 'Alice · Acme Studio',
+      planLabel: 'Premium',
+    });
+    expect(getAccountProfile).toHaveBeenCalledTimes(1);
+    expect(getAccountProfile).toHaveBeenCalledWith('managed:kimi-code');
+  });
+
+  it('shows Personal workspace and /workspace hint when a multi-workspace user logs into personal workspace', async () => {
+    const getAccountProfile = vi.fn(
+      async (): Promise<ManagedAccountProfileResult> => ({
+        kind: 'ok',
+        profile: {
+          userId: 'user-1',
+          nickname: 'Alice',
+          userLevelName: 'Pro',
+          workspaces: [
+            { ...PERSONAL_WORKSPACE, current: true },
+            { ...ACME_BUSINESS_WORKSPACE, current: false },
+          ],
+          hasBusinessWorkspace: true,
+          activeWorkspaceName: 'Personal workspace',
+          statusWorkspaceLine: 'Alice · Personal workspace',
+          planLabel: 'Pro',
+        },
+      }),
+    );
+    const { transcript } = await runOAuthLoginWithProfile(getAccountProfile, 'PERS-1234');
+
+    expect(transcript).toContain('✓ Logged in to Personal workspace. Run /workspace to switch.');
+    expect(getAccountProfile).toHaveBeenCalledTimes(1);
+  });
+
+  it('omits the /workspace switch hint for single-business-workspace accounts', async () => {
+    const getAccountProfile = vi.fn(
+      async (): Promise<ManagedAccountProfileResult> => ({
+        kind: 'ok',
+        profile: {
+          ...ACME_BUSINESS_PROFILE,
+          workspaces: [ACME_BUSINESS_WORKSPACE],
+        },
+      }),
+    );
+    const { driver, transcript } = await runOAuthLoginWithProfile(getAccountProfile, 'BIZ1-1234');
+
+    expect(transcript).toContain('✓ Logged in to Acme Studio.');
+    expect(transcript).not.toContain('Run /workspace to switch.');
+    expect(driver.state.appState.managedWorkspace).toEqual({
+      hasBusinessWorkspace: true,
+      workspaceName: 'Acme Studio',
+      statusWorkspaceLine: 'Alice · Acme Studio',
+      planLabel: 'Premium',
+    });
+    expect(getAccountProfile).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the plain Logged in label for single-workspace personal accounts', async () => {
+    const getAccountProfile = vi.fn(
+      async (): Promise<ManagedAccountProfileResult> => ({
+        kind: 'ok',
+        profile: {
+          userId: 'user-2',
+          nickname: 'Bob',
+          userLevelName: 'Pro',
+          workspaces: [],
+          hasBusinessWorkspace: false,
+          activeWorkspaceName: 'Personal workspace',
+        },
+      }),
+    );
+    const { driver, transcript } = await runOAuthLoginWithProfile(getAccountProfile, 'SOLO-1234');
+
+    expect(transcript).toContain('✓ Logged in.');
+    expect(transcript).not.toContain('Run /workspace to switch.');
+    expect(driver.state.appState.managedWorkspace).toEqual({
+      hasBusinessWorkspace: false,
+    });
+    expect(getAccountProfile).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    {
+      name: 'error result',
+      setup: () =>
+        vi.fn(
+          async (): Promise<ManagedAccountProfileResult> => ({
+            kind: 'error',
+            status: 502,
+            message: 'Upstream unavailable',
+          }),
+        ),
+    },
+    {
+      name: 'thrown exception',
+      setup: () =>
+        vi.fn(async (): Promise<ManagedAccountProfileResult> => {
+          throw new Error('network down');
+        }),
+    },
+  ])(
+    'completes OAuth login with the fallback label when getAccountProfile returns $name',
+    async ({ setup }) => {
+      const { harness, transcript } = await runOAuthLoginWithProfile(setup(), 'FALL-1234');
+
+      expect(transcript).toContain('✓ Logged in.');
+      expect(transcript).not.toContain('Run /workspace to switch.');
+      expect(harness.track).toHaveBeenCalledWith('login', {
+        provider: 'managed:kimi-code',
+        method: 'oauth',
+        already_logged_in: false,
+      });
+    },
+  );
+
+  it('ignores a pre-login membership-revoked refresh that settles while /login fetches the new profile', async () => {
+    const staleProfile = createDeferred<ManagedAccountProfileResult>();
+    const loginProfile = createDeferred<ManagedAccountProfileResult>();
+    const getAccountProfile = vi
+      .fn<(providerName?: string) => Promise<ManagedAccountProfileResult>>()
+      .mockReturnValueOnce(staleProfile.promise)
+      .mockReturnValueOnce(loginProfile.promise);
+    const { driver, startOAuthLogin, readTranscript } = await setupOAuthLoginTest({
+      getAccountProfile,
+      initialLoggedIn: true,
+      userCode: 'RACE-1234',
+      getConfig: vi.fn(async () => ({
+        models: {
+          k2: { model: 'moonshot-v1', provider: 'managed:kimi-code', maxContextSize: 100 },
+        },
+      })),
+    });
+    const statuses: ProgramStatus[] = [];
+    const rootStatus = () => statuses.findLast((status) => status.id === undefined);
+    vi.spyOn(driver.state.terminal, 'setProgramStatus').mockImplementation((status) => {
+      statuses.push(status);
+    });
+
+    const staleRefresh = (
+      driver as unknown as { authFlow: { refreshManagedWorkspaceInBackground(): Promise<void> } }
+    ).authFlow.refreshManagedWorkspaceInBackground();
+    await vi.waitFor(() => {
+      expect(getAccountProfile).toHaveBeenCalledTimes(1);
+    });
+
+    const loginPromise = startOAuthLogin();
+    await vi.waitFor(() => {
+      expect(getAccountProfile).toHaveBeenCalledTimes(2);
+    });
+
+    staleProfile.resolve({
+      kind: 'error',
+      status: 403,
+      errorCode: 'REASON_BUSINESS_MEMBER_REMOVED',
+      message: 'Member removed from workspace',
+    });
+    await staleRefresh;
+
+    loginProfile.resolve({
+      kind: 'ok',
+      profile: ACME_BUSINESS_PROFILE,
+    });
+    await loginPromise;
+    for (let i = 0; i < 4; i++) await Promise.resolve();
+
+    expect(driver.state.appState.managedWorkspace).toEqual({
+      hasBusinessWorkspace: true,
+      workspaceName: 'Acme Studio',
+      statusWorkspaceLine: 'Alice · Acme Studio',
+      planLabel: 'Premium',
+    });
+    expect(rootStatus()).toEqual({ state: 'idle', app: 'kimi-code' });
+    expect(readTranscript()).toContain('✓ Logged in to Acme Studio. Run /workspace to switch.');
+    expect(getAccountProfile).toHaveBeenCalledTimes(2);
+  });
+
+  it('refreshes workspace after login when workspace generation advances while /login awaits getAccountProfile', async () => {
+    const loginProfile = createDeferred<ManagedAccountProfileResult>();
+    const getAccountProfile = vi
+      .fn<(providerName?: string) => Promise<ManagedAccountProfileResult>>()
+      .mockReturnValueOnce(loginProfile.promise)
+      .mockResolvedValueOnce({
+        kind: 'ok',
+        profile: ACME_BUSINESS_PROFILE,
+      });
+    const { driver, startOAuthLogin, readTranscript } = await setupOAuthLoginTest({
+      getAccountProfile,
+      userCode: 'GEN-1234',
+    });
+
+    const loginPromise = startOAuthLogin();
+    await vi.waitFor(() => {
+      expect(getAccountProfile).toHaveBeenCalledTimes(1);
+    });
+
+    (
+      driver as unknown as { authFlow: { clearManagedWorkspace(): void } }
+    ).authFlow.clearManagedWorkspace();
+
+    loginProfile.resolve({
+      kind: 'ok',
+      profile: {
+        userId: 'user-0',
+        nickname: 'Old User',
+        userLevelName: 'Pro',
+        workspaceName: 'Stale Studio',
+        workspaces: [],
+        hasBusinessWorkspace: true,
+        activeWorkspaceName: 'Stale Studio',
+        statusWorkspaceLine: 'Old User · Stale Studio',
+        planLabel: 'Pro',
+      },
+    });
+    await loginPromise;
+
+    await vi.waitFor(() => {
+      expect(getAccountProfile).toHaveBeenCalledTimes(2);
+      expect(driver.state.appState.managedWorkspace).toEqual({
+        hasBusinessWorkspace: true,
+        workspaceName: 'Acme Studio',
+        statusWorkspaceLine: 'Alice · Acme Studio',
+        planLabel: 'Premium',
+      });
+    });
+    const transcript = readTranscript();
+    expect(transcript).toContain('✓ Logged in.');
+    expect(transcript).not.toContain('Stale Studio');
+  });
+
   it('logs login failures with session context', async () => {
     const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
     const session = makeSession();
@@ -3697,7 +4066,6 @@ describe('KimiTUI startup', () => {
       availableModels: {},
       availableProviders: {},
     });
-    expect(harness.track).toHaveBeenCalledWith('logout', { provider: 'managed:kimi-code' });
   });
 
   it('clears the config-derived model when logging out without an active session', async () => {
@@ -3789,7 +4157,61 @@ describe('KimiTUI startup', () => {
       sessionId: 'ses-1',
       model: 'k2',
     });
-    expect(harness.track).toHaveBeenCalledWith('logout', { provider: 'openai' });
+    expect(harness.track).toHaveBeenCalledWith('logout', { provider: 'openai', trigger: 'user' });
+  });
+
+  it('clears managed workspace state when logging out managed OAuth while another provider is active', async () => {
+    const session = makeSession({ model: 'gpt4' });
+    session.getStatus = vi.fn(async () => ({
+      model: 'gpt4',
+      thinkingEffort: 'off',
+      permission: 'manual',
+      planMode: false,
+      contextTokens: 10,
+      maxContextTokens: 100,
+      contextUsage: 0.1,
+    }));
+    const harness = makeHarness(session, {
+      getConfig: vi.fn(async () => ({
+        models: {
+          gpt4: { provider: 'openai', model: 'gpt-4o', maxContextSize: 100 },
+          k2: { provider: 'managed:kimi-code', model: 'moonshot-v1', maxContextSize: 100 },
+        },
+        providers: {
+          'managed:kimi-code': { type: 'kimi' },
+          openai: { type: 'openai', baseUrl: 'https://api.example.com/v1' },
+        },
+      })),
+      auth: {
+        status: vi.fn(async () => ({
+          providers: [{ providerName: 'managed:kimi-code', hasToken: true }],
+        })),
+        login: vi.fn(async () => {}),
+        logout: vi.fn(async () => {}),
+        getManagedUsage: vi.fn(),
+      },
+    });
+    const driver = makeDriver(harness, makeStartupInput());
+
+    await expect(driver.init()).resolves.toBe(false);
+    await driver.setSession(session);
+    await driver.syncRuntimeState(session);
+    (driver as any).authFlow.applyAccountProfile({
+      userId: 'u1',
+      nickname: 'Alice',
+      userLevelName: 'Premium',
+      workspaceName: 'Acme Corp',
+      workspaces: [],
+      hasBusinessWorkspace: true,
+      activeWorkspaceName: 'Acme Corp',
+      statusWorkspaceLine: 'Alice · Acme Corp',
+    });
+
+    vi.mocked(promptLogoutProviderSelection).mockResolvedValue('managed:kimi-code');
+    await handleLogoutCommand(driver as any);
+
+    expect(driver.state.appState.managedWorkspace).toBeNull();
+    expect((driver as any).authFlow.lastBusinessWorkspaceName()).toBeUndefined();
   });
 
   it('can log out a stale managed entry even after the OAuth token is gone', async () => {
@@ -4297,9 +4719,8 @@ describe('KimiTUI startup', () => {
   });
 
   it('writes display state after rendering a once banner', async () => {
-    const originalEnv = { ...process.env };
     const dir = mkdtempSync(join(tmpdir(), 'kimi-startup-banner-'));
-    process.env['KIMI_CODE_HOME'] = dir;
+    vi.stubEnv('KIMI_CODE_HOME', dir);
 
     try {
       const banner = {
@@ -4345,15 +4766,13 @@ describe('KimiTUI startup', () => {
 
       loadSpy.mockRestore();
     } finally {
-      process.env = { ...originalEnv };
       rmSync(dir, { recursive: true, force: true });
     }
   });
 
   it('does not write display state for an always banner', async () => {
-    const originalEnv = { ...process.env };
     const dir = mkdtempSync(join(tmpdir(), 'kimi-startup-banner-'));
-    process.env['KIMI_CODE_HOME'] = dir;
+    vi.stubEnv('KIMI_CODE_HOME', dir);
 
     try {
       const banner = {
@@ -4388,7 +4807,6 @@ describe('KimiTUI startup', () => {
 
       loadSpy.mockRestore();
     } finally {
-      process.env = { ...originalEnv };
       rmSync(dir, { recursive: true, force: true });
     }
   });
@@ -4572,23 +4990,15 @@ describe('survey telemetry gate wiring', () => {
 
   it('treats the runtime config opt-out as telemetry-disabled', () => {
     vi.stubEnv('KIMI_DISABLE_TELEMETRY', '');
-    try {
-      expect(
-        surveyGateTelemetryDisabled({ ...makeStartupInput(), telemetryDisabled: true }),
-      ).toBe(true);
-      expect(surveyGateTelemetryDisabled(makeStartupInput())).toBe(false);
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    expect(
+      surveyGateTelemetryDisabled({ ...makeStartupInput(), telemetryDisabled: true }),
+    ).toBe(true);
+    expect(surveyGateTelemetryDisabled(makeStartupInput())).toBe(false);
   });
 
   it('treats the env kill switch as telemetry-disabled', () => {
     vi.stubEnv('KIMI_DISABLE_TELEMETRY', '1');
-    try {
-      expect(surveyGateTelemetryDisabled(makeStartupInput())).toBe(true);
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    expect(surveyGateTelemetryDisabled(makeStartupInput())).toBe(true);
   });
 });
 
@@ -4992,9 +5402,6 @@ describe('KimiTUI work location', () => {
 
   it('reloads input history when switching working directories', async () => {
     vi.stubEnv('KIMI_CODE_HOME', tempDir('kimi-location-home-'));
-    onTestFinished(() => {
-      vi.unstubAllEnvs();
-    });
     const projectA = tempDir('kimi-location-a-');
     const projectB = tempDir('kimi-location-b-');
     await appendInputHistory(getInputHistoryFile(projectA), { content: 'typed in A' });

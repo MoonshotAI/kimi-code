@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { copyTextToClipboard } from '../src/lib/clipboard';
 
 interface FakeDocument {
@@ -36,10 +36,6 @@ function installBridge(writeClipboardText: unknown): void {
 function installNavigator(clipboard: unknown): void {
   vi.stubGlobal('navigator', clipboard === undefined ? {} : { clipboard });
 }
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
 
 describe('copyTextToClipboard', () => {
   it('uses navigator.clipboard when available', async () => {

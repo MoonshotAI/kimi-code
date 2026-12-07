@@ -151,7 +151,6 @@ beforeEach(async () => {
 afterEach(() => {
   capture.shutdownScreenshot();
   vi.useRealTimers();
-  vi.unstubAllEnvs();
   vi.doUnmock('electron');
   Object.defineProperty(process, 'platform', originalPlatform);
 });

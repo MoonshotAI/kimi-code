@@ -4,6 +4,7 @@ import type { AppSession, KimiWebApi, ReadRequestOptions, SessionGroupsPage } fr
 import { sessionUrl, STORAGE_KEYS, UI_PREFERENCE_KEYS, uiPreferences } from '@moonshot-ai/app-core/lib';
 import { createWorkspaceBoot, type WorkspaceBootDeps, type UseWorkspaceBoot } from '../src/client/boot';
 import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { sessionReadScope, workspaceReadScope } from '../src/client/observationScope';
 import type { ExtendedState } from '../src/client/types';
@@ -14,6 +15,22 @@ import { sessionListStore, setSessionListHooks } from '../src/stores/sessionList
 import { sessionsStore } from '../src/stores/sessions';
 import { warningsStore } from '../src/stores/warnings';
 import { workspacesStore } from '../src/stores/workspaces';
+import type { WorkspaceLoadTrace } from '../src/composables/useWorkspaceLoader';
+
+const workspaceLoader = vi.hoisted(() => ({
+  loadWorkspaces: vi.fn<(trace?: WorkspaceLoadTrace) => Promise<void>>(),
+}));
+
+vi.mock('../src/composables/useWorkspaceLoader', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/composables/useWorkspaceLoader')>();
+  return {
+    ...actual,
+    useWorkspaceLoader: () => {
+      const { listUnseenWorkspaces, observeUnseenWorkspaces } = actual.useWorkspaceLoader();
+      return { loadWorkspaces: workspaceLoader.loadWorkspaces, listUnseenWorkspaces, observeUnseenWorkspaces };
+    },
+  };
+});
 
 const bootLogs = vi.hoisted(() => ({
   info: vi.fn(),
@@ -128,7 +145,7 @@ beforeEach(() => {
     setItem: (key: string, value: string) => storage.set(key, value),
     removeItem: (key: string) => storage.delete(key),
   });
-  initClientApi(api as never);
+  initClientApi(createFakeKimiWebApi(api as never));
   setKimiClientDeps({ t: (key) => key });
   sessionListStore().resetSessionList();
   sessionsStore().setSessions([]);
@@ -139,7 +156,7 @@ beforeEach(() => {
   vi.spyOn(authStore(), 'checkAuth').mockResolvedValue('ok' as never);
   vi.spyOn(configStore(), 'refreshServerMeta').mockResolvedValue(undefined);
   vi.spyOn(configStore(), 'loadConfig').mockResolvedValue('committed');
-  vi.spyOn(workspacesStore(), 'loadWorkspaces').mockImplementation(async (trace) => {
+  workspaceLoader.loadWorkspaces.mockReset().mockImplementation(async (trace) => {
     if (trace === undefined) return;
     await Promise.all([
       trace('list', () => Promise.resolve([])),
@@ -165,7 +182,6 @@ afterEach(() => {
   resetClientApi();
   resetKimiClientDeps();
   vi.restoreAllMocks();
-  vi.unstubAllGlobals();
 });
 
 describe('workspace boot foreground and follow-up reads', () => {
@@ -473,7 +489,7 @@ describe('workspace boot cancellation', () => {
       const firstPage = deferred<SessionGroupsPage>();
       const workspaces = deferred<void>();
       api.listSessionGroups.mockReturnValueOnce(firstPage.promise);
-      vi.mocked(workspacesStore().loadWorkspaces).mockImplementationOnce((trace) => {
+      workspaceLoader.loadWorkspaces.mockImplementationOnce((trace) => {
         if (trace === undefined) return workspaces.promise;
         return trace('list', () => workspaces.promise);
       });
@@ -577,7 +593,9 @@ describe('workspace boot cancellation', () => {
         requestId: 'req-workspaces',
       }));
       api.getFsHome.mockReturnValueOnce(home.promise);
-      vi.mocked(workspacesStore().loadWorkspaces).mockRestore();
+      const actualLoader = await vi.importActual<typeof import('../src/composables/useWorkspaceLoader')>('../src/composables/useWorkspaceLoader');
+      const { loadWorkspaces: actualLoadWorkspaces } = actualLoader.useWorkspaceLoader();
+      workspaceLoader.loadWorkspaces.mockImplementation(actualLoadWorkspaces);
       const { boot } = setup();
       const pending = boot.load();
       await vi.advanceTimersByTimeAsync(0);

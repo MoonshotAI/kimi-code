@@ -32,7 +32,7 @@ scenario(
     await product.expectReply('It says draft.');
     await workspace.expectFile('notes.txt', 'final\n');
 
-    model.expectCacheBreak('undo rewrites the history', { at: 'history' });
+    model.expectCacheBreak('undo rewrites the history', { at: 'history', keepsBefore: second });
     await product.submit(second);
     await product.waitIdle();
     await product.expectReply('It already says final.');

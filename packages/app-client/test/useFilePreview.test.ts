@@ -135,7 +135,6 @@ describe('useFilePreview streamed media', () => {
     });
     expect(preview.previewMediaUrl.value).toBe('blob:mock-image');
     expect(preview.previewError.value).toBeNull();
-    vi.unstubAllGlobals();
   });
 
   it('streams PDFs through a blob object URL', async () => {
@@ -148,7 +147,6 @@ describe('useFilePreview streamed media', () => {
     expect(client.readFileContent).not.toHaveBeenCalled();
     expect(preview.previewFile.value?.mime).toBe('application/pdf');
     expect(preview.previewMediaUrl.value).toBe('blob:mock-pdf');
-    vi.unstubAllGlobals();
   });
 
   it('revokes the previous object URL when the preview resets', async () => {
@@ -161,7 +159,6 @@ describe('useFilePreview streamed media', () => {
     preview.closeFilePreview();
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:mock');
     expect(preview.previewMediaUrl.value).toBeNull();
-    vi.unstubAllGlobals();
   });
 
   it('never materializes an object URL when the scope dies mid-stream', async () => {
@@ -182,7 +179,6 @@ describe('useFilePreview streamed media', () => {
     await pending;
     expect(createObjectURL).not.toHaveBeenCalled();
     expect(preview.previewMediaUrl.value).toBeNull();
-    vi.unstubAllGlobals();
   });
 });
 
@@ -264,7 +260,6 @@ describe('useFilePreview oversized text files', () => {
     scope.stop();
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:scoped');
     expect(preview.previewMediaUrl.value).toBeNull();
-    vi.unstubAllGlobals();
   });
 });
 
@@ -329,7 +324,6 @@ describe('useFilePreview additional workspace roots', () => {
     expect(preview.previewNormalizedPath.value).toBe('image.png');
     expect(preview.previewExternalActions.value).toBe(true);
     expect(preview.previewMediaUrl.value).toBe('blob:extra');
-    vi.unstubAllGlobals();
   });
 
   it('builds native absolute preview paths for Windows roots', async () => {

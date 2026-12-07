@@ -1,12 +1,12 @@
-import { describe, it, expect, vi, beforeEach, onTestFinished } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeEach, onTestFinished } from 'vitest';
 import { createServer } from 'node:http';
-import { connect, type AddressInfo, type Socket } from 'node:net';
-import { fileURLToPath } from 'node:url';
+import type { AddressInfo, Socket } from 'node:net';
 import { text } from 'node:stream/consumers';
 import { InstantiationService } from '@moonshot-ai/agent-core-v2/_base/di/instantiationService';
 import { ServiceCollection } from '@moonshot-ai/agent-core-v2/_base/di/serviceCollection';
 import { IHostEnvironment } from '@moonshot-ai/agent-core-v2/os/interface/hostEnvironment';
 import { IHostProcessService } from '@moonshot-ai/agent-core-v2/os/interface/hostProcess';
+import { startHttpProxy } from '@moonshot-ai/testkit/services';
 
 const {
   startServerMock,
@@ -15,7 +15,6 @@ const {
   createKimiDeviceIdMock,
   wireDesktopTelemetryMock,
   createDesktopBrowserHostMock,
-  configureSearchWorkerRuntimeMock,
   resolveWindowsBashEnvMock,
   hostDisposeMock,
   registerDialogCleanupMock,
@@ -32,7 +31,6 @@ const {
   createKimiDeviceIdMock: vi.fn(() => 'device-1'),
   wireDesktopTelemetryMock: vi.fn(),
   createDesktopBrowserHostMock: vi.fn(),
-  configureSearchWorkerRuntimeMock: vi.fn(),
   resolveWindowsBashEnvMock: vi.fn<typeof import('../../../src/main/server/windows-bash-runtime').resolveWindowsBashEnv>(),
   hostDisposeMock: vi.fn(),
   registerDialogCleanupMock: vi.fn(),
@@ -47,9 +45,6 @@ const {
 vi.mock('electron', () => ({
   app: { getVersion: vi.fn(() => '1.2.3') },
   session: { defaultSession: { resolveProxy: resolveProxyMock } },
-}));
-vi.mock('@moonshot-ai/kap-server/search-worker-runtime', () => ({
-  configureSearchWorkerRuntime: configureSearchWorkerRuntimeMock,
 }));
 vi.mock('@moonshot-ai/kap-server', () => ({
   startServer: startServerMock,
@@ -98,11 +93,22 @@ import { browserAgentControl, browserSubagentControl } from '../../../src/main/b
 import { desktopServerSecret } from '../../../src/main/server/server-auth';
 
 describe('startDesktopServer', () => {
-  function core() {
-    return { accessor: { get: () => ({ ready: Promise.resolve(), shellPath: 'C:\\Git\\bin\\bash.exe' }) } };
+  function core(killTrackedProcessesSync = vi.fn()) {
+    return { dispose: vi.fn(), accessor: { get: () => ({ ready: Promise.resolve(), shellPath: 'C:\\Git\\bin\\bash.exe', killTrackedProcessesSync }) } };
   }
 
+  let exitListenersBefore: NodeJS.ExitListener[] = [];
+
+  function addedExitListeners(): NodeJS.ExitListener[] {
+    return process.listeners('exit').filter(listener => !exitListenersBefore.includes(listener));
+  }
+
+  afterEach(() => {
+    for (const listener of addedExitListeners()) process.off('exit', listener);
+  });
+
   beforeEach(() => {
+    exitListenersBefore = process.listeners('exit');
     vi.mocked(logWindowsBashSelection).mockClear();
     registerDialogCleanupMock.mockReset().mockReturnValue({ dispose: registrationDisposeMock });
     registrationDisposeMock.mockReset();
@@ -111,7 +117,6 @@ describe('startDesktopServer', () => {
     createDesktopBrowserHostMock.mockReset().mockReturnValue(browserHost);
     testEndpointCloseMock.mockReset().mockResolvedValue(undefined);
     startBrowserTestEndpointMock.mockReset().mockResolvedValue({ url: 'http://127.0.0.1:60001/run', close: testEndpointCloseMock });
-    vi.unstubAllEnvs();
     startServerMock.mockReset();
     resolveWindowsBashEnvMock.mockReset().mockResolvedValue(undefined);
     installProxyMock.mockReset();
@@ -151,7 +156,6 @@ describe('startDesktopServer', () => {
     expect(startServerMock).toHaveBeenCalledOnce();
     expect(resolveWindowsBashEnvMock).toHaveBeenCalledOnce();
     expect(resolveWindowsBashEnvMock.mock.invocationCallOrder[0]).toBeLessThan(startServerMock.mock.invocationCallOrder[0]!);
-    expect(configureSearchWorkerRuntimeMock).toHaveBeenCalledWith(fileURLToPath(new URL('../../../src/main/server/search-worker.cjs', import.meta.url)));
     const args = startServerMock.mock.calls[0]![0];
     expect(args.host).toBe('127.0.0.1');
     expect(args.port).toBe(0);
@@ -206,29 +210,11 @@ describe('startDesktopServer', () => {
     onTestFinished(async () => { await new Promise<void>((resolve) => { target.close(() => resolve()); }); });
     const targetPort = (target.address() as AddressInfo).port;
 
-    const authorities: string[] = [];
-    const proxy = createServer();
-    proxy.on('connection', track);
-    proxy.on('connect', (req, clientSocket, head) => {
-      const authority = req.url ?? '';
-      authorities.push(authority);
-      const split = authority.lastIndexOf(':');
-      const upstream = connect(Number(authority.slice(split + 1)), '127.0.0.1', () => {
-        track(upstream);
-        clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
-        if (head.length > 0) upstream.write(head);
-        clientSocket.pipe(upstream);
-        upstream.pipe(clientSocket);
-      });
-      upstream.on('error', () => clientSocket.destroy());
-      clientSocket.on('error', () => upstream.destroy());
-    });
-    await new Promise<void>((resolve) => { proxy.listen(0, '127.0.0.1', () => resolve()); });
-    onTestFinished(async () => { await new Promise<void>((resolve) => { proxy.close(() => resolve()); }); });
-    const proxyPort = (proxy.address() as AddressInfo).port;
+    const proxy = await startHttpProxy();
+    onTestFinished(() => proxy.close());
 
     installProxyMock.mockReturnValue(false);
-    resolveProxyMock.mockResolvedValue(`PROXY 127.0.0.1:${proxyPort}; DIRECT`);
+    resolveProxyMock.mockResolvedValue(`PROXY 127.0.0.1:${proxy.port}; DIRECT`);
     startServerMock.mockResolvedValue({
       host: '127.0.0.1',
       port: 54321,
@@ -248,7 +234,8 @@ describe('startDesktopServer', () => {
 
     const res = await fetch(`http://api.example.test:${targetPort}/feedback`, { dispatcher } as RequestInit);
     await expect(res.text()).resolves.toBe('proxied:/feedback');
-    expect(authorities).toEqual([`api.example.test:${targetPort}`]);
+    expect(proxy.targets()).toEqual([`api.example.test:${targetPort}`]);
+    proxy.verify();
   });
 
   it('does not pass a feedback proxy resolver when an env proxy dispatcher is installed', async () => {
@@ -394,6 +381,57 @@ describe('startDesktopServer', () => {
     expect(telemetryShutdown.mock.invocationCallOrder[0]).toBeLessThan(
       close.mock.invocationCallOrder[0]!,
     );
+  });
+
+  it('kills the tracked child processes on demand and leaves the process exit sweep to the engine', async () => {
+    const killTrackedProcessesSync = vi.fn();
+    startServerMock.mockResolvedValue({
+      host: '127.0.0.1',
+      port: 54321,
+      core: core(killTrackedProcessesSync),
+      close: vi.fn().mockResolvedValue(undefined),
+    });
+
+    const handle = await startDesktopServer({});
+    expect(addedExitListeners()).toHaveLength(0);
+    expect(killTrackedProcessesSync).not.toHaveBeenCalled();
+
+    handle.killChildProcessesSync();
+    expect(killTrackedProcessesSync).toHaveBeenCalledOnce();
+  });
+
+  it('sweeps the tracked child processes once close settles, even when the server close fails', async () => {
+    const killTrackedProcessesSync = vi.fn();
+    const close = vi.fn().mockRejectedValue(new Error('close failure'));
+    startServerMock.mockResolvedValue({
+      host: '127.0.0.1',
+      port: 54321,
+      core: core(killTrackedProcessesSync),
+      close,
+    });
+
+    const handle = await startDesktopServer({});
+    await expect(handle.close()).rejects.toThrow('Server cleanup failed');
+
+    expect(killTrackedProcessesSync).toHaveBeenCalledOnce();
+    expect(killTrackedProcessesSync.mock.invocationCallOrder[0]).toBeGreaterThan(close.mock.invocationCallOrder[0]!);
+  });
+
+  it('does not sweep the tracked child processes while the server close is still running', async () => {
+    const killTrackedProcessesSync = vi.fn();
+    const close = vi.fn(() => new Promise<void>(() => {}));
+    startServerMock.mockResolvedValue({
+      host: '127.0.0.1',
+      port: 54321,
+      core: core(killTrackedProcessesSync),
+      close,
+    });
+
+    const handle = await startDesktopServer({});
+    void handle.close();
+    await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+
+    expect(killTrackedProcessesSync).not.toHaveBeenCalled();
   });
 
   it('forwards recoverHosts to the embedded server hostBridges', async () => {

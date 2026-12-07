@@ -73,10 +73,14 @@ function validateHttpTunnelLimits(limits: HttpTunnelLimits): void {
 }
 const HTTP_REQUEST_TIMEOUT_MS = 30_000;
 const REGISTER_TIMEOUT_MS = 10_000;
+const DEFAULT_RECONNECT_DELAY_MS = 1000;
 const MAX_RECONNECT_DELAY_MS = 30_000;
 const RELAY_PING_INTERVAL_MS = 30_000;
 const RELAY_SILENCE_TIMEOUT_MS = 300_000;
+export const REMOTE_CONTROL_ACCESS_HEADER = 'x-kimi-access-channel';
+export const REMOTE_CONTROL_ACCESS_CHANNEL = 'rc';
 const BLOCKED_REQUEST_HEADERS = new Set([
+  REMOTE_CONTROL_ACCESS_HEADER,
   'authorization',
   'cookie',
   'host',
@@ -162,6 +166,7 @@ export interface RemoteControlOptions {
   readonly onStatus?: (status: RemoteControlStatus) => void;
   readonly pingIntervalMs?: number;
   readonly silenceTimeoutMs?: number;
+  readonly reconnectDelayMs?: number;
   readonly httpTunnelLimits?: Partial<HttpTunnelLimits>;
   readonly signal?: AbortSignal;
 }
@@ -181,6 +186,8 @@ interface ActiveStream {
 }
 
 class RegistrationError extends Error {}
+
+class MissingCredentialsError extends Error {}
 
 export function buildRemoteControlUrl(
   deviceId: string,
@@ -267,6 +274,7 @@ export function filterForwardRequestHeaders(
     result.push(name, value);
   }
   result.push('Authorization', `Bearer ${serverToken}`);
+  result.push(REMOTE_CONTROL_ACCESS_HEADER, REMOTE_CONTROL_ACCESS_CHANNEL);
   return result;
 }
 
@@ -365,10 +373,15 @@ export async function startRemoteControl(
     homeDir: options.homeDir,
   });
   const storage = new FileTokenStorage(join(options.homeDir, 'credentials'));
-  const token = await storage.load(resolveKimiTokenStorageName({ oauthKey: auth.oauthKey }));
-  if (token?.refreshToken === undefined || token.refreshToken.length === 0) {
-    throw new Error('Remote Control requires a Kimi login. Run `kimi login` first.');
-  }
+  const storageName = resolveKimiTokenStorageName({ oauthKey: auth.oauthKey });
+  const loadRefreshToken = async (): Promise<string> => {
+    const current = await storage.load(storageName);
+    if (current?.refreshToken === undefined || current.refreshToken.length === 0) {
+      throw new MissingCredentialsError('Remote Control requires a Kimi login. Run `kimi login` first.');
+    }
+    return current.refreshToken;
+  };
+  const initialRefreshToken = await loadRefreshToken();
   const relayOrigin =
     options.relayOrigin ?? resolveRemoteControlRelayOrigin(process.env, auth.relayOrigin);
   const deviceId = createKimiDeviceId(options.homeDir);
@@ -379,8 +392,8 @@ export async function startRemoteControl(
     deviceId,
     url,
   });
-  const tokenAfterLock = await storage.load(resolveKimiTokenStorageName({ oauthKey: auth.oauthKey }));
-  if (tokenAfterLock?.refreshToken !== token.refreshToken) {
+  const tokenAfterLock = await storage.load(storageName);
+  if (tokenAfterLock?.refreshToken !== initialRefreshToken) {
     await lock.release();
     throw new Error('Remote Control requires a Kimi login. Run `kimi login` first.');
   }
@@ -390,7 +403,7 @@ export async function startRemoteControl(
     localServerToken,
     relayOrigin,
     deviceId,
-    refreshToken: token.refreshToken,
+    loadRefreshToken,
   });
   const abortStart = () => {
     void client.close();
@@ -428,7 +441,7 @@ class RemoteControlClient {
   private readonly clientVersion: string;
   private readonly relayOrigin: string;
   private readonly deviceId: string;
-  private readonly refreshToken: string;
+  private readonly loadRefreshToken: () => Promise<string>;
   private readonly stderr: Pick<NodeJS.WriteStream, 'write'>;
   private readonly relayAgent?: Agent;
   private readonly onStatus: (status: RemoteControlStatus) => void;
@@ -442,6 +455,7 @@ class RemoteControlClient {
   private reconnectImmediately = false;
   private readonly pingIntervalMs: number;
   private readonly silenceTimeoutMs: number;
+  private readonly reconnectDelayMs: number;
   private readonly httpTunnelLimits: HttpTunnelLimits;
   private stopped = false;
   private userRequested = false;
@@ -456,7 +470,7 @@ class RemoteControlClient {
       readonly localServerToken: () => string;
       readonly relayOrigin: string;
       readonly deviceId: string;
-      readonly refreshToken: string;
+      readonly loadRefreshToken: () => Promise<string>;
       readonly httpTunnelLimits: HttpTunnelLimits;
     },
   ) {
@@ -465,12 +479,13 @@ class RemoteControlClient {
     this.clientVersion = options.clientVersion;
     this.relayOrigin = options.relayOrigin;
     this.deviceId = options.deviceId;
-    this.refreshToken = options.refreshToken;
+    this.loadRefreshToken = options.loadRefreshToken;
     this.stderr = options.stderr ?? process.stderr;
     this.relayAgent = createRelayProxyAgent(this.relayOrigin, process.env, this.stderr);
     this.onStatus = options.onStatus ?? (() => {});
     this.pingIntervalMs = options.pingIntervalMs ?? RELAY_PING_INTERVAL_MS;
     this.silenceTimeoutMs = options.silenceTimeoutMs ?? RELAY_SILENCE_TIMEOUT_MS;
+    this.reconnectDelayMs = options.reconnectDelayMs ?? DEFAULT_RECONNECT_DELAY_MS;
     this.httpTunnelLimits = options.httpTunnelLimits;
   }
 
@@ -511,6 +526,15 @@ class RemoteControlClient {
       try {
         await this.serveCycle();
       } catch (error) {
+        if (error instanceof MissingCredentialsError) {
+          if (!this.connected) {
+            this.rejectInitial(error);
+          } else {
+            this.stderr.write(`${error.message}\n`);
+          }
+          this.stopped = true;
+          return;
+        }
         if (error instanceof RegistrationError) {
           if (!this.connected) {
             this.rejectInitial(error);
@@ -535,7 +559,7 @@ class RemoteControlClient {
       this.reconnectAttempt += 1;
       const delay = Math.min(
         MAX_RECONNECT_DELAY_MS,
-        1000 * 2 ** Math.min(this.reconnectAttempt - 1, 5),
+        this.reconnectDelayMs * 2 ** Math.min(this.reconnectAttempt - 1, 5),
       );
       await this.waitForReconnect(delay);
     }
@@ -612,10 +636,15 @@ class RemoteControlClient {
     if (!this.stopped) throw new Error('relay connection closed');
   }
 
-  private connectRelay(path: string, earlyFrames?: [RawData, boolean][]): Promise<WebSocket> {
+  private async connectRelay(
+    path: string,
+    earlyFrames?: [RawData, boolean][],
+  ): Promise<WebSocket> {
+    const refreshToken = await this.loadRefreshToken();
+    if (this.stopped) throw new Error('Remote Control stopped');
     return connectWebSocket(
       relayWebSocketUrl(this.relayOrigin, path),
-      this.refreshToken,
+      refreshToken,
       undefined,
       earlyFrames,
       this.pendingSockets,
@@ -701,7 +730,10 @@ class RemoteControlClient {
       local = await connectWebSocket(
         localWebSocketUrl(this.localOrigin, path),
         this.localServerToken(),
-        relayHeaders(payload['headers']),
+        {
+          ...relayHeaders(payload['headers']),
+          [REMOTE_CONTROL_ACCESS_HEADER]: REMOTE_CONTROL_ACCESS_CHANNEL,
+        },
         earlyLocalFrames,
         this.pendingSockets,
         () => this.stopped,

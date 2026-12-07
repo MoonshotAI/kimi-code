@@ -3,7 +3,11 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { fetchCompleteFeedbackUpload, fetchCreateFeedbackUploadUrl } from '../src/managed-feedback-upload';
 import { fetchSubmitFeedback, fetchUpdateFeedback, kimiCodeFeedbackUrl } from '../src/managed-feedback';
+import { fetchManagedKimiCodeModels } from '../src/managed-kimi-code';
 import { fetchChatTitle, kimiCodeToolsUrl } from '../src/managed-tools';
+import { fetchManagedUserInfo } from '../src/managed-userinfo';
+import { fetchManagedAccountProfile } from '../src/managed-workspaces';
+import { pollDeviceToken, requestDeviceAuthorization } from '../src/oauth';
 
 const ACCESS_TOKEN = 'contract-token';
 
@@ -18,6 +22,34 @@ afterEach(async () => {
 });
 
 describe('the testkit Kimi services answer the real managed clients', () => {
+  it('device sign-in and the account models', async () => {
+    const flow = { name: 'kimi-code', oauthHost: services.origin, clientId: 'contract-client' };
+
+    const device = await requestDeviceAuthorization(flow, {});
+    const pending = await pollDeviceToken(flow, device.deviceCode, {});
+    await fetch(device.verificationUriComplete);
+    const granted = await pollDeviceToken(flow, device.deviceCode, {});
+
+    expect(device).toMatchObject({ userCode: 'TESTKIT-1', interval: 1, expiresIn: 600 });
+    expect(pending).toMatchObject({ kind: 'pending', errorCode: 'authorization_pending' });
+    if (granted.kind !== 'success') throw new Error(`expected a token, got ${JSON.stringify(granted)}`);
+    expect(granted.token).toMatchObject({ accessToken: ACCESS_TOKEN, refreshToken: 'testkit-refresh-token', expiresIn: 3600, tokenType: 'Bearer' });
+    const models = await fetchManagedKimiCodeModels({ accessToken: granted.token.accessToken, baseUrl: services.baseUrl });
+    expect(models).toEqual([expect.objectContaining({ id: 'kimi-testkit', displayName: 'Kimi testkit', contextLength: 131072 })]);
+    const profile = await fetchManagedAccountProfile({
+      userInfoUrl: `${services.baseUrl}/me`,
+      workspacesUrl: `${services.baseUrl}/workspaces`,
+      accessToken: granted.token.accessToken,
+    });
+    if (profile.kind !== 'ok') throw new Error(profile.message);
+    expect(profile.profile).toMatchObject({ userId: 'testkit-user', nickname: 'Testkit User', activeWorkspaceName: 'Personal workspace', hasBusinessWorkspace: false });
+    expect(profile.profile.workspaces).toEqual([expect.objectContaining({ kind: 'personal', name: 'Testkit User', current: true })]);
+    const userInfo = await fetchManagedUserInfo(`${services.baseUrl}/me`, granted.token.accessToken);
+    expect(userInfo).toMatchObject({ kind: 'ok', userInfo: { userId: 'testkit-user', userLevel: 20, userLevelName: 'Member' } });
+    expect(services.requests('device-authorization')[0]?.body).toBe('client_id=contract-client');
+    services.verify();
+  });
+
   it('session titles', async () => {
     services.title('Fix the login bug', serviceError(503, 'title service unavailable'));
     const url = kimiCodeToolsUrl(services.baseUrl);

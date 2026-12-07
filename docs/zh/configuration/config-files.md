@@ -16,6 +16,10 @@ export KIMI_CODE_HOME=/path/to/kimi-home
 TOML 字段名一律用下划线（snake_case），如 `default_model`、`max_context_size`。字段名里若含 `.`，需用引号包住，例如 `[models."gpt-4.1"]`；否则 TOML 会把 `.` 解释为嵌套表分隔符。
 :::
 
+### 某一段写错时
+
+某一段校验不通过时（例如 `[permission]` 下的 `rules` 写成了字符串，而不是规则列表），Kimi Code 会忽略这一段现在写的内容，照常运行。这时生效的是哪套值，取决于这一段是什么时候写错的：启动时就已经写错的，这一段用默认值；运行中把原本合法的一段改错的，继续沿用这一段上一次合法的内容，直到你改好文件。重启之后，仍然写错的段会改用默认值。同时给出一条警告，写明是哪一段、哪个键出错，例如 `Ignored invalid config section [permission]: rules[0]: Invalid input: expected object, received string`。终端界面在启动时、以及运行中把文件改错时，把警告显示在对话里；桌面端和 Web 界面显示一条提示，直到你手动关掉。
+
 ## 完整示例
 
 以下示例覆盖最常用的配置项，可直接复制后按需修改：
@@ -104,6 +108,7 @@ timeout = 5
 | `telemetry` | `boolean` | `true` | 是否启用匿名遥测；显式设为 `false` 时关闭 |
 | `auto_session_title` | `boolean` | `true` | 是否允许客户端自动生成会话标题；显式设为 `false` 时关闭 |
 | `disable_feedback_survey` | `boolean` | `false` | 关闭 CLI 和桌面端偶尔出现的会话评分提示 |
+| `update_channel` | `"latest" \| "canary" \| "stable"` | — | 更新渠道；`stable` 只以较低频率接收经过验证的正式版，本地版本更高时不自动降级 |
 | [`providers`](#providers) | `table` | `{}` | API 供应商表 |
 | [`models`](#models) | `table` | — | 模型别名表 |
 | [`thinking`](#thinking) | `table` | — | Thinking 模式默认参数 |
@@ -244,7 +249,7 @@ rule = "常规检索与总结优先使用轻量模型，复杂任务使用高阶
 
 在桌面端或 Web 设置页的「智能体与会话 → 子智能体」下，「候选模型」多选框支持同时勾选「跟随当前会话」（对应 `follow_main`）和多个具体模型。每个供应商分组下还有「全部模型」选项：勾选后该供应商当前及后续刷新的模型都会加入候选，组内模型自动勾选；仍可单独编辑描述和 Thinking 档位（写入 `models` 覆盖），取消「全部模型」时移除该供应商下的全部已选模型（若组内已有模型描述会先弹出确认框）。在下拉框或下方列表中移除整组选中的某个模型时，会先确认，确认后该供应商不再整组选中，其余模型改为单独选中并保留已有的描述和档位，此后该供应商新增的模型不再自动加入。已选模型逐行展示，可为每个具体模型选择实际生效的 Thinking 档位（不支持 Thinking 的模型会标注「不支持思考」；未单独设置时显示模型自己的默认档位）。移除最后一个具体模型时若已有描述或规则，会先弹出「切回仅跟随当前会话？」确认框。当实际候选模型不少于 2 个（含「跟随当前会话 + 1 个具体模型」）时，会显示平级的「模型选择规则」卡片，可添加、编辑或清空规则；只有 1 个候选时不显示该卡片，若已有规则则保留并置灰，只能清除。配置了 SSH 主机时，该区块会注明这些设置仅对本机项目生效。所有修改实时生效，当前会话下一次派生即按新配置执行，无需重启会话。
 
-配置模型池后，subagent 只会运行在候选模型上：当实际候选只有 1 个时，系统不注入可选模型列表，新的 subagent 自动绑定到该模型；当实际候选有 2 个及以上时，可选模型列表通过系统提醒注入上下文，main agent 每次派生新的 subagent 都必须通过 `Agent`、`AgentSwarm`（带 `items` 时）和 `TowerSpawn`（worker）的 `model` 参数指定其中一个（Tower 的 reviewer 可以省略 `model`，此时继承 Tower 当前模型）。系统提醒中调用方当前的模型标注 `(your current model)`，条目档位标注 `[effort: ...]`，`rule` 附在 `Selection rule:` 之后，因此会话运行中修改 `[secondary_model]` 不会改变工具定义。开启 `follow_main` 时，切换主模型后列表会重新计算并在有变化时重新注入。池 key 只能引用已配置的 [`[models]`](#models) 条目。下面的 `kimi-code/*` 别名由 `/login` 自动提供：
+配置模型池后，subagent 只会运行在候选模型上：当实际候选只有 1 个时，系统不注入可选模型列表，新的 subagent 自动绑定到该模型；当实际候选有 2 个及以上时，可选模型列表通过系统提醒注入上下文，main agent 每次派生新的 subagent 都必须通过 `Agent`、`AgentSwarm`（带 `items` 时）和 Tower 的 `tower.spawn`（在 `TowerExec` 内，用于 worker）的 `model` 参数指定其中一个（Tower 的 reviewer 可以省略 `model`，此时继承 Tower 当前模型）。系统提醒中调用方当前的模型标注 `(your current model)`，条目档位标注 `[effort: ...]`，`rule` 附在 `Selection rule:` 之后，因此会话运行中修改 `[secondary_model]` 不会改变工具定义。开启 `follow_main` 时，切换主模型后列表会重新计算并在有变化时重新注入。池 key 只能引用已配置的 [`[models]`](#models) 条目。下面的 `kimi-code/*` 别名由 `/login` 自动提供：
 
 ```toml
 [secondary_model]
@@ -412,7 +417,7 @@ k3-max = "同一模型的 max Thinking 档位。适合最难的子任务。"
 | `startup_wait_ms` | `integer` | `2000`（2 秒） | 会话初始化时等待首轮 MCP 工具发现的时间上限（毫秒），到点即带着已就绪的工具开始对话，未就绪的 server 继续在后台连接且不会被终止；`0` 表示不等待，取值范围为 `0` 到 `2147483647` |
 | `tool_timeout_ms` | `integer` | `60000`（60 秒） | 所有 MCP server 的全局默认单次工具调用超时（毫秒）；`mcp.json` 的 `toolTimeoutMs` 优先于本节 |
 | `default_deferred` | `boolean` | `true` | [按需加载工具](../customization/mcp.md#按需加载工具)的全局默认：默认所有 MCP server 的工具按需加载，除非 server 在 `mcp.json` 中显式设置 `deferred: false`；server 字段始终优先于本节 |
-| `reconnect_initial_delay_ms` | `integer` | `5000`（5 秒） | MCP server 进入自动重连时，首次重试前的等待时间（毫秒）；每次失败后再翻倍 |
+| `reconnect_initial_delay_ms` | `integer` | `5000`（5 秒） | MCP server 进入自动重连时，首次重试前的等待时间（毫秒）；每次失败后再翻倍，连接保持 60 秒以上才重新从这个值算起 |
 | `reconnect_max_delay_ms` | `integer` | `300000`（5 分钟） | MCP server 自动重连退避等待的上限（毫秒） |
 
 `startup_timeout_ms`、`startup_wait_ms` 和 `tool_timeout_ms` 可分别被环境变量 `KIMI_MCP_STARTUP_TIMEOUT_MS`、`KIMI_MCP_STARTUP_WAIT_MS` 和 `KIMI_MCP_TOOL_TIMEOUT_MS` 覆盖，优先级高于配置文件。MCP server 的完整配置方式见 [MCP](../customization/mcp.md)。
@@ -492,15 +497,15 @@ max_chars = 100000
 
 ## `database`
 
-`database` 控制会话索引和全局搜索背后的嵌入式存储引擎。会话索引默认开启；全局全文搜索索引默认关闭，开启后才会在后台扫描历史会话并提供 `POST /api/v1/search`。
+`database` 控制会话索引背后的嵌入式存储引擎。会话索引默认开启，使用基于 Node.js 内置 `node:sqlite` 的单一 SQLite 后端（存储于 `cache/session-index-v1.sqlite`），旧版 minidb 存储已移除。索引不可用时，Kimi Code 会自动回退为直接读取会话文件。
 
 | 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `base` | `boolean` | `true` | 会话索引使用基于 minidb 的读模型；`false` 回退为直接读取会话元数据 |
-| `global_search` | `boolean` | `false` | 是否构建全局全文搜索索引并提供 `POST /api/v1/search`；关闭时不扫描会话、不启动搜索 worker，搜索接口返回索引不可用 |
-| `search` | `boolean` | `true` | 全局搜索开启时，在独立 worker 线程中运行索引；`false` 在服务器进程内运行 |
+| `base` | `boolean` | `true` | 会话索引使用内置 `node:sqlite` 派生读模型；`false` 直接读取会话元数据文件 |
 
-`base` 可被环境变量 `KIMI_CODE_PERSISTENCE_MINIDB_READMODEL` 覆盖，`global_search` 可被 `KIMI_CODE_GLOBAL_SEARCH` 覆盖，`search` 可被 `KIMI_CODE_SEARCH_WORKER` 覆盖，优先级均高于配置文件。
+`base` 可被环境变量 `KIMI_CODE_PERSISTENCE_MINIDB_READMODEL` 覆盖，优先级高于配置文件。设置 `KIMI_CODE_SESSION_INDEX_WAL=0` 可关闭 SQLite WAL 模式（例如在网络文件系统上），改用回滚日志模式并开启完整同步。
+
+已移除的全局搜索配置键 `global_search`、`search`、`search_sync_session_cap` 和 `search_sync_debounce_ms` 会被忽略并产生警告。环境变量 `KIMI_CODE_GLOBAL_SEARCH`、`KIMI_CODE_SEARCH_WORKER`、`KIMI_CODE_SEARCH_SYNC_SESSION_CAP` 和 `KIMI_CODE_SEARCH_SYNC_DEBOUNCE_MS` 同样如此。
 
 ## `watch`
 

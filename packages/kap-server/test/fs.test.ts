@@ -1,16 +1,16 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { Error2, ErrorCodes, IEnvironmentService, ISessionManager, IProjectInstanceManager, ProjectFsService, getLiveSessionById } from '@moonshot-ai/agent-core-v2';
 import { encodeWorkDirKey } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 import { IProjectPermissionRulesService } from '@moonshot-ai/agent-core-v2/agent/permissionRules/projectPermissionRules';
 import { IProjectPersistence } from '@moonshot-ai/agent-core-v2/app/project/projectPersistence';
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { delimiter, join, sep } from 'node:path';
 import { HostFileSystem } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostFsService';
 import { HostProcessService } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostProcessService';
 import { FakeEnvironment } from '@moonshot-ai/agent-core-v2/environment/fakeEnvironment';
 import type { EnvironmentCapability } from '@moonshot-ai/agent-core-v2/environment/environment';
-import { createGitRepository, createGitWorktree } from '@moonshot-ai/testkit/fixtures';
+import { createGitRepository, createGitWorktree, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { ErrorCode } from '../src/protocol/error-codes';
 import { sendMappedError } from '../src/routes/fs';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -19,8 +19,8 @@ import { type RunningServer, startServer } from '../src/start';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 import { authHeaders } from './helpers/auth';
 import { fakeModelCatalog } from './helpers/fakeModelCatalog';
-import { initRepo } from './helpers/gitRepo';
-import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/provider-catalog/providerCatalogService';
+import { settleSessionIndexReadModel } from './helpers/readModel';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 
 interface Envelope<T> {
   code: number;
@@ -46,11 +46,10 @@ describe('server-v2 /api/v1 fs routes', () => {
   let home: string | undefined;
   let work: string | undefined;
   let base: string;
-  const previousKimiCodeHome = process.env['KIMI_CODE_HOME'];
 
   beforeAll(async () => {
     home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-fs-home-'));
-    process.env['KIMI_CODE_HOME'] = home;
+    vi.stubEnv('KIMI_CODE_HOME', home);
     server = await startServer({
       hostIdentity: TEST_HOST_IDENTITY,
       host: '127.0.0.1',
@@ -63,6 +62,7 @@ describe('server-v2 /api/v1 fs routes', () => {
   });
 
   beforeEach(async () => {
+    vi.stubEnv('KIMI_CODE_HOME', home);
     work = await mkdtemp(join(tmpdir(), 'kimi-server-v2-fs-work-'));
   });
 
@@ -82,8 +82,6 @@ describe('server-v2 /api/v1 fs routes', () => {
       await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
       home = undefined;
     }
-    if (previousKimiCodeHome === undefined) delete process.env['KIMI_CODE_HOME'];
-    else process.env['KIMI_CODE_HOME'] = previousKimiCodeHome;
   });
 
   function git(cwd: string, ...args: string[]): void {
@@ -91,14 +89,19 @@ describe('server-v2 /api/v1 fs routes', () => {
   }
 
   function hasFd(): boolean {
-    return ['fd', 'fdfind'].some((binary) => {
-      try {
-        execFileSync(binary, ['--version'], { stdio: 'ignore' });
-        return true;
-      } catch {
-        return false;
-      }
-    });
+    const override = process.env['KIMI_CODE_HOME'];
+    const shareHome = override !== undefined && override !== '' ? override : join(homedir(), '.kimi-code');
+    const cached = join(shareHome, 'bin', process.platform === 'win32' ? 'fd.exe' : 'fd');
+    const selected = ['fd', 'fdfind', cached].find(
+      (binary) => spawnSync(binary, ['--version'], { stdio: 'ignore' }).status === 0,
+    );
+    if (selected === undefined) return false;
+    const probe = spawnSync(
+      selected,
+      ['--base-directory', work!, '--max-results', '1', '--hidden', '--no-require-git'],
+      { stdio: 'ignore' },
+    );
+    return probe.status === 0;
   }
 
   async function createWorkspaceSession(root: string, additionalDirs: string[]): Promise<string> {
@@ -737,10 +740,9 @@ describe('server-v2 /api/v1 fs routes', () => {
     });
     vi.stubEnv('PATH', `${fakeBin}${delimiter}${process.env['PATH'] ?? ''}`);
     onTestFinished(async () => {
-      vi.unstubAllEnvs();
       await rm(fakeBin, { recursive: true, force: true });
     });
-    await initRepo(work!, { 'main.txt': 'one\n' });
+    await createGitRepository(work!, { files: { 'main.txt': 'one\n' } });
     await writeFile(join(work!, 'fresh.txt'), 'one\ntwo\n');
     const id = await createSession();
 
@@ -1476,7 +1478,7 @@ describe('server-v2 /api/v1 fs routes', () => {
       const workspaces = (await res.json()) as Envelope<{
         items: { id: string; root: string; additional_dirs: string[] }[];
       }>;
-      expect(workspaces.data.items.some((item) => [shared, firstOnly, secondOnly].includes(item.root))).toBe(false);
+      expect(workspaces.data.items.some((item) => [shared, firstOnly, secondOnly].map(slashPathOf).includes(item.root))).toBe(false);
     } finally {
       await rm(shared, { recursive: true, force: true });
       await rm(firstOnly, { recursive: true, force: true });
@@ -1652,6 +1654,7 @@ describe('server-v2 /api/v1 fs routes', () => {
         body: JSON.stringify({ additional_dirs: [extra] }),
       } as never)).json()) as Envelope<unknown>;
       expect(patched.code).toBe(0);
+      await settleSessionIndexReadModel(server as RunningServer);
       const before = await listWorkspaces();
 
       const fromPrimary = await postWorkspaceList<{ items: FsEntryWire[] }>({ workspace: work, path: extra });
@@ -1720,7 +1723,7 @@ describe('server-v2 /api/v1 fs routes', () => {
     expect(body.code).toBe(0);
     expect(body.data.items.map((i) => i.path)).toContain('kappa.ts');
 
-    const workAliases = new Set([work!, await realpath(work!)]);
+    const workAliases = new Set([work!, await realpath(work!)].map(slashPathOf));
     expect((await listWorkspaces()).some((w) => workAliases.has(w.root))).toBe(false);
     expect(
       server!.core.accessor

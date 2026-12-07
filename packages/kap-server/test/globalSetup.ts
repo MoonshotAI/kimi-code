@@ -8,13 +8,13 @@ import { startServer } from '../src/start';
 import { fakeModelCatalog } from './helpers/fakeModelCatalog';
 import { fixedTokenAuth } from './helpers/fixedAuth';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
-import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/provider-catalog/providerCatalogService';
+import { PERSISTENCE_MINIDB_READMODEL_ENV } from '@moonshot-ai/agent-core-v2/persistence/configSection';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 
 export const SHARED_SERVER_TOKEN = 'test-token';
 
 export default async function globalSetup(project: TestProject): Promise<() => Promise<void>> {
-  process.env['KIMI_CODE_SEARCH_WORKER'] = 'false';
-  process.env['KIMI_CODE_PERSISTENCE_MINIDB_READMODEL'] = 'false';
+  delete process.env[PERSISTENCE_MINIDB_READMODEL_ENV];
   const home = await mkdtemp(join(tmpdir(), 'kimi-kap-server-shared-home-'));
   const server = await startServer({
     hostIdentity: TEST_HOST_IDENTITY,

@@ -1,4 +1,4 @@
-import { setTelemetryContext, track, withTelemetryContext } from '@moonshot-ai/kimi-telemetry';
+import { flushTelemetry, setTelemetryContext, track, withTelemetryContext } from '@moonshot-ai/kimi-telemetry';
 import {
   createKimiHarness,
   type KimiHarness,
@@ -10,6 +10,7 @@ import type { Command } from 'commander';
 
 import { createCliTelemetryBootstrap } from '#/cli/telemetry';
 import { createKimiCodeHostIdentity } from '#/cli/host-identity';
+import { CLI_CLIENT_KIND } from '#/constant/app';
 
 interface WritableLike {
   write(chunk: string): boolean;
@@ -93,11 +94,13 @@ function createDefaultSessionListDeps(
     track,
     withContext: withTelemetryContext,
     setContext: setTelemetryContext,
+    flush: () => flushTelemetry(),
   };
   const getHarness = (): KimiHarness => {
     harness ??= createKimiHarness({
       homeDir: createCliTelemetryBootstrap().homeDir,
       identity,
+      clientKind: CLI_CLIENT_KIND,
       telemetry: telemetryClient,
     });
     return harness;

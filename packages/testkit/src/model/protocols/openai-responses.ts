@@ -278,9 +278,15 @@ function promptPrefix(body: unknown): PromptPrefix {
       ...(instructions === undefined ? [] : [promptSegment('system', 'instructions', instructions)]),
       ...items.slice(0, systemCount).map((item, index) => promptSegment('system', labelOf(item, index), item)),
       ...asArray(record['tools']).map((tool, index) => promptSegment('tools', `tools[${index}] ${stringOf(asRecord(tool)['name'])}`, tool)),
-      ...items.slice(systemCount).map((item, offset) => promptSegment('messages', labelOf(item, systemCount + offset), item)),
+      ...items.slice(systemCount).map((item, offset) => promptSegment('messages', labelOf(item, systemCount + offset), item, isModelOutput(item))),
     ],
   };
+}
+
+function isModelOutput(item: unknown): boolean {
+  const entry = asRecord(item);
+  const type = stringOf(entry['type']);
+  return entry['role'] === 'assistant' || type === 'reasoning' || type.endsWith('_call');
 }
 
 function parseRequest(body: unknown): RequestView {

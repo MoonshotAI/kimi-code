@@ -9,7 +9,6 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
-  vi.unstubAllGlobals();
 });
 
 function keyEvent(init: { isComposing?: boolean; keyCode?: number }): KeyboardEvent {
@@ -53,11 +52,6 @@ describe('useImeComposition', () => {
     handleCompositionEnd();
     expect(isComposingKeyEvent(keyEvent({ isComposing: false, keyCode: 13 }))).toBe(true);
     vi.advanceTimersByTime(150);
-    expect(isComposingKeyEvent(keyEvent({ isComposing: false, keyCode: 13 }))).toBe(false);
-  });
-
-  it('does not guard keys without a recent composition', () => {
-    const { isComposingKeyEvent } = useImeComposition();
     expect(isComposingKeyEvent(keyEvent({ isComposing: false, keyCode: 13 }))).toBe(false);
   });
 

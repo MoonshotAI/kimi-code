@@ -114,7 +114,7 @@ export function useRemoteControl(api: RemoteControlApi = getClientApi()) {
     }
   }
 
-  if (getCurrentScope() !== null) onScopeDispose(dispose);
+  if (getCurrentScope() !== undefined) onScopeDispose(dispose);
 
   async function loadStatus(): Promise<void> {
     if (enabling.value || disabling.value) return;

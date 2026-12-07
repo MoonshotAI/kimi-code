@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { encodeWorkDirKey } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 import { createKimiHarness, type KimiHarness } from '@moonshot-ai/kimi-code-sdk';
 import { importedSessionDir } from '@moonshot-ai/migration-legacy';
-import { createGitWorktree } from '@moonshot-ai/testkit/fixtures';
+import { createGitWorktree, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { Command } from 'commander';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -426,10 +426,6 @@ describe('/import-sessions', () => {
     return { ...layout, main, worktree, subdir, start, roots, sessionsIn, pinnedDir };
   }
 
-  afterEach(() => {
-    vi.unstubAllEnvs();
-  });
-
   it('replaces the editor with the import page while idle and restores it on close', async () => {
     const { root, kimiHome } = await setup();
     expect(resolveSlashCommandAvailability(findBuiltInSlashCommand('import-sessions')!, '')).toBe('idle-only');
@@ -442,18 +438,18 @@ describe('/import-sessions', () => {
     expect(host.restoreEditor).toHaveBeenCalledOnce();
   });
 
-  it('looks up each imported session so the running session list includes it right away', async () => {
+  it('looks up each imported session so the running session list includes it right away', ENGINE_TEST, async () => {
     const { root, project, kimiHome } = await setup();
     await write(join(root, 'claude', 'projects', '-project', 'claude-one.jsonl'), claudeSession(project, 'Fix the login flow'), 1);
     const { host, screen } = await openPage(root, kimiHome);
     await vi.waitFor(() => {
       expect(render(screen)).toContain('Last 15 days');
-    });
+    }, { timeout: ENGINE_WAIT_MS });
 
     screen.handleInput('\r');
     await vi.waitFor(() => {
       expect(render(screen)).toContain('Imported 1 session.');
-    });
+    }, { timeout: ENGINE_WAIT_MS });
     expect(host.harness.listSessions).toHaveBeenCalledWith({ sessionId: 'ses_claude-one' });
     expect(host.harness.getConfig).toHaveBeenCalledOnce();
   });
@@ -529,8 +525,8 @@ describe('/import-sessions', () => {
 
     await importAll(root, harness, 'Imported 1 session.');
 
-    expect(await sessionsIn(harness, worktree)).toEqual([['ses_newer', worktree], ['ses_earlier', worktree]]);
-    expect(await roots()).toEqual([worktree]);
+    expect(await sessionsIn(harness, worktree)).toEqual([['ses_newer', slashPathOf(worktree)], ['ses_earlier', slashPathOf(worktree)]]);
+    expect(await roots()).toEqual([slashPathOf(worktree)]);
     expect(await readdir(join(kimiHome, 'sessions', own))).toEqual(['ses_earlier', 'ses_newer']);
   });
 });

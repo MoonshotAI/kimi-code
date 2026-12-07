@@ -5,6 +5,7 @@ import type { Command } from 'commander';
 
 import { createCliTelemetryBootstrap } from '#/cli/telemetry';
 import { createKimiCodeHostIdentity } from '#/cli/host-identity';
+import { CLI_CLIENT_KIND } from '#/constant/app';
 
 import { importBudget, importSessions, scanImportableSessions, sourceHomes } from './run-import';
 import { ImportSessionsScreenComponent } from './screen';
@@ -30,6 +31,7 @@ export async function runImportSessionsCommand(): Promise<number> {
   const harness = createKimiHarness({
     homeDir: createCliTelemetryBootstrap().homeDir,
     identity: createKimiCodeHostIdentity(),
+    clientKind: CLI_CLIENT_KIND,
     telemetry,
   });
   try {

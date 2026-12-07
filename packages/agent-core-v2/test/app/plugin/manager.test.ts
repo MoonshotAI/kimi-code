@@ -48,7 +48,6 @@ describe('PluginManager', () => {
   });
 
   afterEach(async () => {
-    vi.unstubAllGlobals();
     await rm(home, { recursive: true, force: true });
     await rm(root, { recursive: true, force: true });
   });

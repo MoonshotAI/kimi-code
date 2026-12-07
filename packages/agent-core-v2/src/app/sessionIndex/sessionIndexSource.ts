@@ -1,6 +1,7 @@
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
-import { sessionWorkDir } from '#/session/workspaceContext/workspaceRoots';
+import { normalizeSessionDirs, sessionWorkDir } from '#/session/workspaceContext/workspaceRoots';
+import { parseClientKind, parseVisibility, visibilityMask, type ClientKind, type VisibilityClientKind } from '#/app/clientKind/clientKind';
 
 import { CHILD_SESSION_KIND, CHILD_SESSION_KIND_KEY, type SessionSummary } from './sessionIndex';
 import { SESSION_INDEX_DIRTY_DIR } from './sessionIndexDirtyJournal';
@@ -11,7 +12,7 @@ const META_KEY = 'state.json';
 export const SESSION_INDEX_SCAN_CACHE_DIR = '.index-cache';
 
 const SCAN_CACHE_KEY = 'scan.json';
-const SCAN_CACHE_VERSION = 2;
+const SCAN_CACHE_VERSION = 3;
 
 export interface SessionScanCacheEntry {
   readonly ws: string;
@@ -167,6 +168,8 @@ export function buildSessionSummary(fields: {
   archivedAt?: number;
   custom?: Record<string, unknown>;
   lastTurnReason?: 'completed' | 'cancelled' | 'failed';
+  clientKind?: ClientKind;
+  visibility?: readonly VisibilityClientKind[];
 }): SessionSummary {
   return {
     id: fields.id,
@@ -182,6 +185,8 @@ export function buildSessionSummary(fields: {
     archivedAt: fields.archivedAt,
     custom: fields.custom,
     lastTurnReason: fields.lastTurnReason,
+    clientKind: fields.clientKind,
+    visibility: fields.visibility,
   };
 }
 
@@ -211,8 +216,17 @@ export function summaryEquals(a: SessionSummary, b: SessionSummary): boolean {
     a.archived === b.archived &&
     a.archivedAt === b.archivedAt &&
     a.lastTurnReason === b.lastTurnReason &&
+    a.clientKind === b.clientKind &&
+    visibilityEquals(a.visibility, b.visibility) &&
     JSON.stringify(a.custom) === JSON.stringify(b.custom)
   );
+}
+
+function visibilityEquals(
+  a: readonly VisibilityClientKind[] | undefined,
+  b: readonly VisibilityClientKind[] | undefined,
+): boolean {
+  return visibilityMask(a) === visibilityMask(b);
 }
 
 export async function listProjectIds(
@@ -256,15 +270,17 @@ export async function readSessionSummary(
       ? (rawCustom as Record<string, unknown>)
       : undefined;
   const environmentId = typeof meta['environmentId'] === 'string' ? meta['environmentId'] : undefined;
-  const environmentCwd = typeof meta['environmentCwd'] === 'string'
-    ? meta['environmentCwd']
-    : undefined;
+  const placement = normalizeSessionDirs({
+    cwd: recoverCwd(meta),
+    environmentId,
+    environmentCwd: typeof meta['environmentCwd'] === 'string' ? meta['environmentCwd'] : undefined,
+  });
   return buildSessionSummary({
     id: sessionId,
     workspaceId,
-    cwd: sessionWorkDir({ cwd: recoverCwd(meta), environmentId, environmentCwd }, primaryDir),
+    cwd: sessionWorkDir(placement, primaryDir),
     environmentId,
-    environmentCwd,
+    environmentCwd: placement.environmentCwd,
     title: typeof meta['title'] === 'string' ? meta['title'] : undefined,
     lastPrompt: typeof meta['lastPrompt'] === 'string' ? meta['lastPrompt'] : undefined,
     createdAt: parseTime(meta['createdAt']),
@@ -273,6 +289,8 @@ export async function readSessionSummary(
     archivedAt: meta['archivedAt'] === undefined ? undefined : parseTime(meta['archivedAt']),
     custom,
     lastTurnReason: parseTurnOutcome(meta['lastTurnReason']),
+    clientKind: parseClientKind(meta['clientKind']),
+    visibility: parseVisibility(meta['visibility']),
   });
 }
 
@@ -303,4 +321,94 @@ export async function mapBounded<T, R>(
   });
   await Promise.all(workers);
   return out;
+}
+
+export class SessionScanCache {
+  private readonly entries = new Map<string, SessionScanCacheEntry>();
+  private readonly inflight = new Map<string, Promise<SessionSummary | undefined>>();
+  private warmPromise: Promise<void> | undefined;
+
+  constructor(
+    private readonly storage: IFileSystemStorageService,
+    private readonly docs: IAtomicDocumentStore,
+    private readonly sessionsScope: string,
+  ) {}
+
+  invalidate(sessionId?: string): void {
+    if (sessionId === undefined) {
+      this.entries.clear();
+      this.inflight.clear();
+      return;
+    }
+    this.entries.delete(sessionId);
+    this.inflight.delete(sessionId);
+  }
+
+  async resolve(
+    workspaceId: string,
+    sessionId: string,
+    primaryDir: string | undefined,
+  ): Promise<SessionSummary | undefined> {
+    this.warmPromise ??= readSessionScanCache(this.storage, this.sessionsScope).then((persisted) => {
+      for (const [id, entry] of persisted) {
+        if (!this.entries.has(id)) this.entries.set(id, entry);
+      }
+    });
+    await this.warmPromise;
+    const stat = await statSessionStateFile(this.storage, this.sessionsScope, workspaceId, sessionId);
+    if (stat === undefined) {
+      this.entries.delete(sessionId);
+      return undefined;
+    }
+    const cached = this.entries.get(sessionId);
+    if (
+      cached !== undefined &&
+      cached.ws === workspaceId &&
+      cached.meta === stat.meta &&
+      cached.mtimeMs === stat.mtimeMs &&
+      cached.size === stat.size &&
+      cached.primaryDir === primaryDir
+    ) {
+      return normalizeSessionDirs(cached.summary);
+    }
+    const pending = this.inflight.get(sessionId);
+    if (pending !== undefined) return pending;
+    const read = readSessionSummary(
+      this.docs,
+      this.sessionsScope,
+      workspaceId,
+      sessionId,
+      primaryDir,
+    )
+      .then((summary) => {
+        if (summary === undefined) {
+          this.entries.delete(sessionId);
+          return undefined;
+        }
+        this.entries.set(sessionId, {
+          ws: workspaceId,
+          meta: stat.meta,
+          mtimeMs: stat.mtimeMs,
+          size: stat.size,
+          primaryDir,
+          summary,
+        });
+        return summary;
+      })
+      .finally(() => {
+        this.inflight.delete(sessionId);
+      });
+    this.inflight.set(sessionId, read);
+    return read;
+  }
+
+  prune(validIds: ReadonlySet<string>): void {
+    for (const id of this.entries.keys()) {
+      if (!validIds.has(id)) this.entries.delete(id);
+    }
+  }
+
+  persist(): Promise<void> {
+    return writeSessionScanCache(this.storage, this.sessionsScope, this.entries);
+  }
 }

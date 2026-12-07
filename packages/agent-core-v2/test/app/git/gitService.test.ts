@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, isAbsolute, join } from 'node:path';
 
@@ -229,12 +229,8 @@ describe('GitService', () => {
       writeFileSync(join(planted, 'git'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
       vi.stubEnv('PATH', planted);
       spawn.mockClear();
-      try {
-        await expect(service.status(repo)).rejects.toMatchObject({ code: ErrorCodes.FS_GIT_UNAVAILABLE });
-        expect(spawn).not.toHaveBeenCalled();
-      } finally {
-        vi.unstubAllEnvs();
-      }
+      await expect(service.status(repo)).rejects.toMatchObject({ code: ErrorCodes.FS_GIT_UNAVAILABLE });
+      expect(spawn).not.toHaveBeenCalled();
     });
 
     it('throws FS_GIT_UNAVAILABLE when not a repo', async () => {
@@ -366,7 +362,6 @@ describe('GitService', () => {
       );
       vi.stubEnv('PATH', `${fakeBin}${delimiter}${process.env['PATH'] ?? ''}`);
       onTestFinished(() => {
-        vi.unstubAllEnvs();
         rmSync(fakeBin, { recursive: true, force: true });
       });
       const spawn = vi.spyOn(HostProcessService.prototype, 'spawn');
@@ -431,7 +426,6 @@ describe('GitService', () => {
       writeFileSync(join(fakeBin, 'gh'), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
       vi.stubEnv('PATH', `${fakeBin}${delimiter}${process.env['PATH'] ?? ''}`);
       onTestFinished(() => {
-        vi.unstubAllEnvs();
         rmSync(fakeBin, { recursive: true, force: true });
       });
 
@@ -450,7 +444,6 @@ describe('GitService', () => {
       writeFileSync(join(gitDir, 'git'), `#!/bin/sh\nexec '${realGit}' "$@"\n`, { mode: 0o755 });
       vi.stubEnv('PATH', gitDir);
       onTestFinished(() => {
-        vi.unstubAllEnvs();
         rmSync(gitDir, { recursive: true, force: true });
       });
 
@@ -553,6 +546,55 @@ describe('GitService', () => {
       await expect(
         service.diff(repo, 'missing.txt', join(repo, 'missing.txt')),
       ).rejects.toMatchObject({ code: ErrorCodes.FS_PATH_NOT_FOUND });
+    });
+  });
+
+  describe('reads that run while the user works in the repository', () => {
+    it.each([
+      ['status of a tree whose files were only touched', false, (cwd: string) => service.status(cwd)],
+      ['status of a tree with an edited file', true, (cwd: string) => service.status(cwd)],
+      ['diff of an edited file', true, (cwd: string) => service.diff(cwd, 'a.txt', join(cwd, 'a.txt'))],
+      ['diff of a file that was only touched', true, (cwd: string) => service.diff(cwd, 'b.txt', join(cwd, 'b.txt'))],
+    ] as const)('%s leaves the index alone, so a git command the user runs at the same time cannot hit index.lock', async (_name, edit, read) => {
+      vi.stubEnv('GIT_OPTIONAL_LOCKS', undefined);
+      writeFileSync(join(repo, 'a.txt'), 'hello\n');
+      writeFileSync(join(repo, 'b.txt'), 'same\n');
+      commitAll('init');
+      if (edit) writeFileSync(join(repo, 'a.txt'), 'hello\nworld\n');
+      for (const name of ['a.txt', 'b.txt']) {
+        utimesSync(join(repo, name), new Date('2020-01-01T00:00:00Z'), new Date('2020-01-01T00:00:00Z'));
+      }
+      const index = readFileSync(join(repo, '.git', 'index'));
+
+      await read(repo);
+
+      expect(readFileSync(join(repo, '.git', 'index')).equals(index)).toBe(true);
+    });
+
+    it('counts the lines of a file edited, untouched and only touched the same way as git diff does', async () => {
+      writeFileSync(join(repo, 'a.txt'), 'hello\n');
+      writeFileSync(join(repo, 'b.txt'), 'same\n');
+      commitAll('init');
+      writeFileSync(join(repo, 'a.txt'), 'hello\nworld\n');
+      utimesSync(join(repo, 'b.txt'), new Date('2020-01-01T00:00:00Z'), new Date('2020-01-01T00:00:00Z'));
+
+      const status = await service.status(repo);
+      const diff = await service.diff(repo, 'a.txt', join(repo, 'a.txt'));
+
+      expect(status.entries).toEqual({ 'a.txt': 'modified' });
+      expect({ additions: status.additions, deletions: status.deletions }).toEqual({ additions: 1, deletions: 0 });
+      expect(diff.diff).toBe(git(repo, 'diff', '--no-color', 'HEAD', '--', 'a.txt') + '\n');
+    });
+
+    it('counts a renamed and edited file once, the way git diff pairs renames', async () => {
+      writeFileSync(join(repo, 'old.txt'), Array.from({ length: 20 }, (_, i) => `line ${i}\n`).join(''));
+      commitAll('init');
+      git(repo, 'mv', 'old.txt', 'new.txt');
+      writeFileSync(join(repo, 'new.txt'), `${readFileSync(join(repo, 'new.txt'), 'utf8')}line 20\n`);
+
+      const status = await service.status(repo);
+
+      expect({ additions: status.additions, deletions: status.deletions }).toEqual({ additions: 1, deletions: 0 });
     });
   });
 
@@ -1078,9 +1120,6 @@ describe('locateCheckout', () => {
     const plain = lab.dir('plain');
     vi.stubEnv('GIT_DIR', `${other}/.git`);
     vi.stubEnv('GIT_WORK_TREE', other);
-    onTestFinished(() => {
-      vi.unstubAllEnvs();
-    });
 
     await expect(locate(plain)).resolves.toEqual({ kind: 'own', reason: 'not-a-repo' });
   });

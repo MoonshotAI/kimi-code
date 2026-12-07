@@ -10,15 +10,15 @@ import {
   type IConfigService,
 } from '#/app/config/config';
 import { registerConfigSection } from '#/app/config/configSectionContributions';
-import type { Model } from '#/provider-catalog/model/catalog';
+import type { Model } from '#/features/providerCatalog/catalog/model/catalog';
 import {
   defaultThinkingEffortForModel,
   modelSupportsThinking,
   modelSupportsThinkingEffort,
   normalizeRequestedThinkingEffort,
 } from '@moonshot-ai/core/llm/thinking';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
-import { drivesThinkingThroughTraits } from '#/provider-catalog/model/thinking';
+import type { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
+import { drivesThinkingThroughTraits } from '#/features/providerCatalog/catalog/model/thinking';
 
 import {
   mergeSecondaryModelPatch,

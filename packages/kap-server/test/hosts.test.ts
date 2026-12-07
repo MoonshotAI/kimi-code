@@ -21,7 +21,7 @@ import { HostBridgeManager } from '../src/services/hosts/hostBridgeManager';
 import { hostWireSchema } from '../src/services/hosts/hostsConfig';
 import { HostRequestError, type HostHttpRequest, type HostHttpResponse, type HostSession } from '../src/services/hosts/hostSession';
 import { StdioHostSession } from '../src/services/hosts/stdioHostSession';
-import { JsonlRpcStream, RPC_BACKPRESSURE_TIMEOUT_MS } from '../src/transport/jsonlRpcStream';
+import { HOST_BRIDGE_REMOTE_ADDRESS, JsonlRpcStream, RPC_BACKPRESSURE_TIMEOUT_MS } from '../src/transport/jsonlRpcStream';
 import { startServer } from '../src/start';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 import {
@@ -37,6 +37,28 @@ import {
   HOST_RPC_MAX_BODY_BYTES,
   startUnixRpcServer,
 } from '../src/transport/stdioRpc';
+
+vi.mock('node:timers/promises', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('node:timers/promises')>()),
+  setTimeout: (ms: number, value?: unknown, options?: { signal?: AbortSignal; ref?: boolean }) =>
+    new Promise((resolve, reject) => {
+      const signal = options?.signal;
+      if (signal?.aborted) {
+        reject(signal.reason instanceof Error ? signal.reason : new DOMException('The operation was aborted.', 'AbortError'));
+        return;
+      }
+      const abort = () => {
+        clearTimeout(timer);
+        reject(signal?.reason instanceof Error ? signal.reason : new DOMException('The operation was aborted.', 'AbortError'));
+      };
+      const timer = setTimeout(() => {
+        signal?.removeEventListener('abort', abort);
+        resolve(value);
+      }, ms);
+      if (options?.ref === false) timer.unref?.();
+      signal?.addEventListener('abort', abort, { once: true });
+    }),
+}));
 
 function thrown(run: () => unknown): HostConnectError {
   try {
@@ -94,6 +116,23 @@ describe('host proxy path', () => {
     ).toEqual({
       host: '127.0.0.1',
       'x-kimi-client-id': 'client',
+      'x-kimi-caller-client-kind': undefined,
+    });
+  });
+
+  it('replaces a spoofed caller client kind with the proxy host client kind', () => {
+    expect(
+      upstreamHeaders(
+        {
+          'x-kimi-caller-client-kind': 'acp',
+          'x-kimi-access-channel': 'rc',
+        },
+        'desktop',
+      ),
+    ).toEqual({
+      host: '127.0.0.1',
+      'x-kimi-access-channel': 'rc',
+      'x-kimi-caller-client-kind': 'desktop',
     });
   });
 });
@@ -339,19 +378,38 @@ if [ "$attempt" = 1 ]; then exit 1; fi
 while IFS= read -r line; do :; done
 `,
       async (ssh, dir) => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
         const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
+        const attempts = () => readFileSync(join(dir, 'count'), 'utf8').trim().split('\n');
         try {
           await bridge.connect();
           await vi.waitFor(
             () => {
-              expect(readFileSync(join(dir, 'count'), 'utf8').trim().split('\n')).toHaveLength(3);
+              expect(attempts()).toHaveLength(1);
+              expect(bridge.session).toBeUndefined();
+            },
+            { timeout: 10_000, interval: 10 },
+          );
+          await vi.advanceTimersByTimeAsync(1_000);
+          await vi.waitFor(
+            () => {
+              expect(attempts()).toHaveLength(2);
+              expect(bridge.failure).toBe('connection_refused');
+            },
+            { timeout: 10_000, interval: 10 },
+          );
+          await vi.advanceTimersByTimeAsync(2_000);
+          await vi.waitFor(
+            () => {
+              expect(attempts()).toHaveLength(3);
               expect(bridge.session).toBeDefined();
               expect(bridge.status).toBe('ready');
             },
-            { timeout: 10_000, interval: 50 },
+            { timeout: 10_000, interval: 10 },
           );
         } finally {
           bridge.dispose();
+          vi.useRealTimers();
         }
       },
     ),
@@ -379,25 +437,29 @@ while IFS= read -r line; do :; done
             if (bridge.failure === 'connection_refused') refused = bridge.error;
           },
         });
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
         try {
           bridge.start();
           await vi.waitFor(
             () => {
-              expect(states).toContainEqual({ status: 'connecting', failure: 'connection_refused', error: refused });
+              expect(states).toContainEqual({ status: 'disconnected', failure: 'connection_refused', error: refused });
             },
-            { timeout: 3_000, interval: 20 },
+            { timeout: 3_000, interval: 10 },
           );
           await expect(bridge.connect()).rejects.toBeInstanceOf(HostConnectError);
           rmSync(down);
+          await vi.advanceTimersByTimeAsync(1_000);
           await vi.waitFor(
             () => {
+              expect(states).toContainEqual({ status: 'connecting', failure: 'connection_refused', error: refused });
               expect(bridge.status).toBe('ready');
               expect(bridge.session).toBeDefined();
             },
-            { timeout: 5_000, interval: 50 },
+            { timeout: 5_000, interval: 10 },
           );
         } finally {
           bridge.dispose();
+          vi.useRealTimers();
         }
       },
     ),
@@ -417,19 +479,50 @@ if [ "$attempt" = 2 ]; then exit 1; fi
 while IFS= read -r line; do :; done
 `,
       async (ssh, dir) => {
-        const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        const states: string[] = [];
+        const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh, onChange: () => states.push(bridge.status) });
+        const attempts = () => readFileSync(join(dir, 'count'), 'utf8').trim().split('\n');
         try {
           bridge.start();
           await vi.waitFor(
             () => {
-              expect(readFileSync(join(dir, 'count'), 'utf8').trim().split('\n')).toHaveLength(4);
+              expect(attempts()).toHaveLength(1);
+              expect(bridge.failure).toBe('host_not_found');
+            },
+            { timeout: 15_000, interval: 10 },
+          );
+          await vi.advanceTimersByTimeAsync(1_000);
+          await vi.waitFor(
+            () => {
+              expect(attempts()).toHaveLength(2);
+              expect(states).toContain('ready');
+              expect(bridge.session).toBeUndefined();
+              expect(bridge.status).toBe('connecting');
+            },
+            { timeout: 15_000, interval: 10 },
+          );
+          await vi.advanceTimersByTimeAsync(1_000);
+          await vi.waitFor(
+            () => {
+              expect(attempts()).toHaveLength(3);
+              expect(bridge.failure).toBe('host_not_found');
+              expect(bridge.status).toBe('disconnected');
+            },
+            { timeout: 15_000, interval: 10 },
+          );
+          await vi.advanceTimersByTimeAsync(2_000);
+          await vi.waitFor(
+            () => {
+              expect(attempts()).toHaveLength(4);
               expect(bridge.session).toBeDefined();
               expect(bridge.status).toBe('ready');
             },
-            { timeout: 15_000, interval: 50 },
+            { timeout: 15_000, interval: 10 },
           );
         } finally {
           bridge.dispose();
+          vi.useRealTimers();
         }
       },
     ),
@@ -439,16 +532,19 @@ while IFS= read -r line; do :; done
     withFakeSsh(
       (dir) => `#!/bin/sh\necho x >> '${join(dir, 'count')}'\necho 'dev: Permission denied (publickey).' >&2\nexit 255\n`,
       async (ssh, dir) => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
         const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
         try {
           bridge.start();
           await vi.waitFor(() => {
             expect(bridge.failure).toBe('authentication_failed');
-          });
-          await sleep(1_500);
+          }, { interval: 10 });
+          expect(vi.getTimerCount()).toBe(0);
+          await vi.advanceTimersByTimeAsync(10_000);
           expect(readFileSync(join(dir, 'count'), 'utf8').trim().split('\n')).toHaveLength(1);
         } finally {
           bridge.dispose();
+          vi.useRealTimers();
         }
       },
     ),
@@ -789,6 +885,58 @@ describe('host WebSocket backpressure', () => {
     }
   });
 
+  it('filters hidden remote session and workspace events for a desktop caller while keeping subscribed deletions', async () => {
+    const app = Fastify();
+    await app.listen({ host: '127.0.0.1', port: 0 });
+    const address = app.server.address();
+    if (address === null || typeof address === 'string') throw new Error('missing test server address');
+    let push!: (data: string) => void;
+    const sent: string[] = [];
+    const session = {
+      request: async () => { throw new Error('unexpected HTTP request'); },
+      openWebSocket: (_path: string, handlers: { onMessage(data: string): void }) => {
+        push = handlers.onMessage;
+        return { send: (data: string) => { sent.push(data); }, close() {} };
+      },
+    };
+    app.server.on('upgrade', (req, upgradeSocket, head) => {
+      void proxyHostWebSocket(
+        { session: () => session } as never,
+        { hostId: 'dev', path: '/api/v1/ws' },
+        req,
+        upgradeSocket,
+        head,
+        'desktop',
+      );
+    });
+    const ws = new WebSocketClient(`ws://127.0.0.1:${address.port}/api/v1/hosts/dev/proxy/api/v1/ws`);
+    const frames: Record<string, unknown>[] = [];
+    ws.on('message', (raw) => {
+      const text = Array.isArray(raw) ? Buffer.concat(raw).toString('utf8') : Buffer.from(raw as Buffer).toString('utf8');
+      frames.push(JSON.parse(text) as Record<string, unknown>);
+    });
+    try {
+      await new Promise<void>((resolve) => ws.once('open', resolve));
+      ws.send(JSON.stringify({ type: 'subscribe', request_id: 'r1', session_id: 's-hidden' }));
+      await vi.waitFor(() => expect(sent).toHaveLength(1));
+
+      push(JSON.stringify({ type: 'session', change: 'created', session: { id: 's-hidden', visibility: ['cli'] } }));
+      push(JSON.stringify({ type: 'session', change: 'created', session: { id: 's-web', visibility: ['desktop', 'cli'] } }));
+      push(JSON.stringify({ type: 'workspace', change: 'created', workspace: { id: 'wd_1', visibility: ['cli'] } }));
+      push(JSON.stringify({ type: 'session', change: 'deleted', session: { id: 's-other-hidden', visibility: ['cli'] } }));
+      push(JSON.stringify({ type: 'session', change: 'deleted', session: { id: 's-hidden', visibility: ['cli'] } }));
+
+      await vi.waitFor(() => expect(frames).toHaveLength(2));
+      expect(frames).toEqual([
+        { type: 'session', change: 'created', session: { id: 's-web', visibility: ['desktop', 'cli'] } },
+        { type: 'session', change: 'deleted', session: { id: 's-hidden', visibility: ['cli'] } },
+      ]);
+    } finally {
+      ws.terminate();
+      await app.close();
+    }
+  });
+
   it('buffers a maximum-size body frame and closes the RPC stream once its send buffer exceeds the limit', async () => {
     const stream = new Duplex({ read() {}, write() {} });
     const onClose = vi.fn();
@@ -936,7 +1084,19 @@ void serve();
           await vi.waitFor(() => expect(bridge.session).toBeUndefined());
           const listWorkspaces = () => get('/api/v1/workspaces?hosts=include');
           const listSessions = () => get('/api/v1/sessions?hosts=include');
-          const first = await Promise.all([listWorkspaces(), listSessions()]);
+          vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+          const resume = vi.spyOn(bridge, 'resumeIfIdle');
+          const pendingFirst = Promise.all([listWorkspaces(), listSessions()]);
+          await vi.waitFor(
+            () => {
+              expect(resume).toHaveBeenCalledTimes(2);
+              expect(readFileSync(join(dir, 'count'), 'utf8')).toBe('xx');
+            },
+            { timeout: 5_000, interval: 10 },
+          );
+          resume.mockRestore();
+          if (slow) await vi.advanceTimersByTimeAsync(2_000);
+          const first = await pendingFirst;
           const connected = bridge.session !== undefined;
           if (slow) rmSync(hold);
           const recovered = slow
@@ -954,6 +1114,7 @@ void serve();
           expect(recovered).toMatchObject(available);
           expect(readFileSync(join(dir, 'count'), 'utf8')).toBe('xx');
         } finally {
+          vi.useRealTimers();
           list.mockRestore();
           bridge.dispose();
           await server.close();
@@ -1341,7 +1502,9 @@ describe('stdio rpc transport', () => {
     await app.ready();
 
     const wssV1 = new WebSocketServer({ noServer: true });
-    wssV1.on('connection', (ws) => {
+    const remoteAddresses: (string | undefined)[] = [];
+    wssV1.on('connection', (ws, req) => {
+      remoteAddresses.push(req.socket.remoteAddress);
       ws.on('message', (data) => {
         ws.send(`ack:${Buffer.isBuffer(data) ? data.toString('utf8') : ''}`);
       });
@@ -1369,6 +1532,7 @@ describe('stdio rpc transport', () => {
       client.send({ type: 'ws.open', id: 'ws-1', path: '/api/v1/ws' });
       client.send({ type: 'ws.msg', id: 'ws-1', data: 'hi' });
       expect(await client.next()).toEqual({ type: 'ws.msg', id: 'ws-1', data: 'ack:hi' });
+      expect(remoteAddresses).toEqual([HOST_BRIDGE_REMOTE_ADDRESS]);
     } finally {
       client.socket.destroy();
       await rpcServer.close();

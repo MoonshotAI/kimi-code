@@ -4,7 +4,7 @@ import { IConfigService } from '#/app/config/config';
 
 import { assertValidSubagentModelConfig } from './configSection';
 import { ISessionSubagentModelsValidationService } from './subagentModelsValidation';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 export class SessionSubagentModelsValidationService
   implements ISessionSubagentModelsValidationService

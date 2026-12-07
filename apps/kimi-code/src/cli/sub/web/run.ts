@@ -14,7 +14,8 @@ import chalk from 'chalk';
 import { type Command, Option } from 'commander';
 
 import { drainStdio } from '#/cli/headless-exit';
-import { CLI_MSH_PLATFORM, CLI_SHUTDOWN_TIMEOUT_MS, CLI_USER_AGENT_PRODUCT, WEB_USER_AGENT_SUFFIX } from '#/constant/app';
+import { signalExitCode } from '#/cli/run-prompt';
+import { CLI_CLIENT_KIND, CLI_MSH_PLATFORM, CLI_SHUTDOWN_TIMEOUT_MS, CLI_USER_AGENT_PRODUCT, WEB_USER_AGENT_SUFFIX } from '#/constant/app';
 import { getNativeWebAssetsDir } from '#/native/web-assets';
 import { darkColors } from '#/tui/theme/colors';
 import { openUrl as defaultOpenUrl } from '#/utils/open-url';
@@ -411,6 +412,7 @@ async function runServerInProcess(
     host: options.host,
     port: options.port,
     serverVersion: version,
+    clientKind: CLI_CLIENT_KIND,
     hostIdentity: {
       ...createKimiCodeHostIdentity(version),
       userAgentSuffix: WEB_USER_AGENT_SUFFIX,
@@ -440,12 +442,14 @@ async function runServerInProcess(
 
   track('server_started', { daemon: false });
 
-  process.once('SIGINT', () => {
-    void shutdown('SIGINT');
-  });
-  process.once('SIGTERM', () => {
-    void shutdown('SIGTERM');
-  });
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
+    process.on(signal, () => {
+      if (stopping) {
+        process.exit(signalExitCode(signal));
+      }
+      void shutdown(signal);
+    });
+  }
 
   running.logger.info({ address: running.address }, 'server ready');
 

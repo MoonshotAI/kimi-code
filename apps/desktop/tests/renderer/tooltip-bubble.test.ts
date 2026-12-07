@@ -84,7 +84,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  vi.unstubAllGlobals();
   app?.unmount();
   app = undefined;
   target.remove();

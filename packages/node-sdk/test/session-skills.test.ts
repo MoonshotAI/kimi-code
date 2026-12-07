@@ -26,29 +26,19 @@ const tempDirs: string[] = [];
 const CONFIG_ENV_PATTERN =
   /^(KIMI_MODEL_|KIMI_LOOP_|KIMI_MCP_|KIMI_WEB_|KIMI_IMAGE_|KIMI_CODE_BACKGROUND_|KIMI_CODE_MODEL_CATALOG_)/;
 
-function scrubConfigEnv(): () => void {
-  const saved: Record<string, string> = {};
+function scrubConfigEnv(): void {
   for (const [key, value] of Object.entries(process.env)) {
-    if (value !== undefined && CONFIG_ENV_PATTERN.test(key)) {
-      saved[key] = value;
-      delete process.env[key];
-    }
+    if (value !== undefined && CONFIG_ENV_PATTERN.test(key)) vi.stubEnv(key, undefined);
   }
-  return () => {
-    for (const [key, value] of Object.entries(saved)) {
-      process.env[key] = value;
-    }
-  };
 }
 
 afterEach(async () => {
   await removeTempDirs(tempDirs);
-  vi.unstubAllEnvs();
 });
 
 describe('Session skills', () => {
   it('submits multiple skills with a prompt as one grouped turn', async () => {
-    const restoreEnv = scrubConfigEnv();
+    scrubConfigEnv();
     const homeDir = await makeTempDir(tempDirs, 'kimi-sdk-skills-home-');
     const workDir = await makeTempDir(tempDirs, 'kimi-sdk-skills-work-');
     await writeSkill(workDir, 'review', [
@@ -92,7 +82,6 @@ describe('Session skills', () => {
       expect(events.filter((event) => event.type === 'turn.started')).toHaveLength(1);
     } finally {
       await harness.close();
-      restoreEnv();
     }
   });
 

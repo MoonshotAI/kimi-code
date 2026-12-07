@@ -407,7 +407,6 @@ describe('browser overlay lifecycle', () => {
       ]);
     } finally {
       scope.stop();
-      vi.unstubAllGlobals();
     }
   });
 

@@ -58,7 +58,7 @@ export {
 export { IconResolverKey, SIZE_PX, type IconSize } from './iconResolver';
 
 export { default as MetricBadge } from './components/ui/MetricBadge.vue';
-export { menuNavigationIndex } from './composables/menuNavigation';
+export { focusMenuContainerItem, menuNavigationIndex } from './composables/menuNavigation';
 export {
   computeSelectMenuLayout,
   shouldBlockBehindScroll,

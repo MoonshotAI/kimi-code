@@ -32,6 +32,14 @@
     "./vitest": {
       "types": "./src/vitest/index.ts",
       "default": "./src/vitest/index.ts"
+    },
+    "./vitest/preset": {
+      "types": "./src/vitest/preset.ts",
+      "default": "./src/vitest/preset.ts"
+    },
+    "./vitest/timers": {
+      "types": "./src/vitest/timers.ts",
+      "default": "./src/vitest/timers.ts"
     }
   },
   "scripts": {

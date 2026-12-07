@@ -54,6 +54,7 @@ export class StreamingUIController {
   private pendingAssistantFlush = false;
   private pendingThinkingFlush = false;
   readonly pendingToolCallFlushIds = new Set<string>();
+  readonly backgroundNotificationTurnIds = new Set<string>();
 
   private _currentTurnId: string | undefined = undefined;
   private lastCompletedTurnKey: string | undefined;
@@ -591,6 +592,11 @@ export class StreamingUIController {
       return;
     }
     this.settleContinuation(sendQueued, continuation);
+  }
+
+  settlePromptWithoutTurn(sendQueued: (item: QueuedMessage) => void): void {
+    this.finalizeTurn(sendQueued);
+    if (this.host.state.appState.loopLifecycleEvents === true) this.settleContinuation(sendQueued, 'none');
   }
 
   resumeContinuation(sendQueued: (item: QueuedMessage) => void): void {

@@ -4,7 +4,6 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   translateContextLines,
-  containsUsableMessage,
   analyzeContextContent,
   extractLastUsageTokenCount,
 } from '../../src/sessions/translator.js';
@@ -115,43 +114,21 @@ describe('extractToolCallDisplays', () => {
   });
 });
 
-describe('containsUsableMessage', () => {
-  it('false when lines hold only _system_prompt / _checkpoint / _usage markers', () => {
-    expect(
-      containsUsableMessage([
-        '{"role":"_system_prompt","content":"You are ..."}',
-        '{"role":"_checkpoint","id":0}',
-        '{"role":"_usage","token_count":12}',
-      ]),
-    ).toBe(false);
-  });
-
-  it('false for an empty line list and for blank lines', () => {
-    expect(containsUsableMessage([])).toBe(false);
-    expect(containsUsableMessage(['', '   ', ''])).toBe(false);
-  });
-
-  it('true when a user / assistant / tool row is present', () => {
-    expect(containsUsableMessage(['{"role":"user","content":"hi"}'])).toBe(true);
-    expect(containsUsableMessage(['{"role":"assistant","content":[]}'])).toBe(true);
-    expect(containsUsableMessage(['{"role":"tool","content":"out"}'])).toBe(true);
-  });
-
-  it('ignores malformed JSON and unknown roles', () => {
-    expect(containsUsableMessage(['not-json', '{"role":"weird"}'])).toBe(false);
-    expect(containsUsableMessage(['not-json', '{"role":"user","content":"x"}'])).toBe(true);
-  });
-});
-
 describe('analyzeContextContent', () => {
   it("'real' when there is at least one user / assistant / tool row", () => {
     expect(analyzeContextContent(['{"role":"user","content":"hi"}'])).toBe('real');
+    expect(analyzeContextContent(['{"role":"tool","content":"out"}'])).toBe('real');
     expect(
       analyzeContextContent([
         '{"role":"_system_prompt","content":"x"}',
         '{"role":"assistant","content":[]}',
       ]),
     ).toBe('real');
+  });
+
+  it("skips malformed lines and unknown roles while looking for a usable row", () => {
+    expect(analyzeContextContent(['not-json', '{"role":"user","content":"x"}'])).toBe('real');
+    expect(analyzeContextContent(['not-json', '{"role":"weird"}'])).toBe('empty');
   });
 
   it("'empty' when only markers are present — a cleared / unused session", () => {

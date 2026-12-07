@@ -13,7 +13,6 @@ function stubStorage(initial: Record<string, string> = {}) {
 }
 
 afterEach(() => {
-  vi.unstubAllGlobals();
   vi.resetModules();
 });
 
