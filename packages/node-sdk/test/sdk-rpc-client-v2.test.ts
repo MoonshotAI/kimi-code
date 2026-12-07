@@ -9,7 +9,7 @@ import {
   resolveKimiCodeOAuthRef,
   resolveKimiTokenStorageName,
 } from '@moonshot-ai/kimi-code-oauth';
-import { createGitRepository, createGitWorktree, fakeMcpServer, normalize, slashPathOf, type GitWorktreeLayout } from '@moonshot-ai/testkit/fixtures';
+import { createGitRepository, createGitWorktree, fakeMcpServer, normalize, removeDirectory, slashPathOf, type GitWorktreeLayout } from '@moonshot-ai/testkit/fixtures';
 import { createFakeModel, say } from '@moonshot-ai/testkit/model';
 import { createKimiServices, createModelCatalog, startModelCatalog } from '@moonshot-ai/testkit/services';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -121,7 +121,7 @@ afterEach(async () => {
   await drainSessionIndexMirror();
   await drainQueryStoreDisposals();
   for (const dir of tempDirs.splice(0)) {
-    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    await removeDirectory(dir);
   }
 });
 

@@ -1,7 +1,9 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'pathe';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 
 import '#/index';
 import type { Scope, ScopeSeed } from '#/_base/di/scope';
@@ -55,8 +57,8 @@ describe('business system prompt session snapshot lifecycle', () => {
 
   afterEach(async () => {
     await disposeApp();
-    await rm(homeDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
-    await rm(workDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    await removeDirectory(homeDir);
+    await removeDirectory(workDir);
   });
 
   async function disposeApp(): Promise<void> {

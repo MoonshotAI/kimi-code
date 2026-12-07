@@ -48,7 +48,7 @@ import { replaceFile } from '@moonshot-ai/core/utils/fs';
 import { HostFileSystem } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostFsService';
 import { HostProcessService } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostProcessService';
 import { FakeEnvironment } from '@moonshot-ai/agent-core-v2/environment/fakeEnvironment';
-import { normalize } from '@moonshot-ai/testkit/fixtures';
+import { normalize, removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { type RunningServer, startServer } from '../src/start';
@@ -260,7 +260,7 @@ describe('server-v2 /api/v1 prompts', () => {
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
     if (home !== undefined) {
-      await rm(home, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 } as never);
+      await removeDirectory(home);
       home = undefined;
     }
   });

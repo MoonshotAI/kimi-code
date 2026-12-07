@@ -1,12 +1,13 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 
 import {
   createGitRepositoryTemplate,
   gitOutput,
+  removeDirectory,
   startHangingGitRemote,
   type GitRepositoryTemplate,
   type HangingGitRemote,
@@ -36,7 +37,7 @@ describe('worktree setup engine', () => {
   });
 
   afterAll(async () => {
-    await rm(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    await removeDirectory(scratch);
     await template.dispose();
     await hangingRemote.close();
   });

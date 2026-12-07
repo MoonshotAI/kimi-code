@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -13,7 +13,7 @@ import {
 import { afterAll, afterEach, beforeAll, expect, onTestFinished, vi } from 'vitest';
 import { WebSocket, type RawData } from 'ws';
 
-import { createGitRepositoryTemplate, gitOutput, type GitRepositoryTemplate } from '@moonshot-ai/testkit/fixtures';
+import { createGitRepositoryTemplate, gitOutput, removeDirectory, type GitRepositoryTemplate } from '@moonshot-ai/testkit/fixtures';
 
 import type { Session } from '../../src/protocol/session';
 import {
@@ -128,8 +128,8 @@ export function useWorktreeServer(name: string, options: { extraConfig?: string 
 
   afterAll(async () => {
     await server.close();
-    await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
-    await rm(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    await removeDirectory(home);
+    await removeDirectory(scratch);
     await template.dispose();
   });
 

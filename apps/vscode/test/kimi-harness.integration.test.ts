@@ -1,7 +1,7 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { slashPathOf } from "@moonshot-ai/testkit/fixtures";
+import { removeDirectory, slashPathOf } from "@moonshot-ai/testkit/fixtures";
 
 import {
   createKimiHarness,
@@ -125,7 +125,7 @@ async function createRuntimeRig(extraAliases: readonly string[] = []): Promise<R
         try {
           await closeProvider();
         } finally {
-          await rm(rootDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+          await removeDirectory(rootDir);
         }
       }
     }
@@ -155,7 +155,7 @@ async function createPlainHarness(homeDir: string): Promise<KimiHarness> {
 
 async function createMcpHandlerRig(): Promise<McpHandlerRig> {
   const homeDir = await mkdtemp(join(tmpdir(), "kimi-vscode-mcp-handler-"));
-  cleanups.push(() => rm(homeDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  cleanups.push(() => removeDirectory(homeDir));
   const harness = await createPlainHarness(homeDir);
   const broadcasts: BroadcastRecord[] = [];
   const logs: LogRecord[] = [];
@@ -487,7 +487,7 @@ describe("VS Code Kimi harness integration (shares one in-process SDK home)", ()
   it("keeps project-layer servers in the list refreshed after every mutation", async () => {
     const rig = await createMcpHandlerRig();
     const project = await mkdtemp(join(tmpdir(), "kimi-vscode-mcp-project-"));
-    cleanups.push(() => rm(project, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+    cleanups.push(() => removeDirectory(project));
     await mkdir(join(project, ".git"), { recursive: true });
     await writeFile(
       join(project, ".mcp.json"),
