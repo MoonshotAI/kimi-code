@@ -3477,6 +3477,13 @@
                           },
                           "message": {
                             "type": "string"
+                          },
+                          "severity": {
+                            "enum": [
+                              "warning",
+                              "error"
+                            ],
+                            "type": "string"
                           }
                         },
                         "required": [
@@ -3506,6 +3513,13 @@
                         "type": "string"
                       },
                       "message": {
+                        "type": "string"
+                      },
+                      "severity": {
+                        "enum": [
+                          "warning",
+                          "error"
+                        ],
                         "type": "string"
                       }
                     },

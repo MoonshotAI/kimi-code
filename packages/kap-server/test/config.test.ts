@@ -313,7 +313,7 @@ describe('server-v2 config changed WS notifications', () => {
   interface ConfigChangedFrame {
     type: 'config';
     config: Record<string, unknown>;
-    warnings?: { domain?: string; message: string }[];
+    warnings?: { domain?: string; severity?: 'warning' | 'error'; message: string }[];
   }
 
   async function openWs(): Promise<ConfigChangedFrame[]> {
@@ -410,10 +410,28 @@ describe('server-v2 config changed WS notifications', () => {
     expect(frames.find((frame) => frame.warnings !== undefined)?.warnings).toEqual([
       {
         domain: 'permission',
+        severity: 'warning',
         message:
           'Ignored invalid config section [permission]: rules[0]: Invalid input: expected object, received string',
       },
     ]);
+  });
+
+  it('marks config.toml syntax errors as error severity in GET /config and on WebSocket replay', async () => {
+    await boot('= broken =');
+    await (server as RunningServer).core.accessor.get(IConfigService).reload();
+
+    const res = await authedFetch(server as RunningServer, base, '/api/v1/config');
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as Envelope<ConfigResponse>;
+    const parsed = configResponseSchema.parse(body.data);
+    expect(parsed.warnings).toHaveLength(1);
+    expect(parsed.warnings?.[0]?.severity).toBe('error');
+    expect(parsed.warnings?.[0]?.message).toMatch(/failed to (parse|decode)/i);
+
+    const frames = await openWs();
+    await vi.waitFor(() => expect(frames.filter((frame) => frame.warnings !== undefined)).toHaveLength(1));
+    expect(frames.find((frame) => frame.warnings !== undefined)?.warnings).toEqual(parsed.warnings);
   });
 
   it('sends no config warnings to a client that connects while config.toml is valid', async () => {

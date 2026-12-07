@@ -29,6 +29,7 @@ export interface WorkspaceGlobalEvent {
 
 export interface ConfigWarningItem {
   readonly domain?: string;
+  readonly severity?: 'warning' | 'error';
   readonly message: string;
 }
 

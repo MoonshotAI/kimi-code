@@ -27,7 +27,7 @@ import { modelsStore } from './models';
 
 export interface ConfigHooks {
   pushOperationFailure: OperationFailureReporter;
-  pushConfigWarnings: (warnings: readonly { domain?: string; message: string }[]) => void;
+  pushConfigWarnings: (warnings: readonly { domain?: string; severity?: 'warning' | 'error'; message: string }[]) => void;
 }
 
 let configHooks: ConfigHooks | null = null;

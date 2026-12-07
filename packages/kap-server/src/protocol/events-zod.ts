@@ -26,6 +26,7 @@ export const workspaceGlobalEventSchema = z.object({
 
 export const configWarningSchema = z.object({
   domain: z.string().optional(),
+  severity: z.enum(['warning', 'error']).optional(),
   message: z.string(),
 });
 

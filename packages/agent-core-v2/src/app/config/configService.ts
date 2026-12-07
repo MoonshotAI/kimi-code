@@ -365,6 +365,7 @@ export class ConfigService extends Disposable implements IConfigService {
   private delivered: ResolvedConfig = {};
   private readonly diagnosticsList: ConfigDiagnostic[] = [];
   private lastDiagnosticsSnapshot = '[]';
+  private lastLoggedDiagnosticsSnapshot = '[]';
   private readonly configKey: string;
   private readError?: unknown;
   private readonly envNamesBySection = new WeakMap<ConfigSection, readonly string[]>();
@@ -517,6 +518,18 @@ export class ConfigService extends Disposable implements IConfigService {
     const snapshot = JSON.stringify(diagnostics);
     if (snapshot === this.lastDiagnosticsSnapshot) return;
     this.lastDiagnosticsSnapshot = snapshot;
+    const ownSnapshot = JSON.stringify(this.diagnosticsList);
+    if (ownSnapshot !== this.lastLoggedDiagnosticsSnapshot) {
+      this.lastLoggedDiagnosticsSnapshot = ownSnapshot;
+      for (const diagnostic of this.diagnosticsList) {
+        const context = { domain: diagnostic.domain };
+        if (diagnostic.severity === 'error') {
+          this.log.error(diagnostic.message, context);
+        } else {
+          this.log.warn(diagnostic.message, context);
+        }
+      }
+    }
     this._onDidChangeDiagnostics.fire(diagnostics);
   }
 
@@ -735,7 +748,6 @@ export class ConfigService extends Disposable implements IConfigService {
           ? `Failed to parse ${this.bootstrap.configPath}: ${describeTomlSyntaxError(error)}`
           : describeUnknownError(error);
       this.pushDiagnostic({ severity: 'error', message });
-      this.log.warn('config load failed', { error: describeUnknownError(error) });
       if (source !== 'load') {
         this.emitDiagnosticsIfChanged();
         return;
@@ -1018,9 +1030,6 @@ export class ConfigService extends Disposable implements IConfigService {
           : describeUnknownError(error);
       this.pushDiagnostic({ severity: 'error', message });
       this.emitDiagnosticsIfChanged();
-      this.log.warn('config persist aborted: re-read failed', {
-        error: describeUnknownError(error),
-      });
       this.readError = error;
       throw new Error2(
         ErrorCodes.CONFIG_PERSIST_BLOCKED,

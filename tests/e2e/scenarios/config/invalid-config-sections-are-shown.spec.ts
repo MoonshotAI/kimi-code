@@ -8,8 +8,9 @@ const LOOP_CONTROL_WARNING = 'Ignored invalid config section [loop_control]: max
 scenario(
   'shows which config sections are invalid at startup, after an edit and after a restart',
   {
+    onlyOn: ['tui'],
+    reason: 'Desktop and Web write ordinary config warnings to the log instead of showing a notice; only TOML syntax errors are shown.',
     config: { extra: { permission: { rules: 'deny everything' } } },
-    except: { acp: 'The ACP server sends no config warnings to the editor; its notices only carry model retry progress.' },
   },
   async ({ product, model, configure }) => {
     model.script(say('The parser reads tokens.'), say('The emitter writes files.'));

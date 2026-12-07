@@ -1316,8 +1316,8 @@ describe('SessionEventBroadcaster', () => {
         type: 'config',
         config: { providers: {} },
         warnings: [
-          { domain: 'permission', message: 'Ignored invalid config section [permission]: rules[0]: bad rule' },
-          { message: 'Environment variable OLD_VAR is deprecated; use NEW_VAR instead.' },
+          { domain: 'permission', severity: 'warning', message: 'Ignored invalid config section [permission]: rules[0]: bad rule' },
+          { severity: 'warning', message: 'Environment variable OLD_VAR is deprecated; use NEW_VAR instead.' },
         ],
       });
       expect(second.deliveries).toEqual(['immediate']);

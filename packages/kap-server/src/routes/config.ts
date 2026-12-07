@@ -93,7 +93,7 @@ export function registerConfigRoutes(app: ConfigRouteHost, core: Scope): void {
 export function toConfigResponse(
   resolved: Record<string, unknown>,
   registry: IConfigRegistry,
-  diagnostics: readonly { domain?: string; message: string }[] = [],
+  diagnostics: readonly { domain?: string; severity?: 'warning' | 'error'; message: string }[] = [],
 ): ConfigResponse {
   const wire: Record<string, unknown> = {};
   for (const [domain, value] of Object.entries(resolved)) {
@@ -120,11 +120,11 @@ export function toConfigResponse(
     wire['providers'] = {};
   }
   if (diagnostics.length > 0) {
-    wire['warnings'] = diagnostics.map((diagnostic) =>
-      diagnostic.domain === undefined
-        ? { message: diagnostic.message }
-        : { domain: diagnostic.domain, message: diagnostic.message },
-    );
+    wire['warnings'] = diagnostics.map((diagnostic) => ({
+      ...(diagnostic.domain === undefined ? {} : { domain: diagnostic.domain }),
+      ...(diagnostic.severity === undefined ? {} : { severity: diagnostic.severity }),
+      message: diagnostic.message,
+    }));
   }
   return wire as ConfigResponse;
 }

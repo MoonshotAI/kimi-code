@@ -3,6 +3,7 @@ import { httpError, say } from '@moonshot-ai/testkit/model';
 import { expect, selfTest, selfTestCase } from '../support/scenario';
 
 const BROKEN_PERMISSION = { config: { extra: { permission: { rules: 'deny everything' } } } };
+const CONFIG_WARNINGS_ONLY_ON_TUI = 'Desktop, Web and ACP do not show ordinary config warnings as notices; TUI prints them in the transcript.';
 const NO_CONFIG_WARNINGS_OVER_ACP = 'The ACP server sends no config warnings to the editor; its notices only carry model retry progress.';
 const RETRY_PROGRESS_ONLY_OVER_ACP = 'This case reads retry progress, which only ACP reports as a live notice.';
 const ACP_TURN_ENDS_WITHOUT_NOTICE = 'This case checks how the ACP driver fails once the turn ends without the notice; the other surfaces are checked by the config-warning cases.';
@@ -10,7 +11,7 @@ const ACP_TURN_ENDS_WITHOUT_NOTICE = 'This case checks how the ACP driver fails 
 selfTest('expectNotice', {
   positive: {
     'reads the warning about a config section that was invalid before the product started': selfTestCase(
-      { ...BROKEN_PERMISSION, except: { acp: NO_CONFIG_WARNINGS_OVER_ACP } },
+      { ...BROKEN_PERMISSION, onlyOn: ['tui'], reason: CONFIG_WARNINGS_ONLY_ON_TUI },
       async ({ product, model }) => {
         model.script(say('Still answering.'));
         await product.expectNotice('Ignored invalid config section [permission]: rules[0]');
@@ -20,7 +21,7 @@ selfTest('expectNotice', {
       },
     ),
     'reads the warning about a config section the user broke while the product was open': selfTestCase(
-      { except: { acp: NO_CONFIG_WARNINGS_OVER_ACP } },
+      { onlyOn: ['tui'], reason: CONFIG_WARNINGS_ONLY_ON_TUI },
       async ({ product, model, configure }) => {
         model.script(say('First answer.'));
         await product.send('Answer once.');

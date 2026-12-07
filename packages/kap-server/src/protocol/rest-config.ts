@@ -45,6 +45,7 @@ const configFieldsSchema = z.object({
 
 export const configWarningItemSchema = z.object({
   domain: z.string().optional(),
+  severity: z.enum(['warning', 'error']).optional(),
   message: z.string(),
 });
 export type ConfigWarningItemResponse = z.infer<typeof configWarningItemSchema>;
