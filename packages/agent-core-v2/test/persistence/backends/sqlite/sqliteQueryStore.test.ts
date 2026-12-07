@@ -556,7 +556,7 @@ setTimeout(() => { db.exec('COMMIT'); db.close(); }, 50);
     expect(details).not.toContain('TEMP B-TREE');
   });
 
-  it('pushes hiddenFrom CLI import filtering down to covering indexes and matches JS residual semantics', async () => {
+  it('pushes notVisibleTo CLI import filtering down to covering indexes and matches JS residual semantics', async () => {
     const store = build();
     await store.batch([
       { kind: 'put', collection: SESSION_COLLECTION, key: 'cli-new', value: session('cli-new', { title: 'Recovered fix', updatedAt: 60, clientKind: 'cli', visibility: ['cli'] }) },
@@ -578,7 +578,7 @@ setTimeout(() => { db.exec('COMMIT'); db.close(); }, 50);
     ]);
 
     const filter = {
-      visibility: { $hiddenFrom: 'desktop' },
+      visibility: { $notVisibleTo: 'desktop' },
       clientKind: 'cli',
       'custom.parent_session_id': { $exists: false },
     };

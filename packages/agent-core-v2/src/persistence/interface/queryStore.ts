@@ -18,7 +18,7 @@ export interface ComparisonOp {
   readonly $nin?: readonly unknown[];
   readonly $exists?: boolean;
   readonly $visibleTo?: string;
-  readonly $hiddenFrom?: string;
+  readonly $notVisibleTo?: string;
   readonly $like?: string;
 }
 

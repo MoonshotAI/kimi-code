@@ -419,7 +419,7 @@ describe('FileSessionIndex (legacy)', () => {
     await seedSession('vscode', { cwd: '/repo/vsc', createdAt: 1, updatedAt: 30, clientKind: 'vscode', visibility: ['vscode'] });
     await seedSession('legacy', { cwd: '/repo/legacy', createdAt: 1, updatedAt: 20 });
     const store = build();
-    const query = { includeArchived: true, clientKinds: ['cli'], hiddenFrom: 'desktop', limit: 10 } as const;
+    const query = { includeArchived: true, clientKinds: ['cli'], target: 'desktop', limit: 10 } as const;
 
     const all = await store.listByDirectory(query);
     expect(all.total).toBe(2);
@@ -434,7 +434,7 @@ describe('FileSessionIndex (legacy)', () => {
     await seedSession('a2', { cwd: '/repo/alpha', title: 'alpha two', updatedAt: 30, clientKind: 'cli', visibility: ['cli'] });
     await seedSession('b1', { cwd: '/repo/beta', title: 'beta one', updatedAt: 20, clientKind: 'cli', visibility: ['cli'] });
     const store = build();
-    const query = { includeArchived: true, clientKinds: ['cli'], hiddenFrom: 'desktop', limit: 2 } as const;
+    const query = { includeArchived: true, clientKinds: ['cli'], target: 'desktop', limit: 2 } as const;
 
     const p1 = await store.listByDirectory(query);
     expect(p1.groups.map((g) => [g.key, g.total, g.items.map((s) => s.id)])).toEqual([
@@ -1207,7 +1207,7 @@ describe('FileSessionIndex (read model)', () => {
     await seedSession('legacy', { cwd: '/repo/legacy', createdAt: 2, updatedAt: 30 });
     const store = build();
     await store.prepare();
-    const query = { includeArchived: true, clientKinds: ['cli'], hiddenFrom: 'desktop', limit: 1 } as const;
+    const query = { includeArchived: true, clientKinds: ['cli'], target: 'desktop', limit: 1 } as const;
     const candidateIds = async (): Promise<string[]> => {
       const ids: string[] = [];
       let cursor: string | undefined;
@@ -1243,7 +1243,7 @@ describe('FileSessionIndex (read model)', () => {
     await seedSession('a1', { cwd: '/repo/alpha', updatedAt: 10, clientKind: 'cli', visibility: ['cli'] });
     const store = build();
     await store.prepare();
-    const query = { includeArchived: true, clientKinds: ['cli'], hiddenFrom: 'desktop', limit: 1 } as const;
+    const query = { includeArchived: true, clientKinds: ['cli'], target: 'desktop', limit: 1 } as const;
     expect(store.status().state).toBe('ready');
 
     await expect(store.listByDirectory({ ...query, cursor: '%%%invalid' })).rejects.toBeInstanceOf(
@@ -1264,7 +1264,7 @@ describe('FileSessionIndex (read model)', () => {
     await seedSession('b1', { cwd: '/repo/beta', title: 'beta one', updatedAt: 20, clientKind: 'cli', visibility: ['cli'] });
     const store = build();
     await store.prepare();
-    const query = { includeArchived: true, clientKinds: ['cli'], hiddenFrom: 'desktop', limit: 2 } as const;
+    const query = { includeArchived: true, clientKinds: ['cli'], target: 'desktop', limit: 2 } as const;
 
     const walkGroups = async (): Promise<{ ids: string[]; groupKeys: string[] }> => {
       const ids: string[] = [];

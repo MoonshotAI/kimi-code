@@ -76,7 +76,7 @@ describe('importSessionsBatch', () => {
   const importableQuery = {
     includeArchived: true,
     clientKinds: ['cli'],
-    hiddenFrom: 'desktop',
+    target: 'desktop',
     limit: 10,
   } as const;
 

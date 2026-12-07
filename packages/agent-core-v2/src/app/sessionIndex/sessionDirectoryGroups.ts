@@ -1,4 +1,5 @@
 import { normalizeDir } from '#/_base/utils/workdir-slug';
+import { isVisibleToClient } from '#/app/clientKind/clientKind';
 import type {
   GroupCursor,
   GroupPageRow,
@@ -30,7 +31,7 @@ export function directoryQueryFilter(
 ): QueryFilter {
   const filter: Record<string, unknown> = {
     clientKind: query.clientKinds.length === 1 ? query.clientKinds[0] : { $in: [...query.clientKinds] },
-    visibility: { $hiddenFrom: query.hiddenFrom },
+    visibility: { $notVisibleTo: query.target },
     [`custom.${PARENT_SESSION_ID_KEY}`]: { $exists: false },
   };
   if (!query.includeArchived) filter['archived'] = false;
@@ -59,7 +60,7 @@ export function matchesDirectorySummary(
 ): boolean {
   if (!query.includeArchived && summary.archived) return false;
   if (summary.clientKind === undefined || !query.clientKinds.includes(summary.clientKind)) return false;
-  if (summary.visibility === undefined || summary.visibility.includes(query.hiddenFrom)) return false;
+  if (isVisibleToClient(summary.visibility, query.target)) return false;
   if (summary.custom?.[PARENT_SESSION_ID_KEY] !== undefined) return false;
   const sessionId = query.sessionId?.trim();
   if (sessionId !== undefined && sessionId.length > 0) return summary.id === sessionId;

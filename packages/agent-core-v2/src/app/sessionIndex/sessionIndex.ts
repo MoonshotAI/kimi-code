@@ -45,7 +45,7 @@ export interface SessionCountQuery {
 }
 
 export interface SessionDirectoryQuery {
-  readonly hiddenFrom: VisibilityClientKind;
+  readonly target: VisibilityClientKind;
   readonly clientKinds: readonly ClientKind[];
   readonly includeArchived: boolean;
   readonly text?: string;

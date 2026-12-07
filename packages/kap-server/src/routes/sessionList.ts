@@ -686,7 +686,7 @@ export function registerSessionListAndBatchRoutes(
         const page = await index.listByDirectory({
           includeArchived: true,
           clientKinds: asArray(req.query.client_kinds) ?? IMPORTABLE_CLIENT_KINDS,
-          hiddenFrom: req.query.target,
+          target: req.query.target,
           limit: req.query.limit ?? 50,
           ...(req.query.q === undefined ? {} : { text: req.query.q }),
           ...(req.query.session_id === undefined ? {} : { sessionId: req.query.session_id }),

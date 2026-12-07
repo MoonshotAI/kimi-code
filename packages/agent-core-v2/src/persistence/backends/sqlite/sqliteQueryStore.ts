@@ -496,12 +496,9 @@ function matchCond(value: unknown, cond: unknown): boolean {
           return false;
         }
         break;
-      case '$hiddenFrom': {
-        if (!isVisibilityClientKind(arg)) return false;
-        const visibility = parseVisibility(value);
-        if (visibility === undefined || visibility.includes(arg)) return false;
+      case '$notVisibleTo':
+        if (!isVisibilityClientKind(arg) || isVisibleToClient(parseVisibility(value), arg)) return false;
         break;
-      }
       case '$like':
         if (typeof arg !== 'string' || typeof value !== 'string') return false;
         if (!value.toLowerCase().includes(arg.toLowerCase())) return false;
@@ -810,7 +807,7 @@ function compileSessionCond(
         params.push(visibilityBit(arg));
         break;
       }
-      case '$hiddenFrom': {
+      case '$notVisibleTo': {
         if (arg === undefined) break;
         if (!isVisibilityClientKind(arg) || columnSql !== SESSION_SCALAR_COLUMNS['visibility']) {
           return undefined;
