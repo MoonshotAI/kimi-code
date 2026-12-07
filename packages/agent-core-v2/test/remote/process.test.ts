@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { useFakeTimers } from 'sinon';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { deferred, killProcessTree } from '@moonshot-ai/testkit/fixtures';
 
 import { RemoteExecConnection } from '#/remote/client/connection';
@@ -400,8 +400,21 @@ describe('process protocol semantics', () => {
         if (method === PROCESS_CLOSED_METHOD) closed.resolve();
       }),
     );
-    try {
-      await writeFile(script, `
+    onTestFinished(async () => {
+      try {
+        if (!existsSync(goFile)) await writeFile(goFile, '');
+        if (existsSync(pidFile)) {
+          const descendantPid = Number(await readFile(pidFile, 'utf8'));
+          if (isAlive(descendantPid)) killProcessTree(descendantPid);
+        }
+      } finally {
+        for (const unsubscribe of subscriptions) unsubscribe();
+        connection.close();
+        await loopback.host.done;
+        await rm(directory, { recursive: true, force: true });
+      }
+    });
+    await writeFile(script, `
 import { spawn } from 'node:child_process';
 import { existsSync, watch, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -433,42 +446,28 @@ if (role === 'leader') {
   process.stdout.end('after leader exit\\n');
 }
 `);
-      await connection.call('process/start', {
-        processId: 'daemon',
-        argv: [process.execPath, script, 'leader', goFile, pidFile],
-        cwd: directory,
-      });
-      expect(await exited.promise).toEqual({ processId: 'daemon', exitCode: 0 });
-      await writeFile(goFile, '');
-      await closed.promise;
+    await connection.call('process/start', {
+      processId: 'daemon',
+      argv: [process.execPath, script, 'leader', goFile, pidFile],
+      cwd: directory,
+    });
+    expect(await exited.promise).toEqual({ processId: 'daemon', exitCode: 0 });
+    await writeFile(goFile, '');
+    await closed.promise;
 
-      const exitedIndex = events.findIndex((event) => event.method === PROCESS_EXITED_METHOD);
-      const closedIndex = events.findIndex((event) => event.method === PROCESS_CLOSED_METHOD);
-      const output = events.flatMap((event, index) => event.method === PROCESS_OUTPUT_METHOD
-        ? [{ index, params: event.params as ProcessOutputNotification }]
-        : []);
-      expect(exitedIndex).toBeGreaterThanOrEqual(0);
-      expect(closedIndex).toBeGreaterThan(exitedIndex);
-      expect(events[closedIndex]?.params).toEqual({ processId: 'daemon' });
-      expect(output.map((event) => fromB64(event.params.chunkBase64)).join('')).toBe('after leader exit\n');
-      for (const event of output) {
-        expect(event.params).toMatchObject({ processId: 'daemon', stream: 'stdout' });
-        expect(event.index).toBeGreaterThan(exitedIndex);
-        expect(event.index).toBeLessThan(closedIndex);
-      }
-    } finally {
-      try {
-        if (!existsSync(goFile)) await writeFile(goFile, '');
-        if (existsSync(pidFile)) {
-          const descendantPid = Number(await readFile(pidFile, 'utf8'));
-          if (isAlive(descendantPid)) killProcessTree(descendantPid);
-        }
-      } finally {
-        for (const unsubscribe of subscriptions) unsubscribe();
-        connection.close();
-        await loopback.host.done;
-        await rm(directory, { recursive: true, force: true });
-      }
+    const exitedIndex = events.findIndex((event) => event.method === PROCESS_EXITED_METHOD);
+    const closedIndex = events.findIndex((event) => event.method === PROCESS_CLOSED_METHOD);
+    const output = events.flatMap((event, index) => event.method === PROCESS_OUTPUT_METHOD
+      ? [{ index, params: event.params as ProcessOutputNotification }]
+      : []);
+    expect(exitedIndex).toBeGreaterThanOrEqual(0);
+    expect(closedIndex).toBeGreaterThan(exitedIndex);
+    expect(events[closedIndex]?.params).toEqual({ processId: 'daemon' });
+    expect(output.map((event) => fromB64(event.params.chunkBase64)).join('')).toBe('after leader exit\n');
+    for (const event of output) {
+      expect(event.params).toMatchObject({ processId: 'daemon', stream: 'stdout' });
+      expect(event.index).toBeGreaterThan(exitedIndex);
+      expect(event.index).toBeLessThan(closedIndex);
     }
   }, 15_000);
 
