@@ -10,7 +10,7 @@ export { useFilesStore, filesStore } from './files';
 export { useConfigStore, configStore, setConfigHooks, type ConfigHooks } from './config';
 export { useHostsStore, hostsStore, setHostsHooks, hostDefinition, type HostAccount, type HostDisplayState, type HostProviderCopy, type HostSnapshotDiff, type HostsHooks } from './hosts';
 export { usePermissionsStore, permissionsStore } from './permissions';
-export { useWorkspacesStore, workspacesStore, setWorkspacesHooks, type WorkspacesHooks, type WorkspaceLifecycleEvent, type WorkspaceTrustError, type WorkspaceTrustResult } from './workspaces';
+export { useWorkspacesStore, workspacesStore, type WorkspaceLifecycleEvent, type WorkspaceTrustError, type WorkspaceTrustResult } from './workspaces';
 export { usePromptStore, promptStore } from './prompt';
 export { useConnectionStore, connectionStore, getEventConn, setEventConn, type SessionWorkBaselineRun } from './connection';
 export { useSessionRuntimeStore, sessionRuntimeStore, type SessionRuntime } from './sessionRuntime';

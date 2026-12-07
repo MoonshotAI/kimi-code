@@ -33,10 +33,13 @@ import { useWorkspaceTrustActions } from '../src/composables/useWorkspaceTrustAc
 import { useWorkspaceLoader } from '../src/composables/useWorkspaceLoader';
 import { useDeviceFs } from '../src/composables/useDeviceFs';
 import { useWorkspaceActions } from '../src/composables/useWorkspaceActions';
+import { useWorkspaceLifecycle } from '../src/composables/useWorkspaceLifecycle';
+import { useWorkspaceNavigation } from '../src/composables/useWorkspaceNavigation';
+import { createWorkspaceNavigationStub } from '../src/testing/workspaceNavigation';
 import { hostsStore } from '../src/stores/hosts';
 import { sessionsStore } from '../src/stores/sessions';
 import { warningsStore } from '../src/stores/warnings';
-import { SESSIONS_INITIAL_PAGE_SIZE, setWorkspacesHooks, workspacesStore } from '../src/stores/workspaces';
+import { SESSIONS_INITIAL_PAGE_SIZE, workspacesStore } from '../src/stores/workspaces';
 import type { SessionGroupsMapping } from '../src/stores/workspaces';
 
 const { loadWorkspaces, observeUnseenWorkspaces } = useWorkspaceLoader();
@@ -610,6 +613,7 @@ describe('removed projects', () => {
   const app = makeWorkspace('wd_app', '/app', { name: 'app' });
   const listWorkspaces = vi.fn<() => Promise<AppWorkspace[]>>();
   const deleteWorkspace = vi.fn<(id: string) => Promise<void>>();
+  const { deleteWorkspace: removeWorkspace, applyWorkspaceEvent } = useWorkspaceLifecycle(createWorkspaceNavigationStub());
 
   function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void; reject: (error: unknown) => void } {
     let resolve!: (value: T) => void;
@@ -656,9 +660,8 @@ describe('removed projects', () => {
   });
 
   it('come back when the server lists them again after they were removed', async () => {
-    const store = workspacesStore();
     showChat('old', '/app');
-    await store.deleteWorkspace(app.id);
+    await removeWorkspace(app.id);
     listWorkspaces.mockResolvedValue([]);
     await loadWorkspaces();
     expect(shown()).toEqual([]);
@@ -685,7 +688,7 @@ describe('removed projects', () => {
   it('stay hidden while only their sessions are left', async () => {
     const store = workspacesStore();
     listWorkspaces.mockResolvedValue([]);
-    await store.deleteWorkspace(app.id);
+    await removeWorkspace(app.id);
     showChat('old', '/app-fix');
     await vi.waitFor(() => expect(listWorkspaces).toHaveBeenCalledOnce());
     await loadWorkspaces();
@@ -701,7 +704,7 @@ describe('removed projects', () => {
   it('come back when a search finds a new chat in them', async () => {
     const store = workspacesStore();
     showChat('old', '/app');
-    await store.deleteWorkspace(app.id);
+    await removeWorkspace(app.id);
     await nextTick();
     expect(shown()).toEqual([]);
     expect(listWorkspaces).not.toHaveBeenCalled();
@@ -716,7 +719,6 @@ describe('removed projects', () => {
   });
 
   it('do not pop up from a list that was requested before the removal finished', async () => {
-    const store = workspacesStore();
     const removal = deferred<void>();
     const before = deferred<AppWorkspace[]>();
     const during = deferred<AppWorkspace[]>();
@@ -724,7 +726,7 @@ describe('removed projects', () => {
     listWorkspaces.mockReturnValueOnce(before.promise).mockReturnValueOnce(during.promise);
 
     const firstLoad = loadWorkspaces();
-    const removing = store.deleteWorkspace(app.id);
+    const removing = removeWorkspace(app.id);
     const secondLoad = loadWorkspaces();
     before.resolve([app]);
     await firstLoad;
@@ -743,11 +745,10 @@ describe('removed projects', () => {
   });
 
   it('do not pop up from a list that was requested before another client removed them', async () => {
-    const store = workspacesStore();
     const stale = deferred<AppWorkspace[]>();
     listWorkspaces.mockReturnValueOnce(stale.promise);
     const load = loadWorkspaces();
-    store.applyWorkspaceEvent({ type: 'workspaceDeleted', workspaceId: app.id, root: app.root });
+    applyWorkspaceEvent({ type: 'workspaceDeleted', workspaceId: app.id, root: app.root });
     stale.resolve([app]);
     await load;
     expect(shown()).toEqual([]);
@@ -763,7 +764,7 @@ describe('removed projects', () => {
     store.workspaces = [unreachable];
     deleteWorkspace.mockRejectedValue(new Error('offline'));
     listWorkspaces.mockResolvedValue([unreachable]);
-    await store.deleteWorkspace(unreachable.id);
+    await removeWorkspace(unreachable.id);
     await loadWorkspaces();
 
     expect(shown()).toEqual([]);
@@ -957,11 +958,13 @@ describe('loadWorkspaces', () => {
     apiMock.listWorkspaces = vi.fn().mockResolvedValue([local]);
     apiMock.getFsHome = vi.fn().mockResolvedValue({ home: '', recentRoots: [] });
 
+    const { openWorkspaceDraft } = useWorkspaceNavigation(createWorkspaceNavigationStub());
+
     try {
       await loadWorkspaces();
       expect(store.workspaceById.get('wm_remote')?.hostId).toBe('devbox');
       expect(store.visibleWorkspaceIds.has('wm_remote')).toBe(false);
-      expect(store.openWorkspaceDraft('wm_remote')).toBe(false);
+      expect(openWorkspaceDraft('wm_remote')).toBe(false);
     } finally {
       hostsStore().byId = {};
       hostsStore().loaded = false;
@@ -1013,25 +1016,27 @@ describe('loadWorkspaces', () => {
 });
 
 
-describe('workspaces store session orchestration', () => {
+describe('workspace navigation and lifecycle', () => {
   const apiMock: Record<string, unknown> = {};
-  const hooks = {
+  const navigation = {
     selectSession: vi.fn(async () => {}),
     writeSessionUrl: vi.fn(),
     setMainView: vi.fn(),
     setSessionLoading: vi.fn(),
   };
+  const { openWorkspace, openWorkspaceDraft, clearActiveSession, openMostRecentWorkspaceByRoot } =
+    useWorkspaceNavigation(createWorkspaceNavigationStub(navigation));
+  const { applyWorkspaceEvent, deleteWorkspace, handleUnavailableHosts, removeHostWorkspaces } =
+    useWorkspaceLifecycle(createWorkspaceNavigationStub(navigation));
 
   beforeEach(() => {
     for (const mock of Object.values(apiMock)) mock.mockReset();
-    for (const mock of Object.values(hooks)) mock.mockClear();
-    setWorkspacesHooks(hooks);
+    for (const mock of Object.values(navigation)) mock.mockClear();
     initClientApi(createFakeKimiWebApi(apiMock as never));
     setKimiClientDeps({ t: (key) => key });
   });
 
   afterEach(() => {
-    setWorkspacesHooks(null);
     resetClientApi();
     resetKimiClientDeps();
   });
@@ -1044,11 +1049,11 @@ describe('workspaces store session orchestration', () => {
       makeSession('s2', '2026-01-01T00:00:00.000Z'),
     ]);
 
-    store.openWorkspace('wd_1');
+    openWorkspace('wd_1');
 
     expect(store.storedActiveWorkspaceId).toBe('wd_1');
-    expect(hooks.setMainView).toHaveBeenCalledWith('chat');
-    expect(hooks.selectSession).toHaveBeenCalledWith('s1', { skipTrack: true });
+    expect(navigation.setMainView).toHaveBeenCalledWith('chat');
+    expect(navigation.selectSession).toHaveBeenCalledWith('s1', { skipTrack: true });
   });
 
   it('openWorkspace clears the active session when the workspace has none', () => {
@@ -1056,20 +1061,20 @@ describe('workspaces store session orchestration', () => {
     store.workspaces = [makeWorkspace('wd_1', '/ws')];
     sessionsStore().setSessions([]);
 
-    store.openWorkspace('wd_1');
+    openWorkspace('wd_1');
 
     expect(sessionsStore().activeSessionId).toBeUndefined();
-    expect(hooks.writeSessionUrl).toHaveBeenCalledWith(undefined, 'push');
-    expect(hooks.selectSession).not.toHaveBeenCalled();
+    expect(navigation.writeSessionUrl).toHaveBeenCalledWith(undefined, 'push');
+    expect(navigation.selectSession).not.toHaveBeenCalled();
   });
 
   it('applyWorkspaceEvent upserts created and updated workspaces', () => {
     const store = workspacesStore();
 
-    store.applyWorkspaceEvent({ type: 'workspaceCreated', workspace: makeWorkspace('wd_1', '/ws') });
+    applyWorkspaceEvent({ type: 'workspaceCreated', workspace: makeWorkspace('wd_1', '/ws') });
     expect(store.workspaces).toHaveLength(1);
 
-    store.applyWorkspaceEvent({
+    applyWorkspaceEvent({
       type: 'workspaceUpdated',
       workspace: { ...makeWorkspace('wd_1', '/ws'), name: 'renamed' },
     });
@@ -1079,19 +1084,19 @@ describe('workspaces store session orchestration', () => {
 
   it('re-evaluates empty implicit visibility on workspace lifecycle events', () => {
     const store = workspacesStore();
-    store.applyWorkspaceEvent({
+    applyWorkspaceEvent({
       type: 'workspaceCreated',
       workspace: makeWorkspace('wd_empty', '/empty', { sessionCount: 0 }),
     });
     expect(store.workspacesView).toEqual([]);
 
-    store.applyWorkspaceEvent({
+    applyWorkspaceEvent({
       type: 'workspaceUpdated',
       workspace: makeWorkspace('wd_empty', '/empty', { sessionCount: 1 }),
     });
     expect(store.workspacesView.map((workspace) => workspace.id)).toEqual(['wd_empty']);
 
-    store.applyWorkspaceEvent({
+    applyWorkspaceEvent({
       type: 'workspaceUpdated',
       workspace: makeWorkspace('wd_empty', '/empty', { sessionCount: 0 }),
     });
@@ -1105,14 +1110,14 @@ describe('workspaces store session orchestration', () => {
     sessionsStore().setSessions([makeSession('s1', '2026-01-02T00:00:00.000Z')]);
     sessionsStore().setActiveSessionId('s1');
 
-    store.applyWorkspaceEvent({ type: 'workspaceDeleted', workspaceId: 'wd_1', root: '/ws' });
+    applyWorkspaceEvent({ type: 'workspaceDeleted', workspaceId: 'wd_1', root: '/ws' });
 
     expect(store.workspaces.map((w) => w.id)).toEqual(['wd_2']);
     expect(store.hiddenWorkspaceIds).toContain('wd_1');
     expect(store.storedActiveWorkspaceId).toBe('wd_2');
     expect(sessionsStore().activeSessionId).toBeUndefined();
-    expect(hooks.setSessionLoading).toHaveBeenCalledWith(false);
-    expect(hooks.writeSessionUrl).toHaveBeenCalledWith(undefined, 'replace');
+    expect(navigation.setSessionLoading).toHaveBeenCalledWith(false);
+    expect(navigation.writeSessionUrl).toHaveBeenCalledWith(undefined, 'replace');
   });
 
   it('applyWorkspaceEvent deleted keeps the active workspace when another one is removed', () => {
@@ -1122,21 +1127,21 @@ describe('workspaces store session orchestration', () => {
     sessionsStore().setSessions([makeSession('s1', '2026-01-02T00:00:00.000Z')]);
     sessionsStore().setActiveSessionId('s1');
 
-    store.applyWorkspaceEvent({ type: 'workspaceDeleted', workspaceId: 'wd_2', root: '/ws2' });
+    applyWorkspaceEvent({ type: 'workspaceDeleted', workspaceId: 'wd_2', root: '/ws2' });
 
     expect(store.storedActiveWorkspaceId).toBe('wd_1');
     expect(sessionsStore().activeSessionId).toBe('s1');
-    expect(hooks.writeSessionUrl).not.toHaveBeenCalled();
+    expect(navigation.writeSessionUrl).not.toHaveBeenCalled();
   });
 
   it('clearActiveSession clears and writes the URL', () => {
     sessionsStore().setActiveSessionId('s1');
 
-    workspacesStore().clearActiveSession();
+    clearActiveSession();
 
     expect(sessionsStore().activeSessionId).toBeUndefined();
-    expect(hooks.setMainView).toHaveBeenCalledWith('chat');
-    expect(hooks.writeSessionUrl).toHaveBeenCalledWith(undefined, 'push');
+    expect(navigation.setMainView).toHaveBeenCalledWith('chat');
+    expect(navigation.writeSessionUrl).toHaveBeenCalledWith(undefined, 'push');
   });
 
   it('openWorkspaceDraft sets the entry, selects the workspace, and clears the session', () => {
@@ -1146,12 +1151,12 @@ describe('workspaces store session orchestration', () => {
 
     sessionsStore().setSessions([makeSession('recent', '2026-01-02T00:00:00.000Z', { workspaceId: 'wd_1' })]);
 
-    store.openWorkspaceDraft('wd_1', { entry: 'newChat' });
+    openWorkspaceDraft('wd_1', { entry: 'newChat' });
 
     expect(store.storedActiveWorkspaceId).toBe('wd_1');
     expect(sessionsStore().activeSessionId).toBeUndefined();
-    expect(hooks.selectSession).not.toHaveBeenCalled();
-    expect(hooks.writeSessionUrl).toHaveBeenCalledWith(undefined, 'push');
+    expect(navigation.selectSession).not.toHaveBeenCalled();
+    expect(navigation.writeSessionUrl).toHaveBeenCalledWith(undefined, 'push');
   });
 
   it('openWorkspaceDraft refuses projects on a host that is disabled or failed to connect', () => {
@@ -1168,10 +1173,10 @@ describe('workspaces store session orchestration', () => {
       paused: { id: 'paused', host: 'paused.test', status: 'disconnected', enabled: false },
     };
 
-    expect(store.openWorkspaceDraft('wd_failed', { entry: 'newChat' })).toBe(false);
-    expect(store.openWorkspaceDraft('wd_disabled', { entry: 'workspace' })).toBe(false);
+    expect(openWorkspaceDraft('wd_failed', { entry: 'newChat' })).toBe(false);
+    expect(openWorkspaceDraft('wd_disabled', { entry: 'workspace' })).toBe(false);
     expect(store.storedActiveWorkspaceId).toBe('wd_local');
-    expect(store.openWorkspaceDraft('wd_local')).toBe(true);
+    expect(openWorkspaceDraft('wd_local')).toBe(true);
     hostsStore().byId = {};
     hostsStore().loaded = false;
   });
@@ -1194,13 +1199,13 @@ describe('workspaces store session orchestration', () => {
     expect(store.storedActiveWorkspaceId).toBe('wd_remote');
 
     hostsStore().applySnapshot([{ id: 'devbox', host: 'dev.test', status: 'disconnected', enabled: false }]);
-    store.handleUnavailableHosts(['devbox']);
+    handleUnavailableHosts(['devbox']);
     expect(sessionsStore().activeSessionId).toBeUndefined();
     expect(store.storedActiveWorkspaceId).toBe('wd_local');
     expect(store.workspaces.map((w) => w.id)).toEqual(['wd_remote', 'wd_local']);
     await expect(ensureWorkspaceTrust('wd_remote')).resolves.toEqual({ status: 'aborted' });
-    expect(hooks.setSessionLoading).toHaveBeenCalledWith(false);
-    expect(hooks.writeSessionUrl).toHaveBeenCalledWith(undefined, 'replace');
+    expect(navigation.setSessionLoading).toHaveBeenCalledWith(false);
+    expect(navigation.writeSessionUrl).toHaveBeenCalledWith(undefined, 'replace');
 
     sessionsStore().setSessions([]);
     store.workspaces = [makeWorkspace('wd_remote', '/srv/a', { hostId: 'devbox' })];
@@ -1215,7 +1220,7 @@ describe('workspaces store session orchestration', () => {
     expect(store.activeWorkspaceId).toBe('wd_remote');
 
     hostsStore().applySnapshot([]);
-    expect(store.removeHostWorkspaces(['devbox'])).toEqual(['wd_remote']);
+    expect(removeHostWorkspaces(['devbox'])).toEqual(['wd_remote']);
     expect(store.workspaces).toEqual([]);
     expect(store.storedActiveWorkspaceId).toBeNull();
     expect(store.activeWorkspaceId).toBeNull();
@@ -1237,7 +1242,7 @@ describe('workspaces store session orchestration', () => {
     expect(store.activeWorkspaceId).toBe('wd_local');
 
     hostsStore().applySnapshot([]);
-    expect(store.removeHostWorkspaces(['otherbox'])).toEqual(['wd_other']);
+    expect(removeHostWorkspaces(['otherbox'])).toEqual(['wd_other']);
     expect(store.workspaces.map((w) => w.id)).toEqual(['wd_local']);
     expect(store.activeWorkspaceId).toBe('wd_local');
     expect(store.trustErrorByWorkspaceId.wd_other).toBeUndefined();
@@ -1266,9 +1271,9 @@ describe('workspaces store session orchestration', () => {
       makeWorkspace('wm_remote', '/ws', { hostId: 'devbox', lastOpenedAt: '2026-03-01T00:00:00.000Z' }),
     ];
 
-    expect(store.openMostRecentWorkspaceByRoot('/ws')?.id).toBe('wm_2');
+    expect(openMostRecentWorkspaceByRoot('/ws')?.id).toBe('wm_2');
     store.workspaceRecencyFloor = { wm_1: Date.parse('2026-02-01T00:00:00.000Z') };
-    expect(store.openMostRecentWorkspaceByRoot('/ws')?.id).toBe('wm_1');
+    expect(openMostRecentWorkspaceByRoot('/ws')?.id).toBe('wm_1');
   });
 
   it('deleteWorkspace keeps the active session of a same-root sibling', async () => {
@@ -1281,7 +1286,7 @@ describe('workspaces store session orchestration', () => {
     ]);
     sessionsStore().setActiveSessionId('sibling');
 
-    await store.deleteWorkspace('wm_1');
+    await deleteWorkspace('wm_1');
 
     expect(sessionsStore().activeSessionId).toBe('sibling');
     expect(store.storedActiveWorkspaceId).toBe('wm_2');
@@ -1291,19 +1296,22 @@ describe('workspaces store session orchestration', () => {
 
 describe('createWorkspace', () => {
   const apiMock: Record<string, unknown> = {};
-  const hooks = {
+  const navigation = {
     selectSession: vi.fn(async () => {}),
     writeSessionUrl: vi.fn(),
     setMainView: vi.fn(),
     setSessionLoading: vi.fn(),
   };
-  const { createWorkspace } = useWorkspaceActions({ t: (key) => key, refreshWorkspaceSkills: vi.fn() });
+  const { createWorkspace } = useWorkspaceActions({
+    t: (key) => key,
+    refreshWorkspaceSkills: vi.fn(),
+    navigation: createWorkspaceNavigationStub(navigation),
+  });
   let pushOperationFailure: MockInstance<ReturnType<typeof warningsStore>['pushOperationFailure']>;
 
   beforeEach(() => {
     pushOperationFailure = vi.spyOn(warningsStore(), 'pushOperationFailure').mockImplementation(() => {});
-    for (const mock of Object.values(hooks)) mock.mockClear();
-    setWorkspacesHooks(hooks);
+    for (const mock of Object.values(navigation)) mock.mockClear();
     initClientApi(createFakeKimiWebApi(apiMock as never));
     setKimiClientDeps({ t: (key) => key });
     workspacesStore().resetCreateWorkspaceAttempt();
@@ -1311,7 +1319,6 @@ describe('createWorkspace', () => {
 
   afterEach(() => {
     pushOperationFailure.mockRestore();
-    setWorkspacesHooks(null);
     resetClientApi();
     resetKimiClientDeps();
     workspacesStore().resetCreateWorkspaceAttempt();
@@ -1335,7 +1342,7 @@ describe('createWorkspace', () => {
     });
     expect(store.workspaces.map((w) => w.id)).toEqual(['wm_1']);
     expect(store.storedActiveWorkspaceId).toBe('wm_1');
-    expect(hooks.writeSessionUrl).toHaveBeenCalledWith(undefined, 'push');
+    expect(navigation.writeSessionUrl).toHaveBeenCalledWith(undefined, 'push');
   });
 
   it('reuses the idempotency key only for the same unfinished create attempt', async () => {
@@ -1389,7 +1396,11 @@ describe('createWorkspace', () => {
 
   it('reports duplicate directories with the localized path-aware message', async () => {
     const translate = vi.fn((key: string) => key);
-    const { createWorkspace: createTranslated } = useWorkspaceActions({ t: translate, refreshWorkspaceSkills: vi.fn() });
+    const { createWorkspace: createTranslated } = useWorkspaceActions({
+      t: translate,
+      refreshWorkspaceSkills: vi.fn(),
+      navigation: createWorkspaceNavigationStub(navigation),
+    });
     const error = new DaemonApiError({
       code: 40006,
       msg: 'Duplicate source folder: /b',
@@ -1409,26 +1420,23 @@ describe('createWorkspace', () => {
 describe('saveWorkspace', () => {
   const apiMock: Record<string, unknown> = {};
   const refreshWorkspaceSkills = vi.fn();
-  const { saveWorkspace } = useWorkspaceActions({ t: (key) => key, refreshWorkspaceSkills });
+  const { saveWorkspace } = useWorkspaceActions({
+    t: (key) => key,
+    refreshWorkspaceSkills,
+    navigation: createWorkspaceNavigationStub(),
+  });
+  const { deleteWorkspace } = useWorkspaceLifecycle(createWorkspaceNavigationStub());
   let pushOperationFailure: MockInstance<ReturnType<typeof warningsStore>['pushOperationFailure']>;
 
   beforeEach(() => {
     pushOperationFailure = vi.spyOn(warningsStore(), 'pushOperationFailure').mockImplementation(() => {});
     refreshWorkspaceSkills.mockReset();
-    setWorkspacesHooks({
-      selectSession: vi.fn(async () => {}),
-      writeSessionUrl: vi.fn(),
-      setMainView: vi.fn(),
-      setSessionLoading: vi.fn(),
-      setActiveSessionId: vi.fn(),
-    });
     initClientApi(createFakeKimiWebApi(apiMock as never));
     setKimiClientDeps({ t: (key) => key });
   });
 
   afterEach(() => {
     pushOperationFailure.mockRestore();
-    setWorkspacesHooks(null);
     resetClientApi();
     resetKimiClientDeps();
     setProductTracker(noopProductTracker);
@@ -1584,7 +1592,11 @@ describe('saveWorkspace', () => {
 
   it('reports duplicate directories with the localized path-aware message', async () => {
     const translate = vi.fn((key: string) => key);
-    const { saveWorkspace: saveTranslated } = useWorkspaceActions({ t: translate, refreshWorkspaceSkills });
+    const { saveWorkspace: saveTranslated } = useWorkspaceActions({
+      t: translate,
+      refreshWorkspaceSkills,
+      navigation: createWorkspaceNavigationStub(),
+    });
     const error = new DaemonApiError({
       code: 40006,
       msg: 'Duplicate source folder: /b',
@@ -1687,7 +1699,7 @@ describe('saveWorkspace', () => {
     const store = workspacesStore();
     store.workspaces = [makeWorkspace('wm_review', '/a', { kind })];
 
-    await store.deleteWorkspace('wm_review');
+    await deleteWorkspace('wm_review');
 
     expect(trackMock).toHaveBeenCalledWith('workspace_removed', {
       workspace_count: 0,

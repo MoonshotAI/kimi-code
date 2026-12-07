@@ -12,6 +12,7 @@ import { useWorkspaceActions } from '../src/composables/useWorkspaceActions';
 import { noopProductTracker, setProductTracker } from '../src/contracts';
 import { sessionsStore } from '../src/stores/sessions';
 import { workspacesStore } from '../src/stores/workspaces';
+import { createWorkspaceNavigationStub } from '../src/testing/workspaceNavigation';
 import { memoryStorage } from '../src/testing/worktreeFixtures';
 
 const memStorage = new Map<string, string>();
@@ -22,7 +23,11 @@ beforeEach(() => {
 const i18n = createKimiI18n({ locale: 'en' });
 const translate = (key: string, params?: Record<string, unknown>) =>
   (params === undefined ? i18n.global.t(key) : i18n.global.t(key, params));
-const { addWorkspaceByPath, createWorkspace } = useWorkspaceActions({ t: translate, refreshWorkspaceSkills: vi.fn() });
+const { addWorkspaceByPath, createWorkspace } = useWorkspaceActions({
+  t: translate,
+  refreshWorkspaceSkills: vi.fn(),
+  navigation: createWorkspaceNavigationStub(),
+});
 
 const api = {
   addWorkspace: vi.fn<(input: { root: string; name?: string; hostId?: string }) => Promise<AppWorkspace>>(),
