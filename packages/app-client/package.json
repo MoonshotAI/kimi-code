@@ -50,6 +50,7 @@
       "test/composer-draft.test.ts",
       "test/session-actions.test.ts",
       "test/warnings-store.test.ts",
+      "test/usePlugins.test.ts",
       "test/usePageTitle.test.ts",
       "test/useUpdateStatus.test.ts",
       "test/task-clock.test.ts"
