@@ -1,5 +1,5 @@
 import { createReadStream, createWriteStream } from 'node:fs';
-import { mkdtemp, rm, stat } from 'node:fs/promises';
+import { mkdtemp, stat } from 'node:fs/promises';
 import { arch, platform, release, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Transform } from 'node:stream';
@@ -9,6 +9,7 @@ import { type ExportSessionStats, type FeedbackAttachmentUploadEvent, IFileServi
 import type { KimiHostIdentity } from '@moonshot-ai/kimi-code-oauth';
 import type { FastifyReply, FastifyRequest, RouteHandlerMethod } from 'fastify';
 
+import { removeTree } from '../lib/removeTree';
 import { requestLog } from '../lib/requestLog';
 import { defineRoute } from '../middleware/defineRoute';
 import { errEnvelope, okEnvelope } from '../protocol/envelope';
@@ -345,8 +346,11 @@ async function withAttachment<T>(
     return await operation(scratch, signal);
   } finally {
     if (scratch !== undefined) {
-      await rm(scratch, { recursive: true, force: true, maxRetries: 3 }).catch(() => {
-        requestLog(reply.request)?.warn('Feedback attachment cleanup failed');
+      await removeTree(scratch).catch((error: unknown) => {
+        requestLog(reply.request)?.warn(
+          { path: scratch, err: error instanceof Error ? error.message : String(error) },
+          'Feedback attachment cleanup failed',
+        );
       });
     }
   }

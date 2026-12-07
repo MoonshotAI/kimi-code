@@ -30,6 +30,8 @@ test('writes manual permissions to the test config', async ({ testHome }) => {
 
 要确认被测程序只改了该改的文件时，在动手前后各调用一次 `await snapshotDirectory(testHome.workspace)`，再用 `directoryChanges(before, after)` 取得新增、删除和内容变化的文件列表，空数组表示什么都没变。快照把每个文件的相对路径（统一用 `/` 分隔）映射到内容的 SHA-256，符号链接记录它指向的目标而不跟随，空目录不计入。预期某个文件变成指定内容时，把 `contentDigest(content)` 填进期望的快照再比较。[快照实现](../src/fixtures/snapshot.ts) · [用例](../test/fixtures.test.ts)
 
+要测删除目录的代码碰上删不掉的文件时怎么办，用 `const held = await holdPathIn(dir)`：macOS 上它在 `dir` 里放一个带 `uchg` 标志的文件，Windows 上起一个子进程把工作目录停在 `dir`，删除时分别报 `EPERM` 和 `EBUSY`。`held.path` 是删不掉的那个路径，用完调用 `await held.release()`。Linux 上普通用户没法让删除一直报 `EPERM` 或 `EBUSY`，`holdPathIn` 会直接报错，所以用例要写成 `it.runIf(CAN_HOLD_A_PATH)(...)`。[实现](../src/fixtures/hold.ts) · [用例](../../kap-server/test/services/worktreeSetup.test.ts)
+
 只需要检查序列化结果时，可以对 `kimiConfigToml(config)` 返回的字符串做断言。需要测试损坏的配置时，用 `raw` 附加故意写坏的 TOML。覆盖已有配置用 `mergeKimiConfig(base, override)`。同名 provider 或 model 的配置项会整体替换，hooks 数组会依次拼接。[配置写入与合并](../src/fixtures/config.ts)
 
 要让产品连上假模型，用 `@moonshot-ai/testkit/model` 的 `fakeModelConfig(model, options)` 生成一份 provider 加 model 的配置，再交给 `writeKimiConfig`。`type` 选协议（默认 `kimi`），`capabilities`、`supportEfforts`、`defaultEffort` 写进这个 model 的表。只测配置界面、从不发 prompt 的用例不必启动假模型，传一个 `{ origin, baseUrl }` 地址即可。要第二个模型，再调用一次并传 `alias` 和指向同一 provider 的 `providerAlias`，把两份的 `models` 合在一起。顶层的 `defaultPermissionMode`、`defaultPlanMode` 直接写在 `KimiConfig` 上。[假模型配置](../src/model/provider-config.ts) · [ACP 配置界面用例](../../acp-server/test/config.test.ts)

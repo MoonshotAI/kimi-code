@@ -1,5 +1,5 @@
 import { createReadStream, type ReadStream } from 'node:fs';
-import { mkdtemp, rm, stat } from 'node:fs/promises';
+import { mkdtemp, stat } from 'node:fs/promises';
 import type { ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,6 +13,7 @@ import {
 } from '@moonshot-ai/agent-core-v2';
 import type { KimiHostIdentity } from '@moonshot-ai/kimi-code-oauth';
 
+import { removeTree } from '../lib/removeTree';
 import { requestLog } from '../lib/requestLog';
 import { defineRoute } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
@@ -79,12 +80,7 @@ export function registerSessionExportRoute(
 
       const cleanup = async (): Promise<void> => {
         if (tempDir === undefined) return;
-        cleanupPromise ??= rm(tempDir, {
-          recursive: true,
-          force: true,
-          maxRetries: 3,
-          retryDelay: 50,
-        }).catch((error: unknown) => {
+        cleanupPromise ??= removeTree(tempDir).catch((error: unknown) => {
           log.warn('session export temporary directory cleanup failed', {
             error,
             requestId: req.id,

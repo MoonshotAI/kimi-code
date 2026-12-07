@@ -33,6 +33,7 @@ export {
   type GoldenOptions,
   type JsonDifference,
 } from '#/fixtures/golden';
+export { CAN_HOLD_A_PATH, holdPathIn, type HeldPath } from '#/fixtures/hold';
 export { createTestHome, osHomeEnv, PRODUCT_RECORD_MAX_BYTES, productRecords, removeDirectory, UNUSUAL_PATH_PART, type ProductRecord, type TestHome } from '#/fixtures/home';
 export {
   FAKE_MCP_SERVER,

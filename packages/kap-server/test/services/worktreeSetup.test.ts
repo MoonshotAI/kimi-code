@@ -5,13 +5,15 @@ import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 
 import {
+  CAN_HOLD_A_PATH,
   createGitRepositoryTemplate,
   gitOutput,
+  holdPathIn,
   startHangingGitRemote,
   type GitRepositoryTemplate,
   type HangingGitRemote,
 } from '@moonshot-ai/testkit/fixtures';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { isDirty, listLocalBranches, resolveRemoteRef } from '../../src/services/worktrees/gitRefs';
 import {
@@ -20,6 +22,7 @@ import {
   displayCommand,
   plannedRecreationSteps,
   recreateWorktree,
+  removeWorktreeArtifacts,
   type SetupProgress,
   type WorktreeCreationOptions,
 } from '../../src/services/worktrees/worktreeSetup';
@@ -61,6 +64,15 @@ describe('worktree setup engine', () => {
 
   function run(creation: WorktreeCreation, progress = progressOf(creation)) {
     return creation.run(progress, new AbortController().signal);
+  }
+
+  async function worktreeHeldDeepInside(name: string) {
+    const root = await createRepo(name);
+    const target = { path: join(scratch, `${name}-worktrees`, '1207-0001'), branch: 'kimi/1207-0001' };
+    gitOutput(root, 'worktree', 'add', '-q', '-b', target.branch, target.path);
+    const held = await holdPathIn(join(target.path, 'node_modules', 'pkg', 'dist'));
+    onTestFinished(() => held.release());
+    return { root, target, held };
   }
 
   it('abbreviates the home directory and quotes only what needs quoting', () => {
@@ -283,6 +295,47 @@ describe('worktree setup engine', () => {
       'local-upstream': undefined,
     });
   });
+
+  it.runIf(CAN_HOLD_A_PATH)(
+    'gives up within seconds on a worktree directory that something keeps holding, and still unregisters it and deletes its branch',
+    async () => {
+      const { root, target, held } = await worktreeHeldDeepInside('held-for-good');
+      const warn = vi.fn();
+
+      await removeWorktreeArtifacts(root, target, true, { warn });
+
+      expect(gitOutput(root, 'worktree', 'list', '--porcelain').match(/^worktree /gm)).toHaveLength(1);
+      expect(gitOutput(root, 'branch', '--list', target.branch)).toBe('');
+      expect(existsSync(held.path)).toBe(true);
+      expect(warn).toHaveBeenCalledExactlyOnceWith(
+        { path: target.path, err: expect.stringContaining(held.path) },
+        'worktree directory could not be removed',
+      );
+    },
+    20_000,
+  );
+
+  it.runIf(CAN_HOLD_A_PATH)(
+    'keeps retrying the whole worktree directory while a path in it is held, and removes it once the path is released',
+    async () => {
+      const { root, target, held } = await worktreeHeldDeepInside('held-briefly');
+      const writtenDuringRemoval = join(target.path, 'written-during-removal');
+      const warn = vi.fn();
+
+      const removal = removeWorktreeArtifacts(root, target, true, { warn });
+      await vi.waitFor(() => expect(existsSync(join(target.path, 'README.md'))).toBe(false), { timeout: 5_000 });
+      await writeFile(writtenDuringRemoval, 'x');
+      await vi.waitFor(() => expect(existsSync(writtenDuringRemoval)).toBe(false), { timeout: 5_000 });
+      expect(existsSync(held.path)).toBe(true);
+      await held.release();
+      await removal;
+
+      expect(existsSync(target.path)).toBe(false);
+      expect(gitOutput(root, 'branch', '--list', target.branch)).toBe('');
+      expect(warn).not.toHaveBeenCalled();
+    },
+    20_000,
+  );
 
   it('lists local branches newest commit first with their remote, and reads HEAD and local changes', async () => {
     const root = await createRepo('branch-list');

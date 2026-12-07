@@ -4,6 +4,7 @@ import { copyFile, mkdir, mkdtemp, rm, stat, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
 
+import { removeTree } from '../../lib/removeTree';
 import type {
   WorktreeBase,
   WorktreeSetupFailure,
@@ -11,6 +12,7 @@ import type {
   WorktreeSetupStep,
   WorktreeSetupStepKind,
 } from '../../protocol/worktree';
+import type { ServerLogger } from '../pinoLoggerService';
 import { gitText, runGit, type CommandResult } from './command';
 import {
   branchExists,
@@ -33,6 +35,8 @@ const SNAPSHOT_IDENTITY: Readonly<Record<string, string>> = {
 };
 
 export type SetupStep = { -readonly [K in keyof WorktreeSetupStep]: WorktreeSetupStep[K] };
+
+export type WorktreeLogger = Pick<ServerLogger, 'warn'>;
 
 export interface SetupProgress {
   readonly steps: SetupStep[];
@@ -126,11 +130,15 @@ export async function removeWorktreeArtifacts(
   repoRoot: string,
   target: WorktreeTarget,
   deleteBranch: boolean,
+  logger: WorktreeLogger | undefined,
 ): Promise<void> {
   await runGit(repoRoot, ['worktree', 'remove', '--force', target.path]);
-  await rm(target.path, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }).catch(
-    () => undefined,
-  );
+  await removeTree(target.path).catch((error: unknown) => {
+    logger?.warn(
+      { path: target.path, err: error instanceof Error ? error.message : String(error) },
+      'worktree directory could not be removed',
+    );
+  });
   await runGit(repoRoot, ['worktree', 'prune']);
   if (deleteBranch) await runGit(repoRoot, ['branch', '-D', target.branch]);
 }
@@ -151,6 +159,7 @@ export interface WorktreeCreationOptions {
   readonly fetchTimeoutMs?: number;
   readonly now?: () => Date;
   readonly randomSuffix?: () => string;
+  readonly logger?: WorktreeLogger;
 }
 
 export class WorktreeCreation {
@@ -243,7 +252,7 @@ export class WorktreeCreation {
     const included = changes.kind === 'done' ? await this.copyIncludedFiles(progress, signal) : changes;
     const outcome = included.kind === 'done' && signal.aborted ? this.stoppedAfterLastStep(progress) : included;
     if (outcome.kind !== 'done') {
-      await removeWorktreeArtifacts(this.options.repoRoot, this.target, true);
+      await removeWorktreeArtifacts(this.options.repoRoot, this.target, true, this.options.logger);
       return outcome;
     }
     return {
@@ -324,7 +333,7 @@ export class WorktreeCreation {
       setStep(progress, 'create', { state: 'done', output: undefined });
       return { kind: 'done', value: await gitText(this.target.path, ['rev-parse', 'HEAD']) };
     }
-    if (reserved) await removeWorktreeArtifacts(repoRoot, this.target, branchCreated);
+    if (reserved) await removeWorktreeArtifacts(repoRoot, this.target, branchCreated, this.options.logger);
     if (result.aborted) {
       setStep(progress, 'create', { state: 'stopped' });
       return { kind: 'stopped', step: 'create' };
@@ -459,6 +468,7 @@ export interface WorktreeRecreationOptions {
   readonly osHomeDir: string;
   readonly path: string;
   readonly branch: string;
+  readonly logger?: WorktreeLogger;
 }
 
 export function plannedRecreationSteps(options: WorktreeRecreationOptions): SetupStep[] {
@@ -525,7 +535,7 @@ export async function recreateWorktree(
     setStep(progress, 'create', { state: 'done', output: undefined });
     return { kind: 'done', value: undefined };
   }
-  if (reserved) await removeWorktreeArtifacts(repoRoot, target, false);
+  if (reserved) await removeWorktreeArtifacts(repoRoot, target, false, options.logger);
   if (added.aborted || signal.aborted) {
     setStep(progress, 'create', { state: 'stopped' });
     return { kind: 'stopped', step: 'create' };

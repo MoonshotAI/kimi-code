@@ -208,6 +208,7 @@ export class SessionWorktreeService {
         osHomeDir: this.osHomeDir,
         request,
         fetchTimeoutMs: this.options.fetchTimeoutMs,
+        logger: this.options.logger,
       });
       return {
         workspaceId: workspace.id,
@@ -322,7 +323,7 @@ export class SessionWorktreeService {
     }
     const pending = recorder.current.pending;
     if (pending !== undefined && recorder.current.path === undefined) {
-      await removeWorktreeArtifacts(recorder.current.repo_root, pending, true);
+      await removeWorktreeArtifacts(recorder.current.repo_root, pending, true, this.options.logger);
     }
     await recorder.update((stored) => ({
       ...withoutPending(stored),
@@ -403,7 +404,7 @@ export class SessionWorktreeService {
         ).catch(() => undefined),
       );
     }
-    await removeWorktreeArtifacts(recorder.current.repo_root, created, true);
+    await removeWorktreeArtifacts(recorder.current.repo_root, created, true, this.options.logger);
     const stopped = 'stopped' in reason;
     const stoppedStep = stopped ? (recorder.steps.at(-1)?.kind ?? 'create') : 'create';
     const step = recorder.steps.find((candidate) => candidate.kind === stoppedStep);
@@ -426,7 +427,7 @@ export class SessionWorktreeService {
     const { repo_root: repoRoot, path, branch } = recorder.current;
     if (path === undefined || branch === undefined) throw new Error('worktree is not recorded');
     const outcome = await recreateWorktree(
-      { repoRoot, osHomeDir: this.osHomeDir, path, branch },
+      { repoRoot, osHomeDir: this.osHomeDir, path, branch, logger: this.options.logger },
       recorder,
       signal,
     );
@@ -438,7 +439,7 @@ export class SessionWorktreeService {
     try {
       await recorder.update((stored) => ({ ...withoutPending(stored), setup: ended(stored.setup, 'ready') }));
     } catch (error) {
-      await removeWorktreeArtifacts(repoRoot, { path, branch }, false);
+      await removeWorktreeArtifacts(repoRoot, { path, branch }, false, this.options.logger);
       forgetWorktreeFacts(recorder.current);
       throw error;
     }
@@ -618,7 +619,7 @@ export class SessionWorktreeService {
     if (settledSetup !== undefined) this.trackSetupFinished(sessionId, settledSetup);
     const { repo_root: repoRoot, path, pending } = leftovers;
     if (leftovers.setup.purpose === 'recreate') {
-      if (pending !== undefined) await removeWorktreeArtifacts(repoRoot, pending, false);
+      if (pending !== undefined) await removeWorktreeArtifacts(repoRoot, pending, false, this.options.logger);
       return;
     }
     if (path !== undefined) {
@@ -628,7 +629,7 @@ export class SessionWorktreeService {
       void this.held.release(sessionId);
       return;
     }
-    if (pending !== undefined) await removeWorktreeArtifacts(repoRoot, pending, true);
+    if (pending !== undefined) await removeWorktreeArtifacts(repoRoot, pending, true, this.options.logger);
   }
 
   async recoverInterrupted(): Promise<void> {
