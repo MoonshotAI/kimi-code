@@ -123,6 +123,16 @@ const AGENT_SETTINGS = 'Agent & Sessions';
 const SUBAGENT_MODEL = 'Subagent model';
 const SUBAGENT_EFFORT = 'Thinking effort';
 const MODEL_DEFAULT_EFFORT = 'Model default';
+const PLUGINS_SETTINGS = 'Plugins';
+const MY_PLUGINS = 'My plugins';
+const PLUGIN_ROW = 'article.plugin-row';
+const PLUGIN_ROW_NAME = '.plugin-row__name';
+const PLUGINS_LOAD_ERROR = '.pp-load-error';
+const INSTALL_PLUGIN = 'Install';
+const PLUGIN_ENABLED = 'Enabled';
+const PLUGIN_MORE_ACTIONS = 'More actions';
+const UNINSTALL_PLUGIN = 'Uninstall';
+const UNINSTALL_PLUGIN_CONFIRM = 'Uninstall plugin';
 const ARCHIVED_TITLE = 'Archived sessions';
 const ARCHIVED_ROW = '.archive-row';
 const ARCHIVED_NAME = '.archive-name';
@@ -929,6 +939,86 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     await this.press('setSubagentModel()', `${JSON.stringify(MODEL_DEFAULT_EFFORT)} in the ${JSON.stringify(SUBAGENT_EFFORT)} list`, effort);
     await this.wait(`the ${JSON.stringify(SUBAGENT_MODEL)} picker to show ${name}`, async () => (squashed((await picker.textContent()) ?? '').includes(name) ? true : undefined));
     await this.closeSettings('setSubagentModel()', settings);
+  }
+
+  async installPlugin(name: string): Promise<void> {
+    const settings = await this.openSettings('installPlugin()', PLUGINS_SETTINGS);
+    try {
+      const row = await this.pluginRow('installPlugin()', settings, name, 'marketplace');
+      const install = row.getByRole('button', { name: INSTALL_PLUGIN, exact: true });
+      if ((await install.count()) === 0) {
+        throw new Error(`installPlugin() found ${JSON.stringify(name)} already installed: the row has no ${JSON.stringify(INSTALL_PLUGIN)} button and reads ${JSON.stringify(squashed((await row.textContent()) ?? ''))}.\n${await this.describe()}`);
+      }
+      await this.press('installPlugin()', `${INSTALL_PLUGIN} on ${name}`, install);
+      const failure = await this.wait(`${name} to finish installing`, async () => {
+        const error = row.getByRole('alert');
+        if ((await error.count()) > 0) return (await error.allTextContents()).map(squashed);
+        return (await row.getByRole('switch', { name: PLUGIN_ENABLED, exact: true }).isVisible()) && (await install.count()) === 0 ? [] : undefined;
+      });
+      if (failure.length > 0) throw new Error(`installPlugin() saw ${name} fail to install: ${JSON.stringify(failure)}\n${await this.describe()}`);
+    } finally {
+      await this.closeSettings('installPlugin()', settings);
+    }
+  }
+
+  async setPluginEnabled(name: string, enabled: boolean): Promise<void> {
+    const verb = 'setPluginEnabled()';
+    const settings = await this.openSettings(verb, PLUGINS_SETTINGS);
+    try {
+      await this.press(verb, `the ${JSON.stringify(MY_PLUGINS)} view`, settings.getByRole('tab', { name: MY_PLUGINS, exact: true }));
+      const row = await this.pluginRow(verb, settings, name, 'installed');
+      const toggle = row.getByRole('switch', { name: PLUGIN_ENABLED, exact: true });
+      const wanted = String(enabled);
+      if ((await toggle.getAttribute('aria-checked', { timeout: TIMEOUTS.wait })) === wanted) {
+        throw new Error(`${verb} asked to turn ${name} ${enabled ? 'on' : 'off'}, but it is already ${enabled ? 'on' : 'off'}.\n${await this.describe()}`);
+      }
+      await this.press(verb, `the ${JSON.stringify(PLUGIN_ENABLED)} switch of ${name}`, toggle);
+      const failure = await this.wait(`the ${JSON.stringify(PLUGIN_ENABLED)} switch of ${name} to turn ${enabled ? 'on' : 'off'}`, async () => {
+        const error = row.getByRole('alert');
+        if ((await error.count()) > 0) return (await error.allTextContents()).map(squashed);
+        return (await toggle.getAttribute('aria-checked')) === wanted && (await toggle.isEnabled()) ? [] : undefined;
+      });
+      if (failure.length > 0) throw new Error(`${verb} saw ${name} fail to turn ${enabled ? 'on' : 'off'}: ${JSON.stringify(failure)}\n${await this.describe()}`);
+    } finally {
+      await this.closeSettings(verb, settings);
+    }
+  }
+
+  async uninstallPlugin(name: string): Promise<void> {
+    const verb = 'uninstallPlugin()';
+    const settings = await this.openSettings(verb, PLUGINS_SETTINGS);
+    const confirm = this.page.getByRole('dialog', { name: UNINSTALL_PLUGIN_CONFIRM, exact: true });
+    try {
+      await this.press(verb, `the ${JSON.stringify(MY_PLUGINS)} view`, settings.getByRole('tab', { name: MY_PLUGINS, exact: true }));
+      const row = await this.pluginRow(verb, settings, name, 'installed');
+      await this.press(verb, `${JSON.stringify(PLUGIN_MORE_ACTIONS)} on ${name}`, row.getByRole('button', { name: PLUGIN_MORE_ACTIONS, exact: true }));
+      await this.press(verb, `${JSON.stringify(UNINSTALL_PLUGIN)} in the menu of ${name}`, this.page.getByRole('menuitem', { name: UNINSTALL_PLUGIN, exact: true }));
+      await this.wait(`the ${JSON.stringify(UNINSTALL_PLUGIN_CONFIRM)} confirmation`, async () => ((await confirm.isVisible()) ? true : undefined));
+      await this.press(verb, `${JSON.stringify(UNINSTALL_PLUGIN)} in the confirmation`, confirm.getByRole('button', { name: UNINSTALL_PLUGIN, exact: true }));
+      const failure = await this.wait(`${name} to leave the installed plugins`, async () => {
+        const error = row.getByRole('alert');
+        if ((await error.count()) > 0) return (await error.allTextContents()).map(squashed);
+        return (await row.count()) === 0 && !(await confirm.isVisible()) ? [] : undefined;
+      });
+      if (failure.length > 0) throw new Error(`${verb} saw ${name} fail to uninstall: ${JSON.stringify(failure)}\n${await this.describe()}`);
+    } finally {
+      if (await confirm.isVisible()) {
+        await this.page.keyboard.press('Escape');
+        await this.wait('the uninstall confirmation to close', async () => ((await confirm.isVisible()) ? undefined : true));
+      }
+      await this.closeSettings(verb, settings);
+    }
+  }
+
+  private async pluginRow(verb: string, settings: Locator, name: string, view: 'marketplace' | 'installed'): Promise<Locator> {
+    const named = settings.locator(PLUGIN_ROW).filter({ has: this.page.locator(PLUGIN_ROW_NAME).getByText(name, { exact: true }) });
+    const failed = await this.wait(`the ${view === 'marketplace' ? 'marketplace' : 'installed plugins'} to list ${JSON.stringify(name)}`, async () => {
+      const error = settings.locator(PLUGINS_LOAD_ERROR);
+      if (await error.isVisible()) return squashed((await error.textContent()) ?? '');
+      return (await named.count()) === 1 ? '' : undefined;
+    });
+    if (failed !== '') throw new Error(`${verb} saw the plugins list fail to load: ${JSON.stringify(failed)}\n${await this.describe()}`);
+    return named;
   }
 
   async setThinkingEffort(effort: string): Promise<void> {

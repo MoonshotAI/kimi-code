@@ -137,6 +137,9 @@ const KEYS = {
   deleteWorktree: '\x18',
   confirmDelete: 'y',
   pasteImage: '\x16',
+  nextTab: '\t',
+  togglePlugin: ' ',
+  removePlugin: 'd',
 } as const;
 
 const USER_MARK = '❯';
@@ -308,6 +311,20 @@ const EFFORT_SET = 'Thinking set to ';
 const SUBAGENT_MODEL_COMMAND = '/secondary-model';
 const SUBAGENT_MODEL_PICKER = 'Select a secondary model (subagents)';
 const SUBAGENT_MODEL_SET = 'Secondary model set to ';
+const PLUGINS_COMMAND = '/plugins';
+const PLUGINS_PANEL = 'Plugins';
+const PLUGINS_INSTALLED_HINT = 'Space toggle';
+const PLUGINS_MARKETPLACE_HINT = '↑↓ navigate';
+const PLUGINS_CURATED = 'Third-party plugins from our partners.';
+const PLUGINS_LOADING = 'Loading marketplace…';
+const PLUGINS_UNAVAILABLE = 'Marketplace unavailable: ';
+const PLUGIN_PANEL_ROW = /^(❯ )?(\S(?:.*?\S)?) {2}(\S.*)$/;
+const PLUGIN_INSTALLABLE = /^install(?: v\S+)?$/;
+const PLUGIN_TRUST = 'Install third-party plugin ';
+const PLUGIN_TRUST_CHOICE = 'Trust and install';
+const PLUGIN_REMOVE_CHOICE = 'Remove plugin';
+const PLUGIN_REMOVED = 'Removed ';
+const PLUGIN_COMMAND_FAILED = /^(?:\/plugins failed: |Failed to load plugins: )/;
 const SWITCH_NOTICES = [MODEL_SWITCHED, EFFORT_SET, SUBAGENT_MODEL_SET, 'Failed to save secondary model: ', 'Already using ', 'Saved ', 'Error: '] as const;
 const ADD_DIR_COMMAND = '/add-dir';
 const ADD_DIR_TITLE = 'Add directory to workspace: ';
@@ -409,6 +426,21 @@ interface PermissionPicker {
   readonly names: readonly string[];
   readonly cursor: string | undefined;
   readonly current: string | undefined;
+}
+
+type PluginsTab = 'installed' | 'official' | 'curated' | 'custom';
+
+interface PluginsPanel {
+  readonly tab: PluginsTab;
+  readonly loading: boolean;
+  readonly unavailable: string | undefined;
+  readonly rows: readonly PluginsPanelRow[];
+}
+
+interface PluginsPanelRow {
+  readonly name: string;
+  readonly status: string;
+  readonly cursor: boolean;
 }
 
 interface ModelPicker {
@@ -1045,6 +1077,26 @@ function modelPicker(screen: Screen, title = MODEL_PICKER): ModelPicker | undefi
     cursor: names[items.findIndex((item) => item.cursor)],
     current: names[items.findIndex((item) => item.match?.[3] !== undefined)],
   };
+}
+
+function pluginsPanel(screen: Screen): PluginsPanel | undefined {
+  const region = pickerRegion(screen, (line) => line === PLUGINS_PANEL);
+  if (region === undefined || region.length < 4) return undefined;
+  const [hint = '', , , , ...content] = region;
+  const rows = content.flatMap((line) => {
+    const match = PLUGIN_PANEL_ROW.exec(line);
+    return match?.[2] === undefined || match[3] === undefined ? [] : [{ cursor: match[1] !== undefined, name: match[2], status: match[3].split(/ {2,}/)[0] ?? '' }];
+  });
+  const tab: PluginsTab = hint.includes(PLUGINS_INSTALLED_HINT) ? 'installed' : !hint.includes(PLUGINS_MARKETPLACE_HINT) ? 'custom' : content.includes(PLUGINS_CURATED) ? 'curated' : 'official';
+  return { tab, loading: content.includes(PLUGINS_LOADING), unavailable: content.find((line) => line.startsWith(PLUGINS_UNAVAILABLE)), rows };
+}
+
+function choiceCursor(screen: Screen, title: string): string | undefined {
+  return pickerRegion(screen, (line) => line.startsWith(title))?.find((line) => line.startsWith(PICKER_CURSOR))?.slice(PICKER_CURSOR.length);
+}
+
+function pluginNotices(screen: Screen, matches: (line: string) => boolean): string[] {
+  return [...screen.transcript, ...screen.status].map((row) => row.trim()).filter(matches);
 }
 
 function effortPicker(screen: Screen): EffortPicker | undefined {
@@ -2547,6 +2599,141 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     if (!notice.startsWith(`${SUBAGENT_MODEL_SET}${name}.`)) {
       throw this.failure(`setSubagentModel() chose ${JSON.stringify(name)}, but the product said ${JSON.stringify(notice)}.`, await this.read());
     }
+  }
+
+  async installPlugin(name: string): Promise<void> {
+    const verb = 'installPlugin()';
+    const { before } = await this.openPlugins(verb);
+    const seen: string[] = [];
+    let found: PluginsPanel | undefined;
+    for (const tab of ['official', 'curated'] as const) {
+      this.write(KEYS.nextTab);
+      const shown = await this.wait(`the ${tab} tab of the plugins panel to load`, (current) => {
+        const now = pluginsPanel(current);
+        return now?.tab === tab && !now.loading ? now : undefined;
+      });
+      if (shown.unavailable !== undefined) {
+        await this.closePlugins();
+        throw this.failure(`${verb} found the marketplace unavailable: ${shown.unavailable}`, await this.read());
+      }
+      seen.push(...shown.rows.map((row) => `${row.name} (${row.status})`));
+      if (shown.rows.some((row) => row.name === name)) {
+        found = shown;
+        break;
+      }
+    }
+    const row = found?.rows.find((entry) => entry.name === name);
+    if (found === undefined || row === undefined || !PLUGIN_INSTALLABLE.test(row.status)) {
+      await this.closePlugins();
+      const problem = row === undefined ? `waited for the marketplace to list ${JSON.stringify(name)}, but it lists ${JSON.stringify(seen)}` : `found ${JSON.stringify(name)} already installed: ${row.status}`;
+      throw this.failure(`${verb} ${problem}.`, await this.read());
+    }
+    await this.pluginCursorTo(name, found);
+    this.write(KEYS.enter);
+    const ended = (line: string): boolean => ['Installed ', 'Updated ', 'Migrated ', 'Failed to install ', 'Install cancelled: '].some((prefix) => line.startsWith(`${prefix}${name}`)) || PLUGIN_COMMAND_FAILED.test(line);
+    const asked = await this.wait(`${name} to ask for trust or finish installing`, (current) =>
+      choiceCursor(current, `${PLUGIN_TRUST}${name}?`) !== undefined ? true : this.appeared(before, current, (shown) => pluginNotices(shown, ended).length) ? false : undefined,
+    );
+    if (asked) await this.choose(`${PLUGIN_TRUST}${name}?`, PLUGIN_TRUST_CHOICE);
+    const outcome = await this.wait(`${name} to finish installing`, (current) =>
+      this.appeared(before, current, (shown) => pluginNotices(shown, ended).length) ? { screen: current, notice: pluginNotices(this.since(before, current), ended).at(-1) ?? '' } : undefined,
+    );
+    if (!outcome.notice.startsWith(`Installed ${name}`) && !outcome.notice.startsWith(`Updated ${name}`)) {
+      if (pluginsPanel(outcome.screen) !== undefined) await this.closePlugins();
+      throw this.failure(`${verb} saw ${name} fail to install: ${outcome.notice}`, await this.read());
+    }
+    await this.wait('the message input to come back after the install', (current) => (current.input === 'editor' && pluginsPanel(current) === undefined ? true : undefined));
+  }
+
+  async setPluginEnabled(name: string, enabled: boolean): Promise<void> {
+    const verb = 'setPluginEnabled()';
+    const wanted = enabled ? 'enabled' : 'disabled';
+    const { before, panel } = await this.openPlugins(verb);
+    const row = panel.rows.find((entry) => entry.name === name);
+    if (row === undefined || row.status === wanted) {
+      await this.closePlugins();
+      const problem =
+        row === undefined
+          ? `waited for the installed plugins to list ${JSON.stringify(name)}, but they list ${JSON.stringify(panel.rows.map((entry) => entry.name))}`
+          : `asked to turn ${name} ${enabled ? 'on' : 'off'}, but it is already ${enabled ? 'on' : 'off'}`;
+      throw this.failure(`${verb} ${problem}.`, await this.read());
+    }
+    await this.pluginCursorTo(name, panel);
+    this.write(KEYS.togglePlugin);
+    const failed = await this.wait(`${name} to show as ${wanted}`, (current) => {
+      if (this.appeared(before, current, (shown) => pluginNotices(shown, (line) => PLUGIN_COMMAND_FAILED.test(line)).length)) return pluginNotices(this.since(before, current), (line) => PLUGIN_COMMAND_FAILED.test(line)).at(-1);
+      const now = pluginsPanel(current);
+      return now?.tab === 'installed' && now.rows.find((entry) => entry.name === name)?.status === wanted ? '' : undefined;
+    });
+    await this.closePlugins();
+    if (failed !== '') throw this.failure(`${verb} saw ${name} fail to turn ${enabled ? 'on' : 'off'}: ${failed}`, await this.read());
+  }
+
+  async uninstallPlugin(name: string): Promise<void> {
+    const verb = 'uninstallPlugin()';
+    const { before, panel } = await this.openPlugins(verb);
+    if (!panel.rows.some((entry) => entry.name === name)) {
+      await this.closePlugins();
+      throw this.failure(`${verb} waited for the installed plugins to list ${JSON.stringify(name)}, but they list ${JSON.stringify(panel.rows.map((entry) => entry.name))}.`, await this.read());
+    }
+    await this.pluginCursorTo(name, panel);
+    this.write(KEYS.removePlugin);
+    await this.choose(`Remove ${name} (`, PLUGIN_REMOVE_CHOICE);
+    const removed = (line: string): boolean => line.startsWith(PLUGIN_REMOVED) || PLUGIN_COMMAND_FAILED.test(line);
+    const notice = await this.wait(`${name} to leave the installed plugins`, (current) => {
+      if (!this.appeared(before, current, (shown) => pluginNotices(shown, removed).length)) return undefined;
+      const last = pluginNotices(this.since(before, current), removed).at(-1) ?? '';
+      if (PLUGIN_COMMAND_FAILED.test(last)) return last;
+      const now = pluginsPanel(current);
+      return now?.tab === 'installed' && !now.rows.some((entry) => entry.name === name) ? last : undefined;
+    });
+    await this.closePlugins();
+    if (!notice.startsWith(PLUGIN_REMOVED)) throw this.failure(`${verb} saw ${name} fail to uninstall: ${notice}`, await this.read());
+  }
+
+  private async openPlugins(verb: string): Promise<{ readonly before: Screen; readonly panel: PluginsPanel }> {
+    const before = await this.idleScreen(verb);
+    this.write(paste(PLUGINS_COMMAND));
+    this.write(KEYS.enter);
+    const opened = await this.wait('the plugins panel to open', (current) => {
+      const panel = pluginsPanel(current);
+      if (panel?.tab === 'installed') return { panel };
+      return this.appeared(before, current, (shown) => pluginNotices(shown, (line) => PLUGIN_COMMAND_FAILED.test(line)).length) ? { failed: pluginNotices(this.since(before, current), (line) => PLUGIN_COMMAND_FAILED.test(line)).at(-1) } : undefined;
+    });
+    if ('failed' in opened) throw this.failure(`${verb} could not open the plugins panel: ${opened.failed}`, await this.read());
+    return { before, panel: opened.panel };
+  }
+
+  private async closePlugins(): Promise<void> {
+    this.write(KEYS.escape);
+    await this.wait('the plugins panel to close', (current) => (current.input === 'editor' && pluginsPanel(current) === undefined ? true : undefined));
+  }
+
+  private async pluginCursorTo(name: string, panel: PluginsPanel): Promise<void> {
+    const names = panel.rows.map((row) => row.name);
+    let cursor = panel.rows.find((row) => row.cursor)?.name;
+    while (cursor !== name) {
+      const from = cursor;
+      this.write(names.indexOf(name) > names.indexOf(from ?? '') ? KEYS.down : KEYS.up);
+      cursor = await this.wait('the plugins panel to move its cursor', (current) => {
+        const moved = pluginsPanel(current)?.rows.find((row) => row.cursor)?.name;
+        return moved !== undefined && moved !== from ? moved : undefined;
+      });
+    }
+  }
+
+  private async choose(title: string, choice: string): Promise<void> {
+    let cursor = await this.wait(`the ${JSON.stringify(title)} prompt`, (current) => choiceCursor(current, title));
+    for (let moves = 0; cursor !== choice; moves += 1) {
+      if (moves === 4) throw this.failure(`The ${JSON.stringify(title)} prompt offers no ${JSON.stringify(choice)}.`, await this.read());
+      const from = cursor;
+      this.write(KEYS.down);
+      cursor = await this.wait(`the ${JSON.stringify(title)} prompt to move its cursor`, (current) => {
+        const moved = choiceCursor(current, title);
+        return moved !== undefined && moved !== from ? moved : undefined;
+      });
+    }
+    this.write(KEYS.enter);
   }
 
   async setThinkingEffort(effort: string): Promise<void> {

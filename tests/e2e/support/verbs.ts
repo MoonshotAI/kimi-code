@@ -74,6 +74,8 @@ const ONLY_THE_TERMINAL_UI_PASTES_FROM_THE_CLIPBOARD = {
   acp: 'An editor reads its own clipboard and sends the image as a content block, which attach() covers.',
 };
 const NO_FILE_PICKER_IN_THE_TERMINAL = 'The terminal UI has no file picker: it attaches only an image pasted from the clipboard, which pasteImage() covers.';
+const NO_PLUGINS_OVER_ACP =
+  'kimi acp publishes no /plugins command and ACP has no request that installs, turns off or removes a plugin; an editor gets the plugins the user manages in the terminal UI or the app.';
 const NO_ATTACHMENT_LIST = {
   tui: 'The terminal UI has no file picker and no list of attachments: a pasted image is a placeholder in the input text, and only the placeholders the text still holds go with the message.',
   acp: 'An editor builds the prompt itself and sends its attachments in the same session/prompt; the agent never sees an attachment the user adds and takes away before sending.',
@@ -212,6 +214,9 @@ export const VERBS = {
     checksInterface: false,
   },
   setThinkingEffort: { on: SURFACES, checksInterface: false },
+  installPlugin: { on: ['tui', 'desktop', 'web'], absentBecause: NO_PLUGINS_OVER_ACP, checksInterface: false },
+  setPluginEnabled: { on: ['tui', 'desktop', 'web'], absentBecause: NO_PLUGINS_OVER_ACP, checksInterface: false },
+  uninstallPlugin: { on: ['tui', 'desktop', 'web'], absentBecause: NO_PLUGINS_OVER_ACP, checksInterface: false },
   addDir: { on: ['tui'], absentBecause: NO_ADD_DIR, checksInterface: false },
   setBrowserControl: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_BROWSER, checksInterface: false },
   takeOverBrowser: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_BROWSER, checksInterface: false },
@@ -509,6 +514,9 @@ interface VerbSignatures {
   switchModel(name: string): Promise<void>;
   setSubagentModel(name: string): Promise<void>;
   setThinkingEffort(effort: string): Promise<void>;
+  installPlugin(name: string): Promise<void>;
+  setPluginEnabled(name: string, enabled: boolean): Promise<void>;
+  uninstallPlugin(name: string): Promise<void>;
   addDir(path: string): Promise<void>;
   setBrowserControl(state: BrowserControl): Promise<void>;
   takeOverBrowser(): Promise<void>;

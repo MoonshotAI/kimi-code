@@ -165,6 +165,18 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().setThinkingEffort(effort);
   }
 
+  installPlugin(name: string): Promise<void> {
+    return this.window().installPlugin(name);
+  }
+
+  setPluginEnabled(name: string, enabled: boolean): Promise<void> {
+    return this.window().setPluginEnabled(name, enabled);
+  }
+
+  uninstallPlugin(name: string): Promise<void> {
+    return this.window().uninstallPlugin(name);
+  }
+
   stop(): Promise<void> {
     return this.window().stop();
   }

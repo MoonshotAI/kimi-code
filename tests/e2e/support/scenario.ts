@@ -66,6 +66,7 @@ import {
 export { expect };
 
 export { solidPng } from '@moonshot-ai/testkit/fixtures';
+export { offersPluginSkill, publishPlugin, type MarketplacePlugin } from './plugins';
 export { BROWSER_PERMISSION, browse, browserTab, browserElement, browserDialog, lastBrowserText, openBrowserPage, uploadBrowserFile } from './browser';
 
 export interface SurfaceOptions {
@@ -295,7 +296,7 @@ function assertToolExpectation(expectation: ToolExpectation): void {
   }
 }
 
-function lineCheck(verb: 'expectError' | 'expectAbsent' | 'rejectWithFeedback' | 'revisePlan' | 'expectPlanReview' | 'approvePlan' | 'answer' | 'answerOther' | 'switchModel' | 'setSubagentModel' | 'btw' | 'searchSession'): (text: string) => void {
+function lineCheck(verb: 'expectError' | 'expectAbsent' | 'rejectWithFeedback' | 'revisePlan' | 'expectPlanReview' | 'approvePlan' | 'answer' | 'answerOther' | 'switchModel' | 'setSubagentModel' | 'installPlugin' | 'setPluginEnabled' | 'uninstallPlugin' | 'btw' | 'searchSession'): (text: string) => void {
   return (text) => {
     if (!/^[ -~]+$/.test(text) || text !== text.trim()) {
       throw new Error(`${verb}() takes one line of printable ASCII without surrounding spaces, got ${JSON.stringify(text)}`);
@@ -304,8 +305,8 @@ function lineCheck(verb: 'expectError' | 'expectAbsent' | 'rejectWithFeedback' |
 }
 
 function assertSkillName(name: string): void {
-  if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) {
-    throw new Error(`useSkill() takes the name of a skill in lowercase letters, digits and dashes, like "release-notes", got ${JSON.stringify(name)}`);
+  if (!/^(?:[a-z0-9][a-z0-9-]*:)?[a-z0-9][a-z0-9-]*$/.test(name)) {
+    throw new Error(`useSkill() takes the name of a skill in lowercase letters, digits and dashes, like "release-notes", or a plugin skill after its plugin, like "release-kit:release-notes", got ${JSON.stringify(name)}`);
   }
 }
 
@@ -406,6 +407,9 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
   switchModel: lineCheck('switchModel'),
   setSubagentModel: lineCheck('setSubagentModel'),
   setThinkingEffort: assertEffort,
+  installPlugin: lineCheck('installPlugin'),
+  setPluginEnabled: (name) => lineCheck('setPluginEnabled')(name),
+  uninstallPlugin: lineCheck('uninstallPlugin'),
   addDir: assertWorkspaceDirectory,
   btw: (question, reply) => {
     promptCheck('btw')(question);
