@@ -252,7 +252,7 @@ export function localUiPreferencesToImport(): Record<string, unknown> {
   return importLocalValues ? legacyUiPreferenceValues() : {};
 }
 
-export function importLocalUiPreferenceWrites(): void {
+export function importLocalUiPreferencesFromNowOn(): void {
   importLocalValues = true;
 }
 

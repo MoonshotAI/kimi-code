@@ -130,6 +130,20 @@ describe('UI preferences store', () => {
     expect(api.importUiPreferences.mock.calls[0]?.[0]).toEqual({ [PINNED]: ['pinned-offline'] });
   });
 
+  it('imports the preferences it showed when the server comes back without any, even on a browser that kept nothing before', async () => {
+    const { api, state } = fakeServer({ [PINNED]: ['s1'] });
+    state.revision = 6;
+    await uiPreferencesStore().refresh();
+    state.revision = 0;
+    state.values = {};
+
+    await uiPreferencesStore().refresh();
+
+    expect(api.importUiPreferences).toHaveBeenCalledTimes(1);
+    expect(state.values).toEqual({ [PINNED]: ['s1'] });
+    expect(sessionsStore().pinnedSessionIds).toEqual(['s1']);
+  });
+
   it('updates pinned sessions when another client pins one', async () => {
     fakeServer({ [PINNED]: ['s1'] });
     const sessions = sessionsStore();

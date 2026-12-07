@@ -3,7 +3,7 @@ import { defineStore } from 'pinia';
 import { v4 as randomUUID } from 'uuid';
 import { isDaemonApiError, isDaemonNetworkError, type AppUiPreferences } from '@moonshot-ai/app-core/api';
 import {
-  importLocalUiPreferenceWrites,
+  importLocalUiPreferencesFromNowOn,
   localUiPreferencesToImport,
   uiPreferences,
   type UiPreferencesMode,
@@ -69,10 +69,10 @@ export const useUiPreferencesStore = defineStore('kimi.uiPreferences', () => {
       uiPreferences.applySnapshot(snapshot);
       for (const event of buffered) uiPreferences.applyEvent(event.revision, event.changed);
     } catch (error) {
-      importLocalUiPreferenceWrites();
       if (isNotFound(error)) uiPreferences.fallBackToLocal();
       else if (!isUnreachable(error)) uiPreferencesHooks?.pushOperationFailure('loadUiPreferences', error);
     } finally {
+      importLocalUiPreferencesFromNowOn();
       buffered = [];
       synced.value = true;
     }
