@@ -454,6 +454,7 @@ export class LoopJournal implements IDisposable {
           name: event.toolCall.name,
           ...toolArguments(assistant, event.toolCall.id),
           extras: event.toolCall.extras,
+          ...(event.toolCall.passthrough === undefined ? {} : { passthrough: event.toolCall.passthrough }),
           display: event.display as ToolInputDisplay | undefined,
         });
         return;
@@ -584,6 +585,7 @@ export class LoopJournal implements IDisposable {
           name: toolCall?.name ?? toolCallId,
           ...toolArguments(assistant, toolCallId),
           extras: toolCall?.extras,
+          ...(toolCall?.passthrough === undefined ? {} : { passthrough: toolCall.passthrough }),
         });
       }
       this.appendContextMessage(entry);
