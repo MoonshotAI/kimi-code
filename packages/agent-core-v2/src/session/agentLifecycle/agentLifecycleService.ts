@@ -48,7 +48,6 @@ import {
 import { abortError, isAbortError } from '#/_base/utils/abort';
 import { timeoutOutcome } from '#/_base/utils/promise';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
-import { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
 
 import { historyFromContextPreservingToolNotes } from '#/agent/loop/history';
 import { closeTrailingOpenToolExchange } from '#/agent/contextMemory/openToolExchange';
@@ -258,6 +257,7 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
       wireView = wire;
       stage = 'seal';
       await wire.seal();
+      await wire.open();
       stage = 'scope';
       const handle = createScopedChildHandle(
         this.instantiation,
@@ -334,7 +334,6 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
         );
       }
       stage = 'restore';
-      handle.accessor.get(IAgentPermissionRulesService);
       await this.kosongConfig?.ready;
       await handle.accessor.get(IEventDispatcher).restore();
       const binding = handle.accessor.get(IAgentEnvironmentBindingService);

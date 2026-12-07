@@ -1140,7 +1140,7 @@ testkitTest(
     expect(childLoop.baselineTools()).toEqual(parentBaseline);
     const childWire = childHandle.accessor.get(IWireService);
     await childWire.flush();
-    const childRecords = (await childWire.readRestoreChains()).journal;
+    const childRecords = childWire.readRestoreChains().journal;
     expect(childRecords.filter((record) => record.type === 'tools.settled')).toHaveLength(1);
     const childLoopRecords = childWire.readLoopChain().map(({ record }) => record);
     expect(restoreLoopJournal(childLoopRecords).input.profile?.tools).toEqual(parentBaseline);
