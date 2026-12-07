@@ -11,6 +11,7 @@ import {
 import { useKimiI18n } from '@moonshot-ai/app-i18n';
 
 import { getClientApi } from '../client/api';
+import { uiPreferencesStore } from '../stores/uiPreferences';
 import { useConfirmDialog } from './useConfirmDialog';
 
 export type CliSessionImportNoticeEvent = 'shown' | 'acknowledge' | 'dismiss';
@@ -25,6 +26,7 @@ export function useCliSessionImportNotice(options: CliSessionImportNoticeOptions
 
   const { t } = useKimiI18n();
   const confirmDialog = useConfirmDialog();
+  const preferences = uiPreferencesStore();
   const dismissed = ref(loadCliSessionImportNoticeDismissed());
   const pending = ref(false);
   const showing = ref(false);
@@ -35,9 +37,9 @@ export function useCliSessionImportNotice(options: CliSessionImportNoticeOptions
   });
 
   const stop = watch(
-    [options.enabled, dismissed, confirmDialog.isConfirmOpen, pending],
-    ([enabled, isDismissed, confirmOpen, isPending]) => {
-      if (!enabled || isDismissed || showing.value) return;
+    [options.enabled, dismissed, confirmDialog.isConfirmOpen, pending, () => preferences.synced],
+    ([enabled, isDismissed, confirmOpen, isPending, synced]) => {
+      if (!enabled || !synced || isDismissed || showing.value) return;
       if (!attempted) {
         attempted = true;
         void getClientApi()
