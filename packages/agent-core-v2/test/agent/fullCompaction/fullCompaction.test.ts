@@ -4757,14 +4757,15 @@ describe('FullCompaction request window', () => {
     expect(answerTexts.some((text) => text.includes('Full-history summary.'))).toBe(true);
   });
 
-  it('clamps the compaction completion budget to the window left by the full history', async () => {
+  it('sends the configured compaction budget to kimi without shrinking it to the remaining window', async () => {
     const compactionHistories: string[][] = [];
     const compactionBudgets: {
       maxOutputTokens?: number | 'none';
       maxContextSize?: number;
       usedTokens?: number;
     }[] = [];
-    const generate: GenerateFn = createMockProvider(async (request, signal) => {
+    const wireMaxCompletionTokens: unknown[] = [];
+    const scripted = createMockProvider(async (request, signal) => {
       const history = [...request.content.messages];
       const options = {
         signal,
@@ -4782,15 +4783,27 @@ describe('FullCompaction request window', () => {
           maxContextSize: options?.maxContextSize,
           usedTokens: options?.usedTokens,
         });
-        return textResult('Clamped summary.');
+        return textResult('Full-budget summary.');
       }
-      
-      return textResult('Answer after clamped compaction.');
+
+      return textResult('Answer after full-budget compaction.');
     });
+    const generate: GenerateFn = {
+      respond: (request, signal) => scripted.respond(request, signal),
+      fetch: async (input, init) => {
+        if (typeof init?.body === 'string') {
+          wireMaxCompletionTokens.push((JSON.parse(init.body) as { max_completion_tokens?: unknown }).max_completion_tokens);
+        }
+        return scripted.fetch(input, init);
+      },
+    };
     const ctx = testAgent({ generate });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
-      modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
+      modelCapabilities: {
+        ...CATALOGUED_MODEL_CAPABILITIES,
+        maxContextSize: 190_000,
+      },
     });
     const models = (ctx as unknown as MutableKimiConfig).kimiConfig.models;
     models![CATALOGUED_PROVIDER.model] = {
@@ -4815,10 +4828,9 @@ describe('FullCompaction request window', () => {
     expect(compactionHistories[0]!.slice(0, previousHistory.length)).toEqual(previousHistory);
     const [budget] = compactionBudgets;
     expect(budget!.maxOutputTokens).toBe(64_000);
-    expect(budget!.maxContextSize).toBe(CATALOGUED_MODEL_CAPABILITIES.maxContextSize);
-    const remaining = budget!.maxContextSize! - budget!.usedTokens!;
-    expect(remaining).toBeGreaterThan(0);
-    expect(remaining).toBeLessThan(64_000);
+    expect(budget!.maxContextSize).toBe(190_000);
+    expect(budget!.usedTokens).toBeGreaterThan(190_000);
+    expect(wireMaxCompletionTokens).toEqual([64_000, 64_000]);
   });
 
   it('triggers auto compaction before step 1 from historical assistant usage when measured anchors are stale', async () => {

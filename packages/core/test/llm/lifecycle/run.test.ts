@@ -67,10 +67,10 @@ describe('resolved context budget', () => {
   });
 
   it.each([
-    { usedTokens: undefined, messages: undefined, maxTokens: 1017 },
+    { usedTokens: undefined, messages: undefined, maxTokens: 1024 },
     { usedTokens: 0, messages: undefined, maxTokens: 1024 },
-    { usedTokens: 800, messages: undefined, maxTokens: 224 },
-    { usedTokens: 2048, messages: undefined, maxTokens: 1 },
+    { usedTokens: 800, messages: undefined, maxTokens: 1024 },
+    { usedTokens: 2048, messages: undefined, maxTokens: 1024 },
     {
       usedTokens: undefined,
       messages: [
@@ -80,7 +80,7 @@ describe('resolved context budget', () => {
         }),
         createUserMessage('hi'),
       ],
-      maxTokens: 217,
+      maxTokens: 1024,
     },
   ])('budgets the resolved request with usage $usedTokens and output cap $maxTokens', async ({ usedTokens, messages, maxTokens }) => {
     const module = testModule<never>({ model, profile, usedTokens, messages });
@@ -95,6 +95,28 @@ describe('resolved context budget', () => {
     expect(result.outcome.type).toBe('done');
     expect(server().llm.getRequests().map(({ body }) => body?.['max_completion_tokens'])).toEqual([maxTokens]);
     expect(module).toEqual(original);
+  });
+
+  it.each([
+    { maxOutputTokens: undefined, usedTokens: 800, maxTokens: undefined },
+    { maxOutputTokens: 500, usedTokens: 100, maxTokens: 500 },
+    { maxOutputTokens: 500, usedTokens: 800, maxTokens: 224 },
+    { maxOutputTokens: 500, usedTokens: 2048, maxTokens: 1 },
+  ])('clamps plain openai output cap to the remaining window with cap $maxOutputTokens and usage $usedTokens', async ({ maxOutputTokens, usedTokens, maxTokens }) => {
+    const module = testModule<never>({
+      model: { ...model, maxOutputTokens },
+      profile,
+      usedTokens,
+    });
+    const result = await runGenerate(openAIProtocol, {
+      module,
+      endpoint: aimockEndpoint(server().url),
+      stream: false,
+      resolvers,
+    });
+
+    expect(result.outcome.type).toBe('done');
+    expect(server().llm.getRequests().map(({ body }) => body?.['max_tokens'])).toEqual([maxTokens]);
   });
 });
 

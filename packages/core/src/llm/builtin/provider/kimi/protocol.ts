@@ -65,13 +65,10 @@ function convertKimiTool(tool: ToolDescription): Record<string, unknown> {
   };
 }
 
-function fillKimiMaxOutputTokens(
-  model: LlmModelSpec,
-  usedTokens: number | undefined,
-): number | undefined {
+function fillKimiMaxOutputTokens(model: LlmModelSpec): number | undefined {
   const window = model.maxContextSize;
-  if (window === undefined || window <= 0 || usedTokens === undefined) return undefined;
-  return Math.max(1, window - usedTokens);
+  if (window === undefined || window <= 0) return undefined;
+  return window;
 }
 
 function kimiOpenAIThinkingParams(thinking: ThinkingRequestOptions): Record<string, unknown> {
@@ -143,6 +140,7 @@ export const kimiOpenAIProtocol = openAIProtocol.with((base) => ({
   diagnoseError: diagnoseKimiError,
   legality: {
     ...openAIModelLegality,
+    clampToRemainingWindow: false,
     fillMaxOutputTokens: fillKimiMaxOutputTokens,
   },
   patterns: (module) => openAIMediaConversionPatterns(module.options?.toolMessageConversion ?? 'keep_parts'),
@@ -177,6 +175,11 @@ export const kimiOpenAIProtocol = openAIProtocol.with((base) => ({
 export const kimiAnthropicProtocol = anthropicProtocol.with((base) => ({
   requestId: requestIdFromHeader('x-trace-id'),
   diagnoseError: diagnoseKimiError,
+  legality: {
+    ...base.legality,
+    clampToRemainingWindow: false,
+    fillMaxOutputTokens: fillKimiMaxOutputTokens,
+  },
   thinking: (thinking) =>
     thinking === undefined
       ? undefined
@@ -196,6 +199,7 @@ export const kimiResponsesProtocol = openAIResponsesProtocol.with((base) => ({
   diagnoseError: diagnoseKimiError,
   legality: {
     ...openAIResponsesModelLegality,
+    clampToRemainingWindow: false,
     fillMaxOutputTokens: fillKimiMaxOutputTokens,
   },
   decodeError: withKimiErrors(base),
