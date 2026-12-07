@@ -47,7 +47,7 @@ describe('the testkit Kimi services answer the real managed clients', () => {
     expect(device).toMatchObject({ userCode: 'TESTKIT-1', interval: 1, expiresIn: 600 });
     expect(pending).toMatchObject({ kind: 'pending', errorCode: 'authorization_pending' });
     if (granted.kind !== 'success') throw new Error(`expected a token, got ${JSON.stringify(granted)}`);
-    expect(granted.token).toMatchObject({ accessToken: ACCESS_TOKEN, refreshToken: 'testkit-refresh-token', expiresIn: 3600, tokenType: 'Bearer' });
+    expect(granted.token).toMatchObject({ accessToken: `${ACCESS_TOKEN}-2`, refreshToken: 'testkit-refresh-token-2', expiresIn: 3600, tokenType: 'Bearer' });
     const models = await fetchManagedKimiCodeModels({ accessToken: granted.token.accessToken, baseUrl: services.baseUrl });
     expect(models).toEqual([expect.objectContaining({ id: 'kimi-testkit', displayName: 'Kimi testkit', contextLength: 131072 })]);
     const profile = await fetchManagedAccountProfile({

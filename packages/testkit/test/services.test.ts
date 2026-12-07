@@ -285,8 +285,8 @@ describe('fake Kimi services: device sign-in', () => {
     const granted = await pollToken(services, device.device_code);
     expect(granted.status).toBe(200);
     expect(await granted.json()).toEqual({
-      access_token: 'signed-in',
-      refresh_token: 'testkit-refresh-token',
+      access_token: 'signed-in-2',
+      refresh_token: 'testkit-refresh-token-2',
       expires_in: 3600,
       scope: 'kimi-code',
       token_type: 'Bearer',
@@ -403,11 +403,8 @@ describe('fake Kimi services: tokens after sign-in', () => {
     return postForm(services, '/api/oauth/token', { client_id: 'client', grant_type: 'refresh_token', refresh_token: refreshToken });
   }
 
-  it('hands out a new token pair on every sign-in and refresh, and accepts only the latest unexpired access token', async () => {
+  it('hands out a new token pair on every sign-in and refresh, counting the pair the test started with, and accepts only the latest unexpired access token', async () => {
     const services = track(createKimiServices({ accessToken: 'signed-in' }));
-    const device = await authorizeDevice(services);
-    await services.fetch(device.verification_uri_complete);
-    await pollToken(services, device.device_code);
     expect(services.accessToken).toBe('signed-in');
 
     services.expireAccessToken();

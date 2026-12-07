@@ -499,6 +499,7 @@ class KimiServicesImpl implements KimiServices {
   private signedInBefore(): Tokens | undefined {
     const access = this.options.accessToken;
     if (access === undefined) return undefined;
+    this.issuedTokens = Math.max(this.issuedTokens, 1);
     this.issuedAccessTokens.add(access);
     this.issuedRefreshTokens.add(SIGNED_IN_REFRESH_TOKEN);
     return { access, refresh: SIGNED_IN_REFRESH_TOKEN, expired: false };
