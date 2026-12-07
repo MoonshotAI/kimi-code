@@ -3079,6 +3079,34 @@ describe('subagent config section', () => {
     });
   });
 
+  it('keeps secondaryModelSchema side-effect-free', async () => {
+    vi.resetModules();
+    const schema = await import('#/session/subagent/secondaryModelSchema');
+    const [{ getConfigSectionContributions }, { getScopedServiceDescriptors }] = await Promise.all([
+      import('#/app/config/configSectionContributions'),
+      import('#/_base/di/scope'),
+    ]);
+
+    expect(getConfigSectionContributions()).toEqual([]);
+    expect(
+      (['app', 'session', 'agent'] as const).flatMap((scope) => getScopedServiceDescriptors(scope)),
+    ).toEqual([]);
+    expect(
+      schema.secondaryModelToToml(
+        {
+          followMain: true,
+          providers: ['acme'],
+          models: { 'acme/fast': { description: 'quick', effort: 'low' } },
+        },
+        undefined,
+      ),
+    ).toEqual({
+      follow_main: true,
+      providers: ['acme'],
+      models: { 'acme/fast': { description: 'quick', effort: 'low' } },
+    });
+  });
+
   it('rejects a stray model choice when no pool is configured', async () => {
     const own = { modelAlias: 'provider/main', thinkingLevel: 'medium' };
     const { config, disposables } = await createConfig({});

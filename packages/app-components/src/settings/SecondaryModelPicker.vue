@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Checkbox, computeSelectMenuLayout, Icon, Menu, shouldBlockBehindScroll } from '@moonshot-ai/app-ui';
 import { providerDisplayName } from '@moonshot-ai/app-core/lib';
@@ -9,12 +9,14 @@ export type SecondaryModelGroup = { provider: string; options: Array<{ id: strin
 
 const props = withDefaults(defineProps<{
   summary: string;
+  error?: boolean;
   followMain: boolean;
   followDisabled?: boolean;
   selected: readonly string[];
   allProviders?: readonly string[];
   groups: SecondaryModelGroup[];
 }>(), {
+  error: false,
   followDisabled: false,
   allProviders: () => [],
 });
@@ -29,6 +31,7 @@ const FOLLOW_ID = '__follow_main__';
 const PROVIDER_PREFIX = '__provider_all__:';
 const MENU_GAP = 4;
 const VIEWPORT_MARGIN = 8;
+const MIN_MENU_WIDTH = 252;
 
 const { t } = useI18n();
 const providerCatalog = modelsStore();
@@ -76,6 +79,11 @@ function isDisabled(id: string): boolean {
   return false;
 }
 
+function isProviderIndeterminate(group: SecondaryModelGroup): boolean {
+  if (allProviderSet.value.has(group.provider) || group.options.length === 0) return false;
+  return group.options.some((option) => selectedSet.value.has(option.id));
+}
+
 function positionMenu(): void {
   const trigger = triggerRef.value;
   const menu = menuRef.value;
@@ -88,6 +96,7 @@ function positionMenu(): void {
     viewportHeight: window.innerHeight,
     gap: MENU_GAP,
     margin: VIEWPORT_MARGIN,
+    minWidth: MIN_MENU_WIDTH,
   });
   flipUp.value = layout.flipUp;
   menuStyle.value = layout.style;
@@ -223,6 +232,26 @@ function onWheelOrTouch(event: Event): void {
   if (shouldBlockBehindScroll(event.target, menuRef.value)) event.preventDefault();
 }
 
+let triggerResizeObserver: ResizeObserver | undefined;
+
+watch(
+  () => [props.summary, props.groups, props.selected.length, props.allProviders.length],
+  () => {
+    if (open.value) void nextTick(positionMenu);
+  },
+);
+
+watch(open, (isOpen) => {
+  triggerResizeObserver?.disconnect();
+  triggerResizeObserver = undefined;
+  if (isOpen && triggerRef.value && typeof ResizeObserver !== 'undefined') {
+    triggerResizeObserver = new ResizeObserver(() => {
+      if (open.value) positionMenu();
+    });
+    triggerResizeObserver.observe(triggerRef.value);
+  }
+});
+
 onMounted(() => {
   document.addEventListener('pointerdown', onDocumentPointerDown);
   document.addEventListener('pointerup', onPointerSettled);
@@ -233,6 +262,7 @@ onMounted(() => {
   window.addEventListener('resize', onWindowResize);
 });
 onUnmounted(() => {
+  triggerResizeObserver?.disconnect();
   document.removeEventListener('pointerdown', onDocumentPointerDown);
   document.removeEventListener('pointerup', onPointerSettled);
   document.removeEventListener('pointercancel', onPointerSettled);
@@ -244,7 +274,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div ref="rootRef" class="sm-picker" :class="{ 'is-open': open }">
+  <div ref="rootRef" class="sm-picker" :class="{ 'is-open': open, 'has-error': error }">
     <button
       ref="triggerRef"
       class="sm-picker__trigger"
@@ -252,6 +282,7 @@ onUnmounted(() => {
       role="combobox"
       :aria-controls="menuId"
       :aria-expanded="open"
+      :aria-invalid="error || undefined"
       aria-haspopup="listbox"
       :aria-label="t('settings.secondaryModelCandidates')"
       @click="toggleMenu"
@@ -325,7 +356,11 @@ onUnmounted(() => {
               "
               @click="activate(`${PROVIDER_PREFIX}${group.provider}`)"
             >
-              <Checkbox :model-value="allProviderSet.has(group.provider)" decorative />
+              <Checkbox
+                :model-value="allProviderSet.has(group.provider)"
+                :indeterminate="isProviderIndeterminate(group)"
+                decorative
+              />
               <span class="sm-picker__option-label">{{ t('settings.secondaryModelAllProviderModels') }}</span>
             </button>
             <div v-if="group.options.length === 0" class="sm-picker__empty">
@@ -389,6 +424,13 @@ onUnmounted(() => {
   outline: none;
   border-color: var(--color-accent);
   box-shadow: var(--p-focus-ring);
+}
+.sm-picker.has-error .sm-picker__trigger {
+  border-color: var(--color-danger);
+}
+.sm-picker.has-error .sm-picker__trigger:focus-visible,
+.sm-picker.has-error.is-open .sm-picker__trigger {
+  box-shadow: 0 0 0 3px var(--color-danger-soft);
 }
 .sm-picker__value {
   min-width: 0;

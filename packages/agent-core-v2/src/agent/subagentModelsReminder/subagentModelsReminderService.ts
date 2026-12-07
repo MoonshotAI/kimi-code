@@ -171,7 +171,8 @@ function sameDisclosure(
 }
 
 function formatModelLine(label: string, description: string): string {
-  return description === '' ? `- ${label}` : `- ${label}: ${description}`;
+  const singleLine = description.replaceAll(/\s*\r?\n\s*/g, ' ').trim();
+  return singleLine === '' ? `- ${label}` : `- ${label}: ${singleLine}`;
 }
 
 function callerMarkerFor(

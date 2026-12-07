@@ -184,6 +184,26 @@ describe('SecondaryModelPicker multi-select', () => {
     expect(providerToggles).toEqual(['empty']);
   });
 
+  it('shows indeterminate provider checkbox when some or all models are individually selected without provider all-models', async () => {
+    mount({ followMain: false, selected: ['a'], allProviders: [] });
+    await openMenu();
+
+    const partialAll = option('全部模型');
+    expect(partialAll.getAttribute('aria-selected')).toBe('false');
+    expect(partialAll.querySelector('.ui-check')?.classList.contains('is-on')).toBe(true);
+
+    app?.unmount();
+    document.body.innerHTML = '';
+    host = document.createElement('div');
+    document.body.append(host);
+
+    mount({ followMain: false, selected: ['a', 'b'], allProviders: [] });
+    await openMenu();
+    const fullIndividualAll = option('全部模型');
+    expect(fullIndividualAll.getAttribute('aria-selected')).toBe('false');
+    expect(fullIndividualAll.querySelector('.ui-check')?.classList.contains('is-on')).toBe(true);
+  });
+
   it('clamps the menu to the available viewport space and blocks scroll behind it', async () => {
     mount({ followMain: false, selected: [] });
     const trigger = host.querySelector<HTMLButtonElement>('.sm-picker__trigger')!;

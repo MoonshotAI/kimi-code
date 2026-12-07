@@ -28,3 +28,20 @@ export function requiresStrictThinkingValidation(
 export function wireHasProtocolThinkingDisable(protocol: string | undefined): boolean {
   return protocol === 'anthropic' || protocol === 'kimi';
 }
+
+export function requiresReasoningEffortWithoutOff(
+  protocol: Protocol | undefined,
+  providerType: string | undefined,
+  thinking:
+    | { readonly supportEfforts?: readonly string[]; readonly offEffort?: string }
+    | undefined,
+): boolean {
+  const usesReasoningEffort =
+    protocol === 'openai_responses' ||
+    (protocol === 'openai' && !drivesThinkingThroughTraits(providerType));
+  return (
+    usesReasoningEffort &&
+    thinking?.supportEfforts !== undefined &&
+    thinking.offEffort === undefined
+  );
+}
