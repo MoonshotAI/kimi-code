@@ -355,3 +355,6 @@ tests/e2e/self-test/reopen-on-another-port.spec.ts
 tests/e2e/support/scenario.ts
 tests/e2e/surfaces/page-driver.ts
 tests/e2e/surfaces/web.ts
+# Upstream #5767 registers its new asyncapi reader in this target selector; the fork
+# selects test targets through scripts/run-split-suite.mjs and run-package-tests.mjs.
+scripts/select-vitest-targets.mjs

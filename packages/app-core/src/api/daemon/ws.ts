@@ -348,7 +348,8 @@ export class DaemonEventSocket {
       rawType === 'workspace' ||
       rawType === 'config' ||
       rawType === 'invalidated' ||
-      rawType === 'session.meta.updated'
+      rawType === 'session.meta.updated' ||
+      rawType === 'ui_preferences'
     ) {
       this.opts.handlers.onWireEvent(frame as WireEvent);
     }

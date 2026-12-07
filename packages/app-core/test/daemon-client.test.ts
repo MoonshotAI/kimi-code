@@ -43,6 +43,12 @@ function envelope(data: unknown): Response {
   });
 }
 
+function firstSocket(): FakeWebSocket {
+  const [socket] = FakeWebSocket.instances;
+  if (socket === undefined) throw new Error('WebSocket was not created');
+  return socket;
+}
+
 function createApi(origin = 'http://daemon.test'): DaemonKimiWebApi {
   return new DaemonKimiWebApi({
     origin,
@@ -929,6 +935,36 @@ describe('DaemonKimiWebApi.connectEvents', () => {
       sessionId: 'session-1',
       session: { title: 'Renamed', lastPrompt: 'hello' },
     });
+  });
+
+  it('delivers a UI preference change another client made on the server', () => {
+    FakeWebSocket.instances = [];
+    vi.stubGlobal('WebSocket', FakeWebSocket as unknown as typeof WebSocket);
+    const received: AppEvent[] = [];
+    connection = createApi().connectEvents({
+      onEvent(event) {
+        received.push(event);
+      },
+      onError() {},
+      onConnectionChange() {},
+    });
+    const socket = firstSocket();
+
+    socket.emit({
+      type: 'ui_preferences',
+      session_id: '__global__',
+      timestamp: '2026-01-01T00:00:00.000Z',
+      payload: {
+        type: 'ui_preferences',
+        revision: 7,
+        changed: { 'sidebar.pinned_sessions': ['session-1'] },
+        client_id: 'other-client',
+      },
+    });
+
+    expect(received).toEqual([
+      { type: 'uiPreferencesChanged', revision: 7, changed: { 'sidebar.pinned_sessions': ['session-1'] } },
+    ]);
   });
 });
 

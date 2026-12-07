@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DaemonHttpClient } from '../src/api/daemon/http';
 import { DaemonEventSocket } from '../src/api/daemon/ws';
@@ -56,6 +58,47 @@ const noopHandlers = {
   onConnectionState: () => {},
   onError: () => {},
 };
+
+interface FrameSchema {
+  readonly properties?: {
+    readonly type?: { readonly const?: string; readonly enum?: readonly string[] };
+    readonly payload?: FrameSchema;
+  };
+  readonly oneOf?: readonly FrameSchema[];
+  readonly anyOf?: readonly FrameSchema[];
+}
+
+interface AsyncApiDocument {
+  readonly operations: Readonly<Record<string, { readonly action: string; readonly messages: readonly { readonly $ref: string }[] }>>;
+  readonly components: { readonly messages: Readonly<Record<string, { readonly payload: FrameSchema }>> };
+}
+
+function frameTypes(schema: FrameSchema): string[] {
+  const type = schema.properties?.type;
+  if (type?.const !== undefined) return [type.const];
+  if (type?.enum !== undefined) return [...type.enum];
+  // The server wraps every event in an envelope, so the variants live under
+  // properties.payload rather than at the top of the message payload.
+  const envelope = schema.properties?.payload;
+  return [...(schema.oneOf ?? []), ...(schema.anyOf ?? []), ...(envelope === undefined ? [] : [envelope])].flatMap(
+    frameTypes,
+  );
+}
+
+function serverFrameTypes(): string[] {
+  const document = JSON.parse(
+    readFileSync(resolve(__dirname, '../../kap-server/schema/asyncapi.json'), 'utf8'),
+  ) as AsyncApiDocument;
+  const types = Object.values(document.operations)
+    .filter((operation) => operation.action === 'send')
+    .flatMap((operation) => operation.messages)
+    .flatMap(({ $ref }) => {
+      const name = $ref.split('/').at(-1);
+      const message = name === undefined ? undefined : document.components.messages[name];
+      return message === undefined ? [] : frameTypes(message.payload);
+    });
+  return [...new Set(types)];
+}
 
 describe('DaemonHttpClient injection', () => {
   it('uses injected credentialStore for Authorization and tracer.restRequest', async () => {
@@ -278,6 +321,69 @@ describe('DaemonEventSocket injection', () => {
       ['s1', 'agent-a', removed],
     ]);
     expect(onEvent).not.toHaveBeenCalled();
+  });
+
+  it('handles every message type the server publishes on the WebSocket', () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    const handled = new Set<string>();
+    let current = '';
+    const handle = () => {
+      handled.add(current);
+    };
+    const socket = new DaemonEventSocket({
+      wsUrl: 'ws://test.local/api/v1/ws',
+      handlers: {
+        ...noopHandlers,
+        onWireEvent: handle,
+        onInteraction: handle,
+        onInteractionsReset: handle,
+        onConversation: handle,
+        onConversationFailed: handle,
+        onTaskList: handle,
+        onTask: handle,
+        onAgentFeedFrame: handle,
+        onTaskOutput: handle,
+        onTaskOutputFailed: handle,
+      },
+    });
+    socket.connect();
+    const ws = FakeWebSocket.last!;
+    ws.readyState = FakeWebSocket.OPEN;
+    ws.onopen?.({});
+    socket.subscribeConversation('s1', 'main');
+    socket.watchTaskOutput('s1', 'main', 't1');
+    const subscribe = ws.sent.find((message) => (message as { type: string }).type === 'subscribe') as { request_id: string };
+    const types = serverFrameTypes();
+    const before: number[] = [];
+    const after: number[] = [];
+
+    for (const type of types) {
+      current = type;
+      before.push(ws.sent.length);
+      ws.onmessage?.({
+        data: JSON.stringify({
+          type,
+          request_id: subscribe.request_id,
+          code: 0,
+          session_id: 's1',
+          agent_id: 'main',
+          task_id: 't1',
+          offset: 0,
+          text: '',
+          event_created_at: '2026-01-01T00:00:00.000Z',
+        }),
+      });
+      after.push(ws.sent.length);
+    }
+    socket.close();
+    for (const type of types.filter((_type, index) => after[index] > before[index])) handled.add(type);
+
+    expect(types).toContain('ui_preferences');
+    expect(handled.has('ui_preferences')).toBe(true);
+    // The server also publishes a periodic `usage` agent-feed frame that no
+    // client socket forwards (upstream's document does not declare it), so it
+    // is the one published type this guard does not require.
+    expect(types.filter((type) => !handled.has(type)).filter((type) => type !== 'usage')).toEqual([]);
   });
 });
 
