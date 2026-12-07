@@ -353,4 +353,28 @@ base_url = "https://api.example.test/v1"
       ),
     ).toBe(true);
   });
+
+  it('writes new secondary model entries inline so the pool order survives a reload', async () => {
+    const dir = await makeTempDir();
+    const filePath = join(dir, 'config.toml');
+    const seed = '[secondary_model]\ndefault_model = "acme/a"\n\n[secondary_model.models]\n"acme/a" = "first"\n';
+    await writeFile(filePath, seed, 'utf-8');
+    const config = parseConfigString(seed);
+    config.secondaryModel = {
+      defaultModel: 'acme/a',
+      models: { 'acme/a': 'first', 'acme/b': { effort: 'low' }, 'acme/c': 'third' },
+    };
+
+    await writeConfigFile(filePath, config);
+
+    const written = await readFile(filePath, 'utf-8');
+    expect(written).toBe(
+      '[secondary_model]\ndefault_model = "acme/a"\n\n[secondary_model.models]\n"acme/a" = "first"\n"acme/b" = { effort = "low" }\n"acme/c" = "third"\n',
+    );
+    expect(Object.keys(parseConfigString(written).secondaryModel?.models ?? {})).toEqual([
+      'acme/a',
+      'acme/b',
+      'acme/c',
+    ]);
+  });
 });

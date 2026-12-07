@@ -201,7 +201,8 @@ function isSameSection(
     existing.toToml === options.toToml &&
     deepEqual(existing.defaultValue, options.defaultValue) &&
     deepEqual(existing.deprecations, options.deprecations) &&
-    existing.collectDiagnostics === options.collectDiagnostics
+    existing.collectDiagnostics === options.collectDiagnostics &&
+    deepEqual(existing.inlineEntryTables, options.inlineEntryTables)
   );
 }
 
@@ -300,6 +301,7 @@ export class ConfigRegistry extends Disposable implements IConfigRegistry {
       toToml: options.toToml,
       deprecations: options.deprecations,
       collectDiagnostics: options.collectDiagnostics,
+      inlineEntryTables: options.inlineEntryTables,
     });
     this._onDidRegisterSection.fire({ domain });
   }
@@ -1069,6 +1071,7 @@ export class ConfigService extends Disposable implements IConfigService {
                 snakeKey,
                 previousValue: previousSnake[snakeKey],
                 nextValue: stagedRawSnake[snakeKey],
+                inlineEntryTables: this.registry.getSection(domain)?.inlineEntryTables,
               };
             }),
             stagedRawSnake,

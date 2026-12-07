@@ -225,7 +225,7 @@ subagent 默认继承 main agent 正在运行的模型。`[secondary_model]` 节
 字段之间的约束：
 
 - 候选集合是 `models` 的 key、`providers` 下配置的全部模型（若旧配置设置了 `default_model`，也会并入候选）；开启 `follow_main` 时再加上调用方当前的模型。
-- `models`：字符串 value 等价于只写 `description`，中英文均可，空字符串表示只列出别名、不给提示。未设置 `effort` 时保存配置仍写成纯字符串，只有显式设置 `effort` 时才写成 `{ description = "...", effort = "..." }`。
+- `models`：字符串 value 等价于只写 `description`，中英文均可，空字符串表示只列出别名、不给提示。未设置 `effort` 时保存配置仍写成纯字符串，只有显式设置 `effort` 时才写成 `{ description = "...", effort = "..." }` 内联表。条目始终按池中顺序写在 `[secondary_model.models]` 一张表里；手写的 `[secondary_model.models."<alias>"]` 子表会在下次保存这一节时改写为同样顺序的内联表。
 - `providers`：按供应商 ID 动态展开 `[models]` 里的条目，供应商刷新新增或下架模型时，可选模型列表在下一回合自动更新；某个供应商暂时没有已配置模型时，它贡献 0 个候选。如果全部来源展开后没有任何候选且未开启 `follow_main`，建会话与派生会报配置错误，不会静默回退到主模型。在 `models` 里为其中某个模型单独写描述或 `effort` 会覆盖默认值，无需把整组模型抄进 `models`。
 - `follow_main`：只在已有池条目（`models`、`providers` 或遗留的 `default_model`）时生效；单独写 `follow_main = true` 等同于未配置本节。
 - `rule`：候选只有 1 个时不注入，因为 main agent 没有可挑选的余地；规则会保留在配置里，候选重新变为 2 个及以上时恢复生效。

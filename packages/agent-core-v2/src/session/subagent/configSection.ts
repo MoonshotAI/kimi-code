@@ -22,6 +22,7 @@ import { drivesThinkingThroughTraits } from '#/features/providerCatalog/catalog/
 
 import {
   mergeSecondaryModelPatch,
+  SECONDARY_MODEL_INLINE_ENTRY_TABLES,
   SecondaryModelConfigSchema,
   SecondaryModelEntryObjectSchema,
   SecondaryModelEntrySchema,
@@ -32,6 +33,7 @@ import {
 } from './secondaryModelSchema';
 
 export {
+  SECONDARY_MODEL_INLINE_ENTRY_TABLES,
   SecondaryModelConfigSchema,
   SecondaryModelEntryObjectSchema,
   SecondaryModelEntrySchema,
@@ -118,6 +120,7 @@ registerConfigSection(SECONDARY_MODEL_SECTION, SecondaryModelConfigSchema, {
   merge: mergeSecondaryModelPatch,
   collectDiagnostics: collectRemovedSecondaryModelKeys,
   toToml: secondaryModelToToml,
+  inlineEntryTables: SECONDARY_MODEL_INLINE_ENTRY_TABLES,
 });
 
 export function resolveSubagentTimeoutMs(config: IConfigService): number {

@@ -16,7 +16,10 @@ import {
   type DomainUpdate,
   planConfigWriteback,
 } from '@moonshot-ai/agent-core-v2/app/config/tomlWriteback';
-import { secondaryModelToToml } from '@moonshot-ai/agent-core-v2/session/subagent/secondaryModelSchema';
+import {
+  SECONDARY_MODEL_INLINE_ENTRY_TABLES,
+  secondaryModelToToml,
+} from '@moonshot-ai/agent-core-v2/session/subagent/secondaryModelSchema';
 import { hooksFromToml, hooksToToml } from '@moonshot-ai/agent-core-v2/features/externalHooks/hookConfig';
 import { parse as parseToml, stringify as stringifyToml, TomlError } from 'smol-toml';
 
@@ -386,6 +389,7 @@ export async function writeConfigFile(filePath: string, config: KimiConfig): Pro
     snakeKey,
     previousValue: previousData[snakeKey],
     nextValue: nextData[snakeKey],
+    inlineEntryTables: snakeKey === 'secondary_model' ? SECONDARY_MODEL_INLINE_ENTRY_TABLES : undefined,
   }));
   const planned = planConfigWriteback(originalText, updates, nextData);
   if (planned === originalText) return;
