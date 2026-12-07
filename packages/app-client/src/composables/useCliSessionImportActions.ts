@@ -1,26 +1,18 @@
-import type { AppSession, BatchSessionResponse } from '@moonshot-ai/app-core/api';
+import type { AppImportableSession, BatchSessionResponse } from '@moonshot-ai/app-core/api';
 
-import { getClientApi } from '../client/api';
 import { cliSessionImportStore } from '../stores/cliSessionImport';
-import { sessionsStore } from '../stores/sessions';
-import { useWorkspaceLoader } from './useWorkspaceLoader';
+import { sessionListStore } from '../stores/sessionList';
 
 export function useCliSessionImportActions() {
   const store = cliSessionImportStore();
 
-  async function importSessions(ids: string[]): Promise<BatchSessionResponse> {
-    const result = await store.importSessions(ids);
-    const succeededIds = result.results.filter((item) => item.ok).map((item) => item.id);
-    if (succeededIds.length === 0) return result;
-
-    const fetched = await Promise.all(
-      succeededIds.map((id) => getClientApi().getSession(id).catch(() => undefined)),
+  async function importSessions(sessions: readonly AppImportableSession[]): Promise<BatchSessionResponse> {
+    const result = await store.importSessions(sessions.map((session) => session.id));
+    const succeededIds = new Set(result.results.filter((item) => item.ok).map((item) => item.id));
+    const workspaceIds = new Set(
+      sessions.filter((session) => succeededIds.has(session.id)).map((session) => session.workspaceId),
     );
-    const imported = fetched.filter(
-      (session): session is AppSession => session !== undefined && !session.archived,
-    );
-    for (const session of imported) sessionsStore().upsertSessionSorted(session);
-    await useWorkspaceLoader().listUnseenWorkspaces(imported);
+    await Promise.all([...workspaceIds].map((id) => sessionListStore().loadFirstWorkspacePage(id)));
     return result;
   }
 

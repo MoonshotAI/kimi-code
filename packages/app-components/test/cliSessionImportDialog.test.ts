@@ -8,6 +8,7 @@ import type {
   AppSession,
   AppVisibilityClientKind,
   AppWorkspace,
+  ListSessionsInput,
 } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
 import { cliSessionImportStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
@@ -122,12 +123,22 @@ describe('CliSessionImportDialog', () => {
         return { total: matched.length, groups: groupByCwd(matched) };
       },
     );
-    const importSessions = vi.fn(async (ids: string[], _target: AppVisibilityClientKind) => ({
-      results: ids.map((id) => ({ id, ok: true as const })),
-      succeeded: ids.length,
-      failed: 0,
-    }));
-    initClientApi(createFakeKimiWebApi({ listImportableSessions, importSessions, ...overrides }));
+    const imported = new Set<string>();
+    const importSessions = vi.fn(async (ids: string[], _target: AppVisibilityClientKind) => {
+      for (const id of ids) imported.add(id);
+      return {
+        results: ids.map((id) => ({ id, ok: true as const })),
+        succeeded: ids.length,
+        failed: 0,
+      };
+    });
+    const listSessions = vi.fn(async (input?: ListSessionsInput) => {
+      const listed = items
+        .filter((item) => imported.has(item.id) && !item.archived && item.workspaceId === input?.workspaceId)
+        .map(appSessionOf);
+      return { items: listed, hasMore: false, nextPageToken: null, total: listed.length };
+    });
+    initClientApi(createFakeKimiWebApi({ listImportableSessions, importSessions, listSessions, ...overrides }));
     const events: { event: 'opened' | 'completed'; payload: CliSessionImportDialogTrack }[] = [];
     host = document.createElement('div');
     document.body.append(host);
@@ -140,7 +151,7 @@ describe('CliSessionImportDialog', () => {
     });
     app.use(createKimiI18n({ locale: 'zh' }));
     app.mount(host);
-    return { listImportableSessions, importSessions, events };
+    return { listImportableSessions, importSessions, listSessions, events };
   }
 
   function dirRows(): HTMLElement[] {
@@ -216,19 +227,21 @@ describe('CliSessionImportDialog', () => {
     expect(document.body.textContent).toContain('未找到匹配的会话');
   });
 
-  it('imports selected sessions, inserts every imported session into the sidebar, opens the newest one, and tracks counts', async () => {
+  it('imports selected sessions, refreshes each imported project once through the session list, opens the newest one, and tracks counts', async () => {
     const candidates = [
       candidate('s1', '旧会话', '/Users/test/dev/kimi-code', 120),
+      { ...candidate('s2', '更旧的会话', '/Users/test/dev/kimi-code', 180), workspaceId: 'wd_s1' },
       candidate('m1', '新会话', '/Users/test/dev/mira', 5),
     ];
-    const { importSessions, events } = mountDialog(candidates, {
-      getSession: async (id) => appSessionOf(candidates.find((item) => item.id === id)!),
+    const getSession = vi.fn(async (): Promise<AppSession> => {
+      throw new Error('single-session fetch failed');
     });
+    const { importSessions, listSessions, events } = mountDialog(candidates, { getSession });
     await store.openDialog();
-    await vi.waitFor(() => expect(sessionRows()).toHaveLength(2));
-    expect(events[0]).toEqual({ event: 'opened', payload: { candidateCount: 2 } });
+    await vi.waitFor(() => expect(sessionRows()).toHaveLength(3));
+    expect(events[0]).toEqual({ event: 'opened', payload: { candidateCount: 3 } });
 
-    for (const id of ['s1', 'm1']) {
+    for (const id of ['s1', 's2', 'm1']) {
       document
         .querySelector<HTMLElement>(`[data-session-id="${id}"]`)!
         .querySelector<HTMLInputElement>('input[type="checkbox"]')!
@@ -239,13 +252,15 @@ describe('CliSessionImportDialog', () => {
 
     await vi.waitFor(() => expect(store.dialogOpen).toBe(false));
     expect(importSessions).toHaveBeenCalledTimes(1);
-    expect(importSessions.mock.calls[0]![0].toSorted()).toEqual(['m1', 's1']);
+    expect(importSessions.mock.calls[0]![0].toSorted()).toEqual(['m1', 's1', 's2']);
     expect(importSessions.mock.calls[0]![1]).toBe('desktop');
-    expect(sessionsStore().sessions.map((s) => s.id)).toEqual(['m1', 's1']);
+    expect(sessionsStore().sessions.map((s) => s.id)).toEqual(['m1', 's1', 's2']);
+    expect(listSessions.mock.calls.map(([input]) => input?.workspaceId).toSorted()).toEqual(['wd_m1', 'wd_s1']);
+    expect(getSession).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(selectSession).toHaveBeenCalledWith('m1'));
     expect(events[1]).toEqual({
       event: 'completed',
-      payload: { candidateCount: 2, selectedCount: 2, succeeded: 2, failed: 0 },
+      payload: { candidateCount: 3, selectedCount: 3, succeeded: 3, failed: 0 },
     });
   });
 
@@ -290,9 +305,7 @@ describe('CliSessionImportDialog', () => {
       { ...candidate('a1', '已归档的会话', '/Users/test/dev/kimi-code', 1), archived: true },
       candidate('s1', '进行中的会话', '/Users/test/dev/kimi-code', 30),
     ];
-    const { events } = mountDialog(candidates, {
-      getSession: async (id) => appSessionOf(candidates.find((item) => item.id === id)!),
-    });
+    const { events } = mountDialog(candidates);
     await store.openDialog();
     await vi.waitFor(() => expect(sessionRows()).toHaveLength(2));
     for (const id of ids) {
@@ -323,10 +336,7 @@ describe('CliSessionImportDialog', () => {
     const listWorkspaces = vi.fn(async (): Promise<AppWorkspace[]> => {
       throw new Error('daemon restarting');
     });
-    const { events } = mountDialog(candidates, {
-      getSession: async (id) => appSessionOf(candidates.find((item) => item.id === id)!),
-      listWorkspaces,
-    });
+    const { events } = mountDialog(candidates, { listWorkspaces });
     await store.openDialog();
     await vi.waitFor(() => expect(sessionRows()).toHaveLength(1));
     sessionRows()[0]!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();

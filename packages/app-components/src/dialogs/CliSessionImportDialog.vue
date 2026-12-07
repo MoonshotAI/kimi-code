@@ -131,13 +131,12 @@ function close(): void {
 async function submit(): Promise<void> {
   if (selectedCount.value === 0 || store.importing) return;
   const chosen = [...selected.value.values()];
-  const ids = chosen.map((item) => item.id);
   const candidateCount = store.candidateCount;
   try {
-    const result = await importSessions(ids);
+    const result = await importSessions(chosen);
     props.onTrack?.('completed', {
       candidateCount,
-      selectedCount: ids.length,
+      selectedCount: chosen.length,
       succeeded: result.succeeded,
       failed: result.failed,
     });
