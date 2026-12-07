@@ -305,7 +305,10 @@ const EFFORT_PICKER = 'Select thinking effort';
 const EFFORT_ACTIVE = /\[ [^\]]+ \]/;
 const EFFORT_SEGMENT = /\[ ([^\]]+?) \]|(\S+)/g;
 const EFFORT_SET = 'Thinking set to ';
-const SWITCH_NOTICES = [MODEL_SWITCHED, EFFORT_SET, 'Already using ', 'Saved ', 'Error: '] as const;
+const SUBAGENT_MODEL_COMMAND = '/secondary-model';
+const SUBAGENT_MODEL_PICKER = 'Select a secondary model (subagents)';
+const SUBAGENT_MODEL_SET = 'Secondary model set to ';
+const SWITCH_NOTICES = [MODEL_SWITCHED, EFFORT_SET, SUBAGENT_MODEL_SET, 'Failed to save secondary model: ', 'Already using ', 'Saved ', 'Error: '] as const;
 const ADD_DIR_COMMAND = '/add-dir';
 const ADD_DIR_TITLE = 'Add directory to workspace: ';
 const ADD_DIR_FOR_SESSION = `${USER_MARK} Yes, for this session`;
@@ -1030,8 +1033,8 @@ function groupsOf(lines: readonly string[]): string[][] {
   return groups.filter((group) => group.length > 0);
 }
 
-function modelPicker(screen: Screen): ModelPicker | undefined {
-  const region = pickerRegion(screen, (line) => line.startsWith(MODEL_PICKER));
+function modelPicker(screen: Screen, title = MODEL_PICKER): ModelPicker | undefined {
+  const region = pickerRegion(screen, (line) => line.startsWith(title));
   const rows = groupsOf(region ?? []).find((group) => group.some((line) => line.startsWith(PICKER_CURSOR)));
   if (rows === undefined) return undefined;
   const items = rows.map((line) => ({ cursor: line.startsWith(PICKER_CURSOR), match: MODEL_PICKER_ROW.exec(line) }));
@@ -2517,6 +2520,32 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     const notice = await this.switchNotice('the transcript to record the model switch', screen);
     if (!notice.startsWith(`${MODEL_SWITCHED}${name} with thinking `)) {
       throw this.failure(`switchModel() chose ${JSON.stringify(name)}, but the transcript recorded ${JSON.stringify(notice)}.`, await this.read());
+    }
+  }
+
+  async setSubagentModel(name: string): Promise<void> {
+    const screen = await this.idleScreen('setSubagentModel()');
+    this.write(paste(SUBAGENT_MODEL_COMMAND));
+    this.write(KEYS.enter);
+    let picker = await this.wait('the subagent model picker to open', (current) => modelPicker(current, SUBAGENT_MODEL_PICKER));
+    if (picker.current === name || !picker.names.includes(name)) {
+      this.write(KEYS.escape);
+      await this.wait('the subagent model picker to close', (current) => (current.input === 'editor' && modelPicker(current, SUBAGENT_MODEL_PICKER) === undefined ? true : undefined));
+      const problem = picker.current === name ? 'that is already the subagent model' : `the picker offers only ${picker.names.map((offered) => JSON.stringify(offered)).join(', ')}`;
+      throw this.failure(`setSubagentModel() asked for ${JSON.stringify(name)}, but ${problem}.`, await this.read());
+    }
+    while (picker.cursor !== name) {
+      const from = picker.cursor;
+      this.write(picker.names.indexOf(name) > picker.names.indexOf(from ?? '') ? KEYS.down : KEYS.up);
+      picker = await this.wait('the subagent model picker to move its cursor', (current) => {
+        const moved = modelPicker(current, SUBAGENT_MODEL_PICKER);
+        return moved !== undefined && moved.cursor !== from ? moved : undefined;
+      });
+    }
+    this.write(KEYS.enter);
+    const notice = await this.switchNotice('the product to say which model subagents use now', screen);
+    if (!notice.startsWith(`${SUBAGENT_MODEL_SET}${name}.`)) {
+      throw this.failure(`setSubagentModel() chose ${JSON.stringify(name)}, but the product said ${JSON.stringify(notice)}.`, await this.read());
     }
   }
 

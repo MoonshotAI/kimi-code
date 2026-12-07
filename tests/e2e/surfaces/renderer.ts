@@ -119,6 +119,10 @@ const UNRECOVERABLE = 'cannot be recovered after deletion.';
 const ALSO_DELETE_BRANCH = /^Also delete (?:the )?local branch/;
 const DELETION_FAILED = 'Deletion failed';
 const ARCHIVED_SETTINGS = 'Archived Sessions';
+const AGENT_SETTINGS = 'Agent & Sessions';
+const SUBAGENT_MODEL = 'Subagent model';
+const SUBAGENT_EFFORT = 'Thinking effort';
+const MODEL_DEFAULT_EFFORT = 'Model default';
 const ARCHIVED_TITLE = 'Archived sessions';
 const ARCHIVED_ROW = '.archive-row';
 const ARCHIVED_NAME = '.archive-name';
@@ -903,6 +907,28 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       const now = await this.modelName();
       return now === name || now?.startsWith(`${name}${MODEL_SUFFIX}`) === true ? true : undefined;
     });
+  }
+
+  async setSubagentModel(name: string): Promise<void> {
+    const settings = await this.openSettings('setSubagentModel()', AGENT_SETTINGS);
+    const picker = settings.getByRole('combobox', { name: SUBAGENT_MODEL, exact: true });
+    await this.press('setSubagentModel()', `the ${JSON.stringify(SUBAGENT_MODEL)} picker`, picker);
+    const models = this.page.getByRole('dialog', { name: SUBAGENT_MODEL, exact: true }).getByRole('listbox', { name: SUBAGENT_MODEL, exact: true });
+    const choice = models.getByRole('option', { name, exact: true });
+    await this.wait(`the ${JSON.stringify(SUBAGENT_MODEL)} picker to list the models`, async () => ((await models.getByRole('option').count()) > 0 ? true : undefined));
+    const offered = (await models.getByRole('option').allTextContents()).map(squashed);
+    const chosen = (await choice.count()) === 1 && (await choice.getAttribute('aria-selected')) === 'true';
+    if ((await choice.count()) !== 1 || chosen) {
+      await this.page.keyboard.press('Escape');
+      await this.closeSettings('setSubagentModel()', settings);
+      const problem = chosen ? 'that is already the subagent model' : `the picker offers only ${JSON.stringify(offered)}`;
+      throw new Error(`setSubagentModel() asked for ${JSON.stringify(name)}, but ${problem}.\n${await this.describe()}`);
+    }
+    await this.press('setSubagentModel()', `${name} in the ${JSON.stringify(SUBAGENT_MODEL)} picker`, choice);
+    const effort = this.page.getByRole('listbox', { name: SUBAGENT_EFFORT, exact: true }).getByRole('option', { name: MODEL_DEFAULT_EFFORT, exact: true });
+    await this.press('setSubagentModel()', `${JSON.stringify(MODEL_DEFAULT_EFFORT)} in the ${JSON.stringify(SUBAGENT_EFFORT)} list`, effort);
+    await this.wait(`the ${JSON.stringify(SUBAGENT_MODEL)} picker to show ${name}`, async () => (squashed((await picker.textContent()) ?? '').includes(name) ? true : undefined));
+    await this.closeSettings('setSubagentModel()', settings);
   }
 
   async setThinkingEffort(effort: string): Promise<void> {

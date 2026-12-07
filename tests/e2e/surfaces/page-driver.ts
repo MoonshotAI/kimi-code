@@ -157,6 +157,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().switchModel(name);
   }
 
+  setSubagentModel(name: string): Promise<void> {
+    return this.window().setSubagentModel(name);
+  }
+
   setThinkingEffort(effort: string): Promise<void> {
     return this.window().setThinkingEffort(effort);
   }

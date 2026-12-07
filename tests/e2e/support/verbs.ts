@@ -206,6 +206,11 @@ export const VERBS = {
   init: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_INITS, checksInterface: false },
   useSkill: { on: SURFACES, checksInterface: false },
   switchModel: { on: SURFACES, checksInterface: false },
+  setSubagentModel: {
+    on: ['tui', 'desktop', 'web'],
+    absentBecause: 'An ACP editor picks only the model of the session it shows; ACP offers no option for the model subagents use.',
+    checksInterface: false,
+  },
   setThinkingEffort: { on: SURFACES, checksInterface: false },
   addDir: { on: ['tui'], absentBecause: NO_ADD_DIR, checksInterface: false },
   setBrowserControl: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_BROWSER, checksInterface: false },
@@ -502,6 +507,7 @@ interface VerbSignatures {
   init(): Promise<void>;
   useSkill(name: string): Promise<void>;
   switchModel(name: string): Promise<void>;
+  setSubagentModel(name: string): Promise<void>;
   setThinkingEffort(effort: string): Promise<void>;
   addDir(path: string): Promise<void>;
   setBrowserControl(state: BrowserControl): Promise<void>;
