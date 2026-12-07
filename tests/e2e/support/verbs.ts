@@ -156,6 +156,16 @@ export const VERBS = {
   pinSession: { on: ['desktop', 'web'], absentBecause: NO_SESSION_LIST, checksInterface: false },
   expectPinned: { on: ['desktop', 'web'], absentBecause: NO_SESSION_LIST, checksInterface: true },
   newSession: { on: SURFACES, checksInterface: false },
+  newWorktreeSession: {
+    on: ['tui', 'desktop', 'web'],
+    absentBecause: { acp: 'ACP has no request that creates a worktree; an editor can only open a session in a folder that already is one.' },
+    checksInterface: false,
+  },
+  deleteWorktree: {
+    on: ['tui', 'desktop', 'web'],
+    absentBecause: { acp: 'ACP has no request that deletes a worktree.' },
+    checksInterface: true,
+  },
   fork: { on: SURFACES, checksInterface: false },
   deleteSession: { on: SURFACES, checksInterface: false },
   archiveSession: { on: ['desktop', 'web'], absentBecause: NO_ARCHIVE, checksInterface: false },
@@ -451,6 +461,8 @@ interface VerbSignatures {
   pinSession(): Promise<void>;
   expectPinned(): Promise<void>;
   newSession(): Promise<void>;
+  newWorktreeSession(): Promise<void>;
+  deleteWorktree(choice: 'keep' | 'delete', uncommittedFiles: number): Promise<void>;
   fork(): Promise<void>;
   deleteSession(title: string): Promise<void>;
   archiveSession(title: string): Promise<void>;

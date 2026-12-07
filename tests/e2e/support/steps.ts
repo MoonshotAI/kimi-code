@@ -87,6 +87,8 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   pinSession: () => '用户在对话标题栏的菜单里置顶这个会话',
   expectPinned: () => '检查这个会话已置顶',
   newSession: () => '用户新建一个会话',
+  newWorktreeSession: () => '用户新建一个 worktree，并在里面开启新会话',
+  deleteWorktree: (choice, files) => `用户核对删除 worktree 会丢失 ${files} 个未提交文件，${choice === 'keep' ? '取消并保留' : '只删除 worktree，保留分支'}`,
   fork: () => '用户分叉当前会话，进入分叉出来的会话',
   deleteSession: (title) => `用户删除会话${quote(title)}`,
   archiveSession: (title) => `用户归档会话${quote(title)}`,
@@ -126,6 +128,8 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
 };
 
 export const DISK_TITLES = {
+  worktrees: () => '用户在终端里列出工作区的其他 worktree',
+  worktreeRead: (path: string, file: string): string => `用户在磁盘上读取 worktree ${quote(path)}里的${quote(file)}`,
   write: (path: string, content: string): string => `用户在磁盘上把${quote(path)}写成${quote(content.replaceAll('\n', String.raw`\n`))}`,
   file: (path: string, content: string): string => `检查磁盘：${quote(path)}的内容是${quote(content.replaceAll('\n', String.raw`\n`))}`,
   missing: (path: string): string => `检查磁盘：${quote(path)}不存在`,

@@ -55,6 +55,7 @@
 | [`terminal/`](scenarios/terminal/README.md) | TUI 退出后用户的终端正常 |
 | [`turn/`](scenarios/turn/README.md) | 回合进行中的停止、排队、插话，以及产品自己开的回合 |
 | [`workspace/`](scenarios/workspace/README.md) | 信任文件夹之后才读它的项目指令 |
+| [`worktrees/`](scenarios/worktrees/README.md) | 删除 worktree 之前说清会丢多少未提交的文件，取消时一个不丢，删掉之后主检出和两个会话都还在 |
 
 `self-test/`（驱动自测）、`surfaces/`（各个面的驱动）、`support/` 是基建，不写 README，规则见 [`AGENTS.md`](AGENTS.md)。
 

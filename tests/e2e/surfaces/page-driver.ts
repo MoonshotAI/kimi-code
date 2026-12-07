@@ -237,6 +237,14 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().newSession();
   }
 
+  newWorktreeSession(): Promise<void> {
+    return this.window().newWorktreeSession();
+  }
+
+  deleteWorktree(choice: 'keep' | 'delete', uncommittedFiles: number): Promise<void> {
+    return this.window().deleteWorktree(choice, uncommittedFiles);
+  }
+
   fork(): Promise<void> {
     return this.window().fork();
   }

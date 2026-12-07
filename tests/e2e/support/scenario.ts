@@ -109,12 +109,18 @@ export interface ScenarioOptions {
   readonly noRequestAfterRebuild?: string;
 }
 
+export interface WorktreeCheckout {
+  readonly path: string;
+  read(file: string): Promise<string>;
+}
+
 export interface Workspace {
   read(path: string): Promise<string>;
   write(path: string, content: string): Promise<void>;
   expectFile(path: string, content: string): Promise<void>;
   expectMissing(path: string): Promise<void>;
   git(args: readonly string[]): Promise<void>;
+  worktrees(): Promise<readonly WorktreeCheckout[]>;
 }
 
 export interface ScenarioContext<S extends Surface> {
@@ -624,7 +630,7 @@ class ScenarioSession {
     }
     if (verb === 'mention' || verb === 'attach' || verb === 'pasteImage') this.conversation.lastPrompt = String(args[1]);
     if (verb === 'undo') this.conversation.lastPrompt = undefined;
-    if (verb === 'newSession' || verb === 'addWorkspace') {
+    if (verb === 'newSession' || verb === 'newWorktreeSession' || verb === 'addWorkspace') {
       this.conversation = {};
       this.conversations.push(this.conversation);
     }
@@ -779,6 +785,20 @@ class ScenarioSession {
           await runGit(root, args);
           const after = await this.workTreeSnapshot(root);
           for (const { path } of directoryChanges(before, after)) this.declared.set(path, Object.hasOwn(after, path) ? after[path] : undefined);
+        }),
+      worktrees: () =>
+        base.step(DISK_TITLES.worktrees(), async () => {
+          if (!this.gitWorkspace) throw new Error('workspace.worktrees() runs git in the workspace like the user in a terminal; make the workspace a repository with the git option.');
+          const listed = await runGit(root, ['worktree', 'list', '--porcelain', '-z']);
+          return listed.split('\0\0').filter((record) => record !== '').slice(1).map((record): WorktreeCheckout => {
+            const fields = record.split('\0');
+            const path = fields.find((field) => field.startsWith('worktree '))?.slice('worktree '.length);
+            if (path === undefined) throw new Error(`git worktree list returned a checkout without a path: ${JSON.stringify(record)}`);
+            return {
+              path,
+              read: (file) => base.step(DISK_TITLES.worktreeRead(path, file), () => readFile(join(path, workspaceKey(file)), 'utf8')),
+            };
+          });
         }),
     };
   }

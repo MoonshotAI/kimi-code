@@ -105,6 +105,17 @@ const SIDE_CHAT_REPLY = `:is(${MARKDOWN})${SHOWN}:not([role="combobox"] *)`;
 const ON_A_CARD = `${SHOWN}:not(:is(${MARKDOWN}), :is(${MARKDOWN}) *)`;
 const DESCRIBED_LINES = 80;
 const NEW_SESSION = 'New Session';
+const ENVIRONMENT = /^Environment:/;
+const WORKTREE_SETTINGS = 'Worktrees';
+const WORKTREE_ROW = '.manage-row';
+const CREATED_WORKTREES = 'Created Worktrees';
+const DELETE_WORKTREE = 'Delete Worktree';
+const WORKTREES_LOADING = 'Loading Worktrees…';
+const WORKTREES_LOAD_FAILED = 'Couldn’t load Worktrees.';
+const NO_UNCOMMITTED_FILES = /There are no uncommitted (?:files|or unpushed changes)\./;
+const UNRECOVERABLE = 'cannot be recovered after deletion.';
+const ALSO_DELETE_BRANCH = /^Also delete (?:the )?local branch/;
+const DELETION_FAILED = 'Deletion failed';
 const COMPACT_COMMAND = '/compact';
 const COMPACTED = /^Context compacted/;
 const COMPACTION_FAILED = 'Context compaction failed';
@@ -1343,6 +1354,88 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     }
     await this.press('newSession()', `the ${NEW_SESSION} button`, this.newSessionButton().first());
     await this.wait('a new, empty conversation', async () => ((await this.conversationSize()) === 0 && (await this.composer().isVisible()) ? true : undefined));
+  }
+
+  async newWorktreeSession(): Promise<void> {
+    if (!(await this.idle())) {
+      throw new Error(`newWorktreeSession() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    }
+    await this.assertEmptyInput('newWorktreeSession()');
+    await this.newSession();
+    const environment = this.page.getByRole('button', { name: ENVIRONMENT });
+    await this.press('newWorktreeSession()', 'the Environment button', environment);
+    const menu = this.page.getByRole('menu', { name: 'Environment', exact: true });
+    const worktree = menu.getByRole('menuitemradio', { name: /^Worktree\b/ });
+    await this.wait('the Worktree choice to finish checking the project', async () =>
+      (await worktree.isVisible()) && !(await worktree.getByRole('status', { name: 'Checking whether the project is a Git repository', exact: true }).isVisible()) ? true : undefined,
+    );
+    if (await worktree.isDisabled()) {
+      const explanation = (await worktree.innerText()).replaceAll('\n', ' ');
+      await this.page.keyboard.press('Escape');
+      await this.wait('the Environment menu to close', async () => ((await menu.isVisible()) ? undefined : true));
+      throw new Error(`newWorktreeSession() found that the product cannot create a worktree here: ${explanation}\n${await this.describe()}`);
+    }
+    await this.press('newWorktreeSession()', 'Worktree in the Environment menu', worktree);
+    await this.wait('the environment to become Worktree', async () =>
+      (await this.page.getByRole('button', { name: 'Environment: Worktree', exact: true }).isVisible()) && !(await menu.isVisible()) ? true : undefined,
+    );
+  }
+
+  async deleteWorktree(choice: 'keep' | 'delete', uncommittedFiles: number): Promise<void> {
+    const settings = await this.openSettings('deleteWorktree()', WORKTREE_SETTINGS);
+    const confirm = this.page.getByRole('dialog', { name: DELETE_WORKTREE, exact: true });
+    try {
+      const rows = settings.locator(WORKTREE_ROW);
+      let previous: string | undefined;
+      const listed = await this.wait(`the ${JSON.stringify(CREATED_WORKTREES)} list to finish loading`, async () => {
+        if (await settings.getByText(WORKTREES_LOAD_FAILED, { exact: true }).isVisible()) return { kind: 'failed' as const };
+        if (!(await settings.getByRole('heading', { name: CREATED_WORKTREES, exact: true }).isVisible()) || (await settings.getByText(WORKTREES_LOADING, { exact: true }).isVisible())) return undefined;
+        const shown = await rows.allTextContents();
+        const reading = JSON.stringify(shown);
+        const settled = reading === previous;
+        previous = reading;
+        return settled ? { kind: 'listed' as const, shown } : undefined;
+      });
+      if (listed.kind === 'failed') throw new Error(`deleteWorktree() saw the settings show ${JSON.stringify(WORKTREES_LOAD_FAILED)}.\n${await this.describe()}`);
+      if (listed.shown.length !== 1) {
+        throw new Error(`deleteWorktree() needs exactly one worktree besides the source checkout; found ${listed.shown.length}: ${JSON.stringify(listed.shown)}.\n${await this.describe()}`);
+      }
+      const row = rows.first();
+      const remove = row.getByRole('button', { name: 'Delete', exact: true });
+      if ((await remove.getAttribute('aria-disabled')) === 'true') {
+        throw new Error(`deleteWorktree() found the Delete button of the worktree unavailable: ${listed.shown[0]}\n${await this.describe()}`);
+      }
+      await this.press('deleteWorktree()', 'Delete on the worktree row', remove);
+      await this.wait(`the ${JSON.stringify(DELETE_WORKTREE)} confirmation`, async () => ((await confirm.isVisible()) ? true : undefined));
+      const text = (await confirm.allTextContents()).join('\n');
+      const losses = [...text.matchAll(/\b(\d+) files? (?:is|are) uncommitted\b/g)].map((match) => Number(match[1]));
+      const lossShown =
+        uncommittedFiles === 0
+          ? losses.length === 0 && NO_UNCOMMITTED_FILES.test(text)
+          : losses.length === 1 && losses[0] === uncommittedFiles && text.includes(UNRECOVERABLE);
+      if (!lossShown) {
+        throw new Error(
+          `deleteWorktree() did not answer the confirmation: it warns about ${losses.length === 0 ? 'no uncommitted files' : `${losses.join(', ')} uncommitted file(s)`}, but the scenario expected ${uncommittedFiles}. It says:\n${text}\n${await this.describe()}`,
+        );
+      }
+      const branch = confirm.getByRole('checkbox', { name: ALSO_DELETE_BRANCH });
+      if ((await branch.count()) > 0 && (await branch.isChecked())) throw new Error(`deleteWorktree() found ${JSON.stringify(await branch.textContent())} ticked before it chose anything.\n${await this.describe()}`);
+      const button = choice === 'keep' ? CANCEL : 'Delete';
+      await this.press('deleteWorktree()', button, confirm.getByRole('button', { name: button, exact: true }));
+      const outcome = await this.wait(choice === 'keep' ? 'the confirmation to close with the worktree still listed' : 'the worktree to leave the list', async () => {
+        const shown = await rows.allTextContents();
+        if (shown.some((entry) => entry.includes(DELETION_FAILED))) return { kind: 'failed' as const, shown };
+        if (await confirm.isVisible()) return undefined;
+        return shown.length === (choice === 'keep' ? 1 : 0) ? { kind: 'done' as const } : undefined;
+      });
+      if (outcome.kind === 'failed') throw new Error(`deleteWorktree() saw the deletion fail: ${JSON.stringify(outcome.shown)}\n${await this.describe()}`);
+    } finally {
+      if (await confirm.isVisible()) {
+        await this.page.keyboard.press('Escape');
+        await this.wait('the worktree confirmation to close', async () => ((await confirm.isVisible()) ? undefined : true));
+      }
+      await this.closeSettings('deleteWorktree()', settings);
+    }
   }
 
   async fork(): Promise<void> {
