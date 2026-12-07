@@ -584,7 +584,7 @@ describe('TowerTeardownOp', () => {
 
     expect(result.isError).toBeFalsy();
     expect(result.output).toContain(
-      `kept .tower/worktrees/${mission.worktree} (live agent: w1)`,
+      `kept ${join('.tower', 'worktrees', mission.worktree)} (live agent: w1)`,
     );
     expect(
       (await stat(join(repo, '.tower/worktrees', mission.worktree))).isDirectory(),
@@ -592,7 +592,7 @@ describe('TowerTeardownOp', () => {
 
     liveAgentTaskIds.length = 0;
     const settled = await run(ix.createInstance(TowerTeardownOp), {});
-    expect(settled.output).toContain(`removed .tower/worktrees/${mission.worktree}`);
+    expect(settled.output).toContain(`removed ${join('.tower', 'worktrees', mission.worktree)}`);
   });
 
   it('dry run reports the decisions and changes nothing', async () => {
@@ -609,7 +609,7 @@ describe('TowerTeardownOp', () => {
 
     expect(result.isError).toBeFalsy();
     expect(result.output).toContain('tower teardown (dry run');
-    expect(result.output).toContain(`would remove .tower/worktrees/${mission.worktree}`);
+    expect(result.output).toContain(`would remove ${join('.tower', 'worktrees', mission.worktree)}`);
     expect(
       (await stat(join(repo, '.tower/worktrees', mission.worktree))).isDirectory(),
     ).toBe(true);
@@ -628,7 +628,7 @@ describe('TowerTeardownOp', () => {
     const result = await run(ix.createInstance(TowerTeardownOp), { exclude: [mission.worktree] });
 
     expect(result.isError).toBeFalsy();
-    expect(result.output).toContain(`kept .tower/worktrees/${mission.worktree} (excluded)`);
+    expect(result.output).toContain(`kept ${join('.tower', 'worktrees', mission.worktree)} (excluded)`);
     expect(
       (await stat(join(repo, '.tower/worktrees', mission.worktree))).isDirectory(),
     ).toBe(true);
@@ -1361,7 +1361,7 @@ describe('tower status', () => {
       expect(refused.output).toContain('mid-turn');
     }
     const kept = await run(ix.createInstance(TowerTeardownOp), { force: true });
-    expect(kept.output).toContain(`kept .tower/worktrees/${mission.worktree} (live agent: w1)`);
+    expect(kept.output).toContain(`kept ${join('.tower', 'worktrees', mission.worktree)} (live agent: w1)`);
 
     for (const status of ['success', 'failed', 'aborted'] as const) {
       liveAgentTaskStatuses.set('agent-w1', status);
@@ -1379,7 +1379,7 @@ describe('tower status', () => {
     expect(merged.output).toContain(`merged ${mission.branch}`);
 
     const tornDown = await run(ix.createInstance(TowerTeardownOp), {});
-    expect(tornDown.output).toContain(`removed .tower/worktrees/${mission.worktree}`);
+    expect(tornDown.output).toContain(`removed ${join('.tower', 'worktrees', mission.worktree)}`);
   });
 
   it('computes independent mission gates with bounded parallelism and stable mission order', async () => {

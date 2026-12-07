@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { nodeShellCommand } from '@moonshot-ai/testkit/fixtures';
 import { describe, expect, it, test as base, vi } from 'vitest';
 import { call, finishWith, held, reply, say } from '@moonshot-ai/testkit/model';
 
@@ -93,12 +94,8 @@ import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
-function nodeCommand(source: string): string {
-  return `node -e ${JSON.stringify(source.replaceAll(/\s*\n\s*/g, ' '))}`;
-}
-
 function stdinScript(body: string): string {
-  return nodeCommand([
+  return nodeShellCommand([
     'let input = "";',
     'process.stdin.on("data", (chunk) => { input += chunk; });',
     'process.stdin.on("end", () => {',
@@ -438,7 +435,7 @@ describe('IExternalHooksRunnerService integration', () => {
         {
           event: 'PreToolUse',
           matcher: 'Bash',
-          command: nodeCommand('process.stderr.write("blocked-by-new-hook"); process.exit(2);'),
+          command: nodeShellCommand('process.stderr.write("blocked-by-new-hook"); process.exit(2);'),
           timeout: 5,
         },
       ];
@@ -478,7 +475,7 @@ describe('IExternalHooksRunnerService integration', () => {
     const engine = makeHookRunner([
       {
         event: 'Stop',
-        command: nodeCommand(
+        command: nodeShellCommand(
           'process.stdout.write(JSON.stringify({ hookSpecificOutput: { permissionDecision: "deny", permissionDecisionReason: "tests not written" } }));',
         ),
         timeout: 5,
@@ -878,7 +875,7 @@ describe('IExternalHooksRunnerService integration', () => {
                 ? [
                   {
                     event: 'Stop' as const,
-                    command: nodeCommand('process.stderr.write("loaded stop hook"); process.exit(2);'),
+                    command: nodeShellCommand('process.stderr.write("loaded stop hook"); process.exit(2);'),
                     timeout: 5,
                   },
                 ]
@@ -950,13 +947,13 @@ describe('IExternalHooksRunnerService integration', () => {
       {
         event: 'Notification',
         matcher: 'task_completed',
-        command: nodeCommand('process.stdout.write("notified");'),
+        command: nodeShellCommand('process.stdout.write("notified");'),
         timeout: 5,
       },
       {
         event: 'Notification',
         matcher: 'other_type',
-        command: nodeCommand('process.stdout.write("other");'),
+        command: nodeShellCommand('process.stdout.write("other");'),
         timeout: 5,
       },
     ]);
@@ -975,13 +972,13 @@ describe('IExternalHooksRunnerService integration', () => {
       {
         event: 'PostToolUse',
         matcher: 'Write',
-        command: nodeCommand('process.stdout.write("hook1");'),
+        command: nodeShellCommand('process.stdout.write("hook1");'),
         timeout: 5,
       },
       {
         event: 'PostToolUse',
         matcher: 'Write',
-        command: nodeCommand('process.stdout.write("hook2");'),
+        command: nodeShellCommand('process.stdout.write("hook2");'),
         timeout: 5,
       },
     ]);
@@ -1056,7 +1053,7 @@ describe('IExternalHooksRunnerService integration', () => {
       {
         event: 'PostToolUseFailure',
         matcher: 'Bash',
-        command: nodeCommand('process.stdout.write("failure_caught");'),
+        command: nodeShellCommand('process.stdout.write("failure_caught");'),
         timeout: 5,
       },
     ]);
@@ -1075,7 +1072,7 @@ describe('IExternalHooksRunnerService integration', () => {
     const engine = makeHookRunner([
       {
         event: 'UserPromptSubmit',
-        command: nodeCommand('process.stderr.write("no profanity"); process.exit(2);'),
+        command: nodeShellCommand('process.stderr.write("no profanity"); process.exit(2);'),
         timeout: 5,
       },
     ]);
@@ -1093,7 +1090,7 @@ describe('IExternalHooksRunnerService integration', () => {
     const engine = makeHookRunner([
       {
         event: 'StopFailure',
-        command: nodeCommand('process.stdout.write("error_logged");'),
+        command: nodeShellCommand('process.stdout.write("error_logged");'),
         timeout: 5,
       },
     ]);
@@ -1111,7 +1108,7 @@ describe('IExternalHooksRunnerService integration', () => {
       {
         event: 'SessionEnd',
         matcher: 'exit',
-        command: nodeCommand('process.stdout.write("goodbye");'),
+        command: nodeShellCommand('process.stdout.write("goodbye");'),
         timeout: 5,
       },
     ]);
@@ -1237,7 +1234,7 @@ describe('IExternalHooksRunnerService integration', () => {
     let ix: TestInstantiationService | undefined;
     try {
       const lifecycle = stubSessionLifecycle();
-      const command = nodeCommand(
+      const command = nodeShellCommand(
         'process.stdout.write(JSON.stringify({ hookSpecificOutput: { additionalContext: "project uses pnpm" } }));',
       );
       const reminded: unknown[] = [];
@@ -1353,7 +1350,7 @@ describe('IExternalHooksRunnerService integration', () => {
       {
         event: 'SubagentStart',
         matcher: 'coder',
-        command: nodeCommand('process.stdout.write("agent_starting");'),
+        command: nodeShellCommand('process.stdout.write("agent_starting");'),
         timeout: 5,
       },
     ]);
@@ -1372,7 +1369,7 @@ describe('IExternalHooksRunnerService integration', () => {
       {
         event: 'SubagentStop',
         matcher: 'coder',
-        command: nodeCommand('process.stdout.write("agent_done");'),
+        command: nodeShellCommand('process.stdout.write("agent_done");'),
         timeout: 5,
       },
     ]);
@@ -1391,13 +1388,13 @@ describe('IExternalHooksRunnerService integration', () => {
       {
         event: 'PreCompact',
         matcher: 'auto',
-        command: nodeCommand('process.stdout.write("pre_compact");'),
+        command: nodeShellCommand('process.stdout.write("pre_compact");'),
         timeout: 5,
       },
       {
         event: 'PostCompact',
         matcher: 'auto',
-        command: nodeCommand('process.stdout.write("post_compact");'),
+        command: nodeShellCommand('process.stdout.write("post_compact");'),
         timeout: 5,
       },
     ]);

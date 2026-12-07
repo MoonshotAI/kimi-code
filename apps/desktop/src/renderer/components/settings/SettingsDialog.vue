@@ -559,9 +559,6 @@ async function openRuntimeEnvironment(): Promise<void> {
 
 const onAppVersionClick = createRuntimeEnvironmentVersionTrigger(openRuntimeEnvironment);
 
-const coreRefText =
-  typeof __KIMI_CORE_REF__ === 'string' && __KIMI_CORE_REF__.trim() ? __KIMI_CORE_REF__ : '-';
-
 const daemonEndpoint = serverEndpointLabel();
 const copiedServerVersion = ref(false);
 const copiedServerAddress = ref(false);
@@ -1369,13 +1366,6 @@ defineExpose({ confirmDiscard });
                 <span class="hint">{{ t('settings.appVersionHint') }}</span>
               </span>
               <button class="rvalue app-version-trigger" type="button" @click="onAppVersionClick">{{ appVersionText }}</button>
-            </div>
-            <div v-if="desktopBridge" class="row">
-              <span class="rlabel">
-                {{ t('settings.coreRef') }}
-                <span class="hint">{{ t('settings.coreRefHint') }}</span>
-              </span>
-              <span class="rvalue">{{ coreRefText }}</span>
             </div>
             <div v-if="!desktopBridge" class="row">
               <span class="rlabel">

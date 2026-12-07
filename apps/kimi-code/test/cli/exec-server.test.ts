@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
@@ -97,9 +97,9 @@ describe('light entry import graph', () => {
     ]);
     expect(externals).not.toContain('@moonshot-ai/kimi-code-sdk');
     expect([...files].map((file) => file.slice(srcRoot.length + 1)).toSorted()).toEqual([
-      'cli/build-info.ts',
-      'cli/exec-server.ts',
-      'cli/version.ts',
+      join('cli', 'build-info.ts'),
+      join('cli', 'exec-server.ts'),
+      join('cli', 'version.ts'),
       'main.ts',
     ]);
   });
@@ -205,8 +205,9 @@ describe('exec-server stdio handshake (source entry)', () => {
     'answers initialize with the host version and a target-native environment, then exits 0 on stdin EOF',
     { timeout: 60_000 },
     async () => {
-      const tsxBin = resolve(appRoot, 'node_modules/.bin/tsx');
-      const result = await runExecServerHandshake(tsxBin, ['src/main.ts', 'exec-server']);
+      const result = await runExecServerHandshake(process.execPath, [
+        '--import', import.meta.resolve('tsx'), 'src/main.ts', 'exec-server',
+      ]);
 
       expect(result.initialize['id']).toBe(1);
       const initializeResult = result.initialize['result'] as {

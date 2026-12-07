@@ -407,8 +407,6 @@ export default {
   serverAddress: 'Server address',
   serverAddressHint: 'The address of the connected server',
   serverVersionHint: 'The version of the connected service',
-  coreRef: 'Built-in server version',
-  coreRefHint: 'Branch and commit of the core repo the built-in server runs from',
   copyServerVersion: 'Copy server version',
   copyServerAddress: 'Copy server address',
   copied: 'Copied',
