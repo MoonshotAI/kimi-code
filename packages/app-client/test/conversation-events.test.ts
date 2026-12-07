@@ -160,6 +160,7 @@ async function boot(opts: { deferPages?: boolean; sessionIds?: string[]; promptP
     getSession: vi.fn(async (id: string) => ({ ...session(id) })),
     submitPrompt,
     getSessionGoal: vi.fn(async () => null),
+    getSessionGoalQueue: vi.fn<KimiWebApi['getSessionGoalQueue']>(() => Promise.resolve([])),
     getSessionWarnings,
     getGitStatus,
     listSkills,
