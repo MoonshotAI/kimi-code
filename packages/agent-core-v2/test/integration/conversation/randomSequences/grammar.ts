@@ -116,7 +116,6 @@ const BACKGROUND_CALL = 'background';
 const BASH_TOOL = 'Bash';
 const PLAN_TEXT = '# Plan\n\n1. Check the shapes.\n2. Summarize them.\n';
 export const SELECT_CALL = 'select';
-export const TIMED_CRASH_CALL = `${TIMED_PREFIX}${CRASHING_SHAPE}`;
 const SIGNING_PROVIDERS: ReadonlySet<SequenceProvider> = new Set<SequenceProvider>(['anthropic', 'openai_responses', 'google-genai']);
 
 export type McpChange = 'add' | 'update' | 'remove';
@@ -234,12 +233,6 @@ function mcpEvents(): fc.Arbitrary<SequenceCommand> {
   );
 }
 
-function mayThrowTimedTool(plan: ReplyPlan, stopped: boolean): boolean {
-  const shapes = plan.toolSteps.flat();
-  if (shapes.includes(TIMED_CRASH_CALL)) return true;
-  return (stopped || plan.answers.includes('stop')) && shapes.some((shape) => shape === MCP_CALL || shape === NEWEST_MCP_CALL);
-}
-
 async function runTurn(state: SequenceState, conversation: Conversation, plan: ReplyPlan, kind: TurnKind, step: string): Promise<void> {
   const turn = state.nextTurn;
   state.nextTurn += 1;
@@ -248,7 +241,6 @@ async function runTurn(state: SequenceState, conversation: Conversation, plan: R
   const stops = conversation.stops;
   const script = { turn, text, steps: stepsOf(turn, plan, state), answers: plan.answers };
   state.backgroundCalls += backgroundCallsIn(plan);
-  if (mayThrowTimedTool(plan, false)) conversation.noteTimedToolMayThrow();
   if (kind === 'skill') await conversation.activateSkill(script);
   else await conversation.prompt(script, kind === 'image');
   state.turnPrompts.push(text);
@@ -503,7 +495,6 @@ export class InterruptedPromptCommand implements SequenceCommand {
     const index = this.heldStep(steps);
     const retriedCalls = this.hold.interruption === 'steer' && index === retriedToolCallStep(this.plan, steps) ? callIdsOf(steps[index]!) : [];
     steps[index] = held(holdName, steps[index]!, this.hold.partial ? 1 : 0);
-    if (mayThrowTimedTool(this.plan, this.hold.interruption === 'stop')) conversation.noteTimedToolMayThrow();
     await conversation.prompt({ turn, text, steps, answers: this.plan.answers });
     state.turnPrompts.push(text);
     state.backgroundCalls += backgroundCallsIn(this.plan);
