@@ -46,7 +46,6 @@ import { breakpointFindings } from './anthropicBreakpoints';
 import {
   GEMINI_MOVES_TEXT_BEFORE_RESULTS,
   KNOWN_BUGS,
-  THROWN_TOOL_GAINS_WALL_TIME,
   UNDO_DROPS_SETTLED_TOOLS,
   UNDO_KEEPS_TURN_REMINDERS,
   type KnownBug,
@@ -151,9 +150,6 @@ export interface TurnScript {
 }
 
 const RESUMED_AGENT_BREAKS = 'The agent resumed from the wire breaks the prompt cache that the live agent keeps:';
-const TOOL_ERROR_STATUS = '<system>ERROR: Tool execution failed.</system>';
-const WALL_TIME_GAINED_BREAK = `the agent resumed from the wire adds a wall time to the error result of a timed tool that threw (${THROWN_TOOL_GAINS_WALL_TIME.issue} ${THROWN_TOOL_GAINS_WALL_TIME.title})`;
-export const WALL_TIME_ON_RESUMED_ERROR = /changed from …[^…]*"<system>ERROR: Tool execution failed\.<\/system>\\n… to …[^…]*"Wall time: \d+\.\d{3} seconds\\n<system>ERROR: Tool ex…/;
 const SETTLED_TOOLS_LOST_BREAK = `the agent resumed from the wire works out its tool list again and sends another one (${UNDO_DROPS_SETTLED_TOOLS.issue} ${UNDO_DROPS_SETTLED_TOOLS.title})`;
 const UNDO_BREAK = 'undo removes the last turn from the history';
 const RESULTS_MERGE_BREAK = `the next user message merges into the tool results the request ended with and goes first (${GEMINI_MOVES_TEXT_BEFORE_RESULTS.issue} ${GEMINI_MOVES_TEXT_BEFORE_RESULTS.title})`;
@@ -508,7 +504,6 @@ export class Conversation {
   private readonly thinkingSent = new Map<string, string>();
   private readonly turnsSettlingTools: boolean[] = [];
   private settledToolsUndone = false;
-  private timedToolMayHaveThrown = false;
 
   private constructor(
     readonly model: FakeModel,
@@ -848,19 +843,6 @@ export class Conversation {
     return this.agent.get(IAgentLoopService);
   }
 
-  noteTimedToolMayThrow(): void {
-    this.timedToolMayHaveThrown = true;
-  }
-
-  private expectWallTimeGainedOnResume(): void {
-    const since = this.model.requests().length;
-    const models = new Set(this.model.promptCache().flatMap((entry) => (entry.model === undefined ? [] : [entry.model])));
-    for (const model of models) {
-      const kept = this.lastMainRequest(model)?.view.messages.find((message) => message.callId !== undefined && message.text.includes(TOOL_ERROR_STATUS))?.callId;
-      if (kept !== undefined) this.pendingBreaks.push({ reason: WALL_TIME_GAINED_BREAK, part: 'history', kept, since, sentTo: new Set([model]), declaredFor: new Set() });
-    }
-  }
-
   private expectSettledToolsLost(liveTools: readonly ToolDescription[]): void {
     const resumedTools = this.loop().baselineTools();
     const announces = this.agent.get(IAgentToolSelectService).enabled();
@@ -883,11 +865,6 @@ export class Conversation {
       if (!found.startsWith(RESUMED_AGENT_BREAKS)) throw error;
       if (this.settledToolsUndone && this.excludes(UNDO_DROPS_SETTLED_TOOLS) && /keeps: tools\[|tools_added/.test(found)) {
         this.log.push(`  ${found.slice(0, 300)}; not reported because of ${UNDO_DROPS_SETTLED_TOOLS.issue}: an undo dropped the tool list its turn settled`);
-        return;
-      }
-      if (this.timedToolMayHaveThrown && this.excludes(THROWN_TOOL_GAINS_WALL_TIME) && WALL_TIME_ON_RESUMED_ERROR.test(found)) {
-        this.expectWallTimeGainedOnResume();
-        this.log.push(`  ${found.slice(0, 300)}; not reported because of ${THROWN_TOOL_GAINS_WALL_TIME.issue} ${THROWN_TOOL_GAINS_WALL_TIME.title}`);
         return;
       }
       if (running > 0 && found.endsWith(RESUMED_AGENT_COMPACTED)) {
