@@ -53,6 +53,7 @@
 | [`plan/`](scenarios/plan/README.md) | 批准、修改、拒绝计划和选方案的结果跟用户的选择一致，计划模式该关就关、该留就留 |
 | [`question/`](scenarios/question/README.md) | 模型提问时用户的回答原样交给模型 |
 | [`sessions/`](scenarios/sessions/README.md) | 对一个会话的操作不影响其他会话 |
+| [`shell-mode/`](scenarios/shell-mode/README.md) | TUI 里用 `!` 运行的命令在工作区里执行，命令和输出随下一条消息到达模型，重启后还在 |
 | [`shell/`](scenarios/shell/README.md) | 命令只跑一次、输出和退出码交给模型，后台命令跑完会报告 |
 | [`sidebar/`](scenarios/sidebar/README.md) | 侧栏整理换了 Web 地址也还在 |
 | [`terminal-panel/`](scenarios/terminal-panel/README.md) | Desktop 终端面板里的命令在工作区里跑，关掉还在跑程序的终端前先问，引用进消息的终端输出送到模型 |

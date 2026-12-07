@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import type { BrowserContext, Page } from '@playwright/test';
 
-import type { ApprovalExpectation, ApproveOptions, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalState, KimiAccount, PermissionMode, PlanModeState, ReopenState, SessionBadge, SurfaceDriver, TaskExpectation, TodoItem, ToolExpectation, TurnChanges } from '../support/verbs';
+import type { ApprovalExpectation, ApproveOptions, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalState, KimiAccount, PermissionMode, PlanModeState, ReopenState, ReplyFeedback, ReplyRating, SessionBadge, SurfaceDriver, TaskExpectation, TodoItem, ToolExpectation, TurnChanges } from '../support/verbs';
 import { RendererSurface, WELCOME_DIALOG, type MenuPage } from './renderer';
 
 const TRUST_DIALOG = 'Trust this project';
@@ -91,6 +91,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   sendFeedback(text: string, options: FeedbackOptions = {}): Promise<void> {
     return this.window().sendFeedback(text, options);
+  }
+
+  rateReply(reply: string, rating: ReplyRating, feedback?: ReplyFeedback): Promise<void> {
+    return this.window().rateReply(reply, rating, feedback);
   }
 
   send(text: string): Promise<void> {

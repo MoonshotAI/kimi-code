@@ -45,6 +45,9 @@ import {
   type FileChange,
   type GitChanges,
   type GitFileStatus,
+  type ReplyFeedback,
+  type ReplyFeedbackReason,
+  type ReplyRating,
   type TurnChanges,
 } from '../support/verbs';
 
@@ -278,6 +281,24 @@ const FEEDBACK_DESCRIPTION = 'Description';
 const FEEDBACK_CONVERSATION = 'Submit this conversation';
 const SUBMIT_FEEDBACK = 'Submit';
 const FEEDBACK_RECEIPT = /Feedback submitted · ID \d+/;
+const RATE_UP = 'Good response';
+const RATE_DOWN = 'Poor response';
+const UNDO_RATE_UP = 'Remove like';
+const UNDO_RATE_DOWN = 'Remove dislike';
+const RATING_BUTTON = /^(?:Good response|Poor response|Remove like|Remove dislike)$/;
+const REPLY_FEEDBACK_DIALOG = 'What could be better?';
+const REPLY_FEEDBACK_DETAILS = 'Additional details';
+const REPLY_FEEDBACK_CONVERSATION = 'Also submit this conversation';
+const REPLY_FEEDBACK_FAILED = 'Couldn’t submit feedback, please try again';
+const RATING_FAILED = /Couldn’t (?:save|remove) your rating|The feedback service denied access/;
+const REPLY_FEEDBACK_REASONS: Readonly<Record<ReplyFeedbackReason, string>> = {
+  incorrect: 'Incorrect or incomplete',
+  missed_instructions: "Didn't follow instructions",
+  off_topic: 'Off-topic or out of scope',
+  lost_context: 'Lost context',
+  slow: 'Slow or stuck',
+  other: 'Other',
+};
 const CANCEL = 'Cancel';
 
 export type MenuPage = () => Promise<Page>;
@@ -2428,6 +2449,84 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     if (outcome === 'failed') {
       throw new Error(`sendFeedback() submitted the feedback, but the dialog says it failed: ${JSON.stringify((await failure.allTextContents()).join(' '))}\n${await this.describe()}`);
     }
+  }
+
+  async rateReply(reply: string, rating: ReplyRating, feedback?: ReplyFeedback): Promise<void> {
+    const verb = `rateReply(${JSON.stringify(reply)}, ${JSON.stringify(rating)})`;
+    if (!(await this.idle())) throw new Error(`${verb} needs an idle product: a reply gets its rating buttons only after its turn ends.\n${await this.describe()}`);
+    const rows = this.conversation()
+      .locator(`:scope > ${ROW}`)
+      .filter({ hasText: containing(reply) })
+      .filter({ has: this.page.getByRole('button', { name: RATING_BUTTON }) });
+    const found = await this.wait(`the reply ${JSON.stringify(reply)} to show its rating buttons`, async () => {
+      const count = await rows.count();
+      return count > 0 ? count : undefined;
+    });
+    if (found > 1) throw new Error(`${verb} found ${found} replies that say ${JSON.stringify(reply)}; rate a reply whose text is unique.\n${await this.describe()}`);
+    const row = rows.first();
+    const button = (name: string): Locator => row.getByRole('button', { name, exact: true });
+    const settledButton = async (name: string): Promise<boolean> => (await button(name).count()) === 1 && (await button(name).isEnabled());
+    const failures = this.notices(RATING_FAILED);
+    const failed = async (): Promise<string | undefined> => ((await failures.count()) > 0 ? squashed((await failures.allTextContents()).join(' ')) : undefined);
+    if (rating === 'none') {
+      const undo = (await button(UNDO_RATE_UP).count()) > 0 ? UNDO_RATE_UP : (await button(UNDO_RATE_DOWN).count()) > 0 ? UNDO_RATE_DOWN : undefined;
+      if (undo === undefined) throw new Error(`${verb} found no rating on this reply to remove.\n${await this.describe()}`);
+      await this.press(verb, `the ${JSON.stringify(undo)} button`, button(undo));
+      const outcome = await this.wait('both rating buttons to come back', async () => (await failed()) ?? ((await settledButton(RATE_UP)) && (await settledButton(RATE_DOWN)) ? true : undefined));
+      if (outcome !== true) throw new Error(`${verb} pressed ${JSON.stringify(undo)}, but the product says: ${JSON.stringify(outcome)}\n${await this.describe()}`);
+      return;
+    }
+    if ((await button(RATE_UP).count()) === 0 || (await button(RATE_DOWN).count()) === 0) {
+      throw new Error(`${verb} found the reply already rated; remove the rating with rateReply(reply, 'none') first.\n${await this.describe()}`);
+    }
+    const signIn = this.page.getByRole('dialog', { name: SIGN_IN_DIALOG, exact: true });
+    const dialog = this.page.getByRole('dialog', { name: REPLY_FEEDBACK_DIALOG, exact: true });
+    const pressedAs = rating === 'up' ? UNDO_RATE_UP : UNDO_RATE_DOWN;
+    const rated = async (): Promise<boolean> => (await settledButton(pressedAs)) && (await button(pressedAs).getAttribute('aria-pressed')) === 'true';
+    await this.press(verb, `the ${JSON.stringify(rating === 'up' ? RATE_UP : RATE_DOWN)} button`, button(rating === 'up' ? RATE_UP : RATE_DOWN));
+    const opened = await this.wait(rating === 'up' ? 'the reply to show it is liked' : `the ${JSON.stringify(REPLY_FEEDBACK_DIALOG)} dialog to open`, async () => {
+      if (await signIn.isVisible()) return 'sign-in' as const;
+      const failure = await failed();
+      if (failure !== undefined) return failure;
+      if (rating === 'down') return (await dialog.isVisible()) ? ('rated' as const) : undefined;
+      return (await rated()) ? ('rated' as const) : undefined;
+    });
+    if (opened === 'sign-in') throw new Error(`${verb} pressed the rating button, but the product asked the user to sign in first; call signIn() before.\n${await this.describe()}`);
+    if (opened !== 'rated') throw new Error(`${verb} pressed the rating button, but the product says: ${JSON.stringify(opened)}\n${await this.describe()}`);
+    if (rating === 'down') await this.answerReplyFeedback(verb, dialog, feedback);
+    const outcome = await this.wait('the reply to show it is disliked', async () => (await failed()) ?? ((await rated()) ? true : undefined));
+    if (outcome !== true) throw new Error(`${verb} rated the reply, but the product says: ${JSON.stringify(outcome)}\n${await this.describe()}`);
+  }
+
+  private async answerReplyFeedback(verb: string, dialog: Locator, feedback: ReplyFeedback | undefined): Promise<void> {
+    if (feedback === undefined) {
+      await this.page.keyboard.press('Escape');
+      await this.wait(`the ${JSON.stringify(REPLY_FEEDBACK_DIALOG)} dialog to close`, async () => ((await dialog.isVisible()) ? undefined : true));
+      return;
+    }
+    for (const reason of feedback.reasons) {
+      const pill = dialog.getByRole('button', { name: REPLY_FEEDBACK_REASONS[reason], exact: true });
+      await this.press(verb, `the reason ${JSON.stringify(REPLY_FEEDBACK_REASONS[reason])}`, pill);
+      await this.wait(`the reason ${JSON.stringify(REPLY_FEEDBACK_REASONS[reason])} to be picked`, async () => ((await pill.getAttribute('aria-pressed')) === 'true' ? true : undefined));
+    }
+    if (feedback.text !== undefined) await this.fill(verb, `the ${JSON.stringify(REPLY_FEEDBACK_DETAILS)} box`, dialog.getByRole('textbox', { name: REPLY_FEEDBACK_DETAILS, exact: true }), feedback.text);
+    const conversation = dialog.getByRole('checkbox', { name: REPLY_FEEDBACK_CONVERSATION, exact: true });
+    if (await conversation.isChecked({ timeout: TIMEOUTS.wait })) {
+      throw new Error(`${verb} found ${JSON.stringify(REPLY_FEEDBACK_CONVERSATION)} ticked before the user chose it; the conversation must only go out when the user opts in.\n${await this.describe()}`);
+    }
+    if (feedback.conversation === true) {
+      await this.press(verb, `the ${JSON.stringify(REPLY_FEEDBACK_CONVERSATION)} option`, dialog.getByText(REPLY_FEEDBACK_CONVERSATION, { exact: true }));
+      await this.wait(`${JSON.stringify(REPLY_FEEDBACK_CONVERSATION)} to be ticked`, async () => ((await conversation.isChecked()) ? true : undefined));
+    }
+    const receipts = this.notices(FEEDBACK_RECEIPT);
+    const earlier = await receipts.count();
+    const failures = this.notices(REPLY_FEEDBACK_FAILED);
+    await this.press(verb, `the ${JSON.stringify(SUBMIT_FEEDBACK)} button`, dialog.getByRole('button', { name: SUBMIT_FEEDBACK, exact: true }));
+    const outcome = await this.wait('the feedback dialog to close and a receipt with the feedback ID to show', async () => {
+      if ((await failures.count()) > 0) return 'failed' as const;
+      return !(await dialog.isVisible()) && (await receipts.count()) > earlier ? ('submitted' as const) : undefined;
+    });
+    if (outcome === 'failed') throw new Error(`${verb} submitted the details, but the product says ${JSON.stringify(REPLY_FEEDBACK_FAILED)}.\n${await this.describe()}`);
   }
 
   async sendWithoutServer(text: string): Promise<void> {

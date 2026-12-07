@@ -159,7 +159,8 @@ const WORKTREE_KEEP = 'Keep it';
 const WORKTREE_DELETE = 'Delete worktree';
 const DONE_MARK = '●';
 const FAILED_MARK = '✗';
-const TRANSCRIPT_MARKS = [USER_MARK, DONE_MARK, FAILED_MARK] as const;
+const SHELL_MARK = '$';
+const TRANSCRIPT_MARKS = [USER_MARK, DONE_MARK, FAILED_MARK, SHELL_MARK] as const;
 const ENTRY_INDENT = ' ';
 
 const APPROVAL_HINT = '↵ confirm';
@@ -167,6 +168,10 @@ const APPROVAL_RULE = /^─+$/;
 const EDITOR_TOP = /^╭─+╮$/;
 const EDITOR_PROMPT = '│ >';
 const EDITOR_BOTTOM = /^╰─+╯$/;
+const SHELL_MODE_TOP = /^╭ ! shell mode ─+╮$/;
+const SHELL_MODE_KEY = '!';
+const SHELL_RUNNING_HINT = '(ctrl+b to run in background)';
+const SHELL_OUTPUT_INDENT = '   ';
 const IMAGE_PLACEHOLDER = /^\[image #\d+ \(\d+×\d+\)\]$/;
 const UNDO_PICKER = 'Enter select · Esc cancel';
 const UNDO_FAILED = 'Failed to undo:';
@@ -840,6 +845,41 @@ function latestTurn(screen: Screen): Block[] {
   return blocks.slice(blocks.findLastIndex((block) => block.mark === USER_MARK) + 1);
 }
 
+interface ShellRun {
+  readonly output: readonly string[];
+  readonly running: boolean;
+}
+
+function shellRuns(screen: Screen, command: string): ShellRun[] {
+  const rows = screen.transcript;
+  return rows.flatMap((row, index) => {
+    if (row.trimEnd() !== `${ENTRY_INDENT}${SHELL_MARK} ${command}`) return [];
+    const below = rows.slice(index + 1);
+    const end = below.findIndex((next) => next.trim() !== '' && !next.startsWith(SHELL_OUTPUT_INDENT));
+    const output = (end < 0 ? below : below.slice(0, end)).map((next) => next.trim());
+    while (output.at(-1) === '') output.pop();
+    return [{ output, running: output.includes(SHELL_RUNNING_HINT) }];
+  });
+}
+
+function shellModeText(screen: Screen): string | undefined {
+  const lines = screen.viewport.map((row) => row.trim());
+  const top = lines.findLastIndex((line) => SHELL_MODE_TOP.test(line));
+  const bottom = lines.findIndex((line, index) => index > top && EDITOR_BOTTOM.test(line));
+  if (top < 0 || bottom < 0) return undefined;
+  return lines
+    .slice(top + 1, bottom)
+    .map((line, index) =>
+      line
+        .replace(/^│/, '')
+        .replace(/│$/, '')
+        .replace(index === 0 ? /^ ! ?/ : /^ {1,3}/, '')
+        .trimEnd(),
+    )
+    .join('\n')
+    .trimEnd();
+}
+
 function startsEntry(row: string): boolean {
   return TRANSCRIPT_MARKS.some((mark) => row.startsWith(`${ENTRY_INDENT}${mark} `));
 }
@@ -1215,7 +1255,7 @@ function toolHead({ name, target, status }: TargetedToolExpectation): string {
 }
 
 function toolStatus(block: Block): ToolStatus | undefined {
-  if (block.mark === USER_MARK) return undefined;
+  if (block.mark === USER_MARK || block.mark === SHELL_MARK) return undefined;
   if (block.mark === DONE_MARK) return UNFINISHED_TOOL.test(block.head) ? 'running' : 'done';
   return squash(block.text).includes(squash(REJECTION_NOTICE)) ? 'rejected' : 'failed';
 }
@@ -2093,6 +2133,41 @@ class TuiDriver implements SurfaceDriver<'tui'> {
 
   exit(): Promise<void> {
     return this.leave('exit()');
+  }
+
+  async runShell(command: string): Promise<void> {
+    const screen = await this.readPainted();
+    if (!this.turnOver(screen)) {
+      throw this.failure('runShell() needs an idle product, but a turn is running, a message is queued or an approval is pending.', screen);
+    }
+    this.assertEmptyInput('runShell()', screen);
+    this.write(SHELL_MODE_KEY);
+    await this.wait('the input box to switch to shell mode', (current) => (shellModeText(current) === '' ? true : undefined));
+    this.write(paste(command));
+    await this.wait(`the shell mode input box to hold ${JSON.stringify(command)}`, (current) => (shellModeText(current) === command ? true : undefined));
+    const before = await this.read();
+    this.write(KEYS.enter);
+    await this.wait(`the command ${JSON.stringify(command)} to run and finish`, (current) =>
+      this.appeared(before, current, (shown) => shellRuns(shown, command).length) && shellRuns(current, command).at(-1)?.running === false && !showsActivity(current) && current.input === 'editor' ? true : undefined,
+    );
+    this.recalled = undefined;
+  }
+
+  async expectShellOutput(command: string, line: string): Promise<void> {
+    if (this.fullscreen) {
+      await this.inExpandedView(() => this.checkShellOutput(command, line));
+      return;
+    }
+    await this.checkShellOutput(command, line);
+  }
+
+  private async checkShellOutput(command: string, line: string): Promise<void> {
+    const latest = (screen: Screen): ShellRun | undefined => shellRuns(screen, command).at(-1);
+    const settled = await this.settleConversation(`the output of ${JSON.stringify(command)} to show ${JSON.stringify(line)}`, (screen) => (latest(screen)?.output.includes(line) === true ? true : undefined));
+    if ('found' in settled) return;
+    const run = latest(settled.over);
+    const got = run === undefined ? `the conversation shows no shell command ${JSON.stringify(command)}` : `its output shows:\n${run.output.join('\n')}`;
+    throw this.failure(`expectShellOutput() found no line ${JSON.stringify(line)} in the output of ${JSON.stringify(command)}: ${got}`, settled.over);
   }
 
   async expectTerminalRestored(): Promise<void> {

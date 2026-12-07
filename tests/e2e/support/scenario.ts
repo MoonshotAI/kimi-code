@@ -252,7 +252,7 @@ async function readIfPresent(path: string): Promise<string | undefined> {
   }
 }
 
-function promptCheck(verb: 'send' | 'mention' | 'attach' | 'pasteImage' | 'queue' | 'steer' | 'openSession' | 'searchSession' | 'btw' | 'startGoal' | 'quoteTerminalOutput'): (text: string) => void {
+function promptCheck(verb: 'send' | 'mention' | 'attach' | 'pasteImage' | 'queue' | 'steer' | 'openSession' | 'searchSession' | 'btw' | 'startGoal' | 'quoteTerminalOutput' | 'rateReply'): (text: string) => void {
   return (text) => {
     const lines = text.split('\n');
     if (verb === 'send' && lines.length > 1) {
@@ -301,7 +301,7 @@ function assertToolExpectation(expectation: ToolExpectation): void {
   }
 }
 
-function lineCheck(verb: 'expectError' | 'expectAbsent' | 'rejectWithFeedback' | 'revisePlan' | 'expectPlanReview' | 'approvePlan' | 'answer' | 'answerOther' | 'switchModel' | 'setSubagentModel' | 'installPlugin' | 'setPluginEnabled' | 'uninstallPlugin' | 'btw' | 'searchSession' | 'runInTerminal' | 'expectTerminal' | 'quoteTerminalOutput'): (text: string) => void {
+function lineCheck(verb: 'expectError' | 'expectAbsent' | 'rejectWithFeedback' | 'revisePlan' | 'expectPlanReview' | 'approvePlan' | 'answer' | 'answerOther' | 'switchModel' | 'setSubagentModel' | 'installPlugin' | 'setPluginEnabled' | 'uninstallPlugin' | 'btw' | 'searchSession' | 'runInTerminal' | 'expectTerminal' | 'quoteTerminalOutput' | 'runShell' | 'expectShellOutput'): (text: string) => void {
   return (text) => {
     if (!/^[ -~]+$/.test(text) || text !== text.trim()) {
       throw new Error(`${verb}() takes one line of printable ASCII without surrounding spaces, got ${JSON.stringify(text)}`);
@@ -426,6 +426,15 @@ function assertWorkspaceDirectory(path: string): void {
 }
 
 const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => void } = {
+  rateReply: (reply, rating, feedback) => {
+    promptCheck('rateReply')(reply);
+    if (feedback === undefined) return;
+    if (rating !== 'down') throw new Error(`rateReply() takes reasons and details only for a 'down' rating; the product asks for them only when the user dislikes a reply, got ${JSON.stringify(rating)}`);
+    if (feedback.reasons.length === 0 || new Set(feedback.reasons).size !== feedback.reasons.length) {
+      throw new Error(`rateReply() needs one or more distinct reasons: the product does not submit details without a reason, got ${JSON.stringify(feedback.reasons)}`);
+    }
+    if (feedback.text !== undefined) promptCheck('rateReply')(feedback.text);
+  },
   send: promptCheck('send'),
   pasteImage: assertPastedImage,
   mention: (path, text) => {
@@ -455,6 +464,11 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
   expectTodos: assertTodos,
   runInTerminal: lineCheck('runInTerminal'),
   expectTerminal: lineCheck('expectTerminal'),
+  runShell: lineCheck('runShell'),
+  expectShellOutput: (command, line) => {
+    lineCheck('expectShellOutput')(command);
+    lineCheck('expectShellOutput')(line);
+  },
   quoteTerminalOutput: (line, text) => {
     lineCheck('quoteTerminalOutput')(line);
     promptCheck('quoteTerminalOutput')(text);

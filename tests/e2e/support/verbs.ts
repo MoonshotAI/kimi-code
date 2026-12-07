@@ -108,6 +108,11 @@ const ONLY_DESKTOP_HAS_A_TERMINAL_PANEL = {
   acp: 'An ACP editor brings its own terminal; ACP has no request that opens a terminal panel in the agent.',
   web: 'The web UI has no terminal panel: it opens a shell only through the Desktop bridge.',
 };
+const ONLY_THE_TERMINAL_UI_HAS_SHELL_MODE = {
+  acp: 'An ACP editor draws its own input box; ACP has no request that runs a user shell command in the conversation.',
+  desktop: 'The Desktop message input has no shell mode; the user runs commands in the terminal panel, which stays out of the conversation until quoted.',
+  web: 'The web message input has no shell mode and the web UI cannot start a shell.',
+};
 const ONLY_DESKTOP_HAS_A_BROWSER = 'Only the Desktop app has a built-in browser that agents control, and only its settings have a Browser page that turns that control off.';
 const SERVER_STOPS_APART_ONLY_ON_THE_WEB = {
   tui: 'The terminal UI runs the engine in its own process; stopping it closes the conversation too.',
@@ -117,6 +122,10 @@ const SERVER_STOPS_APART_ONLY_ON_THE_WEB = {
 const FEEDBACK_IN_A_DIALOG = {
   tui: 'The driver does not drive the panel the terminal UI opens for /feedback yet.',
   acp: 'ACP has no request that sends feedback; an editor leaves feedback to the agent it starts.',
+};
+const RATINGS_UNDER_REPLIES = {
+  tui: 'The terminal UI has no buttons to rate one reply; it only asks now and then how the whole session went.',
+  acp: 'ACP has no request that rates a reply; an editor draws its own conversation.',
 };
 const PROVIDERS_IN_SETTINGS = {
   tui: 'The terminal UI adds a provider only from a catalog, its built-in list of known providers or an api.json registry; it has no form where the user types the address and the models of a provider.',
@@ -236,6 +245,8 @@ export const VERBS = {
   expectTerminal: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_TERMINAL_PANEL, checksInterface: true },
   closeTerminal: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_TERMINAL_PANEL, checksInterface: false },
   quoteTerminalOutput: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_TERMINAL_PANEL, checksInterface: false },
+  runShell: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_HAS_SHELL_MODE, checksInterface: false },
+  expectShellOutput: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_HAS_SHELL_MODE, checksInterface: true },
   setPlanMode: { on: SURFACES, checksInterface: false },
   btw: { on: ['tui', 'desktop', 'web'], absentBecause: NO_SIDE_QUESTION_OVER_ACP, checksInterface: false },
   startGoal: { on: ['tui', 'desktop', 'web'], absentBecause: NO_GOAL_OVER_ACP, checksInterface: false },
@@ -251,6 +262,7 @@ export const VERBS = {
   signIn: { on: SURFACES, checksInterface: false },
   signOut: { on: SURFACES, checksInterface: false },
   sendFeedback: { on: ['desktop', 'web'], absentBecause: FEEDBACK_IN_A_DIALOG, checksInterface: true },
+  rateReply: { on: ['desktop', 'web'], absentBecause: RATINGS_UNDER_REPLIES, checksInterface: true },
 } as const satisfies Readonly<Record<string, VerbSpec>>;
 
 export type Verb = keyof typeof VERBS;
@@ -570,6 +582,8 @@ interface VerbSignatures {
   answerUpload(choice: 'allow' | 'deny', file: string): Promise<void>;
   runInTerminal(command: string): Promise<void>;
   expectTerminal(line: string): Promise<void>;
+  runShell(command: string): Promise<void>;
+  expectShellOutput(command: string, line: string): Promise<void>;
   closeTerminal(answer?: TerminalCloseAnswer): Promise<void>;
   quoteTerminalOutput(line: string, text: string): Promise<void>;
   setPlanMode(state: PlanModeState): Promise<void>;
@@ -587,6 +601,7 @@ interface VerbSignatures {
   signIn(): Promise<void>;
   signOut(): Promise<void>;
   sendFeedback(text: string, options?: FeedbackOptions): Promise<void>;
+  rateReply(reply: string, rating: ReplyRating, feedback?: ReplyFeedback): Promise<void>;
 }
 
 export type Actions = { readonly [Name in Verb]: VerbSignatures[Name] };
@@ -645,6 +660,16 @@ export interface EditorMcpServer {
 }
 
 export interface FeedbackOptions {
+  readonly conversation?: boolean;
+}
+
+export type ReplyRating = 'up' | 'down' | 'none';
+
+export type ReplyFeedbackReason = 'incorrect' | 'missed_instructions' | 'off_topic' | 'lost_context' | 'slow' | 'other';
+
+export interface ReplyFeedback {
+  readonly reasons: readonly ReplyFeedbackReason[];
+  readonly text?: string;
   readonly conversation?: boolean;
 }
 

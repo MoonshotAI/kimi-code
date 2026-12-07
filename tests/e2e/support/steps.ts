@@ -146,6 +146,8 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   expectGoal: (state) => GOAL_STATE_STEPS[state],
   runInTerminal: (command) => `用户在终端面板里运行${quote(command)}`,
   expectTerminal: (line) => `检查终端面板里有一行${quote(line)}`,
+  runShell: (command) => `用户在输入框里按 ! 进入 shell 模式，运行${quote(command)}`,
+  expectShellOutput: (command, line) => `检查对话里${quote(command)}的输出有一行${quote(line)}`,
   closeTerminal: (answer) => (answer === undefined ? '用户关掉当前的终端标签，产品不问就关掉' : answer === 'cancel' ? '用户关当前的终端标签，产品问要不要结束正在跑的程序，用户点「Cancel」，标签还在' : '用户关当前的终端标签，产品问要不要结束正在跑的程序，用户点「Terminate and close」'),
   quoteTerminalOutput: (line, text) => `用户选中终端里的${quote(line)}，点「Add to chat」，接着输入${quote(text)}发送`,
   expectTodos: (todos) => (todos.length === 0 ? '检查没有待办清单' : `检查待办清单依次是${todos.map(({ title, status }) => `${quote(title)}（${TODO_STATUS_WORDS[status]}）`).join('、')}`),
@@ -157,6 +159,13 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   sendWithoutServer: (text) => `用户发送${quote(text)}，提示连不上服务，消息没有发出、文字回到输入框`,
   signIn: () => '用户登录 Kimi 账号，在产品打开的授权页里同意',
   signOut: () => '用户退出 Kimi 账号',
+  rateReply: (reply, rating, feedback) => {
+    if (rating === 'none') return `用户撤销对回复${quote(reply)}的评价`;
+    if (rating === 'up') return `用户给回复${quote(reply)}点赞`;
+    if (feedback === undefined) return `用户给回复${quote(reply)}点踩，不填原因就关掉弹窗`;
+    const text = feedback.text === undefined ? '' : `，写下${quote(feedback.text)}`;
+    return `用户给回复${quote(reply)}点踩，选原因 ${feedback.reasons.join('、')}${text}，${feedback.conversation === true ? '勾选附上这段对话' : '不附对话'}并提交`;
+  },
   sendFeedback: (text, options) => `用户用 /feedback 提交反馈${quote(text)}，${options?.conversation === true ? '勾选附上这段对话' : '不附对话'}`,
 };
 
