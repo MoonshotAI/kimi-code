@@ -1,15 +1,16 @@
 import { createDecorator } from '#/_base/di/instantiation';
-import type { DeadlineAbortSignal } from '#/_base/utils/abort';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
 import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
 import type { Message } from '@moonshot-ai/core/llm/message';
 
-import type { ReviewText } from './context';
+import type { ReviewCallDecisions, ReviewText } from './context';
+
+export type AutoReviewFailureKind = 'unavailable' | 'config';
 
 export type AutoReviewOutcome =
   | { readonly decision: 'allow'; readonly risk: 'low' | 'medium' }
   | { readonly decision: 'deny'; readonly risk: 'low' | 'medium' | 'high'; readonly reason?: string }
-  | { readonly decision: 'failed'; readonly reason: string };
+  | { readonly decision: 'failed'; readonly kind: AutoReviewFailureKind; readonly reason: string };
 
 export interface ProjectInstructions {
   readonly agentsMd?: string;
@@ -20,7 +21,8 @@ export interface SessionReviewInput {
   readonly agentContext: AgentContext;
   readonly turnId: number;
   readonly mainModelAlias: string;
-  readonly deadline: DeadlineAbortSignal;
+  readonly signal: AbortSignal;
+  readonly timeoutMs: number;
   readonly messages: readonly Message[];
 }
 
@@ -40,7 +42,7 @@ export interface IAutoReviewService {
   readonly _serviceBrand: undefined;
   inheritedAuthorization(): readonly ReviewText[];
   humanAuthorization(): readonly ReviewText[];
-  approvedToolCallIds(): ReadonlySet<string>;
+  callDecisions(): ReviewCallDecisions;
   review(
     context: ResolvedToolExecutionHookContext,
     trigger: string,

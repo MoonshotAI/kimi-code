@@ -41,13 +41,12 @@ export function createAutoReviewReviewer(
         ? await policies.evaluate(context, { mode: 'manual' })
         : undefined;
     if (askEval?.result.kind !== 'ask') return undefined;
-    return resolveAutoReview(
-      context,
-      evaluation,
-      askEval.result,
-      await reviewService.review(context, askEval.policyName),
-      flags.enabled(AUTO_REVIEW_FLAG_ID) ? modes.mode : 'manual',
-    );
+    const review = await reviewService.review(context, askEval.policyName);
+    const mode = flags.enabled(AUTO_REVIEW_FLAG_ID) ? modes.mode : 'manual';
+    if (review.decision === 'failed' && review.kind === 'unavailable' && mode !== 'manual') {
+      return undefined;
+    }
+    return resolveAutoReview(context, evaluation, askEval.result, review, mode);
   };
 }
 

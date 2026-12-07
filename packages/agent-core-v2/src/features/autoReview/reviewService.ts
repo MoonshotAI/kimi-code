@@ -1,12 +1,13 @@
 import { ref, type LiveRef } from '#/_base/di/instantiation';
 import { Service } from '#/_base/di/service';
 import { ILogService } from '#/_base/log/log';
-import { abortable, createDeadlineAbortSignal } from '#/_base/utils/abort';
+import { abortable } from '#/_base/utils/abort';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentPermissionGate } from '#/agent/permissionGate/permissionGate';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { IAgentPermissionPolicyService } from '#/agent/permissionPolicy/permissionPolicy';
+import { WarningIssued } from '#/agent/profile/profileOps';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
@@ -19,6 +20,7 @@ import {
 import { IConfigService } from '#/app/config/config';
 import { IFlagService } from '#/app/flag/flag';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
+import { Error2, ErrorCodes } from '#/errors';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { subagentParentAgentId } from '#/session/agentLifecycle/subagentMetadata';
 import { ISessionWorkdir } from '#/session/workdir/workdir';
@@ -31,7 +33,7 @@ import {
   AutoReviewCompleted,
   AutoReviewStarted,
   autoReviewAncestryKey,
-  autoReviewApprovedCallsKey,
+  autoReviewCallDecisionsKey,
   type AutoReviewAncestry,
 } from './autoReviewEvents';
 import { createAutoReviewReviewer } from './autoReviewGate';
@@ -41,6 +43,7 @@ import {
   buildReviewMessages,
   extractAuthorization,
   sameAuthorization,
+  type ReviewCallDecisions,
   type ReviewGitStatus,
   type ReviewText,
 } from './context';
@@ -78,7 +81,7 @@ const GIT_STATUS_SUBCOMMANDS: ReadonlySet<string> = new Set([
 const FILE_REMOVING_COMMANDS: ReadonlySet<string> = new Set(['rm', 'rmdir']);
 const AUTHORIZATION_CHANGED_REASON = 'Authorization changed during review.';
 const MAX_REVIEW_RUNS = 2;
-const EMPTY_ANCESTRY: AutoReviewAncestry = { authorization: [], approvedToolCallIds: [] };
+const EMPTY_ANCESTRY: AutoReviewAncestry = { authorization: [], callDecisions: {} };
 
 interface ReviewSnapshot {
   readonly history: readonly ContextMessage[];
@@ -89,6 +92,7 @@ interface ReviewSnapshot {
 
 export class AutoReviewService extends Service implements IAutoReviewService {
   declare readonly _serviceBrand: undefined;
+  private warnedUnavailable = false;
 
   constructor(
     @IFlagService flags: IFlagService,
@@ -109,7 +113,7 @@ export class AutoReviewService extends Service implements IAutoReviewService {
     @IBashParserService private readonly bashParser: IBashParserService,
   ) {
     super();
-    this._register(this.states.contributeState(autoReviewApprovedCallsKey));
+    this._register(this.states.contributeState(autoReviewCallDecisionsKey));
     this._register(this.states.contributeState(autoReviewAncestryKey));
     this._register(dispatcher.hooks.onDidRestore.register('autoReview', async (_ctx, next) => {
       if (
@@ -141,15 +145,14 @@ export class AutoReviewService extends Service implements IAutoReviewService {
     return [...this.inheritedAuthorization(), ...own];
   }
 
-  approvedToolCallIds(): ReadonlySet<string> {
-    return new Set([...this.ancestry().approvedToolCallIds, ...this.states.get(autoReviewApprovedCallsKey)]);
+  callDecisions(): ReviewCallDecisions {
+    return { ...this.ancestry().callDecisions, ...this.states.get(autoReviewCallDecisionsKey) };
   }
 
   async review(
     context: ResolvedToolExecutionHookContext,
     trigger: string,
   ): Promise<AutoReviewOutcome> {
-    this.sessionReview.assertConfigValid();
     const startedAt = Date.now();
     void this.dispatcher.dispatch(new AutoReviewStarted({
       agentId: this.scopeContext.agentId,
@@ -158,18 +161,19 @@ export class AutoReviewService extends Service implements IAutoReviewService {
       toolName: context.toolCall.name,
     }));
     const timeoutMs = this.configService.get<AutoReviewConfig>(AUTO_REVIEW_SECTION)?.timeoutMs ?? 30000;
-    const deadline = createDeadlineAbortSignal(context.signal, timeoutMs);
     let modelAlias = '';
     let outcome: AutoReviewOutcome;
     try {
+      this.sessionReview.assertConfigValid();
       modelAlias = this.loop.resolveModelContext().modelAlias;
       for (let run = 1; ; run += 1) {
-        const snapshot = await this.takeSnapshot(context, deadline.signal);
+        const snapshot = await this.takeSnapshot(context, context.signal);
         const result = await this.sessionReview.execute({
           agentContext: this.scopeContext.agentContext,
           turnId: context.turnId,
           mainModelAlias: modelAlias,
-          deadline,
+          signal: context.signal,
+          timeoutMs,
           messages: snapshot.messages,
         });
         context.signal.throwIfAborted();
@@ -181,17 +185,17 @@ export class AutoReviewService extends Service implements IAutoReviewService {
           || (history !== snapshot.history && !sameAuthorization(snapshot.authorization, this.authorizationOf(history)));
         if (!changed) break;
         if (run === MAX_REVIEW_RUNS) {
-          outcome = { decision: 'failed', reason: AUTHORIZATION_CHANGED_REASON };
+          outcome = { decision: 'failed', kind: 'unavailable', reason: AUTHORIZATION_CHANGED_REASON };
           break;
         }
       }
     } catch (error) {
       context.signal.throwIfAborted();
-      outcome = deadline.signal.aborted
-        ? { decision: 'failed', reason: deadline.timedOut() ? 'Review timed out.' : 'Review cancelled.' }
-        : { decision: 'failed', reason: error instanceof Error ? error.message : String(error) };
-    } finally {
-      deadline.clear();
+      outcome = {
+        decision: 'failed',
+        kind: error instanceof Error2 && error.code === ErrorCodes.CONFIG_INVALID ? 'config' : 'unavailable',
+        reason: error instanceof Error ? error.message : String(error),
+      };
     }
     const durationMs = Date.now() - startedAt;
     const risk = 'risk' in outcome ? outcome.risk : undefined;
@@ -205,11 +209,27 @@ export class AutoReviewService extends Service implements IAutoReviewService {
       model: modelAlias,
       decision: outcome.decision,
       ...(risk === undefined ? {} : { risk }),
+      ...(outcome.decision === 'failed' ? { failureKind: outcome.kind } : {}),
       ...(reason === undefined ? {} : { reason }),
       durationMs,
     }));
     if (outcome.decision === 'failed') {
-      this.log.warn('auto review failed', { model: modelAlias, tool: context.toolCall.name, reason: outcome.reason });
+      this.log.warn('auto review failed', {
+        model: modelAlias,
+        tool: context.toolCall.name,
+        kind: outcome.kind,
+        reason: outcome.reason,
+      });
+      if (outcome.kind === 'unavailable' && !this.warnedUnavailable) {
+        this.warnedUnavailable = true;
+        void this.dispatcher.dispatch(new WarningIssued({
+          agentId: this.scopeContext.agentId,
+          code: 'auto_review_unavailable',
+          message: `Auto Review is unavailable (${outcome.reason}); falling back to normal permission handling.`,
+        }));
+      }
+    } else {
+      this.warnedUnavailable = false;
     }
     this.telemetry.track2('auto_review_decision', {
       turn_id: context.turnId,
@@ -219,6 +239,7 @@ export class AutoReviewService extends Service implements IAutoReviewService {
       model: modelAlias,
       decision: outcome.decision,
       ...(risk === undefined ? {} : { risk }),
+      ...(outcome.decision === 'failed' ? { failure_kind: outcome.kind } : {}),
       duration_ms: durationMs,
     });
     return outcome;
@@ -249,7 +270,7 @@ export class AutoReviewService extends Service implements IAutoReviewService {
       cwd,
       context,
       this.bashParser,
-      this.approvedToolCallIds(),
+      this.callDecisions(),
       gitStatus,
     );
     return { history, authorization, cwd, messages };
@@ -294,11 +315,11 @@ export function ancestrySnapshotOf(
     const source = agentLifecycle.handleOf(forkSourceId)?.accessor.get(IAutoReviewService);
     return source === undefined
       ? EMPTY_ANCESTRY
-      : { authorization: source.inheritedAuthorization(), approvedToolCallIds: [...source.approvedToolCallIds()] };
+      : { authorization: source.inheritedAuthorization(), callDecisions: source.callDecisions() };
   }
   const parentId = subagentParentAgentId(scope.meta) ?? scope.meta?.parentAgentId ?? MAIN_AGENT_ID;
   const parent = agentLifecycle.handleOf(parentId)?.accessor.get(IAutoReviewService);
-  return parent === undefined ? EMPTY_ANCESTRY : { authorization: parent.humanAuthorization(), approvedToolCallIds: [] };
+  return parent === undefined ? EMPTY_ANCESTRY : { authorization: parent.humanAuthorization(), callDecisions: {} };
 }
 
 function commandNeedsGitStatus(result: BashParseResult): boolean {

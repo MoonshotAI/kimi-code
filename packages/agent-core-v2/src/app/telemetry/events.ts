@@ -226,6 +226,7 @@ export interface AutoReviewDecisionEvent {
   model: string;
   decision: 'allow' | 'deny' | 'failed';
   risk?: 'low' | 'medium' | 'high';
+  failure_kind?: 'unavailable' | 'config';
   duration_ms: number;
 }
 
@@ -1077,6 +1078,7 @@ export const telemetryEventDefinitions = {
       model: 'Reviewer model alias',
       decision: 'Whether the reviewer allowed, denied, or failed to decide',
       risk: 'Reviewer risk classification; absent when review failed',
+      failure_kind: 'Whether a failed review was unavailable (fell back to native policy) or a config/auth error',
       duration_ms: 'Total review time in milliseconds',
     },
   }),

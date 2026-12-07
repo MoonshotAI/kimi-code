@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 import { Service } from '#/_base/di/service';
 import { sliceOnCodePointBoundary } from '#/_base/text/code-points';
-import { type DeadlineAbortSignal } from '#/_base/utils/abort';
+import { createDeadlineAbortSignal, type DeadlineAbortSignal } from '#/_base/utils/abort';
 import { sleepForRetry } from '#/_base/utils/retry';
 import { IConfigService } from '#/app/config/config';
 import { IFlagService } from '#/app/flag/flag';
@@ -184,26 +184,35 @@ export class SessionAutoReviewService extends Service implements ISessionAutoRev
     input: SessionReviewInput,
     binding: ReviewBinding,
   ): Promise<AutoReviewOutcome> {
-    const { deadline } = input;
     let acquired = false;
     try {
-      await this.acquireSlot(deadline.signal);
+      await this.acquireSlot(input.signal);
       acquired = true;
-      for (let attempt = 1; ; attempt += 1) {
-        const result = await this.reviewOnce(input, binding);
-        if (result.decision !== 'retry') return result;
-        if (attempt === MAX_REVIEW_ATTEMPTS) return { decision: 'failed', reason: result.reason };
-        const remainingMs = deadline.remainingMs();
-        if (remainingMs <= 0 || deadline.signal.aborted) return deadlineFailure(deadline);
-        if (result.retryAfterMs !== undefined && result.retryAfterMs >= remainingMs) {
-          return { decision: 'failed', reason: result.reason };
+      const deadline = createDeadlineAbortSignal(input.signal, input.timeoutMs);
+      try {
+        for (let attempt = 1; ; attempt += 1) {
+          const result = await this.reviewOnce(input, binding, deadline);
+          if (result.decision !== 'retry') return result;
+          if (attempt === MAX_REVIEW_ATTEMPTS) {
+            return { decision: 'failed', kind: 'unavailable', reason: result.reason };
+          }
+          const remainingMs = deadline.remainingMs();
+          if (remainingMs <= 0 || deadline.signal.aborted) return deadlineFailure(deadline);
+          if (result.retryAfterMs !== undefined && result.retryAfterMs >= remainingMs) {
+            return { decision: 'failed', kind: 'unavailable', reason: result.reason };
+          }
+          const delayMs = Math.min(result.retryAfterMs ?? retryBackoffDelay(attempt - 1), remainingMs);
+          await sleepForRetry(delayMs, deadline.signal);
         }
-        const delayMs = Math.min(result.retryAfterMs ?? retryBackoffDelay(attempt - 1), remainingMs);
-        await sleepForRetry(delayMs, deadline.signal);
+      } finally {
+        deadline.clear();
       }
     } catch (error) {
-      if (deadline.signal.aborted) return deadlineFailure(deadline);
-      return { decision: 'failed', reason: error instanceof Error ? error.message : String(error) };
+      input.signal.throwIfAborted();
+      if (error instanceof Error2 && error.code === ErrorCodes.CONFIG_INVALID) {
+        return { decision: 'failed', kind: 'config', reason: error.message };
+      }
+      return { decision: 'failed', kind: 'unavailable', reason: error instanceof Error ? error.message : String(error) };
     } finally {
       if (acquired) this.releaseSlot();
     }
@@ -212,8 +221,8 @@ export class SessionAutoReviewService extends Service implements ISessionAutoRev
   private async reviewOnce(
     input: SessionReviewInput,
     binding: ReviewBinding,
+    deadline: DeadlineAbortSignal,
   ): Promise<AttemptResult> {
-    const { deadline } = input;
     let outcome: LlmOutcome;
     try {
       outcome = await this.sendRequest(input, binding, deadline.signal);
@@ -231,7 +240,7 @@ export class SessionAutoReviewService extends Service implements ISessionAutoRev
       requestKind: AUTO_REVIEW_REQUEST_KIND,
     });
     if (outcome.message.toolCalls.length > 0) {
-      return { decision: 'failed', reason: 'The reviewer attempted a tool call.' };
+      return { decision: 'failed', kind: 'unavailable', reason: 'The reviewer attempted a tool call.' };
     }
     const text = outcome.message.content.filter((part) => part.type === 'text').map((part) => part.text).join('');
     const parsed = DecisionSchema.safeParse(parseJson(text));
@@ -331,13 +340,16 @@ function classifyFailedOutcome(
 function classifyLlmError(
   error: Extract<LlmOutcome, { readonly type: 'failed' }>['error'],
 ): AttemptResult {
+  if (error.kind === 'auth' || (error.kind === 'syntax' && error.code === 'thinking_config')) {
+    return { decision: 'failed', kind: 'config', reason: error.message };
+  }
   if (error.kind === 'context_overflow') {
-    return { decision: 'failed', reason: 'The review context exceeded the model window.' };
+    return { decision: 'failed', kind: 'unavailable', reason: 'The review context exceeded the model window.' };
   }
   if (isRetryableError(error)) {
     return { decision: 'retry', reason: error.message, retryAfterMs: readRetryAfterMs(error) };
   }
-  return { decision: 'failed', reason: error.message };
+  return { decision: 'failed', kind: 'unavailable', reason: error.message };
 }
 
 function deadlineFailure(deadline: DeadlineAbortSignal): AutoReviewOutcome {
@@ -346,6 +358,7 @@ function deadlineFailure(deadline: DeadlineAbortSignal): AutoReviewOutcome {
   }
   return {
     decision: 'failed',
+    kind: 'unavailable',
     reason: deadline.timedOut() ? 'Review timed out.' : 'Review cancelled.',
   };
 }

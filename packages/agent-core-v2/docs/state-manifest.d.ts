@@ -54,7 +54,7 @@
 //     agentsMdReminder.known                          src/agent/agentsMdReminder/agentsMdReminderService.ts
 //     agentsMdReminder.seeded                         src/agent/agentsMdReminder/agentsMdReminderService.ts
 //     autoReview.ancestry                             src/features/autoReview/autoReviewEvents.ts
-//     autoReview.approvedToolCallIds                  src/features/autoReview/autoReviewEvents.ts
+//     autoReview.callDecisions                        src/features/autoReview/autoReviewEvents.ts
 //     changeNotifier.snapshot                         src/agent/changeNotifier/changeNotifierOps.ts
 //     contextProjector.lastRepairSignature            src/agent/loop/requestObservation.ts
 //     environmentBinding                              src/agent/environmentBinding/environmentBindingOps.ts
@@ -1188,10 +1188,18 @@ export interface AgentStateSnapshot {
         };
       }[];
     }[];
-    readonly approvedToolCallIds: readonly string[];
+    readonly callDecisions: Readonly<Record<string, /* ReviewCallDecision — packages/agent-core-v2/src/features/autoReview/context.ts */ {
+      readonly decision: 'approved' | 'rejected' | 'review-denied';
+      readonly scope?: 'session';
+      readonly feedback?: string;
+    }>>;
   } | undefined;
-  // replayable · durable · undoable — folds: ContextClear, PermissionRecordApprovalResult
-  'autoReview.approvedToolCallIds': readonly string[];
+  // replayable · durable · undoable — folds: ContextClear, PermissionRecordApprovalResult, AutoReviewCompleted
+  'autoReview.callDecisions': Record<string, /* ReviewCallDecision — packages/agent-core-v2/src/features/autoReview/context.ts */ {
+    readonly decision: 'approved' | 'rejected' | 'review-denied';
+    readonly scope?: 'session';
+    readonly feedback?: string;
+  }>;
   // src/features/fileHistory/fileHistoryOps.ts
   // replayable · durable — folds: FileHistoryCheckpointed, FileHistoryTracked
   'fileHistory': /* FileHistoryState — packages/agent-core-v2/src/features/fileHistory/fileHistory.ts */ {

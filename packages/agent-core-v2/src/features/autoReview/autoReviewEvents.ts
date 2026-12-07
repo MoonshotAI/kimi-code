@@ -1,12 +1,13 @@
 /* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import { z } from 'zod';
 
+import { sliceOnCodePointBoundary } from '#/_base/text/code-points';
 import { ContextClear } from '#/agent/contextMemory/contextEvents';
 import { PermissionRecordApprovalResult } from '#/agent/permissionRules/permissionRulesOps';
 import { AgentEvent2, registerEvent2Class } from '#/app/event/event2';
 import { defineState } from '#/state/state';
 
-import type { ReviewText } from './context';
+import type { ReviewCallDecision, ReviewCallDecisions, ReviewText } from './context';
 
 export interface AutoReviewStartedPayload {
   readonly agentId: string;
@@ -34,6 +35,7 @@ const autoReviewCompletedSchema = z.object({
   model: z.string(),
   decision: z.enum(['allow', 'deny', 'failed']),
   risk: z.enum(['low', 'medium', 'high']).optional(),
+  failureKind: z.enum(['unavailable', 'config']).optional(),
   reason: z.string().optional(),
   durationMs: z.number().nonnegative(),
 });
@@ -52,13 +54,13 @@ export interface AutoReviewCompletedEvent extends Omit<z.infer<typeof autoReview
 
 export interface AutoReviewAncestry {
   readonly authorization: readonly ReviewText[];
-  readonly approvedToolCallIds: readonly string[];
+  readonly callDecisions: ReviewCallDecisions;
 }
 
 const autoReviewAncestryRecordedSchema = z.object({
   agentId: z.string(),
   authorization: z.custom<readonly ReviewText[]>(),
-  approvedToolCallIds: z.array(z.string()).readonly(),
+  callDecisions: z.custom<ReviewCallDecisions>(),
 });
 
 export class AutoReviewAncestryRecorded extends AgentEvent2<z.infer<typeof autoReviewAncestryRecordedSchema>> {
@@ -74,16 +76,27 @@ registerEvent2Class(AutoReviewStarted);
 registerEvent2Class(AutoReviewCompleted);
 registerEvent2Class(AutoReviewAncestryRecorded);
 
-export const autoReviewApprovedCallsKey = defineState(
-  'autoReview.approvedToolCallIds',
-  (): readonly string[] => [],
+export const autoReviewCallDecisionsKey = defineState(
+  'autoReview.callDecisions',
+  (): Record<string, ReviewCallDecision> => ({}),
 )
-  .replayable({ schema: z.custom<readonly string[]>() })
+  .replayable({ schema: z.custom<Record<string, ReviewCallDecision>>() })
   .undoable()
-  .on(ContextClear, () => [])
+  .on(ContextClear, () => ({}))
   .on(PermissionRecordApprovalResult, (s, e) => {
-    if (e.result.decision === 'approved' && !s.includes(e.toolCallId)) {
-      s.push(e.toolCallId);
+    if (e.result.decision === 'cancelled') return;
+    const feedback = e.result.feedback;
+    s[e.toolCallId] = {
+      decision: e.result.decision,
+      ...(e.result.scope === 'session' ? { scope: 'session' as const } : {}),
+      ...(feedback === undefined || feedback.length === 0
+        ? {}
+        : { feedback: sliceOnCodePointBoundary(feedback, 1000) }),
+    };
+  })
+  .on(AutoReviewCompleted, (s, e) => {
+    if (e.decision === 'deny') {
+      s[e.toolCallId] = { decision: 'review-denied' };
     }
   });
 
@@ -94,5 +107,5 @@ export const autoReviewAncestryKey = defineState(
   .replayable({ schema: z.custom<AutoReviewAncestry | undefined>() })
   .on(AutoReviewAncestryRecorded, (_s, e) => ({
     authorization: e.authorization,
-    approvedToolCallIds: e.approvedToolCallIds,
+    callDecisions: e.callDecisions,
   }));

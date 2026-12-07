@@ -768,8 +768,8 @@ export const WIRE_RENDERERS: RendererMap = {
           <Dim>inherited</Dim>
           <Mono>{r.authorization.length}</Mono>
           <Dim>instructions ·</Dim>
-          <Mono>{r.approvedToolCallIds.length}</Mono>
-          <Dim>approved calls</Dim>
+          <Mono>{Object.keys(r.callDecisions).length}</Mono>
+          <Dim>call decisions</Dim>
         </span>
       ),
     }),

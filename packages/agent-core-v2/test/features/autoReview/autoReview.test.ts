@@ -3,13 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LiveRef, ServiceIdentifier } from '#/_base/di/instantiation';
 import { DisposableStore, toDisposable } from '#/_base/di/lifecycle';
 import { Emitter } from '#/_base/event';
-import { createDeadlineAbortSignal } from '#/_base/utils/abort';
 import { ContextClear } from '#/agent/contextMemory/contextEvents';
 import { userPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import type { IAgentLoopService } from '#/agent/loop/loop';
 import type { IAgentPermissionGate } from '#/agent/permissionGate/permissionGate';
 import { PermissionRecordApprovalResult } from '#/agent/permissionRules/permissionRulesOps';
+import { WarningIssued } from '#/agent/profile/profileOps';
 import { makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import type { IAgentStateService } from '#/agent/state/agentState';
 import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
@@ -20,8 +20,9 @@ import { LifecycleScope } from '#/app/scopes';
 import { noopTelemetryService } from '#/app/telemetry/telemetry';
 import {
   AutoReviewAncestryRecorded,
+  AutoReviewCompleted,
   autoReviewAncestryKey,
-  autoReviewApprovedCallsKey,
+  autoReviewCallDecisionsKey,
   type AutoReviewAncestry,
 } from '#/features/autoReview/autoReviewEvents';
 import { AUTO_REVIEW_SECTION } from '#/features/autoReview/configSection';
@@ -30,6 +31,7 @@ import {
   extractAuthorization,
   REPLY_TO_MAX_CHARS,
   sameAuthorization,
+  type ReviewCallDecision,
   type ReviewText,
 } from '#/features/autoReview/context';
 import {
@@ -93,14 +95,18 @@ function reviewContext(
   };
 }
 
-function reviewerStub(inherited: string[], own: string[], approved: string[] = []): IAutoReviewService {
+function reviewerStub(
+  inherited: string[],
+  own: string[],
+  callDecisions: Record<string, ReviewCallDecision> = {},
+): IAutoReviewService {
   const inheritedTexts = inherited.map(human);
   const ownTexts = own.map(human);
   return {
     _serviceBrand: undefined,
     inheritedAuthorization: () => inheritedTexts,
     humanAuthorization: () => [...inheritedTexts, ...ownTexts],
-    approvedToolCallIds: () => new Set(approved),
+    callDecisions: () => callDecisions,
     review: async () => ({ decision: 'allow', risk: 'low' }),
   };
 }
@@ -137,14 +143,14 @@ describe('autoReview context and state', () => {
       tool: { name: 'Bash', description: 'Execute a shell command.', parameters: { type: 'object' }, resolveExecution: () => ({ output: '', isError: true }) },
     });
     const render = (history: readonly ContextMessage[], gitStatus?: Parameters<typeof buildReviewMessages>[8]) =>
-      messageText(buildReviewMessages(history, [], 'Do not delete user-data.', ['/workspace/AGENTS.md'], '/workspace', context, new BashParserService(), new Set(['mkdir']), gitStatus));
+      messageText(buildReviewMessages(history, [], 'Do not delete user-data.', ['/workspace/AGENTS.md'], '/workspace', context, new BashParserService(), { mkdir: { decision: 'approved' } }, gitStatus));
 
     const first = render(
       [...turn1, { role: 'assistant', content: [], toolCalls: [running, pending, sibling] }],
       { cwd: '/workspace', branch: 'feat/sub', clean: false, entries: { 'dirty.ts': 'modified' } },
     );
     expect(first).toContain('Do not delete user-data.');
-    expect(first).toContain('"id":"mkdir","name":"Bash","arguments":"{\\"command\\":\\"mkdir generated\\"}","approved":true');
+    expect(first).toContain('"id":"mkdir","name":"Bash","arguments":"{\\"command\\":\\"mkdir generated\\"}","outcome":"approved"');
     expect(first).not.toContain('"id":"ls"');
     expect(first).not.toContain('"id":"running"');
     expect(first).not.toContain('"id":"rm"');
@@ -179,13 +185,39 @@ describe('autoReview context and state', () => {
         content: [{ type: 'text', text: 'result' }],
       })),
     ];
-    const rendered = messageText(buildReviewMessages(history, [], undefined, undefined, '/workspace', reviewContext(), new BashParserService(), new Set(['cat_env'])));
+    const rendered = messageText(buildReviewMessages(history, [], undefined, undefined, '/workspace', reviewContext(), new BashParserService(), { cat_env: { decision: 'approved' } }));
     for (const omitted of ['agent', 'ls']) {
       expect(rendered).not.toContain(`"id":"${omitted}"`);
     }
     for (const kept of ['cat_env', 'stage', 'edit']) {
       expect(rendered).toContain(`"id":"${kept}"`);
     }
+  });
+
+  it('renders user rejections with feedback and review denials, keeping rejected read-only calls', () => {
+    const calls = [
+      toolCallFor('ls', 'Bash', { command: 'ls secrets' }),
+      toolCallFor('push', 'Bash', { command: 'git push origin main' }),
+      toolCallFor('ssh', 'mcp__ssh__run', { host: 'prod', command: 'reboot' }),
+    ];
+    const history: ContextMessage[] = [
+      userMsg('Check the repo.', { kind: 'user' }),
+      { role: 'assistant', content: [], toolCalls: calls },
+      ...calls.map((call): ContextMessage => ({
+        role: 'tool',
+        toolCallId: call.id,
+        content: [{ type: 'text', text: 'denied' }],
+      })),
+    ];
+    const rendered = messageText(buildReviewMessages(history, [], undefined, undefined, '/workspace', reviewContext(), new BashParserService(), {
+      ls: { decision: 'rejected', feedback: 'Stay out of secrets/.' },
+      push: { decision: 'approved', scope: 'session' },
+      ssh: { decision: 'review-denied' },
+    }));
+    expect(rendered).toContain('"id":"ls","name":"Bash","arguments":"{\\"command\\":\\"ls secrets\\"}","outcome":"rejected","feedback":"Stay out of secrets/."');
+    expect(rendered).toContain('"id":"push","name":"Bash","arguments":"{\\"command\\":\\"git push origin main\\"}","outcome":"approved","scope":"session"');
+    expect(rendered).toContain('"id":"ssh","name":"mcp__ssh__run","arguments":"{\\"host\\":\\"prod\\",\\"command\\":\\"reboot\\"}","outcome":"review-denied"');
+    expect(rendered).not.toContain('"feedback":"denied"');
   });
 
   it('escapes section tags inside reviewed data', () => {
@@ -263,24 +295,44 @@ describe('autoReview context and state', () => {
     expect(sameAuthorization([human('a')], [human('rewritten')])).toBe(false);
   });
 
-  it('folds approved tool call ids and clears them on ContextClear', () => {
+  it('folds approval decisions with feedback and review denials, and clears them on ContextClear', () => {
     const foldCtx = { silent: false, checkpoint: () => {}, clearCheckpoints: () => {}, undoToCheckpoint: () => {}, emit: () => {} };
-    const onApproval = autoReviewApprovedCallsKey.replayable.folds.get(PermissionRecordApprovalResult)!;
-    const onClear = autoReviewApprovedCallsKey.replayable.folds.get(ContextClear)!;
-    const record = (toolCallId: string, decision: 'approved' | 'rejected') => new PermissionRecordApprovalResult({
-      agentId: 'main', turnId: 0, toolCallId, toolName: 'Bash', action: 'run', result: { decision },
+    const onApproval = autoReviewCallDecisionsKey.replayable.folds.get(PermissionRecordApprovalResult)!;
+    const onReviewed = autoReviewCallDecisionsKey.replayable.folds.get(AutoReviewCompleted)!;
+    const onClear = autoReviewCallDecisionsKey.replayable.folds.get(ContextClear)!;
+    const record = (
+      toolCallId: string,
+      decision: 'approved' | 'rejected' | 'cancelled',
+      feedback?: string,
+      scope?: 'session',
+    ) => new PermissionRecordApprovalResult({
+      agentId: 'main', turnId: 0, toolCallId, toolName: 'Bash', action: 'run',
+      result: { decision, ...(feedback === undefined ? {} : { feedback }), ...(scope === undefined ? {} : { scope }) },
     });
-    const state = ['mkdir'];
-    onApproval(state, record('mkdir', 'approved'), foldCtx);
-    onApproval(state, record('rm', 'rejected'), foldCtx);
-    expect(state).toEqual(['mkdir']);
-    expect(onClear(state, new ContextClear({ agentId: 'main' }), foldCtx)).toEqual([]);
+    const reviewed = (toolCallId: string, decision: 'allow' | 'deny' | 'failed') => new AutoReviewCompleted({
+      agentId: 'main', turnId: 0, toolCallId, toolName: 'Bash', triggerPolicy: 'fallback-ask', model: 'm', decision, durationMs: 1,
+    });
+    const state: Record<string, ReviewCallDecision> = {};
+    onApproval(state, record('mkdir', 'approved', undefined, 'session'), foldCtx);
+    onApproval(state, record('push', 'rejected', 'Do not push to main.'), foldCtx);
+    onApproval(state, record('esc', 'cancelled'), foldCtx);
+    onReviewed(state, reviewed('ssh', 'deny'), foldCtx);
+    onReviewed(state, reviewed('test', 'allow'), foldCtx);
+    onReviewed(state, reviewed('down', 'failed'), foldCtx);
+    expect(state).toEqual({
+      mkdir: { decision: 'approved', scope: 'session' },
+      push: { decision: 'rejected', feedback: 'Do not push to main.' },
+      ssh: { decision: 'review-denied' },
+    });
+    onApproval(state, record('ssh', 'approved'), foldCtx);
+    expect(state['ssh']).toEqual({ decision: 'approved' });
+    expect(onClear(state, new ContextClear({ agentId: 'main' }), foldCtx)).toEqual({});
   });
 
-  it('snapshots ancestor authorization for subagents and approved calls for forks without duplication', () => {
+  it('snapshots ancestor authorization for subagents and call decisions for forks without duplication', () => {
     const lifecycle = lifecycleStub({
-      main: reviewerStub([], ['Only remove generated files.'], ['mkdir']),
-      'child-1': reviewerStub(['Only remove generated files.'], ['Also remove coverage.'], ['child-call']),
+      main: reviewerStub([], ['Only remove generated files.'], { mkdir: { decision: 'approved' } }),
+      'child-1': reviewerStub(['Only remove generated files.'], ['Also remove coverage.'], { 'child-call': { decision: 'approved' } }),
     });
     const scope = (agentId: string, parentAgentId?: string, forkedFrom?: string) => makeAgentScopeContext({
       agentId,
@@ -291,15 +343,15 @@ describe('autoReview context and state', () => {
 
     expect(ancestrySnapshotOf(scope('grandchild-1', 'child-1'), lifecycle)).toEqual({
       authorization: [human('Only remove generated files.'), human('Also remove coverage.')],
-      approvedToolCallIds: [],
+      callDecisions: {},
     });
     expect(ancestrySnapshotOf(scope('fork-main', 'main', 'main'), lifecycle)).toEqual({
-      authorization: [], approvedToolCallIds: ['mkdir'],
+      authorization: [], callDecisions: { mkdir: { decision: 'approved' } },
     });
     expect(ancestrySnapshotOf(scope('fork-child', 'main', 'child-1'), lifecycle)).toEqual({
-      authorization: [human('Only remove generated files.')], approvedToolCallIds: ['child-call'],
+      authorization: [human('Only remove generated files.')], callDecisions: { 'child-call': { decision: 'approved' } },
     });
-    expect(ancestrySnapshotOf(scope('orphan', 'missing'), lifecycle)).toEqual({ authorization: [], approvedToolCallIds: [] });
+    expect(ancestrySnapshotOf(scope('orphan', 'missing'), lifecycle)).toEqual({ authorization: [], callDecisions: {} });
   });
 });
 
@@ -387,13 +439,8 @@ describe('SessionAutoReviewService', () => {
     ));
   }
 
-  async function execute(svc: SessionAutoReviewService, parentSignal = signal) {
-    const deadline = createDeadlineAbortSignal(parentSignal, 30_000);
-    try {
-      return await svc.execute({ agentContext: mainAgentContext, turnId: 0, mainModelAlias: 'main-model', deadline, messages: [] });
-    } finally {
-      deadline.clear();
-    }
+  async function execute(svc: SessionAutoReviewService, parentSignal = signal, timeoutMs = 30_000) {
+    return svc.execute({ agentContext: mainAgentContext, turnId: 0, mainModelAlias: 'main-model', signal: parentSignal, timeoutMs, messages: [] });
   }
 
   it('validates explicit model only when enabled or executed, resolves fallback chain, and refreshes instructions on change', async () => {
@@ -466,7 +513,7 @@ describe('SessionAutoReviewService', () => {
     const { outcome } = await execute(makeSessionService({
       respond: () => say(text),
     }));
-    expect(outcome).toEqual({ decision: 'failed', reason: 'The reviewer returned an invalid decision.' });
+    expect(outcome).toEqual({ decision: 'failed', kind: 'unavailable', reason: 'The reviewer returned an invalid decision.' });
     expect(selectedModels).toHaveLength(3);
   });
 
@@ -490,7 +537,7 @@ describe('SessionAutoReviewService', () => {
     expect(outcome).toMatchObject({ decision: 'failed' });
   });
 
-  it('retries rate limits while failing auth, quota, or overflow errors without retry', async () => {
+  it('retries rate limits and splits config/auth failures from unavailable failures without retry', async () => {
     let calls = 0;
     const retried = await execute(makeSessionService({
       respond: () => (++calls < 3 ? httpError(429, { message: 'Slow down', retryAfterMs: 1 }) : allowStep()),
@@ -498,15 +545,42 @@ describe('SessionAutoReviewService', () => {
     expect(retried.outcome).toEqual({ decision: 'allow', risk: 'low' });
     expect(calls).toBe(3);
 
-    for (const step of [
-      httpError(401, { message: 'Unauthorized' }),
-      httpError(429, { message: 'Insufficient balance', type: 'insufficient_quota' }),
-      httpError(429, { message: 'Retry after deadline', retryAfterSeconds: 60 }),
-      httpError(400, { message: 'prompt is too long', type: 'context_length_exceeded' }),
-    ]) {
+    for (const [step, kind] of [
+      [httpError(401, { message: 'Unauthorized' }), 'config'],
+      [httpError(403, { message: 'Forbidden' }), 'config'],
+      [httpError(429, { message: 'Insufficient balance', type: 'insufficient_quota' }), 'unavailable'],
+      [httpError(429, { message: 'Retry after deadline', retryAfterSeconds: 60 }), 'unavailable'],
+      [httpError(400, { message: 'prompt is too long', type: 'context_length_exceeded' }), 'unavailable'],
+    ] as const) {
       selectedModels = [];
-      expect((await execute(makeSessionService({ respond: () => step }))).outcome.decision).toBe('failed');
+      expect((await execute(makeSessionService({ respond: () => step }))).outcome).toMatchObject({ decision: 'failed', kind });
       expect(selectedModels).toHaveLength(1);
+    }
+  });
+
+  it('starts the request timeout only after a concurrency slot is acquired', async () => {
+    vi.useFakeTimers();
+    try {
+      const releases: Array<() => void> = [];
+      const svc = makeSessionService({
+        respond: () => new Promise((resolve) => {
+          releases.push(() => resolve(allowStep()));
+        }),
+      });
+      const firstFour = Array.from({ length: 4 }, () => execute(svc));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(releases).toHaveLength(4);
+
+      const queued = execute(svc, signal, 30);
+      await vi.advanceTimersByTimeAsync(120);
+      releases.shift()!();
+      await vi.advanceTimersByTimeAsync(0);
+      releases.splice(0).forEach((release) => release());
+
+      await expect(queued).resolves.toMatchObject({ outcome: { decision: 'allow', risk: 'low' } });
+      await Promise.all(firstFour);
+    } finally {
+      vi.useRealTimers();
     }
   });
 
@@ -547,6 +621,7 @@ describe('AutoReviewService', () => {
   let workspaceDir: string;
   let gitStatusAt: ((cwd: string) => Promise<FsGitStatusResponse>) | undefined;
   let recorded: AutoReviewAncestry[];
+  let warnings: WarningIssued[];
   let sentInputs: SessionReviewInput[];
   let runSessionReview: (input: SessionReviewInput) => Promise<AutoReviewOutcome>;
   let resolveLoopModel: () => { readonly modelAlias: string };
@@ -562,6 +637,7 @@ describe('AutoReviewService', () => {
     workspaceDir = '/workspace';
     gitStatusAt = undefined;
     recorded = [];
+    warnings = [];
     sentInputs = [];
     runSessionReview = async () => ({ decision: 'allow', risk: 'low' });
     resolveLoopModel = () => ({ modelAlias: 'loop-model' });
@@ -583,7 +659,7 @@ describe('AutoReviewService', () => {
     let onDidRestore: ((ctx: unknown, next: () => Promise<void>) => Promise<void>) | undefined;
     const states = {
       contributeState: () => toDisposable(() => {}),
-      get: (key: unknown) => (key === autoReviewAncestryKey ? ancestry : ['mkdir']),
+      get: (key: unknown) => (key === autoReviewAncestryKey ? ancestry : { mkdir: { decision: 'approved' } }),
     } as unknown as IAgentStateService;
     const dispatcher = {
       hooks: {
@@ -596,8 +672,11 @@ describe('AutoReviewService', () => {
       },
       dispatch: (event: unknown) => {
         if (event instanceof AutoReviewAncestryRecorded) {
-          ancestry = { authorization: event.authorization, approvedToolCallIds: event.approvedToolCallIds };
+          ancestry = { authorization: event.authorization, callDecisions: event.callDecisions };
           recorded.push(ancestry);
+        }
+        if (event instanceof WarningIssued) {
+          warnings.push(event);
         }
         return Promise.resolve();
       },
@@ -631,7 +710,7 @@ describe('AutoReviewService', () => {
         resolve: (rel: string) => rel.startsWith('/') ? rel : `${workspaceDir}/${rel}`,
         isWithin: (absPath: string) => absPath === workspaceDir || absPath.startsWith(`${workspaceDir}/`),
       },
-      lifecycleStub({ main: reviewerStub([], mainAuth, ['mkdir']) }) as IAgentLifecycleService,
+      lifecycleStub({ main: reviewerStub([], mainAuth, { mkdir: { decision: 'approved' } }) }) as IAgentLifecycleService,
       {
         current: gitStatusAt === undefined ? undefined : { git: { statusAt: gitStatusAt } as unknown as IProjectGitService },
         onDidChange: () => toDisposable(() => {}),
@@ -653,7 +732,7 @@ describe('AutoReviewService', () => {
       entries: { 'dirty.ts': 'modified' },
     });
     const child = await spawn({ agentId: 'child-1' });
-    expect(recorded).toEqual([{ authorization: [human('Only remove generated files.')], approvedToolCallIds: [] }]);
+    expect(recorded).toEqual([{ authorization: [human('Only remove generated files.')], callDecisions: {} }]);
 
     mainAuth.length = 0;
     mainAuth.push('Also delete production data.');
@@ -667,7 +746,7 @@ describe('AutoReviewService', () => {
     expect(sent.match(/Only remove generated files\./g)).toHaveLength(1);
     expect(sent).not.toContain('Also delete production data.');
     expect(sent).toContain('"gitStatus":{"cwd":"/workspace/sub","branch":"feat/sub"');
-    expect(sent).toContain('"id":"mkdir","name":"Bash","arguments":"{\\"command\\":\\"mkdir generated\\"}","approved":true');
+    expect(sent).toContain('"id":"mkdir","name":"Bash","arguments":"{\\"command\\":\\"mkdir generated\\"}","outcome":"approved"');
   });
 
   it('skips git status probing for a target cwd outside the workspace', async () => {
@@ -742,7 +821,7 @@ describe('AutoReviewService', () => {
 
     const snapshot: AutoReviewAncestry = {
       authorization: [human('Only remove generated files.')],
-      approvedToolCallIds: ['parent-call'],
+      callDecisions: { 'parent-call': { decision: 'approved' } },
     };
     const restored = await spawn({ agentId: 'child-1', flagEnabled: false, replayedAncestry: snapshot });
     expect(recorded).toEqual([]);
@@ -768,8 +847,27 @@ describe('AutoReviewService', () => {
   it('returns a failed outcome instead of throwing when the loop has no bound model', async () => {
     resolveLoopModel = () => { throw new Error('Model not set'); };
     const main = await spawn({ agentId: 'main' });
-    await expect(main.review(reviewContext(), 'fallback-ask')).resolves.toEqual({ decision: 'failed', reason: 'Model not set' });
+    await expect(main.review(reviewContext(), 'fallback-ask')).resolves.toEqual({ decision: 'failed', kind: 'unavailable', reason: 'Model not set' });
     expect(sentInputs).toHaveLength(0);
+  });
+
+  it('warns once per unavailable streak and never warns on config failures', async () => {
+    const main = await spawn({ agentId: 'main' });
+    runSessionReview = async () => ({ decision: 'failed', kind: 'unavailable', reason: 'HTTP 503' });
+    await main.review(reviewContext(), 'fallback-ask');
+    await main.review(reviewContext(), 'fallback-ask');
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatchObject({ code: 'auto_review_unavailable', message: expect.stringContaining('HTTP 503') });
+
+    runSessionReview = async () => ({ decision: 'allow', risk: 'low' });
+    await main.review(reviewContext(), 'fallback-ask');
+    runSessionReview = async () => ({ decision: 'failed', kind: 'unavailable', reason: 'Review timed out.' });
+    await main.review(reviewContext(), 'fallback-ask');
+    expect(warnings).toHaveLength(2);
+
+    runSessionReview = async () => ({ decision: 'failed', kind: 'config', reason: 'HTTP 401' });
+    await main.review(reviewContext(), 'fallback-ask');
+    expect(warnings).toHaveLength(2);
   });
 
   it('re-reviews once when authorization or cwd changes during review and fails when it changes again', async () => {
@@ -801,7 +899,7 @@ describe('AutoReviewService', () => {
       history = [...history, userMsg(`Extra ${++calls}`, { kind: 'user' })];
       return { decision: 'allow', risk: 'low' };
     };
-    await expect(run()).resolves.toEqual({ decision: 'failed', reason: 'Authorization changed during review.' });
+    await expect(run()).resolves.toEqual({ decision: 'failed', kind: 'unavailable', reason: 'Authorization changed during review.' });
     expect(sentInputs).toHaveLength(2);
   });
 });

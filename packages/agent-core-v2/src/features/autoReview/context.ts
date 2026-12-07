@@ -27,6 +27,14 @@ export interface ReviewGitStatus {
   readonly entries?: Readonly<Record<string, string>>;
 }
 
+export interface ReviewCallDecision {
+  readonly decision: 'approved' | 'rejected' | 'review-denied';
+  readonly scope?: 'session';
+  readonly feedback?: string;
+}
+
+export type ReviewCallDecisions = Readonly<Record<string, ReviewCallDecision>>;
+
 export function buildReviewMessages(
   messages: readonly ContextMessage[],
   inherited: readonly ReviewText[],
@@ -35,7 +43,7 @@ export function buildReviewMessages(
   cwd: string,
   context: ResolvedToolExecutionHookContext,
   bashParser: IBashParserService,
-  approvedToolCallIds?: ReadonlySet<string>,
+  callDecisions?: ReviewCallDecisions,
   gitStatus?: ReviewGitStatus,
 ): ReturnType<typeof createUserMessage>[] {
   const completedIds = new Set(
@@ -52,7 +60,7 @@ export function buildReviewMessages(
       ...inherited.map((entry) => ({ kind: 'instruction', ...entry })),
       ...messages.flatMap((message, index) => [
         ...authorizationEntry(message, index, messages).map((entry) => ({ kind: 'instruction', ...entry })),
-        ...actionEntries(message, completedIds, bashParser, approvedToolCallIds),
+        ...actionEntries(message, completedIds, bashParser, callDecisions),
       ]),
     ]),
     pending_action: sectionJson({
@@ -132,23 +140,32 @@ function actionEntries(
   message: ContextMessage,
   completedIds: ReadonlySet<string>,
   bashParser: IBashParserService,
-  approvedToolCallIds: ReadonlySet<string> | undefined,
+  callDecisions: ReviewCallDecisions | undefined,
 ): unknown[] {
   if (message.role !== 'assistant') return [];
   return message.toolCalls
     .filter(
       (call) =>
         completedIds.has(call.id) &&
-        (approvedToolCallIds?.has(call.id) === true || !needsNoApproval(call, bashParser)),
+        (callDecisions?.[call.id] !== undefined || !needsNoApproval(call, bashParser)),
     )
-    .map((call) => ({
-      kind: 'tool-call',
-      role: 'fact',
-      id: call.id,
-      name: call.name,
-      arguments: call.arguments ?? '',
-      approved: approvedToolCallIds?.has(call.id) ? true : undefined,
-    }));
+    .map((call) => {
+      const entry = callDecisions?.[call.id];
+      return {
+        kind: 'tool-call',
+        role: 'fact',
+        id: call.id,
+        name: call.name,
+        arguments: call.arguments ?? '',
+        ...(entry === undefined
+          ? {}
+          : {
+              outcome: entry.decision,
+              ...(entry.scope === undefined ? {} : { scope: entry.scope }),
+              ...(entry.feedback === undefined ? {} : { feedback: entry.feedback }),
+            }),
+      };
+    });
 }
 
 function needsNoApproval(call: ToolCall, bashParser: IBashParserService): boolean {
