@@ -30,10 +30,14 @@ import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { noopProductTracker, setProductTracker } from '../src/contracts';
 import { useWorkspaceTrustActions } from '../src/composables/useWorkspaceTrustActions';
+import { useWorkspaceLoader } from '../src/composables/useWorkspaceLoader';
+import { useDeviceFs } from '../src/composables/useDeviceFs';
 import { hostsStore } from '../src/stores/hosts';
 import { sessionsStore } from '../src/stores/sessions';
 import { SESSIONS_INITIAL_PAGE_SIZE, setWorkspacesHooks, workspacesStore } from '../src/stores/workspaces';
 import type { SessionGroupsMapping } from '../src/stores/workspaces';
+
+const { loadWorkspaces, observeUnseenWorkspaces } = useWorkspaceLoader();
 
 function makeWorkspace(id: string, root: string, extra?: Partial<AppWorkspace>): AppWorkspace {
   return {
@@ -487,14 +491,17 @@ describe('mergedWorkspaces wiring', () => {
 describe('projects seen only through their sessions', () => {
   const listed = makeWorkspace('wd_known', '/known');
   const listWorkspaces = vi.fn<() => Promise<AppWorkspace[]>>();
+  let stopObservingUnseen: () => void = () => {};
 
   beforeEach(() => {
     listWorkspaces.mockReset();
     initClientApi(createFakeKimiWebApi({ listWorkspaces } as never));
     setKimiClientDeps({ t: (key) => key });
+    stopObservingUnseen = observeUnseenWorkspaces();
   });
 
   afterEach(() => {
+    stopObservingUnseen();
     resetClientApi();
     resetKimiClientDeps();
   });
@@ -576,7 +583,7 @@ describe('projects seen only through their sessions', () => {
     setKimiClientDeps({ t: (key) => key });
     listWorkspaces.mockResolvedValueOnce([listed]).mockResolvedValue([listed, app]);
     store.workspaces = [listed];
-    const reload = store.loadWorkspaces();
+    const reload = loadWorkspaces();
     showSessions({ id: 's1', workspaceId: app.id, cwd: '/app-fix' });
     await vi.waitFor(() => expect(store.workspaces.map((w) => w.id)).toEqual([app.id, listed.id]));
 
@@ -623,6 +630,8 @@ describe('removed projects', () => {
     return workspacesStore().workspacesView.map((w) => w.id);
   }
 
+  let stopObservingUnseen: () => void = () => {};
+
   beforeEach(() => {
     listWorkspaces.mockReset();
     deleteWorkspace.mockReset().mockResolvedValue(undefined);
@@ -635,9 +644,11 @@ describe('removed projects', () => {
       t: (key) => key,
     });
     workspacesStore().workspaces = [app];
+    stopObservingUnseen = observeUnseenWorkspaces();
   });
 
   afterEach(() => {
+    stopObservingUnseen();
     resetClientApi();
     resetKimiClientDeps();
   });
@@ -647,11 +658,11 @@ describe('removed projects', () => {
     showChat('old', '/app');
     await store.deleteWorkspace(app.id);
     listWorkspaces.mockResolvedValue([]);
-    await store.loadWorkspaces();
+    await loadWorkspaces();
     expect(shown()).toEqual([]);
 
     listWorkspaces.mockResolvedValue([app]);
-    await store.loadWorkspaces();
+    await loadWorkspaces();
 
     expect(shown()).toEqual([app.id]);
     expect(loadHiddenWorkspaceIds()).toEqual([]);
@@ -663,7 +674,7 @@ describe('removed projects', () => {
     store.hiddenWorkspaceIds = ['wd_app_last_month', 'wd_unused'];
     listWorkspaces.mockResolvedValue([makeWorkspace('wd_app_last_month', '/app', { name: 'app' })]);
 
-    await store.loadWorkspaces();
+    await loadWorkspaces();
 
     expect(shown()).toEqual(['wd_app_last_month']);
     expect(loadHiddenWorkspaceIds()).toEqual(['wd_unused']);
@@ -675,7 +686,7 @@ describe('removed projects', () => {
     await store.deleteWorkspace(app.id);
     showChat('old', '/app-fix');
     await vi.waitFor(() => expect(listWorkspaces).toHaveBeenCalledOnce());
-    await store.loadWorkspaces();
+    await loadWorkspaces();
     showChat('older', '/app');
     await nextTick();
     await nextTick();
@@ -710,9 +721,9 @@ describe('removed projects', () => {
     deleteWorkspace.mockReturnValue(removal.promise);
     listWorkspaces.mockReturnValueOnce(before.promise).mockReturnValueOnce(during.promise);
 
-    const firstLoad = store.loadWorkspaces();
+    const firstLoad = loadWorkspaces();
     const removing = store.deleteWorkspace(app.id);
-    const secondLoad = store.loadWorkspaces();
+    const secondLoad = loadWorkspaces();
     before.resolve([app]);
     await firstLoad;
     expect(shown()).toEqual([]);
@@ -725,7 +736,7 @@ describe('removed projects', () => {
     expect(loadHiddenWorkspaceIds()).toEqual([app.id]);
 
     listWorkspaces.mockResolvedValue([app]);
-    await store.loadWorkspaces();
+    await loadWorkspaces();
     expect(shown()).toEqual([app.id]);
   });
 
@@ -733,14 +744,14 @@ describe('removed projects', () => {
     const store = workspacesStore();
     const stale = deferred<AppWorkspace[]>();
     listWorkspaces.mockReturnValueOnce(stale.promise);
-    const load = store.loadWorkspaces();
+    const load = loadWorkspaces();
     store.applyWorkspaceEvent({ type: 'workspaceDeleted', workspaceId: app.id, root: app.root });
     stale.resolve([app]);
     await load;
     expect(shown()).toEqual([]);
 
     listWorkspaces.mockResolvedValue([app]);
-    await store.loadWorkspaces();
+    await loadWorkspaces();
     expect(shown()).toEqual([app.id]);
   });
 
@@ -751,7 +762,7 @@ describe('removed projects', () => {
     deleteWorkspace.mockRejectedValue(new Error('offline'));
     listWorkspaces.mockResolvedValue([unreachable]);
     await store.deleteWorkspace(unreachable.id);
-    await store.loadWorkspaces();
+    await loadWorkspaces();
 
     expect(shown()).toEqual([]);
     expect(store.hiddenWorkspaceIds).toEqual([unreachable.id]);
@@ -763,7 +774,7 @@ describe('removed projects', () => {
     store.hiddenWorkspaceIds = [remote.id];
     listWorkspaces.mockResolvedValue([app, remote]);
 
-    await store.loadWorkspaces();
+    await loadWorkspaces();
 
     expect(shown()).toEqual([app.id]);
     expect(store.hiddenWorkspaceIds).toEqual([remote.id]);
@@ -876,7 +887,7 @@ describe('loadWorkspaces', () => {
     apiMock.getFsHome = vi.fn().mockResolvedValue({ home: '/Users/x', recentRoots: ['/a'] });
     memStorage.set(STORAGE_KEYS.workspaceNameOverridesById, JSON.stringify({ a: 'Overridden' }));
     const store = workspacesStore();
-    await store.loadWorkspaces();
+    await loadWorkspaces();
     expect(store.workspaces[0]!.name).toBe('Overridden');
     expect(store.fsHome).toBe('/Users/x');
     expect(store.recentRoots).toEqual(['/a']);
@@ -889,7 +900,7 @@ describe('loadWorkspaces', () => {
     memStorage.set(STORAGE_KEYS.workspaceNameOverridesById, JSON.stringify({ a: 'Mine' }));
     const store = workspacesStore();
 
-    await store.loadWorkspaces();
+    await loadWorkspaces();
 
     await vi.waitFor(() => expect(loadWorkspaceNameOverridesById()).toEqual({}));
     expect(apiMock.updateWorkspace).toHaveBeenCalledWith('a', { name: 'Mine' });
@@ -903,7 +914,7 @@ describe('loadWorkspaces', () => {
     memStorage.set(STORAGE_KEYS.workspaceNameOverridesById, JSON.stringify({ a: 'Old local' }));
     const store = workspacesStore();
 
-    await store.loadWorkspaces();
+    await loadWorkspaces();
 
     await vi.waitFor(() => expect(store.workspaces[0]!.name).toBe('From desktop'));
     expect(apiMock.updateWorkspace).not.toHaveBeenCalled();
@@ -917,7 +928,7 @@ describe('loadWorkspaces', () => {
     memStorage.set(STORAGE_KEYS.workspaceNameOverridesById, JSON.stringify({ a: 'Mine' }));
     const store = workspacesStore();
 
-    await store.loadWorkspaces();
+    await loadWorkspaces();
 
     await vi.waitFor(() => expect(apiMock.updateWorkspace).toHaveBeenCalled());
     expect(loadWorkspaceNameOverridesById()).toEqual({ a: 'Mine' });
@@ -929,7 +940,7 @@ describe('loadWorkspaces', () => {
     apiMock.getFsHome = vi.fn().mockRejectedValue(new Error('down'));
     const store = workspacesStore();
     store.workspaces = [makeWorkspace('a', '/a')];
-    await store.loadWorkspaces();
+    await loadWorkspaces();
     expect(store.workspaces).toEqual([]);
   });
 
@@ -945,7 +956,7 @@ describe('loadWorkspaces', () => {
     apiMock.getFsHome = vi.fn().mockResolvedValue({ home: '', recentRoots: [] });
 
     try {
-      await store.loadWorkspaces();
+      await loadWorkspaces();
       expect(store.workspaceById.get('wm_remote')?.hostId).toBe('devbox');
       expect(store.visibleWorkspaceIds.has('wm_remote')).toBe(false);
       expect(store.openWorkspaceDraft('wm_remote')).toBe(false);
@@ -960,9 +971,8 @@ describe('loadWorkspaces', () => {
     apiMock.getFsHome = vi.fn().mockResolvedValue({ home: '', recentRoots: [] });
     memStorage.set(STORAGE_KEYS.hiddenWorkspaces, JSON.stringify(['/a']));
     memStorage.set(STORAGE_KEYS.workspaceNameOverrides, JSON.stringify({ '/b': 'Bee' }));
-    const store = workspacesStore();
 
-    await store.loadWorkspaces();
+    await loadWorkspaces();
 
     expect(memStorage.get(STORAGE_KEYS.hiddenWorkspaces)).toBe(JSON.stringify(['/a']));
     expect(memStorage.get(STORAGE_KEYS.workspaceNameOverrides)).toBe(JSON.stringify({ '/b': 'Bee' }));
@@ -983,7 +993,7 @@ describe('loadWorkspaces', () => {
     );
     const store = workspacesStore();
 
-    await store.loadWorkspaces();
+    await loadWorkspaces();
 
     expect(store.hiddenWorkspaceIds).toEqual(['wd_a']);
     expect(loadHiddenWorkspaceIds()).toEqual(['wd_a']);
@@ -995,7 +1005,7 @@ describe('loadWorkspaces', () => {
     memStorage.set(STORAGE_KEYS.hiddenWorkspaces, JSON.stringify(['/b']));
     store.hiddenWorkspaceIds = ['wd_a'];
     apiMock.listWorkspaces = vi.fn().mockResolvedValue([makeWorkspace('wm_b', '/b')]);
-    await store.loadWorkspaces();
+    await loadWorkspaces();
     expect(loadHiddenWorkspaceIds()).toEqual(['wd_a', 'wm_b']);
   });
 });
@@ -1616,6 +1626,7 @@ describe('saveWorkspace', () => {
   });
 
   it('searches one root on the picked host and resolves relative directory results', async () => {
+    const { searchFs } = useDeviceFs();
     const controller = new AbortController();
     const hostApi = { suggestFilesAtRoots: vi.fn() };
     apiMock.deviceApi = vi.fn(() => hostApi);
@@ -1628,7 +1639,7 @@ describe('saveWorkspace', () => {
       truncated: false,
     });
 
-    await expect(workspacesStore().searchFs('/srv/project', 'front', controller.signal, 'devbox')).resolves.toEqual([
+    await expect(searchFs('/srv/project', 'front', controller.signal, 'devbox')).resolves.toEqual([
       { path: '/srv/project/apps/frontend', label: 'apps/frontend' },
       { path: '/srv/backend', label: '/srv/backend' },
     ]);
@@ -1642,6 +1653,7 @@ describe('saveWorkspace', () => {
   });
 
   it('resolves Windows search results with the root separator', async () => {
+    const { searchFs } = useDeviceFs();
     apiMock.suggestFilesAtRoots = vi.fn().mockResolvedValue({
       items: [
         { path: 'apps/frontend', name: 'frontend', kind: 'directory' },
@@ -1650,19 +1662,20 @@ describe('saveWorkspace', () => {
       truncated: false,
     });
 
-    await expect(workspacesStore().searchFs('C:\\srv\\project', 'front', new AbortController().signal)).resolves.toEqual([
+    await expect(searchFs('C:\\srv\\project', 'front', new AbortController().signal)).resolves.toEqual([
       { path: 'C:\\srv\\project\\apps\\frontend', label: 'apps/frontend' },
       { path: 'C:\\srv\\backend', label: 'C:\\srv\\backend' },
     ]);
   });
 
   it('surfaces remote browseFs errors while keeping local browseFs fallbacks quiet', async () => {
+    const { browseFs } = useDeviceFs();
     const localApi = { browseFs: vi.fn().mockRejectedValue(new Error('local boom')) };
     const remoteApi = { browseFs: vi.fn().mockRejectedValue(new Error('ssh handshake failed')) };
     apiMock.deviceApi = vi.fn((hostId?: string) => (hostId === undefined ? localApi : remoteApi));
 
-    await expect(workspacesStore().browseFs('/Users/x')).resolves.toEqual({ path: '', parent: null, entries: [] });
-    await expect(workspacesStore().browseFs(undefined, undefined, 'devbox')).rejects.toThrow('ssh handshake failed');
+    await expect(browseFs('/Users/x')).resolves.toEqual({ path: '', parent: null, entries: [] });
+    await expect(browseFs(undefined, undefined, 'devbox')).rejects.toThrow('ssh handshake failed');
     delete apiMock.deviceApi;
   });
 
@@ -1688,14 +1701,14 @@ describe('saveWorkspace', () => {
     initClientApi(createFakeKimiWebApi(apiMock as never));
     setKimiClientDeps({ t: (key) => key });
     apiMock.mkdirFs = vi.fn().mockResolvedValueOnce({ path: '/Users/x/fresh' });
-    const store = workspacesStore();
+    const { mkdirFs } = useDeviceFs();
 
-    await expect(store.mkdirFs('/Users/x/fresh')).resolves.toEqual({ path: '/Users/x/fresh' });
+    await expect(mkdirFs('/Users/x/fresh')).resolves.toEqual({ path: '/Users/x/fresh' });
     expect(apiMock.mkdirFs).toHaveBeenCalledWith('/Users/x/fresh');
 
     const conflict = Object.assign(new Error('exists'), { name: 'DaemonApiError', code: 40919 });
     apiMock.mkdirFs = vi.fn().mockRejectedValueOnce(conflict);
-    await expect(store.mkdirFs('/Users/x/fresh')).rejects.toBe(conflict);
+    await expect(mkdirFs('/Users/x/fresh')).rejects.toBe(conflict);
   });
 
   it('routes home and project config requests to the target SSH host', async () => {
@@ -1704,10 +1717,10 @@ describe('saveWorkspace', () => {
       getWorkspaceProjectConfigDirs: vi.fn().mockResolvedValue(['/home/ubuntu/shared']),
     };
     apiMock.deviceApi = vi.fn(() => remoteApi);
-    const store = workspacesStore();
+    const { getFsHome, fetchWorkspaceProjectConfigDirs } = useDeviceFs();
 
-    await expect(store.getFsHome('devbox')).resolves.toEqual({ home: '/home/ubuntu', recentRoots: ['/home/ubuntu/app'] });
-    await expect(store.fetchWorkspaceProjectConfigDirs('/home/ubuntu/app', 'devbox')).resolves.toEqual(['/home/ubuntu/shared']);
+    await expect(getFsHome('devbox')).resolves.toEqual({ home: '/home/ubuntu', recentRoots: ['/home/ubuntu/app'] });
+    await expect(fetchWorkspaceProjectConfigDirs('/home/ubuntu/app', 'devbox')).resolves.toEqual(['/home/ubuntu/shared']);
     expect(remoteApi.getWorkspaceProjectConfigDirs).toHaveBeenCalledExactlyOnceWith('/home/ubuntu/app');
     expect(apiMock.deviceApi).toHaveBeenCalledWith('devbox');
     delete apiMock.deviceApi;
