@@ -136,6 +136,23 @@ describe('business system prompt session snapshot lifecycle', () => {
     expect(businessSystemPrompt.captureForNewSession).toHaveBeenCalledTimes(2);
   });
 
+  it('rebuilds a byte-identical system prompt for an open session after the business workspace changes', async () => {
+    let current: string | undefined = 'ORG_V1_RULE';
+    const { sessions, businessSystemPrompt } = startApp(async () => current);
+    const open = await sessions.create({ workDir, sessionId: 'session-open' });
+    const main = await ensureMainAgent(open, { binding: MODEL_BINDING });
+    const loop = open.accessor.get(IAgentLifecycleService).handleOf(main.agentId)!.accessor.get(IAgentLoopService);
+    const before = loop.getSystemPrompt();
+    expect(before).toContain('ORG_V1_RULE');
+
+    current = 'ORG_V2_RULE';
+    await sessions.create({ workDir, sessionId: 'session-after-switch' });
+    expect(businessSystemPrompt.captureForNewSession).toHaveBeenCalledTimes(2);
+    await loop.bindProfile(MODEL_BINDING);
+
+    expect(loop.getSystemPrompt()).toBe(before);
+  });
+
   it('copies the full session snapshot on fork without recapturing', async () => {
     const { sessions, businessSystemPrompt } = startApp(async () => 'ORG_V1_RULE');
     await sessions.create({
