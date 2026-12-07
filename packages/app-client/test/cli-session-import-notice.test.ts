@@ -1,13 +1,15 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createApp, ref, type App, type Ref } from 'vue';
+import { createApp, nextTick, ref, type App, type Ref } from 'vue';
 
 import {
   loadCliSessionImportNoticeDismissed,
   saveCliSessionImportNoticeDismissed,
+  UI_PREFERENCE_KEYS,
   uiPreferences,
 } from '@moonshot-ai/app-core/lib';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { deferred } from '@moonshot-ai/testkit/fixtures';
 
 import { initClientApi, resetClientApi } from '../src/client/api';
 import {
@@ -15,6 +17,7 @@ import {
   useConfirmDialog,
   type CliSessionImportNoticeEvent,
 } from '../src/composables';
+import { uiPreferencesStore } from '../src/stores/uiPreferences';
 import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 
 const memStorage = new Map<string, string>();
@@ -35,6 +38,7 @@ describe('useCliSessionImportNotice', () => {
       clear: () => memStorage.clear(),
     });
     uiPreferences.bind('http://127.0.0.1:58627');
+    uiPreferencesStore().synced = true;
     confirmDialog.settle(false);
     vi.stubGlobal('kimiDesktop', {});
   });
@@ -57,6 +61,7 @@ describe('useCliSessionImportNotice', () => {
     hasHiddenCliSessions?: boolean;
     fail?: boolean;
     events?: CliSessionImportNoticeEvent[];
+    overrides?: Parameters<typeof createFakeKimiWebApi>[0];
   }) {
     const getHiddenCliSessionsStatus = options.fail
       ? vi.fn(async () => {
@@ -65,7 +70,7 @@ describe('useCliSessionImportNotice', () => {
       : vi.fn(async () => ({
           hasHiddenCliSessions: options.hasHiddenCliSessions ?? true,
         }));
-    initClientApi(createFakeKimiWebApi({ getHiddenCliSessionsStatus }));
+    initClientApi(createFakeKimiWebApi({ getHiddenCliSessionsStatus, ...options.overrides }));
     const enabled = options.enabled ?? ref(true);
     host = document.createElement('div');
     document.body.append(host);
@@ -187,5 +192,48 @@ describe('useCliSessionImportNotice', () => {
     expect(confirmDialog.current.value).toBeNull();
     expect(loadCliSessionImportNoticeDismissed()).toBe(false);
     expect(events).toEqual([]);
+  });
+
+  it('waits for server preference sync before probing and stays closed when already dismissed on the server', async () => {
+    uiPreferences.bind('http://127.0.0.1:58629');
+    uiPreferencesStore().synced = false;
+    const snapshot = deferred<{ revision: number; values: Record<string, unknown> }>();
+    const getUiPreferences = vi.fn(() => snapshot.promise);
+    const events: CliSessionImportNoticeEvent[] = [];
+    const { getHiddenCliSessionsStatus } = mountNotice({ events, overrides: { getUiPreferences } });
+
+    await flushMicrotasks();
+    expect(getHiddenCliSessionsStatus).not.toHaveBeenCalled();
+
+    snapshot.resolve({
+      revision: 1,
+      values: { [UI_PREFERENCE_KEYS.cliSessionImportNoticeDismissed]: true },
+    });
+    await uiPreferencesStore().refresh();
+    await nextTick();
+    await flushMicrotasks();
+
+    expect(getHiddenCliSessionsStatus).not.toHaveBeenCalled();
+    expect(confirmDialog.current.value).toBeNull();
+    expect(events).toEqual([]);
+  });
+
+  it('probes after server preference sync confirms the notice has not been dismissed', async () => {
+    uiPreferences.bind('http://127.0.0.1:58630');
+    uiPreferencesStore().synced = false;
+    const snapshot = deferred<{ revision: number; values: Record<string, unknown> }>();
+    const getUiPreferences = vi.fn(() => snapshot.promise);
+    const events: CliSessionImportNoticeEvent[] = [];
+    const { getHiddenCliSessionsStatus } = mountNotice({ events, overrides: { getUiPreferences } });
+
+    await flushMicrotasks();
+    expect(getHiddenCliSessionsStatus).not.toHaveBeenCalled();
+
+    snapshot.resolve({ revision: 1, values: {} });
+    await uiPreferencesStore().refresh();
+    await nextTick();
+    await vi.waitFor(() => expect(confirmDialog.current.value?.title).toBe(NOTICE_TITLE));
+    expect(getHiddenCliSessionsStatus).toHaveBeenCalledTimes(1);
+    expect(events).toEqual(['shown']);
   });
 });
