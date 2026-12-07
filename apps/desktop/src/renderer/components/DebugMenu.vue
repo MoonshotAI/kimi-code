@@ -1,12 +1,24 @@
 <script setup lang="ts">
-import { nextTick, onUnmounted, ref } from 'vue';
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, Menu, MenuItem, Spinner, Tooltip } from '@moonshot-ai/app-ui';
-import { useCanaryChannel, useUpdateStatus, useConfirmDialog } from '@moonshot-ai/app-client/composables';
+import {
+  useCanaryChannel,
+  useConfirmDialog,
+  useUpdateStatus,
+} from '@moonshot-ai/app-client/composables';
+import { usePrPreview, type PrPreviewRollbackNotice } from '../composables/usePrPreview';
+import { useRuntimeEnvironment } from '../composables/useRuntimeEnvironment';
+import PrPreviewModal from './PrPreviewModal.vue';
+import RuntimeEnvironmentDialog from './settings/RuntimeEnvironmentDialog.vue';
 
 const { t } = useI18n();
 const { confirm } = useConfirmDialog();
 const canary = useCanaryChannel();
+const prPreview = usePrPreview();
+const runtimeEnv = useRuntimeEnvironment();
+const prModalOpen = ref(false);
+const envModalOpen = ref(false);
 
 const buildInfo = (() => {
   const version = typeof __KIMI_CLIENT_VERSION__ === 'string' && __KIMI_CLIENT_VERSION__.trim() !== '' ? __KIMI_CLIENT_VERSION__ : '';
@@ -106,6 +118,7 @@ async function toggleMenu(e: MouseEvent): Promise<void> {
     return;
   }
   const btn = e.currentTarget as HTMLElement;
+  void runtimeEnv.refreshState();
   menuOpen.value = true;
   document.addEventListener('mousedown', onDocClick);
   window.addEventListener('resize', closeMenu);
@@ -138,27 +151,144 @@ onUnmounted(() => {
 
 const branchLabel =
   typeof __KIMI_BRANCH__ === 'string' && __KIMI_BRANCH__.trim() !== '' ? __KIMI_BRANCH__.trim() : 'debug';
+
+const pillLabel = computed(() => {
+  const activePr = prPreview.active.value;
+  const base = activePr !== null ? `PR #${activePr.pr}` : branchLabel;
+  return runtimeEnv.appliedEnabled.value ? `${base} · ${t('settings.runtimeEnvironmentCustomShort')}` : base;
+});
+
+const pillTooltip = computed(() => {
+  const activePr = prPreview.active.value;
+  const baseLabel = activePr !== null ? `PR #${activePr.pr} (${activePr.branch})` : branchLabel;
+  if (!runtimeEnv.appliedEnabled.value) return baseLabel;
+  const baseUrl = runtimeEnv.appliedOverrides.value.KIMI_CODE_BASE_URL;
+  return baseUrl ? `${baseLabel} · ${baseUrl}` : `${baseLabel} · ${t('settings.runtimeEnvironmentCustomLabel')}`;
+});
+
+function openActivePr(): void {
+  const active = prPreview.active.value;
+  if (active === null) return;
+  closeMenu();
+  window.open(`https://github.com/MoonshotAI/kimi-code/pull/${active.pr}`, '_blank', 'noopener');
+}
+
+function openPrPreviewModal(): void {
+  closeMenu();
+  prModalOpen.value = true;
+}
+
+function openEnvModal(): void {
+  closeMenu();
+  envModalOpen.value = true;
+}
+
+async function onExitPrPreview(): Promise<void> {
+  closeMenu();
+  const result = await prPreview.exit();
+  if (result.status === 'error' && result.error !== undefined) {
+    await showResult(t('settings.prPreviewTitle'), result.error);
+  }
+}
+
+function formatRollbackMessage(notice: PrPreviewRollbackNotice): string {
+  const params = { pr: notice.pr, sha: notice.shortSha };
+  let base: string;
+  switch (notice.reason) {
+    case 'crash-loop':
+      base = t('settings.prPreviewRollbackCrashLoop', params);
+      break;
+    case 'incompatible-host':
+      base = t('settings.prPreviewRollbackIncompatible', params);
+      break;
+    case 'missing-bundle':
+      base = t('settings.prPreviewRollbackMissing', params);
+      break;
+    default:
+      base = t('settings.prPreviewRollbackBootError', params);
+      break;
+  }
+  return notice.detail !== undefined && notice.detail !== '' ? `${base}\n\n${notice.detail}` : base;
+}
+
+let shownRollbackKey: string | null = null;
+watch(
+  () => prPreview.lastRollback.value,
+  (notice) => {
+    if (notice === null || notice.reason === 'disabled-by-flag') return;
+    const key = `${notice.pr}:${notice.commitSha}:${notice.rolledBackAt}`;
+    if (shownRollbackKey === key) return;
+    shownRollbackKey = key;
+    void prPreview.dismissRollback();
+    void showResult(t('settings.prPreviewRollbackTitle'), formatRollbackMessage(notice));
+  },
+  { immediate: true },
+);
+
+let shownEnvError: string | null = null;
+watch(
+  () => runtimeEnv.loadError.value,
+  async (loadErr) => {
+    if (loadErr === null || shownEnvError === loadErr) return;
+    shownEnvError = loadErr;
+    const openConfig = await confirm({
+      title: t('settings.runtimeEnvironmentTitle'),
+      message: t('settings.runtimeEnvironmentLoadFailed', { error: loadErr }),
+      confirmLabel: t('settings.runtimeEnvironmentTitle'),
+      variant: 'primary',
+    });
+    if (openConfig) {
+      envModalOpen.value = true;
+    }
+  },
+  { immediate: true },
+);
 </script>
 
 <template>
   <span v-if="canary.enabled.value" class="dbg">
-    <Tooltip :text="branchLabel">
-      <button class="dbg-pill" type="button" :aria-label="branchLabel" @click="toggleMenu">
+    <Tooltip :text="pillTooltip">
+      <button class="dbg-pill" type="button" :aria-label="pillLabel" @click="toggleMenu">
         <Spinner v-if="checking" size="xs" />
+        <Icon v-else-if="prPreview.active.value !== null" class="dbg-pill-icon" name="git-pull-request" size="sm" />
         <Icon v-else class="dbg-pill-icon" name="flask" size="sm" />
-        <span class="dbg-pill-text">{{ branchLabel }}</span>
+        <span class="dbg-pill-text">{{ pillLabel }}</span>
       </button>
     </Tooltip>
 
     <Teleport to="body">
       <Menu v-if="menuOpen" ref="menuRef" class="ui-menu-floating dbg-menu" :style="menuStyle">
-        <button class="dbg-build" type="button" :disabled="commitUrl === ''" @click="openCommit">
+        <button
+          v-if="prPreview.active.value !== null"
+          class="dbg-build"
+          type="button"
+          @click="openActivePr"
+        >
+          <span class="dbg-build-line">PR #{{ prPreview.active.value.pr }} · {{ prPreview.active.value.shortSha }}</span>
+          <span class="dbg-build-line">{{ prPreview.active.value.branch }}</span>
+          <span v-if="prPreview.hostVersion.value !== ''" class="dbg-build-line dbg-build-time">
+            {{ t('settings.prPreviewHostLabel', { version: prPreview.hostVersion.value }) }}
+          </span>
+        </button>
+        <button v-else class="dbg-build" type="button" :disabled="commitUrl === ''" @click="openCommit">
           <span v-if="buildInfo.version.includes('-canary.')" class="dbg-build-line">{{ t('settings.canaryTargetVersion', { version: buildInfo.version.split('-canary.')[0] }) }}</span>
           <span class="dbg-build-line">v{{ buildInfo.version }}<template v-if="buildInfo.short !== ''"> · {{ buildInfo.short }}</template></span>
           <span v-if="buildInfo.built !== ''" class="dbg-build-line dbg-build-time">{{ buildInfo.built }}</span>
         </button>
         <MenuItem separator />
-        <MenuItem role="menuitem" :disabled="checking" @click="onCheck">
+        <MenuItem v-if="prPreview.available.value" role="menuitem" @click="openPrPreviewModal">
+          <Icon name="git-pull-request" size="sm" />
+          <span>{{ t('settings.prPreviewTitle') }}</span>
+        </MenuItem>
+        <MenuItem v-if="prPreview.active.value !== null" role="menuitem" @click="onExitPrPreview">
+          <Icon name="undo" size="sm" />
+          <span>{{ t('settings.prPreviewExitBtn') }}</span>
+        </MenuItem>
+        <MenuItem v-if="runtimeEnv.available.value" role="menuitem" @click="openEnvModal">
+          <Icon name="server" size="sm" />
+          <span>{{ t('settings.runtimeEnvironmentTitle') }}</span>
+        </MenuItem>
+        <MenuItem v-if="prPreview.active.value === null" role="menuitem" :disabled="checking" @click="onCheck">
           <Icon name="download" size="sm" />
           <span>{{ t('settings.canaryUpdate') }}</span>
         </MenuItem>
@@ -168,6 +298,9 @@ const branchLabel =
         </MenuItem>
       </Menu>
     </Teleport>
+
+    <PrPreviewModal v-model:open="prModalOpen" />
+    <RuntimeEnvironmentDialog v-model:open="envModalOpen" />
   </span>
 </template>
 
@@ -214,7 +347,7 @@ const branchLabel =
   color: var(--color-text-on-accent);
 }
 .dbg-pill-text {
-  max-width: 16ch;
+  max-width: 20ch;
   overflow: hidden;
   text-overflow: ellipsis;
 }

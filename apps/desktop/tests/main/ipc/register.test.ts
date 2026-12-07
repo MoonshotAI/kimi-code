@@ -58,6 +58,7 @@ const mocks = vi.hoisted(() => ({
   showMessageBox: vi.fn(async (..._args: unknown[]) => ({ response: 0, checkboxChecked: false })),
   contextMenuLocale: 'en' as 'en' | 'zh',
   openExternal: vi.fn(async () => undefined),
+  showItemInFolder: vi.fn(),
   clipboardWriteText: vi.fn(),
   getMainWindow: vi.fn(() => null as { isDestroyed: () => boolean; isFocused?: () => boolean; webContents: object } | null),
   browserGetState: vi.fn((_browserId: string) => ({
@@ -184,7 +185,7 @@ vi.mock('electron', () => ({
     on: vi.fn((channel: string, handler: IpcHandler) => mocks.listeners.set(channel, handler)),
   },
   nativeTheme: { themeSource: 'system' },
-  shell: { openExternal: mocks.openExternal },
+  shell: { openExternal: mocks.openExternal, showItemInFolder: mocks.showItemInFolder },
   clipboard: { writeText: mocks.clipboardWriteText },
 }));
 
@@ -369,6 +370,19 @@ vi.mock('../../../src/main/release/stable-settings-import', () => ({
   stableUserDataDir: vi.fn(() => '/tmp/stable-user-data'),
   writeImportMarker: mocks.writeImportMarker,
 }));
+const prPreviewMocks = vi.hoisted(() => ({
+  getPrPreviewState: vi.fn(() => ({
+    available: true,
+    hostVersion: '0.0.0-canary',
+    active: null,
+    lastRollback: null,
+  })),
+  startPrPreview: vi.fn(async () => ({ status: 'cancelled' as const })),
+  cancelPrPreviewDownload: vi.fn(),
+  exitPrPreview: vi.fn(async () => ({ status: 'relaunching' as const })),
+  dismissPrPreviewRollbackNotice: vi.fn(),
+}));
+vi.mock('../../../src/main/release/pr-preview', () => prPreviewMocks);
 
 import { registerIpcHandlers } from '../../../src/main/ipc/register';
 import { getMainWindow, sendToRenderer } from '../../../src/main/window/main-window';
@@ -1437,6 +1451,95 @@ describe('canaryImportStableSettings quit guard', () => {
     });
     expect(mocks.shouldBlockQuit).not.toHaveBeenCalled();
     expect(mocks.writeImportMarker).not.toHaveBeenCalled();
+  });
+});
+
+describe('prPreview IPC sender and channel guards', () => {
+  it('allows main-window sender in Canary and rejects foreign senders', async () => {
+    const mainWebContents = {};
+    mocks.getMainWindow.mockReturnValue({ isDestroyed: () => false, webContents: mainWebContents });
+
+    expect(await handler(IPC.prPreviewGetState)({ sender: {} })).toMatchObject({
+      available: false,
+      active: null,
+    });
+    expect(prPreviewMocks.getPrPreviewState).not.toHaveBeenCalled();
+
+    expect(await handler(IPC.prPreviewGetState)({ sender: mainWebContents })).toMatchObject({
+      available: true,
+    });
+    expect(prPreviewMocks.getPrPreviewState).toHaveBeenCalledOnce();
+
+    expect(await handler(IPC.prPreviewStart)({ sender: {} }, '5970')).toEqual({
+      status: 'unavailable',
+    });
+    expect(prPreviewMocks.startPrPreview).not.toHaveBeenCalled();
+
+    expect(await handler(IPC.prPreviewStart)({ sender: mainWebContents }, 999)).toMatchObject({
+      status: 'error',
+      code: 'invalid-pr',
+    });
+
+    await handler(IPC.prPreviewStart)({ sender: mainWebContents }, '5970');
+    expect(prPreviewMocks.startPrPreview).toHaveBeenCalledOnce();
+  });
+});
+
+describe('runtimeEnvironment IPC sender and channel guards', () => {
+  it('rejects foreign senders and saves or toggles custom environment cleanly', async () => {
+    const userDataDir = mkdtempSync(join(tmpdir(), 'kimi-runtime-env-ipc-'));
+    const { app } = await import('electron');
+    vi.mocked(app.getPath).mockImplementation((name: string) => (name === 'userData' ? userDataDir : `/tmp/${name}`));
+    const mainWebContents = {};
+    mocks.getMainWindow.mockReturnValue({ isDestroyed: () => false, webContents: mainWebContents });
+
+    expect(await handler(IPC.runtimeEnvironmentGetState)({ sender: {} })).toMatchObject({
+      available: false,
+      appliedEnabled: false,
+    });
+
+    expect(
+      await handler(IPC.runtimeEnvironmentSave)({ sender: {} }, { enabled: false, rawJson: '{}' }),
+    ).toEqual({
+      status: 'unavailable',
+    });
+
+    const rawOverrides = JSON.stringify({
+      KIMI_CODE_HOME: '~/.kimi-code-test',
+      KIMI_CODE_BASE_URL: 'https://api.example.com/coding/v1',
+    });
+
+    const inactiveSave = await handler(IPC.runtimeEnvironmentSave)(
+      { sender: mainWebContents },
+      { enabled: false, rawJson: rawOverrides },
+    );
+    expect(inactiveSave).toMatchObject({
+      status: 'saved',
+      state: {
+        available: true,
+        enabled: false,
+        overrides: {
+          KIMI_CODE_HOME: '~/.kimi-code-test',
+          KIMI_CODE_BASE_URL: 'https://api.example.com/coding/v1',
+        },
+      },
+    });
+    expect(mocks.appRelaunch).not.toHaveBeenCalled();
+
+    const enableRes = await handler(IPC.runtimeEnvironmentSave)(
+      { sender: mainWebContents },
+      { enabled: true, rawJson: rawOverrides },
+    );
+    expect(enableRes).toMatchObject({
+      status: 'relaunching',
+      state: {
+        enabled: true,
+        overrides: {
+          KIMI_CODE_HOME: '~/.kimi-code-test',
+          KIMI_CODE_BASE_URL: 'https://api.example.com/coding/v1',
+        },
+      },
+    });
   });
 });
 

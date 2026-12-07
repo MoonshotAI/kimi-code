@@ -27,6 +27,12 @@ const WHITELIST = [
   'onBrowserOverlayAction',
   'onBrowserOverlayClosed',
   'canaryImportStableSettings',
+  'cancelPrPreviewDownload',
+  'dismissPrPreviewRollback',
+  'exitPrPreview',
+  'getPrPreviewState',
+  'onPrPreviewProgress',
+  'startPrPreview',
   'browserAutomationUiRespond',
   'browserBack',
   'browserClearData',
@@ -109,12 +115,11 @@ const WHITELIST = [
   'getVibrancy',
   'getPreventSystemSleep',
   'getPreventSleepState',
-  'getRuntimeEnvironmentOverrides',
+  'getRuntimeEnvironmentState',
   'getRemoteControlRestoreState',
   'setRemoteControlRestoreState',
   'onRemoteControlRestoreFinished',
-  'saveRuntimeEnvironmentOverrides',
-  'resetRuntimeEnvironmentOverrides',
+  'saveRuntimeEnvironment',
   'hideWindow',
   'installUpdate',
   'isFullscreen',
@@ -1145,6 +1150,33 @@ describe('kimiDesktop preload bridge', () => {
       status: 'error',
       error: 'invalid canary-import-stable-settings response',
     });
+
+    invoke.mockResolvedValueOnce('junk');
+    await expect(exposed.getPrPreviewState()).resolves.toEqual({
+      available: false,
+      hostVersion: '',
+      active: null,
+      lastRollback: null,
+    });
+
+    await expect(exposed.startPrPreview(123 as unknown as string)).resolves.toEqual({
+      status: 'error',
+      code: 'invalid-pr',
+      message: 'invalid pull request input',
+    });
+
+    await expect(exposed.saveRuntimeEnvironment('bad' as never)).resolves.toEqual({
+      status: 'invalid',
+      code: 'invalid-shape',
+      message: 'invalid save payload',
+    });
+
+    const progressReceived: unknown[] = [];
+    const offProgress = exposed.onPrPreviewProgress((payload: unknown) => progressReceived.push(payload));
+    listeners.get('kimi:pr-preview-progress')?.({}, { pr: 42, phase: 'downloading', downloadedBytes: 100, totalBytes: 200 });
+    listeners.get('kimi:pr-preview-progress')?.({}, { pr: 'bad', phase: 'unknown' });
+    expect(progressReceived).toEqual([{ pr: 42, phase: 'downloading', downloadedBytes: 100, totalBytes: 200 }]);
+    offProgress();
   });
 
   it('resolves dropped-file paths via webUtils, mapping failures to null', async () => {
