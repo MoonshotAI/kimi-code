@@ -1,0 +1,484 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { gzipSync } from 'node:zlib';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const { appMock, ipcMainMock, menuMock } = vi.hoisted(() => ({
+  appMock: {
+    isPackaged: true,
+    getVersion: vi.fn(() => '1.6.0-canary.42'),
+    getPath: vi.fn(() => '/tmp/unused'),
+    getAppPath: vi.fn(() => '/app/asar'),
+    getLocale: vi.fn(() => 'zh-CN'),
+    whenReady: vi.fn(() => Promise.resolve()),
+    relaunch: vi.fn(),
+    exit: vi.fn(),
+    dock: { setMenu: vi.fn() },
+  },
+  ipcMainMock: { on: vi.fn() },
+  menuMock: {
+    setApplicationMenu: vi.fn(),
+    buildFromTemplate: vi.fn(() => ({ items: [] })),
+  },
+}));
+
+vi.mock('electron', () => ({
+  app: appMock,
+  ipcMain: ipcMainMock,
+  Menu: menuMock,
+  MenuItem: class {
+    options: unknown;
+    constructor(options: unknown) {
+      this.options = options;
+    }
+  },
+}));
+
+import { computeNativeSourceHash } from '../../../scripts/pr-preview-compat.mjs';
+import { stagePrPreviewPackage } from '../../../scripts/stage-pr-preview-package.mjs';
+import {
+  parsePrNumberInput,
+  type HostCompatFingerprint,
+  type PrPreviewActiveInfo,
+  type PrPreviewManifest,
+} from '../../../src/shared/pr-preview';
+import { extractNpmTarballToDirectory } from '../../../src/main/release/pr-preview-tgz';
+import {
+  getPrPreviewRuntimeContext,
+  resolvePrPreviewNativeResource,
+  resolvePrPreviewRendererDistRoot,
+  setPrPreviewRuntimeContext,
+} from '../../../src/main/release/pr-preview-runtime';
+import {
+  prPreviewBundleDir,
+  pruneCachedBundlesSync,
+  readPersistedPrPreviewState,
+  writePersistedPrPreviewState,
+} from '../../../src/main/release/pr-preview-state';
+import { bootActivePrPreview } from '../../../src/main/release/pr-preview-boot';
+import { exitPrPreview, getPrPreviewState, startPrPreview } from '../../../src/main/release/pr-preview';
+
+const SHA_A = '90c8b741228f670ec739a902b9c2f4d7c094391c';
+const SHA_B = 'abcdef0123456789abcdef0123456789abcdef01';
+const SHA_C = '1111111111111111111111111111111111111111';
+const SHA_D = '2222222222222222222222222222222222222222';
+
+const BASE_COMPAT: HostCompatFingerprint = {
+  desktopVersion: '1.6.0',
+  electronVersion: '45.1.0',
+  electronMajor: 45,
+  nodePtyVersion: '1.1.0',
+  nativeSourceHash: 'native-hash-base',
+  windowsBashLockHash: 'win-bash-hash-base',
+};
+
+const requestUrl = (input: RequestInfo | URL): string =>
+  typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+
+interface TarTestEntry {
+  path: string;
+  content?: Buffer | string;
+  mode?: number;
+  typeFlag?: string;
+  usePax?: boolean;
+}
+
+function buildTarHeader(name: string, size: number, mode: number, typeFlag: string): Buffer {
+  const header = Buffer.alloc(512, 0);
+  const octal = (offset: number, length: number, value: number): void => {
+    header.write(value.toString(8).padStart(length - 1, '0'), offset, length - 1, 'ascii');
+  };
+  header.write(name.slice(0, 100), 0, 'utf8');
+  octal(100, 8, mode);
+  octal(108, 8, 0);
+  octal(116, 8, 0);
+  octal(124, 12, size);
+  octal(136, 12, 0);
+  header.fill(0x20, 148, 156);
+  header[156] = typeFlag.charCodeAt(0);
+  header.write('ustar', 257, 'ascii');
+  header.write('00', 263, 'ascii');
+  let checksum = 0;
+  for (let i = 0; i < 512; i += 1) checksum += header[i]!;
+  header.write(checksum.toString(8).padStart(6, '0'), 148, 6, 'ascii');
+  header[154] = 0;
+  header[155] = 0x20;
+  return header;
+}
+
+function createTgzFromEntries(entries: TarTestEntry[]): Buffer {
+  const blocks: Buffer[] = [];
+  const pushPadded = (buf: Buffer): void => {
+    blocks.push(buf);
+    const rem = buf.length % 512;
+    if (rem !== 0) blocks.push(Buffer.alloc(512 - rem, 0));
+  };
+  for (const entry of entries) {
+    const data = Buffer.from(entry.content ?? '');
+    if (entry.usePax || Buffer.byteLength(entry.path, 'utf8') > 99) {
+      const suffix = ` path=${entry.path}\n`;
+      let len = Buffer.byteLength(suffix, 'utf8') + 2;
+      while (Buffer.byteLength(`${len}${suffix}`, 'utf8') !== len) len = Buffer.byteLength(`${len}${suffix}`, 'utf8');
+      const pax = Buffer.from(`${len}${suffix}`, 'utf8');
+      blocks.push(buildTarHeader('PaxHeader/entry', pax.length, 0o644, 'x'));
+      pushPadded(pax);
+    }
+    blocks.push(buildTarHeader(entry.path.slice(0, 99), data.length, entry.mode ?? 0o644, entry.typeFlag ?? '0'));
+    if (data.length > 0) pushPadded(data);
+  }
+  blocks.push(Buffer.alloc(1024, 0));
+  return gzipSync(Buffer.concat(blocks));
+}
+
+function makeManifest(overrides: Partial<PrPreviewManifest> = {}): PrPreviewManifest {
+  return {
+    schemaVersion: 1,
+    repo: 'MoonshotAI/kimi-code',
+    headRepo: 'MoonshotAI/kimi-code',
+    pr: 5970,
+    commitSha: SHA_A,
+    branch: 'feat/pr-preview',
+    title: 'feat: preview desktop pull requests',
+    builtAt: '2026-12-04T00:00:00.000Z',
+    desktopVersion: '1.6.0',
+    electronVersion: '45.1.0',
+    electronMajor: 45,
+    nodePtyVersion: '1.1.0',
+    nativeSourceHash: BASE_COMPAT.nativeSourceHash,
+    nativePlatforms: [],
+    windowsBashLockHash: BASE_COMPAT.windowsBashLockHash,
+    ...overrides,
+  };
+}
+
+function buildValidBundleTarball(manifestOverrides: Partial<PrPreviewManifest> = {}, includeDarwinNative = false): Buffer {
+  const manifest = makeManifest({
+    ...(includeDarwinNative ? { nativePlatforms: ['darwin-arm64'], nativeSourceHash: 'changed-native-hash' } : {}),
+    ...manifestOverrides,
+  });
+  const entries: TarTestEntry[] = [
+    { path: 'package/manifest.json', content: JSON.stringify(manifest) },
+    { path: 'package/out/main.cjs', content: 'module.exports = { booted: true };' },
+    { path: 'package/out/preload.cjs', content: 'module.exports = {};' },
+    { path: 'package/desktop-dist/index.html', content: '<!doctype html><html></html>' },
+  ];
+  if (includeDarwinNative) {
+    entries.push({
+      path: 'package/native/darwin-arm64/screenshot-window-list/screenshot-window-list',
+      content: '#!/bin/sh\necho ok\n',
+      mode: 0o755,
+      usePax: true,
+    });
+  }
+  return createTgzFromEntries(entries);
+}
+
+function writeBundleOnDisk(userDataDir: string, manifestOverrides: Partial<PrPreviewManifest> = {}): string {
+  const manifest = makeManifest(manifestOverrides);
+  const bundleDir = prPreviewBundleDir(userDataDir, manifest.commitSha);
+  mkdirSync(join(bundleDir, 'out'), { recursive: true });
+  mkdirSync(join(bundleDir, 'desktop-dist'), { recursive: true });
+  writeFileSync(join(bundleDir, 'manifest.json'), JSON.stringify(manifest));
+  writeFileSync(join(bundleDir, 'out', 'main.cjs'), 'module.exports = {};\n');
+  writeFileSync(join(bundleDir, 'out', 'preload.cjs'), '');
+  writeFileSync(join(bundleDir, 'desktop-dist', 'index.html'), '<html></html>');
+  return bundleDir;
+}
+
+function seedActiveState(userDataDir: string, bootFailures = 0, lastBootError?: string): PrPreviewActiveInfo {
+  const active: PrPreviewActiveInfo = {
+    pr: 5970,
+    commitSha: SHA_A,
+    shortSha: '90c8b74',
+    branch: 'feat/pr-preview',
+    builtAt: '2026-12-04T00:00:00Z',
+    activatedAt: '2026-12-04T00:01:00Z',
+    nativeIncluded: false,
+    nativeFallback: false,
+  };
+  writePersistedPrPreviewState(userDataDir, {
+    schemaVersion: 1,
+    active,
+    bootFailures,
+    ...(lastBootError !== undefined ? { lastBootError } : {}),
+    lastRollback: null,
+  });
+  return active;
+}
+
+let tempRoot = '';
+
+beforeEach(() => {
+  tempRoot = mkdtempSync(join(tmpdir(), 'kimi-pr-preview-test-'));
+  appMock.isPackaged = true;
+  appMock.getVersion.mockReturnValue('1.6.0-canary.42');
+  appMock.getPath.mockReturnValue(tempRoot);
+  setPrPreviewRuntimeContext(undefined);
+});
+
+afterEach(() => {
+  setPrPreviewRuntimeContext(undefined);
+  if (tempRoot !== '') rmSync(tempRoot, { recursive: true, force: true });
+});
+
+describe('parsePrNumberInput and extractNpmTarballToDirectory', () => {
+  it.each([
+    ['5970', 5970],
+    [' #5970 ', 5970],
+    ['PR #42', 42],
+    ['https://github.com/MoonshotAI/kimi-code/pull/5970', 5970],
+    ['https://github.com/moonshotai/kimi-code/pull/5970/files#diff-1', 5970],
+    ['', null],
+    ['0', null],
+    ['-5', null],
+    ['https://github.com/other-org/kimi-code/pull/5970', null],
+    ['https://example.com/MoonshotAI/kimi-code/pull/5970', null],
+  ] as const)('parses %s -> %s', (raw, expected) => {
+    expect(parsePrNumberInput(raw)).toBe(expected);
+  });
+
+  it('extracts PAX long paths with executable mode and rejects traversal, absolute paths, and symlinks', async () => {
+    const dest = join(tempRoot, 'extracted');
+    const longRel = `assets/${'a'.repeat(110)}.js`;
+    const tgz = createTgzFromEntries([
+      { path: 'package/manifest.json', content: '{"ok":true}' },
+      { path: `package/desktop-dist/${longRel}`, content: 'console.log(1);', usePax: true },
+      { path: 'package/native/darwin-arm64/tool', content: '#!/bin/sh\n', mode: 0o755 },
+    ]);
+
+    await extractNpmTarballToDirectory(tgz, dest);
+    expect(readFileSync(join(dest, 'manifest.json'), 'utf8')).toBe('{"ok":true}');
+    expect(readFileSync(join(dest, 'desktop-dist', longRel), 'utf8')).toBe('console.log(1);');
+    expect(process.platform === 'win32' ? 0o111 : statSync(join(dest, 'native/darwin-arm64/tool')).mode & 0o111).not.toBe(0);
+
+    const unsafe = join(tempRoot, 'unsafe');
+    await expect(extractNpmTarballToDirectory(createTgzFromEntries([{ path: 'package/../../escape.txt', content: 'x' }]), unsafe)).rejects.toThrow(/traversal/i);
+    await expect(extractNpmTarballToDirectory(createTgzFromEntries([{ path: '/etc/passwd', content: 'x' }]), unsafe)).rejects.toThrow(/absolute/i);
+    await expect(extractNpmTarballToDirectory(createTgzFromEntries([{ path: 'package/link', typeFlag: '2' }]), unsafe)).rejects.toThrow(/unsupported tar entry type/i);
+  });
+});
+
+describe('stagePrPreviewPackage and computeNativeSourceHash', () => {
+  it('normalizes CRLF in nativeSourceHash, stages native artifacts, and rejects fork headRepo', async () => {
+    const rootLf = join(tempRoot, 'root-lf');
+    const rootCrlf = join(tempRoot, 'root-crlf');
+    mkdirSync(join(rootLf, 'native', 'tool', 'dist'), { recursive: true });
+    mkdirSync(join(rootCrlf, 'native', 'tool'), { recursive: true });
+    writeFileSync(join(rootLf, 'native', 'tool', 'main.c'), 'int main() {\n  return 0;\n}\n');
+    writeFileSync(join(rootLf, 'native', 'tool', 'dist', 'compiled.node'), 'noise');
+    writeFileSync(join(rootCrlf, 'native', 'tool', 'main.c'), 'int main() {\r\n  return 0;\r\n}\r\n');
+    expect(computeNativeSourceHash(rootLf)).toBe(computeNativeSourceHash(rootCrlf));
+
+    const fakeDesktop = join(tempRoot, 'fake-desktop');
+    for (const sub of ['out', 'desktop-dist', 'native/clamshell-tool', 'build']) {
+      mkdirSync(join(fakeDesktop, sub), { recursive: true });
+    }
+    writeFileSync(
+      join(fakeDesktop, 'package.json'),
+      JSON.stringify({ name: 'kimi-code-app', version: '1.6.0', dependencies: { 'node-pty': '1.1.0' }, devDependencies: { electron: '45.1.0' } }),
+    );
+    writeFileSync(join(fakeDesktop, 'out/main.cjs'), 'module.exports = {};');
+    writeFileSync(join(fakeDesktop, 'out/preload.cjs'), 'module.exports = {};');
+    writeFileSync(join(fakeDesktop, 'desktop-dist/index.html'), '<html></html>');
+    writeFileSync(join(fakeDesktop, 'native/clamshell-tool/main.c'), 'int x = 1;\n');
+    writeFileSync(join(fakeDesktop, 'build/windows-bash-packages.lock.json'), '{}\n');
+
+    const nativeArtifacts = join(tempRoot, 'native-artifacts');
+    mkdirSync(join(nativeArtifacts, 'darwin-arm64/clamshell-tool'), { recursive: true });
+    writeFileSync(join(nativeArtifacts, 'darwin-arm64/clamshell-tool/clamshell-tool'), '#!/bin/sh\n');
+
+    const stagedOut = join(tempRoot, 'staged-pkg');
+    const staged = await stagePrPreviewPackage({
+      desktopRoot: fakeDesktop,
+      outDir: stagedOut,
+      nativeArtifactsDir: nativeArtifacts,
+      pr: 5970,
+      commitSha: SHA_A,
+      branch: 'feat/pr-preview',
+      headRepo: 'MoonshotAI/kimi-code',
+    });
+    expect(staged.manifest.nativePlatforms).toEqual(['darwin-arm64']);
+    expect(staged.packageJson.files).toContain('native');
+
+    await expect(
+      stagePrPreviewPackage({ desktopRoot: fakeDesktop, outDir: stagedOut, pr: 5970, commitSha: SHA_A, branch: 'feat/pr-preview', headRepo: 'attacker/kimi-code' }),
+    ).rejects.toThrow(/non-first-party/i);
+  });
+});
+
+describe('bootActivePrPreview', () => {
+  it('hands off to bundle main, prevents recursive re-entry, and keeps NODE_PATH clean', () => {
+    const bundleDir = writeBundleOnDisk(tempRoot);
+    seedActiveState(tempRoot);
+    vi.stubEnv('NODE_PATH', undefined);
+
+    let nestedResult: boolean | null = null;
+    const booted = bootActivePrPreview({
+      userDataDir: tempRoot,
+      argv: ['electron'],
+      env: process.env,
+      hostVersion: '1.6.0-canary.42',
+      isPackaged: true,
+      hostAppPath: '/Applications/Kimi Code Canary.app/Contents/Resources/app.asar',
+      hostResourcesPath: '/Applications/Kimi Code Canary.app/Contents/Resources',
+      hostCompat: BASE_COMPAT,
+      installHooks: () => undefined,
+      loadBundleMain: (entryPath) => {
+        expect(entryPath).toBe(join(bundleDir, 'out', 'main.cjs'));
+        nestedResult = bootActivePrPreview({ userDataDir: tempRoot });
+      },
+    });
+
+    expect(booted).toBe(true);
+    expect(nestedResult).toBe(false);
+    expect(process.env['NODE_PATH']).toBeUndefined();
+    expect(getPrPreviewRuntimeContext()?.active.pr).toBe(5970);
+    expect(resolvePrPreviewRendererDistRoot()).toBe(join(bundleDir, 'desktop-dist'));
+    expect(readPersistedPrPreviewState(tempRoot).bootFailures).toBe(1);
+  });
+
+  it('rolls back on crash-loop threshold, synchronous boot-error, and --no-pr-preview', () => {
+    writeBundleOnDisk(tempRoot);
+    seedActiveState(tempRoot, 2, 'ReferenceError: boom');
+    const loadSpy = vi.fn();
+    expect(
+      bootActivePrPreview({
+        userDataDir: tempRoot,
+        argv: ['electron'],
+        env: {},
+        hostVersion: '1.6.0-canary.42',
+        isPackaged: true,
+        hostCompat: BASE_COMPAT,
+        installHooks: () => undefined,
+        loadBundleMain: loadSpy,
+      }),
+    ).toBe(false);
+    expect(loadSpy).not.toHaveBeenCalled();
+    expect(readPersistedPrPreviewState(tempRoot).lastRollback).toMatchObject({ reason: 'crash-loop', detail: 'ReferenceError: boom' });
+
+    seedActiveState(tempRoot);
+    expect(
+      bootActivePrPreview({
+        userDataDir: tempRoot,
+        argv: ['electron'],
+        env: {},
+        hostVersion: '1.6.0-canary.42',
+        isPackaged: true,
+        hostCompat: BASE_COMPAT,
+        installHooks: () => undefined,
+        loadBundleMain: () => {
+          throw new Error('SyntaxError in bundle');
+        },
+      }),
+    ).toBe(false);
+    expect(readPersistedPrPreviewState(tempRoot).lastRollback).toMatchObject({ reason: 'boot-error', detail: 'SyntaxError in bundle' });
+
+    seedActiveState(tempRoot);
+    expect(
+      bootActivePrPreview({
+        userDataDir: tempRoot,
+        argv: ['electron', '--no-pr-preview'],
+        env: {},
+        hostVersion: '1.6.0-canary.42',
+        isPackaged: true,
+        hostCompat: BASE_COMPAT,
+      }),
+    ).toBe(false);
+    expect(readPersistedPrPreviewState(tempRoot).lastRollback?.reason).toBe('disabled-by-flag');
+  });
+});
+
+describe('startPrPreview, exitPrPreview, and cache GC', () => {
+  const baseDeps = () => ({
+    userDataDir: tempRoot,
+    hostVersion: '1.6.0-canary.42',
+    isPackaged: true,
+    hostCompat: BASE_COMPAT,
+  });
+
+  it('blocks external forks, activates 3A native binaries, handles rate-limit fallback, and rejects ABI mismatch', async () => {
+    const forkRes = await startPrPreview('5970', {
+      ...baseDeps(),
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ number: 5970, head: { sha: SHA_A, ref: 'p', repo: { full_name: 'external-user/kimi-code' } } }), { status: 200 }),
+    });
+    expect(forkRes).toMatchObject({ status: 'error', code: 'fork-not-allowed' });
+
+    const nativeTgz = buildValidBundleTarball({ commitSha: SHA_A }, true);
+    const relaunchSpy = vi.fn();
+    const phases: string[] = [];
+    const nativeRes = await startPrPreview('#5970', {
+      ...baseDeps(),
+      platform: 'darwin',
+      arch: 'arm64',
+      onProgress: (p) => phases.push(p.phase),
+      triggerRelaunch: relaunchSpy,
+      fetchImpl: async (input) =>
+        requestUrl(input).includes('api.github.com')
+          ? new Response(JSON.stringify({ number: 5970, head: { sha: SHA_A, ref: 'feat/native-shot', repo: { full_name: 'MoonshotAI/kimi-code' } } }), { status: 200 })
+          : new Response(new Uint8Array(nativeTgz), { status: 200 }),
+    });
+    expect(nativeRes).toMatchObject({ status: 'relaunching', info: { pr: 5970, nativeIncluded: true, nativeFallback: false } });
+    expect(phases).toEqual(expect.arrayContaining(['resolving', 'downloading', 'extracting', 'ready']));
+    expect(relaunchSpy).toHaveBeenCalledOnce();
+
+    expect(
+      bootActivePrPreview({
+        ...baseDeps(),
+        argv: ['electron'],
+        env: {},
+        platform: 'darwin',
+        arch: 'arm64',
+        installHooks: () => undefined,
+        loadBundleMain: () => undefined,
+      }),
+    ).toBe(true);
+    expect(resolvePrPreviewNativeResource('screenshot-window-list', 'screenshot-window-list')).toBe(
+      join(prPreviewBundleDir(tempRoot, SHA_A), 'native/darwin-arm64/screenshot-window-list/screenshot-window-list'),
+    );
+    setPrPreviewRuntimeContext(undefined);
+
+    const rateLimitTgz = buildValidBundleTarball({ pr: 5970, commitSha: SHA_B });
+    const fallbackRes = await startPrPreview('5970', {
+      ...baseDeps(),
+      triggerRelaunch: relaunchSpy,
+      fetchImpl: async (input) =>
+        requestUrl(input).includes('api.github.com')
+          ? new Response('rate limit', { status: 403 })
+          : new Response(new Uint8Array(rateLimitTgz), { status: 200 }),
+    });
+    expect(fallbackRes).toMatchObject({ status: 'relaunching', info: { pr: 5970, commitSha: SHA_B } });
+
+    const incompatibleTgz = buildValidBundleTarball({ pr: 5971, commitSha: SHA_C, electronVersion: '46.0.0', electronMajor: 46 });
+    const abiRes = await startPrPreview('5971', {
+      ...baseDeps(),
+      triggerRelaunch: relaunchSpy,
+      fetchImpl: async (input) =>
+        requestUrl(input).includes('api.github.com')
+          ? new Response('rate limit', { status: 429 })
+          : new Response(new Uint8Array(incompatibleTgz), { status: 200 }),
+    });
+    expect(abiRes).toMatchObject({ status: 'error', code: 'incompatible-abi' });
+  });
+
+  it('reuses cached bundle without downloading, respects busy-session cancel, prunes cache, and exits', async () => {
+    writeBundleOnDisk(tempRoot, { pr: 5970, commitSha: SHA_A });
+    writeBundleOnDisk(tempRoot, { pr: 5972, commitSha: SHA_D });
+
+    const fetchOnlyGithub: typeof fetch = async (input) => {
+      if (requestUrl(input).includes('pkg.pr.new')) throw new Error('unexpected tarball download');
+      return new Response(JSON.stringify({ number: 5970, head: { sha: SHA_A, ref: 'feat/a', repo: { full_name: 'MoonshotAI/kimi-code' } } }), { status: 200 });
+    };
+
+    expect(await startPrPreview('5970', { ...baseDeps(), fetchImpl: fetchOnlyGithub, shouldBlockRelaunch: async () => true })).toEqual({ status: 'cancelled' });
+    expect(readPersistedPrPreviewState(tempRoot).active).toBeNull();
+
+    const relaunchSpy = vi.fn();
+    expect(await startPrPreview('5970', { ...baseDeps(), fetchImpl: fetchOnlyGithub, triggerRelaunch: relaunchSpy })).toMatchObject({ status: 'relaunching' });
+    expect(getPrPreviewState(baseDeps()).active?.pr).toBe(5970);
+    expect(pruneCachedBundlesSync(tempRoot, new Set([SHA_A]), 1).removedCount).toBe(1);
+    expect(await exitPrPreview({ ...baseDeps(), triggerRelaunch: relaunchSpy })).toEqual({ status: 'relaunching' });
+    expect(readPersistedPrPreviewState(tempRoot).active).toBeNull();
+  });
+});

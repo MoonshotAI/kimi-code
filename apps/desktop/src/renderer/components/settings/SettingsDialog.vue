@@ -18,16 +18,9 @@ import { canPickWorkspaceDirectory, pickNativeFile } from '../../lib/nativeWorks
 import { saveDefaultOpenInTarget, useDefaultOpenInTarget } from '@moonshot-ai/app-components';
 import { canSetDockIconChoice, useDockIconChoice, type DockIconChoice } from '../../lib/dockIconChoice';
 import {
-  commitLevel,
-  defaultThinkingLevelFor,
-  effortLabel,
   groupModelsByProvider,
   logWarn,
-  modelThinkingAvailability,
   nativePath,
-  segmentsFor,
-  thinkingLevelFromConfig,
-  thinkingLevelToConfig,
   workspaceRootKey,
 } from '@moonshot-ai/app-core/lib';
 import { track } from '../../lib/track';
@@ -51,7 +44,6 @@ import type {
   ManagedQuotaResult,
   ManagedUserInfo,
   SecondaryModelConfigPatch,
-  ThinkingLevel,
 } from '../../api/types';
 import PlanUsageCard from './PlanUsageCard.vue';
 import { SecondaryModelSettings } from '@moonshot-ai/app-components';
@@ -65,8 +57,8 @@ import {
 import RemoteControlPanel from '../remote-control/RemoteControlPanel.vue';
 import { useRemoteControl } from '../../composables/useRemoteControl';
 import RuntimeEnvironmentDialog from './RuntimeEnvironmentDialog.vue';
-import { createRuntimeEnvironmentVersionTrigger, runtimeEnvironmentBridge } from '../../lib/runtimeEnvironment';
-import type { RuntimeEnvironmentOverrides } from '../../../shared/runtime-environment';
+import { createRuntimeEnvironmentVersionTrigger } from '../../lib/runtimeEnvironment';
+import { useRuntimeEnvironment } from '../../composables/useRuntimeEnvironment';
 
 const { t } = useI18n();
 const providerCatalog = modelsStore();
@@ -536,39 +528,16 @@ const appVersionText =
     ? __KIMI_CLIENT_VERSION__
     : '-';
 
+const runtimeEnv = useRuntimeEnvironment();
 const runtimeEnvironmentOpen = ref(false);
-const runtimeEnvironmentOverrides = ref<RuntimeEnvironmentOverrides>({});
 
 async function openRuntimeEnvironment(): Promise<void> {
-  const bridge = runtimeEnvironmentBridge();
-  if (bridge?.getRuntimeEnvironmentOverrides === undefined) return;
-  try {
-    const result = await bridge.getRuntimeEnvironmentOverrides();
-    if (result.status === 'ok') {
-      runtimeEnvironmentOverrides.value = result.overrides;
-      runtimeEnvironmentOpen.value = true;
-    } else if (result.status === 'error') {
-      await confirm({
-        title: t('settings.runtimeEnvironmentTitle'),
-        message: t('settings.runtimeEnvironmentLoadFailed'),
-        confirmLabel: t('common.close'),
-        variant: 'primary',
-      });
-    }
-  } catch {
-    await confirm({
-      title: t('settings.runtimeEnvironmentTitle'),
-      message: t('settings.runtimeEnvironmentLoadFailed'),
-      confirmLabel: t('common.close'),
-      variant: 'primary',
-    });
-  }
+  await runtimeEnv.refreshState();
+  if (!runtimeEnv.available.value) return;
+  runtimeEnvironmentOpen.value = true;
 }
 
 const onAppVersionClick = createRuntimeEnvironmentVersionTrigger(openRuntimeEnvironment);
-
-const coreRefText =
-  typeof __KIMI_CORE_REF__ === 'string' && __KIMI_CORE_REF__.trim() ? __KIMI_CORE_REF__ : '-';
 
 const daemonEndpoint = serverEndpointLabel();
 const copiedServerVersion = ref(false);
@@ -681,36 +650,6 @@ const modelInfoById = computed(() =>
 
 function updateSecondaryModel(patch: SecondaryModelConfigPatch | null): void {
   emit('updateConfig', { secondaryModel: patch });
-}
-
-const defaultModelInfo = computed(() =>
-  props.config?.defaultModel ? modelInfoById.value[props.config.defaultModel] : undefined,
-);
-const defaultThinkingAvailability = computed(() => modelThinkingAvailability(defaultModelInfo.value));
-const defaultThinkingSegments = computed(() => segmentsFor(defaultModelInfo.value));
-
-function defaultThinkingLevel(): ThinkingLevel {
-  return (
-    thinkingLevelFromConfig(props.config?.thinking, defaultModelInfo.value) ??
-    defaultThinkingLevelFor(defaultModelInfo.value)
-  );
-}
-
-const activeDefaultThinkingSegment = computed(() => {
-  const segs = defaultThinkingSegments.value;
-  const level = defaultThinkingLevel();
-  return segs.includes(level) ? level : '';
-});
-
-const defaultThinkingOptions = computed(() =>
-  defaultThinkingSegments.value.map((seg) => ({ value: seg, label: effortLabel(seg) })),
-);
-
-function setDefaultThinkingSegment(draft: string): void {
-  const level = commitLevel(defaultModelInfo.value, draft);
-  emit('updateConfig', {
-    thinking: thinkingLevelToConfig(level),
-  } as Partial<AppConfig>);
 }
 
 function toggleTelemetry(): void {
@@ -1166,45 +1105,6 @@ defineExpose({ confirmDiscard });
         </section>
 
         <section v-show="activeTab === 'agent'" class="panel">
-          <div v-show="!globalAgentsMdOpen">
-          <section class="sec">
-            <div class="sec-head">
-              <h3 class="sec-title">{{ t('settings.agentDefaults') }}</h3>
-            </div>
-
-            <div class="settings-group">
-            <template v-if="config">
-              <div class="row">
-                <span class="rlabel">
-                  {{ t('settings.defaultThinking') }}
-                  <span class="hint">{{ t('settings.defaultThinkingHint') }}</span>
-                </span>
-                <span
-                  v-if="!config.defaultModel"
-                  class="rvalue mono"
-                >{{ t('settings.noDefaultModel') }}</span>
-                <span
-                  v-else-if="defaultThinkingAvailability === 'unsupported'"
-                  class="rvalue mono"
-                >{{ t('status.modeNotSupported') }}</span>
-                <SegmentedControl
-                  v-else-if="defaultThinkingSegments.length > 1"
-                  :model-value="activeDefaultThinkingSegment"
-                  :options="defaultThinkingOptions"
-                  :aria-label="t('settings.defaultThinking')"
-                  @update:model-value="setDefaultThinkingSegment"
-                />
-                <span v-else class="rvalue mono">{{ effortLabel(defaultThinkingSegments[0] ?? 'on') }}</span>
-              </div>
-            </template>
-
-            <div v-else class="empty-config">
-              {{ t('settings.configUnavailable') }}
-            </div>
-            </div>
-          </section>
-          </div>
-
           <GlobalAgentsMdSetting ref="globalAgentsMdSettingRef" @open-change="globalAgentsMdOpen = $event" />
 
           <div v-show="!globalAgentsMdOpen">
@@ -1324,13 +1224,6 @@ defineExpose({ confirmDiscard });
                 <span class="hint">{{ t('settings.appVersionHint') }}</span>
               </span>
               <button class="rvalue app-version-trigger" type="button" @click="onAppVersionClick">{{ appVersionText }}</button>
-            </div>
-            <div v-if="desktopBridge" class="row">
-              <span class="rlabel">
-                {{ t('settings.coreRef') }}
-                <span class="hint">{{ t('settings.coreRefHint') }}</span>
-              </span>
-              <span class="rvalue">{{ coreRefText }}</span>
             </div>
             <div v-if="!desktopBridge" class="row">
               <span class="rlabel">
@@ -1718,11 +1611,7 @@ defineExpose({ confirmDiscard });
         </div>
       </section>
     </div>
-    <RuntimeEnvironmentDialog
-      v-if="runtimeEnvironmentOpen"
-      :overrides="runtimeEnvironmentOverrides"
-      @close="runtimeEnvironmentOpen = false"
-    />
+    <RuntimeEnvironmentDialog v-model:open="runtimeEnvironmentOpen" />
   </Dialog>
 </template>
 
@@ -1858,7 +1747,6 @@ defineExpose({ confirmDiscard });
 
 
 
-.settings-group > .empty-config { padding: var(--space-3); }
 .account-row {
   display: flex;
   align-items: center;
@@ -1931,13 +1819,6 @@ defineExpose({ confirmDiscard });
 }
 
 
-
-.empty-config {
-  font-family: var(--font-ui);
-  font-size: var(--text-sm);
-  color: var(--color-text-muted);
-  padding: var(--space-1) 0;
-}
 
 @media (max-width: 640px) {
   .sd {

@@ -584,6 +584,10 @@ function onLogoClick(): void {
 .side.macos-desktop .ch-brand {
   display: none;
 }
+.side.macos-desktop .ch-tail {
+  flex: 0 1 auto;
+  max-width: calc(100% - 36px);
+}
 .ch-logo {
   height: 22px;
   width: auto;

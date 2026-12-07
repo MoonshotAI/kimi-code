@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { getPowerSaveBlockerMode, setPowerSaveBlockerMode } from './power-save-blocker';
+import { resolvePrPreviewNativeResource } from '../release/pr-preview-runtime';
 import { openWindowsLidState, withWindowsLidLock } from './windows-lid-state';
 import type { PreventSleepState, SleepPreventionMode } from '../../shared/prevent-sleep';
 import {
@@ -33,6 +34,8 @@ let cancelLinuxInhibitStart: (() => void) | undefined;
 let quitGeneration = 0;
 
 function clamshellToolPath(): string {
+  const previewBinary = resolvePrPreviewNativeResource('clamshell-tool', 'clamshell-tool');
+  if (previewBinary !== null) return previewBinary;
   return app.isPackaged
     ? join(process.resourcesPath, 'clamshell-tool', 'clamshell-tool')
     : join(app.getAppPath(), 'native', 'clamshell-tool', 'dist', 'clamshell-tool');

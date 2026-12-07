@@ -17,6 +17,11 @@ vi.mock('../../../src/main/diagnostics/log', () => ({
 vi.mock('../../../src/main/diagnostics/telemetry', () => ({
   wireDesktopTelemetry: async () => null,
 }));
+vi.mock('../../../src/main/server/windows-bash-runtime', () => ({
+  resolveWindowsBashEnv: async () => undefined,
+  logWindowsBashSelection: async () => {},
+  pruneUnusedWindowsBashRuntimes: async () => {},
+}));
 vi.mock('../../../src/main/browser/browser-agent-control', () => ({
   browserAgentControl: { enabled: () => false, onDidChange: () => () => undefined },
   browserSubagentControl: { enabled: () => false, onDidChange: () => () => undefined },

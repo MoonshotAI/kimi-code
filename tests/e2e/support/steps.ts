@@ -46,6 +46,7 @@ function toolCheck(expectation: ToolExpectation): string {
 
 export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Actions[Name]>) => string } = {
   send: (text) => `用户发送${quote(text)}`,
+  pasteImage: (path, text) => `用户从剪贴板粘贴图片${quote(path)}，发送${quote(text)}`,
   attach: (path, text) => `用户在输入框里用「Add → Files」附上${quote(path)}，接着写${quote(text)}发送`,
   mention: (path, text) => `用户在输入框里用 @ 提到${quote(path)}，接着写${quote(text)}发送`,
   queue: (text) => `用户趁回合还在进行，把${quote(text)}排进队列`,
@@ -59,6 +60,10 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   reject: () => '用户拒绝',
   rejectWithFeedback: (feedback) => `用户拒绝，并说明理由${quote(feedback)}`,
   expectApproval: approvalCheck,
+  approvePlan: (approach) => (approach === undefined ? '用户批准计划' : `用户选方案${quote(approach)}，批准计划`),
+  revisePlan: (feedback) => `用户要求修改计划，意见是${quote(feedback)}`,
+  rejectPlanAndExit: () => '用户拒绝计划，并退出计划模式',
+  expectPlanReview: (text) => `检查待审阅的计划里有${quote(text)}`,
   answer: (option) => `用户回答问题，选${quote(option)}`,
   answerOther: (text) => `用户回答问题，自己填${quote(text)}`,
   dismissQuestion: () => '用户关掉问题，不回答',
@@ -115,7 +120,8 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   stopServer: () => '用户在终端里按 Ctrl+C 停掉 kimi web，页面开着不关',
   startServer: () => '用户在终端里用同一个端口重新启动 kimi web，页面不刷新，自己连回来',
   sendWithoutServer: (text) => `用户发送${quote(text)}，提示连不上服务，消息没有发出、文字回到输入框`,
-  signIn: () => '用户从账号菜单登录 Kimi 账号，在产品打开的授权页里同意',
+  signIn: () => '用户登录 Kimi 账号，在产品打开的授权页里同意',
+  signOut: () => '用户退出 Kimi 账号',
   sendFeedback: (text, options) => `用户用 /feedback 提交反馈${quote(text)}，${options?.conversation === true ? '勾选附上这段对话' : '不附对话'}`,
 };
 

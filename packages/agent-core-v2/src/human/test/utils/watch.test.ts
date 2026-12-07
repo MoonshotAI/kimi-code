@@ -1,10 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, realpathSync } from 'node:fs';
+import fs, { existsSync, readdirSync, realpathSync, type FSWatcher } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
   createWatchService,
@@ -619,6 +620,43 @@ describe('watch chokidar mode', () => {
 
     expect(events.some((e) => e.path === preexisting)).toBe(false);
     expect(events.find((e) => e.path === file)?.kind).toBe('file');
+  });
+
+  it('reports an error from the file watch on a watched file instead of throwing it', async () => {
+    root = await mkdtemp(join(tmpdir(), 'watch-error-'));
+    const file = join(root, 'projects.json');
+    await writeFile(file, '{}');
+    const opened: FSWatcher[] = [];
+    const nativeWatch = fs.watch;
+    const watchSpy = vi.spyOn(fs, 'watch').mockImplementation(((...args: Parameters<typeof fs.watch>) => {
+      const watcher = nativeWatch(...args);
+      opened.push(watcher);
+      return watcher;
+    }) as typeof fs.watch);
+    syncBuiltinESMExports();
+    onTestFinished(() => {
+      watchSpy.mockRestore();
+      syncBuiltinESMExports();
+    });
+    const reported: unknown[] = [];
+    handle = createWatchService({
+      platform: process.platform,
+      watchNative: () => {
+        throw new Error('a plain file watch does not use the native signal watch');
+      },
+      scheduleRetry: () => ({ dispose: () => {} }),
+      reportError: (error) => reported.push(error),
+    }).watch(file);
+    await handle.ready;
+    expect(opened).toHaveLength(1);
+
+    const failure = Object.assign(new Error('EPERM: operation not permitted, watch'), {
+      code: 'EPERM',
+      errno: -4048,
+      syscall: 'watch',
+    });
+    expect(() => opened[0]!.emit('error', failure)).not.toThrow();
+    await expect.poll(() => reported).toEqual([failure]);
   });
 
   it('does not emit sibling flood names when watching candidate paths', async () => {

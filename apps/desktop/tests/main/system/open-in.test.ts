@@ -949,10 +949,10 @@ describe('win32 custom install dir fallback', () => {
   });
 
   it('expands environment variables in registry values before checking existence', async () => {
-    const registryValue = '%custom_apps%/Microsoft VS Code/Code.exe';
+    const registryValue = join('%custom_apps%', 'Microsoft VS Code', 'Code.exe');
     const apps = await listAvailableOpenInApps({
       platform: 'win32',
-      env: { ...WIN_ENV, CUSTOM_APPS: '/T' },
+      env: { ...WIN_ENV, CUSTOM_APPS: join('/T') },
       exists: fakeExists([CUSTOM_VSCODE_EXE]),
       queryReg: fakeQueryReg({ [`${APP_PATHS_CODE_HKCU}::`]: registryValue }),
     });
@@ -961,7 +961,7 @@ describe('win32 custom install dir fallback', () => {
     const runDetached = vi.fn().mockResolvedValue({ error: null });
     await openInApp('vscode', '/work/dir', {
       platform: 'win32',
-      env: { ...WIN_ENV, CUSTOM_APPS: '/T' },
+      env: { ...WIN_ENV, CUSTOM_APPS: join('/T') },
       exists: fakeExists([CUSTOM_VSCODE_EXE]),
       queryReg: fakeQueryReg({ [`${APP_PATHS_CODE_HKCU}::`]: registryValue }),
       runDetached,

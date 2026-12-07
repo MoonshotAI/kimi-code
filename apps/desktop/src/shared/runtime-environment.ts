@@ -5,23 +5,73 @@ export const RUNTIME_ENVIRONMENT_KEYS = [
   'KIMI_CODE_REMOTE_CONTROL_RELAY_URL',
 ] as const;
 
-export type RuntimeEnvironmentKey = typeof RUNTIME_ENVIRONMENT_KEYS[number];
+export type RuntimeEnvironmentKey = (typeof RUNTIME_ENVIRONMENT_KEYS)[number];
 export type RuntimeEnvironmentOverrides = Partial<Record<RuntimeEnvironmentKey, string>>;
 
-export type RuntimeEnvironmentGetResult =
-  | { status: 'ok'; overrides: RuntimeEnvironmentOverrides }
-  | { status: 'unavailable' }
-  | { status: 'error'; error: string };
+export interface RuntimeEnvironmentState {
+  available: boolean;
+  enabled: boolean;
+  overrides: RuntimeEnvironmentOverrides;
+  appliedEnabled: boolean;
+  appliedOverrides: RuntimeEnvironmentOverrides;
+  loadError?: string;
+  rawJson?: string;
+}
+
+export interface RuntimeEnvironmentSaveInput {
+  enabled: boolean;
+  rawJson: string;
+}
+
+export type RuntimeEnvironmentValidationCode =
+  | 'invalid-json'
+  | 'invalid-shape'
+  | 'empty-overrides'
+  | 'unknown-key'
+  | 'invalid-home'
+  | 'invalid-url';
 
 export type RuntimeEnvironmentSaveResult =
-  | { status: 'relaunching' }
+  | { status: 'relaunching'; state: RuntimeEnvironmentState }
+  | { status: 'saved'; state: RuntimeEnvironmentState }
   | { status: 'cancelled' }
   | { status: 'unavailable' }
-  | { status: 'invalid'; field: RuntimeEnvironmentKey }
+  | {
+      status: 'invalid';
+      code: RuntimeEnvironmentValidationCode;
+      message: string;
+      field?: string;
+    }
   | { status: 'error'; error: string };
 
-function isRuntimeEnvironmentKey(value: string): value is RuntimeEnvironmentKey {
+export interface RuntimeEnvironmentBridge {
+  getRuntimeEnvironmentState: () => Promise<RuntimeEnvironmentState>;
+  saveRuntimeEnvironment: (input: RuntimeEnvironmentSaveInput) => Promise<RuntimeEnvironmentSaveResult>;
+}
+
+const VALIDATION_CODES = new Set<string>([
+  'invalid-json',
+  'invalid-shape',
+  'empty-overrides',
+  'unknown-key',
+  'invalid-home',
+  'invalid-url',
+]);
+
+export function isRuntimeEnvironmentKey(value: string): value is RuntimeEnvironmentKey {
   return (RUNTIME_ENVIRONMENT_KEYS as readonly string[]).includes(value);
+}
+
+export function normalizePortableHomeSyntax(value: string): string | null {
+  if (value === '~' || value === '$HOME' || value === '${HOME}' || /^%USERPROFILE%$/i.test(value)) {
+    return '~';
+  }
+  const portablePrefix = /^(?:~|\$HOME|\$\{HOME\}|%USERPROFILE%)([\\/].*)$/i.exec(value);
+  if (portablePrefix?.[1] !== undefined) {
+    const rest = portablePrefix[1].slice(1).replaceAll('\\', '/');
+    return rest === '' ? '~' : `~/${rest}`;
+  }
+  return null;
 }
 
 export function asRuntimeEnvironmentOverrides(value: unknown): RuntimeEnvironmentOverrides | null {
@@ -34,29 +84,54 @@ export function asRuntimeEnvironmentOverrides(value: unknown): RuntimeEnvironmen
   return overrides;
 }
 
-export function asRuntimeEnvironmentGetResult(value: unknown): RuntimeEnvironmentGetResult | null {
+export function asRuntimeEnvironmentState(value: unknown): RuntimeEnvironmentState | null {
   if (typeof value !== 'object' || value === null) return null;
-  const candidate = value as { status?: unknown; overrides?: unknown; error?: unknown };
-  if (candidate.status === 'unavailable') return { status: 'unavailable' };
-  if (candidate.status === 'error' && typeof candidate.error === 'string') {
-    return { status: 'error', error: candidate.error };
+  const candidate = value as Record<string, unknown>;
+  if (
+    typeof candidate['available'] !== 'boolean' ||
+    typeof candidate['enabled'] !== 'boolean' ||
+    typeof candidate['appliedEnabled'] !== 'boolean'
+  ) {
+    return null;
   }
-  if (candidate.status !== 'ok') return null;
-  const overrides = asRuntimeEnvironmentOverrides(candidate.overrides);
-  return overrides === null ? null : { status: 'ok', overrides };
+  const overrides = asRuntimeEnvironmentOverrides(candidate['overrides']);
+  const appliedOverrides = asRuntimeEnvironmentOverrides(candidate['appliedOverrides']);
+  if (overrides === null || appliedOverrides === null) return null;
+  return {
+    available: candidate['available'],
+    enabled: candidate['enabled'],
+    overrides,
+    appliedEnabled: candidate['appliedEnabled'],
+    appliedOverrides,
+    ...(typeof candidate['loadError'] === 'string' ? { loadError: candidate['loadError'] } : {}),
+    ...(typeof candidate['rawJson'] === 'string' ? { rawJson: candidate['rawJson'] } : {}),
+  };
 }
 
 export function asRuntimeEnvironmentSaveResult(value: unknown): RuntimeEnvironmentSaveResult | null {
   if (typeof value !== 'object' || value === null) return null;
-  const candidate = value as { status?: unknown; field?: unknown; error?: unknown };
-  if (candidate.status === 'relaunching' || candidate.status === 'cancelled' || candidate.status === 'unavailable') {
-    return { status: candidate.status };
+  const candidate = value as Record<string, unknown>;
+  const status = candidate['status'];
+  if (status === 'cancelled' || status === 'unavailable') return { status };
+  if (status === 'error' && typeof candidate['error'] === 'string') {
+    return { status: 'error', error: candidate['error'] };
   }
-  if (candidate.status === 'error' && typeof candidate.error === 'string') {
-    return { status: 'error', error: candidate.error };
+  if (status === 'relaunching' || status === 'saved') {
+    const state = asRuntimeEnvironmentState(candidate['state']);
+    return state === null ? null : { status, state };
   }
-  if (candidate.status === 'invalid' && typeof candidate.field === 'string' && isRuntimeEnvironmentKey(candidate.field)) {
-    return { status: 'invalid', field: candidate.field };
+  if (
+    status === 'invalid' &&
+    typeof candidate['code'] === 'string' &&
+    VALIDATION_CODES.has(candidate['code']) &&
+    typeof candidate['message'] === 'string'
+  ) {
+    return {
+      status: 'invalid',
+      code: candidate['code'] as RuntimeEnvironmentValidationCode,
+      message: candidate['message'],
+      ...(typeof candidate['field'] === 'string' ? { field: candidate['field'] } : {}),
+    };
   }
   return null;
 }

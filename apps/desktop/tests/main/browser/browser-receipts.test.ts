@@ -127,6 +127,11 @@ describe('browser action receipts', () => {
     expect(images.workers.at(-1)?.path).toBe(fileURLToPath(new URL('../../../src/main/browser/browser-receipt-worker.cjs', import.meta.url)));
     expect(images.encode).toHaveBeenCalledWith(72, { width: 720, height: 450 });
     expect(new Set(images.bitmaps[0]!.bgra.toString('hex').match(/.{8}/g))).toEqual(new Set(['00c800ff']));
+  });
+
+  it.skipIf(process.platform === 'win32')('stores receipts with private POSIX file and directory modes', async () => {
+    const { receiptId } = await withBrowserReceipt('session_1', () => captureBrowserReceipt(page().value, 'code'));
+    expect(await readBrowserReceipt('session_1', receiptId!)).not.toBeNull();
     const file = join(env.root, 'browser-receipts', 'session_1', `${receiptId}.jpg`);
     expect((await stat(file)).mode & 0o777).toBe(0o600);
     expect((await stat(join(env.root, 'browser-receipts', 'session_1'))).mode & 0o777).toBe(0o700);
@@ -353,11 +358,16 @@ describe('browser action receipts', () => {
     await copyBrowserReceipts('session_source', 'session_2');
     await copyBrowserReceipts('missing', 'session_3');
     expect(await readBrowserReceipt('session_2', receiptId!)).toEqual(await readBrowserReceipt('session_source', receiptId!));
-    expect((await stat(join(env.root, 'browser-receipts', 'session_2', `${receiptId}.jpg`))).mode & 0o777).toBe(0o600);
     await deleteBrowserReceipts('session_source');
     expect(await readBrowserReceipt('session_source', receiptId!)).toBeNull();
     expect(await readBrowserReceipt('session_2', receiptId!)).not.toBeNull();
     expect((await readdir(join(env.root, 'browser-receipts'))).sort()).toEqual(['session_2']);
+  });
+
+  it.skipIf(process.platform === 'win32')('preserves private POSIX file modes when copying receipts to a fork', async () => {
+    const { receiptId } = await withBrowserReceipt('session_modes_source', () => captureBrowserReceipt(page().value, 'code'));
+    await copyBrowserReceipts('session_modes_source', 'session_modes_fork');
+    expect((await stat(join(env.root, 'browser-receipts', 'session_modes_fork', `${receiptId}.jpg`))).mode & 0o777).toBe(0o600);
   });
 
   it('removes receipts older than thirty days and sessions left empty', async () => {

@@ -14,6 +14,7 @@ import {
   IManagedPolicyService,
   IManagedPolicyTrustChecker,
   createPosixTrustChecker,
+  createWindowsTrustChecker,
   type ConfigSectionChangedEvent,
   type Event2,
   type Scope,
@@ -487,7 +488,7 @@ describe('server-v2 config changed WS notifications', () => {
         logLevel: 'silent',
         seeds: [
           [IManagedPolicyOptions, { _serviceBrand: undefined, rootDir: managedDir }],
-          [IManagedPolicyTrustChecker, createPosixTrustChecker(uid)],
+          [IManagedPolicyTrustChecker, process.platform === 'win32' ? createWindowsTrustChecker() : createPosixTrustChecker(uid)],
         ],
       });
       await managedServer.core.accessor.get(IConfigService).ready;
