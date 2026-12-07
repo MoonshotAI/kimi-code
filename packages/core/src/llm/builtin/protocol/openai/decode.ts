@@ -236,11 +236,14 @@ export function createDecoder(
   onReasoningKey?: (reasoningKey: string) => void,
 ): Decoder<RawChunk> {
   const bufferedToolCalls = new Map<number | string, BufferedStreamToolCall>();
+  const pendingIndexlessToolCalls: Omit<BufferedStreamToolCall, 'emitted'>[] = [];
   const seenIndexes = new Set<number | string>();
   let lastActiveIndex: number | string | undefined;
+  let indexlessOpen = false;
   let seenReasoningContent = false;
 
   const closeActiveToolCall = (): void => {
+    indexlessOpen = false;
     if (lastActiveIndex === undefined) return;
     if (bufferedToolCalls.get(lastActiveIndex)?.emitted === true) {
       sink.onToolCallEnd(lastActiveIndex);
@@ -250,6 +253,7 @@ export function createDecoder(
 
   function convertStreamToolCall(
     toolCall: RawStreamToolCallDelta,
+    position: number,
   ): StreamedMessagePart[] {
     const streamIndex = toolCall.index;
     const functionName = toolCall.function?.name;
@@ -263,25 +267,44 @@ export function createDecoder(
     const hasArguments = typeof functionArguments === 'string' && functionArguments.length > 0;
 
     if (streamIndex === undefined) {
-      if (hasConcreteName) {
-        return [
-          {
-            type: 'function',
-            id: toolCall.id ?? randomUUID(),
-            name: functionName,
-            arguments: functionArguments ?? null,
-            extras,
-          },
-        ];
+      if (!hasConcreteName) {
+        if (indexlessOpen) {
+          if (hasArguments || extras !== undefined) {
+            return [{
+              type: 'tool_call_part',
+              argumentsPart: hasArguments ? functionArguments : null,
+              ...(extras === undefined ? {} : { extras }),
+            }];
+          }
+          return [];
+        }
+        if (toolCall.id !== undefined || hasArguments || extras !== undefined) {
+          const existing = pendingIndexlessToolCalls[position];
+          const pending = existing ?? { arguments: '' };
+          if (existing === undefined) pendingIndexlessToolCalls.push(pending);
+          if (toolCall.id !== undefined) pending.id = toolCall.id;
+          if (hasArguments) pending.arguments += functionArguments;
+          if (extras !== undefined) pending.extras = { ...pending.extras, ...extras };
+        }
+        return [];
       }
-      if (hasArguments || extras !== undefined) {
-        return [{
-          type: 'tool_call_part',
-          argumentsPart: hasArguments ? functionArguments : null,
-          ...(extras === undefined ? {} : { extras }),
-        }];
-      }
-      return [];
+      indexlessOpen = true;
+      const pending = pendingIndexlessToolCalls.shift();
+      return [
+        {
+          type: 'function',
+          id: toolCall.id ?? pending?.id ?? randomUUID(),
+          name: functionName,
+          arguments:
+            pending !== undefined && pending.arguments.length > 0
+              ? pending.arguments + (functionArguments ?? '')
+              : (functionArguments ?? null),
+          extras:
+            extras === undefined
+              ? pending?.extras
+              : { ...pending?.extras, ...extras },
+        },
+      ];
     }
 
     const buffered = bufferedToolCalls.get(streamIndex) ?? { arguments: '', emitted: false };
@@ -364,7 +387,7 @@ export function createDecoder(
         if (typeof delta.content === 'string' && delta.content.length > 0) {
           sink.onDelta({ type: 'text', text: delta.content });
         }
-        for (const toolCall of delta.tool_calls ?? []) {
+        for (const [position, toolCall] of (delta.tool_calls ?? []).entries()) {
           const streamIndex = toolCall.index;
           if (
             streamIndex !== undefined &&
@@ -375,7 +398,7 @@ export function createDecoder(
             seenIndexes.add(streamIndex);
             lastActiveIndex = streamIndex;
           }
-          for (const part of convertStreamToolCall(toolCall)) {
+          for (const part of convertStreamToolCall(toolCall, position)) {
             sink.onDelta(part);
           }
         }

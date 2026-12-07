@@ -200,6 +200,127 @@ describe('OpenAI Gemini tool-call context', () => {
     ]);
   });
 
+  it('buffers indexless metadata that arrives before the function name', () => {
+    expectThoughtSignatureRoundTrip([
+      {
+        choices: [{
+          delta: {
+            tool_calls: [{
+              extra_content: { google: { thought_signature: 'sig-tool' } },
+            }],
+          },
+        }],
+      },
+      {
+        choices: [{
+          delta: {
+            tool_calls: [{
+              id: 'call_1',
+              function: { name: 'weather', arguments: '{"city":' },
+              extras: { existing: 'preserved' },
+            }],
+          },
+        }],
+      },
+      {
+        choices: [{
+          delta: {
+            tool_calls: [{
+              function: { arguments: '"sf"}' },
+            }],
+          },
+        }],
+      },
+      { choices: [{ delta: {}, finish_reason: 'tool_calls' }] },
+    ]);
+  });
+
+  it.each([
+    {
+      name: 'extras before extra_content',
+      first: { extras: { existing: 'preserved' } },
+      second: { extra_content: { google: { thought_signature: 'sig-tool' } } },
+    },
+    {
+      name: 'extra_content before extras',
+      first: { extra_content: { google: { thought_signature: 'sig-tool' } } },
+      second: { extras: { existing: 'preserved' } },
+    },
+  ])('merges indexless $name before the function name', ({ first, second }) => {
+    expectThoughtSignatureRoundTrip([
+      {
+        choices: [{
+          delta: {
+            tool_calls: [{
+              id: 'call_1',
+              function: { arguments: '{"city":' },
+              ...first,
+            }],
+          },
+        }],
+      },
+      {
+        choices: [{
+          delta: {
+            tool_calls: [{ ...second }],
+          },
+        }],
+      },
+      {
+        choices: [{
+          delta: {
+            tool_calls: [{
+              function: { name: 'weather', arguments: '"sf"}' },
+            }],
+          },
+        }],
+      },
+      { choices: [{ delta: {}, finish_reason: 'tool_calls' }] },
+    ]);
+  });
+
+  it('pairs indexless early metadata with parallel tool calls in order', () => {
+    const assistant = accumulatedMessage(decodeParts([
+      {
+        choices: [{
+          delta: {
+            tool_calls: [
+              { extra_content: { google: { thought_signature: 'sig-first' } } },
+              { extra_content: { google: { thought_signature: 'sig-second' } } },
+            ],
+          },
+        }],
+      },
+      {
+        choices: [{
+          delta: {
+            tool_calls: [
+              { id: 'call_1', function: { name: 'first', arguments: '{}' } },
+              { id: 'call_2', function: { name: 'second', arguments: '{}' } },
+            ],
+          },
+        }],
+      },
+      { choices: [{ delta: {}, finish_reason: 'tool_calls' }] },
+    ]));
+    expect(assistant.toolCalls).toEqual([
+      {
+        type: 'function',
+        id: 'call_1',
+        name: 'first',
+        arguments: '{}',
+        extras: { extra_content: { google: { thought_signature: 'sig-first' } } },
+      },
+      {
+        type: 'function',
+        id: 'call_2',
+        name: 'second',
+        arguments: '{}',
+        extras: { extra_content: { google: { thought_signature: 'sig-second' } } },
+      },
+    ]);
+  });
+
   it('replays extra_content only within the originating provider', () => {
     const assistant = accumulatedMessage(decodeParts([
       {
