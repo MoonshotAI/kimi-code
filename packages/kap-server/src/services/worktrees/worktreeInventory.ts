@@ -654,11 +654,11 @@ export class WorktreeInventory {
         this.managedParentStamp(ref.key),
       ]);
       const markers = await this.worktreeMarkersStamp(cached);
-      const [afterWorktrees, afterSource, afterManagedParent] = await Promise.all([
-        this.worktreeRegistryStamp(ref.controlDir),
+      const [afterSource, afterManagedParent] = await Promise.all([
         this.sourceMarkerStamp(ref.listDir, ref.controlDir, ref.linkedMainDir),
         this.managedParentStamp(ref.key),
       ]);
+      const afterWorktrees = await this.worktreeRegistryStamp(ref.controlDir);
       if (
         markers === undefined ||
         worktrees !== cached.worktreesStamp ||
