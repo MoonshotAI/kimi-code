@@ -276,3 +276,9 @@ Each card: **decision** and **why not in the app**. Status is `keep` or `absorbe
 **Decision:** Component-handled pointer gestures synthesize `click` (and preserve consecutive `clickCount`) when the pointer stays on the pressed row and within at most 1 horizontal column (`|dx| <= 1`, `dy === 0`) between `press` and `release`, dispatching `click` at the pressed coordinates.
 
 **Why not in the app:** `TuiAltScreen.handleMouseEvent` suppresses `click` synthesis before calling component mouse handlers whenever `mousePressMoved` flips.
+
+### alt-screen-mouse-tracking-after-terminal-start — keep
+
+**Decision:** `TuiAltScreen` writes alternate-screen entry (`?1049h`) in `beforeTerminalStart()` and writes its mouse-tracking DECSET burst in `afterTerminalStart()`, after raw mode and Windows VT input are active. Windows ConPTY drops mouse-tracking modes written while stdin is still cooked (or when the console mode changes afterwards), which leaves the host terminal in alternate-screen cursor-key fallback and makes the wheel recall prompt history instead of scrolling the transcript. Alternate-screen entry stays before `terminal.start()` so the Kitty keyboard-protocol stack stays attached to the alternate screen.
+
+**Why not in the app:** The ordering between alternate-screen output, raw-mode/VT-input setup, and mouse tracking is owned by `TuiBase.start()` and `TuiAltScreen`; an app wrapper cannot insert the mouse burst at that lifecycle point without replacing the renderer.
