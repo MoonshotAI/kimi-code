@@ -15,7 +15,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 
@@ -46,7 +46,7 @@ import type {
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
-  return { ...actual, link: vi.fn(actual.link) };
+  return { ...actual, link: vi.fn(actual.link), rm: vi.fn(actual.rm) };
 });
 
 const execFileAsync = promisify(execFile);
@@ -4847,6 +4847,52 @@ describe('state lock recovery and prepared writes', () => {
       await driver.releaseStateLock(lockPath, 'replacement');
       await rm(lockPath, { force: true });
     }
+  });
+
+  it('keeps a second waiter out while the first is removing the same dead lock', async () => {
+    const lockPath = `${store.abs(STATE_FILE)}.lock`;
+    await writeFile(lockPath, 'pid=999999 since=2026-09-26T00:00:00.000Z token=stale');
+    const first = store as unknown as LockDriver;
+    const second = new TowerStore(repo) as unknown as LockDriver;
+    const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+    let secondTurn: Promise<{ reaped: boolean; acquired: boolean }> | undefined;
+    const removeSpy = vi.mocked(rm).mockImplementation(async (path, options) => {
+      if (path === lockPath && options === undefined && secondTurn === undefined) {
+        secondTurn = (async () => ({
+          reaped: await second.reapStaleStateLock(lockPath),
+          acquired: await second.tryAcquireStateLock(lockPath, 'second'),
+        }))();
+        await secondTurn;
+      }
+      return actual.rm(path, options);
+    });
+    try {
+      const firstReaped = await first.reapStaleStateLock(lockPath);
+
+      expect({ firstReaped, second: await secondTurn }).toEqual({
+        firstReaped: true,
+        second: { reaped: false, acquired: false },
+      });
+      await expect(stat(lockPath)).rejects.toThrow(/ENOENT/);
+      expect(
+        (await readdir(dirname(lockPath))).filter((name) => name.startsWith(basename(lockPath))),
+      ).toEqual([]);
+    } finally {
+      removeSpy.mockRestore();
+      await second.releaseStateLock(lockPath, 'second');
+    }
+  });
+
+  it('reclaims a dead lock whose reclaim claim was left by a dead reclaimer', async () => {
+    const lockPath = `${store.abs(STATE_FILE)}.lock`;
+    await writeFile(lockPath, 'pid=999999 since=2026-09-26T00:00:00.000Z token=stale');
+    await writeFile(`${lockPath}.reap`, 'pid=999998 since=2026-09-26T00:00:00.000Z token=reaper');
+
+    await (store as unknown as LockDriver).withStateLock(async () => {});
+
+    expect(
+      (await readdir(dirname(lockPath))).filter((name) => name.startsWith(basename(lockPath))),
+    ).toEqual([]);
   });
 
   it('shares the protocol lock between real and symlink checkout aliases', async () => {

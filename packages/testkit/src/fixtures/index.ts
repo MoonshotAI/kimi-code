@@ -1,4 +1,5 @@
 export { TestkitError, WaitTimeoutError } from '#/errors';
+export { startBrowserSite, type BrowserSite } from '#/fixtures/browser-site';
 export {
   kimiConfigToml,
   mergeKimiConfig,

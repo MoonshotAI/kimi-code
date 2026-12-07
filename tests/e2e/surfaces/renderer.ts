@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 
 import { TIMEOUTS, until, WaitTimeoutError } from '@moonshot-ai/testkit/fixtures';
 import type { Locator, Page } from '@playwright/test';
@@ -105,6 +105,28 @@ const SIDE_CHAT_REPLY = `:is(${MARKDOWN})${SHOWN}:not([role="combobox"] *)`;
 const ON_A_CARD = `${SHOWN}:not(:is(${MARKDOWN}), :is(${MARKDOWN}) *)`;
 const DESCRIBED_LINES = 80;
 const NEW_SESSION = 'New Session';
+const ENVIRONMENT = /^Environment:/;
+const WORKTREE_SETTINGS = 'Worktrees';
+const WORKTREE_ROW = '.manage-row';
+const CREATED_WORKTREES = 'Created Worktrees';
+const DELETE_WORKTREE = 'Delete Worktree';
+const WORKTREES_LOADING = 'Loading Worktrees…';
+const WORKTREES_LOAD_FAILED = 'Couldn’t load Worktrees.';
+const WORKTREES_REFRESH = 'Refresh';
+const WORKTREE_READY = /^(?:Worktree created|Switched to Local Mode)$/;
+const NO_UNCOMMITTED_FILES = /There are no uncommitted (?:files|or unpushed changes)\./;
+const UNRECOVERABLE = 'cannot be recovered after deletion.';
+const ALSO_DELETE_BRANCH = /^Also delete (?:the )?local branch/;
+const DELETION_FAILED = 'Deletion failed';
+const ARCHIVED_SETTINGS = 'Archived Sessions';
+const ARCHIVED_TITLE = 'Archived sessions';
+const ARCHIVED_ROW = '.archive-row';
+const ARCHIVED_NAME = '.archive-name';
+const ARCHIVED_LOADING = 'Loading all archived sessions…';
+const RESTORE = 'Restore';
+const SEARCH = /^Search\b/;
+const SEARCH_DIALOG = 'Search sessions and projects';
+const SEARCH_RESULT_TITLE = '.sd-title';
 const COMPACT_COMMAND = '/compact';
 const COMPACTED = /^Context compacted/;
 const COMPACTION_FAILED = 'Context compaction failed';
@@ -1078,7 +1100,13 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     if (await this.questionShown()) return false;
     if (await this.interruptButton().isVisible()) return false;
     if (await this.queueShown()) return false;
+    if (await this.turnAwaitsWorktree()) return false;
     return this.composer().isVisible();
+  }
+
+  private async turnAwaitsWorktree(): Promise<boolean> {
+    if ((await this.turnItems().count()) > 0) return false;
+    return (await this.userRows().last().getByRole('status').filter({ hasText: WORKTREE_READY }).count()) > 0;
   }
 
   async describe(): Promise<string> {
@@ -1345,6 +1373,86 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     await this.wait('a new, empty conversation', async () => ((await this.conversationSize()) === 0 && (await this.composer().isVisible()) ? true : undefined));
   }
 
+  async newWorktreeSession(): Promise<void> {
+    if (!(await this.idle())) {
+      throw new Error(`newWorktreeSession() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    }
+    await this.assertEmptyInput('newWorktreeSession()');
+    await this.newSession();
+    const environment = this.page.getByRole('button', { name: ENVIRONMENT });
+    await this.press('newWorktreeSession()', 'the Environment button', environment);
+    const menu = this.page.getByRole('menu', { name: 'Environment', exact: true });
+    const worktree = menu.getByRole('menuitemradio', { name: /^Worktree\b/ });
+    await this.wait('the Worktree choice to finish checking the project', async () =>
+      (await worktree.isVisible()) && !(await worktree.getByRole('status', { name: 'Checking whether the project is a Git repository', exact: true }).isVisible()) ? true : undefined,
+    );
+    if (await worktree.isDisabled()) {
+      const explanation = (await worktree.innerText()).replaceAll('\n', ' ');
+      await this.page.keyboard.press('Escape');
+      await this.wait('the Environment menu to close', async () => ((await menu.isVisible()) ? undefined : true));
+      throw new Error(`newWorktreeSession() found that the product cannot create a worktree here: ${explanation}\n${await this.describe()}`);
+    }
+    await this.press('newWorktreeSession()', 'Worktree in the Environment menu', worktree);
+    await this.wait('the environment to become Worktree', async () =>
+      (await this.page.getByRole('button', { name: 'Environment: Worktree', exact: true }).isVisible()) && !(await menu.isVisible()) ? true : undefined,
+    );
+  }
+
+  async deleteWorktree(choice: 'keep' | 'delete', uncommittedFiles: number): Promise<void> {
+    const settings = await this.openSettings('deleteWorktree()', WORKTREE_SETTINGS);
+    const confirm = this.page.getByRole('dialog', { name: DELETE_WORKTREE, exact: true });
+    try {
+      const rows = settings.locator(WORKTREE_ROW);
+      const refresh = settings.getByRole('button', { name: WORKTREES_REFRESH, exact: true });
+      await this.wait(`the ${JSON.stringify(WORKTREES_REFRESH)} button of the Worktrees settings`, async () => ((await refresh.isVisible()) && (await refresh.isEnabled()) ? true : undefined));
+      await this.press('deleteWorktree()', WORKTREES_REFRESH, refresh);
+      const listed = await this.wait(`the ${JSON.stringify(CREATED_WORKTREES)} list to finish refreshing`, async () => {
+        if (await settings.getByText(WORKTREES_LOAD_FAILED, { exact: true }).isVisible()) return { kind: 'failed' as const };
+        if (!(await settings.getByRole('heading', { name: CREATED_WORKTREES, exact: true }).isVisible()) || (await settings.getByText(WORKTREES_LOADING, { exact: true }).isVisible()) || !(await refresh.isEnabled())) return undefined;
+        return { kind: 'listed' as const, shown: await rows.allTextContents() };
+      });
+      if (listed.kind === 'failed') throw new Error(`deleteWorktree() saw the settings show ${JSON.stringify(WORKTREES_LOAD_FAILED)}.\n${await this.describe()}`);
+      if (listed.shown.length !== 1) {
+        throw new Error(`deleteWorktree() needs exactly one worktree besides the source checkout; found ${listed.shown.length}: ${JSON.stringify(listed.shown)}.\n${await this.describe()}`);
+      }
+      const row = rows.first();
+      const remove = row.getByRole('button', { name: 'Delete', exact: true });
+      if ((await remove.getAttribute('aria-disabled')) === 'true') {
+        throw new Error(`deleteWorktree() found the Delete button of the worktree unavailable: ${listed.shown[0]}\n${await this.describe()}`);
+      }
+      await this.press('deleteWorktree()', 'Delete on the worktree row', remove);
+      await this.wait(`the ${JSON.stringify(DELETE_WORKTREE)} confirmation`, async () => ((await confirm.isVisible()) ? true : undefined));
+      const text = (await confirm.allTextContents()).join('\n');
+      const losses = [...text.matchAll(/\b(\d+) files? (?:is|are) uncommitted\b/g)].map((match) => Number(match[1]));
+      const lossShown =
+        uncommittedFiles === 0
+          ? losses.length === 0 && NO_UNCOMMITTED_FILES.test(text)
+          : losses.length === 1 && losses[0] === uncommittedFiles && text.includes(UNRECOVERABLE);
+      if (!lossShown) {
+        throw new Error(
+          `deleteWorktree() did not answer the confirmation: it warns about ${losses.length === 0 ? 'no uncommitted files' : `${losses.join(', ')} uncommitted file(s)`}, but the scenario expected ${uncommittedFiles}. It says:\n${text}\n${await this.describe()}`,
+        );
+      }
+      const branch = confirm.getByRole('checkbox', { name: ALSO_DELETE_BRANCH });
+      if ((await branch.count()) > 0 && (await branch.isChecked())) throw new Error(`deleteWorktree() found ${JSON.stringify(await branch.textContent())} ticked before it chose anything.\n${await this.describe()}`);
+      const button = choice === 'keep' ? CANCEL : 'Delete';
+      await this.press('deleteWorktree()', button, confirm.getByRole('button', { name: button, exact: true }));
+      const outcome = await this.wait(choice === 'keep' ? 'the confirmation to close with the worktree still listed' : 'the worktree to leave the list', async () => {
+        const shown = await rows.allTextContents();
+        if (shown.some((entry) => entry.includes(DELETION_FAILED))) return { kind: 'failed' as const, shown };
+        if (await confirm.isVisible()) return undefined;
+        return shown.length === (choice === 'keep' ? 1 : 0) ? { kind: 'done' as const } : undefined;
+      });
+      if (outcome.kind === 'failed') throw new Error(`deleteWorktree() saw the deletion fail: ${JSON.stringify(outcome.shown)}\n${await this.describe()}`);
+    } finally {
+      if (await confirm.isVisible()) {
+        await this.page.keyboard.press('Escape');
+        await this.wait('the worktree confirmation to close', async () => ((await confirm.isVisible()) ? undefined : true));
+      }
+      await this.closeSettings('deleteWorktree()', settings);
+    }
+  }
+
   async fork(): Promise<void> {
     const source = this.openSessionId();
     if (source === undefined) throw new Error(`fork() needs a session with messages, but the page has no session open.\n${await this.describe()}`);
@@ -1372,6 +1480,34 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     const menu = await this.sessionMenu('archiveSession()', target);
     await this.press('archiveSession()', 'Archive', menu.getByRole('menuitem', { name: 'Archive', exact: true }));
     await this.wait(`the sidebar to drop the session ${JSON.stringify(title)}`, async () => ((await this.sessionRow(target).count()) === 0 ? true : undefined));
+  }
+
+  async restoreSession(title: string): Promise<void> {
+    const settings = await this.openSettings('restoreSession()', ARCHIVED_SETTINGS);
+    try {
+      const rows = settings.locator(ARCHIVED_ROW);
+      let previous: string | undefined;
+      const archived = await this.wait(`the ${JSON.stringify(ARCHIVED_TITLE)} list to finish loading`, async () => {
+        if (!(await settings.getByRole('heading', { name: ARCHIVED_TITLE, exact: true }).isVisible()) || (await settings.getByText(ARCHIVED_LOADING, { exact: true }).isVisible())) return undefined;
+        const names = (await rows.locator(ARCHIVED_NAME).allTextContents()).map((name) => name.trim());
+        const reading = JSON.stringify(names);
+        const settled = reading === previous;
+        previous = reading;
+        return settled ? names : undefined;
+      });
+      const matching = archived.filter((name) => name === title).length;
+      if (matching !== 1) {
+        const problem = matching === 0 ? `found no archived session titled ${JSON.stringify(title)}` : `found ${matching} archived sessions titled ${JSON.stringify(title)}`;
+        throw new Error(`restoreSession() ${problem}. ${ARCHIVED_SETTINGS} lists ${JSON.stringify(archived)}.\n${await this.describe()}`);
+      }
+      const row = rows.filter({ has: this.page.locator(ARCHIVED_NAME).getByText(title, { exact: true }) });
+      await this.press('restoreSession()', `${RESTORE} on the archived session ${JSON.stringify(title)}`, row.getByRole('button', { name: RESTORE, exact: true }));
+      await this.wait(`the session ${JSON.stringify(title)} to leave ${ARCHIVED_SETTINGS} and come back to the sidebar`, async () =>
+        (await row.count()) === 0 && (await this.sessionRows()).some((shown) => shown.title === title) ? true : undefined,
+      );
+    } finally {
+      await this.closeSettings('restoreSession()', settings);
+    }
   }
 
   async expectSessions(titles: readonly string[]): Promise<void> {
@@ -1544,8 +1680,56 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       throw new Error(`openSession() ${problem}. The sidebar lists ${describeRows(rows, current)}.\n${await this.describe()}`);
     }
     const target = others[0]!.id;
-    const prompt = firstPromptOf(title);
     await this.press('openSession()', `the session ${JSON.stringify(title)} in the sidebar`, this.sessionRow(target).locator(SESSION_TITLE));
+    await this.showOpenedSession('openSession()', title, target);
+  }
+
+  async searchSession(query: string, title: string): Promise<void> {
+    if (await this.questionShown()) {
+      throw new Error(`searchSession() cannot leave the open session while a question waits for an answer; answer or dismiss it first.\n${await this.describe()}`);
+    }
+    const current = this.openSessionId();
+    const titled = (await this.sessionRows()).filter((row) => row.title === title);
+    const target = titled.filter((row) => row.id !== current);
+    await this.press('searchSession()', 'the Search button in the sidebar', this.sidebar().getByRole('button', { name: SEARCH }));
+    const dialog = this.page.getByRole('dialog', { name: SEARCH_DIALOG, exact: true });
+    const results = dialog.getByRole('option').filter({ has: this.page.locator(SEARCH_RESULT_TITLE) });
+    try {
+      await this.fill('searchSession()', 'the search box', dialog.getByPlaceholder(SEARCH_DIALOG, { exact: true }), query);
+      let previous: string | undefined;
+      const found = await this.wait(`the search for ${JSON.stringify(query)} to list its sessions`, async () => {
+        const titles = (await results.locator(SEARCH_RESULT_TITLE).allTextContents()).map((text) => text.trim());
+        const reading = JSON.stringify(titles);
+        const settled = reading === previous;
+        previous = reading;
+        return settled ? titles : undefined;
+      });
+      const matching = found.filter((shown) => shown === title).length;
+      if (matching !== 1 || target.length !== 1) {
+        const problem =
+          matching === 0
+            ? `found no session titled ${JSON.stringify(title)} among the results`
+            : matching > 1
+              ? `found ${matching} sessions titled ${JSON.stringify(title)} among the results`
+              : titled.length > target.length
+                ? `found that the session titled ${JSON.stringify(title)} is the session already open`
+                : target.length === 0
+                  ? `found no session titled ${JSON.stringify(title)} in the sidebar, so it cannot tell which session the result opens`
+                  : `found ${target.length} sessions titled ${JSON.stringify(title)} in the sidebar`;
+        throw new Error(`searchSession() searched for ${JSON.stringify(query)} and ${problem}. The search lists ${JSON.stringify(found)}.\n${await this.describe()}`);
+      }
+      await this.press('searchSession()', `the result ${JSON.stringify(title)}`, results.filter({ has: this.page.locator(SEARCH_RESULT_TITLE).getByText(title, { exact: true }) }));
+    } finally {
+      if (await dialog.isVisible()) {
+        await this.page.keyboard.press('Escape');
+        await this.wait('the search to close', async () => ((await dialog.isVisible()) ? undefined : true));
+      }
+    }
+    await this.showOpenedSession('searchSession()', title, target[0]!.id);
+  }
+
+  private async showOpenedSession(verb: string, title: string, target: string): Promise<void> {
+    const prompt = firstPromptOf(title);
     let cutOff = false;
     const outcome = await this.wait(`the conversation of the session ${JSON.stringify(title)} to show its first prompt`, async () => {
       if (this.openSessionId() !== target || !((await this.idle()) || (await this.approvalShown()))) return undefined;
@@ -1555,11 +1739,11 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       return before && cutOff ? ('cut off' as const) : undefined;
     });
     if (outcome === 'cut off') {
-      await this.scrollToStart('openSession()');
+      await this.scrollToStart(verb);
       const opened = (await this.userMessages(1, prompt).count()) > 0;
-      await this.returnToLatest('openSession()');
+      await this.returnToLatest(verb);
       if (!opened) {
-        throw new Error(`openSession() opened ${JSON.stringify(title)} and scrolled up to its first message, but the first prompt ${JSON.stringify(prompt)} is not there.\n${await this.describe()}`);
+        throw new Error(`${verb} opened ${JSON.stringify(title)} and scrolled up to its first message, but the first prompt ${JSON.stringify(prompt)} is not there.\n${await this.describe()}`);
       }
     }
     this.recalled = undefined;
@@ -1581,6 +1765,36 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     }
     await this.closeSettings('setBrowserControl()', settings);
     if (already) throw new Error(`setBrowserControl() asked to turn agent control of the built-in browser ${wanted}, but it is already ${wanted}.\n${await this.describe()}`);
+  }
+
+  async takeOverBrowser(pages: () => readonly Page[]): Promise<void> {
+    const toolbar = await this.browserPrompt(pages, 'browser-control', 'toolbar', 'Agent is in control', 'takeOverBrowser(): the agent is not in control; no toolbar is shown');
+    await toolbar.getByRole('button', { name: 'Take over', exact: true }).click({ timeout: TIMEOUTS.wait });
+    await toolbar.waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
+  }
+
+  async answerUpload(pages: () => readonly Page[], choice: 'allow' | 'deny', file: string): Promise<void> {
+    if (!isAbsolute(file)) throw new Error(`answerUpload() needs an absolute file path, got ${JSON.stringify(file)}`);
+    const dialog = await this.browserPrompt(pages, 'browser-overlay', 'dialog', 'Allow upload?', 'answerUpload(): no upload is waiting');
+    const files = await dialog.getByRole('listitem').allTextContents();
+    if (files.length !== 1 || files[0] !== file) {
+      throw new Error(`answerUpload() expected ${JSON.stringify(file)}, but the dialog names ${JSON.stringify(files)}; nothing was pressed.`);
+    }
+    await dialog.getByRole('button', { name: choice === 'allow' ? 'Allow once' : 'Deny', exact: true }).click({ timeout: TIMEOUTS.wait });
+    await dialog.waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
+  }
+
+  private async browserPrompt(pages: () => readonly Page[], surface: 'browser-control' | 'browser-overlay', role: 'toolbar' | 'dialog', name: string, missing: string): Promise<Locator> {
+    let prompt: Locator | undefined;
+    await this.settle(`the browser ${role} ${JSON.stringify(name)} to appear or the turn to end`, async () => {
+      const page = pages().find((candidate) => !candidate.isClosed() && candidate.url().startsWith(`app://renderer/${surface}.html`));
+      const candidate = page?.getByRole(role, { name, exact: true });
+      if (candidate === undefined || !(await candidate.isVisible())) return false;
+      prompt = candidate;
+      return true;
+    });
+    if (prompt === undefined) throw new Error(`${missing}.\n${await this.describe()}`);
+    return prompt;
   }
 
   async addProvider(provider: CustomProvider): Promise<void> {

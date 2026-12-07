@@ -51,9 +51,12 @@ const NO_PAGE_TO_RELOAD = {
   acp: 'An editor shows the conversation in its own interface; there is no page of the agent to reload.',
   desktop: "Desktop reloads its window only from the Force Reload item of its native View menu, which the driver cannot reach.",
 };
-const PROJECTS_ON_THE_WEB = {
+const NO_PROJECT_LIST = {
   tui: 'The terminal UI works in the folder it was started in; it has no list of projects.',
   acp: 'An ACP editor opens its own folder; the agent keeps no list of projects for it.',
+};
+const PROJECTS_ON_THE_WEB = {
+  ...NO_PROJECT_LIST,
   desktop: 'Desktop adds a project through the native folder picker; E2E leaves native dialogs to the main process unit tests.',
 };
 const NO_RELOAD_OVER_ACP =
@@ -156,12 +159,23 @@ export const VERBS = {
   pinSession: { on: ['desktop', 'web'], absentBecause: NO_SESSION_LIST, checksInterface: false },
   expectPinned: { on: ['desktop', 'web'], absentBecause: NO_SESSION_LIST, checksInterface: true },
   newSession: { on: SURFACES, checksInterface: false },
+  newWorktreeSession: {
+    on: ['tui', 'desktop', 'web'],
+    absentBecause: { acp: 'ACP has no request that creates a worktree; an editor can only open a session in a folder that already is one.' },
+    checksInterface: false,
+  },
+  deleteWorktree: {
+    on: ['tui', 'desktop', 'web'],
+    absentBecause: { acp: 'ACP has no request that deletes a worktree.' },
+    checksInterface: true,
+  },
   fork: { on: SURFACES, checksInterface: false },
   deleteSession: { on: SURFACES, checksInterface: false },
   archiveSession: { on: ['desktop', 'web'], absentBecause: NO_ARCHIVE, checksInterface: false },
+  restoreSession: { on: ['desktop', 'web'], absentBecause: NO_ARCHIVE, checksInterface: false },
   expectSessions: { on: SURFACES, checksInterface: true },
   expectSessionBadge: { on: ['desktop', 'web'], absentBecause: NO_SESSION_BADGES, checksInterface: true },
-  removeWorkspace: { on: ['web'], absentBecause: PROJECTS_ON_THE_WEB, checksInterface: false },
+  removeWorkspace: { on: ['desktop', 'web'], absentBecause: NO_PROJECT_LIST, checksInterface: false },
   addWorkspace: { on: ['web'], absentBecause: PROJECTS_ON_THE_WEB, checksInterface: false },
   compact: { on: SURFACES, checksInterface: false },
   resize: { on: ['tui', 'web'], absentBecause: NO_WINDOW_TO_RESIZE, checksInterface: false },
@@ -177,6 +191,11 @@ export const VERBS = {
     checksInterface: true,
   },
   openSession: { on: SURFACES, checksInterface: false },
+  searchSession: {
+    on: ['tui', 'desktop', 'web'],
+    absentBecause: { acp: 'ACP has no search: session/list takes only a folder and a cursor, and the editor filters the list itself.' },
+    checksInterface: false,
+  },
   reload: { on: ['tui', 'desktop', 'web'], absentBecause: NO_RELOAD_OVER_ACP, checksInterface: false },
   init: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_INITS, checksInterface: false },
   useSkill: { on: SURFACES, checksInterface: false },
@@ -184,6 +203,8 @@ export const VERBS = {
   setThinkingEffort: { on: SURFACES, checksInterface: false },
   addDir: { on: ['tui'], absentBecause: NO_ADD_DIR, checksInterface: false },
   setBrowserControl: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_BROWSER, checksInterface: false },
+  takeOverBrowser: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_BROWSER, checksInterface: false },
+  answerUpload: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_BROWSER, checksInterface: false },
   setPlanMode: { on: SURFACES, checksInterface: false },
   btw: { on: ['tui', 'desktop', 'web'], absentBecause: NO_SIDE_QUESTION_OVER_ACP, checksInterface: false },
   startGoal: { on: ['tui', 'desktop', 'web'], absentBecause: NO_GOAL_OVER_ACP, checksInterface: false },
@@ -451,9 +472,12 @@ interface VerbSignatures {
   pinSession(): Promise<void>;
   expectPinned(): Promise<void>;
   newSession(): Promise<void>;
+  newWorktreeSession(): Promise<void>;
+  deleteWorktree(choice: 'keep' | 'delete', uncommittedFiles: number): Promise<void>;
   fork(): Promise<void>;
   deleteSession(title: string): Promise<void>;
   archiveSession(title: string): Promise<void>;
+  restoreSession(title: string): Promise<void>;
   expectSessions(titles: readonly string[]): Promise<void>;
   expectSessionBadge(title: string, badge: SessionBadge): Promise<void>;
   removeWorkspace(): Promise<void>;
@@ -465,6 +489,7 @@ interface VerbSignatures {
   exit(): Promise<void>;
   expectTerminalRestored(): Promise<void>;
   openSession(title: string): Promise<void>;
+  searchSession(query: string, title: string): Promise<void>;
   reload(): Promise<void>;
   init(): Promise<void>;
   useSkill(name: string): Promise<void>;
@@ -472,6 +497,8 @@ interface VerbSignatures {
   setThinkingEffort(effort: string): Promise<void>;
   addDir(path: string): Promise<void>;
   setBrowserControl(state: BrowserControl): Promise<void>;
+  takeOverBrowser(): Promise<void>;
+  answerUpload(choice: 'allow' | 'deny', file: string): Promise<void>;
   setPlanMode(state: PlanModeState): Promise<void>;
   btw(question: string, reply: string): Promise<void>;
   startGoal(objective: string): Promise<void>;

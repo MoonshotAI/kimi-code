@@ -99,6 +99,7 @@ const KITTY_KEYS: Readonly<Record<string, { readonly code: number; readonly modi
   '\x13': { code: 115, modifiers: 5 },
   '\x02': { code: 98, modifiers: 5 },
   '\x18': { code: 120, modifiers: 5 },
+  '\x0e': { code: 110, modifiers: 5 },
 };
 const BEGIN_FRAME = '\x1b[?2026h';
 const END_FRAME = '\x1b[?2026l';
@@ -132,11 +133,24 @@ const KEYS = {
   stopTask: 's',
   confirmStop: 'y',
   deleteSession: '\x18',
+  newWorktree: '\x0e',
+  deleteWorktree: '\x18',
   confirmDelete: 'y',
   pasteImage: '\x16',
 } as const;
 
 const USER_MARK = '❯';
+const WORKTREE_COMMAND = '/worktree';
+const WORKTREE_PANEL_HINT = '↑↓ navigate · Enter open · Ctrl+N new · Ctrl+X delete · Esc cancel';
+const WORKTREE_FORM_TITLE = 'New worktree';
+const WORKTREE_FORM_HINT = 'Enter create · Esc cancel';
+const WORKTREE_FORM_HELP = 'Leave Name empty for a generated name. Base takes a branch, tag, or commit.';
+const WORKTREE_SESSION_FIELD = /│\s*Session\s/;
+const WORKTREE_SESSION_HINT = '←→ choose · Tab next field';
+const WORKTREE_START_NEW = '[ Start new ]';
+const WORKTREE_ENTERED = /(?:Entered worktree|Now working in worktree) \S/;
+const WORKTREE_KEEP = 'Keep it';
+const WORKTREE_DELETE = 'Delete worktree';
 const DONE_MARK = '●';
 const FAILED_MARK = '✗';
 const TRANSCRIPT_MARKS = [USER_MARK, DONE_MARK, FAILED_MARK] as const;
@@ -261,12 +275,19 @@ const DELETE_SESSION_PROMPT = 'Delete session "';
 const DELETING_SESSION = 'Deleting session "';
 const FORKED_SESSION = /Session forked \((session_[\w-]+)\)\. Still in the original session/;
 const FORK_FAILED = ['Failed to fork session:', 'No active session'];
-const SESSION_PICKER_TITLE = /^Sessions(?: {2}\(type to search\))?$/;
+const SESSION_PICKER_TITLE = /^(Sessions|Project sessions|All sessions)(?: {2}\(type to search\))?$/;
+const PROJECT_SESSIONS = 'Project sessions';
+const SESSION_TABS_HINT = 'Tab switch';
+const SESSION_TAB_COUNT = 3;
 const SESSION_PICKER_CANCEL = 'Esc cancel';
+const SESSION_SEARCH = 'Search: ';
+const SESSION_SEARCH_PENDING = ['searching all…', 'loading more…'] as const;
 const SESSION_POINTER = '❯ ';
 const SESSION_CURRENT = '← current';
 const SESSION_TITLE_END = '  ';
 const SESSION_RESUMED = 'Resumed session (';
+const SESSION_SWITCHED = 'to resume this session.';
+const WELCOME_SESSION = /^│\s*Session:\s+(\S+)/;
 const SESSION_RESUME_FAILURES = ['Failed to resume session', 'Failed to replay session history', 'Cannot switch sessions'] as const;
 const RELOAD_COMMAND = '/reload';
 const SESSION_RELOADED = 'Session reloaded.';
@@ -588,7 +609,9 @@ function sessionCards(screen: Screen): readonly SessionCard[] | undefined {
   const end = rows.findIndex((row, index) => index > hint && APPROVAL_RULE.test(row));
   if (title < 0 || hint < 0 || end < 0) return undefined;
   const groups: string[][] = [[]];
-  for (const row of rows.slice(hint + 1, end)) {
+  const body = rows.slice(hint + 1, end);
+  const search = rows[title]?.endsWith(')') === true ? -1 : body.findIndex((row) => row.startsWith(SESSION_SEARCH));
+  for (const row of body.filter((_, index) => index !== search)) {
     if (row === '') groups.push([]);
     else groups.at(-1)?.push(row);
   }
@@ -602,8 +625,14 @@ function sessionCards(screen: Screen): readonly SessionCard[] | undefined {
   });
 }
 
+function sessionPickerTitle(screen: Screen): string | undefined {
+  return screen.viewport.map((row) => SESSION_PICKER_TITLE.exec(row.trim())?.[1]).findLast((title) => title !== undefined);
+}
+
 function resumedSession(screen: Screen, id: string): boolean {
-  return screen.text.split('\n').some((row) => row.trim().startsWith(`${SESSION_RESUMED}${id})`));
+  const rows = screen.text.split('\n').map((row) => row.trim());
+  if (rows.some((row) => row.startsWith(`${SESSION_RESUMED}${id})`))) return true;
+  return rows.join(' ').replaceAll(/\s+/g, ' ').includes(SESSION_SWITCHED) && rows.some((row) => WELCOME_SESSION.exec(row)?.[1] === id);
 }
 
 function resumeFailures(screen: Screen): number {
@@ -638,6 +667,47 @@ function goalStartChoices(screen: Screen): { readonly labels: readonly string[];
   });
   if (items.length === 0) return undefined;
   return { labels: items.map((item) => item.label), cursor: items.find((item) => item.cursor)?.label };
+}
+
+interface WorktreeRow {
+  readonly name: string;
+  readonly selected: boolean;
+}
+
+function worktreePanelLines(screen: Screen): { readonly lines: readonly string[]; readonly hint: number } | undefined {
+  const lines = screen.viewport.map((line) => line.replace(/^│/, '').replace(/│\s*$/, '').trimEnd());
+  const hint = lines.findLastIndex((line) => line.includes(WORKTREE_PANEL_HINT));
+  return hint < 0 ? undefined : { lines, hint };
+}
+
+function worktreeRows(screen: Screen): readonly WorktreeRow[] | undefined {
+  const panel = worktreePanelLines(screen);
+  if (panel === undefined) return undefined;
+  return panel.lines.slice(panel.hint + 1).flatMap((line) => {
+    const row = /^ {2,3}([❯ ]) (\S+)(?: {2,}.*)?$/.exec(line);
+    return row === null ? [] : [{ name: row[2]!, selected: row[1] === USER_MARK }];
+  });
+}
+
+function worktreePanelNotice(screen: Screen): string | undefined {
+  const panel = worktreePanelLines(screen);
+  const notice = panel?.lines[panel.hint + 1]?.trim();
+  return notice === undefined || notice === '' ? undefined : notice;
+}
+
+function worktreeFormError(screen: Screen): string | undefined {
+  const lines = screen.viewport.map((line) => line.trim());
+  const hint = lines.findLastIndex((line) => line.includes(WORKTREE_FORM_HINT));
+  const error = lines[hint + 1];
+  return hint >= 0 && error !== undefined && error !== '' && error !== WORKTREE_FORM_HELP ? error : undefined;
+}
+
+function lastCommandFailure(screen: Screen, before: Screen): string | undefined {
+  if (commandFailures(screen) <= commandFailures(before)) return undefined;
+  const rows = screen.text.split('\n').map((row) => row.trim());
+  const start = rows.findLastIndex((line) => line.startsWith(COMMAND_FAILED) && !line.startsWith(TURN_FAILED));
+  const end = rows.findIndex((line, index) => index > start && line === '');
+  return rows.slice(start, end < 0 ? undefined : end).join(' ');
 }
 
 function commandFailures(screen: Screen): number {
@@ -1546,7 +1616,22 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     await this.idleForSessions(verb);
     this.write(paste(SESSIONS_COMMAND));
     this.write(KEYS.enter);
-    return this.wait('/sessions to list the sessions', (current) => sessionCards(current));
+    return this.showProjectSessions(await this.wait('/sessions to list the sessions', (current) => sessionCards(current)));
+  }
+
+  private async showProjectSessions(cards: readonly SessionCard[]): Promise<readonly SessionCard[]> {
+    let shown = cards;
+    for (let presses = 0; presses < SESSION_TAB_COUNT; presses += 1) {
+      const screen = await this.read();
+      const tab = sessionPickerTitle(screen);
+      if (tab === PROJECT_SESSIONS || !screen.viewport.some((row) => row.includes(SESSION_TABS_HINT))) return shown;
+      this.write(KEYS.complete);
+      shown = await this.wait(`/sessions to switch from ${tab ?? 'its tab'} to the next tab`, (current) => {
+        const next = sessionPickerTitle(current);
+        return next !== undefined && next !== tab ? sessionCards(current) : undefined;
+      });
+    }
+    throw this.failure(`/sessions never showed ${PROJECT_SESSIONS} after ${SESSION_TAB_COUNT} presses of Tab.`, await this.read());
   }
 
   private async closeSessionPicker(): Promise<void> {
@@ -1589,13 +1674,120 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     this.turn = undefined;
   }
 
+  async newWorktreeSession(): Promise<void> {
+    const before = await this.idleScreen('newWorktreeSession()');
+    this.assertEmptyInput('newWorktreeSession()', before);
+    await this.openWorktreePanel('newWorktreeSession()', before);
+    this.write(KEYS.newWorktree);
+    const form = await this.wait(`the ${WORKTREE_FORM_TITLE} form`, (screen) => (screen.viewport.some((line) => line.includes(`─ ${WORKTREE_FORM_TITLE} `)) ? screen : undefined));
+    if (form.viewport.some((line) => WORKTREE_SESSION_FIELD.test(line))) {
+      this.write(KEYS.complete);
+      this.write(KEYS.complete);
+      const focused = await this.wait('the Session field of the form to take the arrow keys', (screen) => (screen.viewport.some((line) => line.includes(WORKTREE_SESSION_HINT)) ? screen : undefined));
+      if (!focused.viewport.some((line) => line.includes(WORKTREE_START_NEW))) this.write(KEYS.right);
+      await this.wait(`${WORKTREE_START_NEW} to be chosen`, (screen) => (screen.viewport.some((line) => line.includes(WORKTREE_START_NEW)) ? true : undefined));
+    }
+    this.write(KEYS.enter);
+    const outcome = await this.wait('the CLI to enter the new worktree, or the form to refuse it', (screen) => {
+      const entered = screen.viewport.findLast((line) => WORKTREE_ENTERED.test(line));
+      if (entered !== undefined && !before.viewport.includes(entered) && screen.input === 'editor') return { kind: 'entered' as const };
+      const refusal = worktreeFormError(screen) ?? lastCommandFailure(screen, before);
+      return refusal === undefined ? undefined : { kind: 'refused' as const, refusal, screen };
+    });
+    if (outcome.kind === 'refused') {
+      await this.closeWorktreePanel();
+      throw this.failure(`newWorktreeSession() found that the product cannot create a worktree here: ${outcome.refusal}`, outcome.screen);
+    }
+    this.turn = undefined;
+    this.queued = [];
+    this.recalled = undefined;
+    await this.wait('the new worktree session to be idle', (screen) => (this.turnOver(screen) ? true : undefined));
+  }
+
+  async deleteWorktree(choice: 'keep' | 'delete', uncommittedFiles: number): Promise<void> {
+    const before = await this.idleScreen('deleteWorktree()');
+    this.assertEmptyInput('deleteWorktree()', before);
+    let rows = await this.openWorktreePanel('deleteWorktree()', before);
+    try {
+      const source = this.workspace.slice(Math.max(this.workspace.lastIndexOf('/'), this.workspace.lastIndexOf('\\')) + 1);
+      const targets = rows.filter((row) => row.name !== source);
+      if (targets.length !== 1) {
+        throw this.failure(`deleteWorktree() needs exactly one worktree besides the source checkout; found ${targets.length}: ${JSON.stringify(rows.map((row) => row.name))}.`, await this.read());
+      }
+      const target = targets[0]!;
+      for (let moves = 0; !rows.some((row) => row.name === target.name && row.selected); moves += 1) {
+        const from = rows.findIndex((row) => row.selected);
+        if (from < 0 || moves >= rows.length) throw this.failure(`deleteWorktree() could not move the selection to ${target.name}.`, await this.read());
+        this.write(rows.findIndex((row) => row.name === target.name) > from ? KEYS.down : KEYS.up);
+        rows = await this.wait('the worktree selection to move', (screen) => {
+          const next = worktreeRows(screen);
+          return next !== undefined && next.findIndex((row) => row.selected) !== from ? next : undefined;
+        });
+      }
+      this.write(KEYS.deleteWorktree);
+      const asked = await this.wait(`the ${JSON.stringify(`Delete worktree ${target.name}?`)} confirmation, or a notice refusing it`, (screen) => {
+        if (screen.viewport.some((line) => line.includes(`Delete worktree ${target.name}?`))) return { kind: 'asked' as const, screen };
+        const notice = worktreePanelNotice(screen);
+        return notice === undefined || notice.startsWith(`Checking ${target.name}`) ? undefined : { kind: 'refused' as const, notice, screen };
+      });
+      if (asked.kind === 'refused') throw this.failure(`deleteWorktree() was refused by the worktree panel: ${asked.notice}`, asked.screen);
+      const text = asked.screen.viewport.join('\n');
+      const losses = [...text.matchAll(/\b(\d+) uncommitted files? will be lost\./g)].map((match) => Number(match[1]));
+      const lossShown = uncommittedFiles === 0 ? losses.length === 0 : losses.length === 1 && losses[0] === uncommittedFiles;
+      if (!lossShown || text.includes(`Force delete worktree`)) {
+        const problem = lossShown
+          ? 'the worktree is locked or has submodules, so the product offers only Force delete'
+          : `the confirmation warns about ${losses.length === 0 ? 'no uncommitted files' : `${losses.join(', ')} uncommitted file(s)`}, but the scenario expected ${uncommittedFiles}`;
+        throw this.failure(`deleteWorktree() did not answer the confirmation: ${problem}.`, asked.screen);
+      }
+      const label = choice === 'keep' ? WORKTREE_KEEP : WORKTREE_DELETE;
+      if (choice === 'delete') this.write(KEYS.down);
+      await this.wait(`${label} to be selected`, (screen) => (screen.viewport.some((line) => line.trim() === `${USER_MARK} ${label}`) ? true : undefined));
+      this.write(KEYS.enter);
+      const outcome = await this.wait(choice === 'keep' ? `the worktree panel to list ${target.name} again` : `the panel to report Deleted ${target.name}.`, (screen) => {
+        const listed = worktreeRows(screen);
+        if (listed === undefined) return undefined;
+        if (choice === 'keep') return listed.some((row) => row.name === target.name) ? { kind: 'done' as const } : undefined;
+        if (screen.viewport.some((line) => line.includes(`Deleted ${target.name}.`))) return { kind: 'done' as const };
+        const notice = worktreePanelNotice(screen);
+        return notice === undefined || notice.startsWith(`Deleting ${target.name}`) ? undefined : { kind: 'failed' as const, notice, screen };
+      });
+      if (outcome.kind === 'failed') throw this.failure(`deleteWorktree() saw the deletion fail: ${outcome.notice}`, outcome.screen);
+    } finally {
+      await this.closeWorktreePanel();
+    }
+  }
+
+  private async openWorktreePanel(verb: string, before: Screen): Promise<readonly WorktreeRow[]> {
+    this.write(paste(WORKTREE_COMMAND));
+    this.write(KEYS.enter);
+    const opened = await this.wait('the worktree panel to list the checkouts, or the CLI to refuse /worktree', (screen) => {
+      const rows = worktreeRows(screen);
+      if (rows !== undefined) return { kind: 'opened' as const, rows };
+      const refusal = lastCommandFailure(screen, before);
+      return refusal === undefined ? undefined : { kind: 'refused' as const, refusal, screen };
+    });
+    if (opened.kind === 'refused') throw this.failure(`${verb} found that the product cannot create a worktree here: ${opened.refusal}`, opened.screen);
+    return opened.rows;
+  }
+
+  private async closeWorktreePanel(): Promise<void> {
+    for (let presses = 0; presses < 3; presses += 1) {
+      const screen = await this.read();
+      if (screen.input === 'editor' && worktreeRows(screen) === undefined) return;
+      this.write(KEYS.escape);
+      await this.wait('the worktree panel or its dialog to step back', (current) => (current.text === screen.text ? undefined : true));
+    }
+    await this.wait('the worktree panel to close and the message input to return', (current) => (worktreeRows(current) === undefined && current.input === 'editor' ? true : undefined));
+  }
+
   async openSession(title: string): Promise<void> {
     const before = await this.read();
     if (!this.turnOver(before)) throw this.failure('openSession() needs an idle product: a turn is running, a message is queued or an approval is pending.', before);
     this.assertEmptyInput('openSession()', before);
     this.write(paste(SESSIONS_COMMAND));
     this.write(KEYS.enter);
-    let cards = await this.wait('the session picker to list the sessions', (screen) => sessionCards(screen));
+    const cards = await this.showProjectSessions(await this.wait('the session picker to list the sessions', (screen) => sessionCards(screen)));
     const target = cards.find((card) => card.title === title);
     if (target === undefined || target.current) {
       const listed = cards.length === 0 ? '(no sessions)' : cards.map((card) => `${card.title}${card.current ? ` ${SESSION_CURRENT}` : ''}`).join('\n');
@@ -1607,10 +1799,45 @@ class TuiDriver implements SurfaceDriver<'tui'> {
       await this.wait('the session picker to close', (screen) => (screen.input === 'editor' ? true : undefined));
       throw this.failure(problem, await this.read());
     }
+    await this.resumePickedSession('openSession()', title, cards, target);
+  }
+
+  async searchSession(query: string, title: string): Promise<void> {
+    const before = await this.read();
+    if (!this.turnOver(before)) throw this.failure('searchSession() needs an idle product: a turn is running, a message is queued or an approval is pending.', before);
+    this.assertEmptyInput('searchSession()', before);
+    this.write(paste(SESSIONS_COMMAND));
+    this.write(KEYS.enter);
+    await this.showProjectSessions(await this.wait('the session picker to list the sessions', (screen) => sessionCards(screen)));
+    this.write(paste(query));
+    const cards = await this.wait(`the session picker to search for ${JSON.stringify(query)}`, (screen) =>
+      screen.viewport.some((row) => row.trim() === `${SESSION_SEARCH}${query}`) && !SESSION_SEARCH_PENDING.some((pending) => screen.text.includes(pending)) ? sessionCards(screen) : undefined,
+    );
+    const matching = cards.filter((card) => card.title === title);
+    if (matching.length !== 1 || matching[0]!.current) {
+      const listed = cards.length === 0 ? '(no matches)' : cards.map((card) => `${card.title}${card.current ? ` ${SESSION_CURRENT}` : ''}`).join('\n');
+      const problem =
+        matching.length === 0
+          ? `found no session titled ${JSON.stringify(title)} among the results`
+          : matching.length > 1
+            ? `found ${matching.length} sessions titled ${JSON.stringify(title)} among the results`
+            : `found that the session titled ${JSON.stringify(title)} is the session already open`;
+      this.write(KEYS.escape);
+      await this.wait('the session picker to clear the search', (screen) =>
+        sessionPickerTitle(screen) !== undefined && !screen.viewport.some((row) => row.trim().startsWith(SESSION_SEARCH)) ? true : undefined,
+      );
+      await this.closeSessionPicker();
+      throw this.failure(`searchSession() searched for ${JSON.stringify(query)} and ${problem}. The results are:\n${listed}`, await this.read());
+    }
+    await this.resumePickedSession('searchSession()', title, cards, matching[0]!);
+  }
+
+  private async resumePickedSession(verb: string, title: string, shown: readonly SessionCard[], target: SessionCard): Promise<void> {
+    let cards = shown;
     for (let moves = 0; cards.find((card) => card.selected)?.id !== target.id; moves += 1) {
       const from = cards.findIndex((card) => card.selected);
       const to = cards.findIndex((card) => card.id === target.id);
-      if (from < 0 || moves > cards.length) throw this.failure(`openSession() could not move the session picker's selection to ${JSON.stringify(title)}.`, await this.read());
+      if (from < 0 || moves > cards.length) throw this.failure(`${verb} could not move the session picker's selection to ${JSON.stringify(title)}.`, await this.read());
       const left = cards[from]?.id;
       this.write(to > from ? KEYS.down : KEYS.up);
       cards = await this.wait(`the session picker to move its selection toward ${JSON.stringify(title)}`, (screen) => {
@@ -1627,12 +1854,12 @@ class TuiDriver implements SurfaceDriver<'tui'> {
       if (userMessages(screen, firstPrompt) > 0) return 'resumed' as const;
       return this.fullscreen ? ('scrolled' as const) : undefined;
     });
-    if (outcome === 'failed') throw this.failure(`openSession() picked ${JSON.stringify(title)}, but the terminal UI could not resume it.`, await this.read());
+    if (outcome === 'failed') throw this.failure(`${verb} picked ${JSON.stringify(title)}, but the terminal UI could not resume it.`, await this.read());
     if (outcome === 'scrolled') {
       const resumed = await this.read();
       const whole = await this.readAcrossPages(resumed, showsConversationStart);
       if (userMessages(whole, firstPrompt) === 0) {
-        throw this.failure(`openSession() resumed session ${target.id}, but its conversation does not show ${JSON.stringify(firstPrompt)}. It shows:\n${conversationEntries(whole)}`, resumed);
+        throw this.failure(`${verb} resumed session ${target.id}, but its conversation does not show ${JSON.stringify(firstPrompt)}. It shows:\n${conversationEntries(whole)}`, resumed);
       }
     }
     this.turn = undefined;

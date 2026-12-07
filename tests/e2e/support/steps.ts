@@ -87,9 +87,12 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   pinSession: () => '用户在对话标题栏的菜单里置顶这个会话',
   expectPinned: () => '检查这个会话已置顶',
   newSession: () => '用户新建一个会话',
+  newWorktreeSession: () => '用户新建一个 worktree，并在里面开启新会话',
+  deleteWorktree: (choice, files) => `用户核对删除 worktree 会丢失 ${files} 个未提交文件，${choice === 'keep' ? '取消并保留' : '只删除 worktree，保留分支'}`,
   fork: () => '用户分叉当前会话，进入分叉出来的会话',
   deleteSession: (title) => `用户删除会话${quote(title)}`,
   archiveSession: (title) => `用户归档会话${quote(title)}`,
+  restoreSession: (title) => `用户从归档里恢复会话${quote(title)}`,
   expectSessionBadge: (title, badge) => `检查侧栏里会话${quote(title)}${SESSION_BADGE_WORDS[badge]}`,
   removeWorkspace: () => '用户把工作区从侧栏的项目里移除',
   addWorkspace: () => '用户把同一个文件夹重新加成项目',
@@ -102,6 +105,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   exit: () => '用户退出，回到原来的 shell',
   expectTerminalRestored: () => '检查终端回到了正常的输入模式',
   openSession: (title) => `用户回到之前标题为${quote(title)}的会话`,
+  searchSession: (query, title) => `用户搜索${quote(query)}，打开标题为${quote(title)}的会话`,
   reload: () => '用户重新加载会话（/reload）',
   init: () => '用户用 /init 生成 AGENTS.md',
   useSkill: (name) => `用户使用技能${quote(name)}`,
@@ -109,6 +113,8 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   setThinkingEffort: (effort) => `用户把思考强度调成${quote(effort)}`,
   addDir: (path) => `用户用 /add-dir 把${quote(path)}加进本会话的工作区`,
   setBrowserControl: (state) => (state === 'off' ? '用户在设置里关掉「让 agent 控制内置浏览器」' : '用户在设置里打开「让 agent 控制内置浏览器」'),
+  takeOverBrowser: () => '用户接管内置浏览器，等控制工具栏消失',
+  answerUpload: (choice, file) => `用户核对上传文件${quote(file)}，${choice === 'allow' ? '允许上传一次' : '拒绝上传'}`,
   setPlanMode: (state) => (state === 'on' ? '用户打开计划模式' : '用户关掉计划模式'),
   btw: (question, reply) => `用户用 /btw 问旁路问题${quote(question)}，看到旁路回答${quote(reply)}后回到主对话`,
   startGoal: (objective) => `用户开始一个目标${quote(objective)}`,
@@ -126,6 +132,8 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
 };
 
 export const DISK_TITLES = {
+  worktrees: () => '用户在终端里列出工作区的其他 worktree',
+  worktreeRead: (path: string, file: string): string => `用户在磁盘上读取 worktree ${quote(path)}里的${quote(file)}`,
   write: (path: string, content: string): string => `用户在磁盘上把${quote(path)}写成${quote(content.replaceAll('\n', String.raw`\n`))}`,
   file: (path: string, content: string): string => `检查磁盘：${quote(path)}的内容是${quote(content.replaceAll('\n', String.raw`\n`))}`,
   missing: (path: string): string => `检查磁盘：${quote(path)}不存在`,
