@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { isMacosDesktop } from '@moonshot-ai/app-core/lib';
 import { Icon, Menu, MenuItem, Spinner, Tooltip } from '@moonshot-ai/app-ui';
 import {
   useCanaryChannel,
@@ -246,13 +247,18 @@ watch(
 </script>
 
 <template>
-  <span v-if="canary.enabled.value" class="dbg">
+  <span
+    v-if="canary.enabled.value"
+    class="dbg"
+    :class="{ 'dbg--macos': isMacosDesktop, 'dbg--pr': prPreview.active.value !== null }"
+  >
     <Tooltip :text="pillTooltip">
       <button class="dbg-pill" type="button" :aria-label="pillLabel" @click="toggleMenu">
         <Spinner v-if="checking" size="xs" />
         <Icon v-else-if="prPreview.active.value !== null" class="dbg-pill-icon" name="git-pull-request" size="sm" />
         <Icon v-else class="dbg-pill-icon" name="flask" size="sm" />
-        <span class="dbg-pill-text">{{ pillLabel }}</span>
+        <span v-if="prPreview.active.value !== null" class="dbg-pill-text"><span class="dbg-pill-pr-prefix">PR </span>#{{ prPreview.active.value.pr }}<template v-if="runtimeEnv.appliedEnabled.value"> · {{ t('settings.runtimeEnvironmentCustomShort') }}</template></span>
+        <span v-else class="dbg-pill-text">{{ pillLabel }}</span>
       </button>
     </Tooltip>
 
@@ -307,7 +313,8 @@ watch(
 <style scoped>
 .dbg {
   display: inline-flex;
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
   -webkit-app-region: no-drag;
   animation: dbg-in var(--duration-base) var(--ease-out);
 }
@@ -322,6 +329,8 @@ watch(
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
+  max-width: 100%;
+  min-width: 0;
   padding: 0 var(--space-2);
   border: none;
   border-radius: var(--radius-full);
@@ -347,16 +356,23 @@ watch(
   color: var(--color-text-on-accent);
 }
 .dbg-pill-text {
-  max-width: 20ch;
+  min-width: 0;
+  max-width: 24ch;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-@container sidebar-header (max-width: 300px) {
-  .dbg-pill {
+@container sidebar-header (max-width: 140px) {
+  .dbg-pill-pr-prefix {
+    display: none;
+  }
+}
+
+@container sidebar-header (max-width: 220px) {
+  .dbg:not(.dbg--macos):not(.dbg--pr) .dbg-pill {
     padding: var(--space-1);
   }
-  .dbg-pill-text {
+  .dbg:not(.dbg--macos):not(.dbg--pr) .dbg-pill-text {
     display: none;
   }
 }

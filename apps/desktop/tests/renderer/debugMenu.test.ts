@@ -123,9 +123,13 @@ describe('DebugMenu capsule with PR preview and custom backend environment', () 
     app.mount(host);
     await flushPromises();
 
+    const root = host.querySelector<HTMLElement>('.dbg');
+    expect(root?.classList.contains('dbg--pr')).toBe(true);
+
     const pill = host.querySelector<HTMLButtonElement>('.dbg-pill');
     expect(pill).not.toBeNull();
     expect(pill?.textContent).toContain('PR #5970 · 自定义');
+    expect(pill?.querySelector('.dbg-pill-pr-prefix')?.textContent).toBe('PR ');
 
     pill!.click();
     await flushPromises();
