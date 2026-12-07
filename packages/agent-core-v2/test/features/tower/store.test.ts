@@ -4895,46 +4895,6 @@ describe('state lock recovery and prepared writes', () => {
     ).toEqual([]);
   });
 
-  it('PROBE stress concurrent dead lock reclaim', async () => {
-    const lockPath = `${store.abs(STATE_FILE)}.lock`;
-    const drivers = Array.from({ length: 4 }, () => new TowerStore(repo) as unknown as LockDriver);
-    let reaps = 0;
-    for (const driver of drivers) {
-      const original = driver.reapStaleStateLock.bind(driver);
-      driver.reapStaleStateLock = async (path) => {
-        const reaped = await original(path);
-        if (reaped && path === lockPath) reaps += 1;
-        return reaped;
-      };
-    }
-    const iterations = 300;
-    let doubleHold = 0;
-    let multiReap = 0;
-    const started = Date.now();
-    for (let round = 0; round < iterations; round += 1) {
-      await writeFile(lockPath, `pid=999999 since=2026-09-26T00:00:00.000Z token=stale-${String(round)}`);
-      reaps = 0;
-      let inside = 0;
-      let maxInside = 0;
-      await Promise.all(
-        drivers.map((driver) =>
-          driver.withStateLock(async () => {
-            inside += 1;
-            maxInside = Math.max(maxInside, inside);
-            await readFile(store.abs(STATE_FILE), 'utf8');
-            inside -= 1;
-          }),
-        ),
-      );
-      if (maxInside > 1) doubleHold += 1;
-      if (reaps > 1) multiReap += 1;
-    }
-    expect(iterations).toBe(300);
-    console.error(
-      `[probe-stress] platform=${process.platform} iterations=${String(iterations)} doubleHold=${String(doubleHold)} multiReap=${String(multiReap)} ms=${String(Date.now() - started)}`,
-    );
-  });
-
   it('shares the protocol lock between real and symlink checkout aliases', async () => {
     const alias = `${repo}-alias`;
     await symlink(repo, alias, 'dir');
