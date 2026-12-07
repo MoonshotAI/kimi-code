@@ -461,13 +461,21 @@ export class TowerStore {
   private async reapStaleStateLock(lockPath: string): Promise<boolean> {
     const content = await this.readDeadStateLockHolder(lockPath);
     if (content === undefined) return false;
-    if ((await this.readDeadStateLockHolder(lockPath)) !== content) return false;
+    const claimPath = `${lockPath}.reap`;
+    const claimToken = randomUUID();
     try {
+      if (!(await createExclusively(claimPath, stateLockContent(claimToken)))) {
+        await this.reapStaleStateLock(claimPath);
+        return false;
+      }
+      if ((await this.readDeadStateLockHolder(lockPath)) !== content) return false;
       await rm(lockPath);
       return true;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
       throw error;
+    } finally {
+      await this.releaseStateLock(claimPath, claimToken);
     }
   }
 
@@ -510,10 +518,7 @@ export class TowerStore {
     try {
       const handle = await open(lockPath, 'wx');
       try {
-        await handle.writeFile(
-          `pid=${String(process.pid)} since=${new Date().toISOString()} token=${token}`,
-          'utf8',
-        );
+        await handle.writeFile(stateLockContent(token), 'utf8');
         return true;
       } catch (error) {
         await rm(lockPath, { force: true });
@@ -3331,34 +3336,42 @@ export class TowerStore {
     const ext = dot === -1 ? '' : rel.slice(dot);
     for (let attempt = 0; attempt < 100; attempt++) {
       const candidate = attempt === 0 ? rel : `${stem}-${attempt + 1}${ext}`;
-      const temporary = `${candidate}.tmp-${String(process.pid)}-${randomUUID()}`;
-      try {
-        const handle = await open(this.abs(temporary), 'wx');
-        try {
-          await handle.writeFile(content, 'utf8');
-        } finally {
-          await handle.close();
-        }
-        await link(this.abs(temporary), this.abs(candidate));
-        await rm(this.abs(temporary), { force: true });
-        return candidate;
-      } catch (error) {
-        await rm(this.abs(temporary), { force: true });
-        const code = (error as NodeJS.ErrnoException).code;
-        if (code === 'EEXIST') continue;
-        if (code === 'EPERM' || code === 'ENOTSUP' || code === 'EOPNOTSUPP' || code === 'ENOSYS') {
-          try {
-            await writeFile(this.abs(candidate), content, { encoding: 'utf8', flag: 'wx' });
-            return candidate;
-          } catch (fallbackError) {
-            if ((fallbackError as NodeJS.ErrnoException).code === 'EEXIST') continue;
-            throw fallbackError;
-          }
-        }
-        throw error;
-      }
+      if (await createExclusively(this.abs(candidate), content)) return candidate;
     }
     throw new TowerProtocolError(`could not create a unique file for ${rel}`);
+  }
+}
+
+function stateLockContent(token: string): string {
+  return `pid=${String(process.pid)} since=${new Date().toISOString()} token=${token}`;
+}
+
+async function createExclusively(path: string, content: string): Promise<boolean> {
+  const temporary = `${path}.tmp-${String(process.pid)}-${randomUUID()}`;
+  try {
+    const handle = await open(temporary, 'wx');
+    try {
+      await handle.writeFile(content, 'utf8');
+    } finally {
+      await handle.close();
+    }
+    await link(temporary, path);
+    await rm(temporary, { force: true });
+    return true;
+  } catch (error) {
+    await rm(temporary, { force: true });
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'EEXIST') return false;
+    if (code === 'EPERM' || code === 'ENOTSUP' || code === 'EOPNOTSUPP' || code === 'ENOSYS') {
+      try {
+        await writeFile(path, content, { encoding: 'utf8', flag: 'wx' });
+        return true;
+      } catch (fallbackError) {
+        if ((fallbackError as NodeJS.ErrnoException).code === 'EEXIST') return false;
+        throw fallbackError;
+      }
+    }
+    throw error;
   }
 }
 
