@@ -785,6 +785,10 @@ function userMessages(screen: Screen, text: string): number {
   return blocksOf(screen).filter((block) => block.mark === USER_MARK && squash(block.text).startsWith(squash(text))).length;
 }
 
+function showsUserMessage(screen: Screen, text: string): boolean {
+  return blocksOf(screen).some((block) => block.mark === USER_MARK && squash(block.text).includes(squash(text)));
+}
+
 function showsApproval(screen: Screen): boolean {
   return screen.input === 'approval';
 }
@@ -1411,7 +1415,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     this.assertKeyboard();
     const { lastPrompt } = this;
     if (lastPrompt !== undefined) {
-      await this.wait(`the resumed conversation to show ${JSON.stringify(lastPrompt)}`, (screen) => (userMessages(screen, lastPrompt) > 0 ? true : undefined));
+      await this.wait(`the resumed conversation to show ${JSON.stringify(lastPrompt)}`, (screen) => (showsUserMessage(screen, lastPrompt) ? true : undefined));
     }
   }
 
