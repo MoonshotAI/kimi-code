@@ -5,7 +5,7 @@ import { existsSync, realpathSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer, type Socket } from 'node:net';
 import { homedir, tmpdir, userInfo } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import type { Readable } from 'node:stream';
 import { text } from 'node:stream/consumers';
 import { fileURLToPath } from 'node:url';
@@ -1270,6 +1270,55 @@ describe('network guard', () => {
 });
 
 describe('fake MCP server', () => {
+  it('launches a PATH shim with exact arguments and reports a server failure', async () => {
+    const home = await createTestHome('fake-mcp-shim');
+    try {
+      const binDir = join(home.root, 'bin');
+      const argvLog = join(home.root, 'argv.json');
+      const startLog = join(home.root, 'starts.jsonl');
+      const callLog = join(home.root, 'calls.jsonl');
+      const entry = fakeMcpServer('shim', {
+        shim: { binDir, argvLog, args: ['two words', '你好 世界'] },
+        startLog,
+        callLog,
+        tools: [{ name: 'ping', reply: 'shim reached' }],
+      });
+      expect(entry.command).toMatch(/^fake-mcp-shim-[a-f0-9-]+$/);
+      const script = await readFile(join(binDir, `${entry.command}${process.platform === 'win32' ? '.cmd' : ''}`));
+      expect([...script].every((byte) => byte < 128)).toBe(true);
+      const pathKey = Object.keys(process.env).find((key) => key.toLowerCase() === 'path') ?? 'PATH';
+      vi.stubEnv(pathKey, [binDir, process.env[pathKey]].filter((value) => value !== undefined).join(delimiter));
+      const client = new Client({ name: 'testkit-test', version: '0.0.0' });
+      try {
+        await client.connect(new StdioClientTransport({ ...stdioParams(entry), env: { ...testEnv(), ...entry.env } }));
+        expect(await client.callTool({ name: 'ping', arguments: {} })).toEqual({ content: [{ type: 'text', text: 'shim reached' }] });
+        expect(JSON.parse(await readFile(argvLog, 'utf8'))).toEqual([entry.args[0], 'two words', '你好 世界']);
+        expect(await readMcpCalls(callLog)).toEqual([{ server: 'shim', tool: 'ping', arguments: {} }]);
+        expect((await readMcpStarts(startLog)).map(({ server }) => server)).toEqual(['shim']);
+      } finally {
+        await client.close();
+      }
+
+      const failing = fakeMcpServer('broken-shim', {
+        shim: { binDir, argvLog, args: ['two words', '你好 世界'] },
+        tools: [],
+        exitBeforeConnect: { code: 2, stderr: 'shim server failed' },
+      });
+      const transport = new StdioClientTransport({ ...stdioParams(failing), env: { ...testEnv(), ...failing.env }, stderr: 'pipe' });
+      const stderr = text(transport.stderr as Readable);
+      const brokenClient = new Client({ name: 'testkit-test', version: '0.0.0' });
+      try {
+        await expect(brokenClient.connect(transport)).rejects.toThrow();
+        expect(await stderr).toContain('shim server failed');
+        expect(JSON.parse(await readFile(argvLog, 'utf8'))).toEqual([failing.args[0], 'two words', '你好 世界']);
+      } finally {
+        await brokenClient.close();
+      }
+    } finally {
+      await home.remove();
+    }
+  });
+
   it('answers the official MCP client over stdio and logs every call', async () => {
     const home = await createTestHome('fake-mcp');
     try {
