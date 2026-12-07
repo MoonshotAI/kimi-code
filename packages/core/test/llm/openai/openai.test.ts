@@ -321,6 +321,63 @@ describe('OpenAI Gemini tool-call context', () => {
     ]);
   });
 
+  it.each([
+    {
+      name: 'the later name collapses to the first array slot',
+      finalDelta: [{ id: 'call_2', function: { name: 'second', arguments: '{}' } }],
+      expectedFirstSignature: 'sig-first',
+    },
+    {
+      name: 'the first call continues while the second name arrives in its own slot',
+      finalDelta: [
+        { extra_content: { google: { thought_signature: 'sig-first-late' } } },
+        { id: 'call_2', function: { name: 'second', arguments: '{}' } },
+      ],
+      expectedFirstSignature: 'sig-first-late',
+    },
+  ])('keeps indexless metadata on its own slot when $name', ({ finalDelta, expectedFirstSignature }) => {
+    const assistant = accumulatedMessage(decodeParts([
+      {
+        choices: [{
+          delta: {
+            tool_calls: [
+              { extra_content: { google: { thought_signature: 'sig-first' } } },
+              { id: 'call_2' },
+            ],
+          },
+        }],
+      },
+      {
+        choices: [{
+          delta: {
+            tool_calls: [
+              { id: 'call_1', function: { name: 'first', arguments: '{}' } },
+              { extra_content: { google: { thought_signature: 'sig-second' } } },
+            ],
+          },
+        }],
+      },
+      { choices: [{ delta: { tool_calls: finalDelta } }] },
+      { choices: [{ delta: {}, finish_reason: 'tool_calls' }] },
+    ]));
+    expect(assistant.toolCalls).toEqual([
+      {
+        type: 'function',
+        id: 'call_1',
+        name: 'first',
+        arguments: '{}',
+        extras: { extra_content: { google: { thought_signature: expectedFirstSignature } } },
+      },
+      {
+        type: 'function',
+        id: 'call_2',
+        name: 'second',
+        arguments: '{}',
+        extras: { extra_content: { google: { thought_signature: 'sig-second' } } },
+      },
+    ]);
+  });
+
   it('replays extra_content only within the originating provider', () => {
     const assistant = accumulatedMessage(decodeParts([
       {

@@ -236,14 +236,14 @@ export function createDecoder(
   onReasoningKey?: (reasoningKey: string) => void,
 ): Decoder<RawChunk> {
   const bufferedToolCalls = new Map<number | string, BufferedStreamToolCall>();
-  const pendingIndexlessToolCalls: Omit<BufferedStreamToolCall, 'emitted'>[] = [];
+  const pendingIndexlessToolCalls: (Omit<BufferedStreamToolCall, 'emitted'> & { position: number })[] = [];
+  const openIndexlessPositions = new Set<number>();
   const seenIndexes = new Set<number | string>();
   let lastActiveIndex: number | string | undefined;
-  let indexlessOpen = false;
   let seenReasoningContent = false;
 
   const closeActiveToolCall = (): void => {
-    indexlessOpen = false;
+    openIndexlessPositions.clear();
     if (lastActiveIndex === undefined) return;
     if (bufferedToolCalls.get(lastActiveIndex)?.emitted === true) {
       sink.onToolCallEnd(lastActiveIndex);
@@ -268,7 +268,7 @@ export function createDecoder(
 
     if (streamIndex === undefined) {
       if (!hasConcreteName) {
-        if (indexlessOpen) {
+        if (openIndexlessPositions.has(position)) {
           if (hasArguments || extras !== undefined) {
             return [{
               type: 'tool_call_part',
@@ -279,8 +279,8 @@ export function createDecoder(
           return [];
         }
         if (toolCall.id !== undefined || hasArguments || extras !== undefined) {
-          const existing = pendingIndexlessToolCalls[position];
-          const pending = existing ?? { arguments: '' };
+          const existing = pendingIndexlessToolCalls.find((entry) => entry.position === position);
+          const pending = existing ?? { position, arguments: '' };
           if (existing === undefined) pendingIndexlessToolCalls.push(pending);
           if (toolCall.id !== undefined) pending.id = toolCall.id;
           if (hasArguments) pending.arguments += functionArguments;
@@ -288,8 +288,9 @@ export function createDecoder(
         }
         return [];
       }
-      indexlessOpen = true;
-      const pending = pendingIndexlessToolCalls.shift();
+      openIndexlessPositions.add(position);
+      const pendingIndex = pendingIndexlessToolCalls.findIndex((entry) => entry.position === position);
+      const [pending] = pendingIndexlessToolCalls.splice(pendingIndex >= 0 ? pendingIndex : 0, 1);
       return [
         {
           type: 'function',
