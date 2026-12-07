@@ -2,6 +2,7 @@ import { app } from 'electron';
 
 import { startCrashReporter } from '../diagnostics/crash-reporter';
 import { initMainLogging, log, logLaunchBanner } from '../diagnostics/log';
+import { disableTcpPortRandomizationOnWindows } from './chromium-features';
 import { e2eWindowMode } from './e2e-mode';
 import { registerAppSchemes } from './protocol';
 import { startShellEnvProbe } from '../system/shell-env';
@@ -63,6 +64,7 @@ if (process.platform === 'win32' && process.argv.includes('--restore-lid-sleep-o
         ...(process.platform === 'linux' ? ['GlobalShortcutsPortal'] : []),
       ].join(','),
     );
+    disableTcpPortRandomizationOnWindows(app.commandLine, process.platform);
 
     if (process.argv.includes('--screenshot-diagnostics')) {
       void import('../screenshot/screenshot-diagnostics').then(({ runScreenshotDiagnostics }) => runScreenshotDiagnostics());
