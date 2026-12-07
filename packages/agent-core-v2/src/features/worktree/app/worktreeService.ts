@@ -1,4 +1,4 @@
-import { readlink } from 'node:fs/promises';
+import { readlink, rm } from 'node:fs/promises';
 
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'pathe';
 
@@ -48,6 +48,8 @@ const KILL_GRACE_MS = 2_000;
 const OUTPUT_GRACE_MS = 1_000;
 const MAX_NAME_ATTEMPTS = 20;
 const INCLUDE_FILE = '.worktreeinclude';
+const LEFTOVER_REMOVAL_RETRIES = 10;
+const LEFTOVER_REMOVAL_RETRY_DELAY_MS = 150;
 
 interface Repository {
   readonly root: string;
@@ -285,7 +287,9 @@ export class WorktreeService implements IWorktreeService {
               ? ['--force']
               : [];
     const removed = await this.git(['worktree', 'remove', ...forceArgs, check.path], repo.root, { untimed: true });
-    if (removed.exitCode !== 0) throw gitFailed(`Could not remove the worktree at ${check.path}.`, removed);
+    if (removed.exitCode !== 0 && !(await this.removeLeftover(repo.root, target, check, forceArgs))) {
+      throw gitFailed(`Could not remove the worktree at ${check.path}.`, removed);
+    }
     if (input.deleteBranch && check.branch !== undefined && target.worktree.head !== undefined) {
       const deleted = await this.git(
         ['update-ref', '-d', `refs/heads/${check.branch}`, target.worktree.head],
@@ -294,6 +298,28 @@ export class WorktreeService implements IWorktreeService {
       if (deleted.exitCode !== 0) throw gitFailed(`Could not delete branch ${check.branch}.`, deleted);
     }
     return check;
+  }
+
+  private async removeLeftover(
+    repoRoot: string,
+    target: LinkedEntry,
+    check: WorktreeRemovalCheck,
+    forceArgs: readonly string[],
+  ): Promise<boolean> {
+    if (check.missing && !target.worktree.managed) return false;
+    if (!(await this.isDirectory(check.path)) || (await this.exists(join(check.path, '.git')))) return false;
+    const deleted = await rm(check.path, {
+      recursive: true,
+      force: true,
+      maxRetries: LEFTOVER_REMOVAL_RETRIES,
+      retryDelay: LEFTOVER_REMOVAL_RETRY_DELAY_MS,
+    }).then(
+      () => true,
+      () => false,
+    );
+    if (!deleted) return false;
+    const unregistered = await this.git(['worktree', 'remove', ...forceArgs, check.path], repoRoot);
+    return unregistered.exitCode === 0;
   }
 
   private async planCreation(input: CreateWorktreeInput, signal: AbortSignal | undefined): Promise<CreationPlan> {
