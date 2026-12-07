@@ -10,7 +10,7 @@ import {
   IWorktreeService,
 } from '@moonshot-ai/agent-core-v2';
 import { HostProcessService } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostProcessService';
-import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { gitOutput, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 
 import { ErrorCode } from '../src/protocol/error-codes';
@@ -66,6 +66,23 @@ describe('server-v2 worktree inventory', () => {
 
   async function listedAt(path: string): Promise<WorktreeWire | undefined> {
     return (await listWorktrees()).items.find((item) => item.path === slashPathOf(path));
+  }
+
+  const scopedServices: SessionWorktreeService[] = [];
+
+  afterEach(async () => {
+    for (const service of scopedServices.splice(0)) await service.close();
+  });
+
+  function scopedWorktrees(initialWorkspaceIds: readonly string[]) {
+    const worktrees = new SessionWorktreeService(fixture.server.core);
+    scopedServices.push(worktrees);
+    const visibleWorkspaceIds = new Set(initialWorkspaceIds);
+    const list = async (): Promise<{ items: WorktreeWire[] }> =>
+      worktrees.inventory.list(false, { visibleWorkspaceIds }, true);
+    const listed = async (path: string): Promise<WorktreeWire | undefined> =>
+      (await list()).items.find((item) => item.path === slashPathOf(path));
+    return { worktrees, visibleWorkspaceIds, listWorktrees: list, listedAt: listed };
   }
 
   function deleteSession(id: string, body?: { remove_worktree?: boolean; delete_branch?: boolean }) {
@@ -3940,6 +3957,10 @@ describe('server-v2 worktree inventory', () => {
     expect(workspace.code).toBe(0);
 
     const service = fixture.server.core.accessor.get(IWorktreeService);
+    const { visibleWorkspaceIds, listWorktrees, listedAt } = scopedWorktrees([
+      keptWorkspace.data.id,
+      workspace.data.id,
+    ]);
     const listSpy = vi.spyOn(service, 'list');
     const realNow = Date.now.bind(Date);
     let offset = 445_000;
@@ -3989,6 +4010,7 @@ describe('server-v2 worktree inventory', () => {
     offset = 449_000;
     const deleted = await fixture.request<{ deleted: boolean }>('DELETE', `/workspaces/${workspace.data.id}`);
     expect(deleted.code).toBe(0);
+    visibleWorkspaceIds.delete(workspace.data.id);
     const keptOnly = await listWorktrees();
     expect(mine(keptOnly, kept)).toEqual([keptWorktree]);
     expect(mine(keptOnly, second)).toEqual([]);
@@ -3998,6 +4020,7 @@ describe('server-v2 worktree inventory', () => {
     offset = 449_500;
     const recreated = await post<{ id: string }>('/workspaces', { root: second, name: 'churn-recreated' });
     expect(recreated.code).toBe(0);
+    visibleWorkspaceIds.add(recreated.data.id);
     expect(mine(await listWorktrees(), second)).toEqual([secondWorktree]);
     expect(callsFor(kept)).toBe(keptCalls);
     expect(callsFor(second)).toBe(3);
@@ -4017,6 +4040,7 @@ describe('server-v2 worktree inventory', () => {
     gitOutput(live, 'worktree', 'add', '-q', '-b', 'size-churn-live', livePath);
     const staleWorkspace = await post<{ id: string }>('/workspaces', { root: stale, name: 'size-churn-stale' });
     expect(staleWorkspace.code).toBe(0);
+    const { visibleWorkspaceIds, listWorktrees, listedAt } = scopedWorktrees([staleWorkspace.data.id]);
 
     const realNow = Date.now.bind(Date);
     let offset = 455_000;
@@ -4065,8 +4089,10 @@ describe('server-v2 worktree inventory', () => {
 
     const liveWorkspace = await post<{ id: string }>('/workspaces', { root: live, name: 'size-churn-live' });
     expect(liveWorkspace.code).toBe(0);
+    visibleWorkspaceIds.add(liveWorkspace.data.id);
     const deleted = await fixture.request<{ deleted: boolean }>('DELETE', `/workspaces/${staleWorkspace.data.id}`);
     expect(deleted.code).toBe(0);
+    visibleWorkspaceIds.delete(staleWorkspace.data.id);
 
     const afterDelete = await listWorktrees();
     expect(mine(afterDelete, stale)).toEqual([]);
@@ -4175,6 +4201,10 @@ describe('server-v2 worktree inventory', () => {
     expect(keptWorkspace.code).toBe(0);
     const badWorkspace = await post<{ id: string }>('/workspaces', { root: bad, name: 'churn-incomplete-bad' });
     expect(badWorkspace.code).toBe(0);
+    const { visibleWorkspaceIds, listWorktrees, listedAt } = scopedWorktrees([
+      keptWorkspace.data.id,
+      badWorkspace.data.id,
+    ]);
 
     const hostFs = fixture.server.core.accessor.get(IHostFileSystem);
     const originalLstat = hostFs.lstat.bind(hostFs);
@@ -4202,6 +4232,7 @@ describe('server-v2 worktree inventory', () => {
     offset = 466_000;
     const firstChurn = await post<{ id: string }>('/workspaces', { root: churn, name: 'churn-incomplete-1' });
     expect(firstChurn.code).toBe(0);
+    visibleWorkspaceIds.add(firstChurn.data.id);
     expect((await listedAt(churnWorktree))?.path).toBe(churnWorktree);
     expect(callsFor(churn)).toBe(1);
     expect(callsFor(kept)).toBe(1);
@@ -4209,12 +4240,14 @@ describe('server-v2 worktree inventory', () => {
     offset = 467_000;
     const deleted = await fixture.request<{ deleted: boolean }>('DELETE', `/workspaces/${firstChurn.data.id}`);
     expect(deleted.code).toBe(0);
+    visibleWorkspaceIds.delete(firstChurn.data.id);
     expect((await listWorktrees()).items.some((item) => item.repo_root === churn)).toBe(false);
     expect(callsFor(kept)).toBe(1);
 
     offset = 468_000;
     const secondChurn = await post<{ id: string }>('/workspaces', { root: churn, name: 'churn-incomplete-2' });
     expect(secondChurn.code).toBe(0);
+    visibleWorkspaceIds.add(secondChurn.data.id);
     expect((await listedAt(churnWorktree))?.path).toBe(churnWorktree);
     expect(callsFor(churn)).toBe(2);
     expect(callsFor(kept)).toBe(1);
@@ -4240,6 +4273,11 @@ describe('server-v2 worktree inventory', () => {
     expect(badWorkspace.code).toBe(0);
     expect(staleWorkspace.code).toBe(0);
     expect(liveWorkspace.code).toBe(0);
+    const { visibleWorkspaceIds, listWorktrees, listedAt } = scopedWorktrees([
+      badWorkspace.data.id,
+      staleWorkspace.data.id,
+      liveWorkspace.data.id,
+    ]);
 
     const realNow = Date.now.bind(Date);
     let offset = 470_000;
@@ -4290,6 +4328,7 @@ describe('server-v2 worktree inventory', () => {
     offset = 471_000;
     const deleted = await fixture.request<{ deleted: boolean }>('DELETE', `/workspaces/${staleWorkspace.data.id}`);
     expect(deleted.code).toBe(0);
+    visibleWorkspaceIds.delete(staleWorkspace.data.id);
     const incomplete = await listWorktrees();
     expect(incomplete.items.some((item) => item.repo_root === stale)).toBe(false);
 
@@ -4322,6 +4361,10 @@ describe('server-v2 worktree inventory', () => {
     const liveWorkspace = await post<{ id: string }>('/workspaces', { root: live, name: 'size-superseded-live' });
     expect(staleWorkspace.code).toBe(0);
     expect(liveWorkspace.code).toBe(0);
+    const { visibleWorkspaceIds, listWorktrees, listedAt } = scopedWorktrees([
+      staleWorkspace.data.id,
+      liveWorkspace.data.id,
+    ]);
 
     const realNow = Date.now.bind(Date);
     let offset = 475_000;
@@ -4367,6 +4410,7 @@ describe('server-v2 worktree inventory', () => {
 
     const deleted = await fixture.request<{ deleted: boolean }>('DELETE', `/workspaces/${staleWorkspace.data.id}`);
     expect(deleted.code).toBe(0);
+    visibleWorkspaceIds.delete(staleWorkspace.data.id);
     offset = 476_000;
     const flightB = await listWorktrees();
     expect(flightB.items.some((item) => item.repo_root === stale)).toBe(false);
@@ -4411,6 +4455,11 @@ describe('server-v2 worktree inventory', () => {
     expect(badWorkspace.code).toBe(0);
     expect(primaryWorkspace.code).toBe(0);
     expect(liveWorkspace.code).toBe(0);
+    const { listWorktrees, listedAt } = scopedWorktrees([
+      badWorkspace.data.id,
+      primaryWorkspace.data.id,
+      liveWorkspace.data.id,
+    ]);
 
     const realNow = Date.now.bind(Date);
     let offset = 480_000;
@@ -4493,6 +4542,10 @@ describe('server-v2 worktree inventory', () => {
     const cachedWorkspace = await post<{ id: string }>('/workspaces', { root: cachedRepo });
     expect(plainWorkspace.code).toBe(0);
     expect(cachedWorkspace.code).toBe(0);
+    const { listWorktrees, listedAt } = scopedWorktrees([
+      plainWorkspace.data.id,
+      cachedWorkspace.data.id,
+    ]);
 
     const service = fixture.server.core.accessor.get(IWorktreeService);
     const listSpy = vi.spyOn(service, 'list');
@@ -4628,6 +4681,10 @@ describe('server-v2 worktree inventory', () => {
     const cachedWorkspace = await post<{ id: string }>('/workspaces', { root: cachedRepo });
     expect(plainWorkspace.code).toBe(0);
     expect(cachedWorkspace.code).toBe(0);
+    const { worktrees, listWorktrees, listedAt } = scopedWorktrees([
+      plainWorkspace.data.id,
+      cachedWorkspace.data.id,
+    ]);
 
     const service = fixture.server.core.accessor.get(IWorktreeService);
     const listSpy = vi.spyOn(service, 'list');
@@ -4679,6 +4736,7 @@ describe('server-v2 worktree inventory', () => {
       this: WorktreeInventory,
       repos,
     ) {
+      if (this !== worktrees.inventory) return originalReposChanged.call(this, repos);
       reposCheckEntered = true;
       const changed = await originalReposChanged.call(this, repos);
       reposChecked.resolve();
@@ -5344,6 +5402,7 @@ describe('server-v2 worktree inventory', () => {
     gitOutput(root, 'branch', 'bravo');
     const workspace = await post<{ id: string }>('/workspaces', { root: linked });
     expect(workspace.code).toBe(0);
+    const { listedAt } = scopedWorktrees([workspace.data.id]);
 
     const headPath = join(root, '.git', 'worktrees', 'coarse-head-linked', 'HEAD');
     const hostFs = fixture.server.core.accessor.get(IHostFileSystem);
@@ -6122,6 +6181,7 @@ describe('server-v2 worktree inventory', () => {
     'revalidates a cached listing when an ancestor symlink of a locked worktree is retargeted on a coarse filesystem',
     async () => {
       const { root, workspaceId } = await project('ancestor-link-retarget');
+      const { listWorktrees } = scopedWorktrees([workspaceId]);
       const targetA = join(fixture.scratch, 'ancestor-link-target-a');
       const targetB = join(fixture.scratch, 'ancestor-link-target-b');
       const alias = join(fixture.scratch, 'ancestor-link-alias');
@@ -6251,6 +6311,7 @@ describe('server-v2 worktree inventory', () => {
     'relists when an ancestor symlink of a locked worktree is retargeted during final checkout validation',
     async () => {
       const { root, workspaceId } = await project('final-probe-link-retarget');
+      const { worktrees, listWorktrees } = scopedWorktrees([workspaceId]);
       const targetA = join(fixture.scratch, 'final-probe-link-target-a');
       const targetB = join(fixture.scratch, 'final-probe-link-target-b');
       const alias = join(fixture.scratch, 'final-probe-link-alias');
@@ -6288,7 +6349,7 @@ describe('server-v2 worktree inventory', () => {
         ref,
       ) {
         const repointed = await originalCheckoutRepointed.call(this, ref);
-        if (holdValidation && resolve(ref.listDir) === root) {
+        if (holdValidation && this === worktrees.inventory && resolve(ref.listDir) === root) {
           holdValidation = false;
           validationHeld.resolve();
           await releaseValidation.promise;
@@ -7215,6 +7276,7 @@ describe('server-v2 worktree inventory', () => {
         clientKind: 'desktop',
       });
       const sessionIndex = fixture.server.core.accessor.get(ISessionIndex);
+      const { listWorktrees } = scopedWorktrees([workspaceId]);
       const listRecentSpy = vi.spyOn(sessionIndex, 'listRecent');
       const realNow = Date.now.bind(Date);
       let offset = 800_000;
@@ -7223,7 +7285,8 @@ describe('server-v2 worktree inventory', () => {
         clock.mockRestore();
         listRecentSpy.mockRestore();
       });
-      const mine = async () => (await listWorktrees()).items.filter((item) => item.repo_root === root);
+      const mine = async () =>
+        (await listWorktrees()).items.filter((item) => item.repo_root === root);
       const recentCalls = () =>
         listRecentSpy.mock.calls.filter(([query]) => query?.includeArchived === true).length;
 
