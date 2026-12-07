@@ -82,6 +82,7 @@ import { z } from 'zod';
 import { ToolInputDisplaySchema } from './display';
 import { messageContentSchema } from './message';
 import { configResponseSchema } from './rest-config';
+import { uiPreferencesChangedSchema } from './rest-ui-preferences';
 import { sessionPendingInteractionSchema, sessionSchema } from './session';
 import { workspaceSchema } from './workspace';
 
@@ -1262,6 +1263,13 @@ export const hostChangedEventSchema = z.object({
   hosts: z.array(hostSnapshotSchema),
 });
 
+export const uiPreferencesGlobalEventSchema = z.object({
+  type: z.literal('ui_preferences'),
+  revision: z.number().int().min(0),
+  changed: uiPreferencesChangedSchema,
+  client_id: z.string().optional(),
+});
+
 export const pushEventSchema = z.discriminatedUnion('type', [
   sessionMetaUpdatedEventSchema,
   sessionCreatedEventSchema,
@@ -1278,5 +1286,6 @@ export const pushEventSchema = z.discriminatedUnion('type', [
   pluginChangedEventSchema,
   capabilityChangedEventSchema,
   hostChangedEventSchema,
+  uiPreferencesGlobalEventSchema,
 ]);
 

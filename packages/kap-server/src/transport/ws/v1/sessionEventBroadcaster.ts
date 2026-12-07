@@ -83,6 +83,7 @@ import type {
   ModelCatalogRetiredDefault,
   SessionCreatedEvent,
   SessionMetaUpdatedEvent,
+  UiPreferencesGlobalEvent,
   Event,
 } from './events';
 import { isVolatileEventType } from './events';
@@ -232,6 +233,17 @@ export class SessionEventBroadcaster {
     this.coreEventSubscription = opts.core.accessor
       .get(IEventService)
       .subscribe((event) => this.onCoreEvent(event));
+  }
+
+  publishUiPreferencesChanged(event: Omit<UiPreferencesGlobalEvent, 'type'>): void {
+    void this.dispatchGlobal({
+      type: 'ui_preferences',
+      ...event,
+      agentId: 'main',
+      sessionId: GLOBAL_SESSION_ID,
+    } as Event).catch((error: unknown) => {
+      this.logDispatchError(GLOBAL_SESSION_ID, 'ui_preferences', error);
+    });
   }
 
   addGlobalTarget(target: BroadcastTarget): void {
@@ -1711,6 +1723,7 @@ function legacyTaskEvent(
 
 function isGlobalEvent(type: string): boolean {
   return (
+    type === 'ui_preferences' ||
     type === 'session.meta.updated' ||
     type.startsWith('event.session.') ||
     type.startsWith('event.workspace.') ||

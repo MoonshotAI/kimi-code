@@ -879,6 +879,18 @@ export function toAppEvent(wire: WireEvent): AppEvent {
       };
     }
 
+    case 'ui_preferences': {
+      const payload = envelopePayload(w as { payload?: unknown });
+      if (typeof payload['revision'] !== 'number' || typeof payload['changed'] !== 'object' || payload['changed'] === null) {
+        return { type: 'unknown', raw: wire };
+      }
+      return {
+        type: 'uiPreferencesChanged',
+        revision: payload['revision'],
+        changed: payload['changed'] as Record<string, unknown>,
+      };
+    }
+
     default:
       return unknown();
   }

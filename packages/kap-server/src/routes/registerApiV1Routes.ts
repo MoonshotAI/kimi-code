@@ -64,6 +64,8 @@ import { registerSkillsRoutes } from './skills';
 import { registerSuperAgentRoutes, resolveSuperAgentService } from './superagent';
 import { registerToolsRoutes } from './tools';
 import { registerTranscriptRoutes } from './transcript';
+import { registerUiPreferencesRoutes } from './uiPreferences';
+import type { UiPreferencesStore } from '../services/uiPreferences/uiPreferencesStore';
 import { registerConversationRoutes } from './conversation';
 import { registerWorkspaceFsRoutes } from './workspaceFs';
 import { registerWorkspacesRoutes } from './workspaces';
@@ -98,6 +100,7 @@ export interface RegisterApiV1RoutesOptions {
   readonly hosts: HostBridgeManager;
   readonly sessionRating: SessionRatingHost;
   readonly remoteControl: RemoteControlRouteOptions;
+  readonly uiPreferences: UiPreferencesStore;
   readonly dangerousBypassAuth?: boolean;
   readonly managedHost?: boolean;
   readonly webTitle?: string;
@@ -286,6 +289,10 @@ export async function registerApiV1Routes(
       registerGuiStoreRoutes(
         apiV1 as unknown as Parameters<typeof registerGuiStoreRoutes>[0],
         opts.guiStore,
+      );
+      registerUiPreferencesRoutes(
+        apiV1 as unknown as Parameters<typeof registerUiPreferencesRoutes>[0],
+        opts.uiPreferences,
       );
       registerToolsRoutes(apiV1 as unknown as Parameters<typeof registerToolsRoutes>[0], core);
       registerSuperAgentRoutes(

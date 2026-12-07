@@ -4,6 +4,7 @@ import { bytesToHex } from '@noble/hashes/utils.js';
 import { buildRestUrl, buildSuperAgentWsUrl, buildWsUrl } from '../config';
 import { noopTracer } from '../../contracts';
 import type { ClientIdentity, CredentialStore, Tracer } from '../../contracts';
+import type { UiPreferenceOperation } from '@moonshot-ai/kimi-code-product/ui-preferences';
 import type {
   AddProviderInput,
   AddProviderModelInput,
@@ -17,6 +18,7 @@ import type {
   AppProvider,
   AppProviderDetail,
   AuthResult,
+  AppUiPreferences,
   EditableTextFile,
   ImportCatalogProviderInput,
   ImportCatalogProviderResult,
@@ -2211,6 +2213,24 @@ export class DaemonKimiWebApi implements KimiWebApi {
       { ...options, background: options?.background ?? true },
     );
     return data.config ?? null;
+  }
+
+  getUiPreferences(): Promise<AppUiPreferences> {
+    return this.http.get<AppUiPreferences>('/ui-preferences', undefined, { background: true });
+  }
+
+  patchUiPreferences(
+    ops: readonly UiPreferenceOperation[],
+    clientId: string,
+  ): Promise<{ revision: number; changed: Record<string, unknown> }> {
+    return this.http.patch('/ui-preferences', { ops, client_id: clientId });
+  }
+
+  importUiPreferences(
+    values: Readonly<Record<string, unknown>>,
+    clientId: string,
+  ): Promise<{ revision: number; imported: string[]; skipped: string[] }> {
+    return this.http.post('/ui-preferences:import', { values, client_id: clientId });
   }
 
   getSessionSpec(sessionId: string): Promise<AppSpecStatus> {

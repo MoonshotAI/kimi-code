@@ -208,6 +208,23 @@ describe('toAppEvent envelope frames', () => {
     expect(toAppEvent(envelope('event.host.changed', { ...base }))).toMatchObject({ type: 'unknown' });
   });
 
+  it('maps a ui preferences change carried in the payload', () => {
+    expect(toAppEvent(envelope('ui_preferences', {
+      ...base,
+      revision: 3,
+      changed: { 'sidebar.pinned_sessions': ['s1'] },
+      client_id: 'web-a',
+    }))).toEqual({
+      type: 'uiPreferencesChanged',
+      revision: 3,
+      changed: { 'sidebar.pinned_sessions': ['s1'] },
+    });
+  });
+
+  it('never turns a malformed ui preferences frame into a change', () => {
+    expect(toAppEvent(envelope('ui_preferences', { ...base }))).toMatchObject({ type: 'unknown' });
+  });
+
   it('maps a capability install progress carried in the payload', () => {
     expect(toAppEvent(envelope('event.capability.changed', {
       ...base,

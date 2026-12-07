@@ -107,6 +107,8 @@ import {
 } from './services/telemetry';
 import { TranscriptService } from './services/transcript/transcriptService';
 import type { FeedbackProxyResolver } from './services/feedback/feedbackService';import { HostBridgeManager, hostSnapshots } from './services/hosts/hostBridgeManager';
+import { UiPreferencesStore } from './services/uiPreferences/uiPreferencesStore';
+import { IAtomicDocumentStore } from '@moonshot-ai/agent-core-v2/persistence/interface/atomicDocumentStore';
 import {
   matchHostProxyPath,
   proxyHostWebSocket,
@@ -511,6 +513,17 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     hostNotifyTimer.unref?.();
   };
 
+  const uiPreferences = new UiPreferencesStore({
+    docs: core.accessor.get(IAtomicDocumentStore),
+    homeDir,
+    publish: (event) => {
+      broadcaster.publishUiPreferencesChanged(event);
+    },
+    onRecovered: (backupPath) => {
+      logger.warn({ backupPath }, 'ui preferences file was corrupted; kept it as a backup and started over');
+    },
+  });
+
   const configService = core.accessor.get(IConfigService);
   const configWarningSubscription = configService.onDidChangeDiagnostics((diagnostics) => {
     core.accessor
@@ -607,6 +620,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     transcriptService,
     hosts: hostBridges,
     sessionRating,
+    uiPreferences,
     feedbackProxy: opts.feedbackProxy,
     dangerousBypassAuth: opts.disableAuth === true,
     managedHost: opts.managedBy === 'ensure-daemon',

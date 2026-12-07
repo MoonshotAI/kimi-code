@@ -346,3 +346,12 @@ apps/desktop/src/main/browser/browser-tool.ts
 apps/desktop/tests/main/browser/browser-agent-tool.test.ts
 apps/desktop/tests/main/browser/browser-dialog-reminder.test.ts
 apps/desktop/tests/main/browser/browser-tool.test.ts
+# Upstream #5663 ui-preferences Playwright specs and the e2e harness files they extend;
+# this fork proves the same behaviour in tests/scenarios/ui-preferences.test.ts over KAP.
+tests/e2e/scenarios/sidebar/pinned-session-stays-pinned-on-another-web-port.spec.ts
+tests/e2e/self-test/expect-pinned.spec.ts
+tests/e2e/self-test/pin-session.spec.ts
+tests/e2e/self-test/reopen-on-another-port.spec.ts
+tests/e2e/support/scenario.ts
+tests/e2e/surfaces/page-driver.ts
+tests/e2e/surfaces/web.ts

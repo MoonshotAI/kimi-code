@@ -230,6 +230,13 @@ export interface BackgroundTaskTerminatedEvent {
 
 type CoreStreamEvent = z.infer<typeof agentEventSchema>;
 
+export interface UiPreferencesGlobalEvent {
+  readonly type: 'ui_preferences';
+  readonly revision: number;
+  readonly changed: Readonly<Record<string, unknown>>;
+  readonly client_id?: string;
+}
+
 export type AgentEvent =
   | CoreStreamEvent
   | AgentStatusUpdatedEvent
@@ -253,7 +260,8 @@ export type AgentEvent =
   | HostChangedEvent
   | PromptSubmittedEvent
   | BackgroundTaskStartedEvent
-  | BackgroundTaskTerminatedEvent;
+  | BackgroundTaskTerminatedEvent
+  | UiPreferencesGlobalEvent;
 
 export type Event = AgentEvent & { agentId: string; sessionId: string; readonly time?: number };
 

@@ -89,6 +89,7 @@ export * from './toolText';
 export * from './towerMode';
 export * from './transcriptSearch';
 export * from './transcriptSelectAll';
+export * from './uiPreferences';
 export * from './upgrade';
 export * from './workspaceOrder';
 export * from './workspacePathInput';
