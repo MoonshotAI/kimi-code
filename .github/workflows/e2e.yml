@@ -387,6 +387,8 @@ jobs:
     needs: build
     runs-on: windows-latest
     timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify) && 60 || 40 }}
+    env:
+      E2E_EXPECT_WINDOWS_BASH: ${{ matrix.surface == 'desktop' && 'fallback' || '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -426,6 +428,20 @@ jobs:
       - name: Download the Electron binary before parallel cases start it
         if: ${{ matrix.surface == 'desktop' }}
         run: pnpm --filter kimi-code-app exec node -e "require('electron')"
+      # With TEMP outside the user's own temp folder, as the step below sets
+      # it, Desktop runs the Bash runtime it bundles instead of Git Bash, and
+      # each case checks that it did. The Linux build job cannot stage that
+      # runtime, so the Desktop jobs prepare it here from the locked MSYS2
+      # packages, which stay cached until the lock file changes.
+      - name: Restore the MSYS2 packages of the bundled Bash runtime
+        if: ${{ matrix.surface == 'desktop' }}
+        uses: actions/cache@v5
+        with:
+          path: apps/desktop/resources-stage/windows-bash-cache
+          key: windows-bash-packages-${{ hashFiles('apps/desktop/build/windows-bash-packages.lock.json') }}
+      - name: Prepare the Bash runtime that Desktop bundles on Windows
+        if: ${{ matrix.surface == 'desktop' }}
+        run: pnpm --filter kimi-code-app run prepare:windows-bash
       - name: Install the browser the Web scenarios run in
         if: ${{ matrix.surface == 'web' }}
         run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium
