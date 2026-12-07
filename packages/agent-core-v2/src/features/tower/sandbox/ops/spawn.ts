@@ -5,6 +5,7 @@ import type { AgentContext } from '#/agent/agentContext/agentContext';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
+import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import {
   GitError,
   MISSIONS_DIR,
@@ -44,7 +45,7 @@ import { ISessionSubagentService } from '#/session/subagent/subagent';
 
 import type { SubagentHandle } from '#/agent/tools/agent/agentTool';
 
-import { newTowerStore, TOWER_MAIN_AGENT_ONLY, TOWER_MODE_USER_ENABLED_ONLY } from './support';
+import { newTowerStore, runningTowerAgentIds, TOWER_MAIN_AGENT_ONLY, TOWER_MODE_USER_ENABLED_ONLY } from './support';
 import { TowerSpawnInputSchema, type TowerSpawnInput } from '../schemas';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
@@ -122,6 +123,7 @@ export class TowerSpawnOp implements ExecutableTool<TowerSpawnInput> {
     @IAgentLoopService private readonly profile: IAgentLoopService,
     @IConfigService private readonly config: IConfigService,
     @IProviderCatalogService private readonly modelCatalog: IProviderCatalogService,
+    @IAgentToolExecutorService private readonly tasks: IAgentToolExecutorService,
   ) {
     this.callerAgentId = scopeContext.agentId;
   }
@@ -215,6 +217,27 @@ export class TowerSpawnOp implements ExecutableTool<TowerSpawnInput> {
         if (mission.status === 'merged' || mission.status === 'abandoned') {
           return {
             output: `mission ${mission.id} is ${mission.status} — terminal missions cannot spawn workers; no worktree or agent was created`,
+            isError: true,
+          };
+        }
+        const assigned = mission;
+        const runningIds = runningTowerAgentIds(this.tasks);
+        const busyOwner = state.roster.agents.find((agent) => {
+          if (agent.kind !== 'worker' || agent.diedAt !== undefined) return false;
+          if (agent.missionId !== assigned.id && agent.worktree !== assigned.worktree) return false;
+          if (runningIds.has(agent.agentId)) return true;
+          return (
+            this.agentLifecycle
+              .handleOf(agent.agentId)
+              ?.accessor.get(IAgentLoopService).snapshot().state === 'running'
+          );
+        });
+        if (busyOwner !== undefined) {
+          return {
+            output:
+              `mission ${assigned.id} already has live worker "${busyOwner.name}" (agent_id: ${busyOwner.agentId}) running in worktree "${assigned.worktree}" — ` +
+              `spawning another worker would race edits and commits in the same worktree; steer it with tower.send({ to: "${busyOwner.name}", ... }) ` +
+              `or resume it in the background (Agent(resume="${busyOwner.agentId}", run_in_background=true)) instead`,
             isError: true,
           };
         }

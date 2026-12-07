@@ -857,11 +857,14 @@ describe('TowerExecTool', () => {
             code: `
               const rs = await Promise.all([
                 tower.spawn({ name: 'w-alpha', kind: 'worker', mission_id: 'M1' }),
+                tower.spawn({ name: 'w-alpha-2', kind: 'worker', mission_id: 'M1' }),
                 tower.spawn({ name: 'w-beta', kind: 'worker', mission_id: 'M2' }),
               ]);
               const gates = await tower.gate();
+              const state = await tower.missions({ include_closed: true });
               console.log(JSON.stringify({
-                spawns: rs.map((r) => ({ detached: r.detached, agent: r.fields.task?.agentId })),
+                spawns: rs.map((r) => ({ ok: r.ok, detached: r.detached, agent: r.fields.task?.agentId, output: r.output })),
+                owners: Object.fromEntries(state.missions.map((m) => [m.id, m.owner])),
                 gates: gates.map((g) => ({ id: g.missionId, busy: g.blocks.some((b) => b.reason === 'worker-busy') })),
               }));
             `,
@@ -877,13 +880,15 @@ describe('TowerExecTool', () => {
         expect(response.outcome.type).toBe('success');
         const text = response.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
         const parsed = JSON.parse(text) as {
-          spawns: Array<{ detached: boolean; agent?: string }>;
+          spawns: Array<{ ok: boolean; detached?: boolean; agent?: string; output: string }>;
+          owners: Record<string, string | undefined>;
           gates: Array<{ id: string; busy: boolean }>;
         };
-        expect(parsed.spawns, text).toEqual([
-          { detached: true, agent: 'agent-fleet-1' },
-          { detached: true, agent: 'agent-fleet-2' },
-        ]);
+        expect(parsed.spawns[0], text).toMatchObject({ ok: true, detached: true, agent: 'agent-fleet-1' });
+        expect(parsed.spawns[1]?.ok, text).toBe(false);
+        expect(parsed.spawns[1]?.output, text).toContain('already has live worker "w-alpha"');
+        expect(parsed.spawns[2], text).toMatchObject({ ok: true, detached: true, agent: 'agent-fleet-2' });
+        expect(parsed.owners).toEqual({ M1: 'w-alpha', M2: 'w-beta' });
         expect(parsed.gates).toEqual([
           { id: 'M1', busy: true },
           { id: 'M2', busy: true },

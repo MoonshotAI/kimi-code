@@ -18,7 +18,7 @@ import { STATE_FILE, TowerProtocolError, TowerStore } from '#/features/tower/pro
 import type { TowerState } from '#/features/tower/protocol/index';
 import { IAgentTowerService } from '#/features/tower/tower';
 import { ITowerRateLimitService } from '#/features/tower/towerRateLimit';
-import { type AgentToolExecutionHandler } from '#/agent/toolExecutor/toolExecutor';
+import { IAgentToolExecutorService, type AgentToolExecutionHandler } from '#/agent/toolExecutor/toolExecutor';
 import {
   LegacyExecutableToolAdapter,
   ToolExecutor as HandlerToolExecutor,
@@ -94,6 +94,7 @@ describe('TowerSpawnOp', () => {
   let createdSetMode: Mock<(mode: PermissionMode) => void>;
   let createdThinkingEffort: string;
   let createdLoopStub: unknown;
+  let liveRunningAgentIds: string[];
 
   async function git(cwd: string, ...args: string[]): Promise<void> {
     await execFileAsync('git', args, { cwd });
@@ -124,6 +125,7 @@ describe('TowerSpawnOp', () => {
     modelMeta = {};
     createdSetMode = vi.fn();
     createdThinkingEffort = 'off';
+    liveRunningAgentIds = [];
     createdLoopStub = {
       getEffectiveThinkingLevel: () => createdThinkingEffort,
       snapshot: () => ({ state: 'idle', queue: [] }),
@@ -211,6 +213,19 @@ describe('TowerSpawnOp', () => {
       remove: removeAgent,
     } as unknown as IAgentLifecycleService);
     ix.stub(ISessionSubagentService, { run: runAgent } as unknown as ISessionSubagentService);
+    ix.stub(IAgentToolExecutorService, {
+      _serviceBrand: undefined,
+      handlers: () =>
+        liveRunningAgentIds.map((agentId) => ({
+          snapshot: () => ({
+            taskId: `task-${agentId}`,
+            detached: true,
+            status: 'running',
+            timing: { execute: { startedAt: 0, endedAt: null }, total: { startedAt: 0, endedAt: null } },
+            fields: { task: { kind: 'agent', agentId, description: agentId } },
+          }),
+        })),
+    } as unknown as IAgentToolExecutorService);
     ix.stub(IAgentLoopService, {
       data: () => ({ profileName: 'agent', modelAlias: callerModelAlias, thinkingLevel: 'off' }),
     } as unknown as IAgentLoopService);
@@ -484,6 +499,36 @@ describe('TowerSpawnOp', () => {
     } finally {
       addSpy.mockRestore();
     }
+  });
+
+  it('refuses a second worker while another live worker runs on the same mission, then allows reassignment after it dies', async () => {
+    await store.registerSpawnedAgent(
+      {
+        name: 'w-first',
+        kind: 'worker',
+        agentId: 'agent-7',
+        sessionId: 'session-spawn-test',
+        missionId: 'M1',
+        worktree: 'wt-1',
+        branch: 'feat/build-gemm',
+        spawnedAt: new Date().toISOString(),
+      },
+      { id: 'M1', owner: 'w-first' },
+    );
+    liveRunningAgentIds.push('agent-7');
+
+    const refused = await execute({ name: 'w-second', kind: 'worker', mission_id: 'M1' });
+    expect(refused.isError).toBe(true);
+    expect(refused.output).toContain('already has live worker "w-first"');
+    expect(refused.output).toContain('same worktree');
+    expect(createAgent).not.toHaveBeenCalled();
+    expect(runAgent).not.toHaveBeenCalled();
+    expect((await store.load()).missions[0]?.owner).toBe('w-first');
+
+    await store.markAgentDied('agent-7', 'failed', 'worker crashed');
+    liveRunningAgentIds = [];
+    const reassigned = await execute({ name: 'w-second', kind: 'worker', mission_id: 'M1' });
+    expect(reassigned.isError, JSON.stringify(reassigned)).toBeUndefined();
   });
 
   it('persists the reviewer roster entry before its first turn so an immediate tower.review succeeds', async () => {
