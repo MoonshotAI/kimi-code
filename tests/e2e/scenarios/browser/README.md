@@ -9,7 +9,7 @@
 | 场景 | 保障什么 | 来源 | 改动须知 |
 |---|---|---|---|
 | `taking-over-prevents-the-next-browser-action` | 模型打开并读 Save 页面，回合结束后控制工具栏消失；下一回合模型重新拿到标签、在点击前挂起，用户接管后点击被拒绝，服务端保存次数为零，模型收到 BROWSER_USER_TAKEOVER，后续回复显示出来 | #6069 | 契约：回合结束就交还浏览器；接管立即阻止本回合的后续操作，模型必须知道原因。现状：Agent is in control 工具栏和 Take over 按钮的文案。造景：页面、提示词和回复 |
-| `outside-workspace-uploads-need-user-approval` | 工作区文件直接上传；工作区外文件先返回 WAITING_FOR_USER，拒绝时页面收不到文件且模型知道已拒绝，允许一次时服务端只收到获批文件名；源文件不变 | #6069 | 契约：未批准的文件不能到页面，批准必须对应完整路径，决定交给模型。现状：Allow upload?、Allow once、Deny 文案。造景：文件名、内容、回复 |
+| `outside-workspace-uploads-need-user-approval` | 工作区文件直接上传；工作区外文件先返回 WAITING_FOR_USER，拒绝时页面收不到文件且模型知道已拒绝，允许一次时服务端只收到获批文件名；源文件不变 | #6069 | 契约：未批准的文件不能到页面，批准必须对应完整路径，决定交给模型。现状：Allow upload?、Allow once、Deny 文案；Linux 上没配 XDG 用户目录时下载目录就是整个用户目录，那里的文件不问用户，所以工作区外的文件放在测试根目录的 `outside/`，不放在 home 下。造景：文件名、内容、回复 |
 
 ## 不在这里
 

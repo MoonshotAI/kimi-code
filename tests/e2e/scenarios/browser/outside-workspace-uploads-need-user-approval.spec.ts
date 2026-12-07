@@ -9,12 +9,12 @@ scenario(
     reason: 'Only the Desktop built-in browser lets an agent answer a page file chooser.',
     browserSite: true,
     workspace: { 'workspace-receipt.txt': 'workspace receipt\n' },
-    homeFiles: { 'private-notes.txt': 'private notes\n', 'outside-receipt.txt': 'outside receipt\n' },
+    outsideFiles: { 'private-notes.txt': 'private notes\n', 'outside-receipt.txt': 'outside receipt\n' },
     config: BROWSER_PERMISSION,
   },
-  async ({ product, model, site, workspace, homeFile }) => {
-    const denied = homeFile('private-notes.txt');
-    const allowed = homeFile('outside-receipt.txt');
+  async ({ product, model, site, workspace, outsideFile }) => {
+    const denied = outsideFile('private-notes.txt');
+    const allowed = outsideFile('outside-receipt.txt');
     model.script(
       ...openBrowserPage(`${site.origin}/upload`),
       ...uploadBrowserFile(model, workspace.path('workspace-receipt.txt'), say('Workspace receipt uploaded.')),

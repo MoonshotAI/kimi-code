@@ -97,6 +97,7 @@ export interface ScenarioOptions {
   readonly browserSite?: true;
   readonly workspace?: Readonly<Record<string, string | Uint8Array>>;
   readonly homeFiles?: Readonly<Record<string, string>>;
+  readonly outsideFiles?: Readonly<Record<string, string>>;
   readonly git?: ScenarioGit;
   readonly clock?: string;
   readonly provider?: ScenarioProvider;
@@ -130,7 +131,7 @@ export interface Workspace {
 
 export interface ScenarioContext<S extends Surface> {
   readonly site: BrowserSite;
-  readonly homeFile: (path: string) => string;
+  readonly outsideFile: (path: string) => string;
   readonly product: ProductOn<S>;
   readonly model: FakeModel;
   readonly kimi: KimiServices;
@@ -144,7 +145,7 @@ export type ScenarioBody<S extends Surface> = (context: ScenarioContext<S>) => P
 
 interface RunningContext {
   readonly site: BrowserSite;
-  readonly homeFile: (path: string) => string;
+  readonly outsideFile: (path: string) => string;
   readonly product: Actions;
   readonly model: FakeModel;
   readonly kimi: KimiServices;
@@ -225,6 +226,8 @@ function workspaceKey(path: string): string {
   }
   return normalized.split(sep).join('/');
 }
+
+const OUTSIDE_FOLDER = 'outside';
 
 async function seedFiles(root: string, files: Readonly<Record<string, string | Uint8Array>>): Promise<void> {
   for (const [path, content] of Object.entries(files)) {
@@ -473,6 +476,7 @@ class ScenarioSession {
     await Promise.all([
       seedFiles(home.workspace, options.workspace ?? {}),
       seedFiles(home.home, options.homeFiles ?? {}),
+      seedFiles(join(home.root, OUTSIDE_FOLDER), options.outsideFiles ?? {}),
     ]);
     if (options.git !== undefined) await createGitRepository(home.workspace, { branches: options.git.branches });
     this.gitWorkspace = options.git !== undefined;
@@ -497,10 +501,10 @@ class ScenarioSession {
         if (site === undefined) throw new Error('site needs the browserSite scenario option.');
         return site;
       },
-      homeFile: (path) => {
+      outsideFile: (path) => {
         const key = workspaceKey(path);
-        if (!Object.hasOwn(options.homeFiles ?? {}, key)) throw new Error(`homeFile() needs a file declared in homeFiles, got ${JSON.stringify(path)}`);
-        return join(home.home, key);
+        if (!Object.hasOwn(options.outsideFiles ?? {}, key)) throw new Error(`outsideFile() needs a file declared in outsideFiles, got ${JSON.stringify(path)}`);
+        return join(home.root, OUTSIDE_FOLDER, key);
       },
       product: this.userActions(),
       model,
