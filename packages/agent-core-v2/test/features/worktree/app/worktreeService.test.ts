@@ -17,7 +17,7 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 
 import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices } from '#/_base/di/test';
@@ -1199,6 +1199,51 @@ describe('WorktreeService', () => {
       expect(error.details?.['stderr']).toContain('locked');
       expect(existsSync(created.worktree.path)).toBe(true);
       expect(branches(repo)).toContain('locked-branch');
+    });
+
+    it('finishes removing a worktree that git emptied but could not delete', async () => {
+      const created = await create({ name: 'half-removed', branch: 'half-removed-branch' });
+      const wt = created.worktree.path;
+      writeFileSync(join(wt, 'notes.md'), 'uncommitted\n');
+      rmSync(join(wt, '.git'));
+
+      const check = await service.remove({ ...removal(wt, { deleteBranch: true, discard: 'all' }), force: true });
+
+      expect(check.missing).toBe(true);
+      expect(existsSync(wt)).toBe(false);
+      expect(registeredPaths(repo)).toEqual([slashPathOf(realRepo)]);
+      expect(branches(repo)).toEqual(['main']);
+    });
+
+    it('keeps an external worktree directory whose .git file is already gone', async () => {
+      const userWorktree = join(root, 'user-worktree');
+      git(repo, 'worktree', 'add', '-q', '--detach', userWorktree, 'HEAD');
+      rmSync(join(userWorktree, '.git'));
+      writeFileSync(join(userWorktree, 'draft.txt'), 'draft\n');
+
+      const error = await failure(service.remove({ ...removal(userWorktree, { discard: 'all' }), force: true }));
+
+      expect(error.code).toBe('worktree.git_failed');
+      expect(readFileSync(join(userWorktree, 'draft.txt'), 'utf8')).toBe('draft\n');
+      expect(registeredPaths(repo)).toContain(slashPathOf(realpathSync(userWorktree)));
+    });
+
+    it.runIf(isWindows)('removes a worktree that another process briefly uses as its working directory', async () => {
+      const created = await create({ name: 'in-use' });
+      const wt = created.worktree.path;
+      writeFileSync(join(wt, 'notes.md'), 'uncommitted\n');
+      const holder = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 2000)'], { cwd: wt, stdio: 'ignore' });
+      const exited = new Promise<void>((resolve) => holder.once('exit', () => resolve()));
+      onTestFinished(() => exited);
+      await new Promise((resolve, reject) => {
+        holder.once('spawn', resolve);
+        holder.once('error', reject);
+      });
+
+      await service.remove({ ...removal(wt, { discard: 'all' }), force: true });
+
+      expect(existsSync(wt)).toBe(false);
+      expect(registeredPaths(repo)).toEqual([slashPathOf(realRepo)]);
     });
 
     it('inspects and removes external linked worktrees of the repository', async () => {
