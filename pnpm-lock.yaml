@@ -15,6 +15,9 @@ overrides:
   shiki@^4.3.0: 4.3.1
 
 patchedDependencies:
+  chokidar@4.0.3:
+    hash: d517f8ad079ffd0342abc575ee73b44ddba034d4d6e174060b4b1eac05cd7bff
+    path: patches/chokidar@4.0.3.patch
   markstream-vue@2.0.19:
     hash: e379fa73cafd4b419eba05e1f2666d9749b11ca264bb8384635b219c60356a1d
     path: patches/markstream-vue@2.0.19.patch
@@ -350,7 +353,7 @@ importers:
         version: 5.6.2
       chokidar:
         specifier: ^4.0.3
-        version: 4.0.3
+        version: 4.0.3(patch_hash=d517f8ad079ffd0342abc575ee73b44ddba034d4d6e174060b4b1eac05cd7bff)
       cli-highlight:
         specifier: ^2.1.11
         version: 2.1.11
@@ -740,7 +743,7 @@ importers:
         version: 3.0.1(ajv@8.18.0)
       chokidar:
         specifier: ^4.0.3
-        version: 4.0.3
+        version: 4.0.3(patch_hash=d517f8ad079ffd0342abc575ee73b44ddba034d4d6e174060b4b1eac05cd7bff)
       cross-spawn:
         specifier: ^7.0.6
         version: 7.0.6
@@ -17214,7 +17217,7 @@ snapshots:
     optionalDependencies:
       fsevents: 2.3.3
 
-  chokidar@4.0.3:
+  chokidar@4.0.3(patch_hash=d517f8ad079ffd0342abc575ee73b44ddba034d4d6e174060b4b1eac05cd7bff):
     dependencies:
       readdirp: 4.1.2
 
@@ -20052,7 +20055,7 @@ snapshots:
   mocha@11.7.6:
     dependencies:
       browser-stdout: 1.3.1
-      chokidar: 4.0.3
+      chokidar: 4.0.3(patch_hash=d517f8ad079ffd0342abc575ee73b44ddba034d4d6e174060b4b1eac05cd7bff)
       debug: 4.4.3(supports-color@8.1.1)
       diff: 7.0.0
       escape-string-regexp: 4.0.0
