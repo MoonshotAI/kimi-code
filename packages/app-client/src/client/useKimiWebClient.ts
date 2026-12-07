@@ -515,6 +515,10 @@ if (typeof document !== 'undefined') {
 }
 if (typeof window !== 'undefined') {
   window.addEventListener('focus', recoverStaleConnection);
+  window.addEventListener('focus', () => {
+    const cliImport = cliSessionImportStore();
+    if (!cliImport.hasHiddenCliSessions) cliImport.scheduleSummaryRefresh();
+  });
   window.addEventListener('online', recoverStaleConnection);
 }
 

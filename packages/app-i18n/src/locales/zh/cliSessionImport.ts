@@ -16,5 +16,5 @@ export default {
   importedToast: '已导入 {n} 个会话',
   importPartialFailed: '已导入 {succeeded} 个会话，{failed} 个失败',
   importFailedToast: '导入失败，请稍后重试',
-  loadFailedToast: '加载会话失败，请稍后重试',
+  loadFailed: '加载会话失败，请稍后重试',
 };

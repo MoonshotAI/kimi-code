@@ -73,7 +73,7 @@ watch([() => store.loadError, () => store.loadMoreError], ([failed, moreFailed])
     {
       layout: 'bar',
       mode: 'replace',
-      title: t('cliSessionImport.loadFailedToast'),
+      title: t('cliSessionImport.loadFailed'),
       variant: 'info',
       duration: 4000,
     },
@@ -132,7 +132,6 @@ async function submit(): Promise<void> {
   if (selectedCount.value === 0 || store.importing) return;
   const chosen = [...selected.value.values()];
   const ids = chosen.map((item) => item.id);
-  const updatedById = new Map(chosen.map((item) => [item.id, item.updatedAt]));
   const candidateCount = store.candidateCount;
   try {
     const result = await importSessions(ids);
@@ -142,8 +141,8 @@ async function submit(): Promise<void> {
       succeeded: result.succeeded,
       failed: result.failed,
     });
-    const succeededIds = result.results.filter((item) => item.ok).map((item) => item.id);
-    if (succeededIds.length === 0) {
+    const succeededIds = new Set(result.results.filter((item) => item.ok).map((item) => item.id));
+    if (succeededIds.size === 0) {
       toast(
         {
           layout: 'bar',
@@ -156,9 +155,9 @@ async function submit(): Promise<void> {
       );
       return;
     }
-    const newestId = succeededIds.toSorted(
-      (a, b) => Date.parse(updatedById.get(b) ?? '') - Date.parse(updatedById.get(a) ?? ''),
-    )[0]!;
+    const newestActive = chosen
+      .filter((item) => succeededIds.has(item.id) && !item.archived)
+      .toSorted((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))[0];
     if (result.failed > 0) {
       toast(
         {
@@ -185,7 +184,7 @@ async function submit(): Promise<void> {
         nextToastKey(),
       );
     }
-    await client.selectSession(newestId);
+    if (newestActive !== undefined) await client.selectSession(newestActive.id);
   } catch {
     toast(
       {
@@ -230,9 +229,11 @@ async function submit(): Promise<void> {
       </div>
       <div v-else-if="displayGroups.length === 0" class="cli-import-dialog__empty">
         {{
-          search.trim() === ''
-            ? t('cliSessionImport.emptyAllImported')
-            : t('cliSessionImport.emptyNoMatch')
+          store.loadError
+            ? t('cliSessionImport.loadFailed')
+            : search.trim() === ''
+              ? t('cliSessionImport.emptyAllImported')
+              : t('cliSessionImport.emptyNoMatch')
         }}
       </div>
       <template v-else>

@@ -5,10 +5,12 @@ import { createApp, h, nextTick, type App } from 'vue';
 import type {
   AppImportableSession,
   AppImportableSessionGroup,
+  AppSession,
   AppVisibilityClientKind,
+  AppWorkspace,
 } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
-import { cliSessionImportStore, sessionsStore } from '@moonshot-ai/app-client/stores';
+import { cliSessionImportStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { deferred } from '@moonshot-ai/testkit/fixtures';
@@ -41,6 +43,24 @@ function candidate(id: string, title: string, cwd: string, mins: number): AppImp
   };
 }
 
+function appSessionOf(item: AppImportableSession): AppSession {
+  return {
+    id: item.id,
+    title: item.title ?? '',
+    createdAt: item.updatedAt,
+    updatedAt: item.updatedAt,
+    busy: false,
+    mainTurnActive: false,
+    pendingInteraction: 'none',
+    archived: item.archived,
+    cwd: item.cwd,
+    model: 'testkit-model',
+    messageCount: 1,
+    workspaceId: item.workspaceId,
+    visibility: ['desktop', 'cli'],
+  };
+}
+
 function groupOf(cwd: string, items: AppImportableSession[], total = items.length): AppImportableSessionGroup {
   return { key: cwd, cwd, workspaceId: items[0]!.workspaceId, total, items };
 }
@@ -65,6 +85,7 @@ describe('CliSessionImportDialog', () => {
     vi.stubGlobal('kimiDesktop', {});
     store.reset();
     sessionsStore().setSessions([]);
+    workspacesStore().clearWorkspaces();
     selectSession.mockClear();
   });
 
@@ -201,24 +222,7 @@ describe('CliSessionImportDialog', () => {
       candidate('m1', '新会话', '/Users/test/dev/mira', 5),
     ];
     const { importSessions, events } = mountDialog(candidates, {
-      getSession: async (id) => {
-        const found = candidates.find((item) => item.id === id)!;
-        return {
-          id: found.id,
-          title: found.title ?? '',
-          createdAt: found.updatedAt,
-          updatedAt: found.updatedAt,
-          busy: false,
-          mainTurnActive: false,
-          pendingInteraction: 'none',
-          archived: found.archived,
-          cwd: found.cwd,
-          model: 'testkit-model',
-          messageCount: 1,
-          workspaceId: found.workspaceId,
-          visibility: ['desktop', 'cli'],
-        };
-      },
+      getSession: async (id) => appSessionOf(candidates.find((item) => item.id === id)!),
     });
     await store.openDialog();
     await vi.waitFor(() => expect(sessionRows()).toHaveLength(2));
@@ -276,6 +280,77 @@ describe('CliSessionImportDialog', () => {
     await vi.waitFor(() => expect(store.dialogOpen).toBe(false));
     expect(importSessions).toHaveBeenCalledTimes(1);
     expect(importSessions.mock.calls[0]![0].toSorted()).toEqual(['m1', 's1', 's2']);
+  });
+
+  it.each([
+    { label: 'opens the newest active session when the newest import is archived', ids: ['a1', 's1'], opened: [['s1']] },
+    { label: 'stays on the current session when every import is archived', ids: ['a1'], opened: [] },
+  ])('$label', async ({ ids, opened }) => {
+    const candidates = [
+      { ...candidate('a1', '已归档的会话', '/Users/test/dev/kimi-code', 1), archived: true },
+      candidate('s1', '进行中的会话', '/Users/test/dev/kimi-code', 30),
+    ];
+    const { events } = mountDialog(candidates, {
+      getSession: async (id) => appSessionOf(candidates.find((item) => item.id === id)!),
+    });
+    await store.openDialog();
+    await vi.waitFor(() => expect(sessionRows()).toHaveLength(2));
+    for (const id of ids) {
+      document
+        .querySelector<HTMLElement>(`[data-session-id="${id}"]`)!
+        .querySelector<HTMLInputElement>('input[type="checkbox"]')!
+        .click();
+    }
+    await nextTick();
+    submitButton().click();
+
+    await vi.waitFor(() => expect(events.map((entry) => entry.event)).toContain('completed'));
+    expect(sessionsStore().sessions.map((s) => s.id)).toEqual(ids.filter((id) => id !== 'a1'));
+    expect(selectSession.mock.calls).toEqual(opened);
+  });
+
+  it('keeps the existing projects when listing projects fails right after an import', async () => {
+    const existing: AppWorkspace = {
+      id: 'wd_existing',
+      root: '/Users/test/dev/existing',
+      name: 'existing',
+      kind: 'implicit',
+      additionalDirs: [],
+      sessionCount: 1,
+    };
+    workspacesStore().applyWorkspaceList([existing], workspacesStore().removalCheckpoint());
+    const candidates = [candidate('w1', '旧会话', '/Users/test/dev/kimi-code', 20)];
+    const listWorkspaces = vi.fn(async (): Promise<AppWorkspace[]> => {
+      throw new Error('daemon restarting');
+    });
+    const { events } = mountDialog(candidates, {
+      getSession: async (id) => appSessionOf(candidates.find((item) => item.id === id)!),
+      listWorkspaces,
+    });
+    await store.openDialog();
+    await vi.waitFor(() => expect(sessionRows()).toHaveLength(1));
+    sessionRows()[0]!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+    await nextTick();
+    submitButton().click();
+
+    await vi.waitFor(() => expect(events.map((entry) => entry.event)).toContain('completed'));
+    expect(listWorkspaces).toHaveBeenCalledTimes(1);
+    expect(workspacesStore().workspaces.map((workspace) => workspace.id)).toEqual(['wd_existing']);
+  });
+
+  it('shows a load failure instead of the all-imported empty state when candidates fail to load', async () => {
+    mountDialog([], {
+      listImportableSessions: vi.fn(async () => {
+        throw new Error('daemon restarting');
+      }),
+    });
+    await store.openDialog();
+    await vi.waitFor(() => expect(store.loadError).toBe(true));
+    await nextTick();
+
+    const empty = document.querySelector('.cli-import-dialog__empty')!.textContent;
+    expect(empty).toContain('加载会话失败');
+    expect(empty).not.toContain('均已在桌面端显示');
   });
 
   it('shows the all-imported empty state when there are no candidates', async () => {

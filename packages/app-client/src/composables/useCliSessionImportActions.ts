@@ -1,4 +1,4 @@
-import type { BatchSessionResponse } from '@moonshot-ai/app-core/api';
+import type { AppSession, BatchSessionResponse } from '@moonshot-ai/app-core/api';
 
 import { getClientApi } from '../client/api';
 import { cliSessionImportStore } from '../stores/cliSessionImport';
@@ -13,14 +13,14 @@ export function useCliSessionImportActions() {
     const succeededIds = result.results.filter((item) => item.ok).map((item) => item.id);
     if (succeededIds.length === 0) return result;
 
-    const imported = await Promise.all(
+    const fetched = await Promise.all(
       succeededIds.map((id) => getClientApi().getSession(id).catch(() => undefined)),
     );
-    for (const session of imported) {
-      if (session === undefined || session.archived) continue;
-      sessionsStore().upsertSessionSorted(session);
-    }
-    await useWorkspaceLoader().loadWorkspaces();
+    const imported = fetched.filter(
+      (session): session is AppSession => session !== undefined && !session.archived,
+    );
+    for (const session of imported) sessionsStore().upsertSessionSorted(session);
+    await useWorkspaceLoader().listUnseenWorkspaces(imported);
     return result;
   }
 
