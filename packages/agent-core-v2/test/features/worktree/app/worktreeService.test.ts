@@ -1266,6 +1266,19 @@ describe('WorktreeService', () => {
       expect(readFileSync(join(unregistered, 'draft.txt'), 'utf8')).toBe('draft\n');
     });
 
+    it('keeps the files of a managed worktree whose .git file was gone before removal', async () => {
+      const created = await create({ name: 'lost-git-file' });
+      const wt = created.worktree.path;
+      rmSync(join(wt, '.git'));
+      writeFileSync(join(wt, 'notes.md'), 'uncommitted\n');
+
+      const error = await failure(service.remove(removal(wt)));
+
+      expect(error.code).toBe('worktree.git_failed');
+      expect(readFileSync(join(wt, 'notes.md'), 'utf8')).toBe('uncommitted\n');
+      expect(readFileSync(join(wt, 'README.md'), 'utf8')).toBe('hello\n');
+    });
+
     it('inspects and removes external linked worktrees of the repository', async () => {
       const userWorktree = join(root, 'user-worktree');
       git(repo, 'worktree', 'add', '-q', '-b', 'user-branch', userWorktree, 'HEAD');
