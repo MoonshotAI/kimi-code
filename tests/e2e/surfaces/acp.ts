@@ -363,6 +363,7 @@ class AcpDriver implements SurfaceDriver<'acp'> {
   private readonly updates: SessionUpdate[] = [];
   private readonly permissions: PendingPermission[] = [];
   private readonly spawned = new Map<string, Terminal>();
+  private readonly signInTerminals: TestProcess[] = [];
   private readonly terminals = new Map<string, Terminal>();
   private readonly answered = new Set<JsonRpcId>();
   private readonly questionReplies = new Map<string, JsonRpcId>();
@@ -865,6 +866,7 @@ class AcpDriver implements SurfaceDriver<'acp'> {
       logDir: this.home.root,
       fetchStubs: offlineStubs(),
     });
+    this.signInTerminals.push(terminal);
     try {
       const login = await this.wait(`${TERMINAL_SIGN_IN} to show a verification code`, () => {
         const started = account.signIns()[issued];
@@ -1129,8 +1131,8 @@ class AcpDriver implements SurfaceDriver<'acp'> {
     if (this.proc.exit() === undefined) await this.proc.forceKill();
   }
 
-  networkViolations(): Promise<readonly string[]> {
-    return this.proc.networkViolations();
+  async networkViolations(): Promise<readonly string[]> {
+    return (await Promise.all([this.proc, ...this.signInTerminals].map((child) => child.networkViolations()))).flat();
   }
 
   frame(): Promise<Frame> {

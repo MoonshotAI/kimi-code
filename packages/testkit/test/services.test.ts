@@ -442,6 +442,24 @@ describe('fake Kimi services: tokens after sign-in', () => {
     ]);
   });
 
+  it('accepts any token again after reset, when it was started without a signed-in token', async () => {
+    const services = track(createKimiServices());
+    const device = await authorizeDevice(services);
+    await services.fetch(device.verification_uri_complete);
+    await pollToken(services, device.device_code);
+    expect((await getMe(services, 'earlier-test-token')).status).toBe(401);
+
+    await services.reset();
+
+    expect((await getMe(services, 'earlier-test-token')).status).toBe(200);
+    expect(services.accessToken).toBeUndefined();
+    expect(services.problems()).toEqual([]);
+
+    const again = await authorizeDevice(services);
+    await services.fetch(again.verification_uri_complete);
+    expect(await (await pollToken(services, again.device_code)).json()).toMatchObject({ access_token: 'testkit-access-token-2' });
+  });
+
   it('refuses expireAccessToken() before anyone signed in', () => {
     const services = track(createKimiServices());
 

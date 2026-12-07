@@ -489,7 +489,7 @@ class KimiServicesImpl implements KimiServices {
 
   private accepts(request: ServiceRequest, path: string): boolean {
     const tokens = this.tokens;
-    if (tokens === undefined && this.issuedTokens === 0) return true;
+    if (tokens === undefined) return true;
     const token = request.accessToken;
     if (tokens !== undefined && token === tokens.access && !tokens.expired) return true;
     if (token === undefined || !this.issuedAccessTokens.has(token)) this.log.problem(`request #${String(request.index)} to ${path} used the wrong access token`);
