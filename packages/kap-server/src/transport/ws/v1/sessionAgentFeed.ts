@@ -172,17 +172,17 @@ class AgentWatch implements IDisposable {
   }
 
   snapshot(): AgentFeedMessage[] {
+    const messages: AgentFeedMessage[] = [];
     try {
-      const messages: AgentFeedMessage[] = [this.agentMessage()];
-      const context = readContextState(this.handle);
+      messages.push(this.agentMessage());
+      const context = this.tryReadContext('snapshot');
       if (context !== undefined) messages.push(this.contextMessage(context));
       if (this.agentId === MAIN_AGENT_ID) messages.push(this.goalMessage(readGoalState(this.handle)));
       messages.push(this.todoMessage());
-      return messages;
     } catch (error) {
       this.warnReadFailure('snapshot', error);
-      return [];
     }
+    return messages;
   }
 
   dispose(): void {
@@ -232,10 +232,20 @@ class AgentWatch implements IDisposable {
       this.lastAgent = agentKey(this.agentMessage());
       if (this.agentId === MAIN_AGENT_ID) this.lastGoal = goalKey(readGoalState(this.handle));
       this.lastTodo = todoKey(this.todoMessage());
-      const context = readContextState(this.handle);
+      const context = this.tryReadContext('prime');
       this.lastContext = context === undefined ? undefined : JSON.stringify(context);
     } catch (error) {
       this.warnReadFailure('prime', error);
+    }
+  }
+
+  private tryReadContext(stage: 'prime' | 'snapshot' | 'flush'): ContextState | undefined {
+    try {
+      return readContextState(this.handle);
+    } catch (error) {
+      this.lastContext = undefined;
+      this.warnReadFailure(stage, error);
+      return undefined;
     }
   }
 
@@ -270,7 +280,7 @@ class AgentWatch implements IDisposable {
       this.send(this.agentId, todo);
     }
 
-    const context = readContextState(this.handle);
+    const context = this.tryReadContext('flush');
     if (context === undefined) return;
     const nextContext = JSON.stringify(context);
     if (nextContext === this.lastContext) return;

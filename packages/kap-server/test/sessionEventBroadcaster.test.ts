@@ -2688,7 +2688,10 @@ describe('SessionEventBroadcaster', () => {
       const view = collectingTarget();
       await bc.subscribe('s1', view.target, ['agent-1']);
       expect(logger.warn).toHaveBeenCalledTimes(2);
-      expect(stateFramesOf(view).filter((frame) => frame.type === 'context')).toEqual([]);
+      expect(stateFramesOf(view)).toEqual([
+        expect.objectContaining({ type: 'agent', agent_id: 'agent-1', model: 'broken', status: 'idle' }),
+        expect.objectContaining({ type: 'todo', agent_id: 'agent-1', items: [] }),
+      ]);
 
       sub.bus.emit(agentEvent('agent.status.updated', { contextTokens: 10 }));
       await vi.waitFor(() => expect(logger.warn).toHaveBeenCalledTimes(3));
@@ -2704,7 +2707,57 @@ describe('SessionEventBroadcaster', () => {
           expect.objectContaining({ type: 'context', agent_id: 'agent-1', context_tokens: 10, max_context_tokens: 1000 }),
         );
       });
+      expect(stateFramesOf(view).map((frame) => frame.type)).toEqual(['agent', 'todo', 'context']);
       expect(logger.warn).toHaveBeenCalledTimes(3);
+    });
+
+    it('delivers the agent and todo baseline to a subscriber that joins during a context read failure', async () => {
+      const lc = new FakeLifecycle();
+      const sub = lc.addAgent('agent-1');
+      const state = withAgentState(sub);
+      state.setTodos([{ title: 'inspect logs', status: 'pending' }]);
+      let failure: Error2 | undefined;
+      Object.assign(sub.accessor.get(IAgentLoopService) as Record<string, unknown>, {
+        getModel: () => 'legacy-provider/retired-model',
+        resolveModelContext: () => {
+          if (failure !== undefined) throw failure;
+          return { model: { maxContextSize: 1000 } };
+        },
+      });
+      sessions.set('s1', lc);
+      const logger = { warn: vi.fn() };
+      bc = makeBroadcasterForAgents(undefined, logger);
+
+      const firstView = collectingTarget();
+      await bc.subscribe('s1', firstView.target, ['agent-1']);
+      expect(stateFramesOf(firstView).map((frame) => frame.type)).toEqual(['agent', 'context', 'todo']);
+
+      failure = new Error2(ErrorCodes.CONFIG_INVALID, 'provider settings are invalid', {
+        details: { model: 'legacy-provider/retired-model' },
+      });
+      const lateView = collectingTarget();
+      await bc.subscribe('s1', lateView.target, ['agent-1']);
+      expect(stateFramesOf(lateView)).toEqual([
+        expect.objectContaining({
+          type: 'agent',
+          agent_id: 'agent-1',
+          model: 'legacy-provider/retired-model',
+          status: 'idle',
+        }),
+        expect.objectContaining({
+          type: 'todo',
+          agent_id: 'agent-1',
+          items: [{ title: 'inspect logs', status: 'pending' }],
+        }),
+      ]);
+
+      failure = undefined;
+      state.setContextTokens(0);
+      await vi.waitFor(() => {
+        expect(stateFramesOf(lateView).map((frame) => frame.type)).toEqual(['agent', 'todo', 'context']);
+      });
+      expect(stateFramesOf(lateView)[2]).toMatchObject({ context_tokens: 0, max_context_tokens: 1000 });
+      expect(logger.warn).toHaveBeenCalledTimes(1);
     });
 
     it('pushes todo, goal and permission changes and stays quiet when nothing changed', async () => {
