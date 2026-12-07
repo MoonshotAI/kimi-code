@@ -211,11 +211,14 @@ describe('openai empty reasoning deduplication and marker preservation', () => {
     });
   });
 
-  it('keeps one empty reasoning marker per key when a delta with text and a tool header repeats both', () => {
+  it.each([
+    { format: 'string', content: ' world' },
+    { format: 'parts', content: [{ type: 'text', text: ' world' }] },
+  ])('keeps one empty reasoning marker per key with $format text and a tool header', ({ content }) => {
     const message = decodeDeltas([
       { content: 'hello' },
       {
-        content: ' world',
+        content,
         reasoning_content: '',
         reasoning: '',
         tool_calls: [

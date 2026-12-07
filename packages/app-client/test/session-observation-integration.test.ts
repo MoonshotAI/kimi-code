@@ -1101,7 +1101,7 @@ it('refreshes skills once when a local save responds before its workspace event'
   h.api.updateWorkspace.mockResolvedValue(updated);
 
   await expect(
-    workspacesStore().saveWorkspace({ id: 'ws1', additionalDirs: ['/rest-first'] }),
+    h.client.saveWorkspace({ id: 'ws1', additionalDirs: ['/rest-first'] }),
   ).resolves.toBe(true);
   await vi.waitFor(() => {
     expect(h.api.listSkillsForWorkspace).toHaveBeenCalledTimes(1);
@@ -1130,7 +1130,7 @@ it('refreshes skills once when a workspace event precedes a local primary respon
   const updated = { ...current, root: '/primary', additionalDirs: ['/workspace'] };
   const response = deferred<Awaited<ReturnType<KimiWebApi['setWorkspacePrimary']>>>();
   h.api.setWorkspacePrimary.mockReturnValue(response.promise);
-  const saving = workspacesStore().setWorkspacePrimary({ id: 'ws1', path: '/primary' });
+  const saving = h.client.setWorkspacePrimary({ id: 'ws1', path: '/primary' });
   await vi.waitFor(() => expect(h.api.setWorkspacePrimary).toHaveBeenCalledOnce());
 
   h.event('a', { type: 'workspaceUpdated', workspace: updated });

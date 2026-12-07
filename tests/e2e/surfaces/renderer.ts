@@ -6,6 +6,7 @@ import type { Locator, Page } from '@playwright/test';
 
 import {
   APPROVAL_PENDING,
+  PLAN_REVIEW_PENDING,
   describeApproval,
   describeTool,
   firstPromptOf,
@@ -26,6 +27,8 @@ import {
   type ApprovalToolName,
   type ApproveOptions,
   type DriverActionsOn,
+  type KimiAccount,
+  type KimiSignIn,
   type PermissionMode,
   type GoalAction,
   type GoalState,
@@ -114,6 +117,11 @@ const SKILL_COMMAND = '/skill:';
 const APPROVAL_TITLES: Readonly<Record<string, ApprovalToolName>> = { 'Run command?': 'Bash', 'Apply changes?': 'Edit', 'Write file?': 'Write' };
 const COMMAND_PROMPT = '$ ';
 const FEEDBACK_BOX = 'Explain why you are rejecting…';
+const PLAN_REVIEW_TITLE = 'Ready to build with this plan?';
+const APPROVE_PLAN = 'Approve plan';
+const REVISE_PLAN = 'Revise';
+const REJECT_AND_EXIT = 'Reject and Exit';
+const PLAN_APPROACH_LABEL = '.popt-label';
 const MANUALLY_STOPPED = 'Manually stopped';
 const STOP_MARK_QUIET_MS = 200;
 const CONTINUE = 'Continue';
@@ -187,9 +195,7 @@ const PICK_MODEL_DIALOG = 'Choose a model';
 const CANNOT_CONNECT = 'Cannot connect';
 const NO_SERVICE = 'No response from the Kimi Code service.';
 const NOT_SIGNED_IN = 'Not signed in';
-const SIGN_IN = 'Sign in';
 const SIGN_IN_DIALOG = 'Sign in to Kimi Code';
-const SIGN_IN_CHOICE = /Sign in with /;
 const FEEDBACK_COMMAND = '/feedback';
 const FEEDBACK_LABEL = 'feedback';
 const FEEDBACK_DIALOG = 'Send feedback';
@@ -201,9 +207,35 @@ const CANCEL = 'Cancel';
 
 export type MenuPage = () => Promise<Page>;
 
+export const WELCOME_DIALOG = 'Welcome to Kimi Code';
+const WIZARD_CONTINUE = 'Continue';
+const ACCOUNT_SIGN_IN_CARD = /^(?:Sign in with Kimi|Kimi Code)\b/;
+const SIGN_IN_FAILURES = ['Sign-in cancelled', 'Device code expired', 'Sign-in failed', 'Lost connection'];
+const SIGN_IN_RETRY = 'Retry';
+const SIGN_IN_ITEM = 'Sign in';
+const SIGN_OUT_ITEM = 'Sign out';
+const SIGN_OUT_DIALOG = 'Sign out';
+
+export interface RendererSignIn {
+  readonly account: KimiAccount;
+  readonly opened: () => readonly string[];
+  readonly visit: (url: string) => Promise<void>;
+  readonly leave: (url: string) => Promise<void>;
+}
+
+function opensVerification(url: string, login: KimiSignIn): boolean {
+  try {
+    const opened = new URL(url);
+    const expected = new URL(login.verificationUrl);
+    return opened.origin === expected.origin && opened.pathname === expected.pathname && opened.searchParams.get('user_code') === login.userCode;
+  } catch {
+    return false;
+  }
+}
+
 type CardHandle = NonNullable<Awaited<ReturnType<Locator['elementHandle']>>>;
 
-type Ask = 'approval' | 'question';
+type Ask = 'approval' | 'question' | 'plan';
 
 function reasonOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -304,11 +336,94 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   private recalled: string | undefined;
   private steered: string[] = [];
   private reports: BackgroundReports | undefined;
+  private readonly kimi: RendererSignIn | undefined;
 
-  constructor(page: Page, workspace: string, menus: MenuPage) {
+  constructor(page: Page, workspace: string, menus: MenuPage, kimi: RendererSignIn | undefined) {
     this.page = page;
     this.workspace = workspace;
     this.menus = menus;
+    this.kimi = kimi;
+  }
+
+  async signIn(): Promise<void> {
+    const signIn = this.kimi;
+    if (signIn === undefined) throw new Error('signIn() needs the fake Kimi account; give the scenario the kimiAccount option.');
+    const wizard = this.page.getByRole('dialog', { name: WELCOME_DIALOG });
+    const dialog = this.page.getByRole('dialog', { name: SIGN_IN_DIALOG });
+    const issued = signIn.account.signIns().length;
+    let flow: Locator;
+    if (await wizard.isVisible()) {
+      flow = wizard;
+      if (!(await this.signInRetry(flow).isVisible())) {
+        await this.press('signIn()', `the ${WIZARD_CONTINUE} button`, wizard.getByRole('button', { name: WIZARD_CONTINUE, exact: true }));
+      }
+    } else if (await dialog.isVisible()) {
+      flow = dialog;
+    } else {
+      if (!(await this.idle())) {
+        throw new Error(`signIn() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+      }
+      if ((await this.userMenuState(signIn.account)) === 'signed-in') {
+        throw new Error(`signIn() found ${signIn.account.nickname} signed in already: the user menu offers no ${SIGN_IN_ITEM}.\n${await this.describe()}`);
+      }
+      await this.press('signIn()', 'the user menu', this.userMenu(NOT_SIGNED_IN));
+      await this.press('signIn()', `the ${SIGN_IN_ITEM} menu item`, this.page.getByRole('menuitem', { name: SIGN_IN_ITEM, exact: true }));
+      flow = dialog;
+    }
+    if (await this.signInRetry(flow).isVisible()) {
+      await this.press('signIn()', `the ${SIGN_IN_RETRY} button`, this.signInRetry(flow));
+    } else {
+      const card = flow.getByRole('button', { name: ACCOUNT_SIGN_IN_CARD }).first();
+      await this.wait('a Kimi sign-in card to become available', async () => ((await card.isVisible()) && (await card.isEnabled()) ? true : undefined));
+      await this.press('signIn()', 'the Kimi sign-in card', card);
+    }
+    const login = await this.wait('the product to start a sign-in with the account', () => Promise.resolve(signIn.account.signIns()[issued]));
+    await this.wait(`the product to open the verification page for ${login.userCode} in the browser`, () =>
+      Promise.resolve(signIn.opened().some((url) => opensVerification(url, login)) ? true : undefined),
+    );
+    await signIn.visit(login.verificationUrl);
+    await this.wait(`the verification page for ${login.userCode} to reach the account`, () => Promise.resolve(signIn.account.signIns()[issued]?.state === 'pending' ? undefined : true));
+    await signIn.leave(login.verificationUrl);
+    await this.page.bringToFront();
+    const outcome = await this.wait('the sign-in to finish', async () => {
+      if (!(await flow.isVisible())) return 'finished';
+      for (const failure of SIGN_IN_FAILURES) if (await flow.getByText(failure, { exact: true }).isVisible()) return failure;
+      return undefined;
+    });
+    if (outcome !== 'finished') throw new Error(`signIn() saw the product report that the sign-in did not finish: ${outcome}.\n${await this.describe()}`);
+    await this.wait(`the user menu to show ${signIn.account.nickname}`, async () => ((await this.userMenuState(signIn.account)) === 'signed-in' ? true : undefined));
+  }
+
+  async signOut(): Promise<void> {
+    const signIn = this.kimi;
+    if (signIn === undefined) throw new Error('signOut() needs the fake Kimi account; give the scenario the kimiAccount option.');
+    if (!(await this.idle())) {
+      throw new Error(`signOut() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    }
+    if ((await this.userMenuState(signIn.account)) === 'signed-out') {
+      throw new Error(`signOut() found nobody signed in: the user menu shows ${NOT_SIGNED_IN} and offers ${SIGN_IN_ITEM} instead of ${SIGN_OUT_ITEM}.\n${await this.describe()}`);
+    }
+    await this.press('signOut()', 'the user menu', this.userMenu(signIn.account.nickname));
+    await this.press('signOut()', `the ${SIGN_OUT_ITEM} menu item`, this.page.getByRole('menuitem', { name: SIGN_OUT_ITEM, exact: true }));
+    const confirm = this.page.getByRole('dialog', { name: SIGN_OUT_DIALOG, exact: true });
+    await this.press('signOut()', CONFIRM, confirm.getByRole('button', { name: CONFIRM, exact: true }));
+    await this.wait(`the user menu to show ${NOT_SIGNED_IN}`, async () => ((await this.userMenuState(signIn.account)) === 'signed-out' ? true : undefined));
+  }
+
+  private signInRetry(flow: Locator): Locator {
+    return flow.getByRole('button', { name: SIGN_IN_RETRY, exact: true });
+  }
+
+  private userMenu(name: string): Locator {
+    return this.page.locator(MENU_BUTTON).filter({ hasText: name });
+  }
+
+  private userMenuState(account: KimiAccount): Promise<'signed-in' | 'signed-out'> {
+    return this.wait('the user menu to show who is signed in', async () => {
+      if (await this.userMenu(NOT_SIGNED_IN).isVisible()) return 'signed-out';
+      if (await this.userMenu(account.nickname).isVisible()) return 'signed-in';
+      return undefined;
+    });
   }
 
   async send(text: string): Promise<void> {
@@ -626,6 +741,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     const ask = await this.pendingAsk(`an approval for ${wanted}`);
     if (ask === undefined) throw new Error(`expectApproval() found no approval for ${wanted}: the turn ended without asking for one.\n${await this.describe()}`);
     if (ask === 'question') throw new Error(`expectApproval() found no approval for ${wanted}: ${QUESTION_PENDING}.\n${await this.describe()}`);
+    if (ask === 'plan') throw new Error(`expectApproval() found no approval for ${wanted}: ${PLAN_REVIEW_PENDING}.\n${await this.describe()}`);
     const lines = (await this.approvalCard().innerText({ timeout: TIMEOUTS.wait }))
       .split('\n')
       .map((line) => line.trim())
@@ -637,6 +753,58 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     const missing = missingChanges(expectation, shown);
     if (missing.length > 0) {
       throw new Error(`expectApproval() found the approval, but its change does not show ${missing.join(', ')}. The change shows:\n${describeChanges(shown)}\n${await this.describe()}`);
+    }
+  }
+
+  async approvePlan(approach?: string): Promise<void> {
+    const card = await this.pendingPlanReview('approvePlan()');
+    const approaches = (await card.locator(PLAN_APPROACH_LABEL).allInnerTexts()).map((label) => label.trim());
+    const offered = approaches.map((label) => JSON.stringify(label)).join(', ');
+    if (approach === undefined) {
+      if (approaches.length > 0) throw new Error(`approvePlan() found no approach "${APPROVE_PLAN}" to approve: the plan review offers the approaches ${offered}; name the one to approve.\n${await this.describe()}`);
+      await this.answerPlanReview('approvePlan()', card.getByRole('button', { name: APPROVE_PLAN, exact: true }));
+      return;
+    }
+    if (!approaches.includes(approach)) {
+      const reason = approaches.length === 0 ? `the plan review offers no approaches, only ${JSON.stringify(APPROVE_PLAN)}` : `the plan review offers ${offered}`;
+      throw new Error(`approvePlan() found no approach ${JSON.stringify(approach)} to approve: ${reason}.\n${await this.describe()}`);
+    }
+    await this.answerPlanReview('approvePlan()', card.getByRole('button', { name: new RegExp(`^\\d+ ${containing(approach).source}(?: |$)`) }));
+  }
+
+  async revisePlan(feedback: string): Promise<void> {
+    const card = await this.pendingPlanReview('revisePlan()');
+    await this.press('revisePlan()', REVISE_PLAN, card.getByRole('button', { name: REVISE_PLAN, exact: true }));
+    const box = this.page.getByRole('textbox', { name: FEEDBACK_BOX, exact: true });
+    await this.press('revisePlan()', 'the feedback box', box);
+    await this.page.keyboard.type(feedback);
+    await this.wait(`the feedback box to hold ${JSON.stringify(feedback)}`, async () => ((await box.inputValue({ timeout: TIMEOUTS.wait })) === feedback ? true : undefined));
+    await this.answerPlanReview('revisePlan()', this.page.getByRole('button', { name: 'Reject with feedback', exact: true }));
+  }
+
+  async rejectPlanAndExit(): Promise<void> {
+    const card = await this.pendingPlanReview('rejectPlanAndExit()');
+    await this.answerPlanReview('rejectPlanAndExit()', card.getByRole('button', { name: REJECT_AND_EXIT, exact: true }));
+  }
+
+  async expectPlanReview(text: string): Promise<void> {
+    const card = await this.pendingPlanReview('expectPlanReview()');
+    let shown: string[] = [];
+    try {
+      await until(
+        `the plan review to show ${JSON.stringify(text)}`,
+        async () => {
+          shown = (await card.innerText({ timeout: TIMEOUTS.wait }))
+            .split('\n')
+            .map((line) => line.trim())
+            .filter((line) => line !== '');
+          return squashed(shown.join(' ')).includes(squashed(text)) ? true : undefined;
+        },
+        { timeoutMs: TIMEOUTS.wait },
+      );
+    } catch (cause) {
+      if (!(cause instanceof WaitTimeoutError)) throw cause;
+      throw new Error(`expectPlanReview() found the plan review, but it does not show ${JSON.stringify(text)}. The plan review shows:\n${shown.join('\n')}\n${await this.describe()}`, { cause });
     }
   }
 
@@ -777,6 +945,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     });
     if (ask === 'question') throw new Error(`waitIdle() found the turn waiting: ${QUESTION_PENDING}.\n${await this.describe()}`);
     if (ask === 'approval') throw new Error(`waitIdle() found a pending approval; answer it with approve() or reject() first.\n${await this.describe()}`);
+    if (ask === 'plan') throw new Error(`waitIdle() found the turn waiting: ${PLAN_REVIEW_PENDING}.\n${await this.describe()}`);
   }
 
   async expectTool(expectation: ToolExpectation): Promise<void> {
@@ -896,7 +1065,8 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   }
 
   async awaitMessage(text: string): Promise<void> {
-    await this.wait(`the conversation to show the user message ${JSON.stringify(text)}`, async () => ((await this.userMessages(1, text).count()) > 0 ? true : undefined));
+    const sent = this.conversation().locator('xpath=./*[@role="listitem"]').filter({ hasNot: this.page.locator(REPLY_LIST) }).filter({ hasText: text });
+    await this.wait(`the conversation to show the user message ${JSON.stringify(text)}`, async () => ((await sent.count()) > 0 ? true : undefined));
   }
 
   async awaitConversation(size: number): Promise<void> {
@@ -1498,26 +1668,6 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     }
   }
 
-  async startSignIn(): Promise<void> {
-    if (!(await this.idle())) {
-      throw new Error(`signIn() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
-    }
-    const account = this.page.getByRole('button', { name: NOT_SIGNED_IN, exact: true });
-    if ((await account.count()) === 0) throw new Error(`signIn() found no ${JSON.stringify(NOT_SIGNED_IN)} account button; the user is signed in already.\n${await this.describe()}`);
-    await this.press('signIn()', `the ${JSON.stringify(NOT_SIGNED_IN)} account button`, account);
-    await this.press('signIn()', `the ${JSON.stringify(SIGN_IN)} menu item`, this.page.getByRole('menuitem', { name: SIGN_IN, exact: true }));
-    const dialog = this.page.getByRole('dialog', { name: SIGN_IN_DIALOG, exact: true });
-    await this.press('signIn()', 'the sign-in choice', dialog.getByRole('button', { name: SIGN_IN_CHOICE }).first());
-  }
-
-  async finishSignIn(): Promise<void> {
-    const dialog = this.page.getByRole('dialog', { name: SIGN_IN_DIALOG, exact: true });
-    const account = this.page.getByRole('button', { name: NOT_SIGNED_IN, exact: true });
-    await this.wait('the sign-in dialog to close and the account button to show the signed-in user', async () =>
-      !(await dialog.isVisible()) && (await account.count()) === 0 ? true : undefined,
-    );
-  }
-
   async sendFeedback(text: string, options: FeedbackOptions): Promise<void> {
     if (!(await this.idle())) {
       throw new Error(`sendFeedback() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
@@ -1670,9 +1820,13 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     return (await this.composer().getAttribute('aria-placeholder', { timeout: TIMEOUTS.wait })) === PLAN_PLACEHOLDER;
   }
 
-  private async armPlanMode(): Promise<void> {
+  private composerArea(): Locator {
     const add = this.page.getByRole('button', { name: ADD_MENU, exact: true });
-    const composerArea = this.composer().locator('xpath=ancestor::*').filter({ has: add }).last();
+    return this.composer().locator('xpath=ancestor::*').filter({ has: add }).last();
+  }
+
+  private async armPlanMode(): Promise<void> {
+    const composerArea = this.composerArea();
     await this.press('setPlanMode()', ADD_MENU, composerArea.getByRole('button', { name: ADD_MENU, exact: true }));
     await this.press('setPlanMode()', PLAN_PILL, composerArea.getByRole('menuitem', { name: PLAN_ITEM }));
   }
@@ -2293,6 +2447,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
 
   private async askShown(): Promise<Ask | undefined> {
     if (await this.approvalShown()) return 'approval';
+    if (await this.planReviewShown()) return 'plan';
     return (await this.questionShown()) ? 'question' : undefined;
   }
 
@@ -2300,6 +2455,35 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     const ask = await this.pendingAsk('an approval request');
     if (ask === undefined) throw new Error(`${verb} found no approval: the turn ended without asking for one.\n${await this.describe()}`);
     if (ask === 'question') throw new Error(`${verb} found no approval: ${QUESTION_PENDING}.\n${await this.describe()}`);
+    if (ask === 'plan') throw new Error(`${verb} found no approval: ${PLAN_REVIEW_PENDING}.\n${await this.describe()}`);
+  }
+
+  private async pendingPlanReview(verb: string): Promise<Locator> {
+    const ask = await this.pendingAsk('a plan review');
+    if (ask === undefined) throw new Error(`${verb} found no plan review: the turn ended without asking for one.\n${await this.describe()}`);
+    if (ask === 'question') throw new Error(`${verb} found no plan review: ${QUESTION_PENDING}.\n${await this.describe()}`);
+    if (ask === 'approval') throw new Error(`${verb} found no plan review: ${APPROVAL_PENDING}.\n${await this.describe()}`);
+    return this.planReviewCard();
+  }
+
+  private planReviewCard(): Locator {
+    return this.minimizeButton().locator('xpath=ancestor::*').filter({ has: this.rejectAndExitButton() }).last();
+  }
+
+  private rejectAndExitButton(): Locator {
+    return this.page.getByRole('button', { name: REJECT_AND_EXIT, exact: true });
+  }
+
+  private async planReviewShown(): Promise<boolean> {
+    const rejectAndExit = this.page.getByRole('button', { name: REJECT_AND_EXIT, exact: true, disabled: false });
+    return (await rejectAndExit.isVisible()) && (await this.page.getByText(PLAN_REVIEW_TITLE, { exact: true }).isVisible());
+  }
+
+  private async answerPlanReview(verb: string, button: Locator): Promise<void> {
+    const pressed = await button.elementHandle({ timeout: TIMEOUTS.wait });
+    if (pressed === null) throw new Error(`${verb} lost the plan review before it could answer it.\n${await this.describe()}`);
+    await pressed.click({ timeout: TIMEOUTS.wait });
+    await pressed.waitForElementState('hidden', { timeout: TIMEOUTS.server });
   }
 
   private async pendingQuestion(verb: string): Promise<Locator> {

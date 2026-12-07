@@ -1,4 +1,4 @@
-import type { AppModel, ThinkingLevel } from '../api/types';
+import { MANAGED_KIMI_CODE_PROVIDER_ID, type AppModel, type ThinkingLevel } from '../api/types';
 
 export type ThinkingAvailability = 'toggle' | 'always-on' | 'unsupported';
 
@@ -87,6 +87,19 @@ export function thinkingLevelToConfig(level: ThinkingLevel): {
   return { enabled: true, effort: level };
 }
 
+export function thinkingLevelToPersist(
+  model: (ModelThinkingInfo & Pick<AppModel, 'provider'>) | undefined,
+  level: ThinkingLevel,
+): ThinkingLevel {
+  if (model?.provider !== MANAGED_KIMI_CODE_PROVIDER_ID) return level;
+  const efforts = effortsOf(model);
+  const picked = efforts.indexOf(level);
+  if (picked < 0) return level;
+  const declared = model.defaultEffort === undefined ? -1 : efforts.indexOf(model.defaultEffort);
+  const ceiling = declared < 0 ? Math.floor(efforts.length / 2) : declared;
+  return picked >= ceiling ? efforts[ceiling]! : level;
+}
+
 export function thinkingLevelFromConfig(
   thinking: unknown,
   model: ModelThinkingInfo | undefined,
@@ -102,10 +115,9 @@ export function thinkingLevelForModelSwitch(
   model: ModelThinkingInfo | undefined,
   currentLevel: ThinkingLevel | undefined,
   isSwitch: boolean,
-  configThinking?: unknown,
 ): ThinkingLevel | undefined {
   if (!isSwitch || model === undefined) return currentLevel;
-  return thinkingLevelFromConfig(configThinking, model) ?? defaultThinkingLevelFor(model);
+  return defaultThinkingLevelFor(model);
 }
 
 let thinkingWriteSeq = 0;

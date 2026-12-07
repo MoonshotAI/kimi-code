@@ -1140,7 +1140,7 @@ testkitTest(
     expect(childLoop.baselineTools()).toEqual(parentBaseline);
     const childWire = childHandle.accessor.get(IWireService);
     await childWire.flush();
-    const childRecords = (await childWire.readRestoreChains()).journal;
+    const childRecords = childWire.readRestoreChains().journal;
     expect(childRecords.filter((record) => record.type === 'tools.settled')).toHaveLength(1);
     const childLoopRecords = childWire.readLoopChain().map(({ record }) => record);
     expect(restoreLoopJournal(childLoopRecords).input.profile?.tools).toEqual(parentBaseline);
@@ -2449,12 +2449,12 @@ testkitTest(
 );
 
 testkitTest(
-  'rejects quiescence while a normal or notify trigger is parked on a held idle loop',
+  'rejects quiescence for queued normal and unheld notify triggers while granting it for parked prompt-only notifications',
   async ({ agent, model }) => {
     await agent.restorePersisted();
     const loop = agent.get(IAgentLoopService);
     await loop.start();
-    model.script(say('queued reply'), say('after parked notify'));
+    model.script(say('queued reply'), say('after gated notify'), say('after parked notify'));
 
     const hold = loop.loop.tryAcquireHold('quiescence');
     expect(hold).toBeDefined();
@@ -2470,6 +2470,19 @@ testkitTest(
     await expect(loop.waitPrompt('p_held', 'settled')).resolves.toMatchObject({ state: 'completed' });
     expect(model.requests('main')).toHaveLength(1);
 
+    const gate = loop.loop.acquireGate()!;
+    loop.notify({
+      role: 'user',
+      content: [{ type: 'text', text: 'gated active notify' }],
+      attributes: { promptId: 'n_gated' },
+    });
+    await loop.loop.waitForIdle();
+    expect(loop.loop.state.held).toBe(false);
+    expect(loop.loop.tryAcquireHold('quiescence')).toBeUndefined();
+    gate.dispose();
+    await expect(loop.waitPrompt('n_gated', 'settled')).resolves.toMatchObject({ state: 'completed' });
+    expect(model.requests('main')).toHaveLength(2);
+
     loop.loop.recordNotification({
       role: 'user',
       content: [{ type: 'text', text: 'parked notify trigger' }],
@@ -2478,7 +2491,11 @@ testkitTest(
     await loop.loop.waitForIdle();
     expect(loop.loop.state.held).toBe(true);
     expect(loop.snapshot().hasPendingRequests).toBe(true);
-    expect(loop.loop.tryAcquireHold('quiescence')).toBeUndefined();
+    const parkedHold = loop.loop.tryAcquireHold('quiescence');
+    expect(parkedHold).toBeDefined();
+    parkedHold!.dispose();
+    expect(loop.loop.state.held).toBe(true);
+    expect(loop.loop.state.inbox.notify).toHaveLength(1);
 
     loop.notify({
       role: 'user',
@@ -2487,7 +2504,7 @@ testkitTest(
     });
     await expect(loop.waitPrompt('n_wake', 'settled')).resolves.toMatchObject({ state: 'completed' });
     await loop.settled();
-    expect(model.requests('main')).toHaveLength(2);
+    expect(model.requests('main')).toHaveLength(3);
     await agent.expectResumeMatches();
   },
 );

@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join, relative } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
 
 import {
@@ -178,7 +178,7 @@ async function attachFakeBoxEnvironment(client: SDKRpcClientV2, hostInfo: { home
     attach: async (host) => {
       const fake = new FakeEnvironment(
         { environmentId: 'fake-box', generation: 'fake-generation' },
-        { capabilities: ['fs', 'process'], host: hostInfo },
+        { capabilities: ['fs', 'process'], host: hostInfo, pathClass: process.platform === 'win32' ? 'win32' : 'posix' },
       );
       const environment = Object.assign(fake, {
         fs: new HostFileSystem(),
@@ -699,10 +699,10 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       const session = await harness.createSession({ workDir, environmentId: 'fake-box', additionalDirs: ['../shared'] });
       await session.close();
       const restored = await harness.resumeSession({ id: session.id, additionalDirs: ['../shared'] });
-      expect(restored.summary?.workDir).toBe(workDir);
-      expect(restored.summary?.additionalDirs).toContain(sharedDir);
+      expect(restored.summary?.workDir).toBe(slashPathOf(workDir));
+      expect(restored.summary?.additionalDirs).toContain(slashPathOf(sharedDir));
       expect(await restored.getEnvironment()).toMatchObject({ environmentId: 'fake-box', cwd: remoteDir });
-      expect(getLiveSessionById(client.engineAccessor, session.id)!.accessor.get(ISessionContext).cwd).toBe(workDir);
+      expect(getLiveSessionById(client.engineAccessor, session.id)!.accessor.get(ISessionContext).cwd).toBe(slashPathOf(workDir));
     } finally {
       await provider.dispose(); await harness.close();
     }
@@ -744,10 +744,10 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       main().accessor.get(IAgentLoopService).flushReminders();
       expect(changeMessages()).toHaveLength(1);
       const message = changeMessages()[0]!;
-      expect(message).toContain(`- ${remoteAgentsMd}\n`);
+      expect(message).toContain(`- ${slashPathOf(remoteAgentsMd)}\n`);
       expect(message).not.toContain('(deleted)');
-      expect(message).not.toContain(join(workDir, 'AGENTS.md'));
-      expect(message).not.toContain(remotePersonalAgentsMd);
+      expect(message).not.toContain(slashPathOf(join(workDir, 'AGENTS.md')));
+      expect(message).not.toContain(slashPathOf(remotePersonalAgentsMd));
     } finally {
       await provider.dispose(); await harness.close();
     }
@@ -3773,7 +3773,7 @@ describe('SDKRpcClientV2 workspace trust', () => {
           transport: 'stdio',
           command: 'root-cmd',
           args: ['--safe'],
-          cwd: '/tmp/root',
+          cwd: slashPathOf(resolve(workDir, '/tmp/root')),
           origin: await realpath(join(workDir, '.mcp.json')),
         },
       ]);
@@ -3819,7 +3819,7 @@ describe('SDKRpcClientV2 workspace trust', () => {
           transport: 'stdio',
           command: 'project-github',
           args: undefined,
-          cwd: workDir,
+          cwd: slashPathOf(workDir),
           origin: await realpath(join(workDir, '.mcp.json')),
         },
         {
@@ -3846,13 +3846,13 @@ describe('SDKRpcClientV2 workspace trust', () => {
       const info = await harness.getWorkspaceTrustInfo(workDir);
       expect(info).toEqual({
         trusted: false,
-        projectRoot: workDir,
+        projectRoot: slashPathOf(workDir),
         gatedMcpServers: [],
         gatedAdditionalDirs: [],
         additionalDirSources: [],
         warnings: expect.arrayContaining([
           'Could not inspect MCP configuration.',
-          expect.stringContaining(join(workDir, '.kimi-code', 'AGENTS.md')),
+          expect.stringContaining(slashPathOf(join(workDir, '.kimi-code', 'AGENTS.md'))),
         ]),
         instructionSources: {
           agentsMdPaths: [await realpath(join(workDir, 'AGENTS.md'))],
@@ -3907,14 +3907,14 @@ describe('SDKRpcClientV2 workspace trust', () => {
       expect(info.trusted).toBe(false);
       expect(info.gatedAdditionalDirs).toEqual([
         await realpath(outsideDir),
-        await realpath(outsideSkills),
+        slashPathOf(await realpath(outsideSkills)),
       ]);
       expect(info.instructionSources.agentsMdPaths).toEqual([
         await realpath(join(outsideDir, 'AGENTS.md')),
       ]);
       expect(info.additionalDirSources).toEqual([
         await realpath(join(workDir, '.kimi-code', 'local.toml')),
-        await realpath(outsideSkills),
+        slashPathOf(await realpath(outsideSkills)),
       ]);
       expect(info.instructionSources.paths).toEqual([
         await realpath(join(outsideDir, 'AGENTS.md')),

@@ -8,7 +8,6 @@ const specsWithPrefix = (...prefixes: string[]) =>
 
 const journeySpecs = ['**/desktop/e2e/*.spec.ts', '**/desktop/test/e2e/**/*.spec.ts'];
 const approvalsStateSpecs = [
-  'approval-plan-review.spec.ts',
   'agents-tasks-todos.spec.ts',
 ];
 const turnsTranscriptSpecs = [

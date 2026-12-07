@@ -3,6 +3,8 @@ export { callProblems, messageProblems } from '#/model/checks';
 export type { ChunkingOptions } from '#/model/chunking';
 export { createFakeModel, startFakeModel, type FakeModel, type FakeModelOptions, type RequestTarget } from '#/model/fake-model';
 export type { Hold } from '#/model/holds';
+export type { PlaybackSink } from '#/model/playback';
+export type { IncomingRequest } from '#/model/transport';
 export type { FileUpload, UploadState } from '#/model/uploads';
 export type { BuiltInLaneName, Lane, LaneMatcher, RoleOf } from '#/model/lanes';
 export type { CacheBreakOptions, CacheBreakPart, PromptCacheBreak, PromptCacheEntry, PromptDifferenceOptions, PromptRegion } from '#/model/prompt-cache';
@@ -57,6 +59,7 @@ export {
   updateGoal,
   waitFor,
   write,
+  writePlan,
   type AgentArgs,
   type AskUserQuestionArgs,
   type BashArgs,

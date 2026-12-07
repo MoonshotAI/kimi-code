@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 import type { createKimiDeviceId as createKimiDeviceIdFn } from '@moonshot-ai/kimi-code-oauth';
 import { normalize } from 'pathe';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { runShell } from '#/cli/run-shell';
 import type { WorktreeExitOutcome } from '#/tui/controllers/worktree-exit';
@@ -474,7 +474,7 @@ describe('runShell', () => {
     const output: string[] = [];
     const spies: { mockRestore(): void }[] = [];
     try {
-      await withEnv({ HOME: '/home/user' }, async () => {
+      await withEnv({ HOME: '/home/user', USERPROFILE: '/home/user' }, async () => {
         await runShell(minimalCliOptions, '1.2.3-test');
         const [tui] = mocks.kimiTuiConstructor.mock.calls[0]! as [
           { worktreeExit: { outcome?: WorktreeExitOutcome }; onExit: () => Promise<void> },
@@ -1343,6 +1343,11 @@ describe('runShell', () => {
   });
 
   it('records tui_mode_fallback when fullscreen is downgraded by tmux -CC control mode', async () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { configurable: true, value: 'linux' });
+    onTestFinished(() => {
+      Object.defineProperty(process, 'platform', platform);
+    });
     mocks.loadTuiConfig.mockResolvedValue({
       theme: 'dark',
       tuiMode: 'fullscreen',

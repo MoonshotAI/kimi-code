@@ -12,11 +12,102 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Detect desktop native changes
+    runs-on: ubuntu-latest
+    if: github.repository == 'MoonshotAI/kimi-code' && github.event.pull_request.head.repo.full_name == 'MoonshotAI/kimi-code'
+    outputs:
+      native_changed: ${{ steps.detect.outputs.native_changed }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          sparse-checkout: apps/desktop/native
+          sparse-checkout-cone-mode: true
+
+      - name: Check apps/desktop/native diff
+        id: detect
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          changed="false"
+          if ! git diff --quiet "$BASE_SHA" HEAD -- apps/desktop/native; then
+            changed="true"
+          else
+            git fetch --depth=1 origin 'refs/tags/kimi-code-desktop@*-canary.*:refs/tags/kimi-code-desktop@*-canary.*' || true
+            latest_canary_tag="$(git tag -l 'kimi-code-desktop@*-canary.*' --sort=-creatordate | head -n 1)"
+            if [ -n "$latest_canary_tag" ] && ! git diff --quiet "$latest_canary_tag" HEAD -- apps/desktop/native; then
+              changed="true"
+            fi
+          fi
+          echo "native_changed=$changed" >> "$GITHUB_OUTPUT"
+
+  native:
+    name: Build desktop native (${{ matrix.target }})
+    needs: changes
+    if: needs.changes.outputs.native_changed == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            target: darwin-arm64
+          - runner: windows-latest
+            target: win32-x64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Checkout native sources
+        uses: actions/checkout@v6
+        with:
+          sparse-checkout: apps/desktop/native
+          sparse-checkout-cone-mode: true
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+
+      - name: Compile native helpers
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          node apps/desktop/native/screenshot-window-list/build.mjs
+          STAGE_ROOT="$RUNNER_TEMP/native-stage/$TARGET"
+          mkdir -p "$STAGE_ROOT/screenshot-window-list"
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            node apps/desktop/native/clamshell-tool/build.mjs
+            mkdir -p "$STAGE_ROOT/clamshell-tool"
+            cp apps/desktop/native/screenshot-window-list/dist/screenshot-overlay.node "$STAGE_ROOT/screenshot-window-list/"
+            cp apps/desktop/native/screenshot-window-list/dist/screenshot-capture.node "$STAGE_ROOT/screenshot-window-list/"
+            cp apps/desktop/native/screenshot-window-list/dist/screenshot-window-list "$STAGE_ROOT/screenshot-window-list/"
+            cp apps/desktop/native/clamshell-tool/dist/clamshell-tool "$STAGE_ROOT/clamshell-tool/"
+          else
+            cp apps/desktop/native/screenshot-window-list/dist/screenshot-window-list.exe "$STAGE_ROOT/screenshot-window-list/"
+          fi
+
+      - name: Upload native artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-pr-preview-native-${{ matrix.target }}
+          path: ${{ runner.temp }}/native-stage/${{ matrix.target }}
+          if-no-files-found: error
+          retention-days: 1
+
   publish:
     name: Publish Kimi Code preview
     runs-on: ubuntu-latest
-    if: github.repository_owner == 'MoonshotAI' && github.event.pull_request.draft == false
-
+    needs: [changes, native]
+    if: >-
+      always() &&
+      github.repository == 'MoonshotAI/kimi-code' &&
+      github.event.pull_request.head.repo.full_name == 'MoonshotAI/kimi-code' &&
+      needs.changes.result == 'success' &&
+      (needs.native.result == 'success' || needs.native.result == 'skipped')
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -46,5 +137,49 @@ jobs:
       - name: Build Kimi Code package
         run: pnpm --filter @moonshot-ai/kimi-code run build
 
+      - name: Download desktop native artifacts
+        if: needs.changes.outputs.native_changed == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-pr-preview-native-*
+          path: ${{ runner.temp }}/desktop-native-raw
+
+      - name: Build and stage Desktop PR preview package
+        shell: bash
+        env:
+          GITHUB_REF_NAME: ${{ github.head_ref }}
+          KIMI_BUILD_COMMIT_SHA: ${{ github.event.pull_request.head.sha }}
+          KIMI_DESKTOP_PREVIEW_BUNDLE: '1'
+          KIMI_PR_NUMBER: ${{ github.event.pull_request.number }}
+          KIMI_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          KIMI_PR_HEAD_REF: ${{ github.head_ref }}
+          KIMI_PR_TITLE: ${{ github.event.pull_request.title }}
+          KIMI_PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          NATIVE_CHANGED: ${{ needs.changes.outputs.native_changed }}
+        run: |
+          set -euo pipefail
+          pnpm --filter kimi-code-app run build:renderer
+          pnpm --filter kimi-code-app exec tsdown
+          NATIVE_STAGE_ARGS=()
+          if [ "$NATIVE_CHANGED" = "true" ]; then
+            NORMALIZED_NATIVE="$RUNNER_TEMP/desktop-native"
+            mkdir -p "$NORMALIZED_NATIVE"
+            for dir in "$RUNNER_TEMP"/desktop-native-raw/desktop-pr-preview-native-*; do
+              target="${dir##*desktop-pr-preview-native-}"
+              cp -R "$dir" "$NORMALIZED_NATIVE/$target"
+            done
+            NATIVE_STAGE_ARGS=(--native-artifacts-dir "$NORMALIZED_NATIVE")
+          fi
+          node apps/desktop/scripts/stage-pr-preview-package.mjs \
+            --out-dir ./apps/desktop/dist-app/pr-preview-pkg \
+            "${NATIVE_STAGE_ARGS[@]}"
+
       - name: Publish pkg.pr.new preview
-        run: pnpm exec pkg-pr-new publish --bin --commentWithSha --packageManager=pnpm,npm --no-template './apps/kimi-code'
+        run: >-
+          pnpm exec pkg-pr-new publish
+          --bin
+          --commentWithSha
+          --packageManager=pnpm,npm
+          --no-template
+          './apps/kimi-code'
+          './apps/desktop/dist-app/pr-preview-pkg'
