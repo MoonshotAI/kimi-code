@@ -441,6 +441,7 @@ jobs:
           key: windows-bash-packages-${{ hashFiles('apps/desktop/build/windows-bash-packages.lock.json') }}
       - name: Prepare the Bash runtime that Desktop bundles on Windows
         if: ${{ matrix.surface == 'desktop' }}
+        timeout-minutes: 5
         run: pnpm --filter kimi-code-app run prepare:windows-bash
       - name: Install the browser the Web scenarios run in
         if: ${{ matrix.surface == 'web' }}
