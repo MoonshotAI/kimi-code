@@ -332,7 +332,7 @@ export async function readTowerStatusSummary(input: ReadTowerStatusInput): Promi
     `Concurrency: ${summaryConcurrency(status.concurrency)}`,
     ...(status.autoWakes?.paused === true
       ? [
-          `Auto-wake: PAUSED after ${String(status.autoWakes.limit)} consecutive tower wake turn(s) without user input — unread inbox stays on disk; any user message resets and resumes it`,
+          `Auto-wake: cooling down after ${String(status.autoWakes.limit)} wake turns without progress — retries automatically${status.autoWakes.resumeAt === undefined ? ' after cooldown' : ` around ${status.autoWakes.resumeAt}`}; acknowledging or advancing missions resumes immediately, and any user message resets immediately`,
         ]
       : []),
     'Recent activity:',
