@@ -622,7 +622,7 @@ class ScenarioSession {
       this.conversation.title ??= prompt;
       this.conversation.lastPrompt = prompt;
     }
-    if (verb === 'pasteImage') this.conversation.lastPrompt = String(args[1]);
+    if (verb === 'mention' || verb === 'attach' || verb === 'pasteImage') this.conversation.lastPrompt = String(args[1]);
     if (verb === 'undo') this.conversation.lastPrompt = undefined;
     if (verb === 'newSession' || verb === 'addWorkspace') {
       this.conversation = {};
