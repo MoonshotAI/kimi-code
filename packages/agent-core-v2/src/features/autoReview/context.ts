@@ -1,5 +1,5 @@
-import { createUserMessage, type ContentPart, type TextPart, type ToolCall } from '@moonshot-ai/core/llm/message';
-import { codePointBoundaryStart } from '#/_base/text/code-points';
+import { createUserMessage, type ContentPart, type TextPart, type ToolCall, type ToolMessage } from '@moonshot-ai/core/llm/message';
+import { codePointBoundaryStart, sliceOnCodePointBoundary } from '#/_base/text/code-points';
 import { isUserPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { analyzeBashReadOnly } from '#/agent/permissionPolicy/policies/bash-read-only';
@@ -46,8 +46,8 @@ export function buildReviewMessages(
   callDecisions?: ReviewCallDecisions,
   gitStatus?: ReviewGitStatus,
 ): ReturnType<typeof createUserMessage>[] {
-  const completedIds = new Set(
-    messages.flatMap((message) => (message.role === 'tool' ? [message.toolCallId] : [])),
+  const toolResults = new Map(
+    messages.flatMap((message) => (message.role === 'tool' ? [[message.toolCallId, message] as const] : [])),
   );
   return [createUserMessage(renderPrompt(REVIEW_REQUEST, {
     environment: sectionJson({ cwd }),
@@ -60,7 +60,7 @@ export function buildReviewMessages(
       ...inherited.map((entry) => ({ kind: 'instruction', ...entry })),
       ...messages.flatMap((message, index) => [
         ...authorizationEntry(message, index, messages).map((entry) => ({ kind: 'instruction', ...entry })),
-        ...actionEntries(message, completedIds, bashParser, callDecisions),
+        ...actionEntries(message, toolResults, bashParser, callDecisions),
       ]),
     ]),
     pending_action: sectionJson({
@@ -138,34 +138,87 @@ function authorizationRole(
 
 function actionEntries(
   message: ContextMessage,
-  completedIds: ReadonlySet<string>,
+  toolResults: ReadonlyMap<string, ToolMessage>,
   bashParser: IBashParserService,
   callDecisions: ReviewCallDecisions | undefined,
 ): unknown[] {
   if (message.role !== 'assistant') return [];
-  return message.toolCalls
-    .filter(
-      (call) =>
-        completedIds.has(call.id) &&
-        (callDecisions?.[call.id] !== undefined || !needsNoApproval(call, bashParser)),
-    )
-    .map((call) => {
-      const entry = callDecisions?.[call.id];
-      return {
-        kind: 'tool-call',
-        role: 'fact',
-        id: call.id,
-        name: call.name,
-        arguments: call.arguments ?? '',
-        ...(entry === undefined
-          ? {}
-          : {
-              outcome: entry.decision,
-              ...(entry.scope === undefined ? {} : { scope: entry.scope }),
-              ...(entry.feedback === undefined ? {} : { feedback: entry.feedback }),
-            }),
-      };
-    });
+  return message.toolCalls.flatMap((call) => {
+    const result = toolResults.get(call.id);
+    if (result === undefined) return [];
+    if (call.name === 'AskUserQuestion') {
+      const entry = answeredQuestionEntry(call, result);
+      return entry === undefined ? [] : [entry];
+    }
+    if (callDecisions?.[call.id] === undefined && needsNoApproval(call, bashParser)) return [];
+    const entry = callDecisions?.[call.id];
+    return [{
+      kind: 'tool-call',
+      role: 'fact',
+      id: call.id,
+      name: call.name,
+      arguments: call.arguments ?? '',
+      ...(entry === undefined
+        ? {}
+        : {
+            outcome: entry.decision,
+            ...(entry.scope === undefined ? {} : { scope: entry.scope }),
+            ...(entry.feedback === undefined ? {} : { feedback: entry.feedback }),
+          }),
+    }];
+  });
+}
+
+function answeredQuestionEntry(call: ToolCall, result: ToolMessage): unknown {
+  if (result.attributes?.isError === true || call.arguments === null) return undefined;
+  let args: unknown;
+  let output: unknown;
+  try {
+    args = JSON.parse(call.arguments);
+    const text = result.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
+    output = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  if (typeof output !== 'object' || output === null) return undefined;
+  const answers = (output as { readonly answers?: unknown }).answers;
+  if (typeof answers !== 'object' || answers === null || Array.isArray(answers)) return undefined;
+  const answerMap = answers as Readonly<Record<string, unknown>>;
+  const questions = typeof args === 'object' && args !== null
+    ? (args as { readonly questions?: unknown }).questions
+    : undefined;
+  if (!Array.isArray(questions)) return undefined;
+  const answered = questions.flatMap((question) => {
+    if (typeof question !== 'object' || question === null) return [];
+    const item = question as {
+      readonly question?: unknown;
+      readonly options?: unknown;
+    };
+    if (typeof item.question !== 'string' || !Object.hasOwn(answerMap, item.question)) return [];
+    const answer = answerMap[item.question];
+    if (typeof answer !== 'string' && answer !== true) return [];
+    const options = Array.isArray(item.options)
+      ? item.options.flatMap((option) => {
+          if (typeof option !== 'object' || option === null) return [];
+          const { label, description } = option as { readonly label?: unknown; readonly description?: unknown };
+          if (typeof label !== 'string') return [];
+          return [{
+            label: sliceOnCodePointBoundary(label, 200),
+            ...(typeof description === 'string' && description.length > 0
+              ? { description: sliceOnCodePointBoundary(description, 500) }
+              : {}),
+          }];
+        })
+      : [];
+    return [{
+      question: sliceOnCodePointBoundary(item.question, 1000),
+      options,
+      answer: typeof answer === 'string' ? sliceOnCodePointBoundary(answer, 1000) : answer,
+    }];
+  });
+  return answered.length === 0
+    ? undefined
+    : { kind: 'question', role: 'human-instruction', questions: answered };
 }
 
 function needsNoApproval(call: ToolCall, bashParser: IBashParserService): boolean {
