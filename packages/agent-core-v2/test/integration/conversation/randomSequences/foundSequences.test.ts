@@ -222,6 +222,50 @@ const FOUND: readonly { readonly finding: string; readonly sequence: SavedSequen
       ],
     },
   },
+  {
+    finding: 'the retry of a compaction the provider rejects as too long still carries the reminders an undo left behind, the known bug, so they stay excused until a compaction goes through',
+    sequence: {
+      config: { provider: 'kimi', images: false, thinking: true, smallWindow: false, toolLoading: true, hooks: true },
+      commands: [
+        { type: 'PlanModeCommand', fields: {} },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [['text+noNote'], ['guarded:blocked']], thinking: false, answers: [], retry: { step: 0, cause: 'stream error' } }, kind: 'skill' } },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, kind: 'prompt' } },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [], retry: { step: 0, cause: 'stream error' } }, kind: 'prompt' } },
+        { type: 'UndoCommand', fields: {} },
+        { type: 'UndoCommand', fields: {} },
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, hold: { interruption: 'steer', step: 0, partial: false } } },
+        { type: 'CompactCommand', fields: { rejected: true } },
+      ],
+    },
+  },
+  {
+    finding: 'a compaction compares with the last main request of its model, so after it the thinking level that request had keeps the prompt cache',
+    sequence: {
+      config: { provider: 'anthropic', images: false, thinking: true, smallWindow: false, toolLoading: false, hooks: true },
+      commands: [
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, kind: 'prompt' } },
+        { type: 'ModelCommand', fields: {} },
+        { type: 'ThinkingCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] } } },
+        { type: 'ModelCommand', fields: {} },
+        { type: 'CompactCommand', fields: { rejected: false } },
+        { type: 'ThinkingCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] } } },
+      ],
+    },
+  },
+  {
+    finding: 'a prompt after that compaction, at the thinking level the compaction got, breaks the header against the same request the same way, so the break is declared once',
+    sequence: {
+      config: { provider: 'anthropic', images: false, thinking: true, smallWindow: false, toolLoading: false, hooks: true },
+      commands: [
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, kind: 'prompt' } },
+        { type: 'ModelCommand', fields: {} },
+        { type: 'ThinkingCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] } } },
+        { type: 'ModelCommand', fields: {} },
+        { type: 'CompactCommand', fields: { rejected: false } },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, kind: 'prompt' } },
+      ],
+    },
+  },
 ];
 
 describe('sequences that nightly exploration found keep the prompt cache', () => {

@@ -111,6 +111,11 @@ interface PendingBreak {
   readonly goneWithTurn?: string;
 }
 
+interface ThinkingLevelFrom {
+  readonly request: number;
+  readonly level: string;
+}
+
 interface GoogleContents {
   readonly contents?: readonly { readonly parts?: readonly { readonly functionResponse?: { readonly id?: string } }[] }[];
 }
@@ -501,7 +506,8 @@ export class Conversation {
   private stopAnswers = 0;
   private pendingBreaks: PendingBreak[] = [];
   readonly planFiles = new Set<string>();
-  private readonly thinkingSent = new Map<string, string>();
+  private readonly thinkingLevels: ThinkingLevelFrom[] = [];
+  private readonly declaredThinkingBreaks = new Map<number, Set<string>>();
   private readonly turnsSettlingTools: boolean[] = [];
   private settledToolsUndone = false;
 
@@ -797,8 +803,8 @@ export class Conversation {
     const model = this.loop().getModel();
     const baseline = this.lastMainRequest(model);
     const thinking = this.loop().bindingSnapshot().thinkingLevel;
-    const sentThinking = this.thinkingSent.get(model);
-    this.thinkingSent.set(model, thinking);
+    this.thinkingLevels.push({ request: this.model.requests().length, level: thinking });
+    const thinkingBreak = baseline === undefined ? undefined : this.thinkingBreakFrom(baseline.index, thinking);
     const due: { readonly pending: PendingBreak; readonly position: number }[] = [];
     this.pendingBreaks = this.pendingBreaks.filter((pending) => {
       if (pending.part === 'history' && this.compactedSince(pending.since)) {
@@ -814,8 +820,8 @@ export class Conversation {
     });
     for (const { pending } of due) pending.declaredFor.add(model);
     const earliest = due.find(({ pending }) => pending.part === 'header')?.pending ?? due.toSorted((left, right) => left.position - right.position)[0]?.pending;
-    if (baseline !== undefined && sentThinking !== undefined && sentThinking !== thinking) {
-      this.model.expectCacheBreak(`the thinking level is part of the request parameters, and ${model} last got ${sentThinking}`, { at: 'header' });
+    if (thinkingBreak !== undefined) {
+      this.model.expectCacheBreak(`the thinking level is part of the request parameters, and ${model} last got ${thinkingBreak}`, { at: 'header' });
     } else if (earliest !== undefined && (earliest.part === 'header' || !dropsOldest)) {
       this.model.expectCacheBreak(earliest.reason, { at: earliest.part, ...(earliest.kept === undefined ? {} : { keepsBefore: earliest.kept }) });
     } else if (dropsOldest && baseline !== undefined) {
@@ -825,6 +831,15 @@ export class Conversation {
         this.model.expectCacheBreak('the provider rejected the compaction as too long, and the retry leaves out the oldest messages', { at: 'history' });
       }
     }
+  }
+
+  private thinkingBreakFrom(baseline: number, thinking: string): string | undefined {
+    const sent = this.thinkingLevels.findLast((recorded) => recorded.request <= baseline)?.level;
+    if (sent === undefined || sent === thinking) return undefined;
+    const declared = this.declaredThinkingBreaks.get(baseline) ?? new Set<string>();
+    if (declared.has(thinking)) return undefined;
+    this.declaredThinkingBreaks.set(baseline, declared.add(thinking));
+    return sent;
   }
 
   private lastMainRequest(model: string): ModelRequest | undefined {
@@ -917,13 +932,17 @@ export class Conversation {
       for (const problem of messageProblems(request.view.messages)) {
         if (!this.leftBehindByUndo(request, problem)) problems.push(`request #${String(request.index)} (${request.lane}): ${problem}`);
       }
-      if (request.lane === 'compaction') {
+      if (request.lane === 'compaction' && !this.rejected(request.index)) {
         this.keptReminders.clear();
         this.reportedLeftovers.clear();
       }
     }
     this.requestsChecked = requests.length;
     return problems;
+  }
+
+  private rejected(request: number): boolean {
+    return this.model.promptCache().some((entry) => entry.request === request && entry.rejected);
   }
 
   private breakpointProblems(): readonly string[] {
