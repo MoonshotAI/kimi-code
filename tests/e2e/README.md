@@ -55,6 +55,7 @@
 | [`sessions/`](scenarios/sessions/README.md) | 对一个会话的操作不影响其他会话 |
 | [`shell/`](scenarios/shell/README.md) | 命令只跑一次、输出和退出码交给模型，后台命令跑完会报告 |
 | [`sidebar/`](scenarios/sidebar/README.md) | 侧栏整理换了 Web 地址也还在 |
+| [`terminal-panel/`](scenarios/terminal-panel/README.md) | Desktop 终端面板里的命令在工作区里跑，关掉还在跑程序的终端前先问，引用进消息的终端输出送到模型 |
 | [`terminal/`](scenarios/terminal/README.md) | TUI 退出后用户的终端正常 |
 | [`todos/`](scenarios/todos/README.md) | agent 记下的待办清单在各面上跟着更新，重启、撤销之后对得上，新会话里没有旧清单 |
 | [`turn/`](scenarios/turn/README.md) | 回合进行中的停止、排队、插话，以及产品自己开的回合 |

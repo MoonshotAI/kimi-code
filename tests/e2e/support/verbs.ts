@@ -103,6 +103,11 @@ const NO_ADD_DIR = {
 const ONLY_THE_DOCK_HAS_WORK_PILLS = 'Only Desktop and Web show background task pills above the message input; the terminal UI lists tasks elsewhere and an ACP editor draws its own input.';
 const NO_PLAN_FEEDBACK_OVER_ACP = 'ACP permission options carry only an option id, so an editor can choose Revise on a plan review but cannot send what to change.';
 const NO_REJECT_AND_EXIT_IN_THE_TERMINAL = "Product gap: the terminal UI's plan review offers Approve, Reject and Revise; its Reject keeps plan mode on, and it has no Reject and Exit.";
+const ONLY_DESKTOP_HAS_A_TERMINAL_PANEL = {
+  tui: 'The terminal UI runs inside a terminal and has no terminal panel; its ! shell mode runs one command into the conversation instead.',
+  acp: 'An ACP editor brings its own terminal; ACP has no request that opens a terminal panel in the agent.',
+  web: 'The web UI has no terminal panel: it opens a shell only through the Desktop bridge.',
+};
 const ONLY_DESKTOP_HAS_A_BROWSER = 'Only the Desktop app has a built-in browser that agents control, and only its settings have a Browser page that turns that control off.';
 const SERVER_STOPS_APART_ONLY_ON_THE_WEB = {
   tui: 'The terminal UI runs the engine in its own process; stopping it closes the conversation too.',
@@ -227,6 +232,10 @@ export const VERBS = {
   setBrowserControl: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_BROWSER, checksInterface: false },
   takeOverBrowser: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_BROWSER, checksInterface: false },
   answerUpload: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_BROWSER, checksInterface: false },
+  runInTerminal: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_TERMINAL_PANEL, checksInterface: false },
+  expectTerminal: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_TERMINAL_PANEL, checksInterface: true },
+  closeTerminal: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_TERMINAL_PANEL, checksInterface: false },
+  quoteTerminalOutput: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_TERMINAL_PANEL, checksInterface: false },
   setPlanMode: { on: SURFACES, checksInterface: false },
   btw: { on: ['tui', 'desktop', 'web'], absentBecause: NO_SIDE_QUESTION_OVER_ACP, checksInterface: false },
   startGoal: { on: ['tui', 'desktop', 'web'], absentBecause: NO_GOAL_OVER_ACP, checksInterface: false },
@@ -451,6 +460,8 @@ export type PlanModeState = 'on' | 'off';
 export type GoalAction = 'pause' | 'resume' | 'cancel';
 export type GoalState = 'active' | 'paused' | 'blocked' | 'none';
 
+export type TerminalCloseAnswer = 'cancel' | 'terminate';
+
 export type { TodoItem };
 
 export type TodoStatus = TodoItem['status'];
@@ -557,6 +568,10 @@ interface VerbSignatures {
   setBrowserControl(state: BrowserControl): Promise<void>;
   takeOverBrowser(): Promise<void>;
   answerUpload(choice: 'allow' | 'deny', file: string): Promise<void>;
+  runInTerminal(command: string): Promise<void>;
+  expectTerminal(line: string): Promise<void>;
+  closeTerminal(answer?: TerminalCloseAnswer): Promise<void>;
+  quoteTerminalOutput(line: string, text: string): Promise<void>;
   setPlanMode(state: PlanModeState): Promise<void>;
   btw(question: string, reply: string): Promise<void>;
   startGoal(objective: string): Promise<void>;

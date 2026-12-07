@@ -26,6 +26,7 @@ import {
   type WaitExpectation,
   type WaitOutcome,
   type TaskStatus,
+  type TerminalCloseAnswer,
   type TodoItem,
   type ApprovalToolName,
   type ApproveOptions,
@@ -209,6 +210,17 @@ const MODEL_SUFFIX = ' · ';
 const CLOSE_SETTINGS = 'Close (Esc)';
 const BROWSER_SETTINGS = 'Browser';
 const AGENT_BROWSER_CONTROL = 'Let agents control the built-in browser';
+const TERMINAL_PANEL = 'Terminal';
+const OPEN_TERMINAL = 'Open terminal';
+const NEW_TERMINAL = 'New terminal';
+const CLOSE_TERMINAL = 'Close terminal';
+const CLOSE_RUNNING_TERMINALS = 'Close running terminals?';
+const TERMINAL_CLOSE_CHOICES: { readonly [A in TerminalCloseAnswer]: string } = { cancel: 'Cancel', terminate: 'Terminate and close' };
+const ADD_TO_CHAT = 'Add to chat';
+const ABOUT_SETTINGS = 'About';
+const TERMINAL_SCREEN_READER = 'Terminal screen reader support';
+const TERMINAL_SCREEN = '.terminal-host:visible';
+const SHELL_PROMPT = /[$#%>]$/;
 const PLAN_PLACEHOLDER = 'What should the agent plan for?';
 const ADD_MENU = 'Add';
 const PLAN_ITEM = /^Plan/;
@@ -451,6 +463,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   private readonly menus: MenuPage;
   private recalled: string | undefined;
   private steered: string[] = [];
+  private terminalReadable = false;
   private reports: BackgroundReports | undefined;
   private readonly kimi: RendererSignIn | undefined;
 
@@ -2155,6 +2168,115 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     const toolbar = await this.browserPrompt(pages, 'browser-control', 'toolbar', 'Agent is in control', 'takeOverBrowser(): the agent is not in control; no toolbar is shown');
     await toolbar.getByRole('button', { name: 'Take over', exact: true }).click({ timeout: TIMEOUTS.wait });
     await toolbar.waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
+  }
+
+  async runInTerminal(command: string): Promise<void> {
+    const verb = 'runInTerminal()';
+    await this.openTerminal(verb);
+    const prompted = async (): Promise<boolean> => SHELL_PROMPT.test((await this.terminalLines()).findLast((line) => line !== '') ?? '');
+    try {
+      await until('the shell in the terminal panel to show its prompt', async () => ((await prompted()) ? true : undefined), { timeoutMs: TIMEOUTS.server });
+    } catch (cause) {
+      if (!(cause instanceof WaitTimeoutError)) throw cause;
+      throw new Error(`${verb} found no shell prompt in the terminal panel, so a program may still be running there. The terminal shows:\n${(await this.terminalLines()).join('\n')}\n${await this.describe()}`, { cause });
+    }
+    await this.press(verb, 'the terminal screen', this.terminalPanel().locator(TERMINAL_SCREEN));
+    await this.page.keyboard.type(command);
+    await this.page.keyboard.press('Enter');
+    const typed = command.replace(/\s/g, '');
+    await this.wait(`the terminal to echo ${JSON.stringify(command)}`, async () => ((await this.terminalLines()).join('').replace(/\s/g, '').includes(typed) ? true : undefined));
+  }
+
+  async expectTerminal(line: string): Promise<void> {
+    if (!(await this.terminalPanel().isVisible())) throw new Error(`expectTerminal() needs an open terminal panel, but the conversation shows none; run a command with runInTerminal() first.\n${await this.describe()}`);
+    try {
+      await until(`the terminal panel to show the line ${JSON.stringify(line)}`, async () => ((await this.terminalLines()).includes(line) ? true : undefined), { timeoutMs: TIMEOUTS.wait });
+    } catch (cause) {
+      if (!(cause instanceof WaitTimeoutError)) throw cause;
+      throw new Error(`expectTerminal() found no line ${JSON.stringify(line)} in the terminal panel. It shows:\n${(await this.terminalLines()).join('\n')}\n${await this.describe()}`, { cause });
+    }
+  }
+
+  async closeTerminal(answer?: TerminalCloseAnswer): Promise<void> {
+    const verb = `closeTerminal(${answer === undefined ? '' : JSON.stringify(answer)})`;
+    const panel = this.terminalPanel();
+    if (!(await panel.isVisible())) throw new Error(`${verb} needs an open terminal panel, but the conversation shows none.\n${await this.describe()}`);
+    const tabs = panel.getByRole('tablist').getByRole('tab');
+    const count = await tabs.count();
+    const selected = (await attributesOf(tabs, 'aria-selected')).indexOf('true');
+    if (selected < 0) throw new Error(`${verb} found no selected tab among the ${count} terminal tab(s).\n${await this.describe()}`);
+    await this.press(verb, CLOSE_TERMINAL, panel.getByRole('button', { name: CLOSE_TERMINAL, exact: true }).nth(selected));
+    const dialog = this.page.getByRole('alertdialog').or(this.page.getByRole('dialog')).filter({ hasText: CLOSE_RUNNING_TERMINALS });
+    const closed = async (): Promise<boolean> => !(await panel.isVisible()) || (await tabs.count()) < count;
+    const outcome = await this.wait('the terminal tab to close or the product to ask first', async () => ((await dialog.isVisible()) ? 'asked' : (await closed()) ? 'closed' : undefined));
+    if (answer === undefined) {
+      if (outcome === 'closed') return;
+      await this.press(verb, TERMINAL_CLOSE_CHOICES.cancel, dialog.getByRole('button', { name: TERMINAL_CLOSE_CHOICES.cancel, exact: true }));
+      throw new Error(`${verb} found a program running in the terminal: the product asks ${JSON.stringify(CLOSE_RUNNING_TERMINALS)}. Pass 'cancel' or 'terminate' to answer it.\n${await this.describe()}`);
+    }
+    if (outcome === 'closed') throw new Error(`${verb} expected the product to ask before it closes a terminal that runs a program, but it closed the tab without asking.\n${await this.describe()}`);
+    await this.press(verb, TERMINAL_CLOSE_CHOICES[answer], dialog.getByRole('button', { name: TERMINAL_CLOSE_CHOICES[answer], exact: true }));
+    await this.wait(`the ${JSON.stringify(CLOSE_RUNNING_TERMINALS)} dialog to close`, async () => ((await dialog.isVisible()) ? undefined : true));
+    if (answer === 'terminate') {
+      await this.wait('the terminal tab to close', async () => ((await closed()) ? true : undefined));
+      return;
+    }
+    if (await closed()) throw new Error(`${verb} pressed ${JSON.stringify(TERMINAL_CLOSE_CHOICES.cancel)}, but the terminal tab closed anyway.\n${await this.describe()}`);
+  }
+
+  async quoteTerminalOutput(line: string, text: string): Promise<void> {
+    const verb = 'quoteTerminalOutput()';
+    if (!(await this.idle())) throw new Error(`${verb} needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    await this.assertEmptyInput(verb);
+    const row = this.terminalRows().filter({ hasText: new RegExp(`^\\s*${line.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`) }).last();
+    if ((await row.count()) === 0) throw new Error(`${verb} found no line ${JSON.stringify(line)} in the terminal panel. It shows:\n${(await this.terminalLines()).join('\n')}\n${await this.describe()}`);
+    const box = await row.boundingBox();
+    if (box === null) throw new Error(`${verb} found the line ${JSON.stringify(line)}, but it is not on the screen.\n${await this.describe()}`);
+    await this.page.mouse.click(box.x + 4, box.y + box.height / 2, { clickCount: 3 });
+    await this.press(verb, ADD_TO_CHAT, this.page.getByRole('menuitem', { name: ADD_TO_CHAT, exact: true }));
+    const label = await this.wait(`the message input to hold the quote of ${JSON.stringify(line)}`, async () => {
+      const held = await this.composerText();
+      return held === line || (held.endsWith('…') && line.startsWith(held.slice(0, -1))) ? held : undefined;
+    });
+    const before = await this.conversationSize();
+    await this.press(verb, 'the message input', this.composer());
+    await this.page.keyboard.press('End');
+    await this.page.keyboard.type(text);
+    await this.enter(`${label} ${text}`, before);
+    this.steered = [];
+  }
+
+  private async openTerminal(verb: string): Promise<void> {
+    if (!this.terminalReadable) {
+      const settings = await this.openSettings(verb, ABOUT_SETTINGS);
+      const toggle = settings.getByRole('switch', { name: TERMINAL_SCREEN_READER, exact: true });
+      if ((await toggle.getAttribute('aria-checked')) !== 'true') {
+        await this.press(verb, `the ${JSON.stringify(TERMINAL_SCREEN_READER)} switch`, toggle);
+        await this.wait(`${JSON.stringify(TERMINAL_SCREEN_READER)} to turn on`, async () => ((await toggle.getAttribute('aria-checked')) === 'true' ? true : undefined));
+      }
+      await this.closeSettings(verb, settings);
+      this.terminalReadable = true;
+    }
+    const tabs = this.terminalPanel().getByRole('tablist').getByRole('tab');
+    if (!(await this.terminalPanel().isVisible())) {
+      await this.press(verb, OPEN_TERMINAL, this.page.getByRole('button', { name: OPEN_TERMINAL, exact: true }));
+      await this.wait('the terminal panel to open', async () => ((await this.terminalPanel().isVisible()) ? true : undefined));
+    }
+    if ((await tabs.count()) > 0) return;
+    await this.press(verb, NEW_TERMINAL, this.terminalPanel().getByRole('button', { name: NEW_TERMINAL, exact: true }));
+    await this.wait('a terminal tab to open', async () => ((await tabs.count()) > 0 ? true : undefined));
+  }
+
+  private terminalPanel(): Locator {
+    return this.page.getByRole('region', { name: TERMINAL_PANEL, exact: true });
+  }
+
+  private terminalRows(): Locator {
+    return this.terminalPanel().locator(TERMINAL_SCREEN).getByRole('list').getByRole('listitem');
+  }
+
+  private async terminalLines(): Promise<string[]> {
+    return (await this.terminalRows().allTextContents()).map((row) => row.replace(/\u00a0/g, ' ').trim());
   }
 
   async answerUpload(pages: () => readonly Page[], choice: 'allow' | 'deny', file: string): Promise<void> {
