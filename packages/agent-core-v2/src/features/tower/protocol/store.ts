@@ -8,12 +8,13 @@ import {
   readFile,
   readdir,
   realpath,
-  rename,
   rm,
   stat,
   writeFile,
 } from 'node:fs/promises';
 import { basename, dirname, join, posix, relative, resolve } from 'node:path';
+
+import { replaceFile } from '@moonshot-ai/core/utils/fs';
 
 import picomatch from 'picomatch';
 
@@ -968,7 +969,7 @@ export class TowerStore {
     const tmp = `${file}.tmp-${String(process.pid)}-${randomUUID()}`;
     try {
       await writeFile(tmp, `${JSON.stringify(state, null, 2)}\n`, 'utf8');
-      await rename(tmp, file);
+      await replaceFile(tmp, file);
     } catch (error) {
       await rm(tmp, { force: true });
       throw error;

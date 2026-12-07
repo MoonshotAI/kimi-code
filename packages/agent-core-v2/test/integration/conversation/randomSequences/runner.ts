@@ -136,6 +136,7 @@ export const THINKING_LEVEL = 'high';
 const IMAGE_PART: ContentPart = { type: 'image_url', imageUrl: { url: `data:image/png;base64,${ONE_PIXEL_PNG_BASE64}` } };
 
 const TURN_MARKER = /\[turn (\d+)\]/;
+const TURN_MARKERS = new RegExp(TURN_MARKER.source, 'g');
 const TASK_NOTICE = /<notification [^>]*category="task"/;
 const COMPACTION_INSTRUCTION = renderCompactionInstruction({});
 const DUPLICATE_MESSAGE = /^messages\[(\d+)\] \(user\) duplicates the previous user message$/;
@@ -303,8 +304,8 @@ export function turnOfRequest(facts: Pick<RequestFacts, 'metadata' | 'view'>): n
   for (let index = facts.view.messages.length - 1; index >= 0; index -= 1) {
     const message = facts.view.messages[index];
     if (message?.role !== 'user') continue;
-    const match = TURN_MARKER.exec(withoutReminders(message.text));
-    if (match !== null) return Number(match[1]);
+    const marker = [...withoutReminders(message.text).matchAll(TURN_MARKERS)].at(-1);
+    if (marker !== undefined) return Number(marker[1]);
   }
   return undefined;
 }

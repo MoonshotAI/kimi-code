@@ -152,6 +152,31 @@ const FOUND: readonly { readonly finding: string; readonly sequence: SavedSequen
       ],
     },
   },
+  {
+    finding: 'resending an undone skill turn compacts the history first, and the redo request carries the kept prompts, the steer and the skill arguments in one user message whose last turn marker is the redo',
+    sequence: {
+      config: { provider: 'anthropic', images: true, thinking: false, smallWindow: true, toolLoading: false, hooks: true },
+      commands: [
+        { type: 'PlanModeCommand', fields: {} },
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, hold: { interruption: 'steer', step: 0, partial: false } } },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, kind: 'skill' } },
+        { type: 'UndoResubmitCommand', fields: {} },
+      ],
+    },
+  },
+  {
+    finding: 'resending an undone third turn compacts the history first, and the redo request carries the prompts of all three turns in one user message whose last turn marker is the redo',
+    sequence: {
+      config: { provider: 'anthropic', images: false, thinking: true, smallWindow: true, toolLoading: true, hooks: true },
+      commands: [
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [['timed:text+noNote', 'text+noNote'], ['text+noNote', 'text+noNote']], thinking: false, answers: ['reject with feedback', 'reject', 'reject', 'reject with feedback'] }, hold: { interruption: 'background task', step: 0, partial: false } } },
+        { type: 'PlanModeCommand', fields: {} },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, kind: 'prompt' } },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, kind: 'prompt' } },
+        { type: 'UndoResubmitCommand', fields: {} },
+      ],
+    },
+  },
 ];
 
 describe('sequences that nightly exploration found keep the prompt cache', () => {
