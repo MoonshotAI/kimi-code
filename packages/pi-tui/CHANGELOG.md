@@ -1,5 +1,21 @@
 # @moonshot-ai/pi-tui
 
+## 0.88.0
+
+### Minor Changes
+
+- [#5466](https://github.com/MoonshotAI/kimi-code/pull/5466) [`2bb9a98`](https://github.com/MoonshotAI/kimi-code/commit/2bb9a98f48566416bf0f6e68549b1e34c94b8bee) Thanks [@Grapedge](https://github.com/Grapedge)! - Default alternate-screen transcript search to `Ctrl+F` with `↑`/`↓` navigation, and add programmatic search opening.
+
+- [#5588](https://github.com/MoonshotAI/kimi-code/pull/5588) [`87058b9`](https://github.com/MoonshotAI/kimi-code/commit/87058b9085560b5d165d53a55ce6e938a134d2d4) Thanks [@Grapedge](https://github.com/Grapedge)! - Replace the positional padding and background container constructor with an options-based bordered container that participates in fullscreen viewport layout, notify callers on scroll position updates, stop contained wheel scrolling from leaking to the primary viewport, and tolerate single-column horizontal drift on clicks.
+
+- [#5571](https://github.com/MoonshotAI/kimi-code/pull/5571) [`9f18936`](https://github.com/MoonshotAI/kimi-code/commit/9f1893628c15df2c5969cbd1b774e1cc671b0c6e) Thanks [@Grapedge](https://github.com/Grapedge)! - Add OSC 7577 program resume formatting and token extraction utilities.
+
+- [#5462](https://github.com/MoonshotAI/kimi-code/pull/5462) [`79dc02a`](https://github.com/MoonshotAI/kimi-code/commit/79dc02a98f66ca8c4ddc2fedb63f103e26d04401) Thanks [@Grapedge](https://github.com/Grapedge)! - Sync with upstream v1.6.1 plus main commit `b882d08f3` (2026-11-25): return read-only line arrays from component rendering and reuse cached layout output on scroll-only fullscreen frames, add a required SIGTSTP suspend-signal hook method to the TUI interface (implemented on the base TUI class), add viewport input capture for focused non-overlay components such as selection lists and visible autocomplete menus, strip OSC 133 prompt markers in regular mode so terminal program status stays active, omit OSC 8 hyperlink wrappers for URLs longer than 8,192 UTF-16 units, expand fullscreen double-click word joiners to match iTerm2 defaults, add block-level markdown render caching, strip HTML comments, and fall back to raw source when rendered display math exceeds content width, rank contiguous fuzzy matches ahead of earlier scattered matches, preserve Kitty images across fullscreen redraws and hide images under overlays, deduplicate non-consecutive editor history entries, keep Enter from submitting inside path and argument completion menus, support Kitty F1–F12 keys and `ESC+CR` Shift+Enter, and skip duplicate synthetic right-click paste in Tabby on Windows while retaining all local patches.
+
+### Patch Changes
+
+- [#5292](https://github.com/MoonshotAI/kimi-code/pull/5292) [`8286e8f`](https://github.com/MoonshotAI/kimi-code/commit/8286e8f626bf56d5d56adec1e76f8a1cfb698b73) Thanks [@Grapedge](https://github.com/Grapedge)! - Allow clearing the terminal editor's input history.
+
 ## 0.87.0
 
 ### Minor Changes
