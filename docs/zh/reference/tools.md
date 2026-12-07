@@ -262,7 +262,7 @@ GitHub 工具直连 GitHub REST API，Agent 因此可以开 PR、读 diff、整�
 
 下面「只读」表里的工具全部自动放行，和 `Read`、`FetchURL` 一样；「写入」表里的工具除自动模式外都需要你审批，包括那些只添加一条评论的工具。
 
-**只读** —— 22 个工具，自动放行：
+**只读** —— 26 个工具，自动放行：
 
 | 工具 | 说明 |
 | --- | --- |
@@ -284,6 +284,10 @@ GitHub 工具直连 GitHub REST API，Agent 因此可以开 PR、读 diff、整�
 | `GitHubSearchRepos` | 搜索仓库，支持 `language:`、`stars:>100`、`user:` 等限定符 |
 | `GitHubSearchIssues` | 搜索 issue 和 PR，支持 `repo:`、`is:pr`、`author:`、`state:` 等限定符 |
 | `GitHubListWorkflowRuns` | 列出仓库的 GitHub Actions workflow run |
+| `GitHubGetRepoTree` | 递归列出仓库文件树（路径、类型、大小、SHA），无需克隆仓库 |
+| `GitHubListPRCommits` | 列出 PR 中的提交 |
+| `GitHubGetCheckRuns` | 列出某个 commit ref 的 CI check run（每个 check 的状态与结论） |
+| `GitHubListWorkflowRunJobs` | 列出某次 GitHub Actions workflow run 的 job |
 | `GitHubGetWorkflowRun` | 取单个 GitHub Actions workflow run |
 | `GitHubListReleases` | 列出仓库的 release |
 | `GitHubGetLatestRelease` | 取仓库最新发布的 release |

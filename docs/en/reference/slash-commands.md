@@ -14,13 +14,13 @@ Some commands are only available in the idle state. Executing these commands whi
 | --- | --- | --- | --- |
 | `/login` | — | Select an account or platform and log in: Kimi Code uses OAuth device-code flow; Kimi Platform uses API key login | No |
 | `/logout` | `/disconnect` | Clear credentials for the currently selected account | No |
-| `/provider` | — | Open the interactive provider manager to view, add, and remove configured providers. See [Platforms & Models — `/provider` and provider management](../configuration/providers.md#provider-—-interactive-provider-management) | Yes |
+| `/provider` | `/providers` | Open the interactive provider manager to view, add, and remove configured providers. See [Platforms & Models — `/provider` and provider management](../configuration/providers.md#provider-—-interactive-provider-management) | Yes |
 | `/provider refresh [providerId]` | — | Re-fetch model lists from providers at runtime: without an argument, refresh every provider; with one, refresh only that provider. Added and removed models are reported per provider | Yes |
 | `/model` | — | Switch the LLM model used in the current session; while the agent is busy the switch applies from the next turn | Yes |
 | `/secondary-model` | `/subagent-model` | Pick the default model for subagents (writes `[secondary_model] default_model`; see the [subagent model pool](../configuration/config-files.md#subagent-model-pool)) | Yes |
 | `/advisor [<on \| off \| status \| model>]` | — | Configure or toggle Advisor Mode (`[advisor]`; see [advisor](../configuration/config-files.md#advisor)) | Yes |
 | `/settings` | `/config` | Open the settings panel inside the TUI | Yes |
-| `/experiments` | `/experimental` | Open the experimental feature panel | Yes |
+| `/experiments` | `/experimental` | Open the experimental feature panel | No |
 | `/permission` | — | Select a permission mode | Yes |
 | `/editor` | — | Configure the external editor launched by `Ctrl-G` | Yes |
 | `/theme` | — | Switch the terminal UI color theme | Yes |
@@ -31,6 +31,7 @@ Some commands are only available in the idle state. Executing these commands whi
 | --- | --- | --- | --- |
 | `/new` | `/clear` | Start a fresh session in the current environment, discarding the conversation | No |
 | `/sessions` | `/resume` | Browse historical sessions and switch to / restore one | No |
+| `/worktree` | — | List, create, switch into, and delete Git worktrees for the current repository. See [Worktrees](../guides/worktrees.md) | No |
 | `/tasks` | `/task` | Browse the background task list | Yes |
 | `/fork` | — | Fork a new session from the current one, preserving the full conversation history; you stay in the current session | No |
 | `/title [<text>]` | `/rename` | Without arguments, display the current session title; with an argument, set a new title (max 200 characters) | Yes |
@@ -74,7 +75,7 @@ Operation data lives in `.git/kimi-operation-log` inside the repository. By defa
 | `/spec [on\|off]` | — | Toggle Spec mode. Without arguments, flips the current state; explicitly passing `on`/`off` forces the setting. Unlike Plan mode, a spec is written into your repository as a long-lived artifact — see [Built-in Tools](./tools.md#spec-mode) | No |
 | `/effort` | `/thinking` | Switch the thinking effort | Yes |
 | `/workflow <name> [<args>...]` | — | Run or manage workflows (list, status, cancel, or run by name) | Yes |
-| `/swarm on\|off` | — | Turn swarm mode on or off without sending a prompt. `AgentSwarm` only runs while swarm mode is on. | Yes |
+| `/swarm on\|off` | — | Turn swarm mode on or off without sending a prompt. `AgentSwarm` only runs while swarm mode is on. | No |
 | `/swarm <task>` | — | Turn swarm mode on, then send `<task>` as a normal prompt. If the turn completes normally, swarm mode turns off automatically. In `manual` permission mode, Kimi Code asks whether to switch to Ask When Needed or Never Ask mode before starting. | No |
 | `/hello-world` | — | Flip hello-world mode. The mode is a staged development run workflow with phase gates (requirements→design→implement→test→review→docs→deliver); its artifacts land in the four files under `specs/<id>/` | No |
 | `/hello-world on\|off` | — | Turn hello-world mode on or off without sending a prompt | No |

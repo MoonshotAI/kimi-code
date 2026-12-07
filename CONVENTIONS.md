@@ -65,7 +65,7 @@
 
 ### General Coding Rules
 
-- `packages/agent-core-v2`, `packages/kap-server`, and `packages/transcript` are comment-free zones: no comments of any kind — no line/block comments, no JSDoc (not even on exported symbols); the only exception is load-bearing lint-suppression directives (`oxlint-disable` / `eslint-disable`), while other tooling directives (`@ts-expect-error`, …) stay banned. `scripts/check-no-comments.mjs` reports violations over `.ts`/`.tsx`/`.mts`/`.mjs` under `src/`/`test/`/`scripts/`, and the lint job in `ci.yml` runs it on every PR. It is a **standalone gate**, not part of `bun run lint`.
+- `packages/agent-core-v2`, `packages/kap-server`, and `packages/transcript` are comment-free zones: no comments of any kind — no line/block comments, no JSDoc (not even on exported symbols); the only exception is load-bearing lint-suppression directives (`oxlint-disable` / `eslint-disable`), while other tooling directives (`@ts-expect-error`, …) stay banned. `scripts/check-no-comments.mjs` reports violations over `.ts`/`.tsx`/`.mts`/`.mjs` under `src/`/`test/`/`scripts/`, and the lint job in `ci.yml` runs it on every PR through `bun run check:lint`. `bun run lint` already includes it as its second step, and `bun run check:no-comments` runs it on its own.
   - `scripts/no-comments-baseline.txt` is the accepted-debt ledger for this rule: one `path  count` entry per file whose existing comments were reviewed and kept (the 2026 DeepSeek adaptation work explains design constraints — why two token constants must stay independent, why DeepSeek needs the whole reasoning history, how the `##` fence cut stays balanced). The check fails on any violation **beyond** a file's count, so a new comment is a decision rather than an accident, and it reports entries that dropped below their count so the ledger cannot rot. Move rationale into `docs/` and lower the number rather than adding a new entry. Regenerate the body with `bun run check:no-comments:counts`.
 - For optional object properties, pass `undefined` directly instead of using conditional spread.
   - YES: `{ user }`
@@ -116,7 +116,7 @@ The rules that follow from it:
 Gates (the first two run in CI's `lint` job; the manual scan and the Zig check do not):
 
 - `bun scripts/check-no-hardcoded-prose.mjs` — prose literals outside `t()` in every UI tree. Shrink-only ledger at `scripts/no-hardcoded-prose-baseline.txt`; a new hardcoded string fails the run, and localizing strings lowers the number (regenerate with `--print-counts`).
-- `bun scripts/check-t-call-coverage.mjs` — every `t()` key exists (across kimi-code, agent-core-v2 + kap-server + klient, kimi-inspect, vis-web, and the VS Code webview, `.tsx` templates included and `.vue` accepted even though none remains), every engine error code has en+zh entries, and no `errorCodes.*` value in `zh` is a copy of its English sentence. Scaffold missing codes with `bun scripts/gen-error-locale-skeleton.mjs`. `check-locale-keys.mjs` and `check-locale-placeholders.cjs` run in the same job for en/zh parity and `{{param}}` consistency.
+- `bun scripts/check-t-call-coverage.mjs` — every `t()` key exists (across kimi-code, agent-core-v2 + kap-server + klient, vis-web, and the VS Code webview, `.tsx` templates included and `.vue` accepted even though none remains), every engine error code has en+zh entries, and no `errorCodes.*` value in `zh` is a copy of its English sentence. Scaffold missing codes with `bun scripts/gen-error-locale-skeleton.mjs`. `check-locale-keys.mjs` and `check-locale-placeholders.cjs` run in the same job for en/zh parity and `{{param}}` consistency.
 - `bun scripts/scan-hardcoded-v2.mjs` — by hand: finds a source literal that already exists in a locale file (the narrower, value-level complement to the prose scan).
 - `./tools/review/zig-out/bin/review --check=text-as-protocol` — cross-layer comparisons against message text; runs in the separate `review` job, not `lint`.
 
@@ -132,7 +132,7 @@ review:
 | --- | --- | --- |
 | `apps/kimi-code/src/i18n/locales` | CLI/TUI copy, `errorCodes.*` (the error-code display contract) | TUI maintainers |
 | `packages/i18n/src/locales` | engine-side strings reached through `@moonshot-ai/kimi-i18n` | engine maintainers |
-| `apps/kimi-inspect/src/i18n/locales`, `apps/vis/web/src/i18n/locales`, `apps/vscode/webview-ui/src/i18n/locales` | developer-facing tools | tool maintainers |
+| `apps/vis/web/src/i18n/locales`, `apps/vscode/webview-ui/src/i18n/locales` | developer-facing tools | tool maintainers |
 
 The count to watch is the prose ledger, not the number of locale keys: a shrinking ledger means
 copy moved onto `t()`, while a growing one means new hardcoded text was accepted. Record both the

@@ -11,7 +11,7 @@ This is a TypeScript monorepo built for agent-assisted development. This file is
 - **Author**: Moonshot AI
 - **License**: MIT
 - **Homepage**: https://github.com/MoonshotAI/kimi-code
-- **Version**: `@moonshot-ai/kimi-code` 2.8.1 (the main CLI app — upstream 2.8.1 plus this fork's own patch stream)
+- **Version**: `@moonshot-ai/kimi-code` 2.9.0 (the main CLI app — upstream 2.9.0 plus this fork's own patch stream)
 
 > **Note**: This repository is a personal experimental fork of MoonshotAI/kimi-code. Not affiliated with Moonshot AI. Use at your own risk — do not submit PRs from this fork to upstream.
 
@@ -74,7 +74,7 @@ User-level global instructions (`~/.kimi-code/AGENTS.md`) and a local `SYSTEM.md
 | **oxfmt** | Formatter — 100 print width, single quotes, trailing commas, sorted imports |
 | **bun:test** (Bun 1.4.4) | Test runner and coverage (`bun test --coverage`, lcov) |
 | **simple-git-hooks** | Pre-commit hooks (runs `lint-staged`) |
-| **lint-staged** | Lint staged files with `oxlint --type-aware --quiet` |
+| **lint-staged** | Lint staged files with `bun scripts/check-no-comments.mjs && oxlint --type-aware --deny-warnings` |
 | **changesets** | Version management and changelog generation |
 | **sherif** 1.11.1 | Monorepo correctness checker |
 | **publint** + **attw** | Package publishing lint and type-checking |
@@ -113,7 +113,7 @@ src/
     kimi-tui.ts       — TUI initialization and main loop
     config.ts         — TUI configuration
     banner/           — Startup banner
-    commands/         — Slash command handlers (50 commands)
+    commands/         — Slash command handlers (54 built-in commands)
     components/       — UI components (panes, messages, dialogs, editor, media)
     controllers/      — UI controllers (auth-flow, session, streaming, keyboard, etc.)
     theme/            — Theme system
@@ -129,7 +129,9 @@ src/
 
 **CLI subcommands:** `acp`, `app`, `doctor`, `export`, `fork`, `import-sessions`, `install-desktop`, `login`, `migrate`, `provider`, `rc` (alias `remote`), `session`, `shells`, `upgrade` (alias `update`), `vis`, `web` (plus the deprecated `server` shim and the hidden `install-app`, `__update_download`, `__plugin_run_node`)
 
-**TUI slash commands (50 built-in, see `src/tui/commands/registry.ts`):** `yolo`, `auto`, `permission`, `settings`, `plan`, `spec`, `swarm`, `hello-world`, `workflow`, `tower`, `model`, `secondary-model`, `effort`, `provider`, `btw`, `help`, `new`, `sessions`, `tasks`, `superagent`, `mcp`, `plugins`, `add-dir`, `experiments`, `reload`, `reload-tui`, `compact`, `goal`, `init`, `fork`, `title`, `usage`, `status`, `feedback`, `undo`, `operation`, `editor`, `theme`, `logout`, `login`, `export-md`, `export-debug-zip`, `copy`, `clipboard`, `import-sessions`, `web`, `desktop`, `remote-control`, `exit`, `version`
+**TUI slash commands (54 built-in, see `src/tui/commands/registry.ts`):** `yolo`, `auto`, `permission`, `settings`, `plan`, `spec`, `swarm`, `hello-world`, `workflow`, `tower`, `model`, `secondary-model`, `advisor`, `effort`, `provider`, `btw`, `help`, `find`, `new`, `sessions`, `worktree`, `tasks`, `superagent`, `mcp`, `plugins`, `add-dir`, `experiments`, `reload`, `reload-tui`, `compact`, `goal`, `init`, `fork`, `title`, `usage`, `status`, `workspace`, `feedback`, `undo`, `operation`, `editor`, `theme`, `logout`, `login`, `export-md`, `export-debug-zip`, `copy`, `clipboard`, `import-sessions`, `web`, `desktop`, `remote-control`, `exit`, `version`
+
+Three of them are hidden until their experimental flag is on (`tower`, `superagent`, `operation`), and `find` is only visible in fullscreen mode.
 
 **Build output:**
 | Output | Path |
@@ -202,7 +204,7 @@ packages/
 
 #### Key Package Details
 
-**`agent-core-v2`** (v0.6.3) — Next-gen agent engine with DI × Scope architecture. Service interfaces, DI containers, scope-bound session management. Consumed by `kap-server`, `klient`, `acp-server`, `product`, `remote-control`, `migration-legacy`, and directly by the `apps/desktop` backend. Includes dependency graph analysis, domain layer linting, and contract type generation scripts.
+**`agent-core-v2`** (v0.7.0) — Next-gen agent engine with DI × Scope architecture. Service interfaces, DI containers, scope-bound session management. Consumed by `kap-server`, `klient`, `acp-server`, `product`, `remote-control`, `migration-legacy`, and directly by the `apps/desktop` backend. Includes dependency graph analysis, domain layer linting, and contract type generation scripts.
 
   - **Three** `LifecycleScope` tiers — `App` / `Session` / `Agent` (`app/scopes.ts`, mirrored in `SCOPE_TOPOLOGY`). The persisted project entity lives under `app/project/` and `app/projectSessions/`; `Workspace` remains a **directory namespace prefix** in `app/workspaceLifecycle/`, **not** a fourth tier: there is no `LifecycleScope.Workspace`, and adding one is not a valid change.
   - There is no App-level session lifecycle facade. Callers compose `ISessionIndex` → `IWorkspaceLifecycleService.handlerFor` → the handler.
@@ -210,7 +212,7 @@ packages/
 
 **`kosong`** (v0.5.6) — The frozen legacy LLM / provider kernel. Owns the contract types (`Message` / `ChatProvider` / `Tool` / `TokenUsage` / `ModelCapability`), the coded-error infrastructure (`Error2` + provider error taxonomy), and the pure-function layer (`generate()`, token estimation, error classification, provider wire helpers). It is retained for the published SDK and `oauth`; `agent-core-v2` **does not import it** — provider and request code lives in `packages/agent-core-v2/src/human/llm/`, and the v2 compatibility boundary is `packages/agent-core-v2/src/llm-adapter/`. The import path is rejected outright by `packages/agent-core-v2/scripts/check-import-boundaries.mjs`; see `docs/en/llm.md` for the layering rules. Because both packages carry a copy of the wire rules, `packages/kosong/test/cache-field-parity.test.ts` is the only thing keeping the two copies honest. Supports Anthropic, Google Gemini, and OpenAI-compatible providers. Uses `zod-to-json-schema` for tool schema conversion.
 
-**`klient`** (v0.1.5) — Client SDK. A contract-driven facade over agent-core-v2 with aggregated `global.*` / `session(id).*` / `agent(id).*` methods, zod validation on every call, and transport abstraction. Both declared transports exist; only `memory` (in-process) has a consumer today — `acp-server/src/start.ts` and `node-sdk/src/sdk-rpc-client-v2.ts` both call `createKlient({ scope })`, and nothing imports `@moonshot-ai/klient/ipc`. Also hosts e2e suites.
+**`klient`** (v0.2.0) — Client SDK. A contract-driven facade over agent-core-v2 with aggregated `global.*` / `session(id).*` / `agent(id).*` methods, zod validation on every call, and transport abstraction. Both declared transports exist; only `memory` (in-process) has a consumer today — `acp-server/src/start.ts` and `node-sdk/src/sdk-rpc-client-v2.ts` both call `createKlient({ scope })`, and nothing imports `@moonshot-ai/klient/ipc`. Also hosts e2e suites.
 
 **`kap-server`** — The Kimi Code local server. Backed by DI × Scope agent engine. Exposes sessions over REST + WebSocket (`/api/v1` + `/api/v1/ws`) and the `/api/v1/debug/*` debug surface. Bootstrapped from `src/start.ts`.
 
@@ -218,7 +220,7 @@ packages/
 
 **`minidb`** (v0.2.0) — Pure-Node.js embedded key-value database. Combines Redis-style in-memory KV with SQLite-style WAL + snapshot persistence. Includes cluster support.
 
-**`node-sdk`** (v0.24.0) — Public SDK, and the one package whose `tsconfig.json` deliberately differs from what its compiler and bundler read. Its `#/*` subpath imports are resolved by Bun from `compilerOptions.paths` (Bun does not honour `package.json#imports` here), so the package tsconfig keeps them for the test run. A project-wide alias also captures the `#/*` specifiers inside the `agent-core-v2` sources this package pulls in, so both readers that see those sources use a view with an empty `paths`: `tsconfig.build.json` for `tsdown`, `tsconfig.typecheck.json` for `tsc`, and `tsconfig.dts.json` for the declaration build. Its engine dependencies are `devDependencies` because `tsdown` bundles them (`alwaysBundle: [/^@moonshot-ai\//]`), not because they are optional at runtime.
+**`node-sdk`** (v0.25.0) — Public SDK, and the one package whose `tsconfig.json` deliberately differs from what its compiler and bundler read. Its `#/*` subpath imports are resolved by Bun from `compilerOptions.paths` (Bun does not honour `package.json#imports` here), so the package tsconfig keeps them for the test run. A project-wide alias also captures the `#/*` specifiers inside the `agent-core-v2` sources this package pulls in, so both readers that see those sources use a view with an empty `paths`: `tsconfig.build.json` for `tsdown`, `tsconfig.typecheck.json` for `tsc`, and `tsconfig.dts.json` for the declaration build. Its engine dependencies are `devDependencies` because `tsdown` bundles them (`alwaysBundle: [/^@moonshot-ai\//]`), not because they are optional at runtime.
 
 **`app-*` client packages** — The Vue layer consumed by `apps/desktop`: `app-client` (client state, stores, panel API, icons), `app-core` (client API, conversation and preview logic), `app-components` (chat/file/dialog components), `app-composer` (the prompt composer), `app-ui` (base components and styles), `app-markdown` (Markdown rendering), and `app-i18n` (locale trees). `vite-preset` supplies the shared Vite config, and `testkit` the protocol-level test fixtures.
 
@@ -246,8 +248,15 @@ scripts/
   gen-error-locale-skeleton.mjs  — Scaffold missing errorCodes.* locale entries
   measure-image-tokens.cjs       — Recalibrate the image-token formula against a live endpoint
   scan-hardcoded-v2.mjs          — Scan for hardcoded strings (i18n compliance)
+  checks/                        — The lint-chain checks: cli-dependencies, guards, ratchet, instructions (+ their tests and baselines)
+  run-tests.mjs                  — Root test runner (every workspace suite plus the repository scripts)
+  run-package-tests.mjs          — Per-package runner behind each package's `test` script
+  run-split-suite.mjs            — Split Bun/Vitest runner used by the Vue/web packages
+  run-test-heavy.mjs             — The heavy suites behind `bun run test:heavy`
   prompt-optimizer/              — Prompt benchmark and optimization tools
 ```
+
+The listing covers the gates and the test runners, not every file under `scripts/`.
 
 Each of these has a root script, and the root script names are the `check:*` form
 (`check:t-coverage`, `check:locale-keys`, …). Local runs and the CI `lint` job both
@@ -329,11 +338,13 @@ cd tools/review && zig build          # needs Zig 0.17 (the devShell provides it
 | `node-launch` | A command, script, or launcher that starts Node by name |
 | `bun-gap` | A `node:` endpoint Bun does not implement, or implements wrongly |
 
-Findings at `error` severity fail the run; `warn` and `info` do not. Six
+Findings at `error` severity fail the run; `warn` and `info` do not. Eight
 baseline ledgers record findings someone has already looked at:
 `dangling-refs-`, `orphan-exports-`, `scripts-wiring-`, `silent-catch-`,
-`bun-native-` and `node-launch-baseline.txt`, plus `bun-gap-baseline.txt`
-for the gap table. A finding listed there is suppressed, and an entry that stops
+`text-as-protocol-`, `bun-native-` and `node-launch-baseline.txt`, plus
+`bun-gap-baseline.txt` for the gap table. (`upstream-drift-allow.txt` is not a
+findings ledger: it lists deliberate deletions relative to `upstream/main`.)
+A finding listed there is suppressed, and an entry that stops
 matching anything is reported so the ledger cannot rot. Regenerate one with
 `--check=<name> --json`.
 
@@ -440,7 +451,7 @@ the `cwd` its script expects — `bun run` resolves relative to the package — 
 ## Environment Requirements
 
 - **Bun**: `>= 1.4.4` — required. Package manager, script runner, and dev-toolchain runtime (`bun.lock` is the lockfile, specified via `bunVersion` in `flake.nix`); build, lint, typecheck, locale checks, and the test suites (`bun run test`) all run through bun.
-- **Node.js**: not required for the Bun-based dev workflow — build, lint, typecheck, the native pipeline, and the test suites all run under Bun (pi-tui's bun:test suite included), and no CI job installs Node. The Nix build path is the exception: `flake.nix` pins `minNodeVersion = "24.15.0"` and fails evaluation below it, keeps `nodejs` in the derivation's `nativeBuildInputs` and the devShell, and runs `node apps/kimi-code/scripts/check-web-assets.mjs` as a build step, so `nix-build.yml` needs Node on every PR.
+- **Node.js**: not required for the Bun-based dev workflow — build, lint, typecheck, the native pipeline, and the test suites all run under Bun (pi-tui's bun:test suite included), and no CI job installs Node. The Nix build path is the exception: `flake.nix` pins `minNodeVersion = "24.16.0"` and fails evaluation below it, keeps `nodejs` in the derivation's `nativeBuildInputs` and the devShell, and runs `node apps/kimi-code/scripts/check-web-assets.mjs` as a build step, so `nix-build.yml` needs Node on every PR.
 - **Published package engines**: the published package declares `"bun": ">=1.4.4"` — the same floor the dev toolchain requires.
 - **Git for Windows** (Windows only): Optional; used as the POSIX shell fallback when PowerShell is unavailable. Set `KIMI_SHELL_PATH` to pin a specific shell.
 
@@ -466,7 +477,9 @@ bun run test:scripts          # scripts/test plus scripts/prompt-optimizer/test 
 bun run test:watch            # Watch mode
 bun run test:coverage         # With coverage
 bun run typecheck             # TypeScript check across every workspace that declares it
-bun run lint                  # oxlint --type-aware
+bun run lint                  # The lint chain: cli-dependencies, check-no-comments,
+                              # oxlint --type-aware, import boundaries, guards,
+                              # ratchet, instructions
 bun run check:lint            # The complete local/CI lint chain in root package.json
 bun run lint:fix              # Auto-fix
 bun run sherif                # Monorepo correctness check
@@ -500,8 +513,8 @@ Limits: files over 4 MiB are recorded as `skipped=max-size` without content, `ap
 make prepare          # bun install
 make build            # bun run build
 make typecheck        # Full typecheck
-make lint             # oxlint
-make test             # bun test --isolate in every package
+make lint             # bun run lint
+make test             # bun run test
 ```
 
 ### Package-specific commands
@@ -512,8 +525,8 @@ cd apps/kimi-code && bun run build
 cd apps/kimi-code && bun run dev
 bun test --isolate test/cli                 # CLI tests only
 cd apps/kimi-code && bun run e2e     # E2E tests (sets KIMI_E2E=1)
-# `cd apps/kimi-code && bun run test` is not scoped: it builds every package
-# (`build:packages`) and then runs the whole workspace suite.
+# `cd apps/kimi-code && bun run test` is scoped to this app: it runs
+# `scripts/run-package-tests.mjs --root=test` over `apps/kimi-code/test`.
 
 # Native binary packaging
 bun run build:native:bun:release  # Full release build (from apps/kimi-code)
@@ -528,13 +541,16 @@ To run a local build inside `~/.kimi-code/` instead of the released binary (Powe
 
 ### CI pipeline
 
-GitHub Actions (`ci.yml`) runs on every PR and push to `main`. Every job installs Bun via `oven-sh/setup-bun`; no job installs Node:
-1. **build** — Install, `bun run build` across all workspaces, smoke test CLI bundle
-2. **test** — `bun run test --shard=N/5` split across 5 parallel Ubuntu shards; the root runner forwards the shard to every workspace suite and the repository-scripts suite
-3. **lint** — `bun run check:lint`, the same root-owned chain used locally
-4. **typecheck** — `bun run typecheck`, using the root-pinned `typescript` version and each workspace's own complete `typecheck` script
-5. **review** — `zig build` and `zig build test` in `tools/review` (Zig installed via
+GitHub Actions (`ci.yml`) runs on every PR and push to `main`. No job installs Node; every job installs Bun via `oven-sh/setup-bun` except `superagent-host`, which installs a Rust toolchain instead:
+1. **superagent-host** — `cargo test --manifest-path apps/kimi-code/rust/Cargo.toml`
+2. **build** — Install, `bun run build` across all workspaces, smoke test CLI bundle
+3. **test** — `bun run test --shard=N/5` split across 5 parallel Ubuntu shards; the root runner forwards the shard to every workspace suite and the repository-scripts suite
+4. **test-heavy** — `bun run test:heavy`, the suites the sharded job excludes through each package's `pathIgnorePatterns`
+5. **lint** — `bun run check:lint`, the same root-owned chain used locally, then `bun test scripts/checks/*.test.mjs`
+6. **typecheck** — `bun run typecheck`, using the root-pinned `typescript` version and each workspace's own complete `typecheck` script
+7. **review** — `zig build` and `zig build test` in `tools/review` (Zig installed via
    `mlugg/setup-zig`), then the structural checks described under "Structural review" above
+8. **test-code-runtime-windows** — `bun test test/features/codeRuntime` in `packages/agent-core-v2` on `windows-latest`; it covers the Windows Job Object memory cap that no Ubuntu job exercises
 
 `ci.yml` also carries a `test-windows` job (the full suite on Windows). It is parked with `if: false` while Windows tests are stabilized, so it is not part of the pre-merge pipeline.
 

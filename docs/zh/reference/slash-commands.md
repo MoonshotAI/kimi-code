@@ -15,6 +15,7 @@
 | `/login` | — | 选择账号或平台并登录：Kimi Code 走 OAuth 验证码流程，Kimi Platform 通过 API 密钥登录 | 否 |
 | `/logout` | `/disconnect` | 清除当前所选账号的凭据 | 否 |
 | `/provider` | `/providers` | 打开交互式供应商管理器，查看、添加和删除已配置的供应商。详见[平台与模型 — `/provider` 与供应商管理](../configuration/providers.md#provider-—-交互式供应商管理) | 是 |
+| `/provider refresh [providerId]` | — | 运行时重新拉取供应商的模型列表：不带参数时刷新全部供应商，带参数时只刷新该供应商；新增与移除的模型会按供应商分别报告 | 是 |
 | `/model` | — | 切换当前会话使用的 LLM 模型；agent 正在工作时，切换从下一轮生效 | 是 |
 | `/secondary-model` | `/subagent-model` | 选择 subagent 的默认模型（写入 `[secondary_model] default_model`，详见[subagent 模型池](../configuration/config-files.md#subagent-模型池)） | 是 |
 | `/advisor [<on \| off \| status \| model>]` | — | 配置或开关顾问模式（写入 `[advisor]`，详见 [`advisor`](../configuration/config-files.md#advisor)） | 是 |
@@ -30,6 +31,7 @@
 | --- | --- | --- | --- |
 | `/new` | `/clear` | 在当前环境开启全新会话，丢弃当前对话 | 否 |
 | `/sessions` | `/resume` | 浏览历史会话并切换/恢复 | 否 |
+| `/worktree` | — | 列出、创建、进入和删除当前仓库的 Git 工作树。详见[工作树](../guides/worktrees.md) | 否 |
 | `/tasks` | `/task` | 浏览后台任务列表 | 是 |
 | `/fork` | — | 基于当前会话 fork 一份新会话，保留完整对话历史；fork 后仍停留在当前会话 | 否 |
 | `/title [<text>]` | `/rename` | 不带参数时显示当前会话标题；带参数时设置为新标题（最长 200 字符） | 是 |
@@ -50,6 +52,7 @@
 | `/web` | — | 在 web UI 中打开当前会话：TUI 退出后，当前进程会在下一个空闲端口启动新的前台服务器，并在浏览器中打开该会话。参见 [`kimi web`](./kimi-command.md#kimi-web) | 是 |
 | `/desktop` | `/install-desktop` | 通过 `kimi-code://sessions/<id>` 链接在 Kimi Code 桌面端中打开当前会话，随后退出 TUI；无法打开桌面端时会打印下载页面地址。使用 `/desktop install`（或其别名 `/install-desktop`）可改为打开桌面端下载页面（地址随当前区域而定：`https://www.kimi.com/code` 或 `https://www.kimi.ai/code`）。参见 [`kimi install-desktop`](./kimi-command.md#kimi-install-desktop) | 是 |
 | `/remote-control` | `/rc` | 通过 Kimi Remote Control 打开当前会话。参见[远程控制](../guides/remote-control.md) | 是 |
+| `/import-sessions` | — | 导入最近的 Claude Code 与 Codex 会话 | 否 |
 
 ### Operation Log（实验性）
 

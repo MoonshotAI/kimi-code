@@ -997,8 +997,6 @@
 
 ## `GET /api/v1/sessions`
 
-## `GET /api/v1/sessions`
-
 会话列表，支持过滤、排序、按工作区分组、git 元数据和 id 投影。精确的请求与响应 schema 见 `/openapi.json`。
 
 | 参数 | 说明 |

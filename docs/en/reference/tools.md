@@ -262,7 +262,7 @@ Point the tools at a GitHub Enterprise Server instance instead of GitHub's publi
 
 Every read-only tool below is auto-approved, like `Read` and `FetchURL`. Every write tool needs your approval in any permission mode other than auto, including the ones that only add a comment.
 
-**Read-only** — 22 tools, auto-approved:
+**Read-only** — 26 tools, auto-approved:
 
 | Tool | Description |
 | --- | --- |
@@ -284,6 +284,10 @@ Every read-only tool below is auto-approved, like `Read` and `FetchURL`. Every w
 | `GitHubSearchRepos` | Search repositories; supports qualifiers like `language:`, `stars:>100`, `user:` |
 | `GitHubSearchIssues` | Search issues and pull requests; supports `repo:`, `is:pr`, `author:`, `state:` |
 | `GitHubListWorkflowRuns` | List GitHub Actions workflow runs for a repository |
+| `GitHubGetRepoTree` | List a repository tree recursively (paths, types, sizes, SHAs) without cloning it |
+| `GitHubListPRCommits` | List the commits in a pull request |
+| `GitHubGetCheckRuns` | List CI check runs for a commit ref (status and conclusion per check) |
+| `GitHubListWorkflowRunJobs` | List the jobs of a GitHub Actions workflow run |
 | `GitHubGetWorkflowRun` | A single GitHub Actions workflow run |
 | `GitHubListReleases` | List releases for a repository |
 | `GitHubGetLatestRelease` | The latest published release for a repository |

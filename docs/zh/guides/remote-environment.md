@@ -117,7 +117,7 @@ defaultCwd = "/home/me/projects"
 - 含反斜杠的 Windows 路径用单引号包裹，TOML 不会转义其中的 `\`。
 - 启动命令需要的凭据可以写在 `env` 里，例如 `env = { SANDBOX_TOKEN = "..." }`。这些变量只提供给本机的启动命令，不会传到 Agent 在目标上执行的命令中。
 
-## Windows 目标环境
+### Windows 目标环境
 
 Windows 目标上的 `Bash` 工具使用 Git Bash，与本地 Windows 会话一致。请在目标上安装 [Git for Windows](https://gitforwindows.org/) 与 Windows 版 `kimi`。原生的 PowerShell 工具命令与 Windows Docker 容器不受支持。
 
