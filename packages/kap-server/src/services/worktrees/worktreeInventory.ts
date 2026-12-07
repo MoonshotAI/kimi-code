@@ -36,6 +36,7 @@ import { sameDir, toAbsoluteDir } from '@moonshot-ai/agent-core-v2/_base/utils/w
 import { findGitWorkTree, findNearestGitMarker, locateCheckout } from '@moonshot-ai/agent-core-v2/app/git/workTree';
 import type { Project } from '@moonshot-ai/agent-core-v2/app/project/project';
 import type { KimiWorktree, WorktreeListing } from '@moonshot-ai/agent-core-v2/features/worktree/app/worktree';
+import { canonicalPath } from '@moonshot-ai/agent-core-v2/features/worktree/app/worktreeCheckout';
 import { isHostFsNotDirectory, isHostFsNotFound } from '@moonshot-ai/agent-core-v2/os/interface/hostFsErrors';
 import { SessionMetaUpdated } from '@moonshot-ai/agent-core-v2/session/sessionMetadata/sessionMetaEvents';
 
@@ -89,6 +90,7 @@ interface RepoResolution {
 interface CachedRepo {
   readonly stamp: string;
   readonly worktreesStamp: string;
+  readonly managedParentStamp: string;
   readonly listing: WorktreeListing;
   readonly gitStamps: ReadonlyMap<string, string>;
   readonly rootTrackedPaths: ReadonlySet<string>;
@@ -605,40 +607,65 @@ export class WorktreeInventory {
     return (await this.worktreeMarkersStamp(cached)) === undefined;
   }
 
+  private async managedParentStamp(repoRoot: string): Promise<string> {
+    const raw = resolve(this.core.accessor.get(IWorktreeService).worktreesDir(repoRoot));
+    const target = await canonicalPath(this.fs, raw);
+    return `${raw}:${target}`;
+  }
+
   private async revalidatedRepoCache(ref: RepoRef, cached: CachedRepo): Promise<CachedRepo | undefined> {
-    const [stamp, sourceStamp] = await Promise.all([
+    const [stamp, sourceStamp, managedParent] = await Promise.all([
       this.repoStamp(ref.controlDir),
       this.sourceMarkerStamp(ref.listDir, ref.controlDir, ref.linkedMainDir),
+      this.managedParentStamp(ref.key),
     ]);
-    if (cached.stamp !== stamp || ref.sourceStamp !== sourceStamp || !sameDir(cached.listing.repoRoot, ref.key)) {
+    if (
+      cached.stamp !== stamp ||
+      ref.sourceStamp !== sourceStamp ||
+      cached.managedParentStamp !== managedParent ||
+      !sameDir(cached.listing.repoRoot, ref.key)
+    ) {
       return undefined;
     }
     if (await this.worktreeMarkersChanged(cached)) return undefined;
     const current = this.repoListings.get(ref.key);
     if (current === undefined) return undefined;
-    const [afterStamp, afterSourceStamp] = await Promise.all([
+    const [afterStamp, afterSourceStamp, afterManagedParent] = await Promise.all([
       this.repoStamp(ref.controlDir),
       this.sourceMarkerStamp(ref.listDir, ref.controlDir, ref.linkedMainDir),
+      this.managedParentStamp(ref.key),
     ]);
-    if (afterStamp !== current.stamp || afterSourceStamp !== sourceStamp) return undefined;
+    if (
+      afterStamp !== current.stamp ||
+      afterSourceStamp !== sourceStamp ||
+      afterManagedParent !== managedParent
+    ) {
+      return undefined;
+    }
     return (await this.repoCacheGenerationStable(ref, current, sourceStamp)) ? current : undefined;
   }
 
   private async repoCacheGenerationStable(ref: RepoRef, cached: CachedRepo, sourceStamp: string): Promise<boolean> {
     let previous: string | undefined;
     for (let attempt = 0; attempt < LISTING_MARKER_ATTEMPTS; attempt += 1) {
-      const worktrees = await this.worktreeRegistryStamp(ref.controlDir);
-      const source = await this.sourceMarkerStamp(ref.listDir, ref.controlDir, ref.linkedMainDir);
+      const [worktrees, source, managedParent] = await Promise.all([
+        this.worktreeRegistryStamp(ref.controlDir),
+        this.sourceMarkerStamp(ref.listDir, ref.controlDir, ref.linkedMainDir),
+        this.managedParentStamp(ref.key),
+      ]);
       const markers = await this.worktreeMarkersStamp(cached);
+      const afterManagedParent = await this.managedParentStamp(ref.key);
       if (
         markers === undefined ||
         worktrees !== cached.worktreesStamp ||
         source !== sourceStamp ||
+        managedParent !== cached.managedParentStamp ||
+        afterManagedParent !== managedParent ||
         this.repoListings.get(ref.key) !== cached
       ) {
         return false;
       }
-      const generation = JSON.stringify([worktrees, source, markers]);
+      const generation = JSON.stringify([worktrees, source, managedParent, markers]);
       if (generation === previous) return true;
       previous = generation;
     }
@@ -861,13 +888,30 @@ export class WorktreeInventory {
 
   private async cachedRepoWorktreesChanged(ref: RepoRef, cached: CachedRepo): Promise<boolean> {
     if (this.repoListings.get(ref.key) !== cached) return true;
-    const [markersChanged, repointed] = await Promise.all([
+    const [markersChanged, repointed, managedParent] = await Promise.all([
       this.worktreeMarkersChanged(cached),
       this.checkoutRepointed(ref),
+      this.managedParentStamp(ref.key),
     ]);
-    if (markersChanged || repointed || this.repoListings.get(ref.key) !== cached) return true;
-    const sourceStamp = await this.sourceMarkerStamp(ref.listDir, ref.controlDir, ref.linkedMainDir);
-    if (sourceStamp !== ref.sourceStamp || this.repoListings.get(ref.key) !== cached) return true;
+    if (
+      markersChanged ||
+      repointed ||
+      managedParent !== cached.managedParentStamp ||
+      this.repoListings.get(ref.key) !== cached
+    ) {
+      return true;
+    }
+    const [sourceStamp, afterManagedParent] = await Promise.all([
+      this.sourceMarkerStamp(ref.listDir, ref.controlDir, ref.linkedMainDir),
+      this.managedParentStamp(ref.key),
+    ]);
+    if (
+      sourceStamp !== ref.sourceStamp ||
+      afterManagedParent !== managedParent ||
+      this.repoListings.get(ref.key) !== cached
+    ) {
+      return true;
+    }
     return !(await this.repoCacheGenerationStable(ref, cached, sourceStamp));
   }
 
@@ -979,10 +1023,11 @@ export class WorktreeInventory {
         }
         for (const ref of candidates) {
           for (let attempt = 0; ; attempt += 1) {
-            const [stamp, worktreesStamp, registered] = await Promise.all([
+            const [stamp, worktreesStamp, registered, managedParentStamp] = await Promise.all([
               this.repoStamp(ref.controlDir),
               this.worktreeRegistryStamp(ref.controlDir),
               this.registeredWorktreeMarkers(ref.controlDir),
+              this.managedParentStamp(ref.key),
             ]);
             const listing = await service.list(ref.listDir).catch(() => undefined);
             if (listing === undefined) break;
@@ -999,9 +1044,13 @@ export class WorktreeInventory {
               [...registered.stamps.keys()].filter((path) => !gitStamps.has(path)),
               (path) => rootTrackedPaths.has(path),
             );
-            const afterWorktreesStamp = await this.worktreeRegistryStamp(ref.controlDir);
+            const [afterWorktreesStamp, afterManagedParentStamp] = await Promise.all([
+              this.worktreeRegistryStamp(ref.controlDir),
+              this.managedParentStamp(ref.key),
+            ]);
             const stable =
               afterWorktreesStamp === worktreesStamp &&
+              afterManagedParentStamp === managedParentStamp &&
               [...registered.stamps].every(
                 ([path, marker]) => (gitStamps.get(path) ?? omitted.get(path)) === marker,
               );
@@ -1009,6 +1058,7 @@ export class WorktreeInventory {
               const next: CachedRepo = {
                 stamp,
                 worktreesStamp,
+                managedParentStamp,
                 listing,
                 gitStamps: new Map([...gitStamps, ...omitted]),
                 rootTrackedPaths,
@@ -1149,7 +1199,7 @@ export class WorktreeInventory {
           async () =>
             (await this.cachedRepoWorktreesChanged(ref, cached))
               ? undefined
-              : `${cached.worktreesStamp}|${ref.sourceStamp}`,
+              : `${cached.worktreesStamp}|${ref.sourceStamp}|${cached.managedParentStamp}`,
       ),
       ...watchedRoots.map((root) => async () => {
         const expected = watched.get(root)!;

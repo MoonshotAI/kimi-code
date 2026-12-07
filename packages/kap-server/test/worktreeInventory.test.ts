@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { chmod, cp, mkdir, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
-import { join, relative, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 
 import {
   IHostFileSystem,
@@ -7696,6 +7696,184 @@ describe('server-v2 worktree inventory', () => {
       expect(shared.get(worktreeA2)).toEqual([sessionA.id]);
       expect(shared.get(worktreeB)).toEqual([sessionB.id]);
       expect(recentCalls()).toBe(3);
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'reclassifies cached worktrees when the managed parent symlink retargets within and beyond the TTL',
+    async () => {
+      const { root, workspaceId } = await project('managed-parent-retarget');
+      const targetA = join(fixture.scratch, 'managed-parent-target-a');
+      const targetB = join(fixture.scratch, 'managed-parent-target-b');
+      await mkdir(targetA);
+      await mkdir(targetB);
+      const worktreeA = join(targetA, 'wt');
+      const worktreeB = join(targetB, 'wt');
+      gitOutput(root, 'worktree', 'add', '-q', '-b', 'managed-parent-a', worktreeA);
+      gitOutput(root, 'worktree', 'add', '-q', '-b', 'managed-parent-b', worktreeB);
+
+      const service = fixture.server.core.accessor.get(IWorktreeService);
+      const managedDir = service.worktreesDir(root);
+      await mkdir(dirname(managedDir), { recursive: true });
+      await symlink(targetA, managedDir, 'dir');
+
+      const { listWorktrees } = scopedWorktrees([workspaceId]);
+      const listSpy = vi.spyOn(service, 'list');
+      const realNow = Date.now.bind(Date);
+      let offset = 850_000;
+      const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+      onTestFinished(() => {
+        clock.mockRestore();
+        listSpy.mockRestore();
+      });
+      const origins = async () =>
+        new Map(
+          (await listWorktrees()).items
+            .filter((item) => item.repo_root === root)
+            .map((item) => [item.path, item.origin] as const),
+        );
+      const repoCalls = () => listSpy.mock.calls.filter(([cwd]) => resolve(cwd) === resolve(root)).length;
+
+      expect(await origins()).toEqual(
+        new Map([
+          [worktreeA, 'product'],
+          [worktreeB, 'external'],
+        ]),
+      );
+      expect(repoCalls()).toBe(1);
+
+      offset = 850_500;
+      expect((await origins()).get(worktreeA)).toBe('product');
+      expect(repoCalls()).toBe(1);
+
+      await rm(managedDir);
+      await symlink(targetB, managedDir, 'dir');
+
+      offset = 851_000;
+      expect(await origins()).toEqual(
+        new Map([
+          [worktreeA, 'external'],
+          [worktreeB, 'product'],
+        ]),
+      );
+      expect(repoCalls()).toBe(2);
+
+      offset = 851_500;
+      expect((await origins()).get(worktreeB)).toBe('product');
+      expect(repoCalls()).toBe(2);
+
+      await rm(managedDir);
+      await symlink(targetA, managedDir, 'dir');
+
+      offset = 853_500;
+      expect(await origins()).toEqual(
+        new Map([
+          [worktreeA, 'product'],
+          [worktreeB, 'external'],
+        ]),
+      );
+      expect(repoCalls()).toBe(3);
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'relists a TTL-cached repository when the managed parent symlink retargets during final cache validation',
+    async () => {
+      const { root, workspaceId } = await project('managed-parent-final-gen');
+      const targetA = join(fixture.scratch, 'managed-parent-final-a');
+      const targetB = join(fixture.scratch, 'managed-parent-final-b');
+      await mkdir(targetA);
+      await mkdir(targetB);
+      const worktreeA = join(targetA, 'wt');
+      const worktreeB = join(targetB, 'wt');
+      gitOutput(root, 'worktree', 'add', '-q', '-b', 'managed-parent-final-a', worktreeA);
+      gitOutput(root, 'worktree', 'add', '-q', '-b', 'managed-parent-final-b', worktreeB);
+
+      const service = fixture.server.core.accessor.get(IWorktreeService);
+      const managedDir = service.worktreesDir(root);
+      await mkdir(dirname(managedDir), { recursive: true });
+      await symlink(targetA, managedDir, 'dir');
+
+      const { worktrees, listWorktrees } = scopedWorktrees([workspaceId]);
+      const listSpy = vi.spyOn(service, 'list');
+      const inventoryProto = WorktreeInventory.prototype as unknown as {
+        repoCacheGenerationStable(
+          ref: { key: string; listDir: string; controlDir: string; sourceStamp: string },
+          cached: unknown,
+          sourceStamp: string,
+        ): Promise<boolean>;
+        worktreeMarkersStamp(cached: unknown): Promise<string | undefined>;
+      };
+      const originalStable = inventoryProto.repoCacheGenerationStable;
+      const originalMarkersStamp = inventoryProto.worktreeMarkersStamp;
+      let insideStable = 0;
+      let armed = false;
+      const markersHeld = withResolvers();
+      const releaseMarkers = withResolvers();
+      const stableSpy = vi
+        .spyOn(inventoryProto, 'repoCacheGenerationStable')
+        .mockImplementation(async function (this: WorktreeInventory, ref, cached, sourceStamp) {
+          if (this !== worktrees.inventory) return originalStable.call(this, ref, cached, sourceStamp);
+          insideStable += 1;
+          try {
+            return await originalStable.call(this, ref, cached, sourceStamp);
+          } finally {
+            insideStable -= 1;
+          }
+        });
+      const markersSpy = vi
+        .spyOn(inventoryProto, 'worktreeMarkersStamp')
+        .mockImplementation(async function (this: WorktreeInventory, cached) {
+          const stamp = await originalMarkersStamp.call(this, cached);
+          if (armed && this === worktrees.inventory && insideStable > 0) {
+            armed = false;
+            markersHeld.resolve();
+            await releaseMarkers.promise;
+          }
+          return stamp;
+        });
+      const realNow = Date.now.bind(Date);
+      let offset = 860_000;
+      const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+      onTestFinished(() => {
+        armed = false;
+        releaseMarkers.resolve();
+        markersSpy.mockRestore();
+        stableSpy.mockRestore();
+        listSpy.mockRestore();
+        clock.mockRestore();
+      });
+      const origins = async () =>
+        new Map(
+          (await listWorktrees()).items
+            .filter((item) => item.repo_root === root)
+            .map((item) => [item.path, item.origin] as const),
+        );
+      const repoCalls = () => listSpy.mock.calls.filter(([cwd]) => resolve(cwd) === resolve(root)).length;
+
+      expect((await origins()).get(worktreeA)).toBe('product');
+      expect(repoCalls()).toBe(1);
+
+      armed = true;
+      offset = 860_500;
+      const pending = origins();
+      pending.catch(() => undefined);
+      await markersHeld.promise;
+      await rm(managedDir);
+      await symlink(targetB, managedDir, 'dir');
+      releaseMarkers.resolve();
+
+      expect(await pending).toEqual(
+        new Map([
+          [worktreeA, 'external'],
+          [worktreeB, 'product'],
+        ]),
+      );
+      expect(repoCalls()).toBe(2);
+
+      offset = 863_000;
+      expect(await pending).toEqual(await origins());
+      expect(repoCalls()).toBe(2);
     },
   );
 });
