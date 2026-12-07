@@ -229,8 +229,8 @@ export class FileProjectPersistence extends Disposable implements IProjectPersis
   }
 
   private async withLock<T>(operation: () => Promise<T>): Promise<T> {
-    await this.storage.write(PROJECT_CATALOG_SCOPE, PROJECTS_LOCK_KEY, new Uint8Array(), {
-      atomic: true,
+    await this.storage.append(PROJECT_CATALOG_SCOPE, PROJECTS_LOCK_KEY, new Uint8Array(), {
+      durable: false,
     });
     const target =
       this.storage.pathFor(PROJECT_CATALOG_SCOPE, PROJECTS_LOCK_KEY) ??
