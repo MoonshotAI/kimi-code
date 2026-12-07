@@ -47,7 +47,7 @@ const EXPORT_TRACE_EVENTS = [
   'ws:stale-reconnect',
 ] as const;
 
-type ExportTraceEvent = (typeof EXPORT_TRACE_EVENTS)[number];
+export type ExportTraceEvent = (typeof EXPORT_TRACE_EVENTS)[number];
 
 export interface ExportTraceMetadata {
   sessionId?: string;

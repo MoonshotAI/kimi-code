@@ -569,6 +569,8 @@
     "apps/desktop/src/main/browser/browser-page.ts": 1,
     "apps/desktop/src/main/browser/browser-sites.ts": 3,
     "apps/desktop/src/main/browser/browser-view.ts": 1,
+    "apps/desktop/src/main/ipc/bridge/browserBridge.ts": 3,
+    "apps/desktop/src/main/ipc/bridge/systemBridge.ts": 2,
     "apps/desktop/src/main/release/canary.ts": 1,
     "apps/desktop/src/main/screenshot/controller.ts": 1,
     "apps/desktop/src/main/screenshot/screenshot-capture-stream.ts": 1,
@@ -1560,9 +1562,7 @@
     "scripts/prompt-optimizer/test/pruner.test.ts": 1,
     "scripts/prompt-optimizer/test/rendered-benchmark.test.ts": 3,
     "scripts/prompt-optimizer/test/rendered-prompt.test.ts": 2,
-    "scripts/test/bun-vitest-compat.ts": 1,
-    "apps/desktop/src/main/ipc/bridge/browserBridge.ts": 3,
-    "apps/desktop/src/main/ipc/bridge/systemBridge.ts": 2
+    "scripts/test/bun-vitest-compat.ts": 1
   },
   "eslint/require-yield": {
     "packages/agent-core-v2/test/app/memory/memoryRepo.test.ts": 2
@@ -1793,6 +1793,7 @@
     "apps/desktop/src/main/app/ui-state.ts": 1,
     "apps/desktop/src/main/browser/browser-annotations.ts": 1,
     "apps/desktop/src/main/browser/browser-view.ts": 2,
+    "apps/desktop/src/main/ipc/handlers/browserIpc.ts": 3,
     "apps/desktop/src/renderer/App.vue": 6,
     "apps/desktop/src/renderer/components/Sidebar.vue": 2,
     "apps/desktop/src/renderer/components/UserMenu.vue": 1,
@@ -1979,8 +1980,7 @@
     "packages/product/src/session-rating/node/session-rating-host.ts": 1,
     "packages/product/test/session-rating-host.test.ts": 1,
     "packages/product/test/survey-policy.test.ts": 1,
-    "packages/product/test/survey-turns.test.ts": 1,
-    "apps/desktop/src/main/ipc/handlers/browserIpc.ts": 3
+    "packages/product/test/survey-turns.test.ts": 1
   },
   "import/no-empty-named-blocks": {
     "packages/app-components/src/chat/dock/PlanPanel.vue": 1,
@@ -3878,6 +3878,12 @@
     "apps/desktop/src/main/diagnostics/diagnostics-export.ts": 1,
     "apps/desktop/src/main/diagnostics/renderer-log.ts": 1,
     "apps/desktop/src/main/diagnostics/system-metrics.ts": 1,
+    "apps/desktop/src/main/ipc/bridge/releaseBridge.ts": 1,
+    "apps/desktop/src/main/ipc/bridge/systemBridge.ts": 3,
+    "apps/desktop/src/main/ipc/bridge/windowBridge.ts": 5,
+    "apps/desktop/src/main/ipc/handlers/browserIpc.ts": 4,
+    "apps/desktop/src/main/ipc/handlers/releaseIpc.ts": 1,
+    "apps/desktop/src/main/ipc/handlers/systemTerminalIpc.ts": 2,
     "apps/desktop/src/main/release/updater.ts": 8,
     "apps/desktop/src/main/screenshot/controller.ts": 5,
     "apps/desktop/src/main/screenshot/screenshot-capture-stream.ts": 1,
@@ -3917,7 +3923,7 @@
     "apps/desktop/src/renderer/lib/browserReceipts.ts": 2,
     "apps/desktop/src/renderer/lib/browserSeeThrough.ts": 1,
     "apps/desktop/src/renderer/lib/track.ts": 1,
-    "apps/desktop/src/renderer/main.ts": 3,
+    "apps/desktop/src/renderer/main.ts": 2,
     "apps/desktop/src/renderer/screenshot/editor.ts": 8,
     "apps/desktop/src/renderer/screenshot/export.ts": 2,
     "apps/desktop/src/renderer/screenshot/latest-frame.ts": 1,
@@ -4876,13 +4882,7 @@
     "scripts/test/release-trigger.test.ts": 8,
     "scripts/verify-macos-installers.test.mjs": 1,
     "tests/scenarios/conversation.test.ts": 4,
-    "tests/scenarios/verification.test.ts": 1,
-    "apps/desktop/src/main/ipc/bridge/releaseBridge.ts": 1,
-    "apps/desktop/src/main/ipc/bridge/systemBridge.ts": 3,
-    "apps/desktop/src/main/ipc/bridge/windowBridge.ts": 5,
-    "apps/desktop/src/main/ipc/handlers/browserIpc.ts": 4,
-    "apps/desktop/src/main/ipc/handlers/releaseIpc.ts": 1,
-    "apps/desktop/src/main/ipc/handlers/systemTerminalIpc.ts": 2
+    "tests/scenarios/verification.test.ts": 1
   },
   "typescript/no-deprecated": {
     "apps/desktop/src/renderer/screenshot/editor.ts": 8,
@@ -5038,11 +5038,11 @@
   },
   "typescript/no-floating-promises": {
     "apps/desktop/e2e/focus-watch/steal-control.cjs": 1,
+    "apps/desktop/src/main/ipc/handlers/systemTerminalIpc.ts": 1,
     "packages/app-client/test/useUpdateStatus.test.ts": 2,
     "scripts/canary-linux.test.mjs": 1,
     "scripts/desktop-artifact-prefix.test.mjs": 2,
-    "scripts/release.test.mjs": 9,
-    "apps/desktop/src/main/ipc/handlers/systemTerminalIpc.ts": 1
+    "scripts/release.test.mjs": 9
   },
   "typescript/no-implied-eval": {
     "apps/desktop/tests/renderer/api-bootstrap.test.ts": 1,
@@ -5792,6 +5792,7 @@
     "apps/desktop/e2e/undelivered-records-and-session-cleanup.spec.ts": 1,
     "apps/desktop/src/backend/entry.ts": 1,
     "apps/desktop/src/main/browser/browser-view.ts": 4,
+    "apps/desktop/src/main/ipc/handlers/windowShellIpc.ts": 1,
     "apps/desktop/src/main/shell/menu.ts": 5,
     "apps/desktop/src/main/system/shell-env.ts": 2,
     "apps/desktop/src/renderer/composables/useJumpList.ts": 2,
@@ -6091,8 +6092,7 @@
     "scripts/prompt-optimizer/test/pruner.test.ts": 4,
     "scripts/prompt-optimizer/test/rendered-benchmark.test.ts": 5,
     "scripts/prompt-optimizer/test/rendered-prompt.test.ts": 3,
-    "scripts/test/canary-release.test.ts": 1,
-    "apps/desktop/src/main/ipc/handlers/windowShellIpc.ts": 1
+    "scripts/test/canary-release.test.ts": 1
   },
   "typescript/no-unnecessary-type-conversion": {
     "apps/desktop/src/main/browser/browser-input.ts": 1,
@@ -6174,6 +6174,7 @@
   "typescript/no-unsafe-argument": {
     "apps/desktop/src/backend/diagnostics/inbox.ts": 1,
     "apps/desktop/src/main/browser/browser-host-bridge.ts": 1,
+    "apps/desktop/src/main/ipc/handlers/systemTerminalIpc.ts": 1,
     "apps/desktop/src/renderer/api/config.ts": 2,
     "apps/desktop/src/renderer/browser-control.ts": 1,
     "apps/desktop/src/renderer/browser-overlay.ts": 1,
@@ -6227,8 +6228,7 @@
     "packages/session-import/src/claude-code.ts": 1,
     "packages/session-import/src/jsonl.ts": 1,
     "packages/session-import/src/rollout.ts": 1,
-    "packages/transcript/src/history/foldFacts.ts": 1,
-    "apps/desktop/src/main/ipc/handlers/systemTerminalIpc.ts": 1
+    "packages/transcript/src/history/foldFacts.ts": 1
   },
   "typescript/no-unsafe-assignment": {
     "apps/desktop/src/main/browser/browser-control.ts": 1,
@@ -7453,9 +7453,9 @@
     "scripts/desktop-artifact-prefix.test.mjs": 1
   },
   "typescript/return-await": {
+    "apps/desktop/src/main/ipc/handlers/systemTerminalIpc.ts": 1,
     "packages/app-components/test/tableSelectionContextMenu.test.ts": 1,
-    "packages/app-core/test/useLocalFonts.test.ts": 1,
-    "apps/desktop/src/main/ipc/handlers/systemTerminalIpc.ts": 1
+    "packages/app-core/test/useLocalFonts.test.ts": 1
   },
   "typescript/switch-exhaustiveness-check": {
     "apps/desktop/src/main/browser/browser-dialogs.ts": 1,
@@ -7708,6 +7708,7 @@
   },
   "unicorn/escape-case": {
     "apps/desktop/e2e/fixtures/terminal.ts": 1,
+    "apps/desktop/src/main/ipc/handlers/systemTerminalIpc.ts": 1,
     "apps/desktop/src/renderer/lib/browserAddressSuggestions.ts": 1,
     "apps/desktop/src/renderer/lib/browserTextHighlight.ts": 1,
     "apps/desktop/tests/main/browser/browser-automation-protocol.test.ts": 1,
@@ -7741,8 +7742,7 @@
     "scripts/check-no-hardcoded-prose.mjs": 3,
     "scripts/check-status-surface-i18n.mjs": 1,
     "scripts/check-t-call-coverage.mjs": 1,
-    "scripts/upstream-ledger.mjs": 1,
-    "apps/desktop/src/main/ipc/handlers/systemTerminalIpc.ts": 1
+    "scripts/upstream-ledger.mjs": 1
   },
   "unicorn/explicit-length-check": {
     "apps/desktop/src/main/browser/browser-text-script.ts": 1,
@@ -9115,7 +9115,7 @@
     "packages/app-client/test/pointer-drag-session.test.ts": 3,
     "packages/app-client/test/quote-selection-boundary.test.ts": 3,
     "packages/app-client/test/send-failure.test.ts": 7,
-    "packages/app-client/test/session-actions.test.ts": 25,
+    "packages/app-client/test/session-actions.test.ts": 24,
     "packages/app-client/test/session-deleted-teardown.test.ts": 22,
     "packages/app-client/test/session-info.test.ts": 16,
     "packages/app-client/test/session-list-store.test.ts": 20,
@@ -9143,7 +9143,6 @@
     "packages/app-client/test/usePlugins.test.ts": 11,
     "packages/app-client/test/useTerminalFonts.test.ts": 6,
     "packages/app-client/test/useUpdateStatus.test.ts": 15,
-    "packages/app-client/test/warnings-store.test.ts": 1,
     "packages/app-client/test/workspace-boot-observation.test.ts": 14,
     "packages/app-client/test/workspace-boot.test.ts": 21,
     "packages/app-client/test/workspace-state.test.ts": 98,

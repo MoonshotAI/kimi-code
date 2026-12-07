@@ -3,11 +3,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DaemonApiError, DaemonNetworkError } from '@moonshot-ai/app-core/api';
 import type { KimiWebApi } from '@moonshot-ai/app-core/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
+import { traceKeyEvent } from '../src/lib/trace';
 import { configStore, setConfigHooks } from '../src/stores/config';
 import { warningsStore, operationFailureNotice, warningDetail } from '../src/stores/warnings';
 import { sessionsStore } from '../src/stores/sessions';
 
-const traceKeyEvent = vi.fn();
+vi.mock('../src/lib/trace', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  traceKeyEvent: vi.fn<typeof traceKeyEvent>(),
+}));
 
 async function waitFor(assertion: () => void): Promise<void> {
   for (let attempt = 0; attempt < 100; attempt += 1) {
@@ -24,8 +28,8 @@ async function waitFor(assertion: () => void): Promise<void> {
 
 beforeEach(() => {
   warningsStore().resetWarnings();
-  traceKeyEvent.mockReset();
-  setKimiClientDeps({ t: (key) => key, traceKeyEvent });
+  vi.mocked(traceKeyEvent).mockReset();
+  setKimiClientDeps({ t: (key) => key });
 });
 
 afterEach(() => {
@@ -86,7 +90,6 @@ describe('warningsStore config warnings', () => {
     setKimiClientDeps({
       api: () => ({ getConfig }) as unknown as KimiWebApi,
       t: (key) => key,
-      traceKeyEvent,
     });
     setConfigHooks({
       pushOperationFailure: warningsStore().pushOperationFailure,
@@ -116,7 +119,6 @@ describe('warningsStore refreshSessionWarnings', () => {
     setKimiClientDeps({
       api: () => ({ getSessionWarnings }) as unknown as KimiWebApi,
       t: (key) => key,
-      traceKeyEvent,
     });
   });
 

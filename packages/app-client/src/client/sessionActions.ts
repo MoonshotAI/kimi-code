@@ -1,7 +1,8 @@
 import type { AppSession } from '@moonshot-ai/app-core/api';
 import { isDaemonApiError, isPlaceholderSessionUsage, isSessionOccupiedError, SESSION_BUSY_CODE, SESSION_EXPORT_TOO_LARGE_CODE } from '@moonshot-ai/app-core/api';
 import { isDesktop } from '@moonshot-ai/app-core/lib';
-import { getKimiWebApi, notifySessionForked, sessionExportTraceToJsonl, t, traceKeyEvent } from './deps';
+import { getKimiWebApi, notifySessionForked, t } from './deps';
+import { sessionExportTraceToJsonl, traceKeyEvent } from '../lib/trace';
 import { track } from '../contracts';
 import { modelsStore } from '../stores/models';
 import { promptStore } from '../stores/prompt';

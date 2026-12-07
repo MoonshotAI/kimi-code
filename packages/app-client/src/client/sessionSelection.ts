@@ -14,7 +14,7 @@ import { sessionInfoStore } from '../stores/sessionInfo';
 import { warningsStore } from '../stores/warnings';
 import { workspacesStore } from '../stores/workspaces';
 import type { UseModelProviderState } from './useModelProviderState';
-import type { SessionCreatedSource } from './deps';
+import type { SessionCreatedSource } from '../contracts';
 
 const SESSION_NOT_FOUND_CODE = 40401;
 

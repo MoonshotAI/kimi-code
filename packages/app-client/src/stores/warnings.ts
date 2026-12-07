@@ -10,7 +10,8 @@ import {
   formatTimestamp,
 } from '@moonshot-ai/app-core/client';
 import { logError } from '@moonshot-ai/app-core/lib';
-import { getKimiWebApi, t, traceKeyEvent } from '../client/deps';
+import { getKimiWebApi, t } from '../client/deps';
+import { traceKeyEvent } from '../lib/trace';
 import { sessionConflictErrorMessage } from '../lib/sessionConflictErrors';
 import { clientPinia } from './pinia';
 import { connectionStore } from './connection';

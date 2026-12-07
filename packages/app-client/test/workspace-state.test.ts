@@ -126,6 +126,14 @@ function exportTraceRecordsToJsonl(): string {
   return traceRecords.map((entry) => JSON.stringify(entry)).join('\n');
 }
 
+vi.mock('../src/lib/trace', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  traceKeyEvent: (event: string, info?: Record<string, unknown>) => {
+    recordKeyEvent(event, info);
+  },
+  sessionExportTraceToJsonl: () => exportTraceRecordsToJsonl(),
+}));
+
 function resetWorkspacesStore(): void {
   const store = workspacesStore();
   store.workspaces = [];
@@ -188,8 +196,6 @@ beforeEach(() => {
   setKimiClientDeps({
     api: () => apiMock as unknown as KimiWebApi,
     t,
-    traceKeyEvent: recordKeyEvent,
-    sessionExportTraceToJsonl: exportTraceRecordsToJsonl,
   });
   pushFailureSpy.mockClear();
   warningsStore().resetWarnings();

@@ -1,32 +1,16 @@
 import { destroyPanelContext, destroyPanelWorkspace } from '../panel/panelPersistence';
 import { resetObservationScopes, sessionReadScope, workspaceReadScope } from './observationScope';
 
-import type { AppEvent, HostRoutingControls, KimiWebApi } from '@moonshot-ai/app-core/api';
+import type { HostRoutingControls, KimiWebApi } from '@moonshot-ai/app-core/api';
 import type { Translator } from '@moonshot-ai/app-core/contracts';
-
-export type SessionCreatedSource =
-  | 'sidebar'
-  | 'shortcut'
-  | 'menu'
-  | 'jump_list'
-  | 'tray'
-  | 'notification'
-  | 'search'
-  | 'slash_command'
-  | 'deep_link';
 
 export interface KimiClientDeps {
   api: () => KimiWebApi;
   t: Translator;
-  traceClientEvent?: (label: string, detail?: unknown) => void;
-  traceKeyEvent?: (event: string, info?: Record<string, unknown>) => void;
-  sessionExportTraceToJsonl?: () => string;
   onSessionDestroyed?: (sessionId: string) => void;
   onSessionDeleted?: (sessionId: string) => void;
   onSessionForked?: (sourceSessionId: string, targetSessionId: string) => Promise<void> | void;
   onWorkspaceDestroyed?: (workspaceId: string, root: string, sessionIds: string[]) => void;
-  consumeSessionIntent?: (fallback: SessionCreatedSource) => SessionCreatedSource;
-  onPluginsShelfEvent?: (event: AppEvent) => void;
 }
 
 const defaultDeps: KimiClientDeps = {
@@ -77,18 +61,6 @@ export function t(key: string, params?: Record<string, unknown>): string {
   return cell.current.t(key, params);
 }
 
-export function traceClientEvent(label: string, detail?: unknown): void {
-  cell.current.traceClientEvent?.(label, detail);
-}
-
-export function traceKeyEvent(event: string, info?: Record<string, unknown>): void {
-  cell.current.traceKeyEvent?.(event, info);
-}
-
-export function sessionExportTraceToJsonl(): string {
-  return cell.current.sessionExportTraceToJsonl?.() ?? '';
-}
-
 export function notifySessionDestroyed(sessionId: string): void {
   sessionReadScope.forget(sessionId);
   destroyPanelContext(sessionId);
@@ -111,24 +83,4 @@ export function notifyWorkspaceDestroyed(workspaceId: string, root: string, sess
     destroyPanelContext(sessionId);
   }
   cell.current.onWorkspaceDestroyed?.(workspaceId, root, sessionIds);
-}
-
-export function consumeSessionIntent(fallback: SessionCreatedSource): SessionCreatedSource {
-  return cell.current.consumeSessionIntent?.(fallback) ?? fallback;
-}
-
-export function notifyPluginsShelfEvent(event: AppEvent): boolean {
-  if (!cell.current.onPluginsShelfEvent) return false;
-  cell.current.onPluginsShelfEvent(event);
-  return true;
-}
-
-let archivedSettingsOpener: (() => void) | null = null;
-
-export function registerArchivedSettingsOpener(opener: () => void): void {
-  archivedSettingsOpener = opener;
-}
-
-export function openArchivedSettings(): void {
-  archivedSettingsOpener?.();
 }
