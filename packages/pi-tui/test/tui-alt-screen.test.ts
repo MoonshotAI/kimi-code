@@ -708,51 +708,68 @@ describe("TuiAltScreen", () => {
 		}
 	});
 
-	it("writes mouse tracking after the terminal starts on initial start and restart", () => {
+	it("keeps pre-start mouse tracking by default and defers it after terminal start when opted in", () => {
 		const environmentKeys = ["TMUX", "ZELLIJ", "STY", "TERM"] as const;
 		const previousEnvironment = new Map(environmentKeys.map((key) => [key, process.env[key]]));
 		const mouseEnablePattern = /\x1b\[\?(?:1000|1002|1003|1006)h/;
-		const assertStartupOrder = (terminal: RecordingTerminal): void => {
-			const startIndex = terminal.events.findIndex((event) => event.type === "start");
-			const altScreenIndex = terminal.events.findIndex(
+		const eventIndexes = (terminal: RecordingTerminal) => ({
+			start: terminal.events.findIndex((event) => event.type === "start"),
+			altScreen: terminal.events.findIndex(
 				(event) => event.type === "write" && event.data.includes("\x1b[?1049h"),
-			);
-			const mouseIndex = terminal.events.findIndex(
+			),
+			mouse: terminal.events.findIndex(
 				(event) => event.type === "write" && mouseEnablePattern.test(event.data),
-			);
-			assert.ok(startIndex >= 0, "terminal should be started");
-			assert.ok(altScreenIndex >= 0, "fullscreen mode should enter the alternate screen");
-			assert.ok(mouseIndex >= 0, "fullscreen mode should enable mouse tracking");
-			assert.ok(altScreenIndex < startIndex, "alternate screen should be active before keyboard negotiation");
-			assert.ok(mouseIndex > startIndex, "mouse tracking must be enabled after raw mode and VT input start");
+			),
+		});
+		const assertDeferredStartupOrder = (terminal: RecordingTerminal): void => {
+			const { start, altScreen, mouse } = eventIndexes(terminal);
+			assert.ok(start >= 0, "terminal should be started");
+			assert.ok(altScreen >= 0, "fullscreen mode should enter the alternate screen");
+			assert.ok(mouse >= 0, "fullscreen mode should enable mouse tracking");
+			assert.ok(altScreen < start, "alternate screen should be active before keyboard negotiation");
+			assert.ok(mouse > start, "mouse tracking must be enabled after raw mode and VT input start");
 		};
 		try {
 			for (const key of environmentKeys) delete process.env[key];
 			process.env.TERM = "xterm-256color";
+
+			const upstreamTerminal = new RecordingTerminal();
+			const upstreamTui = new TuiAltScreen(upstreamTerminal);
+			upstreamTui.start();
+			const upstream = eventIndexes(upstreamTerminal);
+			assert.strictEqual(upstream.altScreen, upstream.mouse, "default should keep upstream pre-start write");
+			assert.ok(upstream.mouse < upstream.start, "default should write mouse tracking before terminal start");
+			upstreamTui.stop();
+
 			const terminal = new RecordingTerminal();
-			const tui = new TuiAltScreen(terminal);
+			const tui = new TuiAltScreen(terminal, undefined, undefined, { mouseTrackingAfterTerminalStart: true });
 			tui.start();
-			assertStartupOrder(terminal);
+			assertDeferredStartupOrder(terminal);
 			tui.stop();
 
 			terminal.events.length = 0;
 			tui.start();
-			assertStartupOrder(terminal);
+			assertDeferredStartupOrder(terminal);
 			tui.stop();
 
 			for (const environment of [{ TMUX: "/tmp/tmux/default,1,0" }, { ZELLIJ: "0" }, { STY: "1.session" }]) {
 				for (const key of environmentKeys) delete process.env[key];
 				Object.assign(process.env, environment);
 				const muxTerminal = new RecordingTerminal();
-				const muxTui = new TuiAltScreen(muxTerminal);
+				const muxTui = new TuiAltScreen(muxTerminal, undefined, undefined, {
+					mouseTrackingAfterTerminalStart: true,
+				});
 				muxTui.start();
-				assertStartupOrder(muxTerminal);
+				assertDeferredStartupOrder(muxTerminal);
 				muxTui.stop();
 			}
 
 			for (const key of environmentKeys) delete process.env[key];
 			const mutedTerminal = new RecordingTerminal();
-			const mutedTui = new TuiAltScreen(mutedTerminal, undefined, undefined, { mouse: false });
+			const mutedTui = new TuiAltScreen(mutedTerminal, undefined, undefined, {
+				mouse: false,
+				mouseTrackingAfterTerminalStart: true,
+			});
 			mutedTui.start();
 			assert.ok(
 				!mutedTerminal.events.some((event) => event.type === "write" && mouseEnablePattern.test(event.data)),

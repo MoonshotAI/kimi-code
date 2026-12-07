@@ -740,6 +740,61 @@ describe('TuiRendererSession', () => {
     expect((session.ui as TuiAltScreen).getFocusedComponent()).toBe(editor);
   });
 
+  it('enables fullscreen mouse tracking after terminal start on initial start and mode switch', () => {
+    const events: Array<{ type: 'start' | 'write'; data?: string }> = [];
+    class OrderRecordingTerminal extends VirtualTerminal {
+      override start(onInput: (data: string) => void, onResize: () => void): void {
+        events.push({ type: 'start' });
+        super.start(onInput, onResize);
+      }
+
+      override write(data: string): void {
+        events.push({ type: 'write', data });
+        super.write(data);
+      }
+    }
+    const assertDeferredMouseTracking = (): void => {
+      const startIndex = events.findIndex((event) => event.type === 'start');
+      const altScreenIndex = events.findIndex(
+        (event) => event.type === 'write' && event.data?.includes('\u001B[?1049h'),
+      );
+      const mouseIndex = events.findIndex(
+        (event) => event.type === 'write' && /\u001B\[\?(?:1000|1002|1003|1006)h/.test(event.data ?? ''),
+      );
+      expect(startIndex).toBeGreaterThanOrEqual(0);
+      expect(altScreenIndex).toBeGreaterThanOrEqual(0);
+      expect(altScreenIndex).toBeLessThan(startIndex);
+      expect(mouseIndex).toBeGreaterThan(startIndex);
+    };
+
+    const vt = new OrderRecordingTerminal(60, 12);
+    const session = new TuiRendererSession({
+      terminal: vt,
+      initialMode: 'fullscreen',
+      copyOnSelect: true,
+    });
+    onTestFinished(() => session.ui.stop());
+
+    session.ui.start();
+    assertDeferredMouseTracking();
+
+    events.length = 0;
+    expect(
+      session.switchMode('regular', {
+        copyOnSelect: true,
+        onBeforeStart: () => {},
+      }),
+    ).toEqual({ status: 'switched', from: 'fullscreen', to: 'regular' });
+    events.length = 0;
+    expect(
+      session.switchMode('fullscreen', {
+        copyOnSelect: true,
+        onBeforeStart: () => {},
+      }),
+    ).toEqual({ status: 'switched', from: 'regular', to: 'fullscreen' });
+    assertDeferredMouseTracking();
+  });
+
   it('applies wheelScrollLines when switching to fullscreen and migrates suspend signal handlers', async () => {
     const vt = new VirtualTerminal(60, 12);
     const session = new TuiRendererSession({

@@ -180,6 +180,8 @@ export interface TuiAltScreenOptions {
 	wheelScrollLines?: WheelScrollLines;
 	/** Capture mouse events for viewport scrolling and application-owned text selection. */
 	mouse?: boolean;
+	/** Write mouse-tracking modes after the terminal starts instead of before it (default: false). */
+	mouseTrackingAfterTerminalStart?: boolean;
 	/** Ignore mouse-button gestures for this long after terminal focus is reported as regained. */
 	refocusMouseGuardMs?: number;
 	/** Style a non-current transcript search match. */
@@ -267,6 +269,7 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
 	private refocusMouseGuardUntil?: number;
 	private readonly wheelScroll: WheelScrollAccelerator;
 	private readonly mouseEnabled: boolean;
+	private readonly mouseTrackingAfterTerminalStart: boolean;
 	private readonly refocusMouseGuardMs: number;
 	private readonly searchMatchStyle: (text: string) => string;
 	private readonly searchCurrentMatchStyle: (text: string) => string;
@@ -295,6 +298,7 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
 		this.flashes = new AltScreenFlashContainer(() => this.requestRender());
 		this.wheelScroll = new WheelScrollAccelerator(options.wheelScrollLines ?? 1);
 		this.mouseEnabled = options.mouse ?? true;
+		this.mouseTrackingAfterTerminalStart = options.mouseTrackingAfterTerminalStart ?? false;
 		this.refocusMouseGuardMs = Math.max(0, options.refocusMouseGuardMs ?? 0);
 		this.searchMatchStyle = options.searchMatchStyle ?? ((text) => `\x1b[4m${text}\x1b[24m`);
 		this.searchCurrentMatchStyle = options.searchCurrentMatchStyle ?? ((text) => `\x1b[1;7m${text}\x1b[22;27m`);
@@ -428,24 +432,30 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
 		this.clearComponentMouseGesture();
 		this.lastComponentClick = undefined;
 		this.resetRenderState();
-		this.terminal.write(`${ENTER_ALT_SCREEN}${DISABLE_AUTOWRAP}\x1b[2J\x1b[H\x1b[?25l`);
+		const mouseSequence =
+			this.mouseEnabled && !this.mouseTrackingAfterTerminalStart ? this.getMouseTrackingSequence() : "";
+		this.terminal.write(
+			`${ENTER_ALT_SCREEN}${DISABLE_AUTOWRAP}${mouseSequence}\x1b[2J\x1b[H\x1b[?25l`,
+		);
 	}
 
 	protected override afterTerminalStart(): void {
 		super.afterTerminalStart();
-		if (!this.mouseEnabled) return;
+		if (!this.mouseEnabled || !this.mouseTrackingAfterTerminalStart) return;
+		this.terminal.write(this.getMouseTrackingSequence());
+	}
+
+	private getMouseTrackingSequence(): string {
 		const term = process.env['TERM']?.toLowerCase() ?? "";
 		// Multiplexers can lag when every pointer movement is forwarded. Button-motion
 		// tracking preserves clicks, wheel events, selections, and scrollbar dragging.
-		const mouseSequence =
-			process.env['TMUX'] !== undefined ||
+		return process.env['TMUX'] !== undefined ||
 			process.env['ZELLIJ'] !== undefined ||
 			process.env['STY'] !== undefined ||
 			term.startsWith("tmux") ||
 			term.startsWith("screen")
-				? ENABLE_BUTTON_MOTION_MOUSE
-				: ENABLE_ALL_MOTION_MOUSE;
-		this.terminal.write(mouseSequence);
+			? ENABLE_BUTTON_MOTION_MOUSE
+			: ENABLE_ALL_MOTION_MOUSE;
 	}
 
 	protected override beforeTerminalStop(_options: TuiStopOptions): void {

@@ -52,6 +52,7 @@ export function createInteractiveTui(options: InteractiveTuiOptions): ActiveTuiR
     return new TuiAltScreen(options.terminal, undefined, undefined, {
       openUrl,
       refocusMouseGuardMs: CLICK_GUARD_MS,
+      mouseTrackingAfterTerminalStart: true,
       copyOnSelect: options.copyOnSelect,
       wheelScrollLines: options.wheelScrollLines,
       onRightClickPaste: () => {
