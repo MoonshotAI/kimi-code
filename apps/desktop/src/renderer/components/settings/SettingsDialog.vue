@@ -729,12 +729,11 @@ function toggleAutoSessionTitle(): void {
 }
 
 const globalAgentsMdSettingRef = ref<InstanceType<typeof GlobalAgentsMdSetting> | null>(null);
-const secondaryModelSettingsRef = ref<InstanceType<typeof SecondaryModelSettings> | null>(null);
 const globalAgentsMdOpen = ref(false);
 
 async function setTab(tab: SettingsTab): Promise<void> {
   if (tab !== activeTab.value) {
-    if (!(await confirmDiscard())) return;
+    if (globalAgentsMdOpen.value && !(await globalAgentsMdSettingRef.value?.confirmDiscard())) return;
     clearHighlightTimer();
     highlightedSetting.value = null;
   }
@@ -743,13 +742,6 @@ async function setTab(tab: SettingsTab): Promise<void> {
 
 async function confirmDiscard(): Promise<boolean> {
   if (globalAgentsMdOpen.value && !(await globalAgentsMdSettingRef.value?.confirmDiscard())) return false;
-  if (
-    activeTab.value === 'agent' &&
-    secondaryModelSettingsRef.value &&
-    !(await secondaryModelSettingsRef.value.confirmDiscard())
-  ) {
-    return false;
-  }
   return true;
 }
 
@@ -764,7 +756,6 @@ const fontPageTarget = fontPage.page;
 watch(activeTab, () => {
   fontPage.reset();
   globalAgentsMdSettingRef.value?.reset();
-  secondaryModelSettingsRef.value?.discardDrafts();
 });
 
 const client = useKimiWebClient();
@@ -1219,7 +1210,6 @@ defineExpose({ confirmDiscard });
           <div v-show="!globalAgentsMdOpen">
           <SecondaryModelSettings
             v-if="config"
-            ref="secondaryModelSettingsRef"
             :config="config.secondaryModel"
             :groups="modelGroups"
             :model-info-by-id="modelInfoById"

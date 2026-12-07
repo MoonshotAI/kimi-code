@@ -118,19 +118,16 @@ function openMenu(): void {
   void nextTick(positionMenu);
 }
 
-function closeMenu({ restoreFocus = false } = {}): boolean {
-  if (!open.value) return false;
+function closeMenu({ restoreFocus = false } = {}): void {
+  if (!open.value) return;
   open.value = false;
   if (restoreFocus) void nextTick(() => triggerRef.value?.focus());
-  return true;
 }
 
 function toggleMenu(): void {
   if (open.value) closeMenu();
   else openMenu();
 }
-
-defineExpose({ close: closeMenu, open: openMenu });
 
 function activate(id: string): void {
   if (isDisabled(id)) return;

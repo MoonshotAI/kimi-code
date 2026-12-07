@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch, type Ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import {
   Badge,
@@ -26,7 +26,7 @@ import {
   type ModelThinkingInfo,
   type SecondaryModelSelectionItem,
 } from '@moonshot-ai/app-core/lib';
-import { useConfirmDialog, type ConfirmOptions } from '@moonshot-ai/app-client/composables';
+import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
 import { hostsStore, modelsStore } from '@moonshot-ai/app-client/stores';
 import SecondaryModelPicker, { type SecondaryModelGroup } from './SecondaryModelPicker.vue';
 
@@ -55,7 +55,6 @@ const editingDescAlias = ref<string | null>(null);
 const descDraft = ref('');
 let descEditOriginal = '';
 const sectionRef = ref<HTMLElement | null>(null);
-const pickerRef = ref<InstanceType<typeof SecondaryModelPicker> | null>(null);
 const modelListRef = ref<HTMLElement | null>(null);
 const listCanScrollUp = ref(false);
 const listCanScrollDown = ref(false);
@@ -72,8 +71,6 @@ const descTruncated = ref<Record<string, boolean>>({});
 
 let lastEmitted: { value: AppConfig['secondaryModel']; sig: string } | null = null;
 let lastConfigSig: string | null = null;
-let ruleResizeObserver: ResizeObserver | undefined;
-let listResizeObserver: ResizeObserver | undefined;
 
 const optionById = computed(() => {
   const map: Record<string, { label: string; provider: string }> = {};
@@ -171,6 +168,7 @@ function emitConfig(next: AppConfig['secondaryModel']): void {
 }
 
 function emitSelection(): void {
+  if (items.value.length === 0 && allProviders.value.length === 0) followMain.value = true;
   if (!ruleApplicable.value) {
     if (ruleEditing.value) {
       const draft = ruleDraft.value.trim();
@@ -196,14 +194,10 @@ function emitSelection(): void {
 function syncFromConfig(next: AppConfig['secondaryModel']): void {
   const nextSig = signatureOf(next);
   if (lastEmitted !== null) {
-    if (nextSig !== lastEmitted.sig) {
-      if (allProviders.value.length > 0) {
-        items.value = arrangeProviderModels(items.value, props.groups, allProviders.value);
-      }
-      return;
+    if (nextSig === lastEmitted.sig) {
+      lastEmitted = null;
+      lastConfigSig = nextSig;
     }
-    lastEmitted = null;
-    lastConfigSig = nextSig;
     if (allProviders.value.length > 0) {
       items.value = arrangeProviderModels(items.value, props.groups, allProviders.value);
     }
@@ -239,77 +233,21 @@ watch([() => props.config, () => props.groups], () => syncFromConfig(props.confi
   deep: true,
 });
 
-function hasDirtyInlineDraft(): boolean {
-  const descDirty =
-    editingDescAlias.value !== null &&
-    normalizeSecondaryModelDescription(descDraft.value) !== descEditOriginal;
-  const ruleDirty = ruleEditing.value && ruleDraft.value.trim() !== ruleEditOriginal;
-  return descDirty || ruleDirty;
-}
-
-function discardDrafts(): void {
-  editingDescAlias.value = null;
-  ruleEditing.value = false;
-}
-
-async function confirmDiscard(): Promise<boolean> {
-  if (!hasDirtyInlineDraft()) return true;
-  pickerRef.value?.close();
-  const confirmed = await confirm({
-    title: t('settings.secondaryModelDiscardTitle'),
-    message: t('settings.secondaryModelDiscardMessage'),
-    confirmLabel: t('settings.secondaryModelDiscardConfirm'),
-    cancelLabel: t('common.cancel'),
-    variant: 'danger',
-  });
-  if (confirmed) discardDrafts();
-  return confirmed;
-}
-
-defineExpose({ confirmDiscard, discardDrafts });
-
-async function confirmDanger(options: ConfirmOptions): Promise<boolean> {
-  const reopen = pickerRef.value?.close() ?? false;
-  const confirmed = await confirm({
-    ...options,
-    cancelLabel: t('common.cancel'),
-    variant: 'danger',
-  });
-  if (!confirmed && reopen) pickerRef.value?.open();
-  return confirmed;
-}
-
 function onToggleFollow(): void {
   if (followOnly.value) return;
   followMain.value = !followMain.value;
   emitSelection();
 }
 
-async function onToggleProvider(provider: string): Promise<void> {
-  const group = props.groups.find((entry) => entry.provider === provider);
+function onToggleProvider(provider: string): void {
   if (allProviders.value.includes(provider)) {
-    const remainingProviders = allProviders.value.filter((id) => id !== provider);
+    const group = props.groups.find((entry) => entry.provider === provider);
     const groupIds = new Set(group?.options.map((option) => option.id) ?? []);
-    const remainingItems = items.value.filter((item) => !groupIds.has(item.alias));
-    if (!followMain.value && remainingItems.length === 0 && remainingProviders.length === 0) {
-      await confirmAndResetPool();
-      return;
-    }
-    if (hasGroupDescription(groupIds)) {
-      const confirmed = await confirmDanger({
-        title: t('settings.secondaryModelClearProviderTitle', {
-          provider: providerDisplayName(provider, t, providerCatalog.providers),
-        }),
-        message: t('settings.secondaryModelClearProviderMessage'),
-        confirmLabel: t('settings.secondaryModelRemove'),
-      });
-      if (!confirmed) return;
-    }
     if (editingDescAlias.value !== null && groupIds.has(editingDescAlias.value)) {
       editingDescAlias.value = null;
     }
-    allProviders.value = remainingProviders;
-    items.value = remainingItems;
+    allProviders.value = allProviders.value.filter((id) => id !== provider);
+    items.value = items.value.filter((item) => !groupIds.has(item.alias));
   } else {
     allProviders.value = [...allProviders.value, provider];
     items.value = arrangeProviderModels(items.value, props.groups, allProviders.value);
@@ -319,111 +257,33 @@ async function onToggleProvider(provider: string): Promise<void> {
 
 function onToggleModel(alias: string): void {
   if (selectedAliases.value.includes(alias)) {
-    void removeModel(alias);
+    removeModel(alias);
     return;
   }
   items.value = [...items.value, { alias, description: '', effort: '' }];
   emitSelection();
 }
 
-function hasModelDescription(alias: string): boolean {
-  const item = items.value.find((entry) => entry.alias === alias);
-  return (
-    (item !== undefined && item.description.trim().length > 0) ||
-    (editingDescAlias.value === alias &&
-      normalizeSecondaryModelDescription(descDraft.value).length > 0)
-  );
-}
-
-function hasGroupDescription(groupIds: ReadonlySet<string>): boolean {
-  return items.value.some((item) => groupIds.has(item.alias) && hasModelDescription(item.alias));
-}
-
-function hasUnsavedOrSavedMetadata(): boolean {
-  return (
-    items.value.some((item) => item.description.trim().length > 0) ||
-    rule.value.trim().length > 0 ||
-    (editingDescAlias.value !== null && normalizeSecondaryModelDescription(descDraft.value).length > 0) ||
-    (ruleEditing.value && ruleDraft.value.trim().length > 0)
-  );
-}
-
-async function confirmAndResetPool(): Promise<void> {
-  if (hasUnsavedOrSavedMetadata()) {
-    const confirmed = await confirmDanger({
-      title: t('settings.secondaryModelClearPoolTitle'),
-      message: t('settings.secondaryModelClearPoolMessage'),
-      confirmLabel: t('settings.secondaryModelClearPoolConfirm'),
-    });
-    if (!confirmed) return;
-  }
-  discardDrafts();
-  ruleExpanded.value = false;
-  followMain.value = true;
-  allProviders.value = [];
-  items.value = [];
-  rule.value = '';
-  emitConfig(null);
-}
-
-async function removeModel(alias: string): Promise<void> {
+function removeModel(alias: string): void {
   if (items.value.find((item) => item.alias === alias)?.providerLocked === true) {
-    await releaseProviderModel(alias);
+    releaseProviderModel(alias);
     return;
-  }
-  if (
-    !followMain.value &&
-    allProviders.value.length === 0 &&
-    items.value.length === 1 &&
-    items.value[0]!.alias === alias
-  ) {
-    await confirmAndResetPool();
-    return;
-  }
-  if (hasModelDescription(alias)) {
-    const confirmed = await confirmDanger({
-      title: t('settings.secondaryModelRemoveModelTitle', { model: optionLabel(alias) }),
-      message: t('settings.secondaryModelRemoveModelMessage'),
-      confirmLabel: t('settings.secondaryModelRemove'),
-    });
-    if (!confirmed) return;
   }
   if (editingDescAlias.value === alias) editingDescAlias.value = null;
   items.value = items.value.filter((item) => item.alias !== alias);
   emitSelection();
 }
 
-async function releaseProviderModel(alias: string): Promise<void> {
+function releaseProviderModel(alias: string): void {
   const group = props.groups.find(
     (entry) =>
       allProviders.value.includes(entry.provider) &&
       entry.options.some((option) => option.id === alias),
   );
   if (!group) return;
-  if (group.options.length === 1) {
-    await onToggleProvider(group.provider);
-    return;
-  }
-  const confirmed = await confirmDanger({
-    title: t('settings.secondaryModelReleaseProviderTitle', {
-      provider: providerDisplayName(group.provider, t, providerCatalog.providers),
-    }),
-    message: hasModelDescription(alias)
-      ? t('settings.secondaryModelReleaseProviderDescMessage', {
-          model: optionLabel(alias),
-          count: group.options.length - 1,
-        })
-      : t('settings.secondaryModelReleaseProviderMessage', {
-          model: optionLabel(alias),
-          count: group.options.length - 1,
-        }),
-    confirmLabel: t('settings.secondaryModelRemove'),
-  });
-  if (!confirmed) return;
-  const remainingProviders = allProviders.value.filter((id) => id !== group.provider);
   const groupIds = new Set(group.options.map((option) => option.id));
   if (editingDescAlias.value === alias) editingDescAlias.value = null;
-  allProviders.value = remainingProviders;
+  allProviders.value = allProviders.value.filter((id) => id !== group.provider);
   items.value = arrangeProviderModels(
     items.value
       .filter((item) => item.alias !== alias)
@@ -525,10 +385,12 @@ function onRuleBlur(event: FocusEvent): void {
 }
 
 async function clearRule(): Promise<void> {
-  const confirmed = await confirmDanger({
+  const confirmed = await confirm({
     title: t('settings.secondaryModelClearRuleTitle'),
     message: t('settings.secondaryModelClearRuleMessage'),
     confirmLabel: t('settings.secondaryModelRuleClear'),
+    cancelLabel: t('common.cancel'),
+    variant: 'danger',
   });
   if (!confirmed) return;
   ruleExpanded.value = false;
@@ -572,46 +434,27 @@ function measureListScroll(): void {
   listCanScrollDown.value = el.scrollTop + el.clientHeight < el.scrollHeight - 1;
 }
 
-watch(
-  modelListRef,
-  (el, _prev, onCleanup) => {
-    listResizeObserver?.disconnect();
-    listResizeObserver = undefined;
-    if (!el) {
-      listCanScrollUp.value = false;
-      listCanScrollDown.value = false;
-      return;
-    }
-    measureListScroll();
-    if (typeof ResizeObserver !== 'undefined') {
-      listResizeObserver = new ResizeObserver(measureListScroll);
-      listResizeObserver.observe(el);
-      onCleanup(() => listResizeObserver?.disconnect());
-    }
-  },
-  { flush: 'post' },
-);
+function measureOnResize(target: Ref<HTMLElement | null>, measure: () => void): void {
+  watch(
+    target,
+    (el, _prev, onCleanup) => {
+      measure();
+      if (!el || typeof ResizeObserver === 'undefined') return;
+      const observer = new ResizeObserver(measure);
+      observer.observe(el);
+      onCleanup(() => observer.disconnect());
+    },
+    { flush: 'post' },
+  );
+}
 
-watch(
-  ruleSavedTextRef,
-  (el, _prev, onCleanup) => {
-    ruleResizeObserver?.disconnect();
-    ruleResizeObserver = undefined;
-    if (!el) return;
-    measureRuleClamp();
-    void document.fonts?.ready.then(measureRuleClamp);
-    if (typeof ResizeObserver !== 'undefined') {
-      ruleResizeObserver = new ResizeObserver(measureRuleClamp);
-      ruleResizeObserver.observe(el);
-      onCleanup(() => ruleResizeObserver?.disconnect());
-    }
-  },
-  { flush: 'post' },
-);
+measureOnResize(modelListRef, measureListScroll);
+measureOnResize(ruleSavedTextRef, measureRuleClamp);
+void document.fonts?.ready.then(measureRuleClamp);
 
 onBeforeUnmount(() => {
-  ruleResizeObserver?.disconnect();
-  listResizeObserver?.disconnect();
+  saveDesc();
+  saveRule();
 });
 </script>
 
@@ -634,7 +477,6 @@ onBeforeUnmount(() => {
         </span>
         <div v-if="groups.length > 0" class="select-wrap">
           <SecondaryModelPicker
-            ref="pickerRef"
             :summary="summaryText"
             :error="hasInvalidEmptyPool"
             :follow-main="followMain"
@@ -980,17 +822,24 @@ onBeforeUnmount(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.sm-provider,
+.sm-follow-hint,
+.sm-second {
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  line-height: 18px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sm-provider,
+.sm-follow-hint {
+  color: var(--color-text-faint);
+}
 .sm-provider {
   flex: 0 1 auto;
   min-width: 0;
   max-width: 45%;
-  font-family: var(--font-ui);
-  font-size: var(--text-xs);
-  line-height: 18px;
-  color: var(--color-text-faint);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .sm-provider::before {
   content: '·';
@@ -1014,26 +863,11 @@ onBeforeUnmount(() => {
   padding: 0 var(--space-1);
   white-space: nowrap;
 }
-.sm-follow-hint {
-  font-family: var(--font-ui);
-  font-size: var(--text-xs);
-  line-height: 18px;
-  color: var(--color-text-faint);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 .sm-second {
   align-self: flex-start;
   min-width: 0;
   max-width: 100%;
-  font-family: var(--font-ui);
-  font-size: var(--text-xs);
-  line-height: 18px;
   color: var(--color-text-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   cursor: pointer;
 }
 .sm-second:hover {
@@ -1056,11 +890,14 @@ onBeforeUnmount(() => {
   gap: 6px;
   min-width: 0;
 }
-.sm-desc-actions {
+.sm-desc-actions,
+.sm-btn-group {
   flex: none;
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+.sm-desc-actions {
   margin: -3px 0;
 }
 .sm-model-row .sm-desc-ta,
@@ -1100,12 +937,6 @@ onBeforeUnmount(() => {
 .sm-rule-ta.is-autosize {
   overflow-x: hidden;
   overflow-y: auto;
-}
-.sm-btn-group {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
 }
 .sm-rule-card {
   margin-top: var(--space-3);
