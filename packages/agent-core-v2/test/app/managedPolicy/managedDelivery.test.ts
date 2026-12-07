@@ -18,7 +18,7 @@ import {
   IManagedPolicyService,
 } from '#/app/managedPolicy/managedPolicy';
 import { ManagedPolicyService } from '#/app/managedPolicy/managedPolicyService';
-import { IManagedPolicyTrustChecker, createPosixTrustChecker } from '#/app/managedPolicy/trust';
+import { IManagedPolicyTrustChecker } from '#/app/managedPolicy/trust';
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
 import { IEnvironmentService } from '#/app/environment/environment';
 import { IMcpConfigStore } from '#/app/mcpConfig/configStore';
@@ -51,6 +51,7 @@ import {
 import { stubLog } from '../../_base/log/stubs';
 import { stubAgentIdentity } from '../agentIdentity/stubs';
 import { stubBootstrap } from '../bootstrap/stubs';
+import { hostTrustChecker } from './stubs';
 
 function writeTree(root: string, files: Readonly<Record<string, string>>): void {
   for (const [rel, content] of Object.entries(files)) {
@@ -58,11 +59,6 @@ function writeTree(root: string, files: Readonly<Record<string, string>>): void 
     mkdirSync(join(path, '..'), { recursive: true, mode: 0o755 });
     writeFileSync(path, content, { mode: 0o644 });
   }
-}
-
-function currentUidTrust(): IManagedPolicyTrustChecker {
-  const uid = typeof process.getuid === 'function' ? process.getuid() : 0;
-  return createPosixTrustChecker(uid);
 }
 
 describe('managed policy delivery (instructions, hooks, mcp)', () => {
@@ -85,7 +81,7 @@ describe('managed policy delivery (instructions, hooks, mcp)', () => {
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap(join(managedDir, 'home')));
     ix.stub(IManagedPolicyOptions, { _serviceBrand: undefined, rootDir: managedDir });
-    ix.stub(IManagedPolicyTrustChecker, currentUidTrust());
+    ix.stub(IManagedPolicyTrustChecker, hostTrustChecker());
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
     ix.set(IManagedPolicyService, new SyncDescriptor(ManagedPolicyService));
     return ix.get(IManagedPolicyService);

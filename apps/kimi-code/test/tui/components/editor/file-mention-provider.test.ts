@@ -946,7 +946,7 @@ describe('FileMentionProvider', () => {
       writeFileSync(join(workDir, 'normal.txt'), '');
 
       const provider = new FileMentionProvider([], workDir, NO_FD, [], () => 'bash');
-      const text = `cd "${workDir}/`;
+      const text = process.platform === 'win32' ? 'cd ./' : `cd "${workDir}/`;
       const result = await provider.getSuggestions([text], 0, text.length, {
         signal: ctrl(),
         force: true,
@@ -965,7 +965,7 @@ describe('FileMentionProvider', () => {
       writeFileSync(join(workDir, '.dotfile'), '');
 
       const provider = new FileMentionProvider([], workDir, NO_FD, [], () => 'prompt');
-      const text = `cd "${workDir}/`;
+      const text = process.platform === 'win32' ? 'cd ./' : `cd "${workDir}/`;
       const result = await provider.getSuggestions([text], 0, text.length, {
         signal: ctrl(),
         force: true,

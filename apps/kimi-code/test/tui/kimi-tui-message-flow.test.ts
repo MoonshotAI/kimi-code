@@ -15058,6 +15058,9 @@ capabilities = ["image_in", "video_in"]
   });
 
   it('forks the active session and stays in the source session', async () => {
+    const resumeCommand = process.platform === 'win32'
+      ? 'pushd "/tmp/proj-a" && kimi --resume "ses-fork"'
+      : "cd '/tmp/proj-a' && kimi --resume 'ses-fork'";
     const originalTitle = process.title;
     const source = makeSession({
       id: 'ses-source',
@@ -15081,12 +15084,10 @@ capabilities = ["image_in", "video_in"]
           'Session forked (ses-fork). Still in the original session; switch to the fork via /sessions.',
         );
       });
-      expect(copyTextToClipboard).toHaveBeenCalledWith(
-        "cd '/tmp/proj-a' && kimi --resume 'ses-fork'",
-      );
+      expect(copyTextToClipboard).toHaveBeenCalledWith(resumeCommand);
       const transcript = driver.state.transcriptContainer.render(120).join('\n');
       expect(transcript).toContain(
-        "To enter the fork in a new process, run: cd '/tmp/proj-a' && kimi --resume 'ses-fork'",
+        `To enter the fork in a new process, run: ${resumeCommand}`,
       );
       expect(transcript).toContain('Command copied to clipboard');
       expect(driver.getCurrentSessionId()).toBe('ses-source');
@@ -15102,6 +15103,9 @@ capabilities = ["image_in", "video_in"]
   });
 
   it('still prints the fork resume command when the clipboard copy fails', async () => {
+    const resumeCommand = process.platform === 'win32'
+      ? 'pushd "/tmp/proj-a" && kimi --resume "ses-fork"'
+      : "cd '/tmp/proj-a' && kimi --resume 'ses-fork'";
     vi.mocked(copyTextToClipboard).mockRejectedValueOnce(new Error('no clipboard'));
     const source = makeSession({ id: 'ses-source' });
     const forked = makeSession({ id: 'ses-fork' });
@@ -15113,7 +15117,7 @@ capabilities = ["image_in", "video_in"]
     await vi.waitFor(() => {
       const transcript = driver.state.transcriptContainer.render(120).join('\n');
       expect(transcript).toContain(
-        "To enter the fork in a new process, run: cd '/tmp/proj-a' && kimi --resume 'ses-fork'",
+        `To enter the fork in a new process, run: ${resumeCommand}`,
       );
       expect(transcript).toContain('Failed to copy command to clipboard');
     });

@@ -36,6 +36,7 @@ import {
   scopesOverlap,
   worktreeAddNewBranch,
 } from '../../../src/features/tower/protocol';
+import * as towerGit from '../../../src/features/tower/protocol/git';
 import type {
   TowerFindingType,
   TowerMission,
@@ -2761,31 +2762,16 @@ describe('rebaseMission', () => {
     });
     const worktree = worktreeOf(mission);
     await commitFile(worktree, 'src/x/more.ts', 'more\n', 'branch advances');
-    const { stdout } = await execFileAsync('which', ['git']);
-    const realGit = stdout.trim();
-    const wrapperDir = await mkdtemp(join(tmpdir(), 'tower-git-head-wrapper-'));
-    const originalPath = process.env['PATH'];
+    const originalBranchTip = towerGit.branchTip;
+    const gitSpy = vi.spyOn(towerGit, 'branchTip').mockImplementation((cwd, ref) =>
+      originalBranchTip(cwd, cwd === worktree && ref === 'HEAD' ? 'HEAD~1' : ref),
+    );
     try {
-      await writeFile(
-        join(wrapperDir, 'git'),
-        [
-          '#!/bin/sh',
-          'if [ "$1" = "rev-parse" ] && [ "$2" = "HEAD" ]; then',
-          `  exec '${realGit}' rev-parse HEAD~1`,
-          'fi',
-          `exec '${realGit}' "$@"`,
-          '',
-        ].join('\n'),
-        { mode: 0o755 },
-      );
-      vi.stubEnv('PATH', `${wrapperDir}:${originalPath ?? ''}`);
-
       await expect(store.rebaseMission('tower', mission.id)).rejects.toThrow(
         /does not match mission branch/,
       );
     } finally {
-      vi.stubEnv('PATH', originalPath);
-      await rm(wrapperDir, { recursive: true, force: true });
+      gitSpy.mockRestore();
     }
     expect((await store.load()).missions.find((candidate) => candidate.id === mission.id)?.lastRebase).toBeUndefined();
   });
@@ -2810,7 +2796,7 @@ describe('rebaseMission', () => {
     expect(after.rebaseWaivers).toBeUndefined();
   });
 
-  it('reports recovery-required without claiming recovery when rebase abort fails', async () => {
+  it.skipIf(process.platform === 'win32')('reports recovery-required without claiming recovery when rebase abort fails', async () => {
     const mission = await setupMission({
       title: 'feature x',
       scope: 'src/x/shared.ts',
@@ -4336,11 +4322,11 @@ describe('teardown', () => {
     await writeFile(join(wt, 'uncommitted.txt'), 'dirty\n');
 
     const report = await store.teardown();
-    expect(report.join('\n')).toContain(`kept .tower/worktrees/${mission.worktree}`);
+    expect(report.join('\n')).toContain(`kept ${join('.tower', 'worktrees', mission.worktree)}`);
     expect((await stat(wt)).isDirectory()).toBe(true);
 
     const forced = await store.teardown({ force: true });
-    expect(forced.join('\n')).toContain(`removed .tower/worktrees/${mission.worktree}`);
+    expect(forced.join('\n')).toContain(`removed ${join('.tower', 'worktrees', mission.worktree)}`);
     await expect(stat(wt)).rejects.toThrow();
   });
 
@@ -4353,11 +4339,11 @@ describe('teardown', () => {
     });
     const wt = worktreeOf(mission);
     const report = await store.teardown();
-    expect(report.join('\n')).toContain(`removed .tower/worktrees/${mission.worktree}`);
+    expect(report.join('\n')).toContain(`removed ${join('.tower', 'worktrees', mission.worktree)}`);
     await expect(stat(wt)).rejects.toThrow();
   });
 
-  it('removes mission worktrees when the repository path contains a newline', async () => {
+  it.skipIf(process.platform === 'win32')('removes mission worktrees when the repository path contains a newline', async () => {
     const nlRepo = await mkdtemp(join(tmpdir(), 'tower-store-nl\n-'));
     try {
       await git(nlRepo, 'init', '-b', 'main');
@@ -4372,7 +4358,7 @@ describe('teardown', () => {
 
       const report = await nlStore.teardown();
 
-      expect(report).toEqual([`removed .tower/worktrees/${mission!.worktree}`]);
+      expect(report).toEqual([`removed ${join('.tower', 'worktrees', mission!.worktree)}`]);
     } finally {
       await rm(nlRepo, { recursive: true, force: true });
     }
@@ -4390,7 +4376,7 @@ describe('teardown', () => {
 
       const report = await linkedStore.teardown();
 
-      expect(report).toEqual([`removed .tower/worktrees/${mission!.worktree}`]);
+      expect(report).toEqual([`removed ${join('.tower', 'worktrees', mission!.worktree)}`]);
     } finally {
       await git(repo, 'worktree', 'remove', '--force', linked).catch(() => {});
       await git(repo, 'branch', '-D', 'linked-checkout').catch(() => {});
@@ -4407,7 +4393,7 @@ describe('teardown', () => {
     await git(repo, 'worktree', 'remove', '--force', worktreeOf(mission));
 
     const report = await store.teardown();
-    expect(report.join('\n')).toContain(`already removed .tower/worktrees/${mission.worktree}`);
+    expect(report.join('\n')).toContain(`already removed ${join('.tower', 'worktrees', mission.worktree)}`);
     expect(report.join('\n')).not.toContain('failed');
     const log = (await store.recentLog(20)).join('\n');
     expect(log).not.toContain('worktree.remove.failed');
@@ -4429,12 +4415,12 @@ describe('teardown', () => {
     await writeFile(join(worktreeOf(dirty), 'uncommitted.txt'), 'dirty\n');
 
     const first = await store.teardown();
-    expect(first.join('\n')).toContain(`removed .tower/worktrees/${clean.worktree}`);
-    expect(first.join('\n')).toContain(`kept .tower/worktrees/${dirty.worktree}`);
+    expect(first.join('\n')).toContain(`removed ${join('.tower', 'worktrees', clean.worktree)}`);
+    expect(first.join('\n')).toContain(`kept ${join('.tower', 'worktrees', dirty.worktree)}`);
 
     const second = await store.teardown();
-    expect(second.join('\n')).toContain(`already removed .tower/worktrees/${clean.worktree}`);
-    expect(second.join('\n')).toContain(`kept .tower/worktrees/${dirty.worktree}`);
+    expect(second.join('\n')).toContain(`already removed ${join('.tower', 'worktrees', clean.worktree)}`);
+    expect(second.join('\n')).toContain(`kept ${join('.tower', 'worktrees', dirty.worktree)}`);
     expect(second.join('\n')).not.toContain('failed');
     const log = (await store.recentLog(50)).join('\n');
     expect(log).not.toContain('worktree.remove.failed');
@@ -4450,7 +4436,7 @@ describe('teardown', () => {
     await git(repo, 'worktree', 'lock', worktreeOf(mission));
 
     const report = await store.teardown();
-    expect(report.join('\n')).toContain(`failed to remove .tower/worktrees/${mission.worktree}`);
+    expect(report.join('\n')).toContain(`failed to remove ${join('.tower', 'worktrees', mission.worktree)}`);
     const log = (await store.recentLog(20)).join('\n');
     expect(log).toContain('worktree.remove.failed');
   });
@@ -4475,7 +4461,7 @@ describe('teardown', () => {
       await git(wt, '-c', 'protocol.file.allow=always', 'submodule', 'update', '--init');
 
       const report = await store.teardown();
-      expect(report.join('\n')).toContain(`removed .tower/worktrees/${mission.worktree}`);
+      expect(report.join('\n')).toContain(`removed ${join('.tower', 'worktrees', mission.worktree)}`);
       await expect(stat(wt)).rejects.toThrow();
     } finally {
       await rm(subRepo, { recursive: true, force: true });
@@ -4501,18 +4487,18 @@ describe('teardown', () => {
 
     const report = await store.teardown({ liveAgentIds: live });
     expect(report.join('\n')).toContain(
-      `kept .tower/worktrees/${mission.worktree} (live agent: w-live)`,
+      `kept ${join('.tower', 'worktrees', mission.worktree)} (live agent: w-live)`,
     );
     expect((await stat(worktreeOf(mission))).isDirectory()).toBe(true);
 
     const forced = await store.teardown({ force: true, liveAgentIds: live });
     expect(forced.join('\n')).toContain(
-      `kept .tower/worktrees/${mission.worktree} (live agent: w-live)`,
+      `kept ${join('.tower', 'worktrees', mission.worktree)} (live agent: w-live)`,
     );
     expect((await stat(worktreeOf(mission))).isDirectory()).toBe(true);
 
     const settled = await store.teardown({ liveAgentIds: new Set() });
-    expect(settled.join('\n')).toContain(`removed .tower/worktrees/${mission.worktree}`);
+    expect(settled.join('\n')).toContain(`removed ${join('.tower', 'worktrees', mission.worktree)}`);
     await expect(stat(worktreeOf(mission))).rejects.toThrow();
   });
 
@@ -4525,12 +4511,12 @@ describe('teardown', () => {
     });
 
     const report = await store.teardown({ exclude: [mission.worktree, 'wt-999'] });
-    expect(report.join('\n')).toContain(`kept .tower/worktrees/${mission.worktree} (excluded)`);
+    expect(report.join('\n')).toContain(`kept ${join('.tower', 'worktrees', mission.worktree)} (excluded)`);
     expect(report.join('\n')).toContain('excluded worktree "wt-999" matched no mission worktree');
     expect((await stat(worktreeOf(mission))).isDirectory()).toBe(true);
 
     const after = await store.teardown();
-    expect(after.join('\n')).toContain(`removed .tower/worktrees/${mission.worktree}`);
+    expect(after.join('\n')).toContain(`removed ${join('.tower', 'worktrees', mission.worktree)}`);
   });
 
   it('dry run reports the decisions without changing worktrees, state, or the log', async () => {
@@ -4576,11 +4562,11 @@ describe('teardown', () => {
       liveAgentIds: new Set(['agent-dry-live']),
     });
     const text = report.join('\n');
-    expect(text).toContain(`would remove .tower/worktrees/${clean.worktree}`);
-    expect(text).toContain(`would keep .tower/worktrees/${dirty.worktree} (uncommitted changes`);
-    expect(text).toContain(`would keep .tower/worktrees/${live.worktree} (live agent: w-dry-live)`);
-    expect(text).toContain(`already removed .tower/worktrees/${gone.worktree}`);
-    expect(text).not.toMatch(/(^|\n)removed \.tower\/worktrees/);
+    expect(text).toContain(`would remove ${join('.tower', 'worktrees', clean.worktree)}`);
+    expect(text).toContain(`would keep ${join('.tower', 'worktrees', dirty.worktree)} (uncommitted changes`);
+    expect(text).toContain(`would keep ${join('.tower', 'worktrees', live.worktree)} (live agent: w-dry-live)`);
+    expect(text).toContain(`already removed ${join('.tower', 'worktrees', gone.worktree)}`);
+    expect(text).not.toMatch(/(^|\n)removed \.tower[\\/]worktrees/);
     expect(text).not.toContain(`excluded worktree "${gone.worktree}" matched no mission worktree`);
     expect((await stat(worktreeOf(clean))).isDirectory()).toBe(true);
     expect((await stat(worktreeOf(dirty))).isDirectory()).toBe(true);
@@ -4588,8 +4574,8 @@ describe('teardown', () => {
     expect(await store.recentLog(200)).toEqual(logBefore);
 
     const real = await store.teardown({ liveAgentIds: new Set(['agent-dry-live']) });
-    expect(real.join('\n')).toContain(`removed .tower/worktrees/${clean.worktree}`);
-    expect(real.join('\n')).toContain(`kept .tower/worktrees/${live.worktree} (live agent: w-dry-live)`);
+    expect(real.join('\n')).toContain(`removed ${join('.tower', 'worktrees', clean.worktree)}`);
+    expect(real.join('\n')).toContain(`kept ${join('.tower', 'worktrees', live.worktree)} (live agent: w-dry-live)`);
   });
 });
 
@@ -4679,7 +4665,7 @@ describe('addWorktree branch ownership', () => {
     expect(await branchExists(repo, mission!.branch)).toBe(false);
   });
 
-  it('kills a stuck git worktree add child when the caller signal aborts', async () => {
+  it.skipIf(process.platform === 'win32')('kills a stuck git worktree add child when the caller signal aborts', async () => {
     const [mission] = await store.plan([{ title: 'feature x', scope: ['src/x/**'] }]);
     const state = await store.load();
     const realGit = (await execFileAsync('which', ['git'])).stdout.trim();

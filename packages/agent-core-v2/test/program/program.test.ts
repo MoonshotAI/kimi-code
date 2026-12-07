@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
+import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Event } from '#/_base/event';
@@ -29,6 +30,7 @@ import { FileSkillDiscovery } from '#/features/skill/catalog/fileSkillDiscovery'
 import { UserFileSkillSource } from '#/features/skill/catalog/userFileSkillSource';
 import { linkedWorktree, mainCheckout } from '../app/git/checkoutLayouts';
 import { fakeEnvironment } from '../environment/stubs';
+import { hostPathClass } from '../mcpCore/stubs';
 import { noopLogger } from '../wire/stubs';
 import type { IProjectContext } from '#/project/projectContext/projectContext';
 import { writeProjectTrust } from '#/project/projectTrust/trustRecord';
@@ -336,8 +338,11 @@ interface LocalityFixture {
 }
 
 function scopedFs(base: string, realBase: string, inner: IHostFileSystem, additionalRoots: readonly string[] = []): IHostFileSystem {
-  const within = (path: string): boolean =>
-    [base, realBase, ...additionalRoots].some((root) => path === root || path.startsWith(`${root}/`));
+  const roots = [base, realBase, ...additionalRoots].map(slashPathOf);
+  const within = (path: string): boolean => {
+    const normalizedPath = slashPathOf(path);
+    return roots.some((root) => normalizedPath === root || normalizedPath.startsWith(`${root}/`));
+  };
   const assert = (path: string): void => {
     if (!within(path)) throw new HostFsError(OsFsErrors.codes.OS_FS_NOT_FOUND, `not found: ${path}`);
   };
@@ -533,14 +538,14 @@ async function localityFixture(options: LocalityOptions = {}): Promise<LocalityF
   const localRegistration = registry.register(Object.assign(
     new FakeEnvironment(
       { environmentId: 'local', generation: 'local-one' },
-      { capabilities: ['fs', 'process'], host: { homeDir } },
+      { capabilities: ['fs', 'process'], pathClass: hostPathClass, host: { homeDir } },
     ),
     { fs: localFs, process: new HostProcessService() },
   ) as FakeEnvironment);
   const remoteRegistration = registry.register(Object.assign(
     new FakeEnvironment(
       { environmentId: 'remote', generation: 'remote-one' },
-      { capabilities: ['fs', 'process'], host: { homeDir: remoteHomeDir } },
+      { capabilities: ['fs', 'process'], pathClass: hostPathClass, host: { homeDir: remoteHomeDir } },
     ),
     remoteCwd === undefined
       ? { fs: realFs, process: new HostProcessService() }
@@ -586,7 +591,7 @@ async function localityFixture(options: LocalityOptions = {}): Promise<LocalityF
       registry.register(Object.assign(
         new FakeEnvironment(
           { environmentId: 'local', generation },
-          { capabilities: ['fs', 'process'], host: { homeDir } },
+          { capabilities: ['fs', 'process'], pathClass: hostPathClass, host: { homeDir } },
         ),
         { fs: realFs, process: new HostProcessService() },
       ) as FakeEnvironment);
@@ -674,7 +679,7 @@ describe('Program local generation and remote workdirs', () => {
       expect(local.instructions.snapshot.agentsMd).not.toContain('remote user instructions');
 
       expect(local.skills.catalog.listSkills().map((skill) => skill.name)).toEqual(['local-skill', 'user-skill']);
-      expect(local.dirs.additionalDirs).toEqual([join(fixture.localRoot, 'localextra')]);
+      expect(local.dirs.additionalDirs).toEqual([slashPathOf(join(fixture.localRoot, 'localextra'))]);
       const mcp = await fixture.program.acquireMcp();
       await mcp.service.ready;
       expect([...new Set(mcp.service.sources().flatMap((source) => Object.keys(source.entries())))].toSorted()).toEqual(['local-project-server', 'user-server']);
@@ -710,11 +715,11 @@ describe('Program local generation and remote workdirs', () => {
       expect(agentsMd).not.toContain('local project instructions');
       expect(agentsMd).not.toContain('remote user instructions');
       const instructionPaths = remote.instructions.snapshot.agentsMdPaths ?? [];
-      expect(instructionPaths).toContain(join(fixture.remoteRoot, 'AGENTS.md'));
-      expect(instructionPaths).not.toContain(join(fixture.localRoot, 'AGENTS.md'));
+      expect(instructionPaths).toContain(slashPathOf(join(fixture.remoteRoot, 'AGENTS.md')));
+      expect(instructionPaths).not.toContain(slashPathOf(join(fixture.localRoot, 'AGENTS.md')));
 
       expect(remote.skills.catalog.listSkills().map((skill) => skill.name)).toEqual(['target-skill', 'user-skill']);
-      expect(remote.dirs.additionalDirs).toEqual([join(fixture.remoteRoot, 'targetextra')]);
+      expect(remote.dirs.additionalDirs).toEqual([slashPathOf(join(fixture.remoteRoot, 'targetextra'))]);
       expect(remoteProfiles).toEqual([]);
       expect(remote.contextKey).toBe(environmentBindingId('remote', fixture.remoteRoot));
       expect(fixture.profileRegistry.entries().some((entry) => entry.contextKey === remote.contextKey)).toBe(false);
@@ -738,7 +743,7 @@ describe('Program local generation and remote workdirs', () => {
       expect(instructions.agentsMd).toContain('target project instructions');
       expect(instructions.agentsMd).toContain('user instructions');
       expect(instructions.agentsMd).not.toContain('local project instructions');
-      expect(instructions.agentsMdPaths).toContain(join(fixture.remoteRoot, 'AGENTS.md'));
+      expect(instructions.agentsMdPaths).toContain(slashPathOf(join(fixture.remoteRoot, 'AGENTS.md')));
     } finally {
       await fixture.cleanup();
     }
@@ -755,7 +760,7 @@ describe('Program local generation and remote workdirs', () => {
       );
       const remote = await fixture.workdir(fixture.remoteRoot);
       await awaitWorkdir(remote);
-      expect(remote.dirs.additionalDirs).toEqual([join(fixture.remoteHomeDir, 'shared')]);
+      expect(remote.dirs.additionalDirs).toEqual([slashPathOf(join(fixture.remoteHomeDir, 'shared'))]);
     } finally {
       await fixture.cleanup();
     }
@@ -793,14 +798,14 @@ describe('Program local generation and remote workdirs', () => {
       await Promise.all([awaitWorkdir(pinned), fixture.program.ready]);
 
       expect(fixture.program.status).toBe('ready');
-      expect(fixture.program.dirs.additionalDirs).toEqual([join(fixture.localRoot, 'localextra')]);
+      expect(fixture.program.dirs.additionalDirs).toEqual([slashPathOf(join(fixture.localRoot, 'localextra'))]);
       expect(fixture.program.snapshot().sources.instructionPaths).toEqual([]);
       expect(rootAgents()).toEqual([]);
 
       const following = await fixture.workdir(fixture.localRoot, 'local', true);
       await awaitWorkdir(following);
       expect(following.dirs).toBe(fixture.program.dirs);
-      expect(fixture.program.snapshot().sources.instructionPaths).toContain(join(fixture.localRoot, 'AGENTS.md'));
+      expect(fixture.program.snapshot().sources.instructionPaths).toContain(slashPathOf(join(fixture.localRoot, 'AGENTS.md')));
       expect(rootAgents()).toHaveLength(1);
 
       following.dispose();
@@ -847,7 +852,7 @@ describe('Program local generation and remote workdirs', () => {
       const servers = (lease: ProgramMcpLease) => [...new Set(lease.service.sources().flatMap((source) => Object.keys(source.entries())))].toSorted();
       expect(servers(inWorktree)).toEqual(['user-server', 'worktree-server']);
       expect(servers(following)).toEqual(['local-project-server', 'user-server']);
-      await expect(fixture.program.effectiveMcpWorkDir(worktree)).resolves.toBe(await realpath(worktree));
+      await expect(fixture.program.effectiveMcpWorkDir(worktree)).resolves.toBe(slashPathOf(await realpath(worktree)));
 
       for (const lease of [following, inWorktree]) lease.dispose();
       controller.dispose();
@@ -1064,11 +1069,11 @@ describe('Program local generation and remote workdirs', () => {
       expect(alt.instructions).not.toBe(target.instructions);
       expect(target.instructions.snapshot.agentsMd).toContain('target project instructions');
       expect(target.instructions.snapshot.agentsMd).not.toContain('alt project instructions');
-      expect(target.dirs.additionalDirs).toEqual([join(fixture.remoteRoot, 'targetextra')]);
+      expect(target.dirs.additionalDirs).toEqual([slashPathOf(join(fixture.remoteRoot, 'targetextra'))]);
 
       expect(alt.instructions.snapshot.agentsMd).toContain('alt project instructions');
       expect(alt.instructions.snapshot.agentsMd).not.toContain('target project instructions');
-      expect(alt.dirs.additionalDirs).toEqual([join(fixture.remoteAltRoot, 'altextra')]);
+      expect(alt.dirs.additionalDirs).toEqual([slashPathOf(join(fixture.remoteAltRoot, 'altextra'))]);
 
       target.dispose();
       expect((await fixture.workdir(fixture.remoteRoot)).instructions).toBe(shared.instructions);
