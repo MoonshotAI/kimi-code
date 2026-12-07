@@ -7,6 +7,7 @@ import {
   withRcQuery,
   type SessionUrlMode,
 } from '@moonshot-ai/app-core/lib';
+import { v4 as randomUUID } from 'uuid';
 import { createRouter, createWebHistory, parseQuery, type RouteLocationNormalized, type Router } from 'vue-router';
 import { filesStore } from '../stores/files';
 import { hostsStore } from '../stores/hosts';
@@ -21,15 +22,13 @@ type DraftEntry = 'newChat' | 'workspace';
 interface DraftHistoryState {
   draftWorkspaceId?: string;
   draftEntry?: DraftEntry;
-  draftKey?: number;
+  draftKey?: string;
 }
-
-let draftKeys = 0;
 
 function currentDraftState(): DraftHistoryState | undefined {
   const workspaceId = workspacesStore().activeWorkspaceId;
   return typeof workspaceId === 'string'
-    ? { draftWorkspaceId: workspaceId, draftEntry: promptStore().draftEntry, draftKey: ++draftKeys }
+    ? { draftWorkspaceId: workspaceId, draftEntry: promptStore().draftEntry, draftKey: randomUUID() }
     : undefined;
 }
 
@@ -38,7 +37,7 @@ function landedDraftState(): DraftHistoryState {
   return {
     draftWorkspaceId: typeof state?.draftWorkspaceId === 'string' ? state.draftWorkspaceId : undefined,
     draftEntry: state?.draftEntry === 'newChat' || state?.draftEntry === 'workspace' ? state.draftEntry : undefined,
-    draftKey: typeof state?.draftKey === 'number' ? state.draftKey : undefined,
+    draftKey: typeof state?.draftKey === 'string' ? state.draftKey : undefined,
   };
 }
 

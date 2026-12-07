@@ -434,6 +434,28 @@ describe('back and forward between sessions', () => {
     expect(rawState.activeSessionId).toBe('s1');
   });
 
+  it('still reaches the session behind an older entry later after another session took over its load', async () => {
+    window.history.pushState(null, '', '/sessions/s9');
+    const { rawState, url, ws } = await createBoundState({
+      initialPath: '/sessions/s1',
+      sessions: [pooledSession('s1'), pooledSession('s2')],
+      activeSessionId: 's1',
+    });
+    const fetch = deferSessionFetch();
+    const getSession = getClientApi().getSession as unknown as ReturnType<typeof vi.fn>;
+    await goBack();
+    await vi.waitFor(() => expect(getSession).toHaveBeenCalledWith('s9', undefined));
+    await ws.selectSession('s2');
+    fetch.resolve(pooledSession('s9'));
+    await vi.waitFor(() => expect(rawState.sessions.some((s) => s.id === 's9')).toBe(true));
+    expect(rawState.activeSessionId).toBe('s2');
+
+    await goBack();
+
+    await vi.waitFor(() => expect(rawState.activeSessionId).toBe('s9'));
+    expect(url.path()).toBe('/sessions/s9');
+  });
+
   it('drops a step that is still loading its session when another unloaded session is opened', async () => {
     const { rawState, url, ws } = await createBoundState({
       initialPath: '/sessions/s1',
