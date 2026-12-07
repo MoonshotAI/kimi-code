@@ -1030,6 +1030,16 @@ describe('normalize', () => {
     expect(value).toEqual(['<home>/a.txt', '<home>/b.txt', 'C:<home>', 'one\ntwo']);
   });
 
+  it('finds a Windows path leaked into nested values, which a search of the raw JSON misses', () => {
+    const repo = 'C:\\Users\\dev\\repo 测';
+    const records = [{ properties: { path: repo } }, { properties: { cwd: slashPathOf(`${repo}\\sub`) } }];
+    expect(JSON.stringify(records)).not.toContain(repo);
+    expect(normalize(records, { paths: { '<repo>': repo } })).toEqual([
+      { properties: { path: '<repo>' } },
+      { properties: { cwd: '<repo>/sub' } },
+    ]);
+  });
+
   it('keeps one token per value across keys, ID arrays and inline UUIDs', () => {
     const normalizer = createNormalizer({ idKeys: ['item_id', 'prompt_ids'] });
     const prompt = '0f8fad5b-d9cb-469f-a165-70867728950e';
