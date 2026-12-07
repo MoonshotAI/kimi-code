@@ -8,7 +8,6 @@ import { describe, expect, it, vi } from 'vitest';
 import type { SlashCommandHost } from '#/tui/commands';
 import { handleProviderCommand, setDefaultModel } from '#/tui/commands/provider';
 import { promptApiKey } from '#/tui/commands/prompts';
-import { reconcileReplacedProviderSecondaryModel } from '#/utils/secondary-model-reconcile';
 
 function makeHost(
   options: {
@@ -368,96 +367,5 @@ describe('handleProviderCommand refresh', () => {
       expect.stringContaining(BUSINESS_MEMBERSHIP_REVOKED_MESSAGE),
       expect.anything(),
     );
-  });
-});
-
-describe('reconcileReplacedProviderSecondaryModel', () => {
-  it('restores surviving secondary_model entries wiped by removeProvider while dropping retired aliases', () => {
-    const previous = {
-      providers: { acme: { type: 'openai' }, other: { type: 'openai' } },
-      models: {
-        'acme/keep': { provider: 'acme', model: 'keep' },
-        'acme/retired': { provider: 'acme', model: 'retired' },
-        'other/stay': { provider: 'other', model: 'stay' },
-      },
-    };
-    const next = {
-      providers: { acme: { type: 'openai' }, other: { type: 'openai' } },
-      models: {
-        'acme/keep': { provider: 'acme', model: 'keep' },
-        'acme/added': { provider: 'acme', model: 'added' },
-        'other/stay': { provider: 'other', model: 'stay' },
-      },
-    };
-
-    expect(
-      reconcileReplacedProviderSecondaryModel({
-        previousSecondaryModel: {
-          followMain: true,
-          providers: ['acme'],
-          rule: 'Prefer acme/keep',
-          models: {
-            'acme/keep': { description: 'fast', effort: 'low' },
-            'acme/retired': 'gone',
-            'other/stay': 'other',
-          },
-        },
-        afterRemoveSecondaryModel: {
-          followMain: true,
-          rule: 'Prefer acme/keep',
-          models: {
-            'other/stay': 'other',
-          },
-        },
-        previous,
-        next,
-      }),
-    ).toEqual({
-      followMain: true,
-      providers: ['acme'],
-      rule: 'Prefer acme/keep',
-      models: {
-        'acme/keep': { description: 'fast', effort: 'low' },
-        'other/stay': 'other',
-      },
-    });
-  });
-
-  it('omits the patch when secondary_model was unconfigured or already cleared after every candidate retired', () => {
-    const previous = {
-      providers: { acme: { type: 'openai' } },
-      models: { 'acme/retired': { provider: 'acme', model: 'retired' } },
-    };
-    const next = {
-      providers: { acme: { type: 'openai' } },
-      models: { 'acme/new': { provider: 'acme', model: 'new' } },
-    };
-
-    expect(
-      reconcileReplacedProviderSecondaryModel({
-        previousSecondaryModel: undefined,
-        afterRemoveSecondaryModel: undefined,
-        previous,
-        next,
-      }),
-    ).toBeUndefined();
-
-    expect(
-      reconcileReplacedProviderSecondaryModel({
-        previousSecondaryModel: { models: { 'acme/retired': 'gone' } },
-        afterRemoveSecondaryModel: undefined,
-        previous,
-        next,
-      }),
-    ).toBeUndefined();
-
-    expect(
-      reconcileReplacedProviderSecondaryModel({
-        previousSecondaryModel: { models: { 'acme/retired': 'gone' } },
-        afterRemoveSecondaryModel: { models: { 'acme/retired': 'gone' } },
-        previous,
-        next,
-      }),
-    ).toBeNull();
   });
 });

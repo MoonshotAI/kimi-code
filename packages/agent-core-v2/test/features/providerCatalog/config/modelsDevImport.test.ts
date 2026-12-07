@@ -259,11 +259,11 @@ describe('IModelsDevImportService', () => {
 
     expect(config.get('secondaryModel')).toEqual({
       defaultModel: 'k2',
-      models: { k2: 'fast' },
+      models: { k2: 'fast', 'openai/gpt-4o': 'smart' },
     });
   });
 
-  it('clears the pool when a catalog import drops its only candidate', async () => {
+  it('leaves the pool untouched when a catalog import orphans its default', async () => {
     setModelsDevUpstreamForTest({ fetchImpl: fetchJson(CATALOG) });
     const { config, imports } = createHost({
       providers: { openai: { type: 'openai', apiKey: 'sk-old' } },
@@ -275,10 +275,10 @@ describe('IModelsDevImportService', () => {
 
     await imports.importModelsDevProvider({ catalogId: 'openai' });
 
-    expect(config.get('secondaryModel')).toBeUndefined();
+    expect(config.get('secondaryModel')).toEqual({ defaultModel: 'openai/gpt-4o' });
   });
 
-  it('clears the pool on custom-registry imports when its only candidate disappears', async () => {
+  it('leaves the pool untouched on custom-registry imports too', async () => {
     setModelsDevUpstreamForTest({ fetchImpl: fetchJson(REGISTRY_DOC) });
     const { config, imports } = createHost({
       providers: { 'acme-gpt': { type: 'openai', apiKey: 'sk-old' } },
@@ -290,7 +290,7 @@ describe('IModelsDevImportService', () => {
 
     await imports.importCustomRegistry({ url: REGISTRY_URL });
 
-    expect(config.get('secondaryModel')).toBeUndefined();
+    expect(config.get('secondaryModel')).toEqual({ defaultModel: 'acme-gpt/gpt-old' });
   });
 
   it('seeds default_model from the first imported model only when none is configured', async () => {

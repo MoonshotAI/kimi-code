@@ -17,7 +17,6 @@ import type { Command } from 'commander';
 import { createKimiCodeHostIdentity, createKimiCodeUserAgent } from '#/cli/host-identity';
 import { CLI_CLIENT_KIND } from '#/constant/app';
 import { fetchCatalogOrBuiltIn } from '#/utils/catalog-fetch';
-import { saveProviderWithReconciledSecondaryModel } from '#/utils/secondary-model-reconcile';
 
 interface WritableLike {
   write(chunk: string): boolean;
@@ -313,32 +312,39 @@ export async function handleCatalogAdd(
   const harness = deps.getHarness();
   await harness.ensureConfigFile();
 
-  await saveProviderWithReconciledSecondaryModel(harness, providerId, (config, previous) => {
-    applyCatalogProvider(config, {
-      providerId,
-      wire,
-      ...(baseUrl === undefined ? {} : { baseUrl }),
-      apiKey,
-      models,
-      selectedModelId: opts.defaultModel ?? '',
-      thinking: false,
-    });
+  let config = await harness.getConfig();
 
-    if (opts.defaultModel === undefined) {
-      const stillResolves =
-        previous.defaultModel !== undefined &&
-        config.models?.[previous.defaultModel] !== undefined;
-      config.defaultModel = stillResolves ? previous.defaultModel : undefined;
-    }
+  const previousDefaultModel = config.defaultModel;
+  const previousThinking = config.thinking;
 
-    config.thinking = previous.thinking;
+  if (config.providers[providerId] !== undefined) {
+    config = await harness.removeProvider(providerId);
+  }
 
-    return {
-      providers: config.providers,
-      models: config.models,
-      defaultModel: config.defaultModel,
-      thinking: config.thinking,
-    };
+  applyCatalogProvider(config, {
+    providerId,
+    wire,
+    ...(baseUrl === undefined ? {} : { baseUrl }),
+    apiKey,
+    models,
+    selectedModelId: opts.defaultModel ?? '',
+    thinking: false,
+  });
+
+  if (opts.defaultModel === undefined) {
+    const stillResolves =
+      previousDefaultModel !== undefined &&
+      config.models?.[previousDefaultModel] !== undefined;
+    config.defaultModel = stillResolves ? previousDefaultModel : undefined;
+  }
+
+  config.thinking = previousThinking;
+
+  await harness.setConfig({
+    providers: config.providers,
+    models: config.models,
+    defaultModel: config.defaultModel,
+    thinking: config.thinking,
   });
 
   const displayName = entry.name ?? providerId;

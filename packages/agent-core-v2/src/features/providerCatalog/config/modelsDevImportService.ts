@@ -23,11 +23,6 @@ import {
   PROVIDERS_SECTION,
   THINKING_SECTION,
 } from './configSection';
-import {
-  reconcileSecondaryModelCatalogChange,
-  SECONDARY_MODEL_SECTION,
-  type SecondaryModelConfig,
-} from '#/session/subagent/configSection';
 import { ModelsDevImportErrors } from './errors';
 import { IKosongConfigService } from './kosongConfig';
 import {
@@ -189,8 +184,7 @@ export class ModelsDevImportService implements IModelsDevImportService {
     }
     provider.apiKey = credential.apiKey;
     provider.apiKeyEnv = credential.apiKeyEnv;
-    const nextProviders = { ...providers, [targetId]: provider };
-    await config.replace(PROVIDERS_SECTION, nextProviders);
+    await config.replace(PROVIDERS_SECTION, { ...providers, [targetId]: provider });
 
     const records = config.inspect<ModelsSection>(MODELS_SECTION).userValue ?? {};
     const withoutTarget = Object.fromEntries(
@@ -202,16 +196,6 @@ export class ModelsDevImportService implements IModelsDevImportService {
       nextModels[`${targetId}/${model.id}`] = modelsDevModelToRecord(targetId, model);
     }
     await config.replace(MODELS_SECTION, nextModels);
-    const reconciledSecondary = reconcileSecondaryModelCatalogChange(
-      config.inspect<SecondaryModelConfig>(SECONDARY_MODEL_SECTION).userValue,
-      {
-        previous: { providers, models: records },
-        next: { providers: nextProviders, models: nextModels },
-      },
-    );
-    if (reconciledSecondary.changed) {
-      await config.replace(SECONDARY_MODEL_SECTION, reconciledSecondary.value);
-    }
 
     const firstModel = models[0];
     if (firstModel !== undefined) {
@@ -276,12 +260,9 @@ export class ModelsDevImportService implements IModelsDevImportService {
     const previousDefaultProvider = config.inspect<string>(DEFAULT_PROVIDER_SECTION).userValue;
     const previousThinking =
       config.inspect<ManagedKimiConfigShape['thinking']>(THINKING_SECTION).userValue;
-    const previousModels = config.inspect<ModelsSection>(MODELS_SECTION).userValue ?? {};
-    const previousSecondary =
-      config.inspect<SecondaryModelConfig>(SECONDARY_MODEL_SECTION).userValue;
     const next = {
       providers: { ...providers },
-      models: { ...previousModels },
+      models: { ...config.inspect<ModelsSection>(MODELS_SECTION).userValue },
     } as ManagedKimiConfigShape;
     next.defaultModel = previousDefault;
     next['defaultProvider'] = previousDefaultProvider;
@@ -321,14 +302,6 @@ export class ModelsDevImportService implements IModelsDevImportService {
     if (JSON.stringify(next.thinking) !== JSON.stringify(previousThinking)) {
       sections[THINKING_SECTION] = next.thinking;
       expectedValues[THINKING_SECTION] = previousThinking;
-    }
-    const reconciledSecondary = reconcileSecondaryModelCatalogChange(previousSecondary, {
-      previous: { providers, models: previousModels },
-      next,
-    });
-    if (reconciledSecondary.changed) {
-      sections[SECONDARY_MODEL_SECTION] = reconciledSecondary.value;
-      expectedValues[SECONDARY_MODEL_SECTION] = previousSecondary;
     }
     try {
       await config.replaceSections(sections, undefined, {

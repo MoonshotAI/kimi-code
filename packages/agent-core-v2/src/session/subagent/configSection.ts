@@ -22,30 +22,22 @@ import { requiresReasoningEffortWithoutOff } from '#/features/providerCatalog/ca
 
 import {
   mergeSecondaryModelPatch,
-  reconcileSecondaryModelCatalogChange,
   SECONDARY_MODEL_INLINE_ENTRY_TABLES,
   SecondaryModelConfigSchema,
   SecondaryModelEntryObjectSchema,
   SecondaryModelEntrySchema,
   secondaryModelToToml,
-  type ReconciledSecondaryModel,
-  type SecondaryModelCatalogChange,
-  type SecondaryModelCatalogSnapshot,
   type SecondaryModelConfig,
   type SecondaryModelEntry,
   type SecondaryModelEntryObject,
 } from './secondaryModelSchema';
 
 export {
-  reconcileSecondaryModelCatalogChange,
   SECONDARY_MODEL_INLINE_ENTRY_TABLES,
   SecondaryModelConfigSchema,
   SecondaryModelEntryObjectSchema,
   SecondaryModelEntrySchema,
   secondaryModelToToml,
-  type ReconciledSecondaryModel,
-  type SecondaryModelCatalogChange,
-  type SecondaryModelCatalogSnapshot,
   type SecondaryModelConfig,
   type SecondaryModelEntry,
   type SecondaryModelEntryObject,

@@ -20,7 +20,6 @@ import {
   KIMI_CODE_GLOBAL_PLATFORM_VALUE,
   refreshKimiRegion,
 } from '#/utils/region';
-import { saveProviderWithReconciledSecondaryModel } from '#/utils/secondary-model-reconcile';
 import type { LoginProgressSpinnerHandle } from '../types';
 import {
   promptApiKey,
@@ -189,24 +188,29 @@ async function handleOpenPlatformLogin(
   const selection = await promptModelSelectionForOpenPlatform(host, models, platform);
   if (selection === undefined) return;
 
-  await saveProviderWithReconciledSecondaryModel(host.harness, platform.id, (config) => {
-    applyOpenPlatformConfig(config as ManagedKimiConfigShape, {
-      platform,
-      models,
-      selectedModel: selection.model,
-      thinking: selection.thinking !== 'off',
-      effort:
-        selection.thinking !== 'off' && selection.thinking !== 'on'
-          ? selection.thinking
-          : undefined,
-      credential: { apiKey },
-    });
-    return {
-      providers: config.providers,
-      models: config.models,
-      defaultModel: config.defaultModel,
-      thinking: config.thinking,
-    };
+  const existingConfig = await host.harness.getConfig();
+  if (existingConfig.providers[platform.id] !== undefined) {
+    await host.harness.removeProvider(platform.id);
+  }
+
+  const config = await host.harness.getConfig();
+  applyOpenPlatformConfig(config as ManagedKimiConfigShape, {
+    platform,
+    models,
+    selectedModel: selection.model,
+    thinking: selection.thinking !== 'off',
+    effort:
+      selection.thinking !== 'off' && selection.thinking !== 'on'
+        ? selection.thinking
+        : undefined,
+    credential: { apiKey },
+  });
+
+  await host.harness.setConfig({
+    providers: config.providers,
+    models: config.models,
+    defaultModel: config.defaultModel,
+    thinking: config.thinking,
   });
 
   await host.authFlow.refreshConfigAfterLogin();

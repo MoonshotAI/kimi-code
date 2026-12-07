@@ -243,7 +243,7 @@ rule = "常规检索与总结优先使用轻量模型，复杂任务使用高阶
 "kimi-code/kimi-for-coding-highspeed" = "速度快，适合小改动与总结。"
 ```
 
-池别名引用的是 `[models]` 表的当前内容：通过命令或设置页删除供应商、登出账号、重命名供应商、刷新供应商模型或重新导入模型目录时，`[secondary_model]` 中已失效的 `providers` 与模型别名会自动清理（重命名供应商时会同步迁移，清理后若不再剩任何候选则清空整节恢复跟随主模型）。如果在 `config.toml` 中手写了不存在的供应商 ID 或无法解析的模型别名，会话启动时仍会报出指明失效项的配置错误。
+池别名和 `providers` 引用的是供应商与 `[models]` 的当前配置：如果之后删除供应商、登出账号，或其刷新后的模型列表不再包含 `models` 中列出的某个别名，会话启动时会报出指明失效项的配置错误，修正或移除对应条目即可恢复。系统不会自动改写 `[secondary_model]` 节。在桌面端或 Web 设置页中，无法解析的模型会标注「不可用」，已删除的供应商仍列在「候选模型」中，可以直接在那里移除。
 
 在交互式 TUI 中，可以用 [`/secondary-model`](../reference/slash-commands.md) 命令（别名 `/subagent-model`）让 subagent 只用一个模型：不带参数或传入模型别名时打开模型选择器，选择后将 `[secondary_model.models]` 设为仅含该模型，并移除其他候选（连同它们的描述）、`providers`、`follow_main` 以及旧的 `default_model` / `model`；所选模型已有的描述与档位以及 `rule` 会保留。已有多个候选时，选择器标题会提示选择后将替换现有候选池，按 Esc 可取消。`/secondary-model follow`（同义词 `reset`、`clear`、`off`）清空本节并恢复跟随主模型。
 

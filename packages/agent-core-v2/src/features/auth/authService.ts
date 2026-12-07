@@ -62,11 +62,6 @@ import {
   PROVIDERS_SECTION,
   THINKING_SECTION,
 } from '#/features/providerCatalog/config/configSection';
-import {
-  reconcileSecondaryModelCatalogChange,
-  SECONDARY_MODEL_SECTION,
-  type SecondaryModelConfig,
-} from '#/session/subagent/configSection';
 import { ModelCatalogChanged } from '#/features/providerCatalog/config/discovery';
 import {
   type OAuthRef,
@@ -573,17 +568,10 @@ export class OAuthService extends Disposable implements IOAuthService {
           collectModelIdsForAliases(fresh, refreshedAliasKeys),
           collectModelIdsForAliases(next, refreshedAliasKeys),
         );
-        const reconciledSecondary = reconcileSecondaryModelCatalogChange(
-          this.config.inspect<SecondaryModelConfig>(SECONDARY_MODEL_SECTION).userValue,
-          { previous: fresh, next },
-        );
         await this.config.replace(PROVIDERS_SECTION, next.providers);
         await this.config.replace(MODELS_SECTION, next.models ?? {});
         await this.config.replace(DEFAULT_MODEL_SECTION, next.defaultModel);
         await this.config.replace(THINKING_SECTION, next.thinking);
-        if (reconciledSecondary.changed) {
-          await this.config.replace(SECONDARY_MODEL_SECTION, reconciledSecondary.value);
-        }
         changed.push({
           provider_id: KIMI_CODE_PROVIDER_NAME,
           provider_name: 'Kimi Code',
@@ -744,19 +732,13 @@ export class OAuthService extends Disposable implements IOAuthService {
 
   private async deprovisionProvider(provider: string): Promise<void> {
     if (provider !== KIMI_CODE_PROVIDER_NAME) return;
-    const previous = readUserManagedConfigShape(this.config);
-    const next = structuredClone(previous);
+    const next = structuredClone(readUserManagedConfigShape(this.config));
     const cleanup = clearManagedKimiCodeConfig(next);
-    const reconciledSecondary = reconcileSecondaryModelCatalogChange(
-      this.config.inspect<SecondaryModelConfig>(SECONDARY_MODEL_SECTION).userValue,
-      { previous, next, removedProviders: [provider] },
-    );
     if (
       !cleanup.removedProvider &&
       cleanup.removedModels.length === 0 &&
       !cleanup.defaultModelCleared &&
-      cleanup.removedServices.length === 0 &&
-      !reconciledSecondary.changed
+      cleanup.removedServices.length === 0
     ) {
       return;
     }
@@ -775,9 +757,6 @@ export class OAuthService extends Disposable implements IOAuthService {
     if (cleanup.defaultModelCleared) {
       await this.config.replace(DEFAULT_MODEL_SECTION, undefined);
       await this.config.replace(THINKING_SECTION, undefined);
-    }
-    if (reconciledSecondary.changed) {
-      await this.config.replace(SECONDARY_MODEL_SECTION, reconciledSecondary.value);
     }
   }
 

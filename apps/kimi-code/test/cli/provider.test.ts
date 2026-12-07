@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { Command } from 'commander';
 import { createModelCatalog, serviceError, type ModelCatalog, type ServiceFailure } from '@moonshot-ai/testkit/services';
-import type { KimiConfig, KimiConfigPatch, KimiHarness } from '@moonshot-ai/kimi-code-sdk';
+import type { KimiConfig, KimiHarness } from '@moonshot-ai/kimi-code-sdk';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,10 +9,6 @@ import {
   resetModelsDevUpstreamForTest,
   setModelsDevUpstreamForTest,
 } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/modelsDevUpstream';
-import {
-  mergeSecondaryModelPatch,
-  reconcileSecondaryModelCatalogChange,
-} from '@moonshot-ai/agent-core-v2/session/subagent/secondaryModelSchema';
 
 import {
   handleCatalogAdd,
@@ -49,7 +45,7 @@ class ExitCalled extends Error {
 interface FakeHarness {
   ensureConfigFile: () => Promise<void>;
   getConfig: () => Promise<KimiConfig>;
-  setConfig: (patch: KimiConfigPatch) => Promise<KimiConfig>;
+  setConfig: (patch: Partial<KimiConfig>) => Promise<KimiConfig>;
   removeProvider: (providerId: string) => Promise<KimiConfig>;
   close: () => Promise<void>;
 }
@@ -57,11 +53,11 @@ interface FakeHarness {
 function makeHarness(initial: KimiConfig): {
   harness: FakeHarness;
   current: () => KimiConfig;
-  setConfigCalls: KimiConfigPatch[];
+  setConfigCalls: Array<Partial<KimiConfig>>;
   removeCalls: string[];
 } {
   let persisted: KimiConfig = structuredClone(initial);
-  const setConfigCalls: KimiConfigPatch[] = [];
+  const setConfigCalls: Array<Partial<KimiConfig>> = [];
   const removeCalls: string[] = [];
   const harness: FakeHarness = {
     ensureConfigFile: async () => {},
@@ -71,12 +67,6 @@ function makeHarness(initial: KimiConfig): {
       const next: Record<string, unknown> = { ...persisted };
       for (const [key, value] of Object.entries(patch)) {
         if (value === undefined) continue;
-        if (key === 'secondaryModel') {
-          const merged = mergeSecondaryModelPatch(persisted.secondaryModel, value);
-          if (merged === undefined) delete next['secondaryModel'];
-          else next['secondaryModel'] = merged;
-          continue;
-        }
         next[key] = value;
       }
       persisted = next as KimiConfig;
@@ -94,16 +84,8 @@ function makeHarness(initial: KimiConfig): {
           if (persisted.defaultModel === alias) removedDefault = true;
         }
       }
-      const reconciledSecondary = reconcileSecondaryModelCatalogChange(persisted.secondaryModel, {
-        previous: { providers: persisted.providers, models: persisted.models },
-        next: { providers: nextProviders, models: nextModels },
-        removedProviders: [providerId],
-      });
       persisted = { ...persisted, providers: nextProviders, models: nextModels };
       if (removedDefault) persisted = { ...persisted, defaultModel: undefined };
-      if (reconciledSecondary.changed) {
-        persisted = { ...persisted, secondaryModel: reconciledSecondary.value };
-      }
       return structuredClone(persisted);
     },
     close: async () => {},
@@ -870,95 +852,6 @@ describe('kimi provider catalog add', () => {
     expect(current().models?.['anthropic/legacy-claude']).toBeUndefined();
     expect(current().models?.['anthropic/claude-opus-4-7']).toBeDefined();
     expect(current().defaultModel).toBeUndefined();
-  });
-
-  it('preserves surviving secondary_model entries and prunes retired ones when re-importing a provider', async () => {
-    serveCatalog(CATALOG_BODY);
-    const initial: KimiConfig = {
-      providers: {
-        anthropic: {
-          type: 'anthropic',
-          baseUrl: 'https://api.anthropic.com',
-          apiKey: 'sk-old',
-        },
-      },
-      models: {
-        'anthropic/claude-opus-4-7': {
-          provider: 'anthropic',
-          model: 'claude-opus-4-7',
-          maxContextSize: 200_000,
-          capabilities: ['tool_use', 'thinking', 'image_in'],
-        },
-        'anthropic/legacy-claude': {
-          provider: 'anthropic',
-          model: 'legacy-claude',
-          maxContextSize: 200_000,
-          capabilities: [],
-        },
-      },
-      secondaryModel: {
-        followMain: true,
-        providers: ['anthropic'],
-        rule: 'Use opus for hard problems.',
-        models: {
-          'anthropic/claude-opus-4-7': { description: 'deep reasoning', effort: 'high' },
-          'anthropic/legacy-claude': 'old',
-        },
-      },
-    } as unknown as KimiConfig;
-    const { harness, current } = makeHarness(initial);
-    const { deps, exitCodes } = makeDeps(harness);
-
-    await tryRun(() =>
-      handleCatalogAdd(deps, 'anthropic', { apiKey: 'sk-rotated' }),
-    );
-
-    expect(exitCodes).toEqual([]);
-    expect(current().secondaryModel).toEqual({
-      followMain: true,
-      providers: ['anthropic'],
-      rule: 'Use opus for hard problems.',
-      models: {
-        'anthropic/claude-opus-4-7': { description: 'deep reasoning', effort: 'high' },
-      },
-    });
-  });
-
-  it('clears secondary_model when re-importing retires every remaining candidate', async () => {
-    serveCatalog(CATALOG_BODY);
-    const initial: KimiConfig = {
-      providers: {
-        anthropic: {
-          type: 'anthropic',
-          baseUrl: 'https://api.anthropic.com',
-          apiKey: 'sk-old',
-        },
-      },
-      models: {
-        'anthropic/legacy-claude': {
-          provider: 'anthropic',
-          model: 'legacy-claude',
-          maxContextSize: 200_000,
-          capabilities: [],
-        },
-      },
-      secondaryModel: {
-        followMain: true,
-        rule: 'Legacy only.',
-        models: {
-          'anthropic/legacy-claude': 'old',
-        },
-      },
-    } as unknown as KimiConfig;
-    const { harness, current } = makeHarness(initial);
-    const { deps, exitCodes } = makeDeps(harness);
-
-    await tryRun(() =>
-      handleCatalogAdd(deps, 'anthropic', { apiKey: 'sk-rotated' }),
-    );
-
-    expect(exitCodes).toEqual([]);
-    expect(current().secondaryModel).toBeUndefined();
   });
 
   it('falls back to KIMI_REGISTRY_API_KEY when --api-key is omitted', async () => {
