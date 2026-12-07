@@ -17,6 +17,7 @@ export type PatternSet<TOptions> = (
 export interface LegalizeSpec<TOptions> {
   readonly media: MediaSupport;
   readonly preserveSignedBlankText?: boolean;
+  readonly replaysPassthrough?: boolean;
   readonly toolCallId?: ToolCallIdPolicy;
   readonly patterns?: PatternSet<TOptions>;
   readonly thinkingHistory?: PatternSet<TOptions>;
@@ -36,7 +37,12 @@ export function legalize<TOptions>(
     relocateToolMedia(messages, spec.media),
   );
   const structuralLegal = pass.messages('legalize-structure', relocated, (messages, ctx) =>
-    cleanMessages(messages, ctx.report, spec.preserveSignedBlankText === true),
+    cleanMessages(
+      messages,
+      ctx.report,
+      spec.preserveSignedBlankText === true,
+      spec.replaysPassthrough === true ? input.passthroughKey : null,
+    ),
   );
   const idsLegal = pass.messages('legalize-tool-call-ids', structuralLegal, (messages) =>
     legalizeToolCallIds(messages, spec.toolCallId),

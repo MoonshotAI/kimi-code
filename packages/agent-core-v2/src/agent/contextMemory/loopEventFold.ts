@@ -1,7 +1,7 @@
 import { freeze, isDraft, original } from 'immer';
 
 import type { FinishReason } from '@moonshot-ai/core/llm/response';
-import { createToolMessage, type ContentPart, type ToolCall } from '@moonshot-ai/core/llm/message';
+import { createToolMessage, type ContentPart, type PassthroughFields, type ToolCall } from '@moonshot-ai/core/llm/message';
 import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 
@@ -64,6 +64,7 @@ export type LoopRecordedEvent =
       readonly argsRaw?: string;
       readonly argumentsError?: string;
       readonly extras?: Record<string, unknown>;
+      readonly passthrough?: PassthroughFields;
       readonly display?: ToolInputDisplay;
       readonly uuid?: string;
       readonly turnId?: string;
@@ -96,6 +97,21 @@ export interface LoopEventFold {
   loopEvent(event: LoopRecordedEvent, time?: number): void;
   settle(time?: number): void;
   reset(): void;
+}
+
+export function recordedToolCall(
+  event: Extract<LoopRecordedEvent, { type: 'tool.call' }>,
+): ToolCall {
+  return {
+    type: 'function',
+    id: event.toolCallId,
+    name: event.name,
+    arguments: event.argsRaw ?? (event.args === undefined ? null : JSON.stringify(event.args)),
+    ...(event.argumentsError === undefined ? {} : { argumentsError: event.argumentsError }),
+    extras: event.extras,
+    ...(event.passthrough === undefined ? {} : { passthrough: event.passthrough }),
+    rawId: event.rawId,
+  };
 }
 
 export function placeToolCall(placed: number[], callIndex: number): number {
@@ -235,16 +251,7 @@ function createLoopEventFoldWithState(
         }
         case 'tool.call': {
           if (!acceptsOpenStep(event.stepUuid)) return;
-          const call: ToolCall = {
-            type: 'function',
-            id: event.toolCallId,
-            name: event.name,
-            arguments:
-              event.argsRaw ?? (event.args === undefined ? null : JSON.stringify(event.args)),
-            ...(event.argumentsError === undefined ? {} : { argumentsError: event.argumentsError }),
-            extras: event.extras,
-            rawId: event.rawId,
-          };
+          const call = recordedToolCall(event);
           sink.insertOpenToolCall(call, event.display, placeOpenCall(event.toolCallId, event.callIndex));
           pending.set(event.toolCallId, event.name);
           openHasToolCalls = true;

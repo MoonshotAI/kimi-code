@@ -579,7 +579,7 @@ export class Conversation {
     return lane;
   }
 
-  expectUndoBreak(kept: string): void {
+  private expectUndoBreak(kept: string): void {
     const models = new Set(this.model.promptCache().flatMap((entry) => (entry.model === undefined ? [] : [entry.model])));
     const sentTo = new Set([...models].filter((model) => this.lastMainRequest(model)?.view.messages.some((message) => message.text.includes(kept)) === true));
     this.pendingBreaks.push({ reason: UNDO_BREAK, part: 'history', kept, since: this.model.requests().length, sentTo, declaredFor: new Set() });
@@ -611,15 +611,25 @@ export class Conversation {
     await this.agent.rpc.activateSkill({ name: SKILL, args: script.text });
   }
 
-  async undo(prompt: string): Promise<void> {
+  async undo(prompt: string, breaks: boolean): Promise<void> {
     if (this.excludes(UNDO_KEEPS_TURN_REMINDERS)) {
       const reminders = this.model.requests().map((request) => remindersAfterPrompt(request, prompt)).findLast((found) => found !== undefined) ?? [];
       for (const reminder of reminders) this.keptReminders.add(reminder);
     }
     this.pendingBreaks = this.pendingBreaks.filter((pending) => pending.goneWithTurn !== prompt);
     while (this.handleNextEntry());
+    const sent = this.model.requests().length;
     await this.agent.rpc.undoHistory({ count: 1 });
     if (this.turnsSettlingTools.pop() === true) this.settledToolsUndone = true;
+    const answersKeptWork = this.loop().snapshot().hasPendingRequests;
+    if (breaks || answersKeptWork) this.expectUndoBreak(prompt);
+    if (!answersKeptWork) return;
+    if (this.model.requests().length > sent) {
+      throw new Error(`the engine sent request #${String(sent)} for the work it kept for the next prompt before the runner declared the break that the undo makes`);
+    }
+    this.log.push('  the undo let the engine answer the work it kept for the next prompt');
+    this.declarePendingBreaks();
+    await this.settle();
   }
 
   async changeMcpTools(change: (server: FakeMcpHttpServer) => void, done: (tools: McpTools) => boolean): Promise<void> {
@@ -655,9 +665,8 @@ export class Conversation {
     }
   }
 
-  async finishBackgroundTask(): Promise<boolean> {
+  async finishBackgroundTask(): Promise<void> {
     const notices = this.taskNotices();
-    if (this.processes.count === 0) return false;
     this.declarePendingBreaks();
     this.processes.finishOldest();
     try {
@@ -670,7 +679,6 @@ export class Conversation {
     } catch {
       this.log.push(`  the engine had not put the notice of the finished background task into the history ${String(TASK_NOTICE_TIMEOUT_MS)} ms after it finished`);
     }
-    return true;
   }
 
   async finishBackgroundTaskWhileHeld(hold: Hold): Promise<boolean> {

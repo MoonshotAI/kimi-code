@@ -158,6 +158,7 @@ interface AttributionState {
 export class RequestMetadataTracker implements IDisposable {
   private state: AttributionState = {};
   private readonly subscription: IDisposable;
+  private readonly attachment: IDisposable | undefined;
   readonly ready: Promise<unknown>;
 
   constructor(
@@ -228,17 +229,12 @@ export class RequestMetadataTracker implements IDisposable {
         return state;
       },
     };
-    if (dispatcher.restorePhase === 'new') {
-      dispatcher.attach(participant);
-      this.ready = Promise.resolve();
-    } else if (dispatcher.restorePhase !== 'failed') {
-      this.ready = dispatcher.attachLate(participant).catch(() => {});
-    } else {
-      this.ready = Promise.resolve();
-    }
+    this.attachment = dispatcher.restorePhase === 'failed' ? undefined : dispatcher.attach(participant);
+    this.ready = Promise.resolve();
   }
 
   dispose(): void {
+    this.attachment?.dispose();
     this.subscription.dispose();
   }
 

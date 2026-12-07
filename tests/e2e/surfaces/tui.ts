@@ -3443,7 +3443,7 @@ export async function startTui({ home, reopen, variant, workspaceTrust, kimiAcco
   const clipboard = await standInClipboard(home.root);
   if (clipboard !== undefined) Object.assign(env, clipboard.env(env['PATH'] ?? ''));
   const browser = kimiAccount === undefined ? undefined : await standInBrowser(home.root);
-  if (browser !== undefined) Object.assign(env, browser.env(env['PATH'] ?? ''));
+  if (browser !== undefined) Object.assign(env, browser.env(env));
   const options = {
     name: TERMINAL_NAME,
     cols: TERMINAL_SIZES[size].columns,

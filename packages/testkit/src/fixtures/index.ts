@@ -82,6 +82,7 @@ export {
   type ProcessExit,
   type StartTestProcessOptions,
 } from '#/fixtures/process';
+export { powerShellBrowserStandIn } from '#/fixtures/powershell-browser-stand-in';
 export { repoPath } from '#/fixtures/repo';
 export { createNormalizer, FIXED_TIME, normalize, slashPathOf, type NormalizeOptions, type Normalizer } from '#/fixtures/normalize';
 export { contentDigest, directoryChanges, snapshotDirectory, type DirectoryChange, type DirectorySnapshot } from '#/fixtures/snapshot';

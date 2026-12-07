@@ -198,6 +198,30 @@ const FOUND: readonly { readonly finding: string; readonly sequence: SavedSequen
       ],
     },
   },
+  {
+    finding: 'undoing a stopped turn lets the engine answer the task notice it kept for the next prompt, and that request keeps the history before the undone prompt',
+    sequence: {
+      config: { provider: 'openai', images: false, thinking: false, smallWindow: true, toolLoading: true, hooks: false },
+      commands: [
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [['background']], thinking: false, answers: [] }, kind: 'prompt' } },
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [['text+noNote']], thinking: false, answers: ['stop'], retry: { step: 0, cause: 'stream error' } }, hold: { interruption: 'background task', step: 0, partial: false } } },
+        { type: 'UndoCommand', fields: {} },
+        { type: 'ShellCommand', fields: {} },
+      ],
+    },
+  },
+  {
+    finding: 'undoing a stopped turn after an activated skill lets the engine answer the task notice it kept, and that request keeps the history before the undone prompt',
+    sequence: {
+      config: { provider: 'google-genai', images: false, thinking: true, smallWindow: true, toolLoading: false, hooks: true },
+      commands: [
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [['background', 'todo']], thinking: false, answers: [] }, kind: 'skill' } },
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [['text+noNote']], thinking: false, answers: ['stop'] }, hold: { interruption: 'background task', step: 0, partial: false } } },
+        { type: 'UndoCommand', fields: {} },
+        { type: 'ShellCommand', fields: {} },
+      ],
+    },
+  },
 ];
 
 describe('sequences that nightly exploration found keep the prompt cache', () => {

@@ -1,12 +1,11 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Dialog, SegmentedControl, Textarea } from '@moonshot-ai/app-ui';
+import { Badge, Button, Dialog } from '@moonshot-ai/app-ui';
 import {
   formatRuntimeEnvironmentOverrides,
   parseDraftOverridesPreview,
   RUNTIME_ENVIRONMENT_KEYS,
-  RUNTIME_ENVIRONMENT_PLACEHOLDER_JSON,
   useRuntimeEnvironment,
   type RuntimeEnvironmentOverrides,
   type RuntimeEnvironmentSaveResult,
@@ -23,23 +22,21 @@ const emit = defineEmits<{
 const { t } = useI18n();
 const runtimeEnv = useRuntimeEnvironment();
 
-const mode = ref<'default' | 'custom'>('default');
 const jsonText = ref('');
 const errorMessage = ref<string | null>(null);
-const editorRef = ref<InstanceType<typeof Textarea> | null>(null);
+const savingAction = ref<'enable' | 'prod' | null>(null);
+const editorEl = ref<HTMLTextAreaElement | null>(null);
 
 async function initializeFromState(): Promise<void> {
   errorMessage.value = null;
   await runtimeEnv.refreshState();
   if (runtimeEnv.rawJsonOnError.value !== null) {
-    mode.value = 'custom';
     jsonText.value = runtimeEnv.rawJsonOnError.value;
     if (runtimeEnv.loadError.value !== null) {
       errorMessage.value = t('settings.runtimeEnvironmentLoadFailed', { error: runtimeEnv.loadError.value });
     }
     return;
   }
-  mode.value = runtimeEnv.enabled.value ? 'custom' : 'default';
   jsonText.value = formatRuntimeEnvironmentOverrides(runtimeEnv.overrides.value);
 }
 
@@ -51,13 +48,6 @@ watch(
   },
   { immediate: true },
 );
-
-watch(mode, (nextMode) => {
-  errorMessage.value = null;
-  if (nextMode === 'custom') {
-    void nextTick(() => editorRef.value?.el?.focus());
-  }
-});
 
 watch(jsonText, () => {
   errorMessage.value = null;
@@ -71,14 +61,16 @@ function sameOverrides(
   return RUNTIME_ENVIRONMENT_KEYS.every((key) => left[key] === right[key]);
 }
 
-const willRelaunch = computed(() => {
-  const nextEnabled = mode.value === 'custom';
-  if (nextEnabled !== runtimeEnv.appliedEnabled.value) return true;
-  if (!nextEnabled) return false;
+const hasDraftChanges = computed(() => {
+  if (!runtimeEnv.appliedEnabled.value) return true;
   if (runtimeEnv.loadError.value !== null) return true;
   const draftOverrides = parseDraftOverridesPreview(jsonText.value);
   return !sameOverrides(draftOverrides, runtimeEnv.overrides.value);
 });
+
+const submitDisabled = computed(
+  () => runtimeEnv.busy.value || jsonText.value.trim() === '' || !hasDraftChanges.value,
+);
 
 function formatFailure(result: RuntimeEnvironmentSaveResult): string {
   if (result.status === 'unavailable') {
@@ -105,103 +97,201 @@ function formatFailure(result: RuntimeEnvironmentSaveResult): string {
   }
 }
 
-async function onSave(): Promise<void> {
-  if (runtimeEnv.busy.value) return;
+async function runSaveAction(
+  action: 'enable' | 'prod',
+  task: () => Promise<RuntimeEnvironmentSaveResult>,
+): Promise<void> {
   errorMessage.value = null;
-  const result = await runtimeEnv.save(mode.value === 'custom', jsonText.value);
-  if (result.status === 'relaunching' || result.status === 'saved') {
-    emit('update:open', false);
-    return;
+  savingAction.value = action;
+  try {
+    const result = await task();
+    if (result.status === 'relaunching' || result.status === 'saved') {
+      emit('update:open', false);
+      return;
+    }
+    if (result.status === 'cancelled') return;
+    errorMessage.value = formatFailure(result);
+  } finally {
+    savingAction.value = null;
   }
-  if (result.status === 'cancelled') return;
-  errorMessage.value = formatFailure(result);
+}
+
+async function onEnableOrSave(): Promise<void> {
+  if (submitDisabled.value) return;
+  await runSaveAction('enable', () => runtimeEnv.save(true, jsonText.value));
+}
+
+function onEditorKeydown(event: KeyboardEvent): void {
+  if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+    event.preventDefault();
+    void onEnableOrSave();
+  }
+}
+
+async function onSwitchToProduction(): Promise<void> {
+  if (runtimeEnv.busy.value) return;
+  await runSaveAction('prod', () => runtimeEnv.switchToProduction(jsonText.value));
 }
 </script>
 
 <template>
   <Dialog
     :open="open"
-    :title="t('settings.runtimeEnvironmentTitle')"
+    :aria-label="t('settings.runtimeEnvironmentTitle')"
     :close-on-esc="!runtimeEnv.busy.value"
     :close-on-overlay="!runtimeEnv.busy.value"
-    size="md"
+    :initial-focus="() => editorEl"
+    panel-class="re-dialog"
+    :panel-style="{ width: 'min(520px, 100%)' }"
     @update:open="emit('update:open', $event)"
   >
-    <form class="re-form" @submit.prevent="onSave">
-      <SegmentedControl
-        v-model="mode"
-        class="re-mode"
-        :options="[
-          { value: 'default', label: t('settings.runtimeEnvironmentDefaultLabel') },
-          { value: 'custom', label: t('settings.runtimeEnvironmentCustomLabel') },
-        ]"
-        :disabled="runtimeEnv.busy.value"
-      />
+    <template #head>
+      <div class="re-head">
+        <span class="re-title">{{ t('settings.runtimeEnvironmentTitle') }}</span>
+        <Badge v-if="runtimeEnv.appliedEnabled.value" variant="warning" size="sm" dot>
+          {{ t('settings.runtimeEnvironmentActiveBadge') }}
+        </Badge>
+      </div>
+    </template>
 
-      <Textarea
-        ref="editorRef"
-        v-model="jsonText"
-        class="re-editor"
-        size="sm"
-        :rows="7"
-        :placeholder="RUNTIME_ENVIRONMENT_PLACEHOLDER_JSON"
-        :disabled="mode === 'default' || runtimeEnv.busy.value"
-        :error="errorMessage !== null"
-        :resize="false"
-        spellcheck="false"
-        autocapitalize="off"
-        autocomplete="off"
-        autocorrect="off"
-      />
+    <div class="re-body">
+      <div class="re-well" :class="{ 'has-error': errorMessage !== null, 'is-disabled': runtimeEnv.busy.value }">
+        <textarea
+          ref="editorEl"
+          v-model="jsonText"
+          class="re-textarea"
+          rows="7"
+          :placeholder="t('settings.runtimeEnvironmentPlaceholder')"
+          :disabled="runtimeEnv.busy.value"
+          spellcheck="false"
+          autocapitalize="off"
+          autocomplete="off"
+          autocorrect="off"
+          @keydown="onEditorKeydown"
+        />
+      </div>
 
       <p v-if="errorMessage !== null" class="re-error" role="alert">
         {{ errorMessage }}
       </p>
+    </div>
 
-      <div class="re-actions">
+    <template #foot>
+      <div class="re-foot">
         <Button
-          variant="primary"
-          type="submit"
-          :loading="runtimeEnv.busy.value"
+          v-if="runtimeEnv.appliedEnabled.value"
+          variant="secondary"
+          size="sm"
+          type="button"
+          :loading="savingAction === 'prod' && runtimeEnv.busy.value"
           :disabled="runtimeEnv.busy.value"
+          @click="onSwitchToProduction"
         >
-          {{ willRelaunch ? t('settings.runtimeEnvironmentSave') : t('settings.runtimeEnvironmentSaveOnly') }}
+          {{ t('settings.runtimeEnvironmentSwitchToProd') }}
+        </Button>
+        <Button
+          class="re-submit"
+          variant="primary"
+          size="sm"
+          type="button"
+          :loading="savingAction === 'enable' && runtimeEnv.busy.value"
+          :disabled="submitDisabled"
+          @click="onEnableOrSave"
+        >
+          {{
+            runtimeEnv.appliedEnabled.value
+              ? t('settings.runtimeEnvironmentSave')
+              : t('settings.runtimeEnvironmentEnable')
+          }}
         </Button>
       </div>
-    </form>
+    </template>
   </Dialog>
 </template>
 
 <style scoped>
-.re-form {
+:global(.re-dialog .ui-dialog__body) {
+  padding-bottom: 2px;
+}
+
+.re-head {
+  display: flex;
+   flex: 1;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.re-title {
+  font-size: var(--text-lg);
+  font-weight: 500;
+  color: var(--color-text);
+  line-height: var(--leading-tight);
+}
+
+.re-body {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: var(--space-2);
 }
 
-.re-mode {
-  display: flex;
+.re-well {
+  border-radius: var(--radius-lg);
+  background: var(--color-well);
+  border: var(--p-hairline) solid var(--color-subtle);
+  overflow: hidden;
+  transition: border-color var(--duration-base) var(--ease-out),
+    background var(--duration-base) var(--ease-out);
+}
+.re-well:focus-within {
+  border-color: var(--color-line-strong);
+}
+.re-well.has-error {
+  border-color: var(--color-danger);
+}
+.re-well.is-disabled {
+  opacity: 0.6;
+}
+
+.re-textarea {
+  box-sizing: border-box;
+  display: block;
   width: 100%;
-}
-
-.re-editor {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  line-height: 1.55;
+  min-height: 152px;
+  padding: 13px 15px;
+  border: none;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: var(--color-text);
+  font: 12px / 1.65 var(--font-mono);
   tab-size: 2;
+  white-space: pre;
+  overflow: auto;
+}
+.re-textarea::placeholder {
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  color: var(--color-text-faint);
+}
+.re-textarea:disabled {
+  cursor: not-allowed;
 }
 
 .re-error {
   margin: 0;
   color: var(--color-danger);
-  font-family: var(--font-ui);
-  font-size: var(--text-xs);
-  line-height: var(--leading-normal);
+  font: var(--text-xs) / var(--leading-normal) var(--font-ui);
 }
 
-.re-actions {
+.re-foot {
   display: flex;
-  justify-content: flex-end;
-  padding-top: var(--space-1);
+  align-items: center;
+  width: 100%;
+  gap: var(--space-2);
+}
+
+.re-submit {
+  margin-inline-start: auto;
 }
 </style>
