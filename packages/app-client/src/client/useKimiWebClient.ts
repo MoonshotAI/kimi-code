@@ -3115,6 +3115,8 @@ const sessionRoute = createSessionRoute(rawState, {
   selectSession: sessionSelection.selectSession,
   fetchSessionIntoList: sessionSelection.fetchSessionIntoList,
   setActiveSessionId,
+  beginNavigation: sessionSelection.beginNavigation,
+  isCurrentNavigation: sessionSelection.isCurrentNavigation,
 });
 
 const promptPipeline = usePromptPipeline(rawState, {
@@ -3207,9 +3209,8 @@ const workspaceBoot = createWorkspaceBoot(rawState, {
   connectEventsIfNeeded,
   modelProvider,
   bindSessionRoute: sessionRoute.bindSessionRoute,
-  writeSessionUrl: sessionRoute.writeSessionUrl,
+  leaveToDraft: sessionRoute.leaveToDraft,
   unpinSessions,
-  setActiveSessionId,
   sessionSelection,
   resumeObservationReads: () => {
     const sid = rawState.activeSessionId;
@@ -3252,14 +3253,8 @@ setHostsHooks({
 });
 setWorkspacesHooks({
   selectSession: (sid, opts) => sessionSelection.selectSession(sid, opts),
-  writeSessionUrl: (sid, mode) => sessionRoute.writeSessionUrl(sid, mode),
-  setMainView: (view) => {
-    rawState.mainView = view;
-  },
-  setSessionLoading: (loading) => {
-    rawState.sessionLoading = loading;
-  },
-  setActiveSessionId,
+  openDraft: sessionRoute.openDraft,
+  leaveToDraft: sessionRoute.leaveToDraft,
 });
 
 setSessionListHooks({
@@ -3268,13 +3263,7 @@ setSessionListHooks({
     const idSet = new Set(ids);
     for (const id of ids) forgetSession(id);
     if (rawState.activeSessionId !== undefined && idSet.has(rawState.activeSessionId)) {
-      const next = rawState.sessions[0];
-      if (next) {
-        await sessionSelection.selectSession(next.id, { urlMode: 'replace', skipTrack: true });
-      } else {
-        setActiveSessionId(undefined);
-        sessionRoute.writeSessionUrl(undefined, 'replace');
-      }
+      await sessionRoute.leaveSession();
     }
   },
   onSessionDeletedLocally: async (id) => {
@@ -3283,16 +3272,7 @@ setSessionListHooks({
     sessionAdmin.dropSession(id);
     notifySessionDestroyed(id);
     notifySessionDeleted(id);
-    const wasActive = rawState.activeSessionId === id;
-    if (!wasActive) return;
-    const next = rawState.sessions[0];
-    if (next) {
-      await sessionSelection.selectSession(next.id, { urlMode: 'replace', skipTrack: true });
-    } else {
-      setActiveSessionId(undefined);
-      sessionRoute.writeSessionUrl(undefined, 'replace');
-      rawState.sessionLoading = false;
-    }
+    if (rawState.activeSessionId === id) await sessionRoute.leaveSession();
   },
   notify: warningsStore().pushWarning,
 });
@@ -3794,7 +3774,6 @@ export function useKimiWebClient() {
     load: workspaceBoot.load,
     selectSession: sessionSelection.selectSession,
     openSessionLink: sessionSelection.openSessionLink,
-    clearActiveSession: workspacesStore().clearActiveSession,
     openSessionAdmin: (workspaceId?: string) => {
       if (workspaceId !== undefined) {
         sessionAdmin.applyFilters({
