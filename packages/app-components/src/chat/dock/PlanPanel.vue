@@ -16,7 +16,7 @@ const props = defineProps<{
 
 const { t } = useI18n();
 
-const panelApi = inject(panelApiKey);
+const panelApi = inject(panelApiKey, undefined);
 
 const client = useKimiWebClient();
 const assumedFilePathResolver = computed(() => createCwdAssumedResolver(client.status.value.cwd));

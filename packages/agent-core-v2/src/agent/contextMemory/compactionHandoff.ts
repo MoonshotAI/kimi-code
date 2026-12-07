@@ -1,4 +1,4 @@
-import { estimateTokens, estimateTokensForMessage, estimateTokensForMessages } from '#/session/tokenCounting/tokens';
+import { estimateTokens, estimateTokensForMessage, estimateTokensForMessages } from '#/features/tokenCounting/session/tokens';
 import { isSkillActivationPart } from '@moonshot-ai/core/llm/origin';
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
 import { wrapSystemReminder } from '#/features/reminder/systemReminder';
@@ -208,33 +208,10 @@ export function compactionUserMessageDisposition(
     case 'retry':
       return 'drop';
     default: {
-      const exhaustive: never = origin;
-      void exhaustive;
+      const _exhaustive: never = origin;
       return 'drop';
     }
   }
-}
-
-export function selectRecentUserMessages<T extends MessageLike>(
-  messages: readonly T[],
-  maxTokens: number = COMPACT_USER_MESSAGE_MAX_TOKENS,
-  estimateMessage: (message: T) => number = estimateTokensForMessage,
-): T[] {
-  const selected: T[] = [];
-  let remaining = maxTokens;
-  for (let i = messages.length - 1; i >= 0 && remaining > 0; i--) {
-    const message = messages[i]!;
-    const tokens = estimateMessage(message);
-    if (tokens <= remaining) {
-      selected.push(message);
-      remaining -= tokens;
-    } else {
-      selected.push(truncateUserMessage(message, remaining));
-      break;
-    }
-  }
-  selected.reverse();
-  return selected;
 }
 
 export function selectCompactionUserMessages<T extends MessageLike>(

@@ -4,6 +4,7 @@ import type { AppSession, KimiWebApi, ReadRequestOptions, SessionGroupsPage } fr
 import { sessionUrl, STORAGE_KEYS, UI_PREFERENCE_KEYS, uiPreferences } from '@moonshot-ai/app-core/lib';
 import { createWorkspaceBoot, type WorkspaceBootDeps, type UseWorkspaceBoot } from '../src/client/boot';
 import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { sessionReadScope, workspaceReadScope } from '../src/client/observationScope';
 import type { ExtendedState } from '../src/client/types';
@@ -144,7 +145,7 @@ beforeEach(() => {
     setItem: (key: string, value: string) => storage.set(key, value),
     removeItem: (key: string) => storage.delete(key),
   });
-  initClientApi(api as never);
+  initClientApi(createFakeKimiWebApi(api as never));
   setKimiClientDeps({ t: (key) => key });
   sessionListStore().resetSessionList();
   sessionsStore().setSessions([]);
@@ -181,7 +182,6 @@ afterEach(() => {
   resetClientApi();
   resetKimiClientDeps();
   vi.restoreAllMocks();
-  vi.unstubAllGlobals();
 });
 
 describe('workspace boot foreground and follow-up reads', () => {

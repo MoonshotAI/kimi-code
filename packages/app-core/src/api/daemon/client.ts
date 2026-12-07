@@ -37,6 +37,8 @@ import type {
   AppPluginMarketplaceEntry,
   AppPluginSummary,
   AppSession,
+  AppSessionProfileUpdate,
+  UpdateSessionInput,
   AppSessionRatingReport,
   AppSessionRatingOffer,
   ServerMeta,
@@ -178,6 +180,7 @@ import {
   toWorktreeLookup,
 } from './mappers';
 import type {
+  WireAgentState,
   WireAuthResult,
   WireCapabilityStatus,
   WireCatalogProvider,
@@ -647,22 +650,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return toAppSession(data);
   }
 
-  async updateSession(
-    sessionId: string,
-    input: {
-      title?: string;
-      cwd?: string;
-      model?: string;
-      permissionMode?: string;
-      planMode?: boolean;
-      swarmMode?: boolean;
-      towerMode?: boolean;
-      towerBase?: string;
-      goalObjective?: string;
-      goalControl?: 'pause' | 'resume' | 'cancel' | 'edit';
-      thinking?: string;
-    },
-  ): Promise<AppSession> {
+  async updateSession(sessionId: string, input: UpdateSessionInput): Promise<AppSessionProfileUpdate> {
     const body: Record<string, unknown> = {};
     if (input.title !== undefined) body['title'] = input.title;
     if (input.cwd !== undefined) body['metadata'] = { cwd: input.cwd };
@@ -677,11 +665,12 @@ export class DaemonKimiWebApi implements KimiWebApi {
     if (input.goalControl !== undefined) agentConfig['goal_control'] = input.goalControl;
     if (input.thinking !== undefined) agentConfig['thinking'] = input.thinking;
     if (Object.keys(agentConfig).length > 0) body['agent_config'] = agentConfig;
-    const data = await this.http.post<{ session: WireSession }>(
+    const data = await this.http.post<{ session: WireSession; agent?: WireAgentState }>(
       `/sessions/${encodeURIComponent(sessionId)}/profile`,
       body,
     );
-    return toAppSession(data.session);
+    const session = toAppSession(data.session);
+    return data.agent === undefined ? { session } : { session, agent: toAppAgentState(data.agent) };
   }
 
   async evaluateSessionRating(sessionId: string, turnId: string): Promise<AppSessionRatingOffer | null> {
@@ -1808,6 +1797,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
   async removeWorktree(input: RemoveWorktreeInput): Promise<RemoveWorktreeResult> {
     const body: Record<string, unknown> = { path: input.path };
     if (input.deleteBranch !== undefined) body['delete_branch'] = input.deleteBranch;
+    if (input.batchCount !== undefined) body['batch_count'] = input.batchCount;
     const data = await this.http.post<WireRemoveWorktreeResponse>('/worktrees:remove', body, {
       timeoutMs: WORKTREE_SLOW_REQUEST_TIMEOUT_MS,
     });
@@ -2125,8 +2115,11 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return { cancelled: data.cancelled, status: data.status };
   }
 
-  async logout(): Promise<{ loggedOut: boolean }> {
-    const data = await this.http.post<WireLogoutResult>('/oauth/logout', {});
+  async logout(options?: { readonly reason?: 'revoked' }): Promise<{ loggedOut: boolean }> {
+    const data = await this.http.post<WireLogoutResult>(
+      '/oauth/logout',
+      options?.reason === 'revoked' ? { reason: 'revoked' } : {},
+    );
     return { loggedOut: data.logged_out };
   }
 

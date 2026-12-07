@@ -13,9 +13,9 @@ export {
   homeDirServices,
   hostEnvironmentServices,
   InMemoryWireRecordPersistence,
-  llmGenerateServices,
   logServices,
   mcpServices,
+  MOCK_PROVIDER,
   modelProviderOptionServices,
   modelProviderServices,
   permissionModeServices,
@@ -36,31 +36,17 @@ export {
   type TestAgentServiceRegistration,
   type WireRecordPersistence,
 } from './agent';
-export {
-  createScriptedGenerate,
-  createMockProvider,
-  createMockProviderRequester,
-  fetchBackedProvider,
-  providerHttpError,
-  type MockProviderHandler,
-  type MockProviderOptions,
-  type MockProviderResponse,
-  type ScriptedMockProvider,
-} from './scripted-generate';
+export { takeRequestsWithoutModel } from './model-endpoint';
 export {
   DEFAULT_TEST_SYSTEM_PROMPT,
   eventSnapshot,
-  findGenerateCallPrefixBreak,
-  generateInputSnapshot,
-  generateInputsSnapshot,
-  normalizeGenerateInput,
+  lastModelInput,
+  modelInputs,
   type EventSnapshot,
   type EventSnapshotEntry,
-  type GenerateCall,
-  type GenerateCallPrefixBreak,
-  type GenerateInputSnapshot,
-  type GenerateInputsSnapshot,
+  type ModelInputSnapshot,
+  type ModelInputsSnapshot,
   type RpcSnapshotEntry,
   type WireSnapshotEntry,
 } from './snapshots';
-export { testkitAgentFixtures, type TestkitAgentFixtureDefinitions, type TestkitAgentFixtures } from './testkit';
+export { testkitAgentFixtures, testkitRequester, useTestkitModel, useTestkitModels, type TestkitAgentFixtureDefinitions, type TestkitAgentFixtures } from './testkit';

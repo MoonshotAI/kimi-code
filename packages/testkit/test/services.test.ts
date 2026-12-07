@@ -1,14 +1,23 @@
+import { createHash } from 'node:crypto';
+import { createServer as createHttpServer, request as httpRequest } from 'node:http';
+import type { AddressInfo } from 'node:net';
+
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 
 import { TestkitError } from '#/errors';
 import {
   createKimiServices,
+  createModelCatalog,
   registrationRejected,
   serviceError,
+  startHttpProxy,
   startKimiServices,
+  startModelCatalog,
   startRemoteControlRelay,
+  type HttpProxy,
   type KimiServices,
+  type ModelCatalog,
   type RemoteControlRelay,
 } from '#/services/index';
 
@@ -217,6 +226,140 @@ describe('fake Kimi services: feedback', () => {
   });
 });
 
+function postForm(services: KimiServices, path: string, form: Record<string, string>): Promise<Response> {
+  return services.fetch(`${services.origin}${path}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams(form).toString(),
+  });
+}
+
+interface DeviceCode {
+  user_code: string;
+  device_code: string;
+  verification_uri: string;
+  verification_uri_complete: string;
+  expires_in: number;
+  interval: number;
+}
+
+async function authorizeDevice(services: KimiServices, prefix = ''): Promise<DeviceCode> {
+  const response = await postForm(services, `${prefix}/api/oauth/device_authorization`, { client_id: 'client' });
+  expect(response.status).toBe(200);
+  return (await response.json()) as DeviceCode;
+}
+
+function pollToken(services: KimiServices, deviceCode: string, prefix = ''): Promise<Response> {
+  return postForm(services, `${prefix}/api/oauth/token`, {
+    client_id: 'client',
+    device_code: deviceCode,
+    grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
+  });
+}
+
+describe('fake Kimi services: device sign-in', () => {
+  it('keeps the token pending until the sign-in page is opened, then hands out the access token once', async () => {
+    const services = track(await startKimiServices({ accessToken: 'signed-in' }));
+
+    const device = await authorizeDevice(services);
+    expect(device).toEqual({
+      user_code: 'TESTKIT-1',
+      device_code: 'testkit-device-1',
+      verification_uri: `${services.origin}/device`,
+      verification_uri_complete: `${services.origin}/device?user_code=TESTKIT-1`,
+      expires_in: 600,
+      interval: 1,
+    });
+
+    const pending = await pollToken(services, device.device_code);
+    expect(pending.status).toBe(400);
+    expect(await pending.json()).toMatchObject({ error: 'authorization_pending' });
+
+    const page = await fetch(`${device.verification_uri_complete}&source=desktop`);
+    expect(page.status).toBe(200);
+    expect(page.headers.get('content-type')).toMatch(/^text\/html/);
+    expect(await page.text()).toContain('Signed in to Kimi Code');
+
+    const granted = await pollToken(services, device.device_code);
+    expect(granted.status).toBe(200);
+    expect(await granted.json()).toEqual({
+      access_token: 'signed-in',
+      refresh_token: 'testkit-refresh-token',
+      expires_in: 3600,
+      scope: 'kimi-code',
+      token_type: 'Bearer',
+    });
+    expect(services.requests().map((request) => request.endpoint)).toEqual(['device-authorization', 'token', 'sign-in-page', 'token']);
+    expect(services.requests('token').every((request) => request.authorization === undefined)).toBe(true);
+    expect(() => services.verify()).not.toThrow();
+  });
+
+  it('serves the account models, profile and workspaces to the signed-in token', async () => {
+    const services = track(createKimiServices({ accessToken: 'signed-in' }));
+    const get = (path: string, token = 'signed-in'): Promise<Response> =>
+      services.fetch(`${services.baseUrl}${path}`, { headers: { authorization: `Bearer ${token}` } });
+
+    const models = await get('/models');
+    const profile = await get('/me');
+    const workspaces = await get('/workspaces');
+    const refused = await get('/me', 'other');
+
+    expect(await models.json()).toEqual({ data: [{ id: 'kimi-testkit', display_name: 'Kimi testkit', limit: { context: 131072 } }] });
+    expect(await profile.json()).toEqual({ user_id: 'testkit-user', nickname: 'Testkit User', status: 'active', user_level: 20, user_level_name: 'Member' });
+    expect(await workspaces.json()).toEqual({ workspaces: [{ type: 'personal', current: true, user: { nickname: 'Testkit User' }, roles: [] }] });
+    expect(refused.status).toBe(401);
+    expect(services.requests().map((request) => request.endpoint)).toEqual(['models', 'user-info', 'workspaces', 'user-info']);
+    expect(services.problems()).toEqual(['request #3 to /coding/v1/me used the wrong access token']);
+  });
+
+  it('issues a token without an access token option and points the sign-in page under the prefix the client used', async () => {
+    const services = track(createKimiServices());
+
+    const device = await authorizeDevice(services, '/auth-a');
+    await services.fetch(device.verification_uri_complete);
+    const granted = await pollToken(services, device.device_code, '/auth-a');
+
+    expect(device.verification_uri).toBe(`${services.origin}/auth-a/device`);
+    expect(await granted.json()).toMatchObject({ access_token: 'testkit-access-token' });
+    expect(() => services.verify()).not.toThrow();
+  });
+
+  it('fails verify for a missing client id, an unknown or used device code, another grant and an unknown sign-in code', async () => {
+    const services = track(createKimiServices());
+    const device = await authorizeDevice(services);
+    await services.fetch(device.verification_uri_complete);
+    await pollToken(services, device.device_code);
+
+    const noClient = await postForm(services, '/api/oauth/device_authorization', {});
+    const used = await pollToken(services, device.device_code);
+    const unknown = await pollToken(services, 'other-device');
+    const refresh = await postForm(services, '/api/oauth/token', { grant_type: 'refresh_token', refresh_token: 'testkit-refresh-token' });
+    const page = await services.fetch(`${services.origin}/device?user_code=NOPE`);
+
+    expect([noClient.status, used.status, unknown.status, refresh.status, page.status]).toEqual([400, 400, 400, 400, 404]);
+    expect(await used.json()).toEqual({ error: 'invalid_grant' });
+    expect(await refresh.json()).toEqual({ error: 'unsupported_grant_type' });
+    expect(services.problems()).toEqual([
+      'request #3 to device_authorization sent no client_id',
+      'request #4 polled for device code "testkit-device-1", which was already exchanged for a token',
+      'request #5 polled for device code "other-device", which no device authorization handed out',
+      'request #6 to the token endpoint asked for grant "refresh_token"; the fake Kimi services only sign in with a device code',
+      'the sign-in page was opened for user code "NOPE", which no device authorization handed out',
+    ]);
+  });
+
+  it('forgets device codes on reset without handing the same code out again', async () => {
+    const services = track(createKimiServices());
+    const earlier = await authorizeDevice(services);
+
+    await services.reset();
+
+    const late = await services.fetch(earlier.verification_uri_complete);
+    expect(late.status).toBe(404);
+    expect((await authorizeDevice(services)).user_code).toBe('TESTKIT-2');
+  });
+});
+
 describe('fake Kimi services: unknown requests', () => {
   it('answers unknown requests with 404 and fails verify', async () => {
     const services = track(createKimiServices());
@@ -284,6 +427,22 @@ describe('fake Kimi services: client and resource configs', () => {
 
     expect(response.status).toBe(400);
     expect(() => services.verify()).toThrow(/did not name a config/);
+  });
+
+  it('answers configs without a token, as the product asks before sign-in, and refuses a wrong token', async () => {
+    const services = track(createKimiServices({ accessToken: 'signed-in' }));
+    services.clientConfig('survey_popup', { enabled: true });
+
+    const anonymous = await askConfig(services, '/client_configs', { name: 'survey_popup' });
+    const wrong = await services.fetch(`${services.baseUrl}/resource_configs`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer other', 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'banner' }),
+    });
+
+    expect(await anonymous.json()).toEqual({ name: 'survey_popup', config: { enabled: true } });
+    expect(wrong.status).toBe(401);
+    expect(services.problems()).toEqual(['request #1 to /coding/v1/resource_configs used the wrong access token']);
   });
 
   it('serves configs over HTTP too', async () => {
@@ -418,5 +577,291 @@ describe('fake Kimi services: plugin marketplace', () => {
     expect(response.status).toBe(404);
     expect(services.requests().map((request) => request.endpoint)).toEqual(['plugin-marketplace']);
     expect(() => services.verify()).not.toThrow();
+  });
+
+  it('serves the latest scripted catalog on every request and a scripted failure with its status', async () => {
+    const services = track(createKimiServices({ accessToken: 'token' }));
+    const headers = { authorization: 'Bearer token' };
+    services.pluginMarketplace({ plugins: [{ id: 'first' }] });
+
+    const first = await services.fetch(`${services.baseUrl}/plugins/marketplace`, { headers });
+    const again = await services.fetch(`${services.baseUrl}/plugins/marketplace`, { headers });
+    services.pluginMarketplace(serviceError(503, 'catalog unavailable'));
+    const failed = await services.fetch(`${services.baseUrl}/plugins/marketplace`, { headers });
+
+    expect(await first.json()).toEqual({ plugins: [{ id: 'first' }] });
+    expect(await again.json()).toEqual({ plugins: [{ id: 'first' }] });
+    expect(failed.status).toBe(503);
+    expect(await failed.json()).toEqual({ message: 'catalog unavailable' });
+    expect(services.requests('plugin-marketplace').map((request) => request.authorization)).toEqual(['Bearer token', 'Bearer token', 'Bearer token']);
+    expect(() => services.verify()).not.toThrow();
+  });
+
+  it('fails verify for a catalog nobody requested', () => {
+    const services = track(createKimiServices());
+    services.pluginMarketplace({ plugins: [] });
+
+    expect(() => services.verify()).toThrow(/a scripted plugin marketplace catalog was never requested/);
+  });
+
+  it('hosts plugin archives on its origin with their digest and size', async () => {
+    const services = track(createKimiServices());
+    const bytes = new TextEncoder().encode('zip bytes');
+    const archive = services.pluginArchive('demo-1.0.0.zip', bytes);
+
+    const response = await services.fetch(archive.url);
+
+    expect(archive).toEqual({
+      url: `${services.origin}/kimi-code/plugins/demo-1.0.0.zip`,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+      size: bytes.length,
+    });
+    expect(response.headers.get('content-type')).toBe('application/zip');
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
+    expect(services.requests('plugin-archive')).toHaveLength(1);
+    expect(() => services.verify()).not.toThrow();
+  });
+
+  it('asks for a token before serving an archive that requires one, without counting that as a problem', async () => {
+    const services = track(createKimiServices({ accessToken: 'token' }));
+    const archive = services.pluginArchive('private.zip', new Uint8Array([1, 2, 3]), { requireToken: true });
+
+    const anonymous = await services.fetch(archive.url);
+    const signed = await services.fetch(archive.url, { headers: { authorization: 'Bearer token' } });
+
+    expect(anonymous.status).toBe(401);
+    expect(signed.status).toBe(200);
+    expect(() => services.verify()).not.toThrow();
+  });
+
+  it('refuses an archive request with the wrong token and fails verify', async () => {
+    const services = track(createKimiServices({ accessToken: 'token' }));
+    const archive = services.pluginArchive('demo.zip', new Uint8Array([1]));
+
+    const response = await services.fetch(archive.url, { headers: { authorization: 'Bearer other' } });
+
+    expect(response.status).toBe(401);
+    expect(() => services.verify()).toThrow(/used the wrong access token/);
+  });
+
+  it('fails verify for an unknown archive and for an archive nobody downloaded', async () => {
+    const services = track(createKimiServices());
+    services.pluginArchive('unused.zip', new Uint8Array([1]));
+
+    const response = await services.fetch(`${services.origin}/kimi-code/plugins/missing.zip`);
+
+    expect(response.status).toBe(404);
+    expect(() => services.verify()).toThrow(/names no archive the test published[\s\S]*"unused.zip" was never downloaded/);
+  });
+
+  it('rejects an archive name that is not a plain file name', () => {
+    const services = track(createKimiServices());
+
+    expect(() => services.pluginArchive('nested/demo.zip', new Uint8Array([1]))).toThrow(TestkitError);
+  });
+});
+
+describe('fake Kimi services: reset', () => {
+  it('releases held requests and forgets every script and record without reusing feedback or upload ids', async () => {
+    const services = track(createKimiServices());
+    await postJson(services, '/feedback', { content: 'earlier test' });
+    await postJson(services, '/feedback/upload_url', { feedback_id: 1, file_size: 1 });
+    services.title('Held title', 'Unused title');
+    services.uploadMethod('POST');
+    services.clientConfig('survey_popup', { enabled: true });
+    services.resourceConfig('banner', { text: 'hello' });
+    services.pluginMarketplace({ plugins: [] });
+    services.pluginArchive('demo.zip', new Uint8Array([1]));
+    services.holdNext('storage');
+    const hold = services.holdNext('title');
+    const pending = askTitle(services, 'user: hello');
+    await hold.reached();
+
+    await services.reset();
+
+    expect(await (await pending).json()).toEqual({ title: 'Held title' });
+    await expect(hold.settled()).resolves.toBe('released');
+    expect(services.requests()).toEqual([]);
+    expect(services.feedback()).toEqual([]);
+    expect(() => services.verify()).not.toThrow();
+
+    expect((await services.fetch(`${services.baseUrl}/plugins/marketplace`)).status).toBe(404);
+    expect((await postJson(services, '/client_configs', { name: 'survey_popup' })).status).toBe(404);
+    expect(await (await postJson(services, '/feedback', { content: 'next test' })).json()).toEqual({ feedback_id: 2 });
+    const uploadUrl = await postJson(services, '/feedback/upload_url', { feedback_id: 2, file_size: 1 });
+    const { upload } = (await uploadUrl.json()) as { upload: { id: number; parts: Array<{ url: string; method: string }> } };
+    expect(upload).toMatchObject({ id: 2, parts: [{ url: `${services.origin}/storage/2`, method: 'PUT' }] });
+    expect(services.requests().map((request) => request.endpoint)).toEqual(['plugin-marketplace', 'client-configs', 'feedback', 'upload-url']);
+    expect(() => services.verify()).not.toThrow();
+  });
+
+  it('finishes held requests against the test that made them before forgetting their effects', async () => {
+    const services = track(createKimiServices());
+    const bytes = new Uint8Array([1, 2, 3]);
+    const archive = services.pluginArchive('demo.zip', bytes);
+    const feedbackHold = services.holdNext('feedback');
+    const archiveHold = services.holdNext('plugin-archive');
+    const submitted = postJson(services, '/feedback', { content: 'earlier test' });
+    const downloaded = services.fetch(archive.url);
+    await feedbackHold.reached();
+    await archiveHold.reached();
+
+    await services.reset();
+
+    expect(await (await submitted).json()).toEqual({ feedback_id: 1 });
+    const download = await downloaded;
+    expect(download.status).toBe(200);
+    expect(new Uint8Array(await download.arrayBuffer())).toEqual(bytes);
+    expect(services.feedback()).toEqual([]);
+    expect(services.requests()).toEqual([]);
+    expect(services.problems()).toEqual([]);
+    expect(() => services.verify()).not.toThrow();
+  });
+});
+
+function connectThrough(proxy: HttpProxy, authority: string, path: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const request = httpRequest({ host: '127.0.0.1', port: proxy.port, method: 'CONNECT', path: authority });
+    request.once('error', reject);
+    request.once('connect', (response, socket) => {
+      if (response.statusCode !== 200) {
+        socket.destroy();
+        reject(new Error(`CONNECT answered ${String(response.statusCode)}`));
+        return;
+      }
+      const chunks: Buffer[] = [];
+      socket.on('data', (chunk: Buffer) => chunks.push(chunk));
+      socket.once('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+      socket.once('error', reject);
+      socket.write(`GET ${path} HTTP/1.1\r\nhost: ${authority}\r\nconnection: close\r\n\r\n`);
+    });
+    request.end();
+  });
+}
+
+async function startTarget(): Promise<{ port: number; close: () => Promise<void> }> {
+  const server = createHttpServer((request, response) => {
+    response.setHeader('connection', 'close');
+    response.end(`target:${request.url ?? ''}`);
+  });
+  await new Promise<void>((resolve) => {
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  return {
+    port: (server.address() as AddressInfo).port,
+    close: () =>
+      new Promise((resolve) => {
+        server.closeAllConnections();
+        server.close(() => resolve());
+      }),
+  };
+}
+
+describe('fake HTTP proxy', () => {
+  const proxies: HttpProxy[] = [];
+  const targets: Array<{ close: () => Promise<void> }> = [];
+
+  afterEach(async () => {
+    await Promise.all([...proxies.splice(0), ...targets.splice(0)].map((server) => server.close()));
+  });
+
+  it('tunnels CONNECT to the requested port on 127.0.0.1 and records each target', async () => {
+    const target = await startTarget();
+    targets.push(target);
+    const proxy = await startHttpProxy();
+    proxies.push(proxy);
+
+    const reply = await connectThrough(proxy, `api.example.test:${String(target.port)}`, '/feedback');
+
+    expect(reply).toContain('target:/feedback');
+    expect(proxy.url).toBe(`http://127.0.0.1:${String(proxy.port)}`);
+    expect(proxy.targets()).toEqual([`api.example.test:${String(target.port)}`]);
+    expect(() => proxy.verify()).not.toThrow();
+  });
+
+  it('answers a plain proxied request with 501 and fails verify', async () => {
+    const proxy = await startHttpProxy();
+    proxies.push(proxy);
+
+    const status = await new Promise<number | undefined>((resolve, reject) => {
+      const request = httpRequest({ host: '127.0.0.1', port: proxy.port, method: 'GET', path: 'http://api.example.test/feedback' }, (response) => {
+        response.resume();
+        resolve(response.statusCode);
+      });
+      request.once('error', reject);
+      request.end();
+    });
+
+    expect(status).toBe(501);
+    expect(proxy.requests('unknown').map((request) => request.target)).toEqual(['http://api.example.test/feedback']);
+    expect(() => proxy.verify()).toThrow(/only tunnels with CONNECT, but got GET http:\/\/api.example.test\/feedback/);
+  });
+});
+
+describe('fake model catalog', () => {
+  const catalogs: ModelCatalog[] = [];
+
+  afterEach(async () => {
+    await Promise.all(catalogs.splice(0).map((catalog) => catalog.close()));
+  });
+
+  function trackCatalog(catalog: ModelCatalog): ModelCatalog {
+    catalogs.push(catalog);
+    return catalog;
+  }
+
+  it('serves the catalog on any GET path, so a test can use the URL the product expects', async () => {
+    const catalog = trackCatalog(createModelCatalog());
+    catalog.providers({ acme: { id: 'acme', models: {} } });
+
+    const response = await catalog.fetch(`${catalog.origin}/v1/models/catalog.json`);
+
+    expect(await response.json()).toEqual({ acme: { id: 'acme', models: {} } });
+    expect(catalog.requests('catalog').map((request) => request.path)).toEqual(['/v1/models/catalog.json']);
+  });
+
+  it('serves the latest scripted providers at api.json and records the API key', async () => {
+    const catalog = trackCatalog(createModelCatalog({ apiKey: 'sk-registry' }));
+    catalog.providers({ acme: { id: 'acme', models: {} } });
+
+    const response = await catalog.fetch(catalog.url, { headers: { authorization: 'Bearer sk-registry' } });
+
+    expect(catalog.url).toBe(`${catalog.origin}/api.json`);
+    expect(await response.json()).toEqual({ acme: { id: 'acme', models: {} } });
+    expect(catalog.requests('catalog').map((request) => request.authorization)).toEqual(['Bearer sk-registry']);
+    expect(() => catalog.verify()).not.toThrow();
+  });
+
+  it('answers a scripted failure with its status', async () => {
+    const catalog = trackCatalog(createModelCatalog());
+    catalog.providers(serviceError(503, 'registry down'));
+
+    const response = await catalog.fetch(catalog.url);
+
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: { message: 'registry down' } });
+    expect(() => catalog.verify()).not.toThrow();
+  });
+
+  it('serves over HTTP after listen()', async () => {
+    const catalog = trackCatalog(await startModelCatalog());
+    catalog.providers({});
+
+    const response = await fetch(catalog.url);
+
+    expect(catalog.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/api\.json$/);
+    expect(await response.json()).toEqual({});
+  });
+
+  it('fails verify for a wrong API key, a request with no scripted catalog, a request that is not GET and an unused catalog', async () => {
+    const keyed = trackCatalog(createModelCatalog({ apiKey: 'sk-registry' }));
+    keyed.providers({});
+    expect((await keyed.fetch(keyed.url)).status).toBe(401);
+    expect(() => keyed.verify()).toThrow(/used the wrong API key[\s\S]*a scripted model catalog was never requested/);
+
+    const empty = trackCatalog(createModelCatalog());
+    expect((await empty.fetch(empty.url)).status).toBe(500);
+    expect((await empty.fetch(empty.url, { method: 'POST' })).status).toBe(404);
+    expect(() => empty.verify()).toThrow(/no catalog was scripted[\s\S]*unexpected request POST \/api.json/);
   });
 });

@@ -58,6 +58,7 @@ import {
   createTestAgent,
   homeDirServices,
   testkitAgentFixtures,
+  useTestkitModel,
   type TestkitAgentFixtures,
 } from '../../harness';
 
@@ -726,35 +727,27 @@ describe('file history session lists', () => {
 });
 
 describe('file history through real scripted turns', () => {
+  const model = useTestkitModel();
+
   it('checkpoints edits across turns and serves exact per-turn changes', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'file-history-e2e-'));
     const home = await mkdtemp(join(tmpdir(), 'file-history-home-'));
     const file = join(dir, 'notes.txt');
     await writeFile(file, 'alpha\nbeta\n');
-    const ctx = createTestAgent(homeDirServices(home));
+    const ctx = createTestAgent(homeDirServices(home), { model: model() });
     try {
       await ctx.rpc.setPermission({ mode: 'yolo' });
 
-      const editCall = (id: string, oldString: string, newString: string): ToolCall => ({
-        type: 'function',
-        id,
-        name: 'Edit',
-        arguments: JSON.stringify({ path: file, old_string: oldString, new_string: newString }),
-      });
-      const readCall: ToolCall = {
-        type: 'function',
-        id: 'call_r1',
-        name: 'Read',
-        arguments: JSON.stringify({ path: file }),
-      };
-      ctx.mockNextResponse({ type: 'text', text: 'Reading.' }, readCall);
-      ctx.mockNextResponse({ type: 'text', text: 'First edit.' }, editCall('call_e1', 'beta', 'gamma'));
-      ctx.mockNextResponse({ type: 'text', text: 'Second edit.' }, editCall('call_e2', 'gamma', 'delta'));
-      ctx.mockNextResponse({ type: 'text', text: 'Done.' });
+      model().script(
+        read(file, { id: 'call_r1', text: 'Reading.' }),
+        edit({ path: file, old_string: 'beta', new_string: 'gamma' }, { id: 'call_e1', text: 'First edit.' }),
+        edit({ path: file, old_string: 'gamma', new_string: 'delta' }, { id: 'call_e2', text: 'Second edit.' }),
+        say('Done.'),
+      );
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Edit the file twice' }] });
       await ctx.untilTurnEnd();
 
-      ctx.mockNextResponse({ type: 'text', text: 'Nothing else.' });
+      model().script(say('Nothing else.'));
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Thanks' }] });
       await ctx.untilTurnEnd();
 
@@ -793,22 +786,15 @@ describe('file history through real scripted turns', () => {
   it('records a Write-created file as added with its real content', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'file-history-e2e-'));
     const file = join(dir, 'fresh.txt');
-    const ctx = createTestAgent();
+    const ctx = createTestAgent({ model: model() });
     try {
       await ctx.rpc.setPermission({ mode: 'yolo' });
 
-      const writeCall: ToolCall = {
-        type: 'function',
-        id: 'call_w1',
-        name: 'Write',
-        arguments: JSON.stringify({ path: file, content: 'one\ntwo\nthree\n' }),
-      };
-      ctx.mockNextResponse({ type: 'text', text: 'Writing.' }, writeCall);
-      ctx.mockNextResponse({ type: 'text', text: 'Done.' });
+      model().script(write({ path: file, content: 'one\ntwo\nthree\n' }, { id: 'call_w1', text: 'Writing.' }), say('Done.'));
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Create the file' }] });
       await ctx.untilTurnEnd();
 
-      ctx.mockNextResponse({ type: 'text', text: 'Idle.' });
+      model().script(say('Idle.'));
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Thanks' }] });
       await ctx.untilTurnEnd();
 
@@ -871,7 +857,7 @@ describe('AgentFileHistoryService turn lifecycle (testkit engine)', () => {
           await expect(
             loop.submit({ input: [{ type: 'text', text: 'blocked' }], promptId: 'blocked-fh' }),
           ).resolves.toBeUndefined();
-          await expect(loop.promptHandle('blocked-fh')!.completion).resolves.toMatchObject({ state: 'blocked' });
+          await expect(loop.waitPrompt('blocked-fh', 'settled')).resolves.toMatchObject({ state: 'blocked' });
         } finally {
           gate.dispose();
         }

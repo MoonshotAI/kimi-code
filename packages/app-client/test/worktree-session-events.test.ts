@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import type {
   AppSession,
   KimiEventConnection,
@@ -36,7 +37,6 @@ function session(overrides: Partial<AppSession> = {}): AppSession {
 
 afterEach(() => {
   resetKimiClientDeps();
-  vi.unstubAllGlobals();
 });
 
 describe('useKimiWebClient worktree session', () => {
@@ -104,7 +104,7 @@ describe('useKimiWebClient worktree session', () => {
       }),
     };
     const fresh = await import('../src/client/api');
-    fresh.initClientApi(api as KimiWebApi);
+    fresh.initClientApi(createFakeKimiWebApi(api as KimiWebApi));
     setKimiClientDeps({ t: (key) => key });
 
     const { useKimiWebClient } = await import('../src/client/useKimiWebClient');

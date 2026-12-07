@@ -85,7 +85,6 @@ describe('registerDeepLinkScheme', () => {
 
   afterEach(() => {
     Object.defineProperty(process, 'platform', { value: realPlatform, enumerable: true, configurable: true });
-    vi.unstubAllEnvs();
   });
 
   function asWindows(): void {

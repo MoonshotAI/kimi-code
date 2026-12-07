@@ -1,13 +1,36 @@
-import { askUserQuestion, held, httpError, read, say } from '@moonshot-ai/testkit/model';
+import { agent, askUserQuestion, held, httpError, read, say } from '@moonshot-ai/testkit/model';
 
 import { expect, selfTest, selfTestCase } from '../support/scenario';
 
 const QUESTION = 'Which database should we use?';
 const ASK = askUserQuestion({ questions: [{ question: QUESTION, header: 'Database', options: [{ label: 'Postgres' }, { label: 'SQLite' }], multi_select: false }] });
 const ONE_PROMPT_AT_A_TIME_ON_ACP = 'ACP has no way to send a message while a turn runs, so a turn there never holds more than one user message.';
+const NO_AGENT_OPENED_TURN_ON_ACP =
+  'An ACP editor sees no start of a turn the agent opens on its own, only the usage_update at its end, so expectReply cannot wait for the reply of a report turn; turn/background-task-reply-reaches-acp-editor covers that delivery with waitForUsageUpdates.';
+const COUNT = { prompt: 'Count the workspace files and report the number', description: 'Count files' };
+const LONG_ANSWER = Array.from({ length: 40 }, (_, index) => `Paragraph number ${index + 1}.`).join('\n\n');
 
 selfTest('expectReply', {
   positive: {
+    'waits for the reply of the turn a background agent opens to report back': selfTestCase({ except: { acp: NO_AGENT_OPENED_TURN_ON_ACP } }, async ({ product, model }) => {
+      model.script(agent({ ...COUNT, run_in_background: true }), say('Started the count.'), say('The count is done: 42 files.'));
+      model.scriptFor(COUNT.prompt, held('counting', say('Counted 42 files.')));
+      await product.send('Count the workspace files with a helper.');
+      await product.expectReply('Started the count.');
+      await model.hold('counting').reached();
+      model.hold('counting').release();
+      await product.expectReply('The count is done: 42 files.');
+    }),
+    'finds the start of a reply longer than the screen while a background agent still runs': selfTestCase({ except: { acp: NO_AGENT_OPENED_TURN_ON_ACP } }, async ({ product, model }) => {
+      model.script(agent({ ...COUNT, run_in_background: true }), say(`Started the count.\n\n${LONG_ANSWER}`), say('The count is done: 42 files.'));
+      model.scriptFor(COUNT.prompt, held('counting', say('Counted 42 files.')));
+      await product.send('Count the workspace files with a helper, and explain at length meanwhile.');
+      await model.hold('counting').reached();
+      await product.waitIdle();
+      await product.expectReply('Started the count.');
+      model.hold('counting').release();
+      await product.expectReply('The count is done: 42 files.');
+    }),
     'finds text once in this turn even though an earlier turn said it too': {
       run: async ({ product, model }) => {
         model.script(say('Same answer as before.'), say('Same answer as before.'));
@@ -48,6 +71,17 @@ selfTest('expectReply', {
         await product.send('Report on the task.');
         await product.waitIdle();
         await product.expectReply('Waited for a background task and it is done.');
+      },
+    },
+    'finds a reply that reads like a tool title and arrives after the check started': {
+      run: async ({ product, model }) => {
+        model.script(held('later', say('Read 2 files before you deploy.')));
+        await product.send('Tell me what to do before the deploy.');
+        await model.hold('later').reached();
+        const found = product.expectReply('Read 2 files before you deploy.');
+        model.hold('later').release();
+        await found;
+        await product.waitIdle();
       },
     },
     'finds text after a line of the reply that quotes a prompt marker': {

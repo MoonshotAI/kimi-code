@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { describe, it, expect, afterEach } from 'vitest';
 import { ZipFile } from 'yazl';
 
-import { importSessionZip, isImportId, listImportedIds, readImportMeta, deleteImported } from '../../src/lib/import-store';
+import { importSessionZip, isImportId, listImportedIds, readImportMeta } from '../../src/lib/import-store';
 import { resolveSafeTarget } from '../../src/lib/zip-import';
 
 function buildZip(entries: Record<string, string>): Promise<Buffer> {
@@ -76,14 +76,6 @@ describe('import-store', () => {
     const zip = await buildZip({ 'manifest.json': '{}', 'state.json': '{}' });
     await expect(importSessionZip(home, zip, null, new Date())).rejects.toThrow(/session bundle/);
     expect(await listImportedIds(home)).toEqual([]);
-  });
-
-  it('deletes an imported bundle', async () => {
-    home = await mkdtemp(join(tmpdir(), 'vis-import-'));
-    const meta = await importSessionZip(home, await buildZip(validBundle()), null, new Date());
-    expect(await deleteImported(home, meta.importId)).toBe(true);
-    expect(await listImportedIds(home)).toEqual([]);
-    expect(await deleteImported(home, meta.importId)).toBe(false);
   });
 
   it('isImportId only matches the imp_ scheme', () => {

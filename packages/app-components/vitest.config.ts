@@ -14,5 +14,6 @@ export default defineConfig({
   assetsInclude: preset.assetsInclude,
   test: {
     include: ['test/**/*.test.ts'],
+    setupFiles: ['test/setup.ts'],
   },
 });

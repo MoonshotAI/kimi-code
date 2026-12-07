@@ -1,7 +1,5 @@
-import { afterEach, expect, it, vi } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { measureBrowserOverlayCard } from '../../src/renderer/lib/browserOverlaySize';
-
-afterEach(() => vi.unstubAllGlobals());
 
 it('measures the final border box instead of the scaled entrance frame', () => {
   vi.stubGlobal('getComputedStyle', () => ({ width: '520px', height: '200px', transform: 'matrix(0.97, 0, 0, 0.97, 0, 2)' }));

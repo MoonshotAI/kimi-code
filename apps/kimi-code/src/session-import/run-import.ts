@@ -3,7 +3,7 @@ import { mkdir, rm, rmdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
-import { effectiveModelAlias, type KimiConfig, type KimiHarness } from '@moonshot-ai/kimi-code-sdk';
+import { effectiveModelAlias, type KimiConfig, type KimiHarness } from '@moonshot-ai/kimi-code-sdk/lite';
 import { importedSessionDir, isSessionImported, writeImportedSession } from '@moonshot-ai/migration-legacy';
 import { convertSession, DEFAULT_IMPORT_RATIO, findSessions, type SessionCandidate } from '@moonshot-ai/session-import';
 

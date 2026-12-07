@@ -39,6 +39,11 @@ export interface TowerMissionTask {
   dropped?: boolean;
 }
 
+export interface TowerRebaseWaiver {
+  readonly fromCommit: string;
+  readonly toCommit: string;
+}
+
 export interface TowerMission {
   readonly id: string;
   readonly title: string;
@@ -49,10 +54,8 @@ export interface TowerMission {
   readonly worktree: string;
   spawnBase?: string;
   deps: string[];
-  lastRebase?: {
-    readonly fromCommit: string;
-    readonly toCommit: string;
-  };
+  lastRebase?: TowerRebaseWaiver;
+  rebaseWaivers?: TowerRebaseWaiver[];
   completionTip?: string;
   keyArtifacts?: string[];
   status: TowerMissionStatus;

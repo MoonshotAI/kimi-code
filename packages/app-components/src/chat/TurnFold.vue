@@ -50,7 +50,7 @@ const emit = defineEmits<{
   detach: [toolCallId: string];
 }>();
 
-const panelApi = inject(panelApiKey);
+const panelApi = inject(panelApiKey, undefined);
 
 const { t } = useI18n();
 

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { effectScope, ref } from 'vue';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 import { useContextSwitchFrame } from '../src/composables/useContextSwitchFrame';
 
 let frames: Map<number, FrameRequestCallback>;
@@ -17,10 +17,6 @@ beforeEach(() => {
   });
   cancelAnimationFrame = vi.fn((id: number) => { frames.delete(id); });
   vi.stubGlobal('cancelAnimationFrame', cancelAnimationFrame);
-});
-
-afterEach(() => {
-  vi.unstubAllGlobals();
 });
 
 it('stays true through the first rendered frame and clears on the following frame', () => {

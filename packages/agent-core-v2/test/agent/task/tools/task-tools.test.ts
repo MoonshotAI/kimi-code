@@ -1,6 +1,7 @@
 import { PassThrough, Readable, type Writable } from 'node:stream';
 
 import { createControlledPromise } from '@antfu/utils';
+import { batch, call, say } from '@moonshot-ai/testkit/model';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
@@ -49,7 +50,7 @@ import { stubGoal } from '../../../features/goal/stubs';
 import { IConfigService } from '#/app/config/config';
 import { EXPERIMENTAL_SECTION, IFlagService } from '#/app/flag/flag';
 import { makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { appService, createTestAgent, telemetryServices } from '../../../harness';
+import { appService, createTestAgent, telemetryServices, useTestkitModel } from '../../../harness';
 
 const signal = new AbortController().signal;
 
@@ -1298,6 +1299,8 @@ describe('WaitForTool', () => {
 });
 
 describe('WaitForTool (harness)', () => {
+  const model = useTestkitModel();
+
   function immediateProcess(exitCode: number, stdoutText = ''): IHostProcess {
     return {
       _serviceBrand: undefined,
@@ -1323,20 +1326,22 @@ describe('WaitForTool (harness)', () => {
   }
 
   it.each(['specific', 'any'] as const)('steers out of a running %s wait without losing tool history or stopping the background task', async (target) => {
-    const ctx = createTestAgent(appService(IFlagService, stubFlag(true)));
+    const ctx = createTestAgent(appService(IFlagService, stubFlag(true)), { model: model() });
     try {
       ctx.get(IAgentLoopService).update({ activeToolNames: ['TaskList', 'WaitFor'] });
       installControlledTask(ctx);
       await ctx.restorePersisted();
       const tasks = ctx.get(IAgentTaskService);
-      const controlled = await startControlledTaskInLoop(ctx, { description: 'background work' });
-      const baselineLlmCalls = ctx.llmCalls.length;
+      const controlled = await startControlledTaskInLoop(ctx, model(), { description: 'background work' });
+      const baselineRequests = model().requests().length;
       const taskId = controlled.handler.taskId;
-      ctx.mockNextResponse(
-        { type: 'function', id: 'list-before-wait', name: 'TaskList', arguments: '{}' },
-        { type: 'function', id: 'wait-for-task', name: 'WaitFor', arguments: JSON.stringify({ timeout: 90, task_id: target === 'specific' ? taskId : undefined }) },
+      model().script(
+        batch(
+          call('TaskList', {}, { id: 'list-before-wait' }),
+          call('WaitFor', target === 'specific' ? { timeout: 90, task_id: taskId } : { timeout: 90 }, { id: 'wait-for-task' }),
+        ),
+        say('Handling the new request.'),
       );
-      ctx.mockNextResponse({ type: 'text', text: 'Handling the new request.' });
 
       const waiting = createControlledPromise<void>();
       ctx.get(IEventBus).subscribe(ToolUpdated, (event) => {
@@ -1347,18 +1352,18 @@ describe('WaitForTool (harness)', () => {
       await ctx.rpc.steer({ input: [{ type: 'text', text: 'Handle this new request first.' }] });
 
       await vi.waitFor(() => {
-        expect(ctx.llmCalls).toHaveLength(baselineLlmCalls + 2);
+        expect(model().requests()).toHaveLength(baselineRequests + 2);
       }, { timeout: 1_000 });
-      const history = ctx.llmCalls[baselineLlmCalls + 1]!.history;
-      expect(history.filter((message) =>
-        message.role === 'tool' && (message.toolCallId === 'list-before-wait' || message.toolCallId === 'wait-for-task')
+      const messages = model().requests()[baselineRequests + 1]!.view.messages;
+      expect(messages.filter((message) =>
+        message.role === 'tool' && (message.callId === 'list-before-wait' || message.callId === 'wait-for-task')
       )).toMatchObject([
-        { toolCallId: 'list-before-wait', content: [{ type: 'text', text: expect.stringContaining(taskId) }] },
-        { toolCallId: 'wait-for-task', content: [{ type: 'text', text: expect.stringContaining('wait_status: interrupted') }] },
+        { callId: 'list-before-wait', parts: [{ type: 'text', text: expect.stringContaining(taskId) }] },
+        { callId: 'wait-for-task', parts: [{ type: 'text', text: expect.stringContaining('wait_status: interrupted') }] },
       ]);
-      expect(history.at(-1)).toMatchObject({
+      expect(messages.at(-1)).toMatchObject({
         role: 'user',
-        content: [{ type: 'text', text: 'Handle this new request first.' }],
+        parts: [{ type: 'text', text: 'Handle this new request first.' }],
       });
       expect(ctx.allEvents).not.toContainEqual(expect.objectContaining({
         event: 'tool.result',
@@ -1367,11 +1372,11 @@ describe('WaitForTool (harness)', () => {
       expect(tasks.getTask(taskId)?.status).toBe('running');
       await ctx.get(IAgentLoopService).settled();
       const continuations = () => ctx.allEvents.filter(
-        (event) => event.type === '[rpc]' && event.event === 'turn.ended',
+        (event) => event.type === '[wire]' && event.event === 'turn.ended',
       ).map((event) => (event.args as { continuation?: string } | undefined)?.continuation);
       expect(continuations().at(-1)).toBe('background');
       expect(continuations()).not.toContain('none');
-      ctx.mockNextResponse({ type: 'text', text: 'The background work has finished.' });
+      model().script(say('The background work has finished.'));
       const notified = vi.waitFor(() => expect(taskNotifications(ctx, taskId)).toHaveLength(1));
       controlled.resolve('');
       await notified;
@@ -1389,23 +1394,22 @@ describe('WaitForTool (harness)', () => {
   });
 
   it.each(['before-request', 'before-tool'] as const)('interrupts every wait after %s steering and can wait again after consuming the new input', async (timing) => {
-    const ctx = createTestAgent(appService(IFlagService, stubFlag(true)));
+    const ctx = createTestAgent(appService(IFlagService, stubFlag(true)), { model: model() });
     try {
       ctx.get(IAgentLoopService).update({ activeToolNames: ['WaitFor'] });
       installControlledTask(ctx);
       await ctx.restorePersisted();
       const tasks = ctx.get(IAgentTaskService);
-      const controlled = await startControlledTaskInLoop(ctx, { description: 'background work' });
+      const controlled = await startControlledTaskInLoop(ctx, model(), { description: 'background work' });
       const taskId = controlled.handler.taskId;
-      ctx.mockNextResponse(
-        { type: 'function', id: 'wait-specific', name: 'WaitFor', arguments: JSON.stringify({ timeout: 90, task_id: taskId }) },
-        { type: 'function', id: 'wait-any', name: 'WaitFor', arguments: '{"timeout":90}' },
+      model().script(
+        batch(
+          call('WaitFor', { timeout: 90, task_id: taskId }, { id: 'wait-specific' }),
+          call('WaitFor', { timeout: 90 }, { id: 'wait-any' }),
+        ),
+        call('WaitFor', { timeout: 90, task_id: taskId }, { id: 'wait-again' }),
+        say('The background work has finished.'),
       );
-      ctx.mockNextResponse({
-        type: 'function', id: 'wait-again', name: 'WaitFor',
-        arguments: JSON.stringify({ timeout: 90, task_id: taskId }),
-      });
-      ctx.mockNextResponse({ type: 'text', text: 'The background work has finished.' });
       const steer = async () => {
         await ctx.rpc.steer({ input: [{ type: 'text', text: 'Check this message before waiting again.' }] });
         await ctx.rpc.steer({ input: [{ type: 'text', text: 'Keep the background task running.' }] });
@@ -1439,25 +1443,25 @@ describe('WaitForTool (harness)', () => {
         await waitingAgain;
       }
 
-      const resumed = ctx.llmCalls.find((call) =>
-        call.history.some((entry) => entry.role === 'tool' && entry.toolCallId === 'wait-specific') &&
-        call.history.some((entry) => entry.role === 'user' && entry.content.some((part) => part.type === 'text' && part.text === 'Keep the background task running.')),
+      const resumed = model().requests().find((request) =>
+        request.view.messages.some((entry) => entry.role === 'tool' && entry.callId === 'wait-specific') &&
+        request.view.messages.some((entry) => entry.role === 'user' && entry.parts.some((part) => part.type === 'text' && part.text === 'Keep the background task running.')),
       );
       const specificStatus = timing === 'before-request' ? 'completed' : 'interrupted';
       const anyStatus = timing === 'before-request' ? 'no_tasks' : 'interrupted';
-      expect(resumed?.history.filter((message) => message.role === 'tool' && (message.toolCallId === 'wait-specific' || message.toolCallId === 'wait-any'))).toMatchObject([
-        { toolCallId: 'wait-specific', content: [{ text: expect.stringContaining(`wait_status: ${specificStatus}`) }] },
-        { toolCallId: 'wait-any', content: [{ text: expect.stringContaining(`wait_status: ${anyStatus}`) }] },
+      expect(resumed?.view.messages.filter((message) => message.role === 'tool' && (message.callId === 'wait-specific' || message.callId === 'wait-any'))).toMatchObject([
+        { callId: 'wait-specific', parts: [{ text: expect.stringContaining(`wait_status: ${specificStatus}`) }] },
+        { callId: 'wait-any', parts: [{ text: expect.stringContaining(`wait_status: ${anyStatus}`) }] },
       ]);
-      expect(resumed?.history.filter((message) => message.role === 'user').slice(-2)).toMatchObject([
-        { role: 'user', content: [{ text: 'Check this message before waiting again.' }] },
-        { role: 'user', content: [{ text: 'Keep the background task running.' }] },
+      expect(resumed?.view.messages.filter((message) => message.role === 'user').slice(-2)).toMatchObject([
+        { role: 'user', parts: [{ text: 'Check this message before waiting again.' }] },
+        { role: 'user', parts: [{ text: 'Keep the background task running.' }] },
       ]);
       expect(tasks.getTask(taskId)?.status).toBe(timing === 'before-request' ? 'completed' : 'running');
       if (timing === 'before-tool') controlled.resolve('');
       await ctx.get(IAgentLoopService).settled();
-      expect(ctx.llmCalls.at(-1)?.history.find((message) => message.role === 'tool' && message.toolCallId === 'wait-again')).toMatchObject({
-        content: [{ text: expect.stringContaining('wait_status: completed') }],
+      expect(model().requests().at(-1)?.view.messages.find((message) => message.role === 'tool' && message.callId === 'wait-again')).toMatchObject({
+        parts: [{ text: expect.stringContaining('wait_status: completed') }],
       });
       expect(taskNotifications(ctx, taskId)).toHaveLength(1);
       await ctx.expectResumeMatches();
@@ -1470,20 +1474,19 @@ describe('WaitForTool (harness)', () => {
   });
 
   it.each(['steer-first', 'completion-first'] as const)('reports task completion through wait and notification when it races with steering (%s)', async (order) => {
-    const ctx = createTestAgent(appService(IFlagService, stubFlag(true)));
+    const ctx = createTestAgent(appService(IFlagService, stubFlag(true)), { model: model() });
     try {
       ctx.get(IAgentLoopService).update({ activeToolNames: ['WaitFor'] });
       installControlledTask(ctx);
       await ctx.restorePersisted();
       const tasks = ctx.get(IAgentTaskService);
-      const controlled = await startControlledTaskInLoop(ctx, { description: 'background work' });
+      const controlled = await startControlledTaskInLoop(ctx, model(), { description: 'background work' });
       const taskId = controlled.handler.taskId;
-      ctx.mockNextResponse({
-        type: 'function', id: 'racing-wait', name: 'WaitFor',
-        arguments: JSON.stringify({ timeout: 90, task_id: taskId }),
-      });
-      ctx.mockNextResponse({ type: 'text', text: 'Handling the new request.' });
-      ctx.mockNextResponse({ type: 'text', text: 'The background work has finished.' });
+      model().script(
+        call('WaitFor', { timeout: 90, task_id: taskId }, { id: 'racing-wait' }),
+        say('Handling the new request.'),
+        say('The background work has finished.'),
+      );
       const waiting = createControlledPromise<void>();
       ctx.get(IEventBus).subscribe(ToolUpdated, (event) => {
         if (event.fields['wait'] !== undefined) waiting.resolve();
@@ -1522,10 +1525,10 @@ describe('WaitForTool (harness)', () => {
   });
 
   it('still cancels a wait when execution is aborted together with steering', async () => {
-    const ctx = createTestAgent(appService(IFlagService, stubFlag(true)));
+    const ctx = createTestAgent(appService(IFlagService, stubFlag(true)), { model: model() });
     try {
       const tasks = ctx.get(IAgentTaskService);
-      const controlled = await startControlledTaskInLoop(ctx, { description: 'background work' });
+      const controlled = await startControlledTaskInLoop(ctx, model(), { description: 'background work' });
       const taskId = controlled.handler.taskId;
       const cancelled = new AbortController();
       const steered = new AbortController();
@@ -1551,19 +1554,20 @@ describe('WaitForTool (harness)', () => {
     const ctx = createTestAgent(
       appService(IFlagService, stubFlag(true)),
       telemetryServices(recordingTelemetry(records)),
+      { model: model() },
     );
     try {
       const tasks = ctx.get(IAgentTaskService);
       const tool = ctx.get(IAgentToolRegistryService).resolve('WaitFor');
       expect(tool).toBeDefined();
 
-      const controlled = await startControlledTaskInLoop(ctx, { description: 'wait target' });
+      const controlled = await startControlledTaskInLoop(ctx, model(), { description: 'wait target' });
       const taskId = controlled.handler.taskId;
       const pending = executeTool(tool!, context('wait_e2e', { timeout: 30, task_id: taskId }));
       await new Promise((resolve) => setTimeout(resolve, 10));
 
-      const requestsBeforeCompletion = ctx.llmCalls.length;
-      ctx.mockNextResponse({ type: 'text', text: 'notification ack' });
+      const requestsBeforeCompletion = model().requests().length;
+      model().script(say('notification ack'));
       controlled.write('DONE-OUTPUT\n');
       controlled.resolve('');
       const result = await pending;
@@ -1580,7 +1584,7 @@ describe('WaitForTool (harness)', () => {
       await ctx.get(IAgentLoopService).settled();
       expect(taskNotifications(ctx, taskId)).toHaveLength(1);
       expect(await tasks.readOutput(taskId)).toBe('DONE-OUTPUT\n');
-      expect(ctx.llmCalls).toHaveLength(requestsBeforeCompletion + 1);
+      expect(model().requests()).toHaveLength(requestsBeforeCompletion + 1);
       expect(
         records.findLast((record) => record.event === 'wait_for_completed')?.properties,
       ).toMatchObject({ outcome: 'completed', has_task_id: true, extra_completed_count: 0 });
@@ -1590,21 +1594,20 @@ describe('WaitForTool (harness)', () => {
   });
 
   it('does not include tasks registered after the wait started', async () => {
-    const ctx = createTestAgent(appService(IFlagService, stubFlag(true)));
+    const ctx = createTestAgent(appService(IFlagService, stubFlag(true)), { model: model() });
     try {
       const tasks = ctx.get(IAgentTaskService);
       const tool = ctx.get(IAgentToolRegistryService).resolve('WaitFor');
       expect(tool).toBeDefined();
 
-      const taskAControlled = await startControlledTaskInLoop(ctx, { description: 'slow' });
+      const taskAControlled = await startControlledTaskInLoop(ctx, model(), { description: 'slow' });
       const taskA = taskAControlled.handler.taskId;
       const pending = executeTool(tool!, context('wait_race', { timeout: 30 }));
 
-      const taskBControlled = await startControlledTaskInLoop(ctx, { description: 'late comer' });
+      const taskBControlled = await startControlledTaskInLoop(ctx, model(), { description: 'late comer' });
       const taskB = taskBControlled.handler.taskId;
       taskBControlled.write('B-OUT\n');
-      ctx.mockNextResponse({ type: 'text', text: 'notification ack' });
-      ctx.mockNextResponse({ type: 'text', text: 'notification ack' });
+      model().script(say('notification ack'), say('notification ack'));
       taskBControlled.resolve('');
       await waitForTerminal(tasks, taskB);
 
@@ -1641,11 +1644,11 @@ describe('WaitForTool (harness)', () => {
   });
 
   it('returns from a wait on a task that never settles once the timeout elapses', async () => {
-    const ctx = createTestAgent(appService(IFlagService, stubFlag(true)));
+    const ctx = createTestAgent(appService(IFlagService, stubFlag(true)), { model: model() });
     try {
       const tasks = ctx.get(IAgentTaskService);
       const tool = ctx.get(IWaitForTool);
-      const controlled = await startControlledTaskInLoop(ctx, { description: 'hung work' });
+      const controlled = await startControlledTaskInLoop(ctx, model(), { description: 'hung work' });
       const taskId = controlled.handler.taskId;
 
       const result = await executeTool(tool, context('wait_hang', { timeout: 1, task_id: taskId }));

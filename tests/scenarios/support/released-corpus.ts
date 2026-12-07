@@ -3,23 +3,39 @@ import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import type { TestHome } from '@moonshot-ai/testkit/fixtures';
+import { until, type TestHome } from '@moonshot-ai/testkit/fixtures';
+import type { ViewMessage } from '@moonshot-ai/testkit/model';
 
 export const RELEASED_PACKAGE = '@moonshot-ai/kimi-code';
 export const RELEASED_PROMPT = 'Remember this greeting.';
 export const RELEASED_ANSWER = 'Hello from the released writer.';
 export const RELEASED_WORKSPACE = 'old-workspace';
+export const RICH_FINAL_ANSWER = 'The goal is complete.';
+export const RICH_CONTINUE_PROMPT = 'Continue the released session.';
+export const RICH_CONTINUE_ANSWER = 'The released session continues.';
 
 const CORPUS_ROOT = fileURLToPath(new URL('../fixtures/', import.meta.url));
 const DATA_DIR = '{{DATA_DIR}}';
 const WORKSPACE = '{{WORKSPACE}}';
+const HOME = '{{HOME}}';
 const DESCRIPTION_FILES = new Set(['README.md', 'manifest.json']);
+const EXPECTED_DIR = 'expected/';
+
+export type CorpusRecipe = 'greeting' | 'rich';
 
 export interface CorpusManifest {
   readonly writer: string;
   readonly integrity: string;
   readonly sessionId: string;
+  readonly recipe?: CorpusRecipe;
   readonly files: Readonly<Record<string, string>>;
+}
+
+export interface ContextMessage {
+  readonly role: ViewMessage['role'];
+  readonly text: string;
+  readonly calls?: ViewMessage['calls'];
+  readonly callId?: string;
 }
 
 export interface ReleasedCorpus {
@@ -31,6 +47,7 @@ export interface ReleasedCorpus {
 export interface CapturedPaths {
   readonly dataDir: readonly string[];
   readonly workspace: readonly string[];
+  readonly home: readonly string[];
 }
 
 export function corpusDirectory(version: string): string {
@@ -43,6 +60,19 @@ export async function releasedCorpora(): Promise<ReleasedCorpus[]> {
   return Promise.all(versions.toSorted().map(async (version) => {
     const dir = corpusDirectory(version);
     return { version, dir, manifest: JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8')) as CorpusManifest };
+  }));
+}
+
+export function recipeOf(corpus: ReleasedCorpus): CorpusRecipe {
+  return corpus.manifest.recipe ?? 'greeting';
+}
+
+export function contextOf(messages: readonly ViewMessage[]): ContextMessage[] {
+  return messages.filter((message) => message.role !== 'system').map(({ role, text, calls, callId }) => ({
+    role,
+    text,
+    ...(calls.length === 0 ? {} : { calls }),
+    ...(callId === undefined ? {} : { callId }),
   }));
 }
 
@@ -67,18 +97,38 @@ export async function corpusProblems(corpus: ReleasedCorpus): Promise<string[]> 
 }
 
 export async function installCorpus(corpus: ReleasedCorpus, home: TestHome): Promise<void> {
-  for (const file of Object.keys(corpus.manifest.files)) {
-    const template = await readFile(join(corpus.dir, file), 'utf8');
+  for (const file of Object.keys(corpus.manifest.files).filter((name) => !name.startsWith(EXPECTED_DIR))) {
     const target = join(home.dataDir, file);
     await mkdir(dirname(target), { recursive: true });
-    await writeFile(target, template.replaceAll(DATA_DIR, () => jsonText(home.dataDir)).replaceAll(WORKSPACE, () => jsonText(home.workspace)));
+    await writeFile(target, await installedText(corpus, file, home));
   }
+}
+
+export async function untilTurnEndedOnDisk(corpus: ReleasedCorpus, home: TestHome, turnNumber: unknown): Promise<void> {
+  const wire = join(home.dataDir, Object.keys(corpus.manifest.files).find((name) => name.endsWith('/agents/main/wire.jsonl'))!);
+  await until(`the turn continuing ${corpus.manifest.writer} is on disk before the process is killed`, async () => (await readFile(wire, 'utf8')).trimEnd().split('\n').some((line) => {
+    const record = JSON.parse(line) as { type: string; turnId?: number; reason?: string };
+    return record.type === 'turn.ended' && record.turnId === turnNumber && record.reason === 'completed';
+  }));
+}
+
+export async function expectedOf<T>(corpus: ReleasedCorpus, name: string, home: TestHome): Promise<T> {
+  return JSON.parse(await installedText(corpus, `${EXPECTED_DIR}${name}.json`, home)) as T;
+}
+
+async function installedText(corpus: ReleasedCorpus, file: string, home: TestHome): Promise<string> {
+  const template = await readFile(join(corpus.dir, file), 'utf8');
+  return template
+    .replaceAll(DATA_DIR, () => jsonText(home.dataDir))
+    .replaceAll(WORKSPACE, () => jsonText(home.workspace))
+    .replaceAll(HOME, () => jsonText(home.home));
 }
 
 export function templateOf(content: string, paths: CapturedPaths): string {
   const replacements = [
     ...paths.dataDir.map((path) => [jsonText(path), DATA_DIR] as const),
     ...paths.workspace.map((path) => [jsonText(path), WORKSPACE] as const),
+    ...paths.home.map((path) => [jsonText(path), HOME] as const),
   ].toSorted(([a], [b]) => b.length - a.length);
   return replacements.reduce((text, [path, placeholder]) => text.replaceAll(path, placeholder), content);
 }

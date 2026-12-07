@@ -278,7 +278,7 @@ describe('runUpdatePreflight', () => {
     mocks.resolveCommandPath.mockImplementation((cmd: string) => cmd);
   });
 
-  afterEach(() => { vi.clearAllMocks(); vi.unstubAllEnvs(); resetKimiRegionCache(); });
+  afterEach(() => { vi.clearAllMocks(); resetKimiRegionCache(); });
 
   it('skips all update work when KIMI_CODE_NO_AUTO_UPDATE is set', async () => {
     vi.stubEnv('KIMI_CODE_NO_AUTO_UPDATE', '1');
@@ -1555,7 +1555,6 @@ describe('runForcedUpgradePreflight', () => {
     ).resolves.toBe('continue');
     expect(mocks.refreshUpdateCache).not.toHaveBeenCalled();
     expect(mocks.promptForForcedUpgradeChoice).not.toHaveBeenCalled();
-    vi.unstubAllEnvs();
   });
 
   it('uses the stable minimum and fetches the stable feed when configured', async () => {
@@ -1583,7 +1582,6 @@ describe('runForcedUpgradePreflight', () => {
       channel: 'stable',
       minimum_version: '0.6.0',
     }));
-    vi.unstubAllEnvs();
   });
 });
 
@@ -1601,7 +1599,7 @@ describe('runUpdatePreflight stable channel', () => {
     });
   });
 
-  afterEach(() => { vi.clearAllMocks(); vi.unstubAllEnvs(); });
+  afterEach(() => { vi.clearAllMocks(); });
 
   it('auto-installs a newer stable release on native with --channel stable', async () => {
     mocks.detectInstallSource.mockResolvedValue('native');

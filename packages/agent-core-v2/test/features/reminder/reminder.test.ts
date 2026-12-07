@@ -3,7 +3,7 @@ import { appendContext } from '../../agent/contextMemory/stubs';
 
 import { ContextSpliced } from '#/agent/contextMemory/contextEvents';
 import type { ContextMessage } from '#/agent/contextMemory/types';
-import { historyFromContext } from '#/agent/loop/history';
+import { historyEntryFromContext } from '#/agent/loop/history';
 import { isCompactionSummaryMessage } from '#/agent/contextMemory/compactionHandoff';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { ReminderFeature } from '#/features/reminder/reminderFeature';
@@ -68,7 +68,7 @@ describe('AgentReminderService', () => {
     const loop = ctx.get(IAgentLoopService);
     const backing = [...loop.history()];
     backing.splice(start, deleteCount, ...inserted);
-    loop.replaceHistory(historyFromContext(backing), inserted.some(isCompactionSummaryMessage) ? 'compaction' : 'fork');
+    loop.replaceHistory(backing.map(historyEntryFromContext), inserted.some(isCompactionSummaryMessage) ? 'compaction' : 'fork');
     ctx.get(IEventBus).publish(
       new ContextSpliced({
         agentId: 'main',

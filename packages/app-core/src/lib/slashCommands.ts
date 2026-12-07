@@ -488,11 +488,3 @@ export function filterCommandMatches(
         : groupOrder.get(groupKey(a))! - groupOrder.get(groupKey(b))! || a.doc.index - b.doc.index,
   ).map(({ doc, ranges }) => ({ item: doc.item, ranges }));
 }
-
-export function filterCommands(
-  query: string,
-  items: SlashCommand[] = SLASH_COMMANDS,
-  resolveDesc: (item: SlashCommand) => string = (item) => item.desc,
-): SlashCommand[] {
-  return filterCommandMatches(query, items, resolveDesc).map((match) => match.item);
-}

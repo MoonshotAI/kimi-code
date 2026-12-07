@@ -8,7 +8,7 @@ import type { Duplex } from 'node:stream';
 import type { FastifyInstance } from 'fastify';
 import type { WebSocket, WebSocketServer } from 'ws';
 
-import { HOST_RPC_MAX_BODY_BYTES, JsonlRpcStream } from './jsonlRpcStream';
+import { HOST_BRIDGE_REMOTE_ADDRESS, HOST_RPC_MAX_BODY_BYTES, JsonlRpcStream } from './jsonlRpcStream';
 import { WS_DEBUG_PATH } from './ws/debug/registerWsDebug';
 import { WS_PATH as WS_PATH_V1 } from './ws/v1/registerWsV1';
 
@@ -243,7 +243,7 @@ export function attachRpcStream(stream: Duplex, opts: RpcStreamOptions): void {
         const fakeReq = {
           url: frame.path,
           headers: {},
-          socket: { remoteAddress: 'unix' },
+          socket: { remoteAddress: HOST_BRIDGE_REMOTE_ADDRESS },
         } as unknown as IncomingMessage;
         wss.emit('connection', fake as unknown as WebSocket, fakeReq);
         return;

@@ -534,7 +534,6 @@ describe('DaemonHttpClient background requests', () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
-    vi.unstubAllGlobals();
   });
 
   it('holds two slots through response bodies and admits the remaining requests FIFO', async () => {

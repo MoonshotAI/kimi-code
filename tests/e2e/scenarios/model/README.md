@@ -1,6 +1,6 @@
 # 模型与思考强度
 
-用户在界面上切换的模型和思考强度，真的出现在下一次发给模型服务的请求里，而不是只改了界面上的显示。
+用户在界面上切换的模型和思考强度、自己添加的服务商，真的出现在下一次发给模型服务的请求里，而不是只改了界面上的显示。
 
 三类断言（契约、现状、造景）的含义见 [`tests/e2e/README.md`](../../README.md)。
 
@@ -8,13 +8,16 @@
 
 | 场景 | 保障什么 | 来源 | 改动须知 |
 |---|---|---|---|
+| `custom-provider-answers-until-deleted` | 在设置里加一个 OpenAI 兼容的服务商并选它的模型后，请求发到这个服务商、带用户填的密钥、不带设备 ID 和主机名这类身份头；重启后服务商、密钥和选中的模型都还在；删掉服务商后发消息，先要求选模型、什么也不发，选回默认模型后这条消息发给默认模型 | #5981，迁自旧 Desktop `settings-providers` | 契约：请求里的模型和 `Authorization`、不带身份头、删掉后不发请求。现状：只在 Desktop 和 Web 上有填表添加服务商的入口，选模型对话框的取消会把文字放回输入框。造景：服务商和模型的名字、密钥、上下文大小（要远大于 5 万：引擎给输出预留 5 万 token，太小的模型第二轮就会自动压缩） |
 | `switched-model-and-thinking-reach-the-request` | 切到第二个模型、把思考强度设为 low 后，下一次请求的模型名和 `thinking` 字段跟着变；切换前的请求是关闭思考 | #5623，迁自旧 Desktop journey | 契约：请求里的模型名和思考设置。造景：第二个模型的名字、窗口大小、支持的强度列表 |
 
 ## 不在这里
 
 - 切换模型、改思考强度对缓存前缀的影响：`cache/switching-to-another-model-and-back-keeps-the-prefix`、`cache/thinking-effort-change-breaks-only-the-model-settings`。
 - 配置里的模型被删掉后打开会话：`config/session-whose-model-was-removed-reopens`。
+- 添加服务商表单的校验（名字、密钥、地址、上下文大小）和改名只改显示名、不改服务商 ID：`packages/app-core/test/providerForm.test.ts`。
 
 ## 红了先看
 
 - `thinking` 字段形状变了：先确认是不是供应商协议有意改了（这是请求格式，算契约），再决定改不改断言。
+- 自定义服务商的请求里出现了设备 ID、主机名这类身份头（`x-msh-device-id` 等六个，请求元数据 `x-msh-client-metadata` 不算）：先查 `packages/agent-core-v2/src/provider-catalog/providerCatalogService.ts` 的 `resolveOutboundHeaders()`，它按服务商类型决定带哪些头。负责人定过发往第三方地址的请求不带这些头，不要改断言。
