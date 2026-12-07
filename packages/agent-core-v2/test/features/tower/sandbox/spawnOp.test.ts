@@ -32,7 +32,7 @@ import { TOWER_MODE_USER_ENABLED_ONLY } from '#/features/tower/sandbox/ops/suppo
 import { IConfigService } from '#/app/config/config';
 import { IEventBus } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
-import { type Model } from '#/provider-catalog/model/catalog';
+import { type Model } from '#/features/providerCatalog/catalog/model/catalog';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import {
@@ -48,7 +48,7 @@ import {
 import type { ExecutableToolResult } from '#/tool/toolContract';
 
 import { stubAgentContext } from '../../../agent/agentContext/stubs';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 const execFileAsync = promisify(execFile);
 

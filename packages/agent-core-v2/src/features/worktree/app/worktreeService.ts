@@ -436,8 +436,9 @@ export class WorktreeService implements IWorktreeService {
   }
 
   private async discardWorktree(plan: CreationPlan, branchCreated: boolean): Promise<void> {
-    await this.git(['worktree', 'remove', '--force', '--force', plan.path], plan.sourceRoot);
+    const removed = await this.git(['worktree', 'remove', '--force', '--force', plan.path], plan.sourceRoot);
     await this.fs.remove(plan.path).catch(() => {});
+    if (removed.exitCode !== 0) await this.git(['worktree', 'prune'], plan.sourceRoot);
     if (branchCreated && plan.branch !== undefined) {
       await this.git(['update-ref', '-d', `refs/heads/${plan.branch}`, plan.commit], plan.sourceRoot);
     }

@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { open, readFile, writeFile } from 'node:fs/promises';
 import { extname, isAbsolute, join, normalize, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -72,7 +72,6 @@ import { offlineStubs } from './offline';
 import { standInBrowser, type StandInBrowser } from './system-browser';
 
 const IMAGE_TYPES: Readonly<Record<string, string>> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
-
 const EDITOR_NAME = 'e2e-editor';
 const WIRE_LOG_LINES = 4000;
 const RECENT_WIRE_LINES = 20;
@@ -505,23 +504,32 @@ class AcpDriver implements SurfaceDriver<'acp'> {
     return [...userTextsOf(updates).map((text) => `user: ${text}`), ...this.prompts.map((text) => `user: ${text}`), ...repliesOf(updates).map((text) => `assistant: ${text}`)];
   }
 
-  send(text: string): Promise<void> {
-    return this.prompt('send()', text, [{ type: 'text', text }]);
+  async send(text: string): Promise<void> {
+    if (!this.turnOver() || this.permissions.length > 0) {
+      throw new Error(`send() needs an idle product, but a turn is running or an approval is pending.\n${this.describe()}`);
+    }
+    await this.prompt(text, [{ type: 'text', text }]);
   }
 
-  sendMention(text: string, path: string): Promise<void> {
+  async sendMention(text: string, path: string): Promise<void> {
+    if (!this.turnOver() || this.permissions.length > 0) {
+      throw new Error(`sendMention() needs an idle product, but a turn is running or an approval is pending.\n${this.describe()}`);
+    }
     const file = join(this.home.workspace, ...path.split('/'));
     if (!existsSync(file)) {
       throw new Error(`sendMention() found no ${JSON.stringify(path)} to mention: the workspace has no such file, so the editor would not offer it.\n${this.describe()}`);
     }
     const name = path.split('/').at(-1) ?? path;
-    return this.prompt('sendMention()', `${text} @${path}`, [
+    await this.prompt(`${text} @${path}`, [
       { type: 'text', text: `${text} ` },
       { type: 'resource_link', uri: pathToFileURL(file).href, name },
     ]);
   }
 
-  sendAttachment(text: string, path: string): Promise<void> {
+  async sendAttachment(text: string, path: string): Promise<void> {
+    if (!this.turnOver() || this.permissions.length > 0) {
+      throw new Error(`sendAttachment() needs an idle product, but a turn is running or an approval is pending.\n${this.describe()}`);
+    }
     const file = join(this.home.workspace, ...path.split('/'));
     if (!existsSync(file)) {
       throw new Error(`sendAttachment() found no ${JSON.stringify(path)} to attach: the workspace has no such file, so the editor could not attach it.\n${this.describe()}`);
@@ -532,17 +540,44 @@ class AcpDriver implements SurfaceDriver<'acp'> {
       imageType === undefined
         ? { type: 'resource', resource: { uri: pathToFileURL(file).href, mimeType: 'text/plain', text: readFileSync(file, 'utf8') } }
         : { type: 'image', mimeType: imageType, data: readFileSync(file).toString('base64') };
-    return this.prompt('sendAttachment()', `${text} [${name}]`, [{ type: 'text', text }, attachment]);
+    await this.prompt(`${text} [${name}]`, [{ type: 'text', text }, attachment]);
   }
 
-  private async prompt(verb: string, shown: string, prompt: ContentBlock[]): Promise<void> {
+  async mention(path: string, text: string): Promise<void> {
     if (!this.turnOver() || this.permissions.length > 0) {
-      throw new Error(`${verb} needs an idle product, but a turn is running or an approval is pending.\n${this.describe()}`);
+      throw new Error(`mention() needs an idle product, but a turn is running or an approval is pending.\n${this.describe()}`);
     }
-    const turn: Turn = { prompt: shown, updates: this.updates.length, timeline: this.timeline.length, stopReason: undefined, rejection: undefined, done: false };
+    const file = join(this.home.workspace, path);
+    if (!existsSync(file) || !statSync(file).isFile()) {
+      throw new Error(`mention() found no file ${JSON.stringify(path)} in the workspace, so an editor would not offer it.\n${this.describe()}`);
+    }
+    await this.prompt(text, [
+      { type: 'resource_link', uri: pathToFileURL(file).href, name: path.slice(path.lastIndexOf('/') + 1) },
+      { type: 'text', text },
+    ]);
+  }
+
+  async attach(path: string, text: string): Promise<void> {
+    if (!this.turnOver() || this.permissions.length > 0) {
+      throw new Error(`attach() needs an idle product, but a turn is running or an approval is pending.\n${this.describe()}`);
+    }
+    const file = join(this.home.workspace, path);
+    if (!existsSync(file) || !statSync(file).isFile()) {
+      throw new Error(`attach() found no file ${JSON.stringify(path)} in the workspace to attach.\n${this.describe()}`);
+    }
+    const image = IMAGE_TYPES[extname(path).toLowerCase()];
+    const attachment: ContentBlock =
+      image === undefined
+        ? { type: 'resource', resource: { uri: pathToFileURL(file).href, mimeType: 'text/plain', text: await readFile(file, 'utf8') } }
+        : { type: 'image', mimeType: image, data: (await readFile(file)).toString('base64') };
+    await this.prompt(text, [attachment, { type: 'text', text }]);
+  }
+
+  private async prompt(text: string, prompt: ContentBlock[]): Promise<void> {
+    const turn: Turn = { prompt: text, updates: this.updates.length, timeline: this.timeline.length, stopReason: undefined, rejection: undefined, done: false };
     this.turn = turn;
     this.restored = false;
-    this.prompts.push(shown);
+    this.prompts.push(text);
     const sent = this.sentPrompts;
     void this.connection.agent.request(methods.agent.session.prompt, { sessionId: this.sessionId, prompt }).then(
       (response) => {
@@ -1617,8 +1652,8 @@ class AcpDriver implements SurfaceDriver<'acp'> {
   }
 }
 
-export async function startAcp({ home, reopen, variant, editorMcpServers, account }: SurfaceLaunch): Promise<SurfaceDriver<'acp'>> {
-  const env = productEnv(home, {}, account);
+export async function startAcp({ home, reopen, variant, editorMcpServers, account, kimiAccount }: SurfaceLaunch): Promise<SurfaceDriver<'acp'>> {
+  const env = productEnv(home, kimiAccount ?? account);
   const browser = account === undefined ? undefined : await standInBrowser(home.root);
   if (browser !== undefined) Object.assign(env, browser.env(env['PATH'] ?? ''));
   const proc = TestProcess.start({

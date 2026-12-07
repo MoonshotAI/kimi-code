@@ -224,7 +224,7 @@ class DesktopDriver extends PageDriver {
   }
 }
 
-export async function startDesktop({ home, reopen, workspaceTrust, account }: SurfaceLaunch): Promise<SurfaceDriver<'desktop'>> {
+export async function startDesktop({ home, reopen, workspaceTrust, account, kimiAccount }: SurfaceLaunch): Promise<SurfaceDriver<'desktop'>> {
   const desktop = repoPath('apps', 'desktop');
   for (const built of [join(desktop, 'out', 'main.cjs'), join(desktop, 'desktop-dist', 'index.html')]) {
     if (!existsSync(built)) throw new Error(`${built} does not exist; build the Desktop app first with "pnpm --filter kimi-code-app run build".`);
@@ -234,18 +234,19 @@ export async function startDesktop({ home, reopen, workspaceTrust, account }: Su
   const networkLog = join(home.root, `desktop-network-${launch}.log`);
   const workspace = reopen === undefined ? [`--workspace=${home.workspace}`] : [];
   const windowsHome = process.platform === 'win32' ? { HOME: undefined, HOMEDRIVE: '', HOMEPATH: '' } : {};
+  const softwareRendering = process.platform === 'linux' && process.env['E2E_DESKTOP_SOFTWARE_RENDERING'] === '1' ? ['--disable-gpu'] : [];
   const app = await _electron.launch({
-    args: ['-r', fileURLToPath(NETWORK_GUARD_PRELOAD), '-r', fileURLToPath(ELECTRON_BROWSER_PRELOAD), desktop, `--user-data-dir=${join(home.root, 'user-data')}`, '--lang=en-US', ...workspace, OFFLINE_NAMES],
+    args: ['-r', fileURLToPath(NETWORK_GUARD_PRELOAD), '-r', fileURLToPath(ELECTRON_BROWSER_PRELOAD), ...softwareRendering, desktop, `--user-data-dir=${join(home.root, 'user-data')}`, '--lang=en-US', ...workspace, OFFLINE_NAMES],
     cwd: home.workspace,
     env: {
-      ...productEnv(home, {
+      ...productEnv(home, kimiAccount ?? account, {
         ...windowsHome,
         ELECTRON_RUN_AS_NODE: undefined,
         LANG: 'en_US.UTF-8',
         KIMI_DESKTOP_E2E: process.env['E2E_HEADED'] === '1' ? '1' : 'quiet',
         KIMI_DESKTOP_NO_SHELL_ENV: '1',
         ...(workspaceTrust === undefined ? {} : { KIMI_CODE_TRUST_WORKSPACE: undefined }),
-      }, account),
+      }),
       ...networkGuardEnv(networkLog, offlineStubs()),
       ...systemBrowserEnv(browserLogOf(home.root)),
     },

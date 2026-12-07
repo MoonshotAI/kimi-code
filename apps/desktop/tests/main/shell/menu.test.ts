@@ -623,6 +623,41 @@ describe('close-session-view click routing', () => {
   });
 });
 
+describe('Retry Connection', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  function clickRetry(template: MenuItemConstructorOptions[]): void {
+    const click = walkItems(template).find((entry) => entry.id === 'retry-connection')?.click as (() => void) | undefined;
+    if (click === undefined) throw new Error('the menu has no clickable Retry Connection item');
+    click();
+  }
+
+  it('reconnects the main window to the Kimi Code service and tells the renderer', () => {
+    const win = { webContents: {} };
+    mocks.getMainWindow.mockReturnValueOnce(win);
+    clickRetry(menuTemplate(true, 'en'));
+    expect(mocks.connect).toHaveBeenCalledExactlyOnceWith(win);
+    expect(mocks.sendToRenderer).toHaveBeenCalledWith(IPC.menuAction, 'retry-connection');
+    expect(mocks.createWindow).not.toHaveBeenCalled();
+  });
+
+  it('opens a new main window when there is none to reconnect', () => {
+    mocks.getMainWindow.mockReturnValueOnce(null);
+    clickRetry(menuTemplate(true, 'en'));
+    expect(mocks.createWindow).toHaveBeenCalledOnce();
+    expect(mocks.connect).not.toHaveBeenCalled();
+  });
+
+  it('reconnects from the Help menu of the custom title bar too', () => {
+    const win = { webContents: {} };
+    mocks.getMainWindow.mockReturnValueOnce(win);
+    clickRetry(windowsMenuTemplate('en', {}, false, false));
+    expect(mocks.connect).toHaveBeenCalledExactlyOnceWith(win);
+  });
+});
+
 describe('menu telemetry', () => {
   beforeEach(() => {
     vi.clearAllMocks();

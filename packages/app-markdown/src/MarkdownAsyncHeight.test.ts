@@ -26,6 +26,7 @@ afterEach(() => {
   app?.unmount();
   app = null;
   host.remove();
+  vi.useRealTimers();
 });
 
 function mount(render: () => ReturnType<typeof h>, state?: Map<string, unknown>, pin?: (el: HTMLElement, ms?: number) => void): void {
@@ -44,17 +45,18 @@ function codeBlockForms(): string[] {
 }
 
 it('keeps the code block structure when a large answer finishes streaming', async () => {
+  vi.useFakeTimers();
   const text = Array.from({ length: 34 }, (_, k) => `Block ${k}\n\n\`\`\`ts\nconst value_${k} = ${k};\n\`\`\``).join('\n\n');
   const streaming = ref(true);
   mount(() => h(Markdown, { text, streaming: streaming.value }));
-  await vi.waitFor(async () => {
-    await nextTick();
-    expect(host.querySelectorAll('.code-block-container')).toHaveLength(34);
-  }, { timeout: 10_000 });
+  await vi.runAllTimersAsync();
+  expect(host.querySelectorAll('.code-block-container')).toHaveLength(34);
   const streamed = codeBlockForms();
   streaming.value = false;
   await nextTick();
   await nextTick();
+  expect(codeBlockForms()).toEqual(streamed);
+  await vi.runAllTimersAsync();
   expect(codeBlockForms()).toEqual(streamed);
 });
 

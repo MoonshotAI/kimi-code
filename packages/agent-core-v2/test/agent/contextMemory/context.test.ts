@@ -1,5 +1,6 @@
 import type { Message, ToolCall } from '@moonshot-ai/core/llm/message';
 import { appendContext } from './stubs';
+import { say } from '@moonshot-ai/testkit/model';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { estimateTokens, estimateTokensForMessages } from '#/features/tokenCounting/session/tokens';
@@ -19,7 +20,7 @@ import {
 import { IWireService } from '#/wire/wire';
 import { IAgentLoopService } from '#/index';
 
-import { createTestAgent, type TestAgentContext } from '../../harness';
+import { createTestAgent, lastModelInput, useTestkitModel, type TestAgentContext } from '../../harness';
 
 describe('Agent context', () => {
   let ctx: TestAgentContext;
@@ -28,8 +29,10 @@ describe('Agent context', () => {
   let profile: IAgentLoopService;
   let wire: IWireService;
 
+  const model = useTestkitModel();
+
   beforeEach(async () => {
-    ctx = createTestAgent();
+    ctx = createTestAgent({ model: model() });
     context = ctx.get(IAgentLoopService);
     tokenCounting = ctx.tokenCounting;
     profile = ctx.get(IAgentLoopService);
@@ -326,11 +329,11 @@ describe('Agent context', () => {
     ctx.appendAssistantText(1, 'earlier assistant');
     ctx.appendToolExchange();
 
-    ctx.mockNextResponse({ type: 'text', text: 'done' });
+    model().script(say('done'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'continue' }] });
 
     await ctx.untilTurnEnd();
-    expect(ctx.lastLlmInput()).toMatchInlineSnapshot(`
+    expect(lastModelInput(model())).toMatchInlineSnapshot(`
       system: <system-prompt>
       tools: Agent, AgentSwarm, AskUserQuestion, Bash, CreateGoal, CronCreate, CronDelete, CronList, Edit, ExitPlanMode, FetchURL, GetGoal, Glob, Grep, Read, SetGoalBudget, Skill, TaskList, TaskOutput, TaskStop, TodoList, UpdateGoal, Write
       messages:
@@ -354,11 +357,11 @@ describe('Agent context', () => {
       variant: 'environment_binding',
     });
 
-    ctx.mockNextResponse({ type: 'text', text: 'noted' });
+    model().script(say('noted'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Real user prompt' }] });
 
     await ctx.untilTurnEnd();
-    expect(ctx.lastLlmInput()).toMatchInlineSnapshot(`
+    expect(lastModelInput(model())).toMatchInlineSnapshot(`
       system: <system-prompt>
       tools: Agent, AgentSwarm, AskUserQuestion, Bash, CreateGoal, CronCreate, CronDelete, CronList, Edit, ExitPlanMode, FetchURL, GetGoal, Glob, Grep, Read, SetGoalBudget, Skill, TaskList, TaskOutput, TaskStop, TodoList, UpdateGoal, Write
       messages:
@@ -455,11 +458,11 @@ describe('Agent context', () => {
     }
     await ctx.expectResumeMatches();
 
-    ctx.mockNextResponse({ type: 'text', text: 'fresh' });
+    model().script(say('fresh'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'fresh prompt' }] });
 
     await ctx.untilTurnEnd();
-    expect(ctx.lastLlmInput()).toMatchInlineSnapshot(`
+    expect(lastModelInput(model())).toMatchInlineSnapshot(`
       system: <system-prompt>
       tools: Agent, AgentSwarm, AskUserQuestion, Bash, CreateGoal, CronCreate, CronDelete, CronList, Edit, ExitPlanMode, FetchURL, GetGoal, Glob, Grep, Read, SetGoalBudget, Skill, TaskList, TaskOutput, TaskStop, TodoList, UpdateGoal, Write
       messages:
@@ -681,7 +684,7 @@ describe('Agent context', () => {
       final: { width: 2000, height: 408, byteLength: 282 * 1024, mimeType: 'image/png' },
       originalPath: '/tmp/originals/shot.png',
     });
-    ctx.mockNextResponse({ type: 'text', text: 'done' });
+    model().script(say('done'));
     await ctx.rpc.prompt({
       input: [{ type: 'text', text: `inspect this image ${caption}` }],
     });

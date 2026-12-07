@@ -10,18 +10,18 @@ import {
 import type { SessionTitleGenerationFinishedEvent } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { ILogService } from '#/_base/log/log';
-import { IOAuthService } from '#/app/auth/auth';
+import { IOAuthService } from '#/features/auth/auth';
 import { IEventService } from '#/app/event/event';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
-import { IHostRequestHeaders } from '#/provider-catalog/model/host-request-headers';
-import { isOAuthCatalogVendor } from '#/provider-catalog/provider/provider-definition';
+import { IHostRequestHeaders } from '#/features/providerCatalog/catalog/model/host-request-headers';
+import { isOAuthCatalogVendor } from '#/features/providerCatalog/catalog/provider/provider-definition';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 import { SessionMetaUpdated } from '#/session/sessionMetadata/sessionMetaEvents';
 
 import { IAgentTitlePromptSource } from './agentTitlePromptSource';
 import { ISessionTitleService, type SessionTitleSource } from './sessionTitle';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 const MAX_GENERATED_TITLE_LENGTH = 200;
 

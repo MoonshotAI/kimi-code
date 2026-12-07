@@ -9,7 +9,6 @@ import { IAgentLoopService, type PromptSnapshot } from '#/agent/loop/loop';
 import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
 import { subscribeLegacyTurnEvents, type ProjectedTurnEvent } from '#/agent/loop/legacyTurnEventProjector';
 import type { TurnStepInterruptedPayload } from '#/agent/loop/turnEvents';
-import { emptyUsage } from '@moonshot-ai/core/llm/usage';
 import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
 import {
   PromptAborted,
@@ -19,14 +18,14 @@ import {
   PromptSteered,
   PromptSubmitted,
 } from '#/agent/prompt/promptEvents';
-import type { ContentPart, Message } from '@moonshot-ai/core/llm/message';
+import type { ContentPart } from '@moonshot-ai/core/llm/message';
 import { call, held, reply, say, unitsOf } from '@moonshot-ai/testkit/model';
 
 import {
   appService,
   createTestAgent,
-  createMockProvider,
   sessionService,
+  useTestkitModel,
   type TestAgentContext,
   type TestAgentOptions,
   type TestAgentServiceOverride,
@@ -91,6 +90,8 @@ function pendingIds(loop: IAgentLoopService): readonly (string | undefined)[] {
 type TurnPromptEvent = Extract<ProjectedTurnEvent, { type: 'turn.prompt' }>;
 
 describe('prompt queue', () => {
+  const model = useTestkitModel();
+  const sameTextModel = useTestkitModel({ checkMessages: false });
   let ctx: TestAgentContext;
   let loop: IAgentLoopService;
 
@@ -99,7 +100,7 @@ describe('prompt queue', () => {
   });
 
   function setup(...inputs: (TestAgentOptions | TestAgentServiceOverride)[]): void {
-    ctx = createTestAgent(...inputs);
+    ctx = createTestAgent({ model: model() }, ...inputs);
     loop = ctx.get(IAgentLoopService);
   }
 
@@ -167,7 +168,7 @@ describe('prompt queue', () => {
 
   it('assigns stable identity and launches an idle prompt', async () => {
     setup();
-    ctx.mockNextResponse({ type: 'text', text: 'hi' });
+    model().script(say('hi'));
 
     const handle = await enqueue(loop, { id: 'prompt-1', message: message('hello') });
     expect(handle.id).toBe('prompt-1');
@@ -179,9 +180,9 @@ describe('prompt queue', () => {
   it('keeps later prompts in FIFO order while active', async () => {
     setup();
     const hold = holdNextStep();
-    ctx.mockNextResponse({ type: 'text', text: 'active' });
-    ctx.mockNextResponse({ type: 'text', text: 'one' });
-    ctx.mockNextResponse({ type: 'text', text: 'two' });
+    model().script(say('active'));
+    model().script(say('one'));
+    model().script(say('two'));
 
     await enqueue(loop, { message: message('active') });
     await hold.started;
@@ -196,7 +197,7 @@ describe('prompt queue', () => {
   it('publishes prompt.queued only for prompts that cannot launch immediately', async () => {
     setup();
     const hold = holdNextStep();
-    ctx.mockNextResponse({ type: 'text', text: 'active' });
+    model().script(say('active'));
     const queued: Array<{ promptId: string; queueLength: number }> = [];
     ctx.get(IEventBus).subscribe(PromptQueued, (event) => {
       queued.push({ promptId: event.promptId, queueLength: event.queueLength });
@@ -236,8 +237,8 @@ describe('prompt queue', () => {
   it('publishes prompt.submitted with its origin and prompt.started on launch', async () => {
     setup();
     const hold = holdNextStep();
-    ctx.mockNextResponse({ type: 'text', text: 'active' });
-    ctx.mockNextResponse({ type: 'text', text: 'waiting' });
+    model().script(say('active'));
+    model().script(say('waiting'));
     const submitted: Array<{
       promptId: string;
       userMessageId: string;
@@ -304,8 +305,8 @@ describe('prompt queue', () => {
   it('atomically rejects steer when any id is not pending', async () => {
     setup();
     const hold = holdNextStep();
-    ctx.mockNextResponse({ type: 'text', text: 'active' });
-    ctx.mockNextResponse({ type: 'text', text: 'one' });
+    model().script(say('active'));
+    model().script(say('one'));
 
     await enqueue(loop, { message: message('active') });
     await hold.started;
@@ -320,8 +321,8 @@ describe('prompt queue', () => {
   it('steers selected prompts in FIFO order', async () => {
     setup();
     const hold = holdNextStep();
-    ctx.mockNextResponse({ type: 'text', text: 'active' });
-    ctx.mockNextResponse({ type: 'text', text: 'merged' });
+    model().script(say('active'));
+    model().script(say('merged'));
     const steered: PromptSteered[] = [];
     ctx.get(IEventBus).subscribe(PromptSteered, (event) => steered.push(event));
 
@@ -342,8 +343,8 @@ describe('prompt queue', () => {
   it('publishes turn.prompt for each message in its own turn', async () => {
     setup();
     const hold = holdNextStep();
-    ctx.mockNextResponse({ type: 'text', text: 'active' });
-    ctx.mockNextResponse({ type: 'text', text: 'merged' });
+    model().script(say('active'));
+    model().script(say('merged'));
     const steered: PromptSteered[] = [];
     const events: TurnPromptEvent[] = [];
     ctx.get(IEventBus).subscribe(PromptSteered, (event) => steered.push(event));
@@ -374,8 +375,8 @@ describe('prompt queue', () => {
   it('keeps each steered prompt client metadata in FIFO order without adding it to model content', async () => {
     setup();
     const hold = holdNextStep();
-    ctx.mockNextResponse({ type: 'text', text: 'active' });
-    ctx.mockNextResponse({ type: 'text', text: 'merged' });
+    model().script(say('active'));
+    model().script(say('merged'));
     const eventBus = ctx.get(IEventBus);
     const events: TurnPromptEvent[] = [];
     const submitted: PromptSubmitted[] = [];
@@ -426,8 +427,8 @@ describe('prompt queue', () => {
   it('keeps plain inputs beside composer metadata in a mixed steer', async () => {
     setup();
     const hold = holdNextStep();
-    ctx.mockNextResponse({ type: 'text', text: 'active' });
-    ctx.mockNextResponse({ type: 'text', text: 'merged' });
+    model().script(say('active'));
+    model().script(say('merged'));
     const events: TurnPromptEvent[] = [];
     onTurnPrompt((event) => events.push(event));
     await enqueue(loop, { message: message('active') });
@@ -464,10 +465,9 @@ describe('prompt queue', () => {
   });
 
   it('publishes prompt identities before each steered user message', async () => {
-    setup({ scriptedModelChecks: { checkMessages: false } });
+    setup({ model: sameTextModel() });
     const hold = holdNextStep();
-    ctx.mockNextResponse({ type: 'text', text: 'active' });
-    ctx.mockNextResponse({ type: 'text', text: 'merged' });
+    sameTextModel().script(say('active'), say('merged'));
     const events: (PromptSteered | TurnPromptEvent)[] = [];
     ctx.get(IEventBus).subscribe(PromptSteered, (event) => events.push(event));
     onTurnPrompt((event) => events.push(event));
@@ -501,23 +501,8 @@ describe('prompt queue', () => {
   });
 
   it('returns the prompt identity and delivery state for an accepted steer', async () => {
-    let requests = 0;
-    const histories: (readonly Message[])[] = [];
-    const generate = createMockProvider(async (request) => {
-      histories.push(structuredClone([...request.content.messages]));
-      requests += 1;
-      if (requests === 1) {
-        return { step: held('steered-reply', reply(say('partial answer'), say(' never sent')), 1) };
-      }
-      return {
-        id: 'mock-1',
-        message: { role: 'assistant', content: [{ type: 'text', text: 'after steer' }], toolCalls: [] },
-        usage: emptyUsage(),
-        finishReason: 'completed',
-        rawFinishReason: 'stop',
-      };
-    });
-    setup({ generate });
+    model().script(held('steered-reply', reply(say('partial answer'), say(' never sent')), 1), say('after steer'));
+    setup();
     const started = nextProjectedEvent('assistant.delta');
     const interrupted = collectStepInterrupted();
     const active = await enqueue(loop, { message: message('active') });
@@ -538,10 +523,10 @@ describe('prompt queue', () => {
       role: 'assistant',
       content: [{ type: 'text', text: 'partial answer' }],
     }));
-    expect(histories[1]?.slice(-3)).toMatchObject([
-      { role: 'user', content: [{ type: 'text', text: 'active' }] },
-      { role: 'assistant', content: [{ type: 'text', text: 'partial answer' }] },
-      { role: 'user', content: [{ type: 'text', text: 'steer' }] },
+    expect(model().requests()[1]?.view.messages.slice(-3)).toMatchObject([
+      { role: 'user', text: 'active' },
+      { role: 'assistant', text: 'partial answer' },
+      { role: 'user', text: 'steer' },
     ]);
   });
 
@@ -549,7 +534,7 @@ describe('prompt queue', () => {
     setup();
     await ctx.restorePersisted();
     const hold = holdNextStep();
-    ctx.mockNextResponse({ type: 'text', text: 'continuation' });
+    model().script(say('continuation'));
     const prompts: TurnPromptEvent[] = [];
     onTurnPrompt((event) => prompts.push(event));
     const interrupted = collectStepInterrupted();
@@ -586,20 +571,20 @@ describe('prompt queue', () => {
       args: expect.objectContaining({ turnId: 0, reason: 'completed' }),
     }));
     expect(interrupted).toMatchObject([{ turnId: 0, step: 1, stepId: expect.any(String), reason: 'steered' }]);
-    expect(ctx.llmCalls).toHaveLength(1);
-    expect(ctx.llmCalls[0]?.history.filter((entry) => entry.role === 'user')).toMatchObject([
-      { content: [{ type: 'text', text: 'continuation' }] },
-      { content: [{ type: 'text', text: 'normal' }] },
-      { content: [{ type: 'text', text: 'steered' }] },
-      { content: [{ type: 'text', text: 'direct steer' }] },
+    expect(model().requests()).toHaveLength(1);
+    expect(model().requests()[0]?.view.messages.filter((entry) => entry.role === 'user')).toMatchObject([
+      { text: 'continuation' },
+      { text: 'normal' },
+      { text: 'steered' },
+      { text: 'direct steer' },
     ]);
-    expect(ctx.llmCalls[0]?.history.some((entry) => entry.role === 'assistant')).toBe(false);
+    expect(model().requests()[0]?.view.messages.some((entry) => entry.role === 'assistant')).toBe(false);
   });
 
   it('publishes turn.prompt when an unconsumed steer seeds the next turn after cancel', async () => {
     setup();
     const hold = holdNextStep();
-    ctx.mockNextResponse({ type: 'text', text: 'seeded turn' });
+    model().script(say('seeded turn'));
     const steerEvents: TurnPromptEvent[] = [];
     onTurnPrompt((event) => {
       if (event.trigger === 'notify') steerEvents.push(event);
@@ -641,8 +626,8 @@ describe('prompt queue', () => {
       }
       await next();
     });
-    ctx.mockNextResponse({ type: 'text', text: 'active' });
-    ctx.mockNextResponse({ type: 'text', text: 'stopped' });
+    model().script(say('active'));
+    model().script(say('stopped'));
     const steerEvents: TurnPromptEvent[] = [];
     onTurnPrompt((event) => {
       if (event.trigger === 'notify') steerEvents.push(event);
@@ -674,7 +659,7 @@ describe('prompt queue', () => {
   it('aborts pending prompts and settles completion', async () => {
     setup();
     const hold = holdNextStep();
-    ctx.mockNextResponse({ type: 'text', text: 'active' });
+    model().script(say('active'));
     const aborted: PromptAborted[] = [];
     ctx.get(IEventBus).subscribe(PromptAborted, (event) => aborted.push(event));
 
@@ -692,7 +677,7 @@ describe('prompt queue', () => {
 
   it('keeps injections outside the prompt queue', async () => {
     setup();
-    ctx.mockNextResponse({ type: 'text', text: 'injected' });
+    model().script(say('injected'));
 
     const { id } = loop.submit({
       role: 'user',
@@ -739,7 +724,7 @@ describe('prompt queue', () => {
 
   it('exposes the in-flight gate item in the queue snapshot', async () => {
     setup();
-    ctx.mockNextResponse({ type: 'text', text: 'launched' });
+    model().script(say('launched'));
     let releaseHook!: () => void;
     let markEntered!: () => void;
     const entered = new Promise<void>((resolve) => {
@@ -846,7 +831,7 @@ describe('prompt queue', () => {
   it('replaces an unsupported prompt image with a text notice at the history funnel', async () => {
     setup();
     const hold = holdNextStep();
-    ctx.mockNextResponse({ type: 'text', text: 'seen' });
+    model().script(say('seen'));
     vi.spyOn(ctx.get(IAgentLoopService), 'getModelProviderType').mockReturnValue(undefined);
     const url = `data:image/avif;base64,${Buffer.from([1, 2, 3]).toString('base64')}`;
 
@@ -874,7 +859,7 @@ describe('prompt queue', () => {
   it('keeps a prompt image whose format the bound provider accepts', async () => {
     setup();
     const hold = holdNextStep();
-    ctx.mockNextResponse({ type: 'text', text: 'seen' });
+    model().script(say('seen'));
     const url = `data:image/heic;base64,${Buffer.from([
       0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70, 0x68, 0x65, 0x69, 0x63,
     ]).toString('base64')}`;
@@ -899,8 +884,8 @@ describe('prompt queue', () => {
   it('gates steered prompt images too', async () => {
     setup();
     const hold = holdNextStep();
-    ctx.mockNextResponse({ type: 'text', text: 'active' });
-    ctx.mockNextResponse({ type: 'text', text: 'merged' });
+    model().script(say('active'));
+    model().script(say('merged'));
     vi.spyOn(ctx.get(IAgentLoopService), 'getModelProviderType').mockReturnValue(undefined);
 
     await enqueue(loop, { message: message('active') });
@@ -940,7 +925,7 @@ describe('prompt queue', () => {
     );
     ctx.skipResumeCheck('the session media store stub cannot open the steered image, so neither agent can send a request after the test');
     const hold = holdNextStep();
-    ctx.mockNextResponse({ type: 'text', text: 'active' });
+    model().script(say('active'));
 
     await enqueue(loop, { message: message('active') });
     await hold.started;
@@ -967,8 +952,8 @@ describe('prompt queue', () => {
   it('publishes each record’s user parts when steering bundled prompts', async () => {
     setup();
     const hold = holdNextStep();
-    ctx.mockNextResponse({ type: 'text', text: 'active' });
-    ctx.mockNextResponse({ type: 'text', text: 'merged' });
+    model().script(say('active'));
+    model().script(say('merged'));
     const steered: ContentPart[][] = [];
     ctx.get(IEventBus).subscribe(PromptSteered, (event) => steered.push(event.content));
 
@@ -990,9 +975,9 @@ describe('prompt queue', () => {
   it('publishes only caller parts when a bundled prompt queues', async () => {
     setup();
     const hold = holdNextStep();
-    ctx.mockNextResponse({ type: 'text', text: 'active' });
-    ctx.mockNextResponse({ type: 'text', text: 'bundled' });
-    ctx.mockNextResponse({ type: 'text', text: 'marked bundled' });
+    model().script(say('active'));
+    model().script(say('bundled'));
+    model().script(say('marked bundled'));
     const queued: Array<{ promptId: string; content: ContentPart[] }> = [];
     ctx.get(IEventBus).subscribe(PromptQueued, (event) => {
       queued.push({ promptId: event.promptId, content: event.content });
@@ -1026,8 +1011,8 @@ describe('prompt queue', () => {
       } as unknown as ISessionMediaStore),
     );
     const hold = holdNextStep();
-    ctx.mockNextResponse({ type: 'text', text: 'active' });
-    ctx.mockNextResponse({ type: 'text', text: 'b' });
+    model().script(say('active'));
+    model().script(say('b'));
 
     await enqueue(loop, { message: message('active') });
     await hold.started;
@@ -1071,8 +1056,8 @@ describe('prompt queue', () => {
   it('keeps bundled skill blocks with each steered message', async () => {
     setup();
     const hold = holdNextStep();
-    ctx.mockNextResponse({ type: 'text', text: 'active' });
-    ctx.mockNextResponse({ type: 'text', text: 'merged' });
+    model().script(say('active'));
+    model().script(say('merged'));
 
     await enqueue(loop, { message: message('active') });
     await hold.started;
@@ -1108,8 +1093,8 @@ describe('prompt queue', () => {
   it('preserves each prompt origin file attachments when steering queued prompts', async () => {
     setup();
     const hold = holdNextStep();
-    ctx.mockNextResponse({ type: 'text', text: 'active' });
-    ctx.mockNextResponse({ type: 'text', text: 'merged' });
+    model().script(say('active'));
+    model().script(say('merged'));
 
     await enqueue(loop, { message: message('active') });
     await hold.started;
@@ -1153,29 +1138,9 @@ describe('prompt queue', () => {
   });
 
   it('launches and settles a fresh steered submission in the next turn', async () => {
-    let requests = 0;
-    let aborted = false;
-    const generate = createMockProvider(async (_request, signal) => {
-      requests += 1;
-      if (requests === 1) {
-        signal.addEventListener('abort', () => { aborted = true; }, { once: true });
-        const workCall = call('Work', {}, { id: 'call-work' });
-        return { step: held('work-call', workCall, unitsOf(workCall)) };
-      }
-      
-      return {
-        id: 'mock-after-steer',
-        message: {
-          role: 'assistant',
-          content: [{ type: 'text', text: 'after steer' }],
-          toolCalls: [],
-        },
-        usage: emptyUsage(),
-        finishReason: 'completed',
-        rawFinishReason: 'stop',
-      };
-    });
-    setup({ generate });
+    const workCall = call('Work', {}, { id: 'call-work', invalid: true });
+    model().script(held('work-call', workCall, unitsOf(workCall)), say('after steer'));
+    setup();
     const started = nextProjectedEvent('tool.call.delta');
     const steered: PromptSteered[] = [];
     ctx.get(IEventBus).subscribe(PromptSteered, (event) => steered.push(event));
@@ -1198,20 +1163,20 @@ describe('prompt queue', () => {
     });
     await Promise.resolve();
     expect(launched).toBe(false);
-    expect(aborted).toBe(false);
+    expect(model().requests()[0]?.state).toBe('held');
 
-    generate.hold('work-call').release();
+    model().hold('work-call').release();
     await expect(launchedTurn).resolves.toMatchObject({ id: 1, state: 'running' });
     await expect(loop.waitPrompt(id, 'settled')).resolves.toMatchObject({ state: 'completed' });
     await loop.settled();
-    expect(aborted).toBe(false);
+    expect(model().requests()[0]?.state).toBe('finished');
   });
 
   it('carries submit metadata on the queue snapshot', async () => {
     setup();
     const hold = holdNextStep();
-    ctx.mockNextResponse({ type: 'text', text: 'active' });
-    ctx.mockNextResponse({ type: 'text', text: 'meta' });
+    model().script(say('active'));
+    model().script(say('meta'));
 
     await enqueue(loop, { message: message('active') });
     await hold.started;
@@ -1239,9 +1204,9 @@ describe('prompt queue', () => {
   it('leaves the queue untouched after a rejected steer and lets it proceed afterwards', async () => {
     setup();
     const hold = holdNextStep();
-    ctx.mockNextResponse({ type: 'text', text: 'active' });
-    ctx.mockNextResponse({ type: 'text', text: 'a' });
-    ctx.mockNextResponse({ type: 'text', text: 'b' });
+    model().script(say('active'));
+    model().script(say('a'));
+    model().script(say('b'));
 
     await enqueue(loop, { message: message('active') });
     await hold.started;

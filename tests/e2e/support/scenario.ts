@@ -24,6 +24,7 @@ import {
   until,
 } from '@moonshot-ai/testkit/fixtures';
 import { fakeModelConfig, historyFeatures, startFakeModel, startKimiAccount, type FakeModel, type FakeProviderOptions, type KimiAccount } from '@moonshot-ai/testkit/model';
+import { startKimiServices, type KimiServices } from '@moonshot-ai/testkit/services';
 import { expect, test as base, type TestInfo } from '@playwright/test';
 
 import { startAcp } from '../surfaces/acp';
@@ -100,6 +101,7 @@ export interface ScenarioOptions {
   readonly account?: 'signed-out';
   readonly config?: KimiConfig;
   readonly mcp?: Readonly<Record<string, ScenarioMcpServer>>;
+  readonly kimiAccount?: true;
   readonly workspaceTrust?: SurfaceLaunch['workspaceTrust'];
   readonly args?: readonly string[];
   readonly except?: Readonly<Partial<Record<Surface, string>>>;
@@ -122,6 +124,7 @@ export interface ScenarioContext<S extends Surface> {
   readonly product: ProductOn<S>;
   readonly model: FakeModel;
   readonly account: ScenarioAccount;
+  readonly kimi: KimiServices;
   readonly workspace: Workspace;
   readonly mcp: (name: string) => McpServerHandle;
   readonly clock: (time: string) => Promise<void>;
@@ -134,6 +137,7 @@ interface RunningContext {
   readonly product: Actions;
   readonly model: FakeModel;
   readonly account: ScenarioAccount;
+  readonly kimi: KimiServices;
   readonly workspace: Workspace;
   readonly mcp: (name: string) => McpServerHandle;
   readonly clock: (time: string) => Promise<void>;
@@ -163,7 +167,7 @@ type FramePolicy = 'every-step' | 'on-failure';
 
 type CaseKind = 'scenario' | 'self-test';
 
-const REBUILDS: ReadonlySet<Verb> = new Set<Verb>(['restart', 'restartDuringTurn', 'reopenOnAnotherPort', 'reload', 'reloadPage', 'openSession', 'fork']);
+const REBUILDS: ReadonlySet<Verb> = new Set<Verb>(['restart', 'restartDuringTurn', 'reopenOnAnotherPort', 'reload', 'reloadPage', 'startServer', 'openSession', 'fork']);
 
 const TRUST_PROMPTS: Readonly<Record<NonNullable<SurfaceLaunch['workspaceTrust']>, { readonly on: readonly Surface[]; readonly elsewhere: string }>> = {
   trust: { on: ['tui', 'desktop', 'web'], elsewhere: 'kimi acp never asks whether to trust the folder an editor opens.' },
@@ -173,6 +177,8 @@ const TRUST_PROMPTS: Readonly<Record<NonNullable<SurfaceLaunch['workspaceTrust']
 const DRIVER_ARGS: ReadonlySet<string> = new Set(['-c', '--continue', '-C', '-S', '--session', '-r', '--resume', '-p', '--prompt', '--output-format']);
 
 const SELF_TEST_KINDS = ['positive', 'negative'] as const;
+const SIGNED_IN_TOKEN = 'e2e-signed-in-token';
+const GOAL_SUBCOMMANDS: ReadonlySet<string> = new Set(['status', 'next', 'replace', 'pause', 'resume', 'cancel', '--']);
 const SELF_TEST_DIRECTORY = fileURLToPath(new URL('../self-test/', import.meta.url));
 
 function startSurface(surface: Surface, launch: SurfaceLaunch): Promise<SurfaceDriver<Surface>> {
@@ -226,9 +232,16 @@ async function readIfPresent(path: string): Promise<string | undefined> {
   }
 }
 
-function promptCheck(verb: 'send' | 'sendMention' | 'sendAttachment' | 'sendPastedImage' | 'queue' | 'steer' | 'openSession' | 'btw'): (text: string) => void {
+function promptCheck(verb: 'send' | 'mention' | 'attach' | 'sendMention' | 'sendAttachment' | 'sendPastedImage' | 'queue' | 'steer' | 'openSession' | 'btw' | 'startGoal'): (text: string) => void {
   return (text) => {
-    if (!/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u.test(text) || text !== text.trim()) {
+    const lines = text.split('\n');
+    if (verb === 'send' && lines.length > 1) {
+      if (text !== text.trim() || lines.some((line) => !/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]*$/u.test(line) || line !== line.trimEnd())) {
+        throw new Error(
+          `send() takes printable text without surrounding spaces; its lines are joined by "\\n", may be blank or indented, and end without spaces. Got ${JSON.stringify(text)}`,
+        );
+      }
+    } else if (!/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u.test(text) || text !== text.trim()) {
       throw new Error(`${verb}() takes one line of printable text without surrounding spaces, got ${JSON.stringify(text)}`);
     }
     if (text.endsWith('\\')) {
@@ -304,17 +317,31 @@ function assertApprovalExpectation(expectation: ApprovalExpectation): void {
   }
 }
 
-function workspaceFileCheck(verb: 'sendMention' | 'sendAttachment' | 'sendPastedImage'): (text: string, path: string) => void {
-  return (text, path) => {
-    promptCheck(verb)(text);
+function assertObjective(objective: string): void {
+  promptCheck('startGoal')(objective);
+  const first = objective.split(/\s+/)[0] ?? '';
+  if (GOAL_SUBCOMMANDS.has(first)) {
+    throw new Error(`startGoal() cannot take an objective that starts with ${JSON.stringify(first)}: the terminal UI reads /goal ${first} as a subcommand. Got ${JSON.stringify(objective)}`);
+  }
+}
+
+function workspaceFileCheck(verb: 'mention' | 'attach' | 'sendMention' | 'sendAttachment' | 'sendPastedImage'): (path: string) => void {
+  return (path) => {
     if (!/^[!-~]+$/.test(path) || workspaceKey(path) !== path || path.endsWith('/')) {
-      throw new Error(`${verb}() takes a file as a normalized path relative to the workspace, without spaces, like "src/a.ts", got ${JSON.stringify(path)}`);
+      throw new Error(`${verb}() takes a file as a normalized path relative to the workspace, without spaces, like "src/app.ts", got ${JSON.stringify(path)}`);
     }
   };
 }
 
+function promptWithFileCheck(verb: 'sendMention' | 'sendAttachment' | 'sendPastedImage'): (text: string, path: string) => void {
+  return (text, path) => {
+    promptCheck(verb)(text);
+    workspaceFileCheck(verb)(path);
+  };
+}
+
 function assertPastedImage(text: string, path: string): void {
-  workspaceFileCheck('sendPastedImage')(text, path);
+  promptWithFileCheck('sendPastedImage')(text, path);
   if (!/\.(?:png|jpe?g|gif|webp)$/i.test(path)) {
     throw new Error(`sendPastedImage() pastes an image file (.png, .jpg, .jpeg, .gif or .webp), got ${JSON.stringify(path)}`);
   }
@@ -331,9 +358,17 @@ function assertWorkspaceDirectory(path: string): void {
 
 const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => void } = {
   send: promptCheck('send'),
-  sendMention: workspaceFileCheck('sendMention'),
-  sendAttachment: workspaceFileCheck('sendAttachment'),
+  sendMention: promptWithFileCheck('sendMention'),
+  sendAttachment: promptWithFileCheck('sendAttachment'),
   sendPastedImage: assertPastedImage,
+  mention: (path, text) => {
+    workspaceFileCheck('mention')(path);
+    promptCheck('mention')(text);
+  },
+  attach: (path, text) => {
+    workspaceFileCheck('attach')(path);
+    promptCheck('attach')(text);
+  },
   queue: promptCheck('queue'),
   steer: promptCheck('steer'),
   expectTool: assertToolExpectation,
@@ -357,6 +392,7 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
     promptCheck('btw')(question);
     lineCheck('btw')(reply);
   },
+  startGoal: assertObjective,
 };
 
 
@@ -387,6 +423,7 @@ class ScenarioSession {
   private home: TestHome | undefined;
   private model: FakeModel | undefined;
   private account: KimiAccount | undefined;
+  private kimi: KimiServices | undefined;
   private readonly mcpServers = new Map<string, FakeMcpHttpServer>();
   private readonly editorMcpServers: EditorMcpServer[] = [];
   private driver: SurfaceDriver<Surface> | undefined;
@@ -432,6 +469,8 @@ class ScenarioSession {
     const model = await startFakeModel({ requirePromptCacheKey: true });
     this.model = model;
     if (options.account === 'signed-out') this.account = await startKimiAccount(model);
+    const kimi = options.kimiAccount === true ? await startKimiServices({ accessToken: SIGNED_IN_TOKEN }) : undefined;
+    this.kimi = kimi;
     let config = mergeKimiConfig(options.account === 'signed-out' ? {} : fakeModelConfig(model, options.provider), options.config ?? {});
     await writeKimiConfig(home.dataDir, config);
     await this.startMcpServers(home, options.mcp);
@@ -449,6 +488,10 @@ class ScenarioSession {
       get account(): ScenarioAccount {
         if (account === undefined) throw new Error('account is the fake Kimi account a signed-out product signs in to; start the scenario with account: "signed-out".');
         return account;
+      },
+      get kimi(): KimiServices {
+        if (kimi === undefined) throw new Error('kimi is the fake Kimi account the product signs in to; give the scenario the kimiAccount option to start it.');
+        return kimi;
       },
       workspace: this.workspace(home.workspace),
       mcp: (name) => this.mcpServer(name),
@@ -526,6 +569,7 @@ class ScenarioSession {
       await this.driver?.kill();
       await this.account?.close();
       await model?.close();
+      await this.kimi?.close();
       for (const server of this.mcpServers.values()) await server.close();
       if (clean) await home.remove();
       else testInfo.annotations.push({ type: 'test home', description: home.root });
@@ -590,7 +634,7 @@ class ScenarioSession {
     const method: unknown = Reflect.get(driver, verb);
     if (typeof method !== 'function') throw new Error(`The ${this.surface} driver does not implement ${verb}().`);
     await Reflect.apply(method, driver, args);
-    if (verb === 'send' || verb === 'queue' || verb === 'steer' || verb === 'submit') {
+    if (verb === 'send' || verb === 'queue' || verb === 'steer' || verb === 'submit' || verb === 'startGoal') {
       const prompt = String(args[0]);
       this.conversation.title ??= prompt;
       this.conversation.lastPrompt = prompt;
@@ -624,10 +668,11 @@ class ScenarioSession {
     }
   }
 
-  private launchOptions(): Pick<SurfaceLaunch, 'variant' | 'editorMcpServers' | 'account'> {
+  private launchOptions(): Pick<SurfaceLaunch, 'variant' | 'editorMcpServers' | 'account' | 'kimiAccount'> {
     return {
       ...(this.variant === undefined ? {} : { variant: this.variant }),
       ...(this.account === undefined ? {} : { account: this.account }),
+      ...(this.kimi === undefined ? {} : { kimiAccount: { baseUrl: this.kimi.baseUrl, oauthHost: this.kimi.origin } }),
       ...(this.editorMcpServers.length === 0 ? {} : { editorMcpServers: this.editorMcpServers }),
     };
   }
@@ -780,6 +825,11 @@ class ScenarioSession {
       this.account?.verify();
     } catch (error) {
       problems.push(`The fake Kimi account reported problems:\n${problemOf(error)}`);
+    }
+    try {
+      this.kimi?.verify();
+    } catch (error) {
+      problems.push(`The fake Kimi services reported problems:\n${problemOf(error)}`);
     }
     const keys = [...new Set(model.promptCache().filter((entry) => entry.role === 'main' && !entry.rejected).map((entry) => entry.cacheKey))];
     if (keys.length > this.conversations.length) {

@@ -5,7 +5,7 @@ import { TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import type { KimiAccount } from '@moonshot-ai/testkit/model';
 import type { BrowserContext, Page } from '@playwright/test';
 
-import type { ApprovalExpectation, ApproveOptions, Diagnostic, Frame, PermissionMode, PlanModeState, ReopenState, SessionBadge, SurfaceDriver, TaskExpectation, ToolExpectation } from '../support/verbs';
+import type { ApprovalExpectation, ApproveOptions, CustomProvider, Diagnostic, FeedbackOptions, Frame, GoalAction, GoalState, PermissionMode, PlanModeState, ReopenState, SessionBadge, SurfaceDriver, TaskExpectation, ToolExpectation } from '../support/verbs';
 import { RendererSurface, WELCOME_DIALOG, type MenuPage } from './renderer';
 
 const TRUST_DIALOG = 'Trust this project';
@@ -40,13 +40,13 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
   private renderer: RendererSurface | undefined;
   private page: Page | undefined;
   private lastPage = 'The page never became ready.';
-  private readonly account: KimiAccount | undefined;
+  private readonly signInAccount: KimiAccount | undefined;
   private unfinishedSetup: (() => Promise<void>) | undefined;
 
   protected constructor(context: BrowserContext, root: string, name: string, launch: number, account: KimiAccount | undefined) {
     this.context = context;
     this.name = name;
-    this.account = account;
+    this.signInAccount = account;
     this.trace = join(root, `${name}-${launch}-trace.zip`);
     context.on('request', (request) => {
       if (reachesBeyondThisMachine(request.url())) this.beyond.push(`${request.method()} ${request.url()}`);
@@ -294,6 +294,14 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().useSkill(name);
   }
 
+  mention(path: string, text: string): Promise<void> {
+    return this.window().mention(path, text);
+  }
+
+  attach(path: string, text: string): Promise<void> {
+    return this.window().attach(path, text);
+  }
+
   setPlanMode(state: PlanModeState): Promise<void> {
     return this.window().setPlanMode(state);
   }
@@ -302,8 +310,68 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().btw(question, reply);
   }
 
+  startGoal(objective: string): Promise<void> {
+    return this.window().startGoal(objective);
+  }
+
+  controlGoal(action: GoalAction): Promise<void> {
+    return this.window().controlGoal(action);
+  }
+
+  expectGoal(state: GoalState): Promise<void> {
+    return this.window().expectGoal(state);
+  }
+
+  addProvider(provider: CustomProvider): Promise<void> {
+    return this.window().addProvider(provider);
+  }
+
+  deleteProvider(name: string): Promise<void> {
+    return this.window().deleteProvider(name);
+  }
+
+  sendWithoutModel(text: string): Promise<void> {
+    return this.window().sendWithoutModel(text);
+  }
+
   idle(): Promise<boolean> {
     return this.window().idle();
+  }
+
+  protected sendUnanswered(text: string): Promise<void> {
+    return this.window().sendWithoutServer(text);
+  }
+
+  protected submitFeedback(text: string, options: FeedbackOptions): Promise<void> {
+    return this.window().sendFeedback(text, options);
+  }
+
+  protected async signInThroughTab(): Promise<void> {
+    const opened = this.context.waitForEvent('page', { timeout: TIMEOUTS.wait }).then(
+      (tab) => tab,
+      (cause: unknown) => (cause instanceof Error ? cause : new Error(String(cause))),
+    );
+    await this.window().startSignIn();
+    const tab = await opened;
+    if (tab instanceof Error) {
+      throw new Error(`signIn() chose to sign in, but the product opened no browser tab for the sign-in page: ${tab.message}\n${await this.window().describe()}`, { cause: tab });
+    }
+    await this.window().finishSignIn();
+    await tab.close();
+  }
+
+  protected watchReconnect(): () => boolean {
+    const page = this.page;
+    if (page === undefined) throw new Error(`The ${this.name} page is not ready.`);
+    let answered = false;
+    const listen = (socket: { on(event: 'framereceived', handler: () => void): unknown }): void => {
+      socket.on('framereceived', () => {
+        answered = true;
+        page.off('websocket', listen);
+      });
+    };
+    page.on('websocket', listen);
+    return () => answered;
   }
 
   protected resizeWindow(viewport: { readonly width: number; readonly height: number }): Promise<void> {
@@ -322,7 +390,7 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
   }
 
   protected async keepWelcomeForSignIn(page: Page, finish: () => Promise<void>): Promise<boolean> {
-    if (this.account === undefined) return false;
+    if (this.signInAccount === undefined) return false;
     await page.getByRole('dialog', { name: WELCOME_DIALOG }).waitFor({ state: 'visible', timeout: TIMEOUTS.server });
     this.unfinishedSetup = finish;
     return true;
@@ -337,12 +405,8 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   protected async awaitResumed(lastPrompt: string | undefined): Promise<void> {
     if (lastPrompt !== undefined) await this.window().awaitMessage(lastPrompt);
-    await this.expectNoWelcome('the restart');
-  }
-
-  private async expectNoWelcome(after: string): Promise<void> {
     if (this.page !== undefined && (await this.page.getByRole('dialog', { name: WELCOME_DIALOG }).isVisible())) {
-      throw new Error(`The welcome dialog came back after ${after}; a returning user should not be onboarded again.\n${await this.window().describe()}`);
+      throw new Error(`The welcome dialog came back after the restart; a returning user should not be onboarded again.\n${await this.window().describe()}`);
     }
   }
 
@@ -356,7 +420,9 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     await page.getByRole('combobox', { name: 'Message input' }).waitFor({ state: 'visible', timeout: TIMEOUTS.server });
     if (page.url() !== before) throw new Error(`reloadPage() came back at ${page.url()} instead of ${before}.\n${await this.window().describe()}`);
     await this.window().awaitConversation(size);
-    await this.expectNoWelcome('the page reload');
+    if (await page.getByRole('dialog', { name: WELCOME_DIALOG }).isVisible()) {
+      throw new Error(`The welcome dialog came back after reloadPage(); a returning user should not be onboarded again.\n${await this.window().describe()}`);
+    }
   }
 
   protected async startTrace(): Promise<void> {
@@ -371,7 +437,7 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   protected show(page: Page, workspace: string, menus: MenuPage): void {
     this.page = page;
-    const account = this.account;
+    const account = this.signInAccount;
     this.renderer = new RendererSurface(page, workspace, menus, account === undefined ? undefined : { account, opened: () => this.openedInBrowser() });
   }
 

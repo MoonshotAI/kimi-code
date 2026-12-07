@@ -1492,8 +1492,7 @@ describe('McpConnectionManager', () => {
             },
           });
           expect(cm.get('keyed')?.status).toBe('failed');
-          await sleep(250);
-          expect(cm.get('keyed')?.status).toBe('failed');
+          expect(cm.get('keyed')?.nextRetryAt).toBeUndefined();
           expect(statuses).toEqual(['keyed:pending', 'keyed:failed']);
         } finally {
           await cm.shutdown();
