@@ -42,6 +42,10 @@ const fsStatHook = vi.hoisted(() => ({
   beforeStat: undefined as ((path: string) => void) | undefined,
 }));
 
+const fsRealpathHook = vi.hoisted(() => ({
+  run: undefined as ((path: string, next: () => Promise<string>) => Promise<string>) | undefined,
+}));
+
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   return {
@@ -50,6 +54,11 @@ vi.mock('node:fs/promises', async (importOriginal) => {
       fsStatHook.beforeStat?.(String(args[0]));
       return actual.stat(...args);
     },
+    realpath: (async (...args: Parameters<typeof actual.realpath>) => {
+      const next = () => actual.realpath(...args) as Promise<string>;
+      const hook = fsRealpathHook.run;
+      return hook === undefined ? next() : hook(String(args[0]), next);
+    }) as typeof actual.realpath,
   };
 });
 
@@ -7308,6 +7317,213 @@ describe('server-v2 worktree inventory', () => {
       const retargeted = await mine();
       expect(retargeted.map((item) => item.path)).toEqual([worktreeB]);
       expect(retargeted[0]?.sessions.map((ref) => ref.id)).toEqual([session.id]);
+      expect(recentCalls()).toBe(2);
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'relists a TTL-cached locked worktree whose ancestor alias retargets during final cache validation',
+    async () => {
+      const { root, workspaceId } = await project('locked-alias-final-gen');
+      const targetA = join(fixture.scratch, 'locked-alias-final-gen-a');
+      const targetB = join(fixture.scratch, 'locked-alias-final-gen-b');
+      const alias = join(fixture.scratch, 'locked-alias-final-gen-link');
+      await mkdir(targetA);
+      await mkdir(targetB);
+      const worktreeA = join(targetA, 'wt');
+      const worktreeB = join(targetB, 'wt');
+      gitOutput(root, 'worktree', 'add', '-q', '-b', 'locked-alias-final-gen-wt', worktreeA);
+      gitOutput(root, 'worktree', 'lock', worktreeA);
+      await cp(worktreeA, worktreeB, { recursive: true });
+      await symlink(targetA, alias, 'dir');
+
+      const [entryName] = await readdir(join(root, '.git', 'worktrees'));
+      const gitdirPath = join(root, '.git', 'worktrees', entryName!, 'gitdir');
+      await writeFile(gitdirPath, `${join(alias, 'wt', '.git')}\n`);
+
+      const session = await fixture.server.core.accessor.get(ISessionManager).create({
+        workspaceId,
+        workDir: join(alias, 'wt'),
+        clientKind: 'desktop',
+      });
+      const { worktrees, listWorktrees } = scopedWorktrees([workspaceId]);
+      const service = fixture.server.core.accessor.get(IWorktreeService);
+      const listSpy = vi.spyOn(service, 'list');
+      const inventoryProto = WorktreeInventory.prototype as unknown as {
+        repoCacheGenerationStable(
+          ref: { key: string; listDir: string; controlDir: string; sourceStamp: string },
+          cached: unknown,
+          sourceStamp: string,
+        ): Promise<boolean>;
+        sourceMarkerStamp(checkoutRoot: string, controlDir?: string, linkedMainDir?: string): Promise<string>;
+      };
+      const originalStable = inventoryProto.repoCacheGenerationStable;
+      const originalSourceStamp = inventoryProto.sourceMarkerStamp;
+      let insideStable = 0;
+      let armed = false;
+      const finalSourceHeld = withResolvers();
+      const releaseFinalSource = withResolvers();
+      const stableSpy = vi
+        .spyOn(inventoryProto, 'repoCacheGenerationStable')
+        .mockImplementation(async function (this: WorktreeInventory, ref, cached, sourceStamp) {
+          if (this !== worktrees.inventory) return originalStable.call(this, ref, cached, sourceStamp);
+          insideStable += 1;
+          try {
+            return await originalStable.call(this, ref, cached, sourceStamp);
+          } finally {
+            insideStable -= 1;
+          }
+        });
+      const sourceSpy = vi
+        .spyOn(inventoryProto, 'sourceMarkerStamp')
+        .mockImplementation(async function (this: WorktreeInventory, checkoutRoot, controlDir, linkedMainDir) {
+          const stamp = await originalSourceStamp.call(this, checkoutRoot, controlDir, linkedMainDir);
+          if (armed && this === worktrees.inventory && insideStable > 0 && resolve(checkoutRoot) === resolve(root)) {
+            armed = false;
+            finalSourceHeld.resolve();
+            await releaseFinalSource.promise;
+          }
+          return stamp;
+        });
+      const realNow = Date.now.bind(Date);
+      let offset = 810_000;
+      const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+      onTestFinished(() => {
+        releaseFinalSource.resolve();
+        sourceSpy.mockRestore();
+        stableSpy.mockRestore();
+        listSpy.mockRestore();
+        clock.mockRestore();
+      });
+      const mine = async () => (await listWorktrees()).items.filter((item) => item.repo_root === root);
+      const repoCalls = () => listSpy.mock.calls.filter(([cwd]) => resolve(cwd) === resolve(root)).length;
+
+      const initial = await mine();
+      expect(initial.map((item) => item.path)).toEqual([worktreeA]);
+      expect(initial[0]?.sessions.map((ref) => ref.id)).toEqual([session.id]);
+      expect(repoCalls()).toBe(1);
+
+      armed = true;
+      offset = 810_500;
+      const pending = mine();
+      pending.catch(() => undefined);
+      await finalSourceHeld.promise;
+      await rm(alias);
+      await symlink(targetB, alias, 'dir');
+      releaseFinalSource.resolve();
+
+      const refreshed = await pending;
+      expect(refreshed.map((item) => item.path)).toEqual([worktreeB]);
+      expect(repoCalls()).toBe(2);
+
+      offset = 813_000;
+      const settled = await mine();
+      expect(settled.map((item) => item.path)).toEqual([worktreeB]);
+      expect(settled[0]?.sessions.map((ref) => ref.id)).toEqual([session.id]);
+      expect(repoCalls()).toBe(2);
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'reindexes cached sessions when an early cwd alias retargets while a peer alias probe blocks',
+    async () => {
+      const { root, workspaceId } = await project('session-alias-peer-batch');
+      const targetA1 = join(fixture.scratch, 'session-peer-target-a1');
+      const targetA2 = join(fixture.scratch, 'session-peer-target-a2');
+      const targetB = join(fixture.scratch, 'session-peer-target-b');
+      const aliasA = join(fixture.scratch, 'session-peer-alias-a');
+      const aliasB = join(fixture.scratch, 'session-peer-alias-b');
+      await mkdir(targetA1);
+      await mkdir(targetA2);
+      await mkdir(targetB);
+      const worktreeA1 = join(targetA1, 'wt');
+      const worktreeA2 = join(targetA2, 'wt');
+      const worktreeB = join(targetB, 'wt');
+      gitOutput(root, 'worktree', 'add', '-q', '-b', 'session-peer-a1', worktreeA1);
+      gitOutput(root, 'worktree', 'add', '-q', '-b', 'session-peer-a2', worktreeA2);
+      gitOutput(root, 'worktree', 'add', '-q', '-b', 'session-peer-b', worktreeB);
+      await symlink(targetA1, aliasA, 'dir');
+      await symlink(targetB, aliasB, 'dir');
+
+      const manager = fixture.server.core.accessor.get(ISessionManager);
+      const sessionA = await manager.create({
+        workspaceId,
+        workDir: join(aliasA, 'wt'),
+        clientKind: 'desktop',
+      });
+      const sessionB = await manager.create({
+        workspaceId,
+        workDir: join(aliasB, 'wt'),
+        clientKind: 'desktop',
+      });
+      const { listWorktrees } = scopedWorktrees([workspaceId]);
+      const sessionIndex = fixture.server.core.accessor.get(ISessionIndex);
+      const listRecentSpy = vi.spyOn(sessionIndex, 'listRecent');
+      const cwdA = resolve(aliasA, 'wt');
+      const cwdB = resolve(aliasB, 'wt');
+      let armed = false;
+      const firstAliasResolved = withResolvers();
+      const peerAliasHeld = withResolvers();
+      const releasePeerAlias = withResolvers();
+      const realNow = Date.now.bind(Date);
+      let offset = 820_000;
+      const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+      onTestFinished(() => {
+        armed = false;
+        fsRealpathHook.run = undefined;
+        releasePeerAlias.resolve();
+        clock.mockRestore();
+        listRecentSpy.mockRestore();
+      });
+      fsRealpathHook.run = async (path, next) => {
+        if (!armed) return next();
+        if (resolve(path) === cwdA) {
+          const resolved = await next();
+          firstAliasResolved.resolve();
+          return resolved;
+        }
+        if (resolve(path) === cwdB) {
+          peerAliasHeld.resolve();
+          await releasePeerAlias.promise;
+        }
+        return next();
+      };
+      const mine = async () =>
+        new Map(
+          (await listWorktrees()).items
+            .filter((item) => item.repo_root === root)
+            .map((item) => [item.path, item.sessions.map((ref) => ref.id)] as const),
+        );
+      const recentCalls = () =>
+        listRecentSpy.mock.calls.filter(([query]) => query?.includeArchived === true).length;
+
+      const initial = await mine();
+      expect(initial.get(worktreeA1)).toEqual([sessionA.id]);
+      expect(initial.get(worktreeA2)).toEqual([]);
+      expect(initial.get(worktreeB)).toEqual([sessionB.id]);
+      expect(recentCalls()).toBe(1);
+
+      armed = true;
+      offset = 820_500;
+      const pending = mine();
+      pending.catch(() => undefined);
+      await Promise.all([firstAliasResolved.promise, peerAliasHeld.promise]);
+      await rm(aliasA);
+      await symlink(targetA2, aliasA, 'dir');
+      armed = false;
+      releasePeerAlias.resolve();
+
+      const retargeted = await pending;
+      expect(retargeted.get(worktreeA1)).toEqual([]);
+      expect(retargeted.get(worktreeA2)).toEqual([sessionA.id]);
+      expect(retargeted.get(worktreeB)).toEqual([sessionB.id]);
+      expect(recentCalls()).toBe(2);
+
+      offset = 821_500;
+      const settled = await mine();
+      expect(settled.get(worktreeA1)).toEqual([]);
+      expect(settled.get(worktreeA2)).toEqual([sessionA.id]);
+      expect(settled.get(worktreeB)).toEqual([sessionB.id]);
       expect(recentCalls()).toBe(2);
     },
   );

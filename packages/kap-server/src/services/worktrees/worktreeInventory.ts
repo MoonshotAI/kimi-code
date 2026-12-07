@@ -196,6 +196,17 @@ async function mapConcurrent<T, R>(
   return results;
 }
 
+async function stableBatchUnchanged(
+  expected: readonly string[],
+  sample: () => Promise<readonly string[]>,
+): Promise<boolean> {
+  if (expected.length === 0) return true;
+  const matches = (current: readonly string[]): boolean =>
+    current.length === expected.length && current.every((value, index) => value === expected[index]);
+  if (!matches(await sample())) return false;
+  return matches(await sample());
+}
+
 export async function canonical(path: string): Promise<string> {
   return realpath(path).catch(() => resolve(path));
 }
@@ -553,13 +564,17 @@ export class WorktreeInventory {
     return this.markerStamps(paths);
   }
 
-  private async worktreeMarkersChanged(cached: CachedRepo): Promise<boolean> {
-    if (cached.gitStamps.size === 0) return false;
-    const before = [...cached.gitStamps.values()];
-    const current = await mapConcurrent([...cached.gitStamps.keys()], REALPATH_CONCURRENCY, (path) =>
-      this.worktreeMarkerStamp(path),
+  private async worktreeMarkersStamp(cached: CachedRepo): Promise<string | undefined> {
+    const paths = [...cached.gitStamps.keys()];
+    const expected = [...cached.gitStamps.values()];
+    const unchanged = await stableBatchUnchanged(expected, () =>
+      mapConcurrent(paths, REALPATH_CONCURRENCY, (path) => this.worktreeMarkerStamp(path)),
     );
-    return before.some((stamp, index) => current[index] !== stamp);
+    return unchanged ? JSON.stringify(expected) : undefined;
+  }
+
+  private async worktreeMarkersChanged(cached: CachedRepo): Promise<boolean> {
+    return (await this.worktreeMarkersStamp(cached)) === undefined;
   }
 
   private async revalidatedRepoCache(ref: RepoRef, cached: CachedRepo): Promise<CachedRepo | undefined> {
@@ -586,10 +601,16 @@ export class WorktreeInventory {
     for (let attempt = 0; attempt < LISTING_MARKER_ATTEMPTS; attempt += 1) {
       const worktrees = await this.worktreeRegistryStamp(ref.controlDir);
       const source = await this.sourceMarkerStamp(ref.listDir, ref.controlDir, ref.linkedMainDir);
-      if (worktrees !== cached.worktreesStamp || source !== sourceStamp || this.repoListings.get(ref.key) !== cached) {
+      const markers = await this.worktreeMarkersStamp(cached);
+      if (
+        markers === undefined ||
+        worktrees !== cached.worktreesStamp ||
+        source !== sourceStamp ||
+        this.repoListings.get(ref.key) !== cached
+      ) {
         return false;
       }
-      const generation = `${worktrees}|${source}`;
+      const generation = JSON.stringify([worktrees, source, markers]);
       if (generation === previous) return true;
       previous = generation;
     }
@@ -1192,11 +1213,11 @@ export class WorktreeInventory {
   }
 
   private async sessionAliasesChanged(snapshot: SessionIndexSnapshot): Promise<boolean> {
-    if (snapshot.canonicalByCwd.size === 0) return false;
     const cwds = [...snapshot.canonicalByCwd.keys()];
-    const before = [...snapshot.canonicalByCwd.values()];
-    const current = await mapConcurrent(cwds, REALPATH_CONCURRENCY, (cwd) => canonical(cwd));
-    return before.some((key, index) => current[index] !== key);
+    const expected = [...snapshot.canonicalByCwd.values()];
+    return !(await stableBatchUnchanged(expected, () =>
+      mapConcurrent(cwds, REALPATH_CONCURRENCY, (cwd) => canonical(cwd)),
+    ));
   }
 
   private async sessionsByDirectory(force = false, filter?: WorktreeVisibilityFilter): Promise<SessionsByDirectory> {
