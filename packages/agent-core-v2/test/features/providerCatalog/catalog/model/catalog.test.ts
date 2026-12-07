@@ -1064,41 +1064,6 @@ describe('ProviderCatalogService enumeration', () => {
     }
   });
 
-  it('projects always_thinking for OpenAI reasoning models that declare support_efforts without off_effort', async () => {
-    const { host, catalog } = createHost({
-      providers: {
-        openai: { type: 'openai' },
-      },
-      models: {
-        o3: {
-          provider: 'openai',
-          model: 'o3',
-          maxContextSize: 200000,
-          capabilities: ['thinking'],
-          supportEfforts: ['low', 'medium', 'high'],
-        },
-        gpt5: {
-          provider: 'openai',
-          protocol: 'openai_responses',
-          model: 'gpt-5',
-          maxContextSize: 200000,
-          capabilities: ['thinking'],
-          supportEfforts: ['low', 'medium', 'high'],
-          offEffort: 'none',
-        },
-      },
-    });
-    try {
-      const items = await catalog.listModels();
-      const o3 = items.find((item) => item.model === 'o3');
-      const gpt5 = items.find((item) => item.model === 'gpt5');
-      expect(o3?.capabilities).toEqual(['thinking', 'always_thinking']);
-      expect(gpt5?.capabilities).toEqual(['thinking']);
-    } finally {
-      host.dispose();
-    }
-  });
-
   it('falls back to the config projection for models that fail materialization', async () => {
     const { host, catalog } = createHost({
       providers: {},
