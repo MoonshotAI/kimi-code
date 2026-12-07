@@ -161,7 +161,7 @@ export class AcpSession {
   private modeChangesInFlight = 0;
   private skills: readonly SkillSummary[] = [];
   private driver: TurnDriver | undefined;
-  private agentStartedTurnId: number | undefined;
+  private readonly agentStartedTurnIds = new Set<number>();
   private readonly pendingPromptAborts = new Set<{ aborted: boolean }>();
   private readonly subscriptions: IDisposable[] = [];
   private readonly streamToolIds = new Map<number, Map<number, Map<number | string | undefined, string>>>();
@@ -209,7 +209,7 @@ export class AcpSession {
         if (mode !== undefined && mode !== this.currentModeId) void this.publishMode(mode);
       }),
       events.on('turn.started', ({ turnId, origin }) => {
-        if (isAgentStartedOrigin(origin)) this.agentStartedTurnId = turnId;
+        if (isAgentStartedOrigin(origin)) this.agentStartedTurnIds.add(turnId);
       }),
       events.on('turn.step.retrying', (event) => {
         this.dispatchTurnEvent(event.turnId, () => {
@@ -515,7 +515,7 @@ export class AcpSession {
   }
 
   private assertNoActiveTurn(): void {
-    if (this.agentStartedTurnId !== undefined || (this.driver !== undefined && !this.driver.settled)) {
+    if (this.agentStartedTurnIds.size > 0 || (this.driver !== undefined && !this.driver.settled)) {
       throw RequestError.invalidRequest(
         { code: TURN_AGENT_BUSY_CODE },
         'another turn is already in progress',
@@ -564,7 +564,7 @@ export class AcpSession {
   }
 
   private dispatchTurnEvent(turnId: number, dispatch: () => void): void {
-    if (this.agentStartedTurnId === turnId) {
+    if (this.agentStartedTurnIds.has(turnId)) {
       const driver = this.driver;
       if (
         driver !== undefined &&
@@ -805,8 +805,7 @@ export class AcpSession {
 
   private onTurnEnded(event: AgentEventPayloads['turn.ended']): void {
     this.terminalsAwaitingCall.length = 0;
-    if (event.turnId === this.agentStartedTurnId) {
-      this.agentStartedTurnId = undefined;
+    if (this.agentStartedTurnIds.delete(event.turnId)) {
       void this.emitUsageUpdate();
       return;
     }
@@ -886,7 +885,7 @@ export class AcpSession {
     driver.cancelRequested = true;
     const turnId = driver.turnId;
     if (turnId === undefined) {
-      if (this.agentStartedTurnId !== undefined) return;
+      if (this.agentStartedTurnIds.size > 0) return;
       void this.agent.cancel().catch((error) => {
         log.warn('acp: cancel (unaddressed) failed', {
           sessionId: this.sessionId,

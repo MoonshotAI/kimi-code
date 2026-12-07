@@ -281,6 +281,67 @@ test('keeps a blocking Stop hook continuation behind early chunks of a slow prom
   });
 });
 
+test('emits usage updates for every queued autonomous turn behind a slow prompt launch', { timeout: 30_000 }, async ({ model, testHome }) => {
+  const answer = 'The parser reads tokens.';
+  const firstContinuation = 'First goal step.';
+  const secondContinuation = 'Second goal step.';
+  model.script(say(answer), say(firstContinuation), say(secondContinuation));
+
+  await inAcpSession({ model, testHome }, {}, async (client, sessionId) => {
+    const live = getLiveSessionById(client.server.core.accessor, sessionId);
+    const loop = live?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)?.accessor.get(IAgentLoopService);
+    expect(loop).toBeDefined();
+    if (loop === undefined) return;
+    const originalWaitPrompt = loop.waitPrompt.bind(loop) as (
+      id: string,
+      mode: PromptWaitMode,
+      options?: PromptWaitOptions,
+    ) => Promise<unknown>;
+    const launchReached = deferred();
+    const releaseLaunch = gate();
+    let held = false;
+    const spy = vi.spyOn(loop, 'waitPrompt').mockImplementation(((
+      id: string,
+      mode: PromptWaitMode,
+      options?: PromptWaitOptions,
+    ) => {
+      if (held || mode !== 'launched') return originalWaitPrompt(id, mode, options);
+      held = true;
+      return (async () => {
+        const turn = await originalWaitPrompt(id, mode, options);
+        launchReached.resolve();
+        await releaseLaunch.wait();
+        return turn;
+      })();
+    }) as typeof loop.waitPrompt);
+
+    try {
+      const pending = promptAnswer(client, sessionId, 'Describe the parser.');
+      await launchReached.promise;
+      for (const text of ['Run the first goal step.', 'Run the second goal step.']) {
+        loop.notify({
+          message: {
+            role: 'user',
+            content: [{ type: 'text', text }],
+            origin: { kind: 'system_trigger', name: 'goal_continuation' },
+          },
+        });
+      }
+      await vi.waitFor(() => {
+        expect(model.requests('main').map((request) => request.state)).toEqual(['finished', 'finished', 'finished']);
+        expect(loop.snapshot()).toMatchObject({ state: 'idle', hasPendingRequests: false });
+      });
+      releaseLaunch.open();
+      expect(await pending).toEqual({ result: { stopReason: 'end_turn' } });
+      await expect.poll(() => updatesOf(client, sessionId, 'usage_update')).toHaveLength(3);
+      expect(agentText(client, sessionId)).toBe(answer + firstContinuation + secondContinuation);
+    } finally {
+      releaseLaunch.open();
+      spy.mockRestore();
+    }
+  });
+});
+
 describe('retry progress notifications', () => {
   test('sends live notices for each retry without adding assistant text', { timeout: 30_000 }, async ({ model, testHome }) => {
     const failure = httpError(429, {
@@ -380,13 +441,14 @@ describe('a turn that fails after the editor asked to cancel it', () => {
     const session = Object.create(AcpSession.prototype) as AcpSession;
     const internals = session as unknown as {
       driver?: { turnId?: number };
-      agentStartedTurnId?: number;
+      agentStartedTurnIds: Set<number>;
       onTurnEnded(event: unknown): void;
     };
     Object.assign(session as unknown as Record<string, unknown>, {
       sessionId: 'session-test',
       skills: [],
       hostCommands: [],
+      agentStartedTurnIds: new Set<number>(),
       pendingPromptAborts: new Set(),
       terminalsAwaitingCall: [],
       conn: { sessionUpdate: async () => {} },
@@ -406,7 +468,7 @@ describe('a turn that fails after the editor asked to cancel it', () => {
       cancels,
       promptSent: () => launch !== undefined,
       startTaskNotification: (turnId) => {
-        internals.agentStartedTurnId = turnId;
+        internals.agentStartedTurnIds.add(turnId);
       },
       launch: (launched) => {
         if (launch === undefined) throw new Error('the session has not launched a turn yet');
