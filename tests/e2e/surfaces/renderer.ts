@@ -27,6 +27,7 @@ import {
   type WaitOutcome,
   type TaskStatus,
   type TerminalCloseAnswer,
+  type PageDialogAnswerer,
   type TodoItem,
   type ApprovalToolName,
   type ApproveOptions,
@@ -220,6 +221,8 @@ const CLOSE_TERMINAL = 'Close terminal';
 const CLOSE_RUNNING_TERMINALS = 'Close running terminals?';
 const TERMINAL_CLOSE_CHOICES: { readonly [A in TerminalCloseAnswer]: string } = { cancel: 'Cancel', terminate: 'Terminate and close' };
 const ADD_TO_CHAT = 'Add to chat';
+const BROWSER_OVERLAY = 'app://renderer/browser-overlay.html';
+const AGENT_MARK = /^Agent /;
 const ABOUT_SETTINGS = 'About';
 const TERMINAL_SCREEN_READER = 'Terminal screen reader support';
 const TERMINAL_SCREEN = '.terminal-host:visible';
@@ -2309,6 +2312,71 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     }
     await dialog.getByRole('button', { name: choice === 'allow' ? 'Allow once' : 'Deny', exact: true }).click({ timeout: TIMEOUTS.wait });
     await dialog.waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
+  }
+
+  async expectPageDialog(pages: () => readonly Page[], message: string, answerer: PageDialogAnswerer): Promise<void> {
+    const verb = `expectPageDialog(${JSON.stringify(message)}, ${JSON.stringify(answerer)})`;
+    const marked = answerer === 'agent';
+    try {
+      await until(`the page dialog ${JSON.stringify(message)} ${marked ? 'with' : 'without'} the agent mark`, async () => {
+        const dialog = await this.pageDialog(pages, message);
+        return dialog !== undefined && (await dialog.getByRole('note', { name: AGENT_MARK }).count()) > 0 === marked ? true : undefined;
+      });
+    } catch (cause) {
+      if (!(cause instanceof WaitTimeoutError)) throw cause;
+      const dialog = await this.pageDialog(pages, message);
+      const problem = dialog === undefined ? 'found no page dialog that says it' : marked ? 'found it without the agent mark' : 'found it still marked as answered by the agent';
+      throw new Error(`${verb} ${problem}. The built-in browser shows:\n${await this.pageDialogs(pages)}\n${await this.describe()}`, { cause });
+    }
+  }
+
+  async answerPageDialog(pages: () => readonly Page[], message: string, button: string): Promise<void> {
+    const verb = `answerPageDialog(${JSON.stringify(message)}, ${JSON.stringify(button)})`;
+    let dialog: Locator | undefined;
+    try {
+      dialog = await until(`the page dialog ${JSON.stringify(message)}`, () => this.pageDialog(pages, message));
+    } catch (cause) {
+      if (!(cause instanceof WaitTimeoutError)) throw cause;
+      throw new Error(`${verb} found no page dialog that says it. The built-in browser shows:\n${await this.pageDialogs(pages)}\n${await this.describe()}`, { cause });
+    }
+    const control = dialog.getByRole('button', { name: button, exact: true });
+    if ((await control.count()) !== 1) {
+      const offered = await dialog.getByRole('button').allTextContents();
+      throw new Error(`${verb} found the dialog, but it offers ${JSON.stringify(offered.map((text) => text.trim()))}; nothing was pressed.\n${await this.describe()}`);
+    }
+    await this.press(verb, button, control);
+    await this.wait(`the page dialog ${JSON.stringify(message)} to close`, async () => ((await this.pageDialog(pages, message)) === undefined ? true : undefined));
+  }
+
+  async closeBrowserTab(title: string): Promise<void> {
+    const verb = `closeBrowserTab(${JSON.stringify(title)})`;
+    const panel = this.page.getByRole('complementary', { name: DETAIL_PANEL });
+    const tab = panel.getByRole('tab', { name: title, exact: true });
+    const count = await tab.count();
+    if (count !== 1) {
+      const shown = await panel.getByRole('tab').evaluateAll((elements) => elements.map((element) => element.getAttribute('aria-label') ?? element.textContent?.trim() ?? ''));
+      throw new Error(`${verb} found ${count} panel tabs titled ${JSON.stringify(title)}; the panel shows ${JSON.stringify(shown)}.\n${await this.describe()}`);
+    }
+    await this.press(verb, CLOSE_TAB, this.panelTabClose(tab));
+    await this.wait(`the tab ${JSON.stringify(title)} to close`, async () => ((await tab.count()) === 0 ? true : undefined));
+  }
+
+  private async pageDialog(pages: () => readonly Page[], message: string): Promise<Locator | undefined> {
+    for (const page of pages()) {
+      if (page.isClosed() || !page.url().startsWith(BROWSER_OVERLAY)) continue;
+      const dialog = page.getByRole('dialog').filter({ hasText: message });
+      if ((await dialog.count()) === 1 && (await dialog.isVisible())) return dialog;
+    }
+    return undefined;
+  }
+
+  private async pageDialogs(pages: () => readonly Page[]): Promise<string> {
+    const shown: string[] = [];
+    for (const page of pages()) {
+      if (page.isClosed() || !page.url().startsWith(BROWSER_OVERLAY)) continue;
+      shown.push(...(await page.getByRole('dialog').allInnerTexts()).map((text) => text.replace(/\s+/g, ' ').trim()));
+    }
+    return shown.length === 0 ? '(no dialog)' : shown.map((text) => `- ${text}`).join('\n');
   }
 
   private async browserPrompt(pages: () => readonly Page[], surface: 'browser-control' | 'browser-overlay', role: 'toolbar' | 'dialog', name: string, missing: string): Promise<Locator> {

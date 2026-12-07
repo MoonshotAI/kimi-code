@@ -1,6 +1,6 @@
-# 内置浏览器的接管和上传
+# 内置浏览器
 
-用户接管之后，本回合的下一次浏览器操作必须被拒绝；工作区外的文件只有用户明确允许一次，页面才能收到。两条场景由 #6069 从暂停的旧 Desktop E2E 迁来，只在有内置浏览器的 Desktop 上跑。
+agent 控制 Desktop 内置浏览器时用户守得住的边界：用户接管之后，本回合的下一次浏览器操作必须被拒绝；工作区外的文件只有用户明确允许一次，页面才能收到；网页弹出的对话框用户看得到、谁在回答一目了然，用户的回答原样到达页面、也告诉 agent，agent 没看到的变化在下一回合补上一次。场景都从暂停的旧 Desktop E2E 迁来（#6069、#PR4），只在有内置浏览器的 Desktop 上跑。
 
 三类断言（契约、现状、造景）的含义见 [`tests/e2e/README.md`](../../README.md)。
 
@@ -10,12 +10,20 @@
 |---|---|---|---|
 | `taking-over-prevents-the-next-browser-action` | 模型打开并读 Save 页面，回合结束后控制工具栏消失；下一回合模型重新拿到标签、在点击前挂起，用户接管后点击被拒绝，服务端保存次数为零，模型收到 BROWSER_USER_TAKEOVER，后续回复显示出来 | #6069 | 契约：回合结束就交还浏览器；接管立即阻止本回合的后续操作，模型必须知道原因。现状：Agent is in control 工具栏和 Take over 按钮的文案。造景：页面、提示词和回复 |
 | `outside-workspace-uploads-need-user-approval` | 工作区文件直接上传；工作区外文件先返回 WAITING_FOR_USER，拒绝时页面收不到文件且模型知道已拒绝，允许一次时服务端只收到获批文件名；源文件不变 | #6069 | 契约：未批准的文件不能到页面，批准必须对应完整路径，决定交给模型。现状：Allow upload?、Allow once、Deny 文案。造景：文件名、内容、回复；工作区外的文件放在测试根目录的 `outside/`，不在工作区、用户目录和下载目录里，各平台都必须问用户 |
+| `agent-answers-a-confirm-it-opened-and-other-page-work-waits` | agent 点了会弹 `confirm` 的按钮，工具结果里有这个待回答的对话框（回答者是 agent），浮层上用户看得到它、标着 agent；没回答之前 agent 读页面被拒绝（`DIALOG_OPEN`），页面也还没拿到结果；agent 用 `page.dialog.respond` 接受之后页面才收到「确定」 | #PR4 | 契约：对话框挂着时页面一直等、agent 不能接着操作页面，回答只到达页面一次。现状：工具结果的表格写法、`DIALOG_OPEN` 错误码、`Agent in control` 标记。造景：测试站点的 `/desk` 页，页面把结果报给站点服务端 |
+| `user-answers-a-page-dialog-the-agent-waits-on-and-the-agent-learns-it` | agent 等着的 `confirm` 用户点 `Cancel`，页面收到「取消」，agent 下一个结果里记着「用户拒绝」；agent 两步之间才弹出的 `alert`（页面等站点放行后才弹）用户点 `OK`，页面继续，agent 下一个结果里记着「用户确认」 | #PR4 | 契约：用户的选择原样到达页面，不被当成 agent 的回答；agent 知道是用户答的、答了什么。现状：`handledDialogs` 的字段顺序。造景：站点服务端挂住 `/later` 请求，场景放行后页面才弹 `alert`，不靠定时器 |
+| `taking-over-hands-a-waiting-dialog-to-the-user-and-closing-the-tab-ends-control` | agent 等着的 `confirm` 在用户点 `Take over` 后去掉 agent 标记、留给用户，agent 下一步被拒绝（`BROWSER_USER_TAKEOVER`），用户点 `OK` 页面才删除；下一回合 agent 等着 `alert` 时用户关掉这个标签，agent 下一步同样被拒绝 | #PR4 | 契约：接管后对话框归用户、agent 不能再动这个页面；关掉受控标签等于接管。现状：标签栏的 `Close tab` 按钮。造景：同一个 `/desk` 页 |
+| `a-dialog-left-open-when-the-turn-ends-reaches-the-next-turns-once` | agent 最后一步之后才弹出的 `alert` 在回合结束时还挂着，标记去掉、留给用户；下一回合开头的提醒里说一次它还在等回答，再下一回合不再提；用户点 `OK` 后，下一回合开头提醒一次「用户已确认」，工具结果里不再重复 | #PR4 | 契约：agent 没看到的对话框变化恰好交付一次，不丢、不重复。现状：提醒以 `The built-in browser had page dialogs you have not seen` 开头。造景：同上的放行办法 |
 
 ## 不在这里
 
 - 原生 Choose files… 选择器及接管后用户亲自选择文件：新 E2E 不给原生对话框注入回答，留在主进程单元测试层。
 - 浏览器的跨站导航、表单填充、地址栏、控制标记及工具卡各操作的展示：本组只保留接管与上传的数据安全边界，其他浏览器行为由相应的主进程和渲染端测试覆盖。
 - 旧上传用例中重用已结束 dialogId 的 DIALOG_NOT_FOUND、对话框 answerer、origin 和 handledDialogs 的完整字段组合：这些协议变体留在浏览器自动化的主进程测试，本组通过真实模型调用观察等待、拒绝、允许与上传结果。
+- 记录弹层（`Handled page dialogs`）的角标数字、每条记录的文案，回复下 Sources 里的弹窗分组：`apps/desktop/tests/renderer/browser-control-dialogs.test.ts`、`packages/app-components/test/browserSourcesDialogs.test.ts`。
+- 对话框挂着时各种浏览器操作都被拒、重复读取只交付一次、控制结束时去掉标记：`apps/desktop/tests/main/browser/browser-automation.test.ts`、`browser-dialogs.test.ts`，`apps/desktop/tests/renderer/browser-page-dialog-agent.test.ts`。
+- 删除仍挂着对话框的当前会话后对话框消失、记录清掉：`deleteSession()` 的契约是不删当前会话，先切走再删的话界面上没有证据；清理逻辑由 `browser-automation.test.ts` 的 `detaches pending dialogs and drops queued records when the session is deleted` 守着。
+- 关掉标签后浮层里的对话框也不见了：新 E2E 只查 agent 被拒绝，对话框随页面一起消失由 `browser-dialogs.test.ts` 的 `forgets the notices and history of a closed tab` 守着。
 
 ## 红了先看
 

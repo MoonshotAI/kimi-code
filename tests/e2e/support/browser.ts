@@ -37,13 +37,15 @@ export function browserElement(request: ModelRequest, role: string, name: string
   return { ...browserTab(request), snapshotId, ref };
 }
 
-export function browserDialog(request: ModelRequest): BrowserParams {
+export function browserDialog(request: ModelRequest, kind = 'file'): BrowserParams {
   const text = lastBrowserText(request);
-  const dialog = text.match(/^pendingDialogs\[1\]:\r?\n {2}- dialogId: ([\w-]+)\r?\n {4}tabId: ([\w-]+)\r?\n {4}kind: file(?:\r?\n|$)/m);
-  if (dialog === null) {
-    throw new Error(`Missing file dialogId in browser tool text: ${JSON.stringify(text)}`);
+  const listed = new RegExp(String.raw`^pendingDialogs\[1\]:\r?\n {2}- dialogId: ([\w-]+)\r?\n {4}tabId: ([\w-]+)\r?\n {4}kind: ${kind}(?:\r?\n|$)`, 'm').exec(text);
+  if (listed !== null) return { tabId: listed[2]!, dialogId: listed[1]! };
+  const row = /^pendingDialogs\[\d+\]\{/m.test(text) ? browserRows(text, 'pendingDialogs').find((candidate) => candidate['kind'] === kind) : undefined;
+  if (row?.['dialogId'] === undefined || row['tabId'] === undefined) {
+    throw new Error(`Missing ${kind} dialogId in browser tool text: ${JSON.stringify(text)}`);
   }
-  return { tabId: dialog[2]!, dialogId: dialog[1]! };
+  return { tabId: row['tabId'], dialogId: row['dialogId'] };
 }
 
 export function openBrowserPage(url: string): Step[] {
@@ -79,7 +81,7 @@ export function uploadBrowserFile(model: FakeModel, file: string, ...then: reado
   ];
 }
 
-function browserRows(text: string, key: 'elements'): Readonly<Record<string, string>>[] {
+function browserRows(text: string, key: 'elements' | 'pendingDialogs'): Readonly<Record<string, string>>[] {
   const lines = text.split(/\r?\n/);
   const index = lines.findIndex((line) => new RegExp(`^ *${key}\\[\\d+\\]\\{[^}]+\\}:$`).test(line));
   const header = lines[index]?.match(/^( *)\w+\[(\d+)\]\{([^}]+)\}:$/);
