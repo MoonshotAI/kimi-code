@@ -113,6 +113,7 @@ const DELETE_WORKTREE = 'Delete Worktree';
 const WORKTREES_LOADING = 'Loading Worktrees…';
 const WORKTREES_LOAD_FAILED = 'Couldn’t load Worktrees.';
 const WORKTREES_REFRESH = 'Refresh';
+const WORKTREE_READY = /^(?:Worktree created|Switched to Local Mode)$/;
 const NO_UNCOMMITTED_FILES = /There are no uncommitted (?:files|or unpushed changes)\./;
 const UNRECOVERABLE = 'cannot be recovered after deletion.';
 const ALSO_DELETE_BRANCH = /^Also delete (?:the )?local branch/;
@@ -1099,7 +1100,13 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     if (await this.questionShown()) return false;
     if (await this.interruptButton().isVisible()) return false;
     if (await this.queueShown()) return false;
+    if (await this.turnAwaitsWorktree()) return false;
     return this.composer().isVisible();
+  }
+
+  private async turnAwaitsWorktree(): Promise<boolean> {
+    if ((await this.turnItems().count()) > 0) return false;
+    return (await this.userRows().last().getByRole('status').filter({ hasText: WORKTREE_READY }).count()) > 0;
   }
 
   async describe(): Promise<string> {
