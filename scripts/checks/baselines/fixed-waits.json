@@ -113,7 +113,7 @@
     "packages/agent-core-v2/test/project/projectInstructions/instructions.test.ts": 3,
     "packages/agent-core-v2/test/project/projectMcpConfig/projectMcpConfig.test.ts": 1,
     "packages/agent-core-v2/test/remote/execBridge.test.ts": 2,
-    "packages/agent-core-v2/test/remote/process.test.ts": 8,
+    "packages/agent-core-v2/test/remote/process.test.ts": 6,
     "packages/agent-core-v2/test/remote/protocol.test.ts": 1,
     "packages/agent-core-v2/test/remote/providerFactory.test.ts": 1,
     "packages/agent-core-v2/test/session/agentLifecycle/agentLifecycle.test.ts": 2,

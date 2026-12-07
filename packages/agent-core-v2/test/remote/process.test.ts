@@ -1,16 +1,22 @@
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { useFakeTimers } from 'sinon';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { deferred } from '@moonshot-ai/testkit/fixtures';
+import { deferred, killProcessTree } from '@moonshot-ai/testkit/fixtures';
 
 import { RemoteExecConnection } from '#/remote/client/connection';
 import { RemoteProcessService } from '#/os/backends/remote/remoteProcess';
-import { PROCESS_EXITED_METHOD } from '#/remote/protocol/methods';
+import {
+  PROCESS_CLOSED_METHOD,
+  PROCESS_EXITED_METHOD,
+  PROCESS_OUTPUT_METHOD,
+  type ProcessOutputNotification,
+} from '#/remote/protocol/methods';
 import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
 import { ProcessManager } from '#/remote/server/processManager';
 import { PROCESS_TERMINATION_GRACE_MS } from '#/remote/processLifecycle';
@@ -378,26 +384,92 @@ describe('process protocol semantics', () => {
     await loopback.host.done;
   });
 
-  it.skipIf(process.platform === 'win32')('keeps streaming descendant output after the leader exits', async () => {
-    const loopback = createInProcessLoopback();
-    const raw = new RawClient(loopback);
-    await raw.handshake();
-    await startProcess(raw, 1, {
-      processId: 'daemon',
-      argv: ['sh', '-c', 'while true; do echo tick; sleep 0.1; done & exit 0'],
-      cwd: tmpdir(),
-    });
-    await new Promise((resolve) => {
-      setTimeout(resolve, 800);
-    });
-    const before = raw.notifications('process/output');
-    expect(before.length).toBeGreaterThan(0);
-    await new Promise((resolve) => {
-      setTimeout(resolve, 500);
-    });
-    expect(raw.notifications('process/output').length).toBeGreaterThan(0);
-    loopback.clientInput.end();
-    await loopback.host.done;
+  it('keeps streaming descendant output after the leader exits', async () => {
+    const { connection, loopback } = await connectInProcess();
+    const directory = await mkdtemp(join(tmpdir(), 'remote-descendant-'));
+    const script = join(directory, 'process.mjs');
+    const goFile = join(directory, 'go');
+    const pidFile = join(directory, 'descendant.pid');
+    const events: { method: string; params: unknown }[] = [];
+    const exited = deferred<unknown>();
+    const closed = deferred();
+    const subscriptions = [PROCESS_OUTPUT_METHOD, PROCESS_EXITED_METHOD, PROCESS_CLOSED_METHOD].map((method) =>
+      connection.onNotification(method, (params) => {
+        events.push({ method, params });
+        if (method === PROCESS_EXITED_METHOD) exited.resolve(params);
+        if (method === PROCESS_CLOSED_METHOD) closed.resolve();
+      }),
+    );
+    try {
+      await writeFile(script, `
+import { spawn } from 'node:child_process';
+import { existsSync, watch, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const [role, goFile, pidFile] = process.argv.slice(2);
+if (role === 'leader') {
+  const descendant = spawn(process.execPath, [fileURLToPath(import.meta.url), 'descendant', goFile, pidFile], {
+    detached: true,
+    windowsHide: true,
+    stdio: ['ignore', 'inherit', 'inherit'],
+  });
+  descendant.once('error', (error) => { throw error; });
+  descendant.once('spawn', () => {
+    descendant.unref();
+    process.exit(0);
+  });
+} else {
+  writeFileSync(pidFile, String(process.pid));
+  await new Promise((resolve) => {
+    const release = () => {
+      if (!existsSync(goFile)) return;
+      watcher.close();
+      resolve();
+    };
+    const watcher = watch(dirname(goFile), release);
+    release();
+  });
+  process.stdout.end('after leader exit\\n');
+}
+`);
+      await connection.call('process/start', {
+        processId: 'daemon',
+        argv: [process.execPath, script, 'leader', goFile, pidFile],
+        cwd: directory,
+      });
+      expect(await exited.promise).toEqual({ processId: 'daemon', exitCode: 0 });
+      await writeFile(goFile, '');
+      await closed.promise;
+
+      const exitedIndex = events.findIndex((event) => event.method === PROCESS_EXITED_METHOD);
+      const closedIndex = events.findIndex((event) => event.method === PROCESS_CLOSED_METHOD);
+      const output = events.flatMap((event, index) => event.method === PROCESS_OUTPUT_METHOD
+        ? [{ index, params: event.params as ProcessOutputNotification }]
+        : []);
+      expect(exitedIndex).toBeGreaterThanOrEqual(0);
+      expect(closedIndex).toBeGreaterThan(exitedIndex);
+      expect(events[closedIndex]?.params).toEqual({ processId: 'daemon' });
+      expect(output.map((event) => fromB64(event.params.chunkBase64)).join('')).toBe('after leader exit\n');
+      for (const event of output) {
+        expect(event.params).toMatchObject({ processId: 'daemon', stream: 'stdout' });
+        expect(event.index).toBeGreaterThan(exitedIndex);
+        expect(event.index).toBeLessThan(closedIndex);
+      }
+    } finally {
+      try {
+        if (!existsSync(goFile)) await writeFile(goFile, '');
+        if (existsSync(pidFile)) {
+          const descendantPid = Number(await readFile(pidFile, 'utf8'));
+          if (isAlive(descendantPid)) killProcessTree(descendantPid);
+        }
+      } finally {
+        for (const unsubscribe of subscriptions) unsubscribe();
+        connection.close();
+        await loopback.host.done;
+        await rm(directory, { recursive: true, force: true });
+      }
+    }
   }, 15_000);
 
   it('keeps control calls responsive behind a data flood', async () => {
