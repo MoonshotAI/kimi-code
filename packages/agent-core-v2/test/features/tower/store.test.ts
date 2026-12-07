@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import {
   appendFile,
   type FileHandle,
@@ -2832,7 +2833,7 @@ describe('rebaseMission', () => {
     expect(after.rebaseWaivers).toBeUndefined();
   });
 
-  it.skipIf(process.platform === 'win32')('reports recovery-required without claiming recovery when rebase abort fails', async () => {
+  it('reports recovery-required without claiming recovery when rebase abort fails', async () => {
     const mission = await setupMission({
       title: 'feature x',
       scope: 'src/x/shared.ts',
@@ -2840,36 +2841,31 @@ describe('rebaseMission', () => {
       content: 'from branch\n',
     });
     await commitFile(repo, 'src/x/shared.ts', 'from base\n', 'base touches the same file');
-    const { stdout } = await execFileAsync('which', ['git']);
-    const realGit = stdout.trim();
-    const wrapperDir = await mkdtemp(join(tmpdir(), 'tower-git-wrapper-'));
-    const originalPath = process.env['PATH'];
+    const worktree = worktreeOf(mission);
+    const originalGit = towerGit.git;
+    const gitSpy = vi.spyOn(towerGit, 'git').mockImplementation(async (cwd, args, options) => {
+      if (args[0] === 'rebase' && args[1] === '--abort') {
+        throw new towerGit.GitError(args, 'fixture abort failure', 97);
+      }
+      return originalGit(cwd, args, options);
+    });
     try {
-      await writeFile(
-        join(wrapperDir, 'git'),
-        [
-          '#!/bin/sh',
-          'if [ "$1" = "rebase" ] && [ "$2" = "--abort" ]; then',
-          '  exit 97',
-          'fi',
-          `exec '${realGit}' "$@"`,
-          '',
-        ].join('\n'),
-        { mode: 0o755 },
+      await expect(store.rebaseMission('tower', mission.id)).rejects.toThrow(
+        /recovery-required: .*git rebase --abort also failed: .*fixture abort failure/,
       );
-      vi.stubEnv('PATH', `${wrapperDir}:${originalPath ?? ''}`);
+      gitSpy.mockRestore();
 
-      await expect(store.rebaseMission('tower', mission.id)).rejects.toThrow(/recovery-required/);
+      const after = (await store.load()).missions.find((candidate) => candidate.id === mission.id)!;
+      expect(after.status).toBe('completed');
+      expect(after.blockers).toEqual([]);
+      expect(after.lastRebase).toBeUndefined();
+      expect(after.rebaseWaivers).toBeUndefined();
+      const gitDir = await git(worktree, 'rev-parse', '--absolute-git-dir');
+      expect(existsSync(join(gitDir, 'rebase-merge')) || existsSync(join(gitDir, 'rebase-apply'))).toBe(true);
     } finally {
-      vi.stubEnv('PATH', originalPath);
-      await rm(wrapperDir, { recursive: true, force: true });
+      gitSpy.mockRestore();
+      await git(worktree, 'rebase', '--abort');
     }
-
-    const after = (await store.load()).missions.find((candidate) => candidate.id === mission.id)!;
-    expect(after.status).toBe('completed');
-    expect(after.blockers).toEqual([]);
-    expect(after.lastRebase).toBeUndefined();
-    await git(worktreeOf(mission), 'rebase', '--abort');
   });
 
   it('runs the whole rebase under the tower state lock', async () => {
