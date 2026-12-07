@@ -3,11 +3,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { fetchCompleteFeedbackUpload, fetchCreateFeedbackUploadUrl } from '../src/managed-feedback-upload';
 import { fetchSubmitFeedback, fetchUpdateFeedback, kimiCodeFeedbackUrl } from '../src/managed-feedback';
-import { fetchManagedKimiCodeModels } from '../src/managed-kimi-code';
+import { applyManagedKimiCodeConfig, fetchManagedKimiCodeModels, type ManagedKimiConfigShape } from '../src/managed-kimi-code';
 import { fetchChatTitle, kimiCodeToolsUrl } from '../src/managed-tools';
+import { fetchManagedUsage } from '../src/managed-usage';
 import { fetchManagedUserInfo } from '../src/managed-userinfo';
 import { fetchManagedAccountProfile } from '../src/managed-workspaces';
-import { pollDeviceToken, requestDeviceAuthorization } from '../src/oauth';
+import { pollDeviceToken, refreshAccessToken, requestDeviceAuthorization } from '../src/oauth';
+import type { OAuthFlowConfig } from '../src/types';
 
 const ACCESS_TOKEN = 'contract-token';
 
@@ -21,6 +23,18 @@ afterEach(async () => {
   await services.close();
 });
 
+function flowOf(): OAuthFlowConfig {
+  return { name: 'kimi-code', oauthHost: services.origin, clientId: 'contract-client' };
+}
+
+async function signIn(): Promise<{ accessToken: string; refreshToken: string }> {
+  const device = await requestDeviceAuthorization(flowOf(), {});
+  await fetch(device.verificationUriComplete);
+  const result = await pollDeviceToken(flowOf(), device.deviceCode, {});
+  if (result.kind !== 'success') throw new Error(`expected a token, got ${result.kind}`);
+  return result.token;
+}
+
 describe('the testkit Kimi services answer the real managed clients', () => {
   it('device sign-in and the account models', async () => {
     const flow = { name: 'kimi-code', oauthHost: services.origin, clientId: 'contract-client' };
@@ -33,7 +47,7 @@ describe('the testkit Kimi services answer the real managed clients', () => {
     expect(device).toMatchObject({ userCode: 'TESTKIT-1', interval: 1, expiresIn: 600 });
     expect(pending).toMatchObject({ kind: 'pending', errorCode: 'authorization_pending' });
     if (granted.kind !== 'success') throw new Error(`expected a token, got ${JSON.stringify(granted)}`);
-    expect(granted.token).toMatchObject({ accessToken: ACCESS_TOKEN, refreshToken: 'testkit-refresh-token', expiresIn: 3600, tokenType: 'Bearer' });
+    expect(granted.token).toMatchObject({ accessToken: `${ACCESS_TOKEN}-2`, refreshToken: 'testkit-refresh-token-2', expiresIn: 3600, tokenType: 'Bearer' });
     const models = await fetchManagedKimiCodeModels({ accessToken: granted.token.accessToken, baseUrl: services.baseUrl });
     expect(models).toEqual([expect.objectContaining({ id: 'kimi-testkit', displayName: 'Kimi testkit', contextLength: 131072 })]);
     const profile = await fetchManagedAccountProfile({
@@ -47,6 +61,45 @@ describe('the testkit Kimi services answer the real managed clients', () => {
     const userInfo = await fetchManagedUserInfo(`${services.baseUrl}/me`, granted.token.accessToken);
     expect(userInfo).toMatchObject({ kind: 'ok', userInfo: { userId: 'testkit-user', userLevel: 20, userLevelName: 'Member' } });
     expect(services.requests('device-authorization')[0]?.body).toBe('client_id=contract-client');
+    services.verify();
+  });
+
+  it('a sign-in the user declines in the browser', async () => {
+    services.declineNextSignIn();
+    const device = await requestDeviceAuthorization(flowOf(), {});
+    await fetch(device.verificationUriComplete);
+
+    expect(await pollDeviceToken(flowOf(), device.deviceCode, {})).toEqual({ kind: 'denied', description: 'The user declined the sign-in.' });
+    expect(services.signIns().map((entry) => entry.state)).toEqual(['denied']);
+    services.verify();
+  });
+
+  it('the managed model config and usage a signed-in member gets', async () => {
+    const { accessToken } = await signIn();
+
+    const models = await fetchManagedKimiCodeModels({ baseUrl: services.baseUrl, accessToken });
+    const config: ManagedKimiConfigShape = { providers: {}, models: {} };
+    const applied = applyManagedKimiCodeConfig(config, { models, baseUrl: services.baseUrl, oauthHost: services.origin });
+    const usage = await fetchManagedUsage(`${services.baseUrl}/usages`, accessToken);
+
+    expect(applied.defaultModel).toBe(`kimi-code/${services.modelName}`);
+    expect(config.providers['managed:kimi-code']).toMatchObject({ type: 'kimi', baseUrl: services.baseUrl });
+    expect(usage).toMatchObject({ kind: 'ok' });
+    services.verify();
+  });
+
+  it('an expired access token is refused until the client refreshes it', async () => {
+    const first = await signIn();
+    services.expireAccessToken();
+
+    await expect(fetchManagedKimiCodeModels({ baseUrl: services.baseUrl, accessToken: first.accessToken })).rejects.toMatchObject({ status: 401 });
+    const refreshed = await refreshAccessToken(flowOf(), first.refreshToken, { maxRetries: 1 });
+    const models = await fetchManagedKimiCodeModels({ baseUrl: services.baseUrl, accessToken: refreshed.accessToken });
+
+    expect(refreshed.accessToken).toBe(services.accessToken);
+    expect(refreshed.accessToken).not.toBe(first.accessToken);
+    expect(models).toHaveLength(1);
+    await expect(refreshAccessToken(flowOf(), first.refreshToken, { maxRetries: 1 })).rejects.toThrow('The refresh token is not the one the account issued last.');
     services.verify();
   });
 

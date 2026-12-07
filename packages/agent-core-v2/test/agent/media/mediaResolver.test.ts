@@ -3,6 +3,7 @@ import { mkdtemp, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
+import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 
 import { Jimp } from 'jimp';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -1921,7 +1922,7 @@ describe('AgentMediaResolverService media labels', () => {
       [imageMessage(url, { type: 'image_url', imageUrl: { url, name: 'alias.png' } })],
       request.request({ content: { messages: [] } }),
     );
-    const path = includeUserPaths ? ` path="${join(sessionDir, 'session', 'media', `${fileId}.png`)}"` : '';
+    const path = includeUserPaths ? ` path="${slashPathOf(join(sessionDir, 'session', 'media', `${fileId}.png`))}"` : '';
     expect(message!.content).toEqual([
       { type: 'text', text: `<image name="alias.png"${path}>` },
       { type: 'image_url', imageUrl: { url: PNG_DATA_URL } },

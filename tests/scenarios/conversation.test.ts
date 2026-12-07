@@ -942,15 +942,15 @@ describe('conversation over KAP', () => {
     await kap.waitIdle(session.id);
 
     const libRoot = await realpath(join(lib, '.agents', 'skills'));
-    expect(model.request(0).view.system).not.toContain(libRoot);
+    expect(model.request(0).view.system).not.toContain(slashPathOf(libRoot));
     const reminders = model.request(1).remindersSinceReply;
     const skillListings = reminders.filter((text) => text.includes('The skill catalog changed'));
     const dirChanges = reminders.filter((text) => text.includes('Project directory configuration changed.'));
     expect(skillListings).toHaveLength(1);
     expect(dirChanges).toHaveLength(1);
     expect(skillListings[0]).toContain('- lib-helper: Helps with the lib folder');
-    expect(skillListings[0]).toContain(`- \`${libRoot}\``);
-    expect(dirChanges[0]).toContain(`Added directories: ${await realpath(lib)}.`);
+    expect(skillListings[0]).toContain(`- \`${slashPathOf(libRoot)}\``);
+    expect(dirChanges[0]).toContain(`Added directories: ${slashPathOf(await realpath(lib))}.`);
   });
 
   test('routes subagent requests to their own lane', async ({ kap, model }) => {

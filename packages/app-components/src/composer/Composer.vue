@@ -3015,6 +3015,7 @@ const webModelMenuMaxHeight = ref(480);
 const modelDropdownRef = ref<InstanceType<typeof ModelQuickMenu> | null>(null);
 const menuDraftModelId = ref<string | undefined>(status.value?.modelId);
 const menuDraftEffortSegment = ref<string>();
+let menuSelectionPicked = false;
 let menuOpenedSessionId: string | null | undefined;
 let menuTargetSessionId: string | null | undefined;
 let menuAnchorModelId: string | undefined;
@@ -3031,7 +3032,6 @@ const menuDefaultThinkingLevel = computed(() =>
       menuModel.value,
       menuTargetSessionId === sessionId.value ? thinking.value : undefined,
       menuTargetSessionId !== sessionId.value || menuModel.value?.id !== currentModel.value?.id,
-      sessionId.value === null || sessionId.value === undefined ? client.config.value?.thinking : undefined,
     ),
   ),
 );
@@ -3108,6 +3108,7 @@ function prepareModelMenu(targetSid?: string): void {
   menuAnchorModelId = initialModelId;
   menuDraftModelId.value = initialModelId;
   menuDraftEffortSegment.value = undefined;
+  menuSelectionPicked = false;
   menuProvider.value = initialModel?.provider || currentProvider.value || orderedModelProviders(catalog)[0] || '';
   syncModelMenuSnapshots(catalog, initialModelId);
 }
@@ -3176,10 +3177,12 @@ function onQuickModelAction(action: QuickModelMenuAction): void {
   if (action.type === 'select-effort') {
     if (!levelDeclaredBy(menuModel.value, action.effort)) return;
     menuDraftEffortSegment.value = action.effort;
+    menuSelectionPicked = true;
     return;
   }
   const selected = catalog.find((model) => model.id === action.modelId);
   if (selected === undefined) return;
+  menuSelectionPicked = true;
   if (selected.id !== menuDraftModelId.value) menuDraftEffortSegment.value = undefined;
   menuDraftModelId.value = selected.id;
   if (action.effort !== undefined) {
@@ -3208,7 +3211,7 @@ function commitModelMenuDraft(): void {
       ? menuThinkingLevel.value
       : undefined;
   void applyModelMenuDraft(
-    { modelId, ...(effort === undefined ? {} : { effort }) },
+    { modelId, ...(effort === undefined ? {} : { effort }), picked: menuSelectionPicked },
     {
       currentModelId: status.value?.modelId,
       currentSessionId: sessionId.value,
@@ -3216,6 +3219,7 @@ function commitModelMenuDraft(): void {
       getCurrentSessionId: () => sessionId.value,
       selectModel: (id) => client.selectModel(id),
       setThinking: (level) => client.setThinking(level),
+      saveSelection: (id) => client.saveModelSelection(id),
     },
   );
 }

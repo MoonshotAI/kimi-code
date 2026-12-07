@@ -6,6 +6,7 @@ import { useCanaryChannel } from '@moonshot-ai/app-client/composables';
 import { shortcutTooltip } from '../../composables/useShortcuts';
 import { focusLeavesMenu, StandaloneAltTracker } from '../../lib/menuAccess';
 import BrandLogo from '../onboarding/BrandLogo.vue';
+import DebugMenu from '../DebugMenu.vue';
 import UpdateIndicator from '../UpdateIndicator.vue';
 
 type MenuId = 'file' | 'edit' | 'view' | 'help';
@@ -188,6 +189,7 @@ onBeforeUnmount(() => {
           {{ labels[id] }}
         </button>
       </nav>
+      <DebugMenu class="custom-update" />
       <UpdateIndicator class="custom-update" />
     </div>
   </header>
