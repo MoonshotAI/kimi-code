@@ -2503,24 +2503,22 @@ async function runModelSwitchAction(
   modelId: string,
   triggerSid: string | null | undefined,
   generation: number,
-): Promise<void> {
+): Promise<boolean> {
   const isSuperseded = () =>
     modelSelectGenerationBySession.get(triggerSid) !== generation || rawState.activeSessionId !== triggerSid;
   switch (action) {
     case 'cancel':
-      return;
+      return false;
     case 'continue':
-      if (isSuperseded()) return;
-      await modelProvider.setModel(modelId);
-      return;
+      if (isSuperseded()) return false;
+      return modelProvider.setModel(modelId);
     case 'compact': {
       if (triggerSid === null || triggerSid === undefined) {
-        if (isSuperseded()) return;
-        await modelProvider.setModel(modelId);
-        return;
+        if (isSuperseded()) return false;
+        return modelProvider.setModel(modelId);
       }
       const sid = triggerSid;
-      if (isSuperseded()) return;
+      if (isSuperseded()) return false;
       const fromModel = rawState.sessions.find((s) => s.id === sid)?.model;
       const request = sessionActions.compact(
         undefined,
@@ -2535,27 +2533,25 @@ async function runModelSwitchAction(
         pushOperationFailure('compact', new Error('compact request was not sent'), {
           sessionId: sid,
         });
-        return;
+        return false;
       }
       const outcome = await modelSwitchConfirmStore().waitCompactionSettled(sid, MODEL_SWITCH_COMPACT_TIMEOUT_MS);
       try {
-        if (outcome === 'request-failed') return;
-        if (modelSelectGenerationBySession.get(sid) !== generation) return;
+        if (outcome === 'request-failed') return false;
+        if (modelSelectGenerationBySession.get(sid) !== generation) return false;
         if (outcome === 'completed') {
           const session = rawState.sessions.find((s) => s.id === sid);
-          if (session === undefined || session.model !== fromModel) return;
-          if (rawState.activeSessionId === sid) {
-            await modelProvider.setModel(modelId);
-          } else {
-            await modelProvider.setSessionModel(sid, modelId);
-          }
-          return;
+          if (session === undefined || session.model !== fromModel) return false;
+          if (rawState.activeSessionId === sid) return await modelProvider.setModel(modelId);
+          await modelProvider.setSessionModel(sid, modelId);
+          return false;
         }
         pushOperationFailure(
           'modelSwitch',
           new Error(`compaction ${outcome}`),
           { sessionId: sid, message: t('model.switchCompactAborted') },
         );
+        return false;
       } finally {
         promptPipeline.resumeAfterCompaction(sid);
       }
@@ -2563,7 +2559,7 @@ async function runModelSwitchAction(
   }
 }
 
-async function selectModel(modelId: string): Promise<void> {
+async function selectModel(modelId: string): Promise<boolean> {
   const triggerSid = rawState.activeSessionId;
   const generation = beginModelSelect(triggerSid);
   const readiness: Promise<unknown>[] = [];
@@ -2571,13 +2567,10 @@ async function selectModel(modelId: string): Promise<void> {
   if (configStore().config === null) readiness.push(configStore().loadConfig());
   if (readiness.length > 0) {
     await Promise.all(readiness);
-    if (modelSelectGenerationBySession.get(triggerSid) !== generation || rawState.activeSessionId !== triggerSid) return;
+    if (modelSelectGenerationBySession.get(triggerSid) !== generation || rawState.activeSessionId !== triggerSid) return false;
   }
   const matched = matchedModelSwitchRuleForActiveSession(modelId);
-  if (matched === undefined) {
-    await modelProvider.setModel(modelId);
-    return;
-  }
+  if (matched === undefined) return modelProvider.setModel(modelId);
   const action = await modelSwitchConfirmStore().requestConfirm({
     fromModel: matched.fromDisplay,
     toModel: matched.toDisplay,
@@ -2585,7 +2578,7 @@ async function selectModel(modelId: string): Promise<void> {
     hint: resolveModelSwitchHint(matched.rule, detectKimiLocale()),
     warning: resolveModelSwitchWarning(matched.rule, detectKimiLocale()),
   });
-  await runModelSwitchAction(action, modelId, triggerSid, generation);
+  return runModelSwitchAction(action, modelId, triggerSid, generation);
 }
 
 function effortModelIdForSession(sessionId: string | null | undefined): string | undefined {

@@ -11,7 +11,7 @@ interface ApplyModelMenuDraftOptions {
   readonly currentSessionId: string | null | undefined;
   readonly getCurrentModelId: () => string | undefined;
   readonly getCurrentSessionId: () => string | null | undefined;
-  readonly selectModel: (modelId: string) => Promise<void>;
+  readonly selectModel: (modelId: string) => Promise<boolean>;
   readonly setThinking: (effort: ThinkingLevel) => Promise<void>;
   readonly saveSelection: (modelId: string) => Promise<boolean>;
 }
@@ -21,8 +21,9 @@ export async function applyModelMenuDraft(
   options: ApplyModelMenuDraftOptions,
 ): Promise<void> {
   if (draft.modelId !== options.currentModelId) {
-    await options.selectModel(draft.modelId);
+    const switched = await options.selectModel(draft.modelId);
     if (
+      !switched ||
       options.getCurrentSessionId() !== options.currentSessionId ||
       options.getCurrentModelId() !== draft.modelId
     ) {

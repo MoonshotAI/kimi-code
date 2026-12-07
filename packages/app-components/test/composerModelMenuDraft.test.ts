@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { applyModelMenuDraft, type ModelMenuDraft } from '../src/composer/modelMenuDraft';
 
-function makeDraftHarness(applyModel = true, nextSessionId: string | null | undefined = 'sess') {
+function makeDraftHarness(applyModel = true, nextSessionId: string | null | undefined = 'sess', switched = applyModel) {
   let modelId = 'old';
   let sessionId: string | null | undefined = 'sess';
   const calls: string[] = [];
@@ -14,6 +14,7 @@ function makeDraftHarness(applyModel = true, nextSessionId: string | null | unde
       calls.push(`model:${id}`);
       if (applyModel) modelId = id;
       sessionId = nextSessionId;
+      return switched;
     },
     setThinking: async (effort: string) => {
       calls.push(`effort:${effort}`);
@@ -26,8 +27,13 @@ function makeDraftHarness(applyModel = true, nextSessionId: string | null | unde
   return { calls, options };
 }
 
-async function apply(draft: ModelMenuDraft, applyModel = true, nextSessionId: string | null | undefined = 'sess') {
-  const harness = makeDraftHarness(applyModel, nextSessionId);
+async function apply(
+  draft: ModelMenuDraft,
+  applyModel = true,
+  nextSessionId: string | null | undefined = 'sess',
+  switched = applyModel,
+) {
+  const harness = makeDraftHarness(applyModel, nextSessionId, switched);
   await applyModelMenuDraft(draft, harness.options);
   return harness.calls;
 }
@@ -60,5 +66,9 @@ describe('Composer model selection', () => {
     expect(await apply({ modelId: 'new', effort: 'max' })).toEqual(['model:new', 'effort:max']);
     expect(await apply({ modelId: 'new', picked: true }, false)).toEqual(['model:new']);
     expect(await apply({ modelId: 'new', picked: true }, true, 'other')).toEqual(['model:new']);
+  });
+
+  it('does not apply effort or save a default when the model switch fails to persist', async () => {
+    expect(await apply({ modelId: 'new', effort: 'max', picked: true }, true, 'sess', false)).toEqual(['model:new']);
   });
 });

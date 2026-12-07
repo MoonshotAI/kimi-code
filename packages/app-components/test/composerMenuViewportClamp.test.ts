@@ -14,6 +14,7 @@ const clientState = vi.hoisted(() => ({
   recentModelIds: null as null | { value: string[] },
   selectModel: vi.fn(async (id: string) => {
     if (clientState.status!.value) clientState.status!.value = { ...clientState.status!.value, modelId: id, model: id };
+    return true;
   }),
   setSessionModel: vi.fn(),
   setThinking: vi.fn(),

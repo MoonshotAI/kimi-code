@@ -178,7 +178,7 @@ describe('model switch confirm gate', () => {
     expect(gate.updateSession).not.toHaveBeenCalled();
 
     gate.msc.settle('cancel');
-    await p;
+    await expect(p).resolves.toBe(false);
     expect(gate.msc.pending).toBeNull();
     expect(gate.updateSession).not.toHaveBeenCalled();
   });
@@ -189,7 +189,7 @@ describe('model switch confirm gate', () => {
 
     const p = gate.client.selectModel('kimi-code/k3-256k');
     gate.msc.settle('continue');
-    await p;
+    await expect(p).resolves.toBe(true);
 
     expect(gate.updateSession).toHaveBeenCalledWith(
       'sess-1',
