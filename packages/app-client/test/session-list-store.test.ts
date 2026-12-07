@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { nextTick } from 'vue';
 
 import type { AppConfig, AppSession, AppWorkspace, ReadRequestOptions, SessionsPage } from '@moonshot-ai/app-core/api';
@@ -11,6 +11,8 @@ import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { configStore } from '../src/stores/config';
 import { sessionListStore, setSessionListHooks } from '../src/stores/sessionList';
 import { sessionsStore } from '../src/stores/sessions';
+import { warningsStore } from '../src/stores/warnings';
+import { useFlatSessions } from '../src/composables/useFlatSessions';
 import { useWorkspaceFiles } from '../src/composables/useWorkspaceFiles';
 import { useWorkspaceActions } from '../src/composables/useWorkspaceActions';
 import { useWorkspaceLifecycle } from '../src/composables/useWorkspaceLifecycle';
@@ -239,6 +241,8 @@ describe('sessionListStore cancellable background reads', () => {
   const listSessions = vi.fn<(input?: unknown, options?: ReadRequestOptions) => Promise<SessionsPage>>();
   const listSessionGroups = vi.fn();
   const failure = vi.fn();
+  const { ensureFlatSessions, loadMoreFlatSessions } = useFlatSessions();
+  let warningFailure: MockInstance<ReturnType<typeof warningsStore>['pushOperationFailure']>;
 
   function deferred<T>() {
     let resolve!: (value: T) => void;
@@ -282,9 +286,11 @@ describe('sessionListStore cancellable background reads', () => {
     initClientApi(createFakeKimiWebApi({ getSession, listSessions, listSessionGroups } as never));
     setKimiClientDeps({ t: (key) => key });
     setSessionListHooks({ pushOperationFailure: failure });
+    warningFailure = vi.spyOn(warningsStore(), 'pushOperationFailure').mockImplementation(failure);
   });
 
   afterEach(() => {
+    warningFailure.mockRestore();
     sessionListStore().cancelBackgroundReads();
     resetClientApi();
     resetKimiClientDeps();
@@ -360,9 +366,9 @@ describe('sessionListStore cancellable background reads', () => {
     listSessions.mockReturnValueOnce(oldFlat.promise).mockReturnValueOnce(oldDone.promise)
       .mockReturnValueOnce(newFlat.promise).mockReturnValueOnce(newDone.promise);
     const store = sessionListStore();
-    const first = [store.ensureFlatSessions(), store.ensureDoneSessions()];
+    const first = [ensureFlatSessions(), store.ensureDoneSessions()];
     store.resetSessionList();
-    const second = [store.ensureFlatSessions(), store.ensureDoneSessions()];
+    const second = [ensureFlatSessions(), store.ensureDoneSessions()];
     expect(listSessions.mock.calls.slice(0, 2).every(([, options]) => options?.signal?.aborted)).toBe(true);
     expect(listSessions.mock.calls.every(([, options]) => options?.background === true)).toBe(true);
 
@@ -397,7 +403,7 @@ describe('sessionListStore cancellable background reads', () => {
     store.flatSessionsNextPageToken = 'flat';
     store.doneSessionsNextPageToken = 'done';
     listSessions.mockReturnValue(pending.promise);
-    const load = kind === 'flat' ? store.loadMoreFlatSessions() : store.loadMoreDoneSessions();
+    const load = kind === 'flat' ? loadMoreFlatSessions() : store.loadMoreDoneSessions();
     store.resetSessionList();
     pending.reject(new Error('late transport error'));
     await load;

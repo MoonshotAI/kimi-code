@@ -20,6 +20,7 @@ import type { UseSideChat } from '../client/useSideChat';
 import { useGoalActions } from '../composables/useGoalActions';
 import { useWarningActions } from '../composables/useWarningActions';
 import { useWorkspaceViews } from '../composables/useWorkspaceViews';
+import { useFlatSessions } from '../composables/useFlatSessions';
 import { authStore } from '../stores/auth';
 import { modeStore } from '../stores/mode';
 import { permissionsStore } from '../stores/permissions';
@@ -117,6 +118,7 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
   const { createGoalObjective, createGoal, controlGoal, editGoalObjective } = useGoalActions({ t, promptPipeline });
   const { refreshSessionWarnings } = useWarningActions();
   const { activeWorkspaceId } = useWorkspaceViews();
+  const { ensureFlatSessions, loadMoreFlatSessions } = useFlatSessions();
 
   async function sendTowerPrompt(text: string, editText?: string): Promise<void> {
     const sid = sessionsStore().activeSessionId;
@@ -142,8 +144,8 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
     load: workspaceBoot.load,
     loadMoreSessions: sessionListStore().loadMoreSessions,
     loadAllSessions: sessionListStore().loadAllSessions,
-    ensureFlatSessions: sessionListStore().ensureFlatSessions,
-    loadMoreFlatSessions: sessionListStore().loadMoreFlatSessions,
+    ensureFlatSessions,
+    loadMoreFlatSessions,
     ensureDoneSessions: sessionListStore().ensureDoneSessions,
     loadMoreDoneSessions: sessionListStore().loadMoreDoneSessions,
     createPromptEnvelope: promptPipeline.createPromptEnvelope,
