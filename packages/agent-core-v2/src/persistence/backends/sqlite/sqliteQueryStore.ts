@@ -1301,19 +1301,24 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
       const rowLimit = compiled.residual === undefined ? target : Number.MAX_SAFE_INTEGER;
       const sql = `
         WITH filtered AS (
-          SELECT *, ${groupDirSql} AS group_dir, ${groupKeySql} AS group_key
+          SELECT rowid AS row_id, id, updated_at, ${groupKeySql} AS group_key
           FROM ${sessionTableSql(compiled)}${where}
         ),
         grouped AS (
-          SELECT *,
+          SELECT row_id, id, updated_at, group_key,
             MAX(updated_at) OVER (PARTITION BY group_key) AS group_latest_at,
             COUNT(*) OVER (PARTITION BY group_key) AS group_total,
             COUNT(*) OVER () AS total_count
           FROM filtered
+        ),
+        page AS (
+          SELECT * FROM grouped${cursorWhere}
+          ORDER BY group_latest_at DESC, group_key ASC, updated_at DESC, id ASC
+          LIMIT ?
         )
-        SELECT * FROM grouped${cursorWhere}
-        ORDER BY group_latest_at DESC, group_key ASC, updated_at DESC, id ASC
-        LIMIT ?
+        SELECT session_summary.*, page.group_key, page.group_latest_at, page.group_total, page.total_count
+        FROM page JOIN session_summary ON session_summary.rowid = page.row_id
+        ORDER BY page.group_latest_at DESC, page.group_key ASC, page.updated_at DESC, page.id ASC
       `;
       const rows = db
         .prepare(sql)

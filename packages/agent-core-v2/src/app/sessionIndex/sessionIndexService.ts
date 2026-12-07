@@ -27,6 +27,7 @@ import { normalizeSessionDirs } from '#/session/workspaceContext/workspaceRoots'
 import {
   decodeGroupCursor,
   encodeGroupCursor,
+  InvalidGroupCursorError,
   IQueryStore,
   QueryStoreVersionMismatchError,
   type Checkpoint,
@@ -749,6 +750,7 @@ export class FileSessionIndex implements ISessionIndex {
     try {
       return await op(manifest.seq);
     } catch (error) {
+      if (error instanceof InvalidGroupCursorError) throw error;
       if (error instanceof QueryStoreVersionMismatchError) {
         this.markSchemaMismatch('session index schema is newer than this version', error);
       } else {

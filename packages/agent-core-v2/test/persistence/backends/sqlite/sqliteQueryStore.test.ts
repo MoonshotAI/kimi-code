@@ -733,7 +733,7 @@ setTimeout(() => { db.exec('COMMIT'); db.close(); }, 50);
       })),
     );
 
-    const p1 = await store.pageByGroup<{ id: string }>(SESSION_COLLECTION, {
+    const p1 = await store.pageByGroup<{ id: string; cwd?: string; updatedAt: number }>(SESSION_COLLECTION, {
       groupBy: 'cwd',
       groupFallback: 'workspaceId',
       limit: 2,
@@ -741,6 +741,10 @@ setTimeout(() => { db.exec('COMMIT'); db.close(); }, 50);
     expect(p1.items.map((row) => [row.value.id, row.groupKey, row.groupTotal])).toEqual([
       ['c1', 'c:/work/gamma', 2],
       ['c2', 'c:/work/gamma', 2],
+    ]);
+    expect(p1.items.map((row) => [row.value.cwd, row.value.updatedAt])).toEqual([
+      ['C:/Work/Gamma', 40],
+      ['c:/work/gamma', 15],
     ]);
     expect(p1.total).toBe(6);
     expect(p1.nextCursor).toBeDefined();

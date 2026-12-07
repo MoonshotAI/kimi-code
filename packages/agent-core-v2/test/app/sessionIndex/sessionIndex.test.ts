@@ -56,6 +56,7 @@ import { JsonAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDo
 import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import {
+  InvalidGroupCursorError,
   IQueryStore,
   type Checkpoint,
   type ColumnPageQuery,
@@ -1236,6 +1237,25 @@ describe('FileSessionIndex (read model)', () => {
     await mirror.drain();
     expect(await candidateIds()).toEqual(['cli-archived']);
     expect((await store.listByDirectory({ ...query, limit: 10 })).total).toBe(1);
+  });
+
+  it('listByDirectory rejects an invalid cursor without degrading the read model', async () => {
+    await seedSession('a1', { cwd: '/repo/alpha', updatedAt: 10, clientKind: 'cli', visibility: ['cli'] });
+    const store = build();
+    await store.prepare();
+    const query = { includeArchived: true, clientKinds: ['cli'], hiddenFrom: 'desktop', limit: 1 } as const;
+    expect(store.status().state).toBe('ready');
+
+    await expect(store.listByDirectory({ ...query, cursor: '%%%invalid' })).rejects.toBeInstanceOf(
+      InvalidGroupCursorError,
+    );
+    expect(store.status().state).toBe('ready');
+
+    mirror.record(summary('desk', { cwd: '/repo/desk', updatedAt: 20, clientKind: 'desktop', visibility: ['desktop', 'cli'] }));
+    await expect(store.listByDirectory({ ...query, cursor: '%%%invalid' })).rejects.toBeInstanceOf(
+      InvalidGroupCursorError,
+    );
+    expect(store.status().state).toBe('ready');
   });
 
   it('listByDirectory groups and paginates via SQLite and merges pending mirror entries without duplicates', async () => {
