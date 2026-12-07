@@ -28,6 +28,10 @@ export interface PrPreviewController {
   lastRollback: Ref<PrPreviewRollbackNotice | null>;
   busy: Ref<boolean>;
   progress: Ref<PrPreviewProgress | null>;
+  modalOpen: Ref<boolean>;
+  requestedPrInput: Ref<string | null>;
+  openModal: (prefill?: string) => void;
+  clearRequestedPrInput: () => void;
   refreshState: () => Promise<void>;
   start: (input: string) => Promise<PrPreviewStartResult>;
   cancel: () => Promise<void>;
@@ -51,6 +55,8 @@ export function createPrPreviewController(bridge: PrPreviewBridge | undefined): 
   const lastRollback = shallowRef<PrPreviewRollbackNotice | null>(null);
   const busy = ref(false);
   const progress = shallowRef<PrPreviewProgress | null>(null);
+  const modalOpen = ref(false);
+  const requestedPrInput = ref<string | null>(null);
 
   let unsubscribeProgress: (() => void) | null = null;
 
@@ -69,6 +75,17 @@ export function createPrPreviewController(bridge: PrPreviewBridge | undefined): 
       active.value = state.active;
       lastRollback.value = state.lastRollback;
     } catch {}
+  };
+
+  const openModal = (prefill?: string): void => {
+    if (prefill !== undefined) {
+      requestedPrInput.value = prefill;
+    }
+    modalOpen.value = true;
+  };
+
+  const clearRequestedPrInput = (): void => {
+    requestedPrInput.value = null;
   };
 
   const start = async (input: string): Promise<PrPreviewStartResult> => {
@@ -122,6 +139,10 @@ export function createPrPreviewController(bridge: PrPreviewBridge | undefined): 
     lastRollback,
     busy,
     progress,
+    modalOpen,
+    requestedPrInput,
+    openModal,
+    clearRequestedPrInput,
     refreshState,
     start,
     cancel,
