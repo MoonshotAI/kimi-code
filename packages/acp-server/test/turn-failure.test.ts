@@ -2,7 +2,15 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { ClientCapabilities, SessionNotification } from '@agentclientprotocol/sdk';
-import { mergeKimiConfig, writeKimiConfig, type KimiConfig } from '@moonshot-ai/testkit/fixtures';
+import {
+  getLiveSessionById,
+  IAgentLifecycleService,
+  IAgentLoopService,
+  MAIN_AGENT_ID,
+  type PromptWaitMode,
+  type PromptWaitOptions,
+} from '@moonshot-ai/agent-core-v2';
+import { deferred, gate, mergeKimiConfig, writeKimiConfig, type KimiConfig } from '@moonshot-ai/testkit/fixtures';
 import { agent, fakeModelConfig, finishWith, held, httpError, read, say } from '@moonshot-ai/testkit/model';
 import {
   homeFixtures,
@@ -216,6 +224,60 @@ test('streams the turn a blocking Stop hook continues between editor prompts', {
     expect(agentText(client, sessionId)).toBe(answer + continued);
     expect(model.requests('main')).toHaveLength(2);
     expect(model.requests('main')[1]?.userTextsSinceReply.join('\n')).toContain(reason);
+  });
+});
+
+test('keeps a blocking Stop hook continuation behind early chunks of a slow prompt launch', { timeout: 30_000 }, async ({ model, testHome }) => {
+  const answer = 'The parser reads tokens.';
+  const continued = 'I touched no files.';
+  const reason = 'Also list the files you touched.';
+  const decision = JSON.stringify({ hookSpecificOutput: { permissionDecision: 'deny', permissionDecisionReason: reason } });
+  const stopHook = `node -e "console.log(JSON.stringify(${decision.replaceAll('"', "'")}))"`;
+  model.script(say(answer), say(continued));
+
+  await inAcpSession({ model, testHome }, { hooks: [{ event: 'Stop', command: stopHook }] }, async (client, sessionId) => {
+    const live = getLiveSessionById(client.server.core.accessor, sessionId);
+    const loop = live?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)?.accessor.get(IAgentLoopService);
+    expect(loop).toBeDefined();
+    if (loop === undefined) return;
+    const originalWaitPrompt = loop.waitPrompt.bind(loop) as (
+      id: string,
+      mode: PromptWaitMode,
+      options?: PromptWaitOptions,
+    ) => Promise<unknown>;
+    const launchReached = deferred();
+    const releaseLaunch = gate();
+    let held = false;
+    const spy = vi.spyOn(loop, 'waitPrompt').mockImplementation(((
+      id: string,
+      mode: PromptWaitMode,
+      options?: PromptWaitOptions,
+    ) => {
+      if (held || mode !== 'launched') return originalWaitPrompt(id, mode, options);
+      held = true;
+      return (async () => {
+        const turn = await originalWaitPrompt(id, mode, options);
+        launchReached.resolve();
+        await releaseLaunch.wait();
+        return turn;
+      })();
+    }) as typeof loop.waitPrompt);
+
+    try {
+      const pending = promptAnswer(client, sessionId, 'Describe the parser.');
+      await launchReached.promise;
+      await vi.waitFor(() => {
+        expect(model.requests('main').map((request) => request.state)).toEqual(['finished', 'finished']);
+      });
+      releaseLaunch.open();
+      expect(await pending).toEqual({ result: { stopReason: 'end_turn' } });
+      await expect.poll(() => updatesOf(client, sessionId, 'usage_update')).toHaveLength(2);
+      expect(agentText(client, sessionId)).toBe(answer + continued);
+      expect(model.requests('main')[1]?.userTextsSinceReply.join('\n')).toContain(reason);
+    } finally {
+      releaseLaunch.open();
+      spy.mockRestore();
+    }
   });
 });
 
