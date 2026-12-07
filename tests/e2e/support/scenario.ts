@@ -1020,8 +1020,8 @@ function withinVerb(verb: Verb, title: string, given: ScenarioOptions): Scenario
   return { ...options, except: { ...Object.fromEntries(reasons), ...options.except } };
 }
 
-export function selfTestCase<const O extends ScenarioOptions>(options: O, run: ScenarioBody<RunsOn<O>>): SelfTestCase<Surface> {
-  return { ...options, run: run as unknown as ScenarioBody<Surface> };
+export function selfTestCase<const O extends ScenarioOptions, S extends Surface = Surface>(options: O, run: ScenarioBody<RunsOn<O>>): SelfTestCase<S> {
+  return { ...options, run: run as unknown as ScenarioBody<S> };
 }
 
 export function selfTest<V extends Verb>(verb: V, suite: SelfTestSuite<SurfacesOf<V>>): void {

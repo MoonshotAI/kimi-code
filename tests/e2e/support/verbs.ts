@@ -51,9 +51,12 @@ const NO_PAGE_TO_RELOAD = {
   acp: 'An editor shows the conversation in its own interface; there is no page of the agent to reload.',
   desktop: "Desktop reloads its window only from the Force Reload item of its native View menu, which the driver cannot reach.",
 };
-const PROJECTS_ON_THE_WEB = {
+const NO_PROJECT_LIST = {
   tui: 'The terminal UI works in the folder it was started in; it has no list of projects.',
   acp: 'An ACP editor opens its own folder; the agent keeps no list of projects for it.',
+};
+const PROJECTS_ON_THE_WEB = {
+  ...NO_PROJECT_LIST,
   desktop: 'Desktop adds a project through the native folder picker; E2E leaves native dialogs to the main process unit tests.',
 };
 const NO_RELOAD_OVER_ACP =
@@ -172,7 +175,7 @@ export const VERBS = {
   restoreSession: { on: ['desktop', 'web'], absentBecause: NO_ARCHIVE, checksInterface: false },
   expectSessions: { on: SURFACES, checksInterface: true },
   expectSessionBadge: { on: ['desktop', 'web'], absentBecause: NO_SESSION_BADGES, checksInterface: true },
-  removeWorkspace: { on: ['web'], absentBecause: PROJECTS_ON_THE_WEB, checksInterface: false },
+  removeWorkspace: { on: ['desktop', 'web'], absentBecause: NO_PROJECT_LIST, checksInterface: false },
   addWorkspace: { on: ['web'], absentBecause: PROJECTS_ON_THE_WEB, checksInterface: false },
   compact: { on: SURFACES, checksInterface: false },
   resize: { on: ['tui', 'web'], absentBecause: NO_WINDOW_TO_RESIZE, checksInterface: false },
