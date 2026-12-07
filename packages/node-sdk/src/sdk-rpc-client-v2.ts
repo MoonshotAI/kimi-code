@@ -142,10 +142,10 @@ import { historyEntryFromContext } from '@moonshot-ai/agent-core-v2/agent/loop/h
 import { agentTaskInfo } from '@moonshot-ai/agent-core-v2/agent/task/handler';
 import type { PromptPredictionCancelReason } from '@moonshot-ai/agent-core-v2/features/promptPrediction/promptPrediction';
 import { ITowerRateLimitService } from '@moonshot-ai/agent-core-v2/features/tower/towerRateLimit';
-import { readTowerStatusSummary } from '@moonshot-ai/agent-core-v2/features/tower/tools/status/statusReader';
+import { readTowerStatusSummary } from '@moonshot-ai/agent-core-v2/features/tower/sandbox/ops/statusReader';
 import { loadMcpServers } from '@moonshot-ai/agent-core-v2/app/mcpConfig/configLoader';
 import { IGitService } from '@moonshot-ai/agent-core-v2/app/git/git';
-import { IWorktreeService } from '@moonshot-ai/agent-core-v2/app/worktree/worktree';
+import { IWorktreeService } from '@moonshot-ai/agent-core-v2/features/worktree/app/worktree';
 import { fsSuggestRequestSchema } from '@moonshot-ai/agent-core-v2/project/projectFs/fs';
 import { ILogService } from '@moonshot-ai/agent-core-v2/_base/log/log';
 import { IAppendLogStore } from '@moonshot-ai/agent-core-v2/persistence/interface/appendLogStore';
@@ -272,7 +272,7 @@ import { createKlient } from '@moonshot-ai/klient/memory';
 import { assertKimiHostIdentity, createKimiDefaultHeaders } from '@moonshot-ai/kimi-code-oauth';
 import { RemoteEnvironmentProviderFactory } from '@moonshot-ai/agent-core-v2/remote';
 
-import type { FeedbackSubmitInput } from '@moonshot-ai/agent-core-v2/app/auth/feedback';
+import type { FeedbackSubmitInput } from '@moonshot-ai/agent-core-v2/features/feedback/feedback';
 import { KimiAuthFacade, type KimiAuthIdentityChange } from '#/auth';
 import { engineAuthConfigStore } from '#/v2/auth-config-store';
 import { ensureConfigFile, HookDefSchema } from '#/config/index';
@@ -404,7 +404,7 @@ import type {
   WorktreeListing,
   WorktreeRemovalCheck,
 } from '#/worktree';
-import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 
 export interface SDKRpcClientV2Options {
   readonly homeDir?: string;
@@ -539,6 +539,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       identity: this.identity,
       onRefresh: options.onOAuthRefresh,
       onIdentityChanged: (change) => notifyIdentityChanged(change),
+      telemetry: this.telemetry,
     });
 
     const identity = assertKimiHostIdentity(this.identity);

@@ -6,8 +6,6 @@ import {
   skillActivationHasPill,
   skillActivationsBubbleText,
   skillActivationsEditText,
-  skillActivationsMatchText,
-  skillActivationsMissingPills,
   skillSnapshotWithVariantPaths,
 } from '../../../src/features/mention/skillActivation';
 import { createComposerSnapshot, composerSnapshotDocument, docToText, serializeMention, textToDoc } from '../../../src/model';
@@ -79,36 +77,6 @@ describe('skillActivationEditText', () => {
   });
 });
 
-describe('skillActivationsMissingPills', () => {
-  const ACTS = [{ name: 'deploy' }, { name: 'review' }];
-
-  it('empty when every activation has a pill in the text', () => {
-    const text = '[deploy](kimi-code://skill/deploy) then [review](kimi-code://skill/review)';
-    expect(skillActivationsMissingPills(ACTS, text)).toEqual([]);
-  });
-
-  it('lists the activations the text does not name (CLI/TUI token text)', () => {
-    expect(skillActivationsMissingPills(ACTS, '[deploy](kimi-code://skill/deploy) then review')).toEqual([
-      { name: 'review' },
-    ]);
-    expect(skillActivationsMissingPills(ACTS, 'plain text')).toEqual(ACTS);
-  });
-
-  it('respects multiplicity: two activations of one skill need two pills', () => {
-    const dupes = [{ name: 'deploy' }, { name: 'deploy' }];
-    expect(skillActivationsMissingPills(dupes, '[deploy](kimi-code://skill/deploy) x')).toEqual([
-      { name: 'deploy' },
-    ]);
-    expect(skillActivationsMissingPills(dupes, '[deploy](kimi-code://skill/deploy) [deploy](kimi-code://skill/deploy)')).toEqual([]);
-  });
-
-  it('a pill for a different skill does not count', () => {
-    expect(
-      skillActivationsMissingPills(ACTS, '[release](kimi-code://skill/release) go'),
-    ).toEqual(ACTS);
-  });
-});
-
 describe('same-name skill variants', () => {
   const primary = {
     name: 'deploy',
@@ -124,8 +92,6 @@ describe('same-name skill variants', () => {
   const text = `${primaryPill} then ${secondaryPill}`;
 
   it('matches and restores activations by name and path', () => {
-    expect(skillActivationsMissingPills(acts, text)).toEqual([]);
-    expect(skillActivationsMatchText(acts, text)).toBe(true);
     expect(skillActivationsEditText(acts, text, { revivePill: true })).toBe(text);
     expect(skillActivationsBubbleText(acts, text)).toBe(text);
   });
@@ -164,8 +130,6 @@ describe('same-name skill variants', () => {
     const legacy = '[deploy](kimi-code://skill/deploy)';
     const text = `${legacy} then ${secondaryPill}`;
 
-    expect(skillActivationsMissingPills(acts, text)).toEqual([]);
-    expect(skillActivationsMatchText(acts, text)).toBe(true);
     expect(skillActivationsBubbleText(acts, text)).toBe(text);
     expect(skillActivationsEditText(acts, text, { revivePill: true })).toBe(
       `${primaryPill} then ${secondaryPill}`,
@@ -321,13 +285,6 @@ describe('skillActivationsEditText', () => {
     const twoPills = '[deploy](kimi-code://skill/deploy) x [deploy](kimi-code://skill/deploy)';
     expect(skillActivationsEditText(foreignDupes, twoPills, { revivePill: true })).toBeNull();
     expect(canUndoSkillActivations(foreignDupes, twoPills, { revivePill: true })).toBe(false);
-  });
-
-  it('respects multiplicity in the exact-match gate (two same-skill activations need two pills)', () => {
-    const dupes = [{ name: 'deploy' }, { name: 'deploy' }];
-    const two = '[deploy](kimi-code://skill/deploy) x [deploy](kimi-code://skill/deploy)';
-    expect(skillActivationsMatchText(dupes, two)).toBe(true);
-    expect(skillActivationsMatchText(dupes, '[deploy](kimi-code://skill/deploy) x')).toBe(false);
   });
 });
 

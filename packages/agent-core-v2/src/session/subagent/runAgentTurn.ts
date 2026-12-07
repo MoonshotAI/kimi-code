@@ -1,4 +1,4 @@
-import { APIProviderRateLimitError, isProviderRateLimitError } from '#/provider-catalog/errors';
+import { APIProviderRateLimitError, isProviderRateLimitError } from '#/features/providerCatalog/catalog/errors';
 
 import { userCancellationReason } from '#/_base/utils/abort';
 import type { IDisposable } from '#/_base/di/lifecycle';
@@ -17,7 +17,7 @@ import {
 } from '#/agent/loop/loop';
 import { CoreLoopEvent, onCoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { agentContextOf } from '#/agent/scopeContext/scopeContext';
-import { ISessionUsageService } from '#/session/usage/sessionUsage';
+import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 
 import type { AgentRunCompletion, AgentRunHandle, AgentRunRequest } from './subagent';
 

@@ -3,6 +3,11 @@ name: E2E
 # Every push to main runs the suite. A pull request runs it only when it is
 # ready for review and either carries the e2e label or changes the suite
 # itself, so the shared runner pool is not spent on every push of every PR.
+# A change to testkit counts as a change to the suite, unless it only touches
+# testkit's Vitest preset, its own tests or its docs, which the suite never
+# loads: scripts/checks/e2e-boundary.mjs lets it import only testkit's model
+# and fixtures, and packages/testkit/test/boundaries.test.ts keeps every other
+# testkit module off the preset. A renamed file counts under its old path too.
 # The Windows jobs run on those pull requests, on manual runs and every night,
 # not on pushes to main, so each merge does not take another ten runners.
 # The macOS jobs run every night, on manual runs with the macos input and on
@@ -30,6 +35,11 @@ name: E2E
 # same. A manual run given notify_run_id skips the suite and posts a card
 # marked as a test about that earlier run, which checks the webhook, the
 # signature and the card in a minute.
+# The engine-random job runs only every night and on manual runs, never on
+# pushes or pull requests. It needs no E2E build: it runs the engine's random
+# operation sequences on each protocol for twenty minutes, from seeds the run
+# number picks, shrinks the first failure it finds and replays it three times.
+# Its failures reach the same Feishu card as the surface jobs.
 on:
   workflow_dispatch:
     inputs:
@@ -107,12 +117,13 @@ jobs:
             echo "run=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          files=$(gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" --jq '.[].filename')
-          if grep -qE '^(tests/e2e/|packages/testkit/|\.github/workflows/e2e\.yml$)' <<<"$files"; then
+          files=$(gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" --jq '.[] | .filename, (.previous_filename // empty)')
+          suite_files=$(grep -vE '^packages/testkit/(src/vitest/|test/|test-fixtures/|docs/|[^/]+\.md$|vitest\.config\.ts$)' <<<"$files" || true)
+          if grep -qE '^(tests/e2e/|packages/testkit/|\.github/workflows/e2e\.yml$)' <<<"$suite_files"; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "E2E skipped: this pull request does not change the E2E suite. Add the \`e2e\` label to run it, or \`e2e-macos\` to run it on macOS as well." >> "$GITHUB_STEP_SUMMARY"
+            echo "E2E skipped: this pull request does not change the E2E suite or the parts of testkit it loads. Add the \`e2e\` label to run it, or \`e2e-macos\` to run it on macOS as well." >> "$GITHUB_STEP_SUMMARY"
           fi
 
   build:
@@ -256,6 +267,8 @@ jobs:
     name: Desktop (optional, ${{ matrix.shard }}/4)
     needs: build
     runs-on: ubuntu-latest
+    env:
+      E2E_DESKTOP_SOFTWARE_RENDERING: '1'
     timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify) && 40 || 20 }}
     strategy:
       fail-fast: false
@@ -511,9 +524,41 @@ jobs:
           path: ${{ runner.temp }}/e2e-results.json
           retention-days: 7
 
+  engine-random:
+    name: Engine random sequences
+    needs: gate
+    if: ${{ needs.gate.outputs.run == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Run random operation sequences on each protocol for twenty minutes
+        run: >-
+          pnpm exec vitest run --maxWorkers=4
+          packages/agent-core-v2/test/integration/conversation/randomSequences/kimi.test.ts
+          packages/agent-core-v2/test/integration/conversation/randomSequences/anthropic.test.ts
+          packages/agent-core-v2/test/integration/conversation/randomSequences/openai.test.ts
+          packages/agent-core-v2/test/integration/conversation/randomSequences/google.test.ts
+        env:
+          RANDOM_SEQUENCES_RUN: ${{ github.run_number }}
+          RANDOM_SEQUENCES_MINUTES: '20'
+          RANDOM_SEQUENCES_RESULTS: ${{ runner.temp }}/e2e-results
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: e2e-results-engine-random
+          path: ${{ runner.temp }}/e2e-results/
+          retention-days: 7
+
   notify:
     name: Notify Feishu about nightly failures
-    needs: [gate, build, tui, acp, desktop, web, windows, macos]
+    needs: [gate, build, tui, acp, desktop, web, windows, macos, engine-random]
     if: ${{ always() && (github.event_name == 'schedule' || inputs.notify || inputs.notify_run_id != '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

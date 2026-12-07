@@ -439,7 +439,6 @@ describe('SDKRpcClientV2.listSessionsPage', () => {
       expect(pagedIds).toEqual(full.map((item) => item.id));
     } finally {
       await client.close();
-      vi.unstubAllEnvs();
     }
   });
 
@@ -459,7 +458,6 @@ describe('SDKRpcClientV2.listSessionsPage', () => {
       ).resolves.toEqual({ items: [], nextCursor: undefined });
     } finally {
       await client.close();
-      vi.unstubAllEnvs();
     }
   });
 
@@ -502,7 +500,6 @@ describe('SDKRpcClientV2.listSessionsPage', () => {
       await client.close();
       await drainSessionIndexMirror();
       await drainQueryStoreDisposals();
-      vi.unstubAllEnvs();
     }
   });
 });
@@ -529,7 +526,6 @@ describe('SDKRpcClientV2 session index read model', () => {
       expect(existsSync(join(homeDir, 'cache', 'session-index-v1.sqlite'))).toBe(false);
     } finally {
       await client.close();
-      vi.unstubAllEnvs();
     }
   });
 
@@ -561,7 +557,6 @@ describe('SDKRpcClientV2 session index read model', () => {
       await client.close();
       await drainSessionIndexMirror();
       await drainQueryStoreDisposals();
-      vi.unstubAllEnvs();
     }
   });
 });

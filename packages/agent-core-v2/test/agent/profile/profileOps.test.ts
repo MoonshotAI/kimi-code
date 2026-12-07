@@ -31,8 +31,8 @@ import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalo
 import { ISessionSnapshotService } from '#/session/sessionSnapshot/sessionSnapshot';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
-import { IProviderDiscoveryService } from '#/app/kosongConfig/discovery';
-import { type Model } from '#/provider-catalog/model/catalog';
+import { IProviderDiscoveryService } from '#/features/providerCatalog/config/discovery';
+import { type Model } from '#/features/providerCatalog/catalog/model/catalog';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
@@ -67,7 +67,7 @@ import {
 import {
   IProviderCatalogService,
   ProviderCatalogService,
-} from '#/provider-catalog/providerCatalogService';
+} from '#/features/providerCatalog/catalog/providerCatalogService';
 
 const SCOPE = 'wire';
 const KEY = 'profile-test';

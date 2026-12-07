@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const memStorage = new Map<string, string>();
-vi.stubGlobal('localStorage', {
-  getItem: (key: string) => memStorage.get(key) ?? null,
-  setItem: (key: string, value: string) => void memStorage.set(key, value),
-  removeItem: (key: string) => void memStorage.delete(key),
-  clear: () => memStorage.clear(),
+beforeEach(() => {
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => memStorage.get(key) ?? null,
+    setItem: (key: string, value: string) => void memStorage.set(key, value),
+    removeItem: (key: string) => void memStorage.delete(key),
+    clear: () => memStorage.clear(),
+  });
 });
 
 import { setServerHostProfile, useSessionMentions } from '@moonshot-ai/app-core/composables';

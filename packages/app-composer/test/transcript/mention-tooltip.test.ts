@@ -1,12 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
   consumeSelectedMediaEscape,
   formatAttachmentSize,
-  isBubbleInternalScroll,
   isPointInTooltipHoverRegion,
-  isSameTooltipPill,
   mediaProgressRingDash,
   pillAttachment,
+  tooltipPillIdentity,
 } from '../../src/transcript/mentionTooltipUtils';
 
 function pill(dataset: Record<string, string>): HTMLElement {
@@ -59,38 +58,6 @@ describe('pillAttachment (data-attribute readback)', () => {
   });
 });
 
-describe('isBubbleInternalScroll', () => {
-  class FakeNode {}
-  const inner = new FakeNode();
-  const outer = new FakeNode();
-  const bubble = { contains: (target: unknown) => target === inner } as unknown as HTMLElement;
-  let savedNode: unknown;
-
-  beforeEach(() => {
-    savedNode = (globalThis as { Node?: unknown }).Node;
-    (globalThis as { Node?: unknown }).Node = FakeNode;
-  });
-  afterEach(() => {
-    (globalThis as { Node?: unknown }).Node = savedNode;
-  });
-
-  it('returns true for a target inside the bubble', () => {
-    expect(isBubbleInternalScroll(bubble, inner as unknown as EventTarget)).toBe(true);
-  });
-
-  it('returns false for an outside target or a missing bubble', () => {
-    expect(isBubbleInternalScroll(bubble, outer as unknown as EventTarget)).toBe(false);
-    expect(isBubbleInternalScroll(null, inner as unknown as EventTarget)).toBe(false);
-    expect(isBubbleInternalScroll(bubble, null)).toBe(false);
-  });
-
-  it('handles a non-Node target without throwing', () => {
-    const windowLike = { id: 'window' } as unknown as EventTarget;
-    expect(() => isBubbleInternalScroll(bubble, windowLike)).not.toThrow();
-    expect(isBubbleInternalScroll(bubble, windowLike)).toBe(false);
-  });
-});
-
 describe('mediaProgressRingDash', () => {
   it('draws pct of the r=6.5 circumference as the dash, the rest as the gap', () => {
     expect(mediaProgressRingDash(0)).toBe('0.0 40.84');
@@ -129,7 +96,7 @@ describe('isPointInTooltipHoverRegion', () => {
   });
 });
 
-describe('isSameTooltipPill', () => {
+describe('tooltipPillIdentity', () => {
   function attachmentPill(
     dataset: Record<string, string>,
     owner: { turnId?: string; editor?: HTMLElement } = { turnId: 'turn-1' },
@@ -158,7 +125,8 @@ describe('isSameTooltipPill', () => {
       attachmentName: 'shot.png',
       attachmentFileId: 'f_img',
     });
-    expect(isSameTooltipPill(first, replacement)).toBe(true);
+    expect(tooltipPillIdentity(first)).not.toBeNull();
+    expect(tooltipPillIdentity(replacement)).toBe(tooltipPillIdentity(first));
   });
 
   it('does not conflate two messages whose media both use the local m1 index', () => {
@@ -174,24 +142,21 @@ describe('isSameTooltipPill', () => {
       attachmentName: 'shot.png',
       attachmentFileId: 'f_second',
     }, { turnId: 'turn-2' });
-    expect(isSameTooltipPill(first, other)).toBe(false);
+    expect(tooltipPillIdentity(other)).not.toBe(tooltipPillIdentity(first));
   });
 
   it('scopes composer attachment ids to the concrete editor instance', () => {
     const editor = {} as HTMLElement;
     const attrs = { attachmentId: 'same0001', attachmentKind: 'video', attachmentName: 'demo.mp4' };
-    expect(isSameTooltipPill(attachmentPill(attrs, { editor }), attachmentPill(attrs, { editor }))).toBe(true);
-    expect(
-      isSameTooltipPill(
-        attachmentPill(attrs, { editor }),
-        attachmentPill(attrs, { editor: {} as HTMLElement }),
-      ),
-    ).toBe(false);
+    const anchored = tooltipPillIdentity(attachmentPill(attrs, { editor }));
+    expect(anchored).not.toBeNull();
+    expect(tooltipPillIdentity(attachmentPill(attrs, { editor }))).toBe(anchored);
+    expect(tooltipPillIdentity(attachmentPill(attrs, { editor: {} as HTMLElement }))).not.toBe(anchored);
   });
 
   it('refuses to reanchor media whose owner cannot be proven', () => {
     const attrs = { attachmentId: 'm1', attachmentKind: 'image', attachmentName: 'shot.png' };
-    expect(isSameTooltipPill(attachmentPill(attrs, {}), attachmentPill(attrs, {}))).toBe(false);
+    expect(tooltipPillIdentity(attachmentPill(attrs, {}))).toBeNull();
   });
 });
 

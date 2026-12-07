@@ -9,7 +9,6 @@ import {
   composerSchema,
   parseAttachmentLinks,
   reviveQuoteBlockLinks,
-  serializeAttachment,
   serializeClipboardSlice,
   splitQuoteBlocks,
   textToDoc,
@@ -23,7 +22,6 @@ import {
   serializableAttachmentEntry,
   type AttachmentEntry,
 } from './entry';
-import { attachmentRegistryKey, type AttachmentRegistryCommand } from './registry';
 import {
   activateAttachmentStep,
   attachmentInventoryKey,
@@ -162,7 +160,7 @@ export function remapSliceAttachments(
 export function buildAttachmentClipboardPaste(
   state: EditorState,
   json: string,
-  resources?: {
+  resources: {
     entries: readonly AttachmentEntry[];
     upsert: (entry: AttachmentEntry) => void;
     referenceName?: (entry: AttachmentEntry) => string;
@@ -170,11 +168,9 @@ export function buildAttachmentClipboardPaste(
 ): Transaction | null {
   const payload = parseComposerClipboardPayload(json);
   if (!payload) return null;
-  const current = resources === undefined
-    ? [...(attachmentRegistryKey.getState(state)?.values() ?? [])]
-    : [...resources.entries];
+  const current = [...resources.entries];
   const { entries, attIdRemap } = mergePastedEntries(current, payload.attachments);
-  let slice = remapSliceAttachments(payload.slice, attIdRemap, entries, resources?.referenceName);
+  let slice = remapSliceAttachments(payload.slice, attIdRemap, entries, resources.referenceName);
   const browser = browserReferenceKey.getState(state);
   const captures: BrowserCapture[] = [];
   const references: BrowserReference[] = [];
@@ -219,12 +215,7 @@ export function buildAttachmentClipboardPaste(
   if (captures.length > 0) tr.setMeta(browserReferenceKey, { captures });
   const currentIds = new Set(current.map((entry) => entry.attId));
   const added = entries.filter((entry) => !currentIds.has(entry.attId));
-  if (resources === undefined) {
-    const commands: AttachmentRegistryCommand[] = added.map((entry) => ({ type: 'upsert', entry }));
-    if (commands.length > 0) tr.setMeta(attachmentRegistryKey, commands);
-  } else {
-    for (const entry of added) resources.upsert(entry);
-  }
+  for (const entry of added) resources.upsert(entry);
   const inventory = attachmentInventoryKey.getState(state);
   if (inventory !== undefined) {
     const referenced = sliceAttachmentAttIds(slice);
@@ -333,30 +324,6 @@ export function resolveComposerClipboardMime(content: string): string | undefine
 
 export function clearComposerFlavorVault(): void {
   flavorVault.clear();
-}
-
-export function remintAttachmentLinkIds(text: string): { text: string; attIdRemap: Record<string, string> } {
-  const matches = parseAttachmentLinks(text);
-  if (matches.length === 0) return { text, attIdRemap: {} };
-  const remap = new Map<string, string>();
-  const taken = new Set<string>();
-  let out = '';
-  let cursor = 0;
-  for (const match of matches) {
-    out += text.slice(cursor, match.start);
-    cursor = match.end;
-    let minted = remap.get(match.attrs.attId);
-    if (minted === undefined) {
-      do {
-        minted = newAttId();
-      } while (taken.has(minted));
-      taken.add(minted);
-      remap.set(match.attrs.attId, minted);
-    }
-    out += serializeAttachment({ ...match.attrs, attId: minted });
-  }
-  out += text.slice(cursor);
-  return { text: out, attIdRemap: Object.fromEntries(remap) };
 }
 
 export function messageCopyEntryFor<T extends { kind: string; name?: string; fileId?: string; sessionId?: string; size?: number; mediaType?: string; mediaOrdinal?: number }>(

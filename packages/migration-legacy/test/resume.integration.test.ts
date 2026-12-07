@@ -1,11 +1,26 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { encodeWorkDirKey } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
-import { reduceContextTranscript, type ContextMessage } from '@moonshot-ai/agent-core-v2';
+import { TestInstantiationService } from '@moonshot-ai/agent-core-v2/_base/di/test';
+import { ILogService } from '@moonshot-ai/agent-core-v2/_base/log/log';
+import { IAgentBlobService } from '@moonshot-ai/agent-core-v2/agent/blob/agentBlobService';
+import type { ContextMessage } from '@moonshot-ai/agent-core-v2/agent/contextMemory/types';
+import { contextFromHistoryEntry } from '@moonshot-ai/agent-core-v2/agent/loop/history';
+import { restoreLoopJournal } from '@moonshot-ai/agent-core-v2/agent/loop/journal';
+import { IAgentScopeContext, makeAgentScopeContext } from '@moonshot-ai/agent-core-v2/agent/scopeContext/scopeContext';
+import { ITelemetryService, noopTelemetryService } from '@moonshot-ai/agent-core-v2/app/telemetry/telemetry';
+import { InMemorySessionLockService } from '@moonshot-ai/agent-core-v2/persistence/backends/memory/sessionLockService';
+import { AppendLogStore } from '@moonshot-ai/agent-core-v2/persistence/backends/node-fs/appendLogStore';
+import { FileStorageService } from '@moonshot-ai/agent-core-v2/persistence/backends/node-fs/fileStorageService';
+import { IAppendLogStore } from '@moonshot-ai/agent-core-v2/persistence/interface/appendLogStore';
+import { ISessionLockService } from '@moonshot-ai/agent-core-v2/persistence/interface/sessionLock';
+import { IFileSystemStorageService } from '@moonshot-ai/agent-core-v2/persistence/interface/storage';
+import { ISessionContext, makeSessionContext } from '@moonshot-ai/agent-core-v2/session/sessionContext/sessionContext';
+import { WireService } from '@moonshot-ai/agent-core-v2/wire/wireService';
 
 import { migrateOneSession, type MigrateOneResult } from '../src/sessions/migrate-one.js';
 import { importedSessionDir, writeImportedSession } from '../src/imported-session.js';
@@ -42,6 +57,63 @@ async function migrateFixture(
   });
   expect(result.outcome).toBe('migrated');
   return result as Extract<MigrateOneResult, { outcome: 'migrated' }>;
+}
+
+async function restoreSession(sessionDir: string) {
+  const ix = new TestInstantiationService();
+  const sessionScope = relative(targetHome, sessionDir).split(sep).join('/');
+  const logger: ILogService = {
+    _serviceBrand: undefined,
+    level: 'off',
+    error: () => {},
+    warn: () => {},
+    info: () => {},
+    debug: () => {},
+    child: () => logger,
+    setLevel: () => {},
+    flush: async () => {},
+  };
+  ix.stub(ILogService, logger);
+  ix.stub(IFileSystemStorageService, new FileStorageService(targetHome));
+  ix.stub(IAgentScopeContext, makeAgentScopeContext({ agentId: 'main', agentScope: `${sessionScope}/agents/main` }));
+  ix.stub(IAgentBlobService, {
+    offloadParts: async (parts) => parts,
+    loadParts: async (parts) => parts,
+    isBlobRef: () => false,
+  });
+  ix.stub(ITelemetryService, noopTelemetryService);
+  ix.stub(ISessionLockService, new InMemorySessionLockService());
+  ix.stub(ISessionContext, makeSessionContext({
+    sessionId: basename(sessionDir),
+    workspaceId: basename(dirname(sessionDir)),
+    sessionDir,
+    sessionScope,
+    cwd: WORK_DIR,
+  }));
+  const log = ix.createInstance(AppendLogStore);
+  ix.stub(IAppendLogStore, log);
+  const wire = ix.createInstance(WireService);
+  try {
+    await wire.readRestoreChains();
+    return restoreLoopJournal(wire.readLoopChain().map(({ record }) => record));
+  } finally {
+    wire.dispose();
+    await log.close();
+    ix.dispose();
+  }
+}
+
+function importedMessageShape(message: ContextMessage) {
+  const { usage: _usage, llmTiming: _llmTiming, ...rest } = message;
+  return {
+    ...rest,
+    toolCalls: message.role === 'assistant'
+      ? message.toolCalls.map(({ name, arguments: args, ...call }) => ({
+          ...call,
+          function: { name, arguments: args },
+        }))
+      : [],
+  };
 }
 
 describe('migrated session is discoverable by agent-core-v2', () => {
@@ -104,7 +176,7 @@ describe('migrated session is discoverable by agent-core-v2', () => {
     expect(wire).toContain('汇报结论');
   });
 
-  it('turn structure survives a v2 context-transcript round trip and opens one turn per prompt', async () => {
+  it('turn structure survives v2 session recovery and opens one turn per prompt', async () => {
     const result = await migrateFixture('turn-structure', 'with-tool-calls');
 
     const wire = await readFile(join(result.targetDir, 'agents', 'main', 'wire.jsonl'), 'utf-8');
@@ -113,7 +185,8 @@ describe('migrated session is discoverable by agent-core-v2', () => {
       .filter((l) => l.length > 0)
       .map((l) => JSON.parse(l) as { type: string; [key: string]: unknown });
 
-    const transcript = reduceContextTranscript(records);
+    const restored = await restoreSession(result.targetDir);
+    const restoredMessages = restored.input.messages!.map((message) => contextFromHistoryEntry(message));
     const imported = records
       .filter((r) => r.type === 'context.append_message')
       .map((r) => r['message']);
@@ -129,11 +202,12 @@ describe('migrated session is discoverable by agent-core-v2', () => {
         } = m as Record<string, unknown>;
         return rest;
       });
-    expect(stripDisplays([...transcript.entries])).toEqual(stripDisplays(imported));
+    expect(stripDisplays(restoredMessages.map(importedMessageShape))).toEqual(stripDisplays(imported));
 
     const promptCount = records.filter((r) => r.type === 'turn.prompt').length;
-    expect(promptCount).toBe(openedTurns(transcript.entries));
+    expect(promptCount).toBe(openedTurns(restoredMessages));
     expect(promptCount).toBeGreaterThan(0);
+    expect(restored.input.nextTurnId).toBe(promptCount);
 
     const endedTurnIds = records
       .filter((r) => r.type === 'turn.ended')
@@ -194,10 +268,12 @@ describe('imported external session is discoverable by agent-core-v2', () => {
       .split('\n')
       .filter((l) => l.length > 0)
       .map((l) => JSON.parse(l) as { type: string; [key: string]: unknown });
-    const transcript = reduceContextTranscript(records);
-    expect([...transcript.entries]).toEqual(messages.map((message) => ({ ...message, toolCalls: [] })));
+    const restored = await restoreSession(sessionDir);
+    const restoredMessages = restored.input.messages!.map((message) => contextFromHistoryEntry(message));
+    expect(restoredMessages.map(importedMessageShape)).toEqual(messages.map((message) => ({ ...message, toolCalls: [] })));
     const promptCount = records.filter((r) => r.type === 'turn.prompt').length;
     expect(promptCount).toBe(3);
-    expect(openedTurns(transcript.entries)).toBe(promptCount);
+    expect(openedTurns(restoredMessages)).toBe(promptCount);
+    expect(restored.input.nextTurnId).toBe(promptCount);
   });
 });

@@ -2,14 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { codeFences, splitDiffFences } from './codeFences';
 import { imageSources, rewriteImageSources } from './imageSources';
 import { findFilePathLinks, isRelativeLinkCandidate } from './filePathLinks';
-import { createInlineMathMatcher, matchInlineMath } from './inlineMath';
+import { createInlineMathMatcher } from './inlineMath';
 import { markdownRenderPlan } from './markdownPerformance';
 
 describe('bounded text scanning', () => {
   it.each([24, 100_000])('handles ambiguous comma-separated amounts (%i)', (count) => {
     const content = '1,'.repeat(count) + '1!';
     const started = performance.now();
-    expect(matchInlineMath(`1$${content}$`, 1)?.content).toBe(content);
+    expect(createInlineMathMatcher(`1$${content}$`)(1)?.content).toBe(content);
     expect(performance.now() - started).toBeLessThan(2_000);
   });
 

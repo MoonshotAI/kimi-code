@@ -2,7 +2,7 @@ import { registerEvent2Class } from '#/app/event/event2';
 import type { IEventBus } from '#/app/event/eventBus';
 import type { IDisposable } from '#/_base/di/lifecycle';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
-import type { AgentLLMRequestSource } from '#/agent/usage/usage';
+import type { AgentLLMRequestSource } from '#/features/usage/agent/usage';
 import { onCoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { TurnEnded, TurnPrompt } from '#/agent/loop/turnOps';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';

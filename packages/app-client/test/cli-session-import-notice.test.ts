@@ -18,12 +18,6 @@ import {
 import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 
 const memStorage = new Map<string, string>();
-vi.stubGlobal('localStorage', {
-  getItem: (key: string) => memStorage.get(key) ?? null,
-  setItem: (key: string, value: string) => void memStorage.set(key, value),
-  removeItem: (key: string) => void memStorage.delete(key),
-  clear: () => memStorage.clear(),
-});
 
 const NOTICE_TITLE = 'Kimi Code CLI 新建的会话默认不在桌面端显示';
 
@@ -34,6 +28,12 @@ describe('useCliSessionImportNotice', () => {
 
   beforeEach(() => {
     memStorage.clear();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => memStorage.get(key) ?? null,
+      setItem: (key: string, value: string) => void memStorage.set(key, value),
+      removeItem: (key: string) => void memStorage.delete(key),
+      clear: () => memStorage.clear(),
+    });
     uiPreferences.bind('http://127.0.0.1:58627');
     confirmDialog.settle(false);
     vi.stubGlobal('kimiDesktop', {});
@@ -46,13 +46,6 @@ describe('useCliSessionImportNotice', () => {
     host?.remove();
     host = undefined;
     resetClientApi();
-    vi.unstubAllGlobals();
-    vi.stubGlobal('localStorage', {
-      getItem: (key: string) => memStorage.get(key) ?? null,
-      setItem: (key: string, value: string) => void memStorage.set(key, value),
-      removeItem: (key: string) => void memStorage.delete(key),
-      clear: () => memStorage.clear(),
-    });
   });
 
   async function flushMicrotasks(): Promise<void> {

@@ -68,7 +68,7 @@ import { toWireQuestion } from '../../../protocol/question-wire';
 import type { AgentFeedMessage } from '../../../protocol/ws-agent';
 import type { TaskEventMessage, TaskListMessage } from '../../../protocol/ws-task';
 import { toConfigResponse } from '../../../routes/config';
-import { resolveSessionFacts, toWireSession, type SessionFacts, type SessionWireFields } from '../../../routes/sessions';
+import { CLOSED_SESSION_FACTS, resolveSessionFacts, toWireSession, type SessionFacts, type SessionWireFields } from '../../../routes/sessions';
 import type { SessionWorktreeService } from '../../../services/worktrees/sessionWorktreeService';
 import { toWireWorkspace } from '../../../routes/workspaces';
 import type { ConversationEvent, ConversationFeed } from '../../../services/conversation/conversationFeed';
@@ -644,6 +644,7 @@ export class SessionEventBroadcaster {
               archived: meta.archived,
               archivedAt: meta.archivedAt,
               custom: meta.custom,
+              lastTurnReason: meta.lastTurnReason,
               clientKind: meta.clientKind,
               visibility: meta.visibility,
             };
@@ -663,7 +664,7 @@ export class SessionEventBroadcaster {
       session = toWireSession(
         { ...summary, workspaceRoot },
         cwd,
-        factsOverride ?? resolveSessionFacts(this.opts.core, sessionId),
+        factsOverride ?? (change === 'archived' ? CLOSED_SESSION_FACTS : resolveSessionFacts(this.opts.core, sessionId)),
       );
     }
     if (change === 'archived') {

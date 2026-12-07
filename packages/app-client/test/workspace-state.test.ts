@@ -29,13 +29,14 @@ import { goalStore } from '../src/stores/goal';
 import { tasksStore } from '../src/stores/tasks';
 import { configStore } from '../src/stores/config';
 import { warningsStore } from '../src/stores/warnings';
-import { setWorkspacesHooks, workspacesStore } from '../src/stores/workspaces';
+import { workspacesStore } from '../src/stores/workspaces';
 import type { ExtendedState } from '../src/client/types';
 import type { PersistSessionProfilePatch } from '../src/client/useModelProviderState';
 import { createWorkspaceRig, type WorkspaceRig, type WorkspaceRigDeps } from '../src/testing/workspaceRig';
 import { useApprovalActions } from '../src/composables/useApprovalActions';
 import { useConfirmDialog } from '../src/composables/useConfirmDialog';
 import { useWorkspaceFiles } from '../src/composables/useWorkspaceFiles';
+import { useWorkspaceActions } from '../src/composables/useWorkspaceActions';
 
 const { resetFilesSearch, searchFiles } = useWorkspaceFiles();
 const apiMock = {
@@ -86,6 +87,7 @@ function sentPromptId(index = 0): string {
 
 const i18n = createKimiI18n({ locale: 'en' });
 const t: Translator = (key, params) => (params === undefined ? i18n.global.t(key) : i18n.global.t(key, params));
+const { addWorkspaceByPath, createWorkspace, renameWorkspace } = useWorkspaceActions({ t, refreshWorkspaceSkills: vi.fn() });
 
 const EXPORT_TRACE_INFO_KEYS = [
   'sessionId',
@@ -557,7 +559,6 @@ describe('useWorkspaceState — exportSession', () => {
 
   afterEach(() => {
     clearTraceRecords();
-    vi.unstubAllGlobals();
   });
 
   it('downloads the returned ZIP and reclaims its temporary browser resources', async () => {
@@ -762,11 +763,9 @@ describe('kimi.workspaces — renameWorkspace', () => {
   beforeEach(() => {
     apiMock.updateWorkspace.mockReset();
     installStorage(createMemoryStorage());
-    setWorkspacesHooks({ pushOperationFailure: (...args) => pushFailureSpy(...args) } as never);
   });
 
   afterEach(() => {
-    setWorkspacesHooks(null);
     installStorage(createMemoryStorage());
   });
 
@@ -775,7 +774,7 @@ describe('kimi.workspaces — renameWorkspace', () => {
     createState();
     workspacesStore().workspaces = [workspace('wd_1', '/abs/path', 'Old')];
 
-    await workspacesStore().renameWorkspace('wd_1', 'New');
+    await renameWorkspace('wd_1', 'New');
 
     expect(apiMock.updateWorkspace).toHaveBeenCalledWith('wd_1', { name: 'New' });
     expect(workspacesStore().workspaces[0]?.name).toBe('New');
@@ -790,7 +789,7 @@ describe('kimi.workspaces — renameWorkspace', () => {
     createState();
     workspacesStore().workspaces = [workspace('wd_1', '/abs/path', 'Old')];
 
-    await workspacesStore().renameWorkspace('wd_1', 'New');
+    await renameWorkspace('wd_1', 'New');
 
     expect(workspacesStore().workspaces[0]?.name).toBe('New');
     expect(loadWorkspaceNameOverridesById()).toEqual({ wd_1: 'New' });
@@ -804,7 +803,7 @@ describe('kimi.workspaces — renameWorkspace', () => {
     createState();
     workspacesStore().workspaces = [workspace('wd_1', '/abs/path', 'Old')];
 
-    await workspacesStore().renameWorkspace('wd_1', 'New');
+    await renameWorkspace('wd_1', 'New');
 
     expect(workspacesStore().workspaces[0]?.name).toBe('Old');
     expect(loadWorkspaceNameOverridesById()).toEqual({});
@@ -831,7 +830,7 @@ describe('kimi.workspaces — addWorkspaceByPath', () => {
     apiMock.addWorkspace.mockResolvedValue(registered);
     createState();
 
-    const ok = await workspacesStore().addWorkspaceByPath('  /abs/path  ');
+    const ok = await addWorkspaceByPath('  /abs/path  ');
 
     expect(ok).toBe(true);
     expect(apiMock.addWorkspace).toHaveBeenCalledWith({
@@ -848,7 +847,7 @@ describe('kimi.workspaces — addWorkspaceByPath', () => {
     apiMock.addWorkspace.mockResolvedValue(registered);
     createState();
 
-    const ok = await workspacesStore().addWorkspaceByPath('"D:\\Extensions"');
+    const ok = await addWorkspaceByPath('"D:\\Extensions"');
 
     expect(ok).toBe(true);
     expect(apiMock.addWorkspace).toHaveBeenCalledWith({
@@ -862,7 +861,7 @@ describe('kimi.workspaces — addWorkspaceByPath', () => {
     apiMock.addWorkspace.mockResolvedValue(registered);
     createState();
 
-    const ok = await workspacesStore().addWorkspaceByPath("  '/abs/path with spaces'  ");
+    const ok = await addWorkspaceByPath("  '/abs/path with spaces'  ");
 
     expect(ok).toBe(true);
     expect(apiMock.addWorkspace).toHaveBeenCalledWith({
@@ -876,7 +875,7 @@ describe('kimi.workspaces — addWorkspaceByPath', () => {
     apiMock.addWorkspace.mockResolvedValue(registered);
     createState();
 
-    const ok = await workspacesStore().addWorkspaceByPath('"/abs/quoted');
+    const ok = await addWorkspaceByPath('"/abs/quoted');
 
     expect(ok).toBe(true);
     expect(apiMock.addWorkspace).toHaveBeenCalledWith({
@@ -888,7 +887,7 @@ describe('kimi.workspaces — addWorkspaceByPath', () => {
   it('returns false for a pair of quotes with nothing inside', async () => {
     createState();
 
-    const ok = await workspacesStore().addWorkspaceByPath('""');
+    const ok = await addWorkspaceByPath('""');
 
     expect(ok).toBe(false);
     expect(apiMock.addWorkspace).not.toHaveBeenCalled();
@@ -899,7 +898,7 @@ describe('kimi.workspaces — addWorkspaceByPath', () => {
     apiMock.addWorkspace.mockRejectedValue(err);
     createState();
 
-    const ok = await workspacesStore().addWorkspaceByPath('/abs/missing');
+    const ok = await addWorkspaceByPath('/abs/missing');
 
     expect(ok).toBe(false);
     expect(pushFailureSpy).not.toHaveBeenCalled();
@@ -913,10 +912,10 @@ describe('kimi.workspaces — addWorkspaceByPath', () => {
       .mockImplementation(async (input: { root: string }) => workspace('wd_retry', input.root, 'retry'));
     createState();
 
-    expect(await workspacesStore().addWorkspaceByPath('/abs/path')).toBe(false);
-    expect(await workspacesStore().addWorkspaceByPath('/abs/path')).toBe(true);
-    expect(await workspacesStore().addWorkspaceByPath('/other')).toBe(true);
-    expect(await workspacesStore().addWorkspaceByPath('/abs/path')).toBe(true);
+    expect(await addWorkspaceByPath('/abs/path')).toBe(false);
+    expect(await addWorkspaceByPath('/abs/path')).toBe(true);
+    expect(await addWorkspaceByPath('/other')).toBe(true);
+    expect(await addWorkspaceByPath('/abs/path')).toBe(true);
 
     const keys = apiMock.addWorkspace.mock.calls.map((call) => call[0].idempotencyKey);
     expect(keys).toHaveLength(4);
@@ -937,7 +936,6 @@ describe('workspace creation without randomUUID', () => {
   });
 
   afterEach(() => {
-    vi.unstubAllGlobals();
     workspacesStore().resetCreateWorkspaceAttempt();
   });
 
@@ -946,7 +944,7 @@ describe('workspace creation without randomUUID', () => {
     apiMock.addWorkspace.mockResolvedValue(created);
     createState();
 
-    await expect(workspacesStore().createWorkspace({ paths: ['/abs/path'] })).resolves.toEqual(created);
+    await expect(createWorkspace({ paths: ['/abs/path'] })).resolves.toEqual(created);
 
     expect(apiMock.addWorkspace).toHaveBeenCalledWith({
       root: '/abs/path',
@@ -959,7 +957,7 @@ describe('workspace creation without randomUUID', () => {
     apiMock.addWorkspace.mockResolvedValue(registered);
     createState();
 
-    await expect(workspacesStore().addWorkspaceByPath('/abs/path')).resolves.toBe(true);
+    await expect(addWorkspaceByPath('/abs/path')).resolves.toBe(true);
 
     expect(apiMock.addWorkspace).toHaveBeenCalledWith({
       root: '/abs/path',
@@ -4984,55 +4982,51 @@ describe('useWorkspaceState — grouped initial session load (view=by_workspace)
       setItem: (key: string, value: string) => void store.set(key, value),
       removeItem: (key: string) => void store.delete(key),
     });
-    try {
-      let resolvePage2: ((page: unknown) => void) | undefined;
-      apiMock.listSessionGroups
-        .mockResolvedValueOnce({
-          groups: [
-            {
-              workspaceId: 'ws1',
-              sessions: [groupedSession('s1', 1, 'ws1', '/repo/ws1')],
-              total: 1,
-            },
-          ],
-          hasMore: true,
-          nextPageToken: 'gtok1',
-          total: 2,
-        })
-        .mockImplementationOnce(
-          () =>
-            new Promise((resolve) => {
-              resolvePage2 = resolve;
-            }),
-        );
-      apiMock.getSession.mockImplementation((id: string) =>
-        id === 'pin_1'
-          ? Promise.resolve({ ...createSession(), id, busy: false })
-          : Promise.resolve(undefined),
-      );
-      const state = createState();
-      const ws = createWorkspaceRig(state, createLoadDeps(state));
-
-      await ws.load();
-      expect(state.sessions.map((s) => s.id)).toContain('pin_1');
-
-      resolvePage2!({
+    let resolvePage2: ((page: unknown) => void) | undefined;
+    apiMock.listSessionGroups
+      .mockResolvedValueOnce({
         groups: [
           {
-            workspaceId: 'ws2',
-            sessions: [groupedSession('s2', 2, 'ws2', '/repo/ws2')],
+            workspaceId: 'ws1',
+            sessions: [groupedSession('s1', 1, 'ws1', '/repo/ws1')],
             total: 1,
           },
         ],
-        hasMore: false,
-        nextPageToken: null,
+        hasMore: true,
+        nextPageToken: 'gtok1',
         total: 2,
-      });
-      await vi.waitFor(() => expect(state.sessions.map((s) => s.id)).toContain('s2'));
-      expect(state.sessions.map((s) => s.id)).toContain('pin_1');
-    } finally {
-      vi.unstubAllGlobals();
-    }
+      })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolvePage2 = resolve;
+          }),
+      );
+    apiMock.getSession.mockImplementation((id: string) =>
+      id === 'pin_1'
+        ? Promise.resolve({ ...createSession(), id, busy: false })
+        : Promise.resolve(undefined),
+    );
+    const state = createState();
+    const ws = createWorkspaceRig(state, createLoadDeps(state));
+
+    await ws.load();
+    expect(state.sessions.map((s) => s.id)).toContain('pin_1');
+
+    resolvePage2!({
+      groups: [
+        {
+          workspaceId: 'ws2',
+          sessions: [groupedSession('s2', 2, 'ws2', '/repo/ws2')],
+          total: 1,
+        },
+      ],
+      hasMore: false,
+      nextPageToken: null,
+      total: 2,
+    });
+    await vi.waitFor(() => expect(state.sessions.map((s) => s.id)).toContain('s2'));
+    expect(state.sessions.map((s) => s.id)).toContain('pin_1');
   });
 
   it('keeps a locally created session through the background drain', async () => {
@@ -6004,7 +5998,6 @@ describe('setNotifyUserEnabled', () => {
   beforeEach(() => {
     apiMock.setConfig.mockReset();
     apiMock.getMeta.mockReset();
-    vi.unstubAllGlobals();
     configStore().resetConfig();
   });
 

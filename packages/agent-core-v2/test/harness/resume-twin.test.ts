@@ -5,12 +5,14 @@ import { join } from 'node:path';
 import { say } from '@moonshot-ai/testkit/model';
 import { expect, test, vi, type TestContext } from 'vitest';
 
+import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IConfigService } from '#/app/config/config';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 import type { WireRecord } from '#/wire/record';
 
 import { InMemoryWireRecordPersistence, type AgentTestContext } from './agent';
 import { testkitAgentFixtures } from './testkit';
+import { shapeTool, toolResultCombinations } from './toolResultShapes';
 
 const PROMPT = 'Draft the release notes';
 const REPLY = 'Drafted.';
@@ -40,6 +42,28 @@ test('fails the test when the agent resumed from the wire changes a prefix the l
     rewriteText(persistence, PROMPT, 'Draft the change log');
   });
   await expect(run).rejects.toThrow(/^The agent resumed from the wire breaks the prompt cache that the live agent keeps: messages\[1\] user changed from …[^\n]*"Draft the release notes"\} to …[^\n]*"Draft the change log"\}\. The live agent's next request keeps every segment of its last request \(#0\); the resumed agent's keeps \d+\.\n/);
+});
+
+test('says when only the resumed agent ran a compaction before the request it compares', async (context) => {
+  const window = 100_000;
+  const persistence = new InMemoryWireRecordPersistence();
+  const fixtures = testkitAgentFixtures({ persistence });
+  const run = fixtures.model(context, async (model) => {
+    await fixtures.agent({ model }, async (agent) => {
+      for (const prompt of [PROMPT, 'Draft the change log']) {
+        model.script(say(REPLY));
+        await agent.rpc.prompt({ input: [{ type: 'text', text: prompt }] });
+        await agent.untilTurnEnd();
+      }
+      agent.configure({ modelCapabilities: { maxContextSize: window }, preserveProfile: true });
+      persistence.rewrite(
+        persistence.records.map((record) =>
+          record.type === 'token_counting.measured' || record.type === 'token_counting.turn_recorded' ? ({ ...record, tokens: window - 1 } as WireRecord) : record,
+        ),
+      );
+    });
+  });
+  await expect(run).rejects.toThrow(/^The agent resumed from the wire breaks the prompt cache that the live agent keeps: messages\[2\] [^\n]* Only the resumed agent ran a compaction before that request\.\n/);
 });
 
 test('passes a test that declares the break it reproduces', async (context) => {
@@ -77,7 +101,6 @@ test('passes when the agents differ only in content the live agent has not sent 
       }),
     ]);
   } finally {
-    vi.unstubAllEnvs();
     await rm(dir, { recursive: true, force: true });
   }
 });
@@ -94,5 +117,23 @@ test('needs a reason to opt out of the resume check or to expect a break', async
   await closeAfterOneTurn(context, (agent) => {
     expect(() => agent.skipResumeCheck(' ')).toThrow('skipResumeCheck(reason) needs the reason this test cannot compare a resumed agent');
     expect(() => agent.expectResumeBreak('')).toThrow('expectResumeBreak(reason) needs the bug that makes the resumed agent break the prompt cache');
+  });
+});
+
+test('keeps the tools a test registered when the agent resumes from the wire a second time', async (context) => {
+  const tool = shapeTool('Shape', toolResultCombinations());
+  await closeAfterOneTurn(context, async (agent) => {
+    agent.get(IAgentToolRegistryService).register(tool);
+    const first = await agent.resumeFromWire();
+    try {
+      const second = await first.resumeFromWire();
+      try {
+        expect(second.get(IAgentToolRegistryService).resolve('Shape')).toBe(tool);
+      } finally {
+        await second.dispose();
+      }
+    } finally {
+      await first.dispose();
+    }
   });
 });

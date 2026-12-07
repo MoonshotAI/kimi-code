@@ -81,7 +81,6 @@ afterEach(() => {
   app?.unmount();
   app = null;
   host.remove();
-  vi.unstubAllGlobals();
 });
 
 describe('swarm member list scroll affordances', () => {

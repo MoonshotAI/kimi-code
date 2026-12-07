@@ -175,7 +175,7 @@ export interface FiberHost {
     providerBook: Ledger,
     value: T,
   ): () => void;
-  constructService<T>(ctor: new (...args: any[]) => T, config: unknown): T;
+  constructService<T>(ctor: new (...args: any[]) => T, config: unknown, host?: FiberHost): T;
 }
 
 export interface TokenProvideCore {

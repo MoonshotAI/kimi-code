@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { UNDO_LIMIT_STATUS_TURN_ID } from '#/tui/constant/kimi-tui';
 import {
@@ -15,7 +15,6 @@ import {
 
 import { decodeOsc7577, type DecodedProgramResume } from '../../helpers/osc7577';
 
-const originalEnv = { ...process.env };
 const originalPlatform = process.platform;
 let tempDirs: string[] = [];
 
@@ -24,7 +23,6 @@ afterEach(() => {
     rmSync(dir, { recursive: true, force: true });
   }
   tempDirs = [];
-  process.env = { ...originalEnv };
   Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true });
 });
 
@@ -556,8 +554,8 @@ describe('ProgramResumeController', () => {
     writeFileSync(join(untrustedCwd, 'kimi.CMD'), '@echo untrusted\r\n');
     const trustedShim = join(trustedBin, 'kimi.CMD');
     writeFileSync(trustedShim, '@echo trusted\r\n');
-    process.env['PATH'] = `${untrustedCwd};${trustedBin}`;
-    process.env['PATHEXT'] = '.COM;.EXE;.BAT;.CMD';
+    vi.stubEnv('PATH', `${untrustedCwd};${trustedBin}`);
+    vi.stubEnv('PATHEXT', '.COM;.EXE;.BAT;.CMD');
 
     const harness = makeHarness({ token: TEST_TOKEN, isNativeInstall: () => false });
     harness.state.appState.workDir = untrustedCwd;
@@ -577,7 +575,7 @@ describe('ProgramResumeController', () => {
 
     const soloCwd = makeTempDir('kimi-osc-solo-');
     writeFileSync(join(soloCwd, 'kimi.CMD'), '@echo solo-untrusted\r\n');
-    process.env['PATH'] = soloCwd;
+    vi.stubEnv('PATH', soloCwd);
     const clearTime = harness.advanceTime(10);
     harness.state.appState.workDir = soloCwd;
     harness.controller.refresh();
@@ -610,8 +608,8 @@ describe('ProgramResumeController', () => {
     writeFileSync(workspaceExe, 'MZ-workspace');
     writeFileSync(nativeExe, 'MZ-native');
     writeFileSync(nestedExe, 'MZ-nested');
-    process.env['PATH'] = untrustedCwd;
-    process.env['PATHEXT'] = '.COM;.EXE;.BAT;.CMD';
+    vi.stubEnv('PATH', untrustedCwd);
+    vi.stubEnv('PATHEXT', '.COM;.EXE;.BAT;.CMD');
 
     const nonNative = makeHarness({
       token: TEST_TOKEN,

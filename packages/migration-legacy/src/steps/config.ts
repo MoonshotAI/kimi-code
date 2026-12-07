@@ -7,7 +7,7 @@ import {
   ProviderConfigSchema,
   modelsFromToml,
   providersFromToml,
-} from '@moonshot-ai/agent-core-v2/app/kosongConfig/configSection';
+} from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/configSection';
 import { HookDefSchema } from '@moonshot-ai/agent-core-v2/features/externalHooks/hookConfig';
 import { getConfigSectionContributions } from '@moonshot-ai/agent-core-v2/app/config/configSectionContributions';
 import { camelToSnake } from '@moonshot-ai/agent-core-v2/app/config/toml';
@@ -17,12 +17,12 @@ import '@moonshot-ai/agent-core-v2/features/externalHooks/configSection';
 import '@moonshot-ai/agent-core-v2/agent/task/configSection';
 import '@moonshot-ai/agent-core-v2/agent/permissionMode/configSection';
 import '@moonshot-ai/agent-core-v2/app/mcpConfig/configSection';
-import '@moonshot-ai/agent-core-v2/app/auth/configSection';
+import '@moonshot-ai/agent-core-v2/features/web/config/configSection';
 import '@moonshot-ai/agent-core-v2/features/skill/catalog/configSection';
 import '@moonshot-ai/agent-core-v2/persistence/configSection';
 import '@moonshot-ai/agent-core-v2/agent/media/configSection';
 import '@moonshot-ai/agent-core-v2/agent/permissionRules/configSection';
-import '@moonshot-ai/agent-core-v2/agent/tokenCounting/configSection';
+import '@moonshot-ai/agent-core-v2/features/tokenCounting/agent/configSection';
 import '@moonshot-ai/agent-core-v2/agent/toolPolicy/configSection';
 import '@moonshot-ai/agent-core-v2/agent/tools/os/read/configSection';
 import '@moonshot-ai/agent-core-v2/app/agentIdentity/configSection';

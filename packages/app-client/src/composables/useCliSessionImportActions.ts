@@ -3,7 +3,7 @@ import type { BatchSessionResponse } from '@moonshot-ai/app-core/api';
 import { getClientApi } from '../client/api';
 import { cliSessionImportStore } from '../stores/cliSessionImport';
 import { sessionsStore } from '../stores/sessions';
-import { workspacesStore } from '../stores/workspaces';
+import { useWorkspaceLoader } from './useWorkspaceLoader';
 
 export function useCliSessionImportActions() {
   const store = cliSessionImportStore();
@@ -20,7 +20,7 @@ export function useCliSessionImportActions() {
       if (session === undefined || session.archived) continue;
       sessionsStore().upsertSessionSorted(session);
     }
-    await workspacesStore().loadWorkspaces();
+    await useWorkspaceLoader().loadWorkspaces();
     return result;
   }
 

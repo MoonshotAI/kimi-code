@@ -4,8 +4,8 @@ import { computed, ref, shallowRef, watch } from 'vue';
 import type { AppImportableCliSession } from '@moonshot-ai/app-core/api';
 import { basename, parseSessionIdOrLink } from '@moonshot-ai/app-core/lib';
 import { nextToastKey, toast, useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { useCliSessionImportActions } from '@moonshot-ai/app-client/composables';
-import { cliSessionImportStore, formatTime, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { useCliSessionImportActions, useDeviceFs } from '@moonshot-ai/app-client/composables';
+import { cliSessionImportStore, formatTime } from '@moonshot-ai/app-client/stores';
 import { useKimiI18n } from '@moonshot-ai/app-i18n';
 import { Button, Checkbox, Dialog, Icon, Spinner } from '@moonshot-ai/app-ui';
 
@@ -22,7 +22,7 @@ const props = withDefaults(defineProps<{
   getFsHome?: () => Promise<{ home: string }>;
   onTrack?: (event: 'opened' | 'completed', payload: CliSessionImportDialogTrack) => void;
 }>(), {
-  getFsHome: () => workspacesStore().getFsHome(),
+  getFsHome: () => useDeviceFs().getFsHome(),
 });
 
 interface DirectoryGroup {

@@ -1,7 +1,10 @@
 {
+  "excludeKnownBug": {
+    "packages/agent-core-v2/test/integration/conversation/randomSequences/knownBugs.ts": 5
+  },
   "expectResumeBreak": {
     "packages/agent-core-v2/test/agent/contextMemory/context.test.ts": 1,
-    "packages/agent-core-v2/test/agent/toolSelect/toolSelect.e2e.test.ts": 1
+    "packages/agent-core-v2/test/features/toolSelect/toolSelect.e2e.test.ts": 1
   },
   "skipResumeCheck": {
     "packages/agent-core-v2/test/agent/loop/dynamicActiveTools.verify.test.ts": 1,

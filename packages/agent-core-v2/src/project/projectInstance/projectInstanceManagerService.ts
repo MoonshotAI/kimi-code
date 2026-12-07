@@ -41,7 +41,7 @@ import { IProjectTrustStore } from '#/project/projectTrust/projectTrustStore';
 
 import { ProjectInstance } from './projectInstance';
 import { IProjectInstanceManager, type ProjectInstanceLease, type ProjectInstanceRef } from './projectInstanceManager';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 export class ProjectInstanceManager implements IProjectInstanceManager {
   declare readonly _serviceBrand: undefined;

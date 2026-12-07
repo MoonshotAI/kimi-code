@@ -399,7 +399,6 @@ import {
   browserReload,
   browserStopLoading,
   browserStopFind,
-  browserUserAgent,
   browserZoom,
   captureBrowserScreenshot,
   updateBrowserFocusEmulation,
@@ -439,10 +438,7 @@ import { setAutomaticDownloadPath } from '../../../src/main/browser/downloads';
 import { noteBrowserDownloadsFailure } from '../../../src/main/browser/browser-data';
 import { configureBrowserSitePermissions } from '../../../src/main/browser/browser-sites';
 import { asBrowserBounds, asBrowserFavicon } from '../../../src/shared/browser';
-import {
-  asBrowserDeviceModeRequest,
-  isBrowserDeviceState,
-} from '../../../src/shared/browser-device';
+import { asBrowserDeviceModeRequest } from '../../../src/shared/browser-device';
 
 function answerLinkClickQuery(contents: { executeJavaScriptInIsolatedWorld: ReturnType<typeof vi.fn> }, answer: boolean | Error | 'pending'): void {
   contents.executeJavaScriptInIsolatedWorld.mockImplementation(async (_world: number, scripts: Array<{ code: string }>) => {
@@ -564,15 +560,6 @@ describe('browser-view URL policy', () => {
     expect(url.searchParams.get('q')).toBe(query);
   });
 
-  it('removes Electron/app-shell tokens but preserves the Chromium identity', () => {
-    const ua = browserUserAgent(
-      'Mozilla/5.0 Chrome/144.0.0.0 Safari/537.36 Electron/43.1.1 kimi-code-app/0.0.20',
-    );
-    expect(ua).toContain('Chrome/144.0.0.0');
-    expect(ua).not.toContain('Electron/');
-    expect(ua).not.toContain('kimi-code-app/');
-  });
-
   it('validates and rounds renderer geometry', () => {
     expect(asBrowserBounds({ x: 10.2, y: 20.7, width: 300.4, height: 199.6 })).toEqual({
       x: 10,
@@ -641,21 +628,6 @@ describe('browser-view URL policy', () => {
         scaleMode: 'fit',
       }),
     ).toBeNull();
-    expect(
-      isBrowserDeviceState({
-        profileId: 'pixel-7',
-        orientation: 'portrait',
-        width: 412,
-        height: 915,
-        deviceScaleFactor: 2.625,
-        mobile: true,
-        touch: true,
-        scaleMode: 'fit',
-        requestedScale: 1,
-        displayScale: 0.5,
-        maxDisplayScale: 0.5,
-      }),
-    ).toBe(true);
   });
 });
 

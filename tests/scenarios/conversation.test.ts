@@ -185,7 +185,7 @@ describe('conversation over KAP', () => {
     });
   });
 
-  test('retries invalid tool arguments without retaining failed attempt output or usage', async ({ kap, model }) => {
+  test('returns invalid tool arguments as a failed tool result and continues with cache prefix intact', async ({ kap, model }) => {
     model.script(
       withUsage({ input: 2, output: 1 }, call('Bash', {}, { rawArguments: '{"command":', text: 'I will call Bash' })),
       withUsage({ input: 4, output: 3 }, bash('echo testkit-ok')),
@@ -193,25 +193,35 @@ describe('conversation over KAP', () => {
     );
     const session = await kap.createSession();
 
-    model.expectCacheBreak('the argument correction is dropped once the retry succeeds', { at: 'history' });
     await kap.prompt(session.id, 'run it');
     await kap.waitIdle(session.id);
 
     expect(model.requests('main')).toHaveLength(3);
-    expect(model.request(1).view.system).toContain('not executed');
+    expect(model.request(1).view.system).not.toContain('not executed');
+    const secondRequestMessages = JSON.stringify(model.request(1).view.messages);
+    expect(secondRequestMessages).toContain('Invalid args for tool');
+    expect(secondRequestMessages).toContain('Received arguments:');
     const [turn] = await kap.turns(session.id);
+    expect(turn).toMatchObject({ status: 'ended', outcome: 'completed' });
     const toolCalls = turn?.items.filter((item) => item.type === 'tool_call') ?? [];
-    expect(toolCalls).toHaveLength(1);
-    expect(toolCalls[0]).toMatchObject({ name: 'Bash', outcome: 'completed', output: 'testkit-ok\n' });
+    expect(toolCalls).toHaveLength(2);
+    expect(toolCalls[0]).toMatchObject({
+      name: 'Bash',
+      outcome: 'failed',
+      error: expect.stringContaining('Invalid args for tool "Bash"'),
+    });
+    expect(toolCalls[0]?.['error']).toContain('Received arguments:\n{"command":');
+    expect(toolCalls[1]).toMatchObject({ name: 'Bash', outcome: 'completed', output: 'testkit-ok\n' });
     const assistantText = turn?.items
       .filter((item) => item.type === 'assistant_message')
       .map((item) => item['text'])
       .join('') ?? '';
-    expect(assistantText).not.toContain('I will call Bash');
+    expect(assistantText).toContain('I will call Bash');
     expect(assistantText).toContain('done');
     const steps = (turn?.['steps'] ?? []) as readonly { usage?: Record<string, unknown> }[];
     const usages = steps.flatMap((step) => step.usage === undefined ? [] : [step.usage]);
     expect(usages).toMatchObject([
+      { input_other: 2, output: 1 },
       { input_other: 4, output: 3 },
       { input_other: 6, output: 2 },
     ]);
@@ -663,8 +673,10 @@ describe('conversation over KAP', () => {
     const session = await kap.createSession();
     await socket.subscribe(session.id);
 
+    const turnStart = socket.mark();
     await kap.prompt(session.id, 'hello');
     await kap.waitIdle(session.id);
+    await socket.waitFor((frame) => isMainTurnEnd(frame, session.id), { after: turnStart });
 
     expect(model.requests('main')).toHaveLength(2);
     const retries = socket.frames.filter((frame) => frame.type === 'turn.updated' && frame['retry'] !== undefined);
@@ -693,6 +705,7 @@ describe('conversation over KAP', () => {
       const mark = socket.mark();
       await kap.prompt(session.id, text);
       expect((await kap.waitIdle(session.id)).last_turn_outcome).toBe('completed');
+      await socket.waitFor((frame) => isMainTurnEnd(frame, session.id), { after: mark });
       const frames = socket.frames.slice(mark);
       const failedStepUpdates = frames.filter((frame) => {
         const step = frame['step'] as { readonly outcome?: string; readonly status?: string } | undefined;
@@ -974,6 +987,7 @@ describe('conversation over KAP', () => {
     await kap.waitIdle(session.id);
     const turns = await kap.turns(session.id);
     expect(turns.map((turn) => turn['continuation'])).toEqual(['background', 'none']);
+    await socket.waitFor((frame) => isMainTurnEnd(frame, session.id) && turnOf(frame)?.turn_id === turns.at(-1)?.turn_id);
     expect(
       socket.conversation(session.id)
         .filter((frame) => isMainTurnEnd(frame, session.id))
@@ -994,7 +1008,6 @@ describe('conversation over KAP', () => {
     expect(JSON.stringify(notification)).not.toContain('<notification');
     const agentTool = turns.flatMap((turn) => turn.items).find((item) => item.type === 'tool_call' && item['name'] === 'Agent');
     expect(agentTool?.['agent_refs']).toEqual([expect.objectContaining({ agent_id: task['child_agent_id'], role: 'child' })]);
-    await socket.waitFor((frame) => isMainTurnEnd(frame, session.id) && turnOf(frame)?.turn_id === turns.at(-1)?.turn_id);
     expect(socket.turns(session.id)).toEqual(turns);
   });
 

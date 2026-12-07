@@ -4,6 +4,8 @@ import { join } from 'pathe';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { say, type FakeModel } from '@moonshot-ai/testkit/model';
+
 import { IAgentTaskService, type AgentTaskInfo } from '#/agent/task/task';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { TERMINAL_STATUSES } from '#/agent/task/types';
@@ -12,6 +14,7 @@ import {
   taskServices,
   createTestAgent,
   homeDirServices,
+  useTestkitModel,
   type TestAgentContext,
 } from '../../harness';
 import {
@@ -25,13 +28,14 @@ const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 5
 
 async function drainPendingNotifications(
   ctx: TestAgentContext,
+  model: FakeModel,
   background: IAgentTaskService,
 ): Promise<void> {
   const expectsNotification = background.list(false).some(
     (task) => TERMINAL_STATUSES.has(task.status) && task.detached !== false,
   );
   if (expectsNotification) {
-    ctx.mockNextResponse({ type: 'text', text: 'notification drain ack' });
+    model.script(say('notification drain ack'));
     await vi.waitFor(() => {
       expect(ctx.context.history().some((message) => message.origin?.kind === 'task')).toBe(true);
     });
@@ -44,17 +48,18 @@ describe('AgentTaskService — foreground persistence', () => {
   let persistence: ReturnType<typeof createAgentTaskPersistence>;
   let ctx: TestAgentContext;
   let background: IAgentTaskService;
+  const model = useTestkitModel();
 
   beforeEach(() => {
     sessionDir = mkdtempSync(join(tmpdir(), 'bpm-fg-'));
     persistence = createAgentTaskPersistence(sessionDir);
-    ctx = createTestAgent(homeDirServices(sessionDir), taskServices());
+    ctx = createTestAgent(homeDirServices(sessionDir), taskServices(), { model: model() });
     background = ctx.get(IAgentTaskService);
   });
 
   afterEach(async () => {
     try {
-      await drainPendingNotifications(ctx, background);
+      await drainPendingNotifications(ctx, model(), background);
       await ctx.expectResumeMatches();
     } finally {
       await ctx.dispose();
@@ -68,7 +73,7 @@ describe('AgentTaskService — foreground persistence', () => {
   it('writes only output.log for a foreground task that does not spill or detach', async () => {
     const changes: AgentTaskInfo[] = [];
     background.onDidChangeTask((info) => changes.push(info));
-    const controlled = await startControlledTaskInLoop(ctx, {
+    const controlled = await startControlledTaskInLoop(ctx, model(), {
       description: 'demo',
       detached: false,
       output: 'hello\n',
@@ -90,7 +95,7 @@ describe('AgentTaskService — foreground persistence', () => {
   });
 
   it('flushes complete pre-detach output to disk when a foreground task detaches', async () => {
-    const controlled = await startControlledTaskInLoop(ctx, {
+    const controlled = await startControlledTaskInLoop(ctx, model(), {
       description: 'demo',
       detached: false,
     });
@@ -113,7 +118,7 @@ describe('AgentTaskService — foreground persistence', () => {
 
   it('spills to disk and keeps the log when foreground output exceeds the buffer', async () => {
     const big = 'a'.repeat(MAX_OUTPUT_BYTES + 1024);
-    const controlled = await startControlledTaskInLoop(ctx, {
+    const controlled = await startControlledTaskInLoop(ctx, model(), {
       description: 'demo',
       detached: false,
       output: big,

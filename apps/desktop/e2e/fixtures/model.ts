@@ -32,7 +32,6 @@ export const waitFor = (timeout: number): Step => call('WaitFor', { timeout });
 export const agent = (prompt: string, subagentType = 'coder'): Step =>
   call('Agent', { prompt, description: 'helper task', subagent_type: subagentType });
 export const batch = (...steps: readonly Step[]): Step => ({ calls: steps.flatMap(step => step.calls ?? []) });
-export const httpError = (status: number, message = `stub error ${status}`): Step => ({ error: { status, message } });
 export const after = (delayMs: number, step: Step): Step => ({ ...step, delayMs });
 export const held = (name: string, step: Step, afterChunks = 0): Step => ({ ...step, hold: { name, afterChunks } });
 export const finishWith = (finishReason: string, step: Step): Step => ({ ...step, finishReason });

@@ -9,13 +9,14 @@ import { PromptCompleted, PromptStarted, PromptSubmitted } from '#/agent/prompt/
 import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 
-import { say } from '@moonshot-ai/testkit/model';
+import { call, reply, say } from '@moonshot-ai/testkit/model';
 
 import { stubSkill } from './catalog/stubs';
 import {
   createTestAgent,
   skillServices,
   testkitAgentFixtures,
+  useTestkitModel,
   type TestAgentContext,
   type TestkitAgentFixtures,
 } from '../../harness';
@@ -33,6 +34,7 @@ const testWithSkills = it.extend<TestkitAgentFixtures>(
 );
 
 describe('activateSkill', () => {
+  const model = useTestkitModel();
   let ctx: TestAgentContext;
 
   afterEach(async () => {
@@ -46,18 +48,18 @@ describe('activateSkill', () => {
   function agentWithCommitSkill(): TestAgentContext {
     const catalog = new InMemorySkillCatalog();
     catalog.register(stubSkill('commit', { content: '# Commit body' }));
-    return createTestAgent(skillServices(catalog));
+    return createTestAgent(skillServices(catalog), { model: model() });
   }
 
   it('launches a turn with the rendered skill prompt and returns its id', async () => {
     ctx = agentWithCommitSkill();
-    ctx.mockNextResponse({ type: 'text', text: 'committed' });
+    model().script(say('committed'));
 
     const launched = await ctx.rpc.activateSkill({ name: 'commit', args: '-m fix' });
     expect(launched?.turn_id).toBe(0);
 
     await ctx.untilTurnEnd();
-    const llmInput = JSON.stringify(ctx.llmInputs());
+    const llmInput = JSON.stringify(model().requests().map((request) => request.view));
     expect(llmInput).toContain('skill-loaded');
     expect(llmInput).toContain('# Commit body');
     expect(llmInput).toContain('ARGUMENTS: -m fix');
@@ -71,7 +73,7 @@ describe('activateSkill', () => {
 
   it('keeps the caller prompt id on the activation message', async () => {
     ctx = agentWithCommitSkill();
-    ctx.mockNextResponse({ type: 'text', text: 'committed' });
+    model().script(say('committed'));
 
     await ctx.rpc.activateSkill({ name: 'commit', promptId: 'msg_activation' });
     await ctx.untilTurnEnd();
@@ -82,6 +84,7 @@ describe('activateSkill', () => {
 });
 
 describe('promptWithSkills', () => {
+  const model = useTestkitModel();
   let ctx: TestAgentContext;
 
   afterEach(async () => {
@@ -96,7 +99,7 @@ describe('promptWithSkills', () => {
     const catalog = new InMemorySkillCatalog();
     catalog.register(stubSkill('review', { content: '# Review body' }));
     catalog.register(stubSkill('security', { content: '# Security body' }));
-    return createTestAgent(skillServices(catalog));
+    return createTestAgent(skillServices(catalog), { model: model() });
   }
 
   function holdFirstStep(): { readonly started: Promise<void>; readonly release: () => void } {
@@ -132,7 +135,7 @@ describe('promptWithSkills', () => {
         if (event.type === 'turn.started') startedPrompts.push(event.prompt);
       },
     });
-    ctx.mockNextResponse({ type: 'text', text: 'done' });
+    model().script(say('done'));
 
     const launched = await ctx.rpc.promptWithSkills({
       input: [{ type: 'text', text: 'Review this change.' }],
@@ -143,8 +146,8 @@ describe('promptWithSkills', () => {
     expect(launched.state).toBe('running');
     await ctx.untilTurnEnd();
 
-    expect(ctx.llmCalls).toHaveLength(1);
-    const llmInput = JSON.stringify(ctx.llmInputs());
+    expect(model().requests()).toHaveLength(1);
+    const llmInput = JSON.stringify(model().requests().map((request) => request.view));
     expect(llmInput).toContain('# Review body');
     expect(llmInput).toContain('# Security body');
     expect(llmInput).toContain('Review this change.');
@@ -185,7 +188,7 @@ describe('promptWithSkills', () => {
 
   it('uses the caller prompt id for the bundled submission', async () => {
     ctx = agentWithSkills();
-    ctx.mockNextResponse({ type: 'text', text: 'done' });
+    model().script(say('done'));
 
     const launched = await ctx.rpc.promptWithSkills({
       input: [{ type: 'text', text: 'Review this change.' }],
@@ -201,7 +204,7 @@ describe('promptWithSkills', () => {
   it('hands off a goal-originated active step to a bundled submission in a new turn', async () => {
     ctx = agentWithSkills();
     await ctx.restorePersisted();
-    ctx.mockNextResponse({ type: 'text', text: 'second reply' });
+    model().script(say('second reply'));
     const loop = ctx.get(IAgentLoopService);
     const promptLifecycle: string[] = [];
     const eventBus = ctx.get(IEventBus);
@@ -235,8 +238,8 @@ describe('promptWithSkills', () => {
     await expect(loop.waitPrompt(active.id, 'settled')).resolves.toMatchObject({ state: 'completed' });
     await loop.settled();
 
-    expect(ctx.llmCalls).toHaveLength(1);
-    const llmInput = JSON.stringify(ctx.llmInputs());
+    expect(model().requests()).toHaveLength(1);
+    const llmInput = JSON.stringify(model().requests().map((request) => request.view));
     expect(llmInput).toContain('# Review body');
     expect(llmInput).toContain('ARGUMENTS: src/app.ts');
     expect(llmInput).toContain('/review src/app.ts');
@@ -280,14 +283,9 @@ describe('promptWithSkills', () => {
     catalog.register(childA);
     catalog.register(stubSkill('other'));
     catalog.registerVariants([parentA, parentB, childA, childB, stubSkill('other')], { replace: true });
-    ctx = createTestAgent(skillServices(catalog));
-    ctx.mockNextResponse({ type: 'text', text: 'Load child.' }, {
-      type: 'function',
-      id: 'call_child',
-      name: 'Skill',
-      arguments: '{"skill":"child"}',
-    });
-    ctx.mockNextResponse({ type: 'text', text: 'Done.' });
+    ctx = createTestAgent(skillServices(catalog), { model: model() });
+    model().script(reply(say('Load child.'), call('Skill', { skill: 'child' }, { id: 'call_child' })));
+    model().script(say('Done.'));
     const hold = holdFirstStep();
     const promptPromise = ctx.rpc.prompt({ input: [{ type: 'text', text: 'start' }] });
     await hold.started;
@@ -322,8 +320,8 @@ describe('promptWithSkills', () => {
     'queues the bundled submission behind the running turn with steerIfActive $steerIfActive',
     async ({ steerIfActive }) => {
       ctx = agentWithSkills();
-      ctx.mockNextResponse({ type: 'text', text: 'first done' });
-      ctx.mockNextResponse({ type: 'text', text: 'second done' });
+      model().script(say('first done'));
+      model().script(say('second done'));
       const hold = holdFirstStep();
 
       const promptPromise = ctx.rpc.prompt({ input: [{ type: 'text', text: 'start' }] });
@@ -343,11 +341,11 @@ describe('promptWithSkills', () => {
       await ctx.untilTurnEnd();
       await ctx.untilTurnEnd();
 
-      expect(ctx.llmCalls).toHaveLength(2);
-      const firstInput = JSON.stringify(ctx.llmCalls[0]);
+      expect(model().requests()).toHaveLength(2);
+      const firstInput = JSON.stringify(model().requests()[0]!.view);
       expect(firstInput).toContain('start');
       expect(firstInput).not.toContain('# Review body');
-      const secondInput = JSON.stringify(ctx.llmCalls[1]);
+      const secondInput = JSON.stringify(model().requests()[1]!.view);
       expect(secondInput).toContain('# Review body');
       expect(secondInput).toContain('/review src/app.ts');
 
@@ -366,15 +364,10 @@ describe('promptWithSkills', () => {
       { ...stubSkill('child'), path: '/work/A/child/SKILL.md', dir: '/work/A/child', content: 'child from A', workspaceDir: '/work/A' },
       { ...stubSkill('child'), path: '/work/B/child/SKILL.md', dir: '/work/B/child', content: 'child from B', workspaceDir: '/work/B' },
     ], { replace: true });
-    ctx = createTestAgent(skillServices(catalog));
-    ctx.mockNextResponse({ type: 'text', text: 'first done' });
-    ctx.mockNextResponse({ type: 'text', text: 'Load child.' }, {
-      type: 'function',
-      id: 'call_child',
-      name: 'Skill',
-      arguments: '{"skill":"child"}',
-    });
-    ctx.mockNextResponse({ type: 'text', text: 'Done.' });
+    ctx = createTestAgent(skillServices(catalog), { model: model() });
+    model().script(say('first done'));
+    model().script(reply(say('Load child.'), call('Skill', { skill: 'child' }, { id: 'call_child' })));
+    model().script(say('Done.'));
     const hold = holdFirstStep();
     const promptPromise = ctx.rpc.prompt({ input: [{ type: 'text', text: 'start' }] });
     await hold.started;
@@ -402,7 +395,7 @@ describe('promptWithSkills', () => {
 
   it('launches a new turn when idle even with the steer option', async () => {
     ctx = agentWithSkills();
-    ctx.mockNextResponse({ type: 'text', text: 'done' });
+    model().script(say('done'));
 
     const launched = await ctx.rpc.promptWithSkills({
       input: [{ type: 'text', text: '/review src/app.ts' }],
@@ -413,8 +406,8 @@ describe('promptWithSkills', () => {
     expect(launched.state).toBe('running');
     await ctx.untilTurnEnd();
 
-    expect(ctx.llmCalls).toHaveLength(1);
-    const llmInput = JSON.stringify(ctx.llmInputs());
+    expect(model().requests()).toHaveLength(1);
+    const llmInput = JSON.stringify(model().requests().map((request) => request.view));
     expect(llmInput).toContain('# Review body');
     expect(llmInput).toContain('ARGUMENTS: src/app.ts');
     expect(llmInput).toContain('/review src/app.ts');
@@ -430,7 +423,7 @@ describe('promptWithSkills', () => {
       }),
     ).rejects.toThrow(/not found/i);
 
-    expect(ctx.llmCalls).toHaveLength(0);
+    expect(model().requests()).toHaveLength(0);
     expect(ctx.context.history()).toHaveLength(0);
     expect(
       ctx.allEvents.some((event) => event.type === '[rpc]' && event.event === 'skill.activated'),
@@ -447,7 +440,7 @@ describe('promptWithSkills', () => {
       }),
     ).rejects.toThrow(/non-empty prompt/i);
 
-    expect(ctx.llmCalls).toHaveLength(0);
+    expect(model().requests()).toHaveLength(0);
     expect(ctx.context.history()).toHaveLength(0);
     expect(
       ctx.allEvents.some((event) => event.type === '[rpc]' && event.event === 'skill.activated'),
@@ -464,7 +457,7 @@ describe('promptWithSkills', () => {
       }),
     ).rejects.toThrow(/at least one skill/i);
 
-    expect(ctx.llmCalls).toHaveLength(0);
+    expect(model().requests()).toHaveLength(0);
     expect(ctx.context.history()).toHaveLength(0);
     expect(
       ctx.allEvents.some((event) => event.type === '[rpc]' && event.event === 'skill.activated'),
@@ -474,7 +467,7 @@ describe('promptWithSkills', () => {
   it('undoes the bundled prompt as a single anchor', async () => {
     ctx = agentWithSkills();
     await ctx.restorePersisted();
-    ctx.mockNextResponse({ type: 'text', text: 'done' });
+    model().script(say('done'));
     await ctx.rpc.promptWithSkills({
       input: [{ type: 'text', text: 'Review this change.' }],
       skills: [{ name: 'review' }, { name: 'security' }],
@@ -489,14 +482,14 @@ describe('promptWithSkills', () => {
 
   it('accepts later prompt_id reuse of a bundled prompt id as a pure correlation id', async () => {
     ctx = agentWithSkills();
-    ctx.mockNextResponse({ type: 'text', text: 'done' });
+    model().script(say('done'));
     const launched = await ctx.rpc.promptWithSkills({
       input: [{ type: 'text', text: 'Review this change.' }],
       skills: [{ name: 'review' }],
     });
     await ctx.untilTurnEnd();
 
-    ctx.mockNextResponse({ type: 'text', text: 'again done' });
+    model().script(say('again done'));
     const reused = await ctx.rpc.prompt({
       input: [{ type: 'text', text: 'again' }],
       promptId: launched.prompt_id,

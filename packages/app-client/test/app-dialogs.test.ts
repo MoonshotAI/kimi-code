@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { nextTick, ref } from 'vue';
 import { openAgentSettings, useAppDialogs } from '../src/composables/useAppDialogs';
@@ -34,8 +34,6 @@ beforeEach(() => {
   client.activeWorkspaceId.value = 'workspace:new';
   client.activeWorkspaceTrust.value = undefined;
 });
-
-afterEach(() => vi.unstubAllGlobals());
 
 it('cancels a pending workspace submission and preserves its text in the original draft', async () => {
   const storage = new Map<string, string>();

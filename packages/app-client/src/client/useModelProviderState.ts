@@ -247,16 +247,11 @@ export function useModelProviderState(
     const previousModelId = currentModelId();
     const prevThinking = rawState.thinking;
     const isSwitch = previousModelId !== targetModelId;
-    const nextThinking = thinkingLevelForModelSwitch(
-      targetModel,
-      prevThinking,
-      isSwitch,
-      sid ? undefined : rawState.config?.thinking,
-    );
+    const nextThinking = thinkingLevelForModelSwitch(targetModel, prevThinking, isSwitch);
     if (!sid) {
       store.setDraftModel(modelId);
       rawState.thinking = nextThinking;
-      if (isSwitch) rawState.draftThinkingExplicit = false;
+      if (isSwitch) rawState.draftThinkingExplicit = targetModel !== undefined;
       store.noteRecentModel(targetModelId, previousModelId);
       return true;
     }
@@ -274,7 +269,7 @@ export function useModelProviderState(
     const previousModelId = canonicalModelId(sessionEntry.model || store.activeDefaultModel);
     const prevThinking = rawState.thinkingBySession[sessionId];
     const isSwitch = previousModelId !== targetModelId;
-    const nextThinking = thinking ?? thinkingLevelForModelSwitch(targetModel, prevThinking, isSwitch, undefined);
+    const nextThinking = thinking ?? thinkingLevelForModelSwitch(targetModel, prevThinking, isSwitch);
     const switched = await writeSessionModel(
       sessionId,
       modelId,

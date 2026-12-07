@@ -2,7 +2,7 @@ import type { LlmResolver } from '@moonshot-ai/core/llm/policy/resolver';
 import type { ToolDescription } from '@moonshot-ai/core/llm/message';
 import { withProtocolCapabilities } from '@moonshot-ai/core/llm/protocol/rules/model';
 import type { ContextMessage } from '#/agent/contextMemory/types';
-import { IAgentToolSelectService } from '#/agent/toolSelect/toolSelect';
+import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
 
 function shapeToolSelectRequest(
   toolSelect: IAgentToolSelectService,

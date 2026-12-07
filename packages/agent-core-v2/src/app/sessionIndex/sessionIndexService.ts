@@ -1,4 +1,6 @@
-import { Disposable, MutableDisposable, type IDisposable } from '#/_base/di/lifecycle';
+import { setTimeout as delay } from 'node:timers/promises';
+
+import { DisposableStore, MutableDisposable, type IDisposable } from '#/_base/di/lifecycle';
 import { ref, type LiveRef } from '#/_base/di/instantiation';
 import { IProjectService } from '#/app/project/project';
 import { IProjectPersistence } from '#/app/project/projectPersistence';
@@ -53,7 +55,6 @@ import {
 import {
   SessionIndexProjector,
   type AuthoritativeScan,
-  type ReconcileResult,
 } from './sessionIndexProjector';
 import {
   listProjectIds,
@@ -175,10 +176,6 @@ function isSessionSummaryShape(value: unknown): value is SessionSummary {
   );
 }
 
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 class SessionTopK {
   private readonly heap: SessionSummary[] = [];
 
@@ -230,7 +227,7 @@ class SessionTopK {
   }
 }
 
-export class FileSessionIndex extends Disposable implements ISessionIndex {
+export class FileSessionIndex implements ISessionIndex {
   declare readonly _serviceBrand: undefined;
 
   private state: SessionIndexState = 'uninitialized';
@@ -241,13 +238,17 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
   private lastDegradedKey: string | undefined;
   private prepareFlight: Promise<SessionIndexStatus> | undefined;
   private projectFlight: Promise<void> | undefined;
-  private reconcileFlight: Promise<ReconcileResult> | undefined;
-  private readonly reconcileTimer = this._register(new IntervalTimer({ unref: true }));
+  private reconcileFlight: Promise<void> | undefined;
+  private readonly shutdown = new AbortController();
+  private readonly activeOperations = new Set<Promise<unknown>>();
+  private disposeFlight: Promise<void> | undefined;
+  private readonly disposables = new DisposableStore();
+  private readonly reconcileTimer = this.disposables.add(new IntervalTimer({ unref: true }));
   private readonly projector: SessionIndexProjector;
   private readonly scanCache: SessionScanCache;
   private primarySnapshot?: Readonly<Record<string, string>>;
   private primaryRefreshTail: Promise<void> = Promise.resolve();
-  private readonly workspacePersistenceSubscription = this._register(
+  private readonly workspacePersistenceSubscription = this.disposables.add(
     new MutableDisposable<IDisposable>(),
   );
 
@@ -264,7 +265,6 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
     @ref(IProjectService) private readonly workspaces: LiveRef<IProjectService>,
     @ref(IProjectPersistence) private readonly workspaceStore: LiveRef<IProjectPersistence>,
   ) {
-    super();
     this.scanCache = new SessionScanCache(storage, docs, bootstrap.scope('sessions'));
     this.projector = new SessionIndexProjector({
       storage,
@@ -273,6 +273,7 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
       log,
       sessionsScope: bootstrap.scope('sessions'),
       scanCache: this.scanCache,
+      shutdownSignal: this.shutdown.signal,
       primaryByWorkspace: () => this.primaryByWorkspace(),
     });
     const subscribe = (): void => {
@@ -286,18 +287,47 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
         });
       });
     };
-    this._register(this.workspaceStore.onDidChange(subscribe));
+    this.disposables.add(this.workspaceStore.onDidChange(subscribe));
     subscribe();
   }
 
+  dispose(): Promise<void> {
+    if (this.disposeFlight === undefined) {
+      this.shutdown.abort(new Error('session index is closed'));
+      this.disposables.dispose();
+      this.disposeFlight = Promise.allSettled([
+        ...this.activeOperations,
+        this.prepareFlight,
+        this.projectFlight,
+        this.reconcileFlight,
+        this.primaryRefreshTail,
+      ]).then(() => undefined);
+    }
+    return this.disposeFlight;
+  }
+
+  private async runWhileOpen<T>(operation: () => Promise<T>): Promise<T> {
+    this.shutdown.signal.throwIfAborted();
+    const pending = operation();
+    this.activeOperations.add(pending);
+    try {
+      return await pending;
+    } finally {
+      this.activeOperations.delete(pending);
+    }
+  }
+
   private ensureReconcileTimer(): void {
-    if (!this.reconcileTimer.isSet()) {
-      this.reconcileTimer.cancelAndSet(() => void this.tick(), RECONCILE_INTERVAL_MS);
+    if (!this.shutdown.signal.aborted && !this.reconcileTimer.isSet()) {
+      this.reconcileTimer.cancelAndSet(
+        () => void this.runWhileOpen(() => this.tick()),
+        RECONCILE_INTERVAL_MS,
+      );
     }
   }
 
   async prepare(options?: { deadlineMs?: number }): Promise<SessionIndexStatus> {
-    if (!this.readModelEnabled()) return this.status();
+    if (this.shutdown.signal.aborted || !this.readModelEnabled()) return this.status();
     if (this.statusReason === SCHEMA_MISMATCH_REASON) return this.status();
     this.prepareFlight ??= this.doPrepare().finally(() => {
       this.prepareFlight = undefined;
@@ -416,6 +446,7 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
   }
 
   private ensureProjection(force = false): Promise<void> {
+    if (this.shutdown.signal.aborted) return Promise.resolve();
     this.projectFlight ??= this.runProjection(force).finally(() => {
       this.projectFlight = undefined;
     });
@@ -424,10 +455,12 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
 
   private async withProjectionLock<T>(operation: () => Promise<T>): Promise<T> {
     const deadline = Date.now() + PROJECTION_LOCK_MAX_WAIT_MS;
+    const signal = this.shutdown.signal;
     let attempt = 0;
     while (Date.now() <= deadline) {
+      signal.throwIfAborted();
       try {
-        this.sessionLocks.hold(SESSION_INDEX_PROJECTION_LOCK_ID);
+        this.sessionLocks.hold(SESSION_INDEX_PROJECTION_LOCK_ID, { required: true });
         try {
           return await operation();
         } finally {
@@ -438,7 +471,10 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
         const delayMs = PROJECTION_LOCK_BACKOFF_MS[
           Math.min(attempt++, PROJECTION_LOCK_BACKOFF_MS.length - 1)
         ]!;
-        await delay(delayMs);
+        await delay(delayMs, undefined, { signal }).catch((error: unknown) => {
+          signal.throwIfAborted();
+          throw error;
+        });
       }
     }
     throw new Error('timed out waiting for the session index projection lock');
@@ -460,6 +496,7 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
         ) {
           return undefined;
         }
+        this.shutdown.signal.throwIfAborted();
         const next = (manifest?.seq ?? 0) + 1;
         return this.projector.project(next);
       });
@@ -481,6 +518,7 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
         generation: result.generation,
       });
     } catch (error) {
+      if (this.shutdown.signal.aborted && error === this.shutdown.signal.reason) return;
       if (error instanceof QueryStoreVersionMismatchError) {
         this.markSchemaMismatch('session index schema is newer than this version', error);
         return;
@@ -501,16 +539,20 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
     }
   }
 
-  async reconcileNow(): Promise<void> {
-    if (!this.readModelEnabled()) return;
-    const manifest = await this.queryStore.getCheckpoint(SESSION_INDEX_MANIFEST);
-    if (manifest === undefined) return;
-    this.generation = manifest.seq;
-    await this.reconcile(manifest.seq);
+  reconcileNow(): Promise<void> {
+    return this.runWhileOpen(async () => {
+      if (!this.readModelEnabled()) return;
+      const manifest = await this.queryStore.getCheckpoint(SESSION_INDEX_MANIFEST);
+      if (manifest === undefined) return;
+      this.generation = manifest.seq;
+      await this.reconcile(manifest.seq);
+    });
   }
 
   private async reconcile(generation: number): Promise<void> {
-    const run = () => this.projector.reconcile(generation);
+    const run = async (): Promise<void> => {
+      if (!this.shutdown.signal.aborted) await this.projector.reconcile(generation);
+    };
     const flight = this.reconcileFlight?.then(run, run) ?? run();
     this.reconcileFlight = flight;
     try {
@@ -521,7 +563,7 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
   }
 
   async reprojectNow(): Promise<void> {
-    if (!this.readModelEnabled()) return;
+    if (this.shutdown.signal.aborted || !this.readModelEnabled()) return;
     await this.ensureProjection(true);
   }
 
@@ -576,6 +618,7 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
     this.statusReason = undefined;
     this.lastDegradedKey = undefined;
     this.ensureReconcileTimer();
+    this.mirror.generationPublished();
   }
 
   private markSchemaMismatch(reason: string, error?: unknown): void {
@@ -615,44 +658,52 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
     this.telemetry.track2('session_index_degraded', properties);
   }
 
-  async get(id: string): Promise<SessionSummary | undefined> {
-    return this.withReadModel(
-      () => this.getFromReadModel(id),
-      () => this.getLegacy(id),
+  get(id: string): Promise<SessionSummary | undefined> {
+    return this.runWhileOpen(() =>
+      this.withReadModel(
+        () => this.getFromReadModel(id),
+        () => this.getLegacy(id),
+      ),
     );
   }
 
-  async listRecent(query: SessionListQuery): Promise<Page<SessionSummary>> {
-    return this.withReadModel(
-      () => this.listRecentFromReadModel(query),
-      () => this.listLegacy(query),
+  listRecent(query: SessionListQuery): Promise<Page<SessionSummary>> {
+    return this.runWhileOpen(() =>
+      this.withReadModel(
+        () => this.listRecentFromReadModel(query),
+        () => this.listLegacy(query),
+      ),
     );
   }
 
-  async count(query: SessionCountQuery): Promise<number> {
-    return this.withReadModel(
-      () => this.countFromReadModel(query),
-      () => this.countLegacy(query),
+  count(query: SessionCountQuery): Promise<number> {
+    return this.runWhileOpen(() =>
+      this.withReadModel(
+        () => this.countFromReadModel(query),
+        () => this.countLegacy(query),
+      ),
     );
   }
 
-  async remove(id: string): Promise<void> {
-    const indexWriteInProgress = this.projectFlight !== undefined || this.reconcileFlight !== undefined;
-    this.projector.invalidateScan(id);
-    await this.mirror.evict(id);
-    await Promise.allSettled([this.prepareFlight, this.projectFlight, this.reconcileFlight]);
-    await this.withReadModel(
-      (generation) =>
-        indexWriteInProgress
-          ? this.reconcile(generation)
-          : this.queryStore.delete(SESSION_COLLECTION, id),
-      () => Promise.resolve(),
-    );
-    try {
-      await markSessionDirty(this.storage, this.sessionsScope, id);
-    } catch (error) {
-      this.log.warn('session index dirty mark failed', { error: String(error) });
-    }
+  remove(id: string): Promise<void> {
+    return this.runWhileOpen(async () => {
+      const indexWriteInProgress = this.projectFlight !== undefined || this.reconcileFlight !== undefined;
+      this.projector.invalidateScan(id);
+      await this.mirror.evict(id);
+      await Promise.allSettled([this.prepareFlight, this.projectFlight, this.reconcileFlight]);
+      await this.withReadModel(
+        (generation) =>
+          indexWriteInProgress
+            ? this.reconcile(generation)
+            : this.queryStore.delete(SESSION_COLLECTION, id),
+        () => Promise.resolve(),
+      );
+      try {
+        await markSessionDirty(this.storage, this.sessionsScope, id);
+      } catch (error) {
+        this.log.warn('session index dirty mark failed', { error: String(error) });
+      }
+    });
   }
 
   private async withReadModel<T>(
@@ -757,26 +808,13 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
   }
 
   private async countFromReadModel(query: SessionCountQuery): Promise<number> {
+    const queued = this.mirror.pending();
     const filter: Record<string, unknown> = {};
     applySharedQueryFilters(filter, query);
-    let total = await this.queryStore.count(SESSION_COLLECTION, filter);
-    const pending = this.mirror
-      .pending()
-      .filter(
-        (summary) =>
-          query.workspaceIds === undefined || query.workspaceIds.includes(summary.workspaceId),
-      );
-    if (pending.length === 0) return total;
-    const stored = await this.queryStore.getMany<SessionSummary>(
-      SESSION_COLLECTION,
-      pending.map((summary) => summary.id),
-    );
-    const weight = (summary: SessionSummary | undefined): number =>
-      summary !== undefined && matchesSharedQuery(summary, query) ? 1 : 0;
-    for (const summary of pending) {
-      total += weight(summary) - weight(stored.get(summary.id));
-    }
-    return total;
+    if (queued.length > 0) filter['id'] = { $nin: queued.map((summary) => summary.id) };
+    const stored = await this.queryStore.count(SESSION_COLLECTION, filter);
+    const counted = queued.filter((summary) => matchesSharedQuery(summary, query));
+    return stored + counted.length;
   }
 
   private mergePending(
@@ -807,9 +845,9 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
   private async resolveCursor(query: SessionListQuery): Promise<CursorPosition | null | undefined> {
     const id = query.before ?? query.after;
     if (id === undefined) return undefined;
-    const storedValue: unknown = await this.queryStore.get(SESSION_COLLECTION, id);
-    const stored = isSessionSummaryShape(storedValue) ? storedValue : undefined;
-    const cursor = stored ?? this.mirror.pending().find((summary) => summary.id === id);
+    const queued = this.mirror.pending().find((summary) => summary.id === id);
+    const stored: unknown = queued === undefined ? await this.queryStore.get(SESSION_COLLECTION, id) : undefined;
+    const cursor = queued ?? (isSessionSummaryShape(stored) ? stored : undefined);
     if (cursor === undefined) return null;
     return { u: cursor.updatedAt, id, before: query.before !== undefined };
   }
@@ -895,6 +933,7 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
   }
 
   private async refreshPrimaries(): Promise<void> {
+    if (this.shutdown.signal.aborted) return;
     const next = await this.primaryByWorkspace();
     const previous = this.primarySnapshot;
     this.primarySnapshot = next;

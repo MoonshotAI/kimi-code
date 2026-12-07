@@ -2295,6 +2295,7 @@ POST /api/v1/oauth/login response 200.request_id: string
 POST /api/v1/oauth/login response 200: object closed
 POST /api/v1/oauth/login: operation
 POST /api/v1/oauth/logout request.provider: string minLength=1 optional
+POST /api/v1/oauth/logout request.reason: enum "revoked" optional
 POST /api/v1/oauth/logout request: object
 POST /api/v1/oauth/logout response 200: oneOf
 POST /api/v1/oauth/logout response 200<code=0>.code: enum 0

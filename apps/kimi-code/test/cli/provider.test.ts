@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import {
   resetModelsDevUpstreamForTest,
   setModelsDevUpstreamForTest,
-} from '@moonshot-ai/agent-core-v2/app/kosongConfig/modelsDevUpstream';
+} from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/modelsDevUpstream';
 
 import {
   handleCatalogAdd,
@@ -1076,10 +1076,6 @@ describe('kimi provider engine routing', () => {
   beforeEach(() => {
     harnessRouting.kimiHarnessConstructor.mockClear();
     harnessRouting.harness = makeHarness({ providers: {} } as KimiConfig).harness;
-  });
-
-  afterEach(() => {
-    vi.unstubAllEnvs();
   });
 
   function registerWithDefaultHarness(program: Command): void {

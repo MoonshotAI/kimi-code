@@ -168,7 +168,6 @@ describe('ConversationToc while a table is expanded', () => {
     app?.unmount();
     app = null;
     container.remove();
-    vi.unstubAllGlobals();
   });
 
   it('steps aside without animating, the same way it does when it lacks room', async () => {

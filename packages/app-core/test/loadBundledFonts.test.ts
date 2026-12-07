@@ -1,9 +1,5 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { loadBundledFont } from '../src/composables/loadBundledFonts';
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
 
 describe('loadBundledFont', () => {
   it('fetches the bundled face once its stylesheet is registered', async () => {
