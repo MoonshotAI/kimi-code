@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, execSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { request as httpRequest } from 'node:http';
 import { existsSync, realpathSync } from 'node:fs';
@@ -31,13 +31,13 @@ import {
   runGit,
   startHangingGitRemote,
 } from '#/fixtures/git';
-import { createTestHome, osHomeEnv, PRODUCT_RECORD_MAX_BYTES, productRecords, type TestHome } from '#/fixtures/home';
+import { createTestHome, osHomeEnv, PRODUCT_RECORD_MAX_BYTES, productRecords, UNUSUAL_PATH_PART, type TestHome } from '#/fixtures/home';
 import { fakeMcpServer, readMcpCalls, readMcpStarts, writeMcpConfig, type McpServerEntry } from '#/fixtures/mcp';
 import { startFakeMcpHttpServer } from '#/fixtures/mcp-http';
 import { BROKEN_DATA_URLS, dataUrl, mp4Header, ONE_PIXEL_PNG_BASE64, solidPng } from '#/fixtures/media';
 import { installNetworkGuard, isLoopback, tcpTargetOf } from '#/fixtures/network';
 import { createNormalizer, FIXED_TIME, normalize, slashPathOf } from '#/fixtures/normalize';
-import { killProcessTree, readNetworkViolations, TestProcess, type StartTestProcessOptions } from '#/fixtures/process';
+import { killProcessTree, nodeShellCommand, readNetworkViolations, TestProcess, type StartTestProcessOptions } from '#/fixtures/process';
 import { repoPath } from '#/fixtures/repo';
 import { contentDigest, directoryChanges, snapshotDirectory } from '#/fixtures/snapshot';
 import { deferred, gate, until, waitForEvent } from '#/fixtures/wait';
@@ -410,6 +410,14 @@ describe('killProcessTree', () => {
   }, 15_000);
 });
 
+describe('nodeShellCommand', () => {
+  it('runs the source unchanged through the platform shell, escapes and shell metacharacters included', () => {
+    const source = 'process.stdout.write(JSON.stringify(["a\\nb", "say \\"hi\\"", "50% & $HOME > `x` | %PATH%"]))';
+    const output = execSync(nodeShellCommand(source), { encoding: 'utf8' });
+    expect(JSON.parse(output)).toEqual(['a\nb', 'say "hi"', '50% & $HOME > `x` | %PATH%']);
+  });
+});
+
 describe('testEnv', () => {
   it('drops KIMI_ variables, vendor keys and proxies, then applies the test defaults', () => {
     const env = testEnv({
@@ -561,16 +569,28 @@ describe('useIsolatedTestProcess', () => {
     expect(homedir()).toBe(home);
     expect(home).not.toBe(userInfo().homedir);
     expect(dirname(home ?? '')).toBe(realpathSync(dirname(tmpdir())));
-    expect(basename(home ?? '')).toMatch(/^testkit-process-/);
+    expect(basename(home ?? '').startsWith(`testkit-process${UNUSUAL_PATH_PART}-`)).toBe(true);
     expect(process.env['USERPROFILE']).toBe(home);
     expect(process.env['XDG_CONFIG_HOME']).toBe(join(home ?? '', '.config'));
   });
 
   it('points TMPDIR, TMP and TEMP at a temp folder of the test file\'s own, next to its home', () => {
     const temp = tmpdir();
-    expect(basename(temp)).toMatch(/^tk-/);
+    expect(basename(temp).startsWith(`tk${UNUSUAL_PATH_PART}-`)).toBe(true);
     expect(realpathSync(dirname(temp))).toBe(dirname(process.env['HOME'] ?? ''));
     for (const key of ['TMPDIR', 'TMP', 'TEMP']) expect(process.env[key]).toBe(temp);
+  });
+
+  it('names every test home with a space and a non-ASCII character, also outside the preset temp folder', async () => {
+    expect(UNUSUAL_PATH_PART).toContain(' ');
+    expect(UNUSUAL_PATH_PART).toMatch(/[^\x00-\x7f]/);
+    const testHome = await createTestHome('unusual-path');
+    try {
+      expect(basename(testHome.root).startsWith(`unusual-path${UNUSUAL_PATH_PART}-`)).toBe(true);
+      for (const path of [testHome.home, testHome.dataDir, testHome.workspace]) expect(path.startsWith(testHome.root)).toBe(true);
+    } finally {
+      await testHome.remove();
+    }
   });
 
   it('removes what the test file and its child processes leave in the temp folder', async () => {

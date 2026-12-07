@@ -13,7 +13,7 @@ import { TestInstantiationService } from '#/_base/di/test';
 import { Event } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
 import { Error2, ErrorCodes } from '#/errors';
-import { type Model } from '#/provider-catalog/model/catalog';
+import { type Model } from '#/features/providerCatalog/catalog/model/catalog';
 import { stubLog } from '../../_base/log/stubs';
 import { stubAgentContext } from '../../agent/agentContext/stubs';
 import type { ContextMessage } from '#/agent/contextMemory/types';
@@ -71,7 +71,7 @@ import {
 import { stubLoopWithHooks, type StubLoop } from '../../agent/loop/stubs';
 import { stubToolExecutorEvents, type ToolExecutorEventStubs } from '../../agent/toolExecutor/stubs';
 import { testkitAgentFixtures, type TestkitAgentFixtures } from '../../harness';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 const signal = new AbortController().signal;
 

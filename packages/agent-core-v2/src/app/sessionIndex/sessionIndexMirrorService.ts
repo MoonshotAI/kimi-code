@@ -2,7 +2,7 @@ import { Disposable, toDisposable } from '#/_base/di/lifecycle';
 import { LifecycleScope } from '#/app/scopes';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
-import { IntervalTimer } from '#/_base/utils/timer';
+import { TimeoutTimer } from '#/_base/utils/timer';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
@@ -23,6 +23,8 @@ const FLUSH_BATCH_SIZE = 200;
 const MAX_PENDING = 10_000;
 const MAX_CONSECUTIVE_FAILURES = 5;
 
+type FlushOutcome = 'flushed' | 'awaitingGeneration' | 'failed';
+
 const pendingDrains = new Set<Promise<void>>();
 
 export async function drainSessionIndexMirror(): Promise<void> {
@@ -34,10 +36,10 @@ export class SessionIndexMirror extends Disposable implements ISessionIndexMirro
 
   private readonly pendingMap = new Map<string, SessionSummary>();
   private readonly pendingMarks = new Set<Promise<void>>();
-  private readonly timer = this._register(new IntervalTimer({ unref: true }));
+  private readonly timer = this._register(new TimeoutTimer());
   private flushing: Promise<void> | undefined;
+  private flushRequested = false;
   private consecutiveFailures = 0;
-  private giveUpTracked = false;
   private disposed = false;
   private overflowLogged = false;
   private readonly sessionsScope: string;
@@ -84,10 +86,15 @@ export class SessionIndexMirror extends Disposable implements ISessionIndexMirro
     this.overflowLogged = false;
     this.pendingMap.set(summary.id, summary);
     if (this.pendingMap.size >= FLUSH_BATCH_SIZE) {
+      this.flushRequested = true;
       void this.flush();
-    } else if (!this.timer.isSet()) {
-      this.timer.cancelAndSet(() => void this.flush(), FLUSH_INTERVAL_MS);
+    } else {
+      this.scheduleFlush();
     }
+  }
+
+  generationPublished(): void {
+    if (this.pendingMap.size > 0) this.scheduleFlush();
   }
 
   pending(): readonly SessionSummary[] {
@@ -114,28 +121,36 @@ export class SessionIndexMirror extends Disposable implements ISessionIndexMirro
     }
   }
 
+  private scheduleFlush(): void {
+    this.flushRequested = true;
+    if (this.disposed || this.timer.isSet()) return;
+    this.timer.cancelAndSet(() => void this.flush(), FLUSH_INTERVAL_MS);
+  }
+
   private flush(): Promise<void> {
-    this.flushing ??= this.flushChunk().finally(() => {
-      this.flushing = undefined;
-      if (
-        !this.disposed &&
-        this.pendingMap.size > 0 &&
-        this.consecutiveFailures < MAX_CONSECUTIVE_FAILURES
-      ) {
-        this.timer.cancelAndSet(() => void this.flush(), FLUSH_INTERVAL_MS);
-      }
-    });
+    if (this.flushing !== undefined) return this.flushing;
+    this.flushRequested = false;
+    this.flushing = this.flushChunk()
+      .then((outcome) => {
+        const retry =
+          this.flushRequested ||
+          outcome === 'flushed' ||
+          (outcome === 'failed' && this.consecutiveFailures < MAX_CONSECUTIVE_FAILURES);
+        if (retry && this.pendingMap.size > 0) this.scheduleFlush();
+      })
+      .finally(() => {
+        this.flushing = undefined;
+      });
     return this.flushing;
   }
 
-  private async flushChunk(): Promise<void> {
+  private async flushChunk(): Promise<FlushOutcome> {
     const chunk = [...this.pendingMap.entries()].slice(0, FLUSH_BATCH_SIZE);
-    if (chunk.length === 0) return;
+    if (chunk.length === 0) return 'flushed';
     try {
       const manifest = await this.queryStore.getCheckpoint(SESSION_INDEX_MANIFEST);
       if (manifest === undefined || manifest.schemaVersion !== SESSION_INDEX_SCHEMA_VERSION) {
-        this.consecutiveFailures += 1;
-        return;
+        return 'awaitingGeneration';
       }
       await this.queryStore.batch(
         chunk.map(([id, summary]) => ({
@@ -155,7 +170,7 @@ export class SessionIndexMirror extends Disposable implements ISessionIndexMirro
         });
       }
       this.consecutiveFailures = 0;
-      this.giveUpTracked = false;
+      return 'flushed';
     } catch (error) {
       this.consecutiveFailures += 1;
       if (this.consecutiveFailures === 1) {
@@ -164,19 +179,17 @@ export class SessionIndexMirror extends Disposable implements ISessionIndexMirro
           error: String(error),
         });
       }
-      if (this.consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+      if (this.consecutiveFailures === MAX_CONSECUTIVE_FAILURES) {
         this.log.warn('session index mirror giving up until the next record; reconciliation will heal', {
           pending: this.pendingMap.size,
           failures: this.consecutiveFailures,
         });
-        if (!this.giveUpTracked) {
-          this.giveUpTracked = true;
-          this.telemetry.track2('session_index_mirror_give_up', {
-            pending_count: this.pendingMap.size,
-            consecutive_failures: this.consecutiveFailures,
-          });
-        }
+        this.telemetry.track2('session_index_mirror_give_up', {
+          pending_count: this.pendingMap.size,
+          consecutive_failures: this.consecutiveFailures,
+        });
       }
+      return 'failed';
     }
   }
 }

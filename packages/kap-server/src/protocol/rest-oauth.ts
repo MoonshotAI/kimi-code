@@ -1,4 +1,4 @@
-import { oauthWorkspaceTargetSchema } from '@moonshot-ai/agent-core-v2/app/auth/oauthProtocol';
+import { oauthWorkspaceTargetSchema } from '@moonshot-ai/agent-core-v2/features/auth/oauthProtocol';
 import { z } from 'zod';
 
 export const oauthLoginStartRequestSchema = z.object({

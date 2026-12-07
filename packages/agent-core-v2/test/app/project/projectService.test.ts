@@ -618,13 +618,13 @@ describe('WorkspaceService (file-backed)', () => {
     const created = await registry.create({ root: homeDir, additionalDirs: [extra], name: 'proj' });
 
     expect(created.id).toMatch(/^wm_[0-9a-f-]{36}$/);
-    expect(created.additionalDirs).toEqual([extra]);
+    expect(created.additionalDirs).toEqual([slashPathOf(extra)]);
     const list = await registry.list();
     expect(list.map((w) => w.id).toSorted()).toEqual([implicit.id, created.id].toSorted());
 
     const saved = await readRegistry();
     const record = saved.workspaces[created.id] as unknown as Record<string, unknown>;
-    expect(record['additional_dirs']).toEqual([extra]);
+    expect(record['additional_dirs']).toEqual([slashPathOf(extra)]);
     expect((await restart().list()).map((w) => w.id).toSorted()).toEqual(
       [implicit.id, created.id].toSorted(),
     );
@@ -687,9 +687,9 @@ describe('WorkspaceService (file-backed)', () => {
     const created = await registry.create({ root: homeDir, additionalDirs: [extraA] });
 
     const replaced = await registry.update(created.id, { additionalDirs: [extraB] });
-    expect(replaced?.additionalDirs).toEqual([extraB]);
+    expect(replaced?.additionalDirs).toEqual([slashPathOf(extraB)]);
     let saved = await readRegistry();
-    expect((saved.workspaces[created.id] as unknown as Record<string, unknown>)['additional_dirs']).toEqual([extraB]);
+    expect((saved.workspaces[created.id] as unknown as Record<string, unknown>)['additional_dirs']).toEqual([slashPathOf(extraB)]);
 
     const cleared = await registry.update(created.id, { additionalDirs: [] });
     expect(cleared?.additionalDirs).toEqual([]);
@@ -741,7 +741,7 @@ describe('WorkspaceService (file-backed)', () => {
 
     const registry = build();
     const created = await registry.create({ root: homeDir, additionalDirs: [extraA] });
-    expect(created.additionalDirs).toEqual([extraA]);
+    expect(created.additionalDirs).toEqual([slashPathOf(extraA)]);
 
     const text = await fsp.readFile(join(homeDir, '.kimi-code', 'local.toml'), 'utf8');
     expect(text).toContain('other_key');
@@ -772,7 +772,7 @@ describe('WorkspaceService (file-backed)', () => {
     );
 
     const registry = build();
-    expect(await registry.readProjectConfigDirs(homeDir)).toEqual([extra]);
+    expect(await registry.readProjectConfigDirs(homeDir)).toEqual([slashPathOf(extra)]);
 
     const text = await fsp.readFile(join(homeDir, '.kimi-code', 'local.toml'), 'utf8');
     expect(text).toContain('extra');
@@ -789,7 +789,7 @@ describe('WorkspaceService (file-backed)', () => {
     );
 
     const registry = build();
-    expect(await registry.readProjectConfigDirs(homeDir)).toEqual([extra]);
+    expect(await registry.readProjectConfigDirs(homeDir)).toEqual([slashPathOf(extra)]);
   });
 
   it('readProjectConfigDirs returns empty when local.toml is missing and rejects invalid config', async () => {
@@ -827,16 +827,16 @@ describe('WorkspaceService (file-backed)', () => {
 
     const promoted = await registry.setPrimary(created.id, extraA);
     expect(promoted?.id).toBe(created.id);
-    expect(promoted?.root).toBe(extraA);
-    expect(promoted?.additionalDirs).toEqual([homeDir, extraB]);
+    expect(promoted?.root).toBe(slashPathOf(extraA));
+    expect(promoted?.additionalDirs).toEqual([slashPathOf(homeDir), slashPathOf(extraB)]);
 
     const saved = await readRegistry();
-    expect(saved.workspaces[created.id]?.root).toBe(extraA);
-    expect((await restart().get(created.id))?.additionalDirs).toEqual([homeDir, extraB]);
+    expect(saved.workspaces[created.id]?.root).toBe(slashPathOf(extraA));
+    expect((await restart().get(created.id))?.additionalDirs).toEqual([slashPathOf(homeDir), slashPathOf(extraB)]);
 
     const noop = await registry.setPrimary(created.id, extraA);
-    expect(noop?.root).toBe(extraA);
-    expect(noop?.additionalDirs).toEqual([homeDir, extraB]);
+    expect(noop?.root).toBe(slashPathOf(extraA));
+    expect(noop?.additionalDirs).toEqual([slashPathOf(homeDir), slashPathOf(extraB)]);
   });
 
   it('setPrimary carries the trust record of a managed project to its new primary', async () => {
@@ -872,10 +872,10 @@ describe('WorkspaceService (file-backed)', () => {
     await trustStoreFor(new FileStorageService(homeDir)).forProject(swapped!).untrust();
     const restored = await registry.setPrimary(project.id, original);
 
-    expect(restored?.root).toBe(original);
+    expect(restored?.root).toBe(slashPathOf(original));
     expect(await trustStoreFor(new FileStorageService(homeDir)).forProject(restored!).get()).toBe(false);
     const implicit = await registry.resolveImplicit(original);
-    expect(implicit.root).toBe(original);
+    expect(implicit.root).toBe(slashPathOf(original));
     expect(await trustStoreFor(new FileStorageService(homeDir)).forProject(implicit).get()).toBe(false);
   });
 
@@ -910,8 +910,8 @@ describe('WorkspaceService (file-backed)', () => {
 
     await expect(registry.setPrimary(project.id, promoted)).rejects.toThrow('injected carry failure');
 
-    const moved = { root: promoted, additionalDirs: [original] };
-    expect((await readRegistry()).workspaces[project.id]).toMatchObject({ root: promoted, additional_dirs: [original] });
+    const moved = { root: slashPathOf(promoted), additionalDirs: [slashPathOf(original)] };
+    expect((await readRegistry()).workspaces[project.id]).toMatchObject({ root: slashPathOf(promoted), additional_dirs: [slashPathOf(original)] });
     expect(await trustStoreFor(new FileStorageService(homeDir)).forProject(moved).get()).toBe(false);
     expect(published.at(-1)).toMatchObject({ type: 'event.workspace.updated', payload: { workspace: moved } });
   });
@@ -1539,7 +1539,7 @@ describe('implicit project resolution', () => {
 
     expect(tracked).toEqual([{ event: 'project_locate_degraded', properties: { reason: 'backpointer-mismatch' } }]);
     expect(warnings).toEqual([
-      expect.objectContaining({ fields: expect.objectContaining({ reason: 'backpointer-mismatch', dir: evil }) }),
+      expect.objectContaining({ fields: expect.objectContaining({ reason: 'backpointer-mismatch', dir: slashPathOf(evil) }) }),
     ]);
   });
 
@@ -2283,6 +2283,47 @@ describe('projects.json migration and patch', () => {
     } finally {
       first.dispose();
       second.dispose();
+    }
+  });
+
+  it('applies every update when several clients update the catalog at once', async () => {
+    const ids = Array.from({ length: 12 }, (_, index) => `wd_${String(index)}`);
+    await writeProjects({
+      schema_version: 2,
+      projects: Object.fromEntries(
+        ids.map((id) => [
+          id,
+          {
+            root: `/${id}`,
+            name: id,
+            kind: 'implicit',
+            additional_dirs: [],
+            created_at: '2026-01-01T00:00:00.000Z',
+            last_opened_at: '2026-01-01T00:00:00.000Z',
+          },
+        ]),
+      ),
+      deleted_project_ids: [],
+    });
+    const clients = [createPersistence(), createPersistence(), createPersistence()];
+    try {
+      await Promise.all(clients.map((client) => client.load()));
+      await Promise.all(
+        ids.map((id, index) =>
+          clients[index % clients.length]!.update((catalog) => ({
+            ...catalog,
+            workspaces: catalog.workspaces.map((workspace) =>
+              workspace.id === id ? { ...workspace, name: `renamed-${id}` } : workspace,
+            ),
+          })),
+        ),
+      );
+      const saved = await readProjects();
+      expect(Object.fromEntries(ids.map((id) => [id, saved.projects[id]?.name]))).toEqual(
+        Object.fromEntries(ids.map((id) => [id, `renamed-${id}`])),
+      );
+    } finally {
+      for (const client of clients) client.dispose();
     }
   });
 

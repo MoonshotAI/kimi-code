@@ -24,6 +24,7 @@ import { encodeWorkDirKey } from '@moonshot-ai/agent-core-v2/_base/utils/workdir
 import { type RunningServer, startServer } from '../src/start';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 import { authHeaders } from './helpers/auth';
+import { settleSessionIndexReadModel } from './helpers/readModel';
 
 interface Envelope<T> {
   code: number;
@@ -67,11 +68,12 @@ describe('server-v2 /api/v1/workspaces', () => {
 
   afterAll(async () => {
     if (server !== undefined) {
+      await settleSessionIndexReadModel(server);
       await server.close();
       server = undefined;
     }
     if (home !== undefined) {
-      await rm(home, { recursive: true, force: true });
+      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
       home = undefined;
     }
   });
@@ -891,6 +893,7 @@ describe('server-v2 /api/v1/workspaces', () => {
     expect(await run('Read', { path: 'b.txt' })).toContain('from-b');
     expect(await run('Read', { path: join(dirC, 'c.txt') })).toContain('from-c');
 
+    await settleSessionIndexReadModel(server as RunningServer);
     await (server as RunningServer).close();
     server = await startServer({
       hostIdentity: TEST_HOST_IDENTITY,
@@ -1063,8 +1066,9 @@ describe('server-v2 /api/v1/workspaces over legacy split buckets on disk', () =>
       expect(unions).toHaveLength(1);
       expect(unions[0]?.session_count).toBe(2);
     } finally {
+      await settleSessionIndexReadModel(server);
       await server.close();
-      await rm(home, { recursive: true, force: true });
+      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 });

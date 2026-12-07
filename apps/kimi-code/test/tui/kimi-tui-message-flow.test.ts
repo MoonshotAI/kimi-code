@@ -8159,7 +8159,7 @@ command = "vim"
         expect(promptWithSkills).toHaveBeenCalledTimes(2);
       });
       const skills = promptWithSkills.mock.calls[1]?.[1] as Array<{ args?: string }>;
-      const staged = /Attached image file: (\S+)/.exec(skills[0]?.args ?? '')?.[1];
+      const staged = /Attached image file: (.+)$/.exec(skills[0]?.args ?? '')?.[1];
       expect(staged !== undefined && existsSync(staged)).toBe(true);
       expect(userEntries(driver)).toEqual([expect.objectContaining({ content: text })]);
     });

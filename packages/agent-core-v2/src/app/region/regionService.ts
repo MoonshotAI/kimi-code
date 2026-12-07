@@ -11,7 +11,7 @@ import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { LifecycleScope } from '#/app/scopes';
 
 import { IRegionService } from './region';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 export function kimiRegionEnv(bootstrap: IBootstrapService): NodeJS.ProcessEnv {
   const env = { ...process.env };

@@ -196,7 +196,7 @@ async function mapConcurrent<T, R>(
 }
 
 export async function canonical(path: string): Promise<string> {
-  return realpath(path).catch(() => path);
+  return realpath(path).catch(() => resolve(path));
 }
 
 async function isDirectory(path: string): Promise<boolean> {

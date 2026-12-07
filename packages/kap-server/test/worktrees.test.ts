@@ -113,7 +113,7 @@ describe('server-v2 session worktrees', () => {
         kind: 'create',
         state: 'done',
         ref: 'main',
-        command: `git worktree add --no-track -b ${worktree.branch} ${worktree.path} refs/heads/main`,
+        command: `git worktree add --no-track -b ${worktree.branch} '${worktree.path}' refs/heads/main`,
       },
     ]);
     expect(ready.cwd).toBe(slashPathOf(worktree.path!));
@@ -134,7 +134,7 @@ describe('server-v2 session worktrees', () => {
 
     const listed = await get<{ items: Session[] }>(`/sessions?workspace_id=${workspaceId}`);
     expect(listed.data.items.find((item) => item.id === created.id)?.worktree?.path).toBe(worktree.path);
-    expect((await worktreeService.list(root)).worktrees.find((entry) => entry.path === worktree.path)).toMatchObject({
+    expect((await worktreeService.list(root)).worktrees.find((entry) => entry.path === slashPathOf(worktree.path!))).toMatchObject({
       branch: worktree.branch,
       managed: true,
       missing: false,
@@ -522,7 +522,7 @@ describe('server-v2 session worktrees', () => {
     const { sessionId, during } = await duringWorktreeSwitch(
       async () => (await createWorktreeSession(workspaceId)).id,
       (id) => post<{ held?: boolean }>(`/sessions/${id}/skills/held-skill:activate`, {
-        path: join(skillDir, 'SKILL.md'),
+        path: slashPathOf(join(skillDir, 'SKILL.md')),
       }),
     );
     expect(await during).toMatchObject({ code: 0, data: { held: true } });
@@ -547,7 +547,7 @@ describe('server-v2 session worktrees', () => {
     gitOutput(root, 'add', '.');
     gitOutput(root, 'commit', '-q', '-m', 'add a repository skill');
     const ready = await settledWorktree(workspaceId);
-    const path = join(skillDir, 'SKILL.md');
+    const path = slashPathOf(join(skillDir, 'SKILL.md'));
 
     const activated = await post(`/sessions/${ready.id}/skills/late-skill:activate`, { path });
     const prompted = await post(`/sessions/${ready.id}/prompts`, {
@@ -633,7 +633,7 @@ describe('server-v2 session worktrees', () => {
     await eventually(async () => {
       const session = (await get<Session>(`/sessions/${created.id}`)).data;
       expect(session.worktree?.held_prompt).toBeUndefined();
-      expect(session.visibility).toEqual(['vscode', 'desktop']);
+      expect(new Set(session.visibility)).toEqual(new Set(['vscode', 'desktop']));
     });
   });
 
@@ -792,7 +792,7 @@ describe('server-v2 session worktrees', () => {
     expect(started.data.worktree?.setup).toMatchObject({ status: 'running', purpose: 'recreate' });
     expect(started.data.worktree?.setup.steps).toMatchObject([
       { kind: 'prune', command: 'git worktree prune' },
-      { kind: 'create', ref: branch, command: `git worktree add ${path} ${branch}` },
+      { kind: 'create', ref: branch, command: `git worktree add '${path}' ${branch}` },
     ]);
     const ready = await settled(session.id);
 

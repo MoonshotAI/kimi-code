@@ -4,10 +4,10 @@ import { say } from '@moonshot-ai/testkit/model';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { IConfigService } from '#/app/config/config';
-import { errorFromLlmMessage } from '#/provider-catalog/errors';
+import { errorFromLlmMessage } from '#/features/providerCatalog/catalog/errors';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import type { ModelRecord } from '#/provider-catalog/model/model';
+import type { ModelRecord } from '#/features/providerCatalog/catalog/model/model';
 import {
   configServices,
   createTestAgent,
@@ -19,7 +19,7 @@ import {
   type TestAgentContext,
 } from '../../harness';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 type TestKimiConfig = ReturnType<Parameters<typeof configServices>[0]>;
 type TestProtocolModelConfig = NonNullable<TestKimiConfig['models']>[string] &
