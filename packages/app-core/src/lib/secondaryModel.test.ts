@@ -91,6 +91,11 @@ describe('buildSecondaryModelConfig', () => {
   it.each([
     ['follow-main only', { followMain: true, items: [], rule: '' }, null],
     [
+      'follow-main with a retained rule after removing the last extra model',
+      { followMain: true, items: [], rule: '  Cost first  ' },
+      { followMain: true, rule: 'Cost first' },
+    ],
+    [
       'follow_main with annotated item and trimmed rule',
       { followMain: true, items: [{ alias: 'a', description: 'fast', effort: 'low' }], rule: '  Use a  ' },
       { followMain: true, rule: 'Use a', models: { a: { description: 'fast', effort: 'low' } } },

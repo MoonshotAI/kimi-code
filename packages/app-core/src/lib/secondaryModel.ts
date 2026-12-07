@@ -79,7 +79,8 @@ export function buildSecondaryModelConfig(selection: {
   rule?: string;
 }): SecondaryModelConfig | null {
   const allProviders = [...new Set(selection.allProviders ?? [])];
-  if (selection.items.length === 0 && allProviders.length === 0) return null;
+  const rule = selection.rule?.trim();
+  if (selection.items.length === 0 && allProviders.length === 0 && !rule) return null;
   const config: SecondaryModelConfig = {};
   const models: Record<string, SecondaryModelEntry> = {};
   for (const item of selection.items) {
@@ -89,8 +90,7 @@ export function buildSecondaryModelConfig(selection: {
   }
   if (selection.followMain) config.followMain = true;
   if (allProviders.length > 0) config.providers = allProviders;
-  if (Object.keys(models).length > 0 || allProviders.length === 0) config.models = models;
-  const rule = selection.rule?.trim();
+  if (Object.keys(models).length > 0) config.models = models;
   if (rule) config.rule = rule;
   return config;
 }

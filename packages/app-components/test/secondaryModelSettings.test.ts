@@ -374,7 +374,7 @@ describe('SecondaryModelSettings', () => {
     });
   });
 
-  it('confirms before clearing the last candidate when metadata exists (closing the dropdown first), and resets directly when clean', async () => {
+  it('confirms before clearing the last candidate when metadata exists (reopening the dropdown on cancel), and resets directly when clean', async () => {
     mount({ defaultModel: 'kimi/k2' });
     await openDropdown();
     menuOption('Kimi K2').click();
@@ -396,6 +396,7 @@ describe('SecondaryModelSettings', () => {
       expect(useConfirmDialog().current.value).toMatchObject({
         title: '切回仅跟随当前会话？',
         confirmLabel: '清除并跟随',
+        variant: 'danger',
       });
     });
     expect(document.body.querySelector('.sm-picker__menu')).toBeNull();
@@ -404,9 +405,14 @@ describe('SecondaryModelSettings', () => {
     );
 
     useConfirmDialog().settle(false);
-    await nextTick();
+    await vi.waitFor(() => {
+      expect(document.body.querySelector('.sm-picker__menu')).not.toBeNull();
+    });
     expect(updates).toHaveLength(0);
     expect(modelRow('Kimi K2').textContent).toContain('推理');
+    expect(menuOption('Kimi K2').getAttribute('aria-selected')).toBe('true');
+    trigger().click();
+    await nextTick();
 
     modelRow('Kimi K2').querySelector<HTMLButtonElement>('button[aria-label="移除"]')!.click();
     await vi.waitFor(() => {
@@ -417,6 +423,96 @@ describe('SecondaryModelSettings', () => {
       expect(updates.at(-1)).toBeNull();
     });
     expect(trigger().textContent?.trim()).toBe('跟随当前会话');
+  });
+
+  it('keeps the saved rule without a switch-to-follow prompt when removing the last extra model while follow is enabled', async () => {
+    mount({ followMain: true, rule: '复杂推理用 K2', models: { 'kimi/k2': '' } });
+    modelRow('Kimi K2').querySelector<HTMLButtonElement>('button[aria-label="移除"]')!.click();
+    await nextTick();
+    expect(useConfirmDialog().current.value).toBeNull();
+    expect(updates.at(-1)).toEqual({ followMain: true, rule: '复杂推理用 K2' });
+    expect(host.querySelector('.sm-rule-card')?.textContent).toContain('复杂推理用 K2');
+
+    await openDropdown();
+    menuOption('Kimi Highspeed').click();
+    await nextTick();
+    expect(updates.at(-1)).toEqual({
+      followMain: true,
+      rule: '复杂推理用 K2',
+      models: { 'kimi/highspeed': '' },
+    });
+
+    mount({ followMain: true, rule: '复杂推理用 K2', models: { 'kimi/k2': '擅长推理' } });
+    modelRow('Kimi K2').querySelector<HTMLButtonElement>('button[aria-label="移除"]')!.click();
+    await vi.waitFor(() => {
+      expect(useConfirmDialog().current.value?.title).toBe('移除 Kimi K2？');
+    });
+    useConfirmDialog().settle(true);
+    await vi.waitFor(() => {
+      expect(updates.at(-1)).toEqual({ followMain: true, rule: '复杂推理用 K2' });
+    });
+    expect(host.querySelector('.sm-rule-card')?.textContent).toContain('复杂推理用 K2');
+
+    mount({ followMain: true, rule: '保留规则', providers: ['managed:kimi-code'] });
+    await openDropdown();
+    menuOption('全部模型', 0).click();
+    await nextTick();
+    expect(useConfirmDialog().current.value).toBeNull();
+    expect(updates.at(-1)).toEqual({ followMain: true, rule: '保留规则' });
+    expect(host.querySelector('.sm-rule-card')?.textContent).toContain('保留规则');
+  });
+
+  it('confirms removing a described individual pick or its unsaved draft, but not an effort-only pick', async () => {
+    mount({ models: { 'kimi/k2': '擅长推理', 'kimi/highspeed': { effort: 'low' } } });
+    modelRow('Kimi Highspeed').querySelector<HTMLButtonElement>('button[aria-label="移除"]')!.click();
+    await nextTick();
+    expect(useConfirmDialog().current.value).toBeNull();
+    expect(updates.at(-1)).toEqual({ models: { 'kimi/k2': '擅长推理' } });
+
+    updates = [];
+    mount({ models: { 'kimi/k2': '擅长推理', 'kimi/highspeed': '' } });
+    await openDropdown();
+    menuOption('Kimi K2').click();
+    await vi.waitFor(() => {
+      expect(useConfirmDialog().current.value).toMatchObject({
+        title: '移除 Kimi K2？',
+        message: '将同时清除该模型的描述。',
+        confirmLabel: '移除',
+        variant: 'danger',
+      });
+    });
+    expect(document.body.querySelector('.sm-picker__menu')).toBeNull();
+
+    useConfirmDialog().settle(false);
+    await vi.waitFor(() => {
+      expect(menuOption('Kimi K2').getAttribute('aria-selected')).toBe('true');
+    });
+    expect(updates).toHaveLength(0);
+
+    menuOption('Kimi K2').click();
+    await vi.waitFor(() => expect(useConfirmDialog().current.value).not.toBeNull());
+    useConfirmDialog().settle(true);
+    await vi.waitFor(() => {
+      expect(updates.at(-1)).toEqual({ models: { 'kimi/highspeed': '' } });
+    });
+
+    updates = [];
+    mount({ models: { 'kimi/k2': '', 'kimi/highspeed': '' } });
+    modelRow('Kimi K2').querySelector<HTMLElement>('.sm-second')!.click();
+    await nextTick();
+    const draftTa = modelRow('Kimi K2').querySelector<HTMLTextAreaElement>('textarea')!;
+    draftTa.value = '尚未保存的草稿';
+    draftTa.dispatchEvent(new Event('input', { bubbles: true }));
+
+    await openDropdown();
+    menuOption('Kimi K2').click();
+    await vi.waitFor(() => {
+      expect(useConfirmDialog().current.value?.title).toBe('移除 Kimi K2？');
+    });
+    useConfirmDialog().settle(true);
+    await vi.waitFor(() => {
+      expect(updates.at(-1)).toEqual({ models: { 'kimi/highspeed': '' } });
+    });
   });
 
   it('supports click-to-edit and Cmd/Ctrl+Enter on the rule editor, saves pending description draft, and preserves unsaved rule draft when dropping to one candidate', async () => {
@@ -511,14 +607,30 @@ describe('SecondaryModelSettings', () => {
     expect(host.querySelector('textarea.sm-rule-ta')).toBeNull();
   });
 
-  it('clears a retained rule from the muted card when only one candidate remains', async () => {
+  it('confirms before clearing a retained rule from the muted card when only one candidate remains', async () => {
     mount({ rule: '旧规则', models: { 'kimi/highspeed': '' } });
     expect(host.textContent).toContain('仅选择 1 个模型时，无需设置模型选择规则');
     expect(maybeButtonWithText('编辑')).toBeUndefined();
 
     buttonWithText('清除').click();
+    await vi.waitFor(() => {
+      expect(useConfirmDialog().current.value).toMatchObject({
+        title: '清除模型选择规则？',
+        confirmLabel: '清除',
+        variant: 'danger',
+      });
+    });
+    useConfirmDialog().settle(false);
     await nextTick();
-    expect(updates.at(-1)).toEqual({ models: { 'kimi/highspeed': '' } });
+    expect(updates).toHaveLength(0);
+    expect(host.querySelector('.sm-rule-card')?.textContent).toContain('旧规则');
+
+    buttonWithText('清除').click();
+    await vi.waitFor(() => expect(useConfirmDialog().current.value).not.toBeNull());
+    useConfirmDialog().settle(true);
+    await vi.waitFor(() => {
+      expect(updates.at(-1)).toEqual({ models: { 'kimi/highspeed': '' } });
+    });
     expect(host.querySelector('.sm-rule-card')).toBeNull();
   });
 
@@ -541,7 +653,7 @@ describe('SecondaryModelSettings', () => {
     expect(host.querySelector('.sm-rule-saved-text')!.classList.contains('is-expanded')).toBe(false);
   });
 
-  it('selects all provider models with badge, converts smoothly without modal on single uncheck, and confirms unchecking a described provider group', async () => {
+  it('selects all provider models with badge, confirms unsubscribing on single uncheck, and confirms unchecking a described provider group', async () => {
     mount({ models: { 'acme/plain': '备用模型' } });
     await openDropdown();
     menuOption('全部模型', 0).click();
@@ -555,12 +667,34 @@ describe('SecondaryModelSettings', () => {
     expect(modelRow('Plain Model').querySelector('.sm-provider-badge')).toBeNull();
 
     menuOption('Kimi Highspeed').click();
-    await nextTick();
-    expect(useConfirmDialog().current.value).toBeNull();
-    expect(document.body.querySelector('.sm-picker__menu')).not.toBeNull();
-    expect(updates.at(-1)).toEqual({
-      models: { 'acme/plain': '备用模型', 'kimi/k2': '' },
+    await vi.waitFor(() => {
+      expect(useConfirmDialog().current.value).toMatchObject({
+        title: '取消「Kimi 订阅」的全部模型？',
+        message: '移除 Kimi Highspeed 后，该供应商其余 1 个模型会改为单独选中，之后新增的模型不会再自动加入。',
+        confirmLabel: '移除',
+        variant: 'danger',
+      });
     });
+    expect(document.body.querySelector('.sm-picker__menu')).toBeNull();
+
+    useConfirmDialog().settle(false);
+    await vi.waitFor(() => {
+      expect(menuOption('全部模型', 0).getAttribute('aria-selected')).toBe('true');
+    });
+    expect(updates.at(-1)).toEqual({
+      providers: ['managed:kimi-code'],
+      models: { 'acme/plain': '备用模型' },
+    });
+
+    menuOption('Kimi Highspeed').click();
+    await vi.waitFor(() => expect(useConfirmDialog().current.value).not.toBeNull());
+    useConfirmDialog().settle(true);
+    await vi.waitFor(() => {
+      expect(updates.at(-1)).toEqual({
+        models: { 'acme/plain': '备用模型', 'kimi/k2': '' },
+      });
+    });
+    await openDropdown();
     expect(menuOption('全部模型', 0).getAttribute('aria-selected')).toBe('false');
     expect(menuOption('全部模型', 0).querySelector('.ui-check')?.classList.contains('is-on')).toBe(true);
 
@@ -570,6 +704,16 @@ describe('SecondaryModelSettings', () => {
     await nextTick();
     await editDescription('Kimi Highspeed', '快速任务');
 
+    modelRow('Kimi Highspeed').querySelector<HTMLButtonElement>('button[aria-label="移除"]')!.click();
+    await vi.waitFor(() => {
+      expect(useConfirmDialog().current.value).toMatchObject({
+        title: '取消「Kimi 订阅」的全部模型？',
+        message: '移除 Kimi Highspeed 后，该供应商其余 1 个模型会改为单独选中，之后新增的模型不会再自动加入，且会清除 Kimi Highspeed 的描述。',
+      });
+    });
+    useConfirmDialog().settle(false);
+    await nextTick();
+
     await openDropdown();
     menuOption('全部模型', 0).click();
     await vi.waitFor(() => {
@@ -578,6 +722,30 @@ describe('SecondaryModelSettings', () => {
     useConfirmDialog().settle(true);
     await vi.waitFor(() => {
       expect(updates.at(-1)).toEqual({ models: { 'acme/plain': '备用模型' } });
+    });
+  });
+
+  it('delegates single-model provider removal to the group toggle without mentioning zero remaining models', async () => {
+    const { groups } = mount({
+      providers: ['managed:kimi-code'],
+      models: { 'kimi/k2': '唯一模型', 'acme/plain': '' },
+    });
+    groups.value = [
+      { provider: 'managed:kimi-code', options: [{ id: 'kimi/k2', label: 'Kimi K2' }] },
+      groups.value[1]!,
+    ];
+    await nextTick();
+
+    modelRow('Kimi K2').querySelector<HTMLButtonElement>('button[aria-label="移除"]')!.click();
+    await vi.waitFor(() => {
+      expect(useConfirmDialog().current.value).toMatchObject({
+        title: '移除「Kimi 订阅」的全部模型？',
+        message: '将同时清除这些模型的描述。',
+      });
+    });
+    useConfirmDialog().settle(true);
+    await vi.waitFor(() => {
+      expect(updates.at(-1)).toEqual({ models: { 'acme/plain': '' } });
     });
   });
 

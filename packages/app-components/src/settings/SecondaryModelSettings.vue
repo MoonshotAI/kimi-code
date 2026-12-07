@@ -26,7 +26,7 @@ import {
   type ModelThinkingInfo,
   type SecondaryModelSelectionItem,
 } from '@moonshot-ai/app-core/lib';
-import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
+import { useConfirmDialog, type ConfirmOptions } from '@moonshot-ai/app-client/composables';
 import { hostsStore, modelsStore } from '@moonshot-ai/app-client/stores';
 import SecondaryModelPicker, { type SecondaryModelGroup } from './SecondaryModelPicker.vue';
 
@@ -268,6 +268,17 @@ async function confirmDiscard(): Promise<boolean> {
 
 defineExpose({ confirmDiscard, discardDrafts });
 
+async function confirmDanger(options: ConfirmOptions): Promise<boolean> {
+  const reopen = pickerRef.value?.close() ?? false;
+  const confirmed = await confirm({
+    ...options,
+    cancelLabel: t('common.cancel'),
+    variant: 'danger',
+  });
+  if (!confirmed && reopen) pickerRef.value?.open();
+  return confirmed;
+}
+
 function onToggleFollow(): void {
   if (followOnly.value) return;
   followMain.value = !followMain.value;
@@ -280,20 +291,17 @@ async function onToggleProvider(provider: string): Promise<void> {
     const remainingProviders = allProviders.value.filter((id) => id !== provider);
     const groupIds = new Set(group?.options.map((option) => option.id) ?? []);
     const remainingItems = items.value.filter((item) => !groupIds.has(item.alias));
-    if (remainingItems.length === 0 && remainingProviders.length === 0) {
+    if (!followMain.value && remainingItems.length === 0 && remainingProviders.length === 0) {
       await confirmAndResetPool();
       return;
     }
     if (hasGroupDescription(groupIds)) {
-      pickerRef.value?.close();
-      const confirmed = await confirm({
+      const confirmed = await confirmDanger({
         title: t('settings.secondaryModelClearProviderTitle', {
           provider: providerDisplayName(provider, t, providerCatalog.providers),
         }),
         message: t('settings.secondaryModelClearProviderMessage'),
         confirmLabel: t('settings.secondaryModelRemove'),
-        cancelLabel: t('common.cancel'),
-        variant: 'danger',
       });
       if (!confirmed) return;
     }
@@ -318,13 +326,17 @@ function onToggleModel(alias: string): void {
   emitSelection();
 }
 
-function hasGroupDescription(groupIds: ReadonlySet<string>): boolean {
+function hasModelDescription(alias: string): boolean {
+  const item = items.value.find((entry) => entry.alias === alias);
   return (
-    items.value.some((item) => groupIds.has(item.alias) && item.description.trim().length > 0) ||
-    (editingDescAlias.value !== null &&
-      groupIds.has(editingDescAlias.value) &&
+    (item !== undefined && item.description.trim().length > 0) ||
+    (editingDescAlias.value === alias &&
       normalizeSecondaryModelDescription(descDraft.value).length > 0)
   );
+}
+
+function hasGroupDescription(groupIds: ReadonlySet<string>): boolean {
+  return items.value.some((item) => groupIds.has(item.alias) && hasModelDescription(item.alias));
 }
 
 function hasUnsavedOrSavedMetadata(): boolean {
@@ -338,13 +350,10 @@ function hasUnsavedOrSavedMetadata(): boolean {
 
 async function confirmAndResetPool(): Promise<void> {
   if (hasUnsavedOrSavedMetadata()) {
-    pickerRef.value?.close();
-    const confirmed = await confirm({
+    const confirmed = await confirmDanger({
       title: t('settings.secondaryModelClearPoolTitle'),
       message: t('settings.secondaryModelClearPoolMessage'),
       confirmLabel: t('settings.secondaryModelClearPoolConfirm'),
-      cancelLabel: t('common.cancel'),
-      variant: 'primary',
     });
     if (!confirmed) return;
   }
@@ -363,12 +372,21 @@ async function removeModel(alias: string): Promise<void> {
     return;
   }
   if (
+    !followMain.value &&
     allProviders.value.length === 0 &&
     items.value.length === 1 &&
     items.value[0]!.alias === alias
   ) {
     await confirmAndResetPool();
     return;
+  }
+  if (hasModelDescription(alias)) {
+    const confirmed = await confirmDanger({
+      title: t('settings.secondaryModelRemoveModelTitle', { model: optionLabel(alias) }),
+      message: t('settings.secondaryModelRemoveModelMessage'),
+      confirmLabel: t('settings.secondaryModelRemove'),
+    });
+    if (!confirmed) return;
   }
   if (editingDescAlias.value === alias) editingDescAlias.value = null;
   items.value = items.value.filter((item) => item.alias !== alias);
@@ -382,18 +400,37 @@ async function releaseProviderModel(alias: string): Promise<void> {
       entry.options.some((option) => option.id === alias),
   );
   if (!group) return;
-  const remainingProviders = allProviders.value.filter((id) => id !== group.provider);
-  const groupIds = new Set(group.options.map((option) => option.id));
-  const remainingItems = items.value
-    .filter((item) => item.alias !== alias)
-    .map((item) => (groupIds.has(item.alias) ? { ...item, providerLocked: false } : item));
-  if (remainingItems.length === 0 && remainingProviders.length === 0) {
-    await confirmAndResetPool();
+  if (group.options.length === 1) {
+    await onToggleProvider(group.provider);
     return;
   }
+  const confirmed = await confirmDanger({
+    title: t('settings.secondaryModelReleaseProviderTitle', {
+      provider: providerDisplayName(group.provider, t, providerCatalog.providers),
+    }),
+    message: hasModelDescription(alias)
+      ? t('settings.secondaryModelReleaseProviderDescMessage', {
+          model: optionLabel(alias),
+          count: group.options.length - 1,
+        })
+      : t('settings.secondaryModelReleaseProviderMessage', {
+          model: optionLabel(alias),
+          count: group.options.length - 1,
+        }),
+    confirmLabel: t('settings.secondaryModelRemove'),
+  });
+  if (!confirmed) return;
+  const remainingProviders = allProviders.value.filter((id) => id !== group.provider);
+  const groupIds = new Set(group.options.map((option) => option.id));
   if (editingDescAlias.value === alias) editingDescAlias.value = null;
   allProviders.value = remainingProviders;
-  items.value = arrangeProviderModels(remainingItems, props.groups, allProviders.value);
+  items.value = arrangeProviderModels(
+    items.value
+      .filter((item) => item.alias !== alias)
+      .map((item) => (groupIds.has(item.alias) ? { ...item, providerLocked: false } : item)),
+    props.groups,
+    allProviders.value,
+  );
   emitSelection();
 }
 
@@ -487,7 +524,13 @@ function onRuleBlur(event: FocusEvent): void {
   saveRule();
 }
 
-function clearRule(): void {
+async function clearRule(): Promise<void> {
+  const confirmed = await confirmDanger({
+    title: t('settings.secondaryModelClearRuleTitle'),
+    message: t('settings.secondaryModelClearRuleMessage'),
+    confirmLabel: t('settings.secondaryModelRuleClear'),
+  });
+  if (!confirmed) return;
   ruleExpanded.value = false;
   rule.value = '';
   emitSelection();
