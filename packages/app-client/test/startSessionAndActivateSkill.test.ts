@@ -323,8 +323,11 @@ describe('startSessionAndActivateSkill', () => {
     expect(modelProvider.activateSkill).toHaveBeenCalledWith('example-skill', 'args', [], 'session-1', expect.objectContaining({ snapshot: expect.objectContaining({ doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'original' }] }] } }) }));
   });
 
-  it('replaces the draft history entry with the session it turns into', async () => {
-    window.history.pushState(null, '', '/');
+  it.each([
+    ['the draft page', '/'],
+    ['the desktop entry page', '/index.html?kimi_desktop=1'],
+  ])('replaces the history entry of %s with the session its draft turns into', async (_name, url) => {
+    window.history.pushState(null, '', url);
     const entries = window.history.length;
     const { rawState, ws } = createWorkspaceState();
     Object.assign(rawState, { mainView: 'chat' });
@@ -357,6 +360,28 @@ describe('startSessionAndActivateSkill', () => {
 
     expect(window.location.pathname).toBe('/sessions/session-1');
     expect(window.history.length).toBe(entries + 1);
+  });
+
+  it('keeps an older keyless draft entry reached while the session was being created', async () => {
+    window.history.pushState(null, '', '/');
+    window.history.pushState(null, '', '/sessions/existing');
+    window.history.pushState(null, '', '/');
+    const entries = window.history.length;
+    const { api, rawState, ws } = createWorkspaceState();
+    Object.assign(rawState, { mainView: 'chat' });
+    onTestFinished(() => ws.sessionRouter().options.history.destroy());
+    const created = Promise.withResolvers<AppSession>();
+    api.createSession.mockReturnValueOnce(created.promise);
+
+    const activating = ws.startSessionAndActivateSkill('workspace', 'agent-browser', undefined);
+    const landed = new Promise((resolve) => window.addEventListener('popstate', resolve, { once: true }));
+    window.history.go(-2);
+    await landed;
+    created.resolve(createdSession('session-1'));
+    await activating;
+
+    expect(window.location.pathname).toBe('/sessions/session-1');
+    expect(window.history.length).toBe(entries - 1);
   });
 
   it('writes the seeded draft settings before activating the skill', async () => {

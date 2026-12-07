@@ -3135,6 +3135,7 @@ const promptPipeline = usePromptPipeline(rawState, {
   lastAgentTurnId: (sessionId) => mainTurnsOf(sessionId).findLast((turn) => turn.kind === 'agent')?.turn_id,
   selectSession: sessionSelection.selectSession,
   upsertSessionSorted,
+  watchDraftEntry: sessionRoute.watchDraftEntry,
 });
 
 watch(

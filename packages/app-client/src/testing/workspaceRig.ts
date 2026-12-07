@@ -95,6 +95,7 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
     promptIdToAbort: deps.promptIdToAbort,
     selectSession: sessionSelection.selectSession,
     upsertSessionSorted: deps.upsertSessionSorted,
+    watchDraftEntry: sessionRoute.watchDraftEntry,
   });
   const sessionActions = createSessionActions({
     mainUndoTarget: deps.mainUndoTarget,

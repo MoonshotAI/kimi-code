@@ -46,13 +46,9 @@ export function routeLocation(): Pick<Location, 'pathname'> {
 }
 
 function onDraftPath(): boolean {
-  return typeof window !== 'undefined' && routeLocation().pathname === sessionUrl(undefined);
-}
-
-export function watchDraftEntry(): () => boolean {
-  if (!onDraftPath()) return () => false;
-  const key = landedDraftState().draftKey;
-  return () => onDraftPath() && landedDraftState().draftKey === key;
+  if (typeof window === 'undefined') return false;
+  const location = routeLocation();
+  return !isSessionAdminLocation(location) && readSessionIdFromLocation(location) === undefined;
 }
 
 export interface SessionRouteDeps {
@@ -189,6 +185,19 @@ export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDe
     if (draftEntry !== undefined && draftEntry !== promptStore().draftEntry) promptStore().setDraftEntry(draftEntry);
   }
 
+  function watchDraftEntry(): () => boolean {
+    if (!onDraftPath()) return () => false;
+    const key = landedDraftState().draftKey ?? keyDraftEntry();
+    return () => onDraftPath() && landedDraftState().draftKey === key;
+  }
+
+  function keyDraftEntry(): string {
+    const draftKey = randomUUID();
+    const history = sessionRouter().options.history;
+    history.replace(history.location, { draftKey });
+    return draftKey;
+  }
+
   function writeUrl(target: string, mode: SessionUrlMode, state?: DraftHistoryState): void {
     if (mode === 'none') return;
     if (typeof window === 'undefined' || !window.history) return;
@@ -232,6 +241,7 @@ export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDe
     openDraft,
     leaveToDraft,
     leaveSession,
+    watchDraftEntry,
     openSessionAdmin,
     closeSessionAdmin,
     bindSessionRoute,

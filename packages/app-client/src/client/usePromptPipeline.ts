@@ -27,7 +27,6 @@ import { prepareMergedPromptSnapshots } from '../lib/composerMessageSnapshot';
 import { hasUnresolvedSessionReferences, resolveSessionReferences } from '../lib/sessionReferences';
 import { t } from './deps';
 import { markDraftPromotion } from './draftPromotion';
-import { watchDraftEntry } from './sessionRoute';
 import { newPromptId } from './promptId';
 import { createSendFailureNotifier, PromptFailedError } from './sendFailure';
 import { retryWhileOccupied } from './sessionOccupancy';
@@ -94,6 +93,7 @@ export interface PromptPipelineDeps {
     },
   ) => Promise<void>;
   upsertSessionSorted: (session: AppSession) => void;
+  watchDraftEntry: () => () => boolean;
 }
 
 export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineDeps) {
@@ -112,6 +112,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     lastAgentTurnId,
     selectSession,
     upsertSessionSorted,
+    watchDraftEntry,
   } = deps;
   const { pushOperationFailure } = useWarningActions();
   const pushSendFailure = createSendFailureNotifier({
