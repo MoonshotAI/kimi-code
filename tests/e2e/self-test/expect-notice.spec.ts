@@ -32,6 +32,21 @@ selfTest('expectNotice', {
         await product.expectNotice('Ignored invalid config section [loop_control]: max_steps_per_turn');
       },
     ),
+    'reads the undo confirmation toast': selfTestCase(
+      { onlyOn: ['desktop', 'web'], reason: 'Only Desktop and Web show an undo confirmation toast; TUI restores the composer without one.' },
+      async ({ product, model }) => {
+        model.script(say('The first answer.'), say('The second answer.'), say('The second answer, once more.'));
+        await product.send('Ask the first question.');
+        await product.waitIdle();
+        await product.send('Ask the second question.');
+        await product.waitIdle();
+        await product.undo();
+        await product.expectNotice('Undone — the message is back in the composer');
+        await product.submit('Ask the second question.');
+        await product.waitIdle();
+        await product.expectReply('The second answer, once more.');
+      },
+    ),
     'finds retry progress in a live notice': selfTestCase(
       { onlyOn: ['acp'], reason: RETRY_PROGRESS_ONLY_OVER_ACP },
       async ({ product, model }) => {

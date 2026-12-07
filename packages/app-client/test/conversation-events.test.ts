@@ -1122,20 +1122,22 @@ describe('session continuation', () => {
     expect(configStore().experimentalFlags['notify_user']).toBe(true);
   });
 
-  it('preserves config warning dedupe when an ordinary configChanged omits warnings', async () => {
+  it('preserves config error dedupe when an ordinary configChanged omits warnings and hides ordinary config warnings', async () => {
     const h = await boot();
     const { warningsStore } = await import('../src/stores/warnings');
     const store = warningsStore();
-    const diagnostic = { message: 'Skipping untrusted managed file /etc/kimi/code/policy.toml' };
+    const diagnostic = { severity: 'error' as const, message: 'Failed to parse /home/user/.kimi-code/config.toml: bad toml (line 1, column 2)' };
+    const warning = { domain: 'permission', severity: 'warning' as const, message: 'Ignored invalid config section [permission]: rules[0]: bad' };
 
     h.event('__global__', {
       type: 'configChanged',
       changedFields: ['defaultModel'],
-      config: { providers: {}, warnings: [diagnostic] },
+      config: { providers: {}, warnings: [warning, diagnostic] },
     });
     await vi.waitFor(() =>
       expect(store.warnings.filter((item) => item.message === diagnostic.message)).toHaveLength(1),
     );
+    expect(store.warnings.some((item) => item.message === warning.message)).toBe(false);
 
     h.event('__global__', {
       type: 'configChanged',
