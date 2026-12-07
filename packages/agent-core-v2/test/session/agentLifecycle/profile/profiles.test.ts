@@ -11,11 +11,13 @@ function profile(name: string) {
 }
 
 describe('builtin agent profiles', () => {
-  it('wires the tower control tools into the default profile', () => {
+  it('allows TowerExec and its sandbox ops to execute under the default profile', () => {
     const agent = profile('agent');
-    expect(agent.tools).toContain('TowerInit');
-    expect(agent.tools).toContain('TowerStatus');
-    expect(agent.tools).toContain('TowerTeardown');
+    expect(agent.tools).toContain('TowerExec');
+    for (const name of ['TowerInit', 'TowerPlan', 'TowerSpawn', 'TowerMerge', 'TowerRebase', 'TowerTeardown']) {
+      expect(agent.tools).toContain(name);
+    }
+    expect(agent.tools).not.toContain('TowerComplete');
   });
 
   it('caps the default profile delegation at non-spawning profiles', () => {

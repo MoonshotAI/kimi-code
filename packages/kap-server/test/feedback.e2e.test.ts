@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { getEventListeners, once } from 'node:events';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { connect, createServer as createNetServer, type AddressInfo, type Socket } from 'node:net';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { createServer as createNetServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as timerPromisesSetTimeout } from 'node:timers/promises';
@@ -21,8 +21,8 @@ import {
 } from '@moonshot-ai/kimi-code-oauth';
 import { installNetworkGuard } from '@moonshot-ai/testkit/fixtures';
 import { agent, createFakeModel, held, say, type ReplyStep } from '@moonshot-ai/testkit/model';
-import { createKimiServices, startKimiServices } from '@moonshot-ai/testkit/services';
-import { afterAll, afterEach, assert, beforeAll, describe, expect, it, onTestFinished, type TestContext, vi } from 'vitest';
+import { createKimiServices, startHttpProxy, startKimiServices } from '@moonshot-ai/testkit/services';
+import { afterAll, afterEach, assert, beforeAll, beforeEach, describe, expect, it, onTestFinished, type TestContext, vi } from 'vitest';
 
 import { ErrorCode } from '../src/protocol/error-codes';
 import type { ConversationService } from '../src/services/conversation/conversationService';
@@ -77,7 +77,6 @@ oauth = { storage = "file", key = "${ref.key}", oauth_host = "${oauthHost}" }
   vi.stubEnv('KIMI_CODE_BASE_URL', undefined);
   vi.stubEnv('KIMI_CODE_FEEDBACK_BASE_URL', undefined);
   vi.stubEnv('KIMI_OAUTH_HOST', undefined);
-  onTestFinished(() => { vi.unstubAllEnvs(); });
   const server = await startServer({ hostIdentity: TEST_HOST_IDENTITY, host: '127.0.0.1', port: 0, homeDir: home, logLevel: 'silent', skipInstanceRegistry: true });
   onTestFinished(() => server.close());
   const result = await server.app.inject({
@@ -170,7 +169,6 @@ it('wires feedbackProxy and export lock counters through upload telemetry, keeps
     }
     return realFetch(input, rest);
   });
-  onTestFinished(() => { vi.unstubAllGlobals(); });
 
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   onTestFinished(() => { vi.useRealTimers(); });
@@ -261,7 +259,6 @@ it('fails closed without direct requests when system proxy resolution rejects', 
   });
   const fetchSpy = vi.fn(globalThis.fetch);
   vi.stubGlobal('fetch', fetchSpy);
-  onTestFinished(() => { vi.unstubAllGlobals(); });
 
   const createdSession = await server.app.inject({
     method: 'POST', url: '/api/v1/sessions', headers: authHeaders(server), payload: { metadata: { cwd: home } },
@@ -502,6 +499,11 @@ default_model = "alternate"
     });
   });
 
+  beforeEach(() => {
+    vi.stubEnv('KIMI_CODE_BASE_URL', `${model.origin}/managed/v1`);
+    vi.stubEnv('KIMI_CODE_FEEDBACK_BASE_URL', `${kimi.baseUrl}/`);
+  });
+
   afterEach(() => {
     uploadEvents.length = 0;
     model.verify();
@@ -513,7 +515,6 @@ default_model = "alternate"
     await model.close();
     await kimi.close();
     if (home !== undefined) await rm(home, { recursive: true, force: true });
-    vi.unstubAllEnvs();
   });
 
   async function request<T>(method: string, path: string, body?: unknown, headers?: Record<string, string>): Promise<{ code: number; data: T }> {
@@ -646,7 +647,6 @@ default_model = "alternate"
     const slow = createKimiServices({ accessToken: token });
     vi.stubGlobal('fetch', slow.fetch);
     onTestFinished(async () => {
-      vi.unstubAllGlobals();
       await slow.close();
     });
     const submitted = await fetchSubmitFeedback(`${slow.baseUrl}/feedback`, token, { content: 'slow upload', version: '1.0.0', os: 'darwin', model: null });
@@ -681,7 +681,6 @@ default_model = "alternate"
     const slow = createKimiServices({ accessToken: token });
     vi.stubGlobal('fetch', slow.fetch);
     onTestFinished(async () => {
-      vi.unstubAllGlobals();
       await slow.close();
     });
     const submitted = await fetchSubmitFeedback(`${slow.baseUrl}/feedback`, token, { content: 'stalled upload', version: '1.0.0', os: 'win32', model: null });
@@ -718,7 +717,6 @@ default_model = "alternate"
     const slow = createKimiServices({ accessToken: token });
     vi.stubGlobal('fetch', slow.fetch);
     onTestFinished(async () => {
-      vi.unstubAllGlobals();
       await slow.close();
     });
     const submitted = await fetchSubmitFeedback(`${slow.baseUrl}/feedback`, token, { content: 'complete retry', version: '1.0.0', os: 'win32', model: null });
@@ -851,7 +849,6 @@ default_model = "alternate"
       seen.push({ url, dispatcher });
       return realFetch(input, rest);
     });
-    onTestFinished(() => { vi.unstubAllGlobals(); });
     const endpoint = new URL(`${backend.baseUrl}/feedback`);
     const stageDispatcher = { dispatch: vi.fn(), close: async () => {} };
     const resolveProxy = vi.fn(async (url: string) =>
@@ -897,7 +894,6 @@ default_model = "alternate"
       return backend.fetch(input, init);
     });
     onTestFinished(async () => {
-      vi.unstubAllGlobals();
       await backend.close();
     });
     const submitted = await fetchSubmitFeedback(`${backend.baseUrl}/feedback`, token, { content: 'proxied upload', version: '1.0.0', os: 'win32', model: null });
@@ -931,7 +927,6 @@ default_model = "alternate"
       return backend.fetch(input, init);
     });
     onTestFinished(async () => {
-      vi.unstubAllGlobals();
       await backend.close();
     });
     const submitted = await fetchSubmitFeedback(`${backend.baseUrl}/feedback`, token, { content: 'pac failover upload', version: '1.0.0', os: 'win32', model: null });
@@ -1104,34 +1099,9 @@ default_model = "alternate"
     const backend = await startKimiServices({ accessToken: token });
     onTestFinished(async () => { await backend.close(); });
 
-    const sockets = new Set<Socket>();
-    const track = (socket: Socket) => {
-      sockets.add(socket);
-      socket.once('close', () => sockets.delete(socket));
-    };
-    onTestFinished(() => {
-      for (const socket of sockets) socket.destroy();
-    });
-    const authorities: string[] = [];
-    const proxy = createServer();
-    proxy.on('connection', track);
-    proxy.on('connect', (req, clientSocket, head) => {
-      const authority = req.url ?? '';
-      authorities.push(authority);
-      const split = authority.lastIndexOf(':');
-      const upstream = connect(Number(authority.slice(split + 1)), '127.0.0.1', () => {
-        track(upstream);
-        clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
-        if (head.length > 0) upstream.write(head);
-        clientSocket.pipe(upstream);
-        upstream.pipe(clientSocket);
-      });
-      upstream.on('error', () => clientSocket.destroy());
-      clientSocket.on('error', () => upstream.destroy());
-    });
-    await new Promise<void>((resolve) => { proxy.listen(0, '127.0.0.1', () => resolve()); });
-    onTestFinished(async () => { await new Promise<void>((resolve) => { proxy.close(() => resolve()); }); });
-    const proxyUrl = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`;
+    const proxy = await startHttpProxy();
+    onTestFinished(() => proxy.close());
+    const proxyUrl = proxy.url;
 
     const deadServer = createNetServer();
     await new Promise<void>((resolve) => { deadServer.listen(0, '127.0.0.1', () => resolve()); });
@@ -1149,7 +1119,7 @@ default_model = "alternate"
     assert(directCreated.kind === 'ok');
     await directGateway.update(directCreated.feedbackId, { kind: 'cancel' });
     expect(directGateway.proxyUsed).toBe(false);
-    expect(authorities).toEqual([]);
+    expect(proxy.targets()).toEqual([]);
 
     const loopbackBypass = createPacProxyDispatcher([proxyUrl]);
     onTestFinished(async () => { await loopbackBypass?.close(); });
@@ -1158,14 +1128,14 @@ default_model = "alternate"
     assert(bypassCreated.kind === 'ok');
     await bypassGateway.update(bypassCreated.feedbackId, { kind: 'cancel' });
     expect(bypassGateway.proxyUsed).toBe(false);
-    expect(authorities).toEqual([]);
+    expect(proxy.targets()).toEqual([]);
 
     const envGateway = new FeedbackGateway(feedbackEndpoint, token, undefined, true);
     const envCreated = await fetchSubmitFeedback(`${backend.baseUrl}/feedback`, token, submitBody);
     assert(envCreated.kind === 'ok');
     await envGateway.update(envCreated.feedbackId, { kind: 'cancel' });
     expect(envGateway.proxyUsed).toBe(false);
-    expect(authorities).toEqual([]);
+    expect(proxy.targets()).toEqual([]);
 
     const proxied = createPacProxyDispatcher([proxyUrl, undefined], { noProxy: '' });
     onTestFinished(async () => { await proxied?.close(); });
@@ -1176,8 +1146,9 @@ default_model = "alternate"
     assert(submitted.kind === 'ok');
     await expect(proxiedGateway.upload(submitted.feedbackId, file)).resolves.toBe(1);
     expect(proxiedGateway.proxyUsed).toBe(true);
-    expect(authorities.length).toBeGreaterThanOrEqual(1);
-    expect(authorities.every((authority) => authority === `127.0.0.1:${backendPort}`)).toBe(true);
+    expect(proxy.targets().length).toBeGreaterThanOrEqual(1);
+    expect(proxy.targets().every((authority) => authority === `127.0.0.1:${backendPort}`)).toBe(true);
+    proxy.verify();
     backend.verify();
   });
 
@@ -1188,31 +1159,9 @@ default_model = "alternate"
     const backend = await startKimiServices({ accessToken: token });
     onTestFinished(async () => { await backend.close(); });
 
-    const sockets = new Set<Socket>();
-    const track = (socket: Socket) => {
-      sockets.add(socket);
-      socket.once('close', () => sockets.delete(socket));
-    };
-    onTestFinished(() => {
-      for (const socket of sockets) socket.destroy();
-    });
-    const proxy = createServer();
-    proxy.on('connection', track);
-    proxy.on('connect', (req, clientSocket, head) => {
-      const authority = req.url ?? '';
-      const split = authority.lastIndexOf(':');
-      const upstream = connect(Number(authority.slice(split + 1)), '127.0.0.1', () => {
-        track(upstream);
-        clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
-        if (head.length > 0) upstream.write(head);
-        clientSocket.pipe(upstream);
-        upstream.pipe(clientSocket);
-      });
-      upstream.on('error', () => clientSocket.destroy());
-      clientSocket.on('error', () => upstream.destroy());
-    });
-    await new Promise<void>((resolve) => { proxy.listen(0, '127.0.0.1', () => resolve()); });
-    const proxyUrl = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`;
+    const proxy = await startHttpProxy();
+    onTestFinished(() => proxy.close());
+    const proxyUrl = proxy.url;
 
     const feedbackEndpoint = new URL(`${backend.baseUrl}/feedback`);
     const cached = createPacProxyDispatcher([proxyUrl, undefined], { noProxy: '' });
@@ -1226,8 +1175,7 @@ default_model = "alternate"
     await expect(firstGateway.upload(firstCreated.feedbackId, file)).resolves.toBe(1);
     expect(firstGateway.proxyUsed).toBe(true);
 
-    for (const socket of sockets) socket.end();
-    await new Promise<void>((resolve) => { proxy.close(() => resolve()); });
+    await proxy.close();
 
     const secondCreated = await fetchSubmitFeedback(`${backend.baseUrl}/feedback`, token, submitBody);
     assert(secondCreated.kind === 'ok');
@@ -1488,7 +1436,6 @@ default_model = "alternate"
       }
       return realFetch(input, init);
     });
-    onTestFinished(() => { vi.unstubAllGlobals(); });
     const denied = await request('POST', path, { session_id: session.id });
     expect(denied.code).toBe(ErrorCode.INTERNAL_ERROR);
     expect(lastUploadEvent()).toMatchObject({

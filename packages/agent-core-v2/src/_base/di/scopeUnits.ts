@@ -7,17 +7,42 @@ import {
   isClassRecipe,
   ScopeUnits,
   type EffectBody,
+  type FiberHost,
   type ServiceRecipe,
+  type TokenProvideCore,
 } from './fiber';
+import type { ServiceIdentifier } from './instantiation';
 import type { InstantiationService } from './instantiationService';
 import type { ScopeKind } from './scope';
+
+function seedRespectingHost(container: InstantiationService, host: FiberHost): FiberHost {
+  const seeded = (id: ServiceIdentifier<unknown>): TokenProvideCore | undefined => {
+    if (!container.hasSeed(id)) {
+      return undefined;
+    }
+    return {
+      uid: () => container.seedUid(id),
+      dispose: () => Promise.resolve(),
+      release: () => {},
+    };
+  };
+  const scopeHost: FiberHost = {
+    ...host,
+    provideToken: (id, descriptor, options) =>
+      seeded(id) ?? host.provideToken(id, descriptor, options),
+    provideTokenInstance: (id, instance) =>
+      seeded(id) ?? host.provideTokenInstance(id, instance),
+    constructService: (ctor, config) => host.constructService(ctor, config, scopeHost),
+  };
+  return scopeHost;
+}
 
 export function watchScopeUnits(container: InstantiationService, kind: ScopeKind): void {
   if (container.cascadeDisposed) {
     return;
   }
   const token = ScopeUnits(kind);
-  const host = container.fiberHost;
+  const host = seedRespectingHost(container, container.fiberHost);
   const view = host.collectionView(token);
   const foldLedger = new Ledger(`scope-units:${kind}`);
   container.anchorKernelEntry((reason) => foldLedger.teardown(reason), `scope-units:${kind}`);

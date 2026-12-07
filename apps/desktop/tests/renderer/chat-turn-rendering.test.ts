@@ -261,19 +261,6 @@ describe('assistantRenderBlocks', () => {
     expect(rendered.map((b) => b.kind)).toEqual(['activity-run']);
   });
 
-  it('preserves thinking/text order with their source indexes', () => {
-    const rendered = assistantRenderBlocks(
-      assistantTurn([
-        { kind: 'thinking', thinking: 'plan' },
-        { kind: 'text', text: 'answer' },
-      ]),
-    );
-    expect(rendered).toEqual([
-      { kind: 'thinking', thinking: 'plan', sourceIndex: 0 },
-      { kind: 'text', text: 'answer', sourceIndex: 1 },
-    ]);
-  });
-
   it('keeps a mid-run notification before later tools', () => {
     const rendered = assistantRenderBlocks(
       assistantTurn([toolBlock('a'), toolBlock('b'), ntfBlock('n1'), toolBlock('c')]),

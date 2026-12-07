@@ -3,7 +3,7 @@ import type { IDisposable } from '@moonshot-ai/agent-core-v2/_base/di/lifecycle'
 import { Service } from '@moonshot-ai/agent-core-v2/_base/di/service';
 import { environmentTempTarget, IAgentEnvironmentService } from '@moonshot-ai/agent-core-v2/agent/environmentBinding/agentEnvironment';
 import { IAgentLoopService } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
-import { TurnEnded } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
+import { onCoreTurnLifecycle } from '@moonshot-ai/agent-core-v2/agent/loop/coreLoopEvent';
 import { ISessionMediaStore } from '@moonshot-ai/agent-core-v2/agent/media/sessionMediaStore';
 import { mcpResultToExecutableOutput } from '@moonshot-ai/agent-core-v2/agent/mcp/output';
 import { IAgentProfileService } from '@moonshot-ai/agent-core-v2/agent/profile/profile';
@@ -12,7 +12,7 @@ import { IAgentToolExecutorService } from '@moonshot-ai/agent-core-v2/agent/tool
 import { legacyDidExecuteContext, legacyRejectedResult, type LegacyAfterContext } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/legacyHooks';
 import type { ToolDidExecuteContext } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolHooks';
 import { IAgentToolRegistryService } from '@moonshot-ai/agent-core-v2/agent/toolRegistry/toolRegistry';
-import { IAgentToolSelectService } from '@moonshot-ai/agent-core-v2/agent/toolSelect/toolSelect';
+import { IAgentToolSelectService } from '@moonshot-ai/agent-core-v2/features/toolSelect/toolSelect';
 import { IConfigService } from '@moonshot-ai/agent-core-v2/app/config/config';
 import { IEventBus } from '@moonshot-ai/agent-core-v2/app/event/eventBus';
 import { MCP_SECTION, type McpSection } from '@moonshot-ai/agent-core-v2/app/mcpConfig/configSection';
@@ -129,8 +129,10 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
           }
         },
       });
-      this._register(eventBus.subscribe(TurnEnded, (event) => {
-        host.finishSubagentTurn(sessionId, { agentId, generation, turnId: event.turnId });
+      this._register(onCoreTurnLifecycle(eventBus, {
+        onEnded: (event) => {
+          host.finishSubagentTurn(sessionId, { agentId, generation, turnId: event.turnId });
+        },
       }));
       this._register({ dispose: () => host.closeSubagent(sessionId, agentId, generation) });
     }

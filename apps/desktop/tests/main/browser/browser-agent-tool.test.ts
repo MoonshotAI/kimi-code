@@ -22,14 +22,14 @@ import { startServer } from '@moonshot-ai/kap-server';
 import { startFakeMcpHttpServer } from '@moonshot-ai/testkit/fixtures';
 import { historyEntryFromContext } from '@moonshot-ai/agent-core-v2/agent/loop/history';
 import { ISessionEventBus } from '@moonshot-ai/agent-core-v2/app/event/eventBus';
-import { TurnEnded } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
+import { CoreLoopEvent } from '@moonshot-ai/agent-core-v2/agent/loop/coreLoopEvent';
 import {
   DESKTOP_BROWSER_DIRECT_REMINDER,
   DESKTOP_BROWSER_DISABLED_REMINDER,
   DESKTOP_BROWSER_ENABLED_REMINDER,
-  DESKTOP_BROWSER_REMINDER_VARIANT,
   createDesktopBrowserHost,
 } from '../../../src/main/browser/browser-host';
+import { HOST_BROWSER_REMINDER_VARIANT } from '../../../src/main/browser/browser-agent-service';
 import { HostBrowserFeature } from '../../../src/main/browser/browser-feature';
 import { IHostBrowser } from '../../../src/main/browser/browser-host-contract';
 import { runBrowserAutomation } from '../../../src/main/browser/browser-automation';
@@ -77,7 +77,6 @@ function createControl(initial = true): Control {
 
 async function startBrowserTestServer(prefix: string, control: Control, subagentControl?: Control) {
   vi.stubEnv('KIMI_CODE_PERSISTENCE_MINIDB_READMODEL', 'false');
-  vi.stubEnv('KIMI_CODE_SEARCH_WORKER', 'false');
   const home = await mkdtemp(join(tmpdir(), prefix));
   const access = createDesktopBrowserHost(control, subagentControl);
   const server = await startServer({
@@ -136,7 +135,7 @@ async function runReminderStep(agent: Agent): Promise<void> {
 
 function reminders(agent: Agent): string[] {
   return agent.accessor.get(IAgentLoopService).history()
-    .filter((message) => message.origin?.kind === 'injection' && message.origin.variant === DESKTOP_BROWSER_REMINDER_VARIANT)
+    .filter((message) => message.origin?.kind === 'injection' && message.origin.variant === HOST_BROWSER_REMINDER_VARIANT)
     .map((message) => JSON.stringify(message.content));
 }
 
@@ -167,7 +166,6 @@ function outputText(result: { output: unknown }): string {
 
 afterEach(() => {
   vi.restoreAllMocks();
-  vi.unstubAllEnvs();
   vi.mocked(runBrowserAutomation).mockClear();
 });
 
@@ -583,7 +581,14 @@ it('passes trusted subagent runs through dynamic and direct tools without weaken
 
     const revoked = vi.fn();
     harness.access.runs.onDidRevoke(revoked);
-    worker.agent.accessor.get(IEventBus).publish(new TurnEnded({ agentId: 'worker', turnId: 7, reason: 'completed' }), workerContext);
+    worker.agent.accessor.get(IEventBus).publish(
+      new CoreLoopEvent({ agentId: 'worker', event: { type: 'step.started', turnId: 7, step: 1, stepId: 'step-7' } }),
+      workerContext,
+    );
+    worker.agent.accessor.get(IEventBus).publish(
+      new CoreLoopEvent({ agentId: 'worker', event: { type: 'turn.ended', turnId: 7, outcome: { type: 'done' } } }),
+      workerContext,
+    );
     expect(revoked).toHaveBeenCalledWith(session.id, { agentId: 'worker', generation: workerContext.generation, turnId: 7 });
     worker.activity.running = false;
     expect((await call(worker.agent, 7, 'browser.get_downloads')).isError).toBe(true);

@@ -10,6 +10,7 @@ export interface TelemetryClient {
   track(event: string, properties?: TelemetryProperties): void;
   withContext?(patch: TelemetryContextPatch): TelemetryClient;
   setContext?(patch: TelemetryContextPatch): void;
+  flush?(): Promise<void>;
 }
 
 export const noopTelemetryClient: TelemetryClient = {

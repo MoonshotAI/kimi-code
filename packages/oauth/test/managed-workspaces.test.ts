@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { BUSINESS_MEMBERSHIP_REVOKED_MESSAGE } from '../src/business-membership';
 import {
@@ -9,11 +9,6 @@ import {
   kimiCodeWorkspacesUrl,
   parseManagedWorkspacesPayload,
 } from '../src/managed-workspaces';
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
-});
 
 describe('kimiCodeWorkspacesUrl', () => {
   it('appends /workspaces without adding an extra /v1 segment', () => {

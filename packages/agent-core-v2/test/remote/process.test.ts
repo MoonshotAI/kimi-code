@@ -1,16 +1,19 @@
 import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { useFakeTimers } from 'sinon';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { deferred } from '@moonshot-ai/testkit/fixtures';
 
 import { RemoteExecConnection } from '#/remote/client/connection';
 import { RemoteProcessService } from '#/os/backends/remote/remoteProcess';
 import { PROCESS_EXITED_METHOD } from '#/remote/protocol/methods';
 import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
 import { ProcessManager } from '#/remote/server/processManager';
+import { PROCESS_TERMINATION_GRACE_MS } from '#/remote/processLifecycle';
 import {
   connectInProcess,
   connectSubprocess,
@@ -120,20 +123,16 @@ describe('process group over a subprocess loopback', () => {
 
   it('sends only explicit env overrides and never the local process env', async () => {
     const witness = 'REMOTE_EXEC_LOCAL_WITNESS_9F3X';
-    process.env[witness] = 'local-secret';
-    try {
-      const withoutOverride = await processes.spawn('sh', ['-c', `printf '[%s]' "$${witness}"`]);
-      const [plainOut] = await Promise.all([collect(withoutOverride.stdout), withoutOverride.wait()]);
-      expect(plainOut.toString()).toBe('[]');
+    vi.stubEnv(witness, 'local-secret');
+    const withoutOverride = await processes.spawn('sh', ['-c', `printf '[%s]' "$${witness}"`]);
+    const [plainOut] = await Promise.all([collect(withoutOverride.stdout), withoutOverride.wait()]);
+    expect(plainOut.toString()).toBe('[]');
 
-      const withOverride = await processes.spawn('sh', ['-c', `printf '[%s]' "$${witness}"`], {
-        env: { [witness]: 'explicit' },
-      });
-      const [overrideOut] = await Promise.all([collect(withOverride.stdout), withOverride.wait()]);
-      expect(overrideOut.toString()).toBe('[explicit]');
-    } finally {
-      delete process.env[witness];
-    }
+    const withOverride = await processes.spawn('sh', ['-c', `printf '[%s]' "$${witness}"`], {
+      env: { [witness]: 'explicit' },
+    });
+    const [overrideOut] = await Promise.all([collect(withOverride.stdout), withOverride.wait()]);
+    expect(overrideOut.toString()).toBe('[explicit]');
   });
 
   it('delivers tail output emitted after the exit event', async () => {
@@ -270,30 +269,39 @@ describe('stdin write chain recovery', () => {
     const processes = new RemoteProcessService(connection, '/tmp', '/bin/bash');
     const proc = await processes.spawn('sleep', ['300']);
 
-    const chunk = Buffer.alloc(1024 * 1024, 0x61);
-    let firstSettled = false;
-    const firstWrite = new Promise<Error | null>((resolve) => {
-      proc.stdin.write(chunk, (error) => {
-        firstSettled = true;
-        resolve(error ?? null);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const chunk = Buffer.alloc(1024 * 1024, 0x61);
+      let firstSettled = false;
+      const writeSent = once(loopback.clientInput, 'data');
+      const firstWrite = new Promise<Error | null>((resolve) => {
+        proc.stdin.write(chunk, (error) => {
+          firstSettled = true;
+          resolve(error ?? null);
+        });
       });
-    });
-    await delay(1_000);
-    expect(firstSettled).toBe(false);
-    expect(connection.closed).toBe(false);
+      await writeSent;
+      await connection.call('fs/getMetadata', { path: '/tmp' });
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(firstSettled).toBe(false);
+      expect(connection.closed).toBe(false);
 
-    await proc.kill('SIGKILL');
-    await expect(firstWrite).resolves.toBeNull();
-    await proc.wait();
+      await proc.kill('SIGKILL');
+      await expect(firstWrite).resolves.toBeNull();
+      await proc.wait();
 
-    const secondError = await new Promise<Error | null>((resolve) => {
-      proc.stdin.write(Buffer.from('x'), (error) => {
-        resolve(error ?? null);
+      const secondError = await new Promise<Error | null>((resolve) => {
+        proc.stdin.write(Buffer.from('x'), (error) => {
+          resolve(error ?? null);
+        });
       });
-    });
-    expect(secondError).toBeNull();
-    connection.close();
-    await loopback.host.done;
+      expect(secondError).toBeNull();
+    } finally {
+      vi.useRealTimers();
+      if (!connection.closed) await proc.kill('SIGKILL');
+      connection.close();
+      await loopback.host.done;
+    }
   }, 15_000);
 });
 
@@ -314,12 +322,23 @@ describe('process protocol semantics', () => {
       });
       childPid = Number(raw.notifications('process/output').map((event) => fromB64(event['chunkBase64'] as string)).join('').trim());
       expect(childPid).toBeGreaterThan(0);
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const signalReply = once(loopback.serverOutput, 'data');
       raw.send({ id: 2, method: 'process/signal', params: { processId: 'finished-group', signal: 'terminate' } });
+      await signalReply;
       expect((await raw.nextResponse(2))['result']).toEqual({});
-      const reused = await startProcess(raw, 3, { processId: 'finished-group', argv: ['true'], cwd: '/tmp' });
+      const reuseReply = once(loopback.serverOutput, 'data');
+      raw.send({ id: 3, method: 'process/start', params: { processId: 'finished-group', argv: ['true'], cwd: '/tmp' } });
+      await reuseReply;
+      const reused = await raw.nextResponse(3);
       expect(reused['error']).toMatchObject({ code: -32600, message: 'duplicate process id finished-group' });
+      await vi.advanceTimersByTimeAsync(PROCESS_TERMINATION_GRACE_MS - 1);
+      expect(isAlive(childPid)).toBe(true);
+      await vi.advanceTimersByTimeAsync(1);
+      vi.useRealTimers();
       await waitForDeath(childPid);
     } finally {
+      vi.useRealTimers();
       loopback.clientInput.end();
       await loopback.host.done;
       if (childPid !== undefined && childPid > 0 && isAlive(childPid)) process.kill(childPid, 'SIGKILL');
@@ -503,6 +522,8 @@ describe('shutdown of a process that is still starting', () => {
     await writeFile(script, 'setTimeout(() => {}, 30_000);\n');
     const child = await host.spawn(process.execPath, [script], { cwd: tmpdir(), detached: true });
     const pid = child.pid;
+    const kill = vi.spyOn(child, 'kill');
+    const spawnStarted = deferred();
     let releaseSpawn: (() => void) | undefined;
     const held = new Promise<void>((resolve) => {
       releaseSpawn = resolve;
@@ -511,25 +532,30 @@ describe('shutdown of a process that is still starting', () => {
       startPipe(entry: { child?: typeof child; pid: number }, argv: string[], cwd: string, env: unknown): Promise<void>;
     };
     vi.spyOn(internals, 'startPipe').mockImplementation(async (entry) => {
+      spawnStarted.resolve();
       await held;
       entry.child = child;
       entry.pid = pid;
     });
     try {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
       const starting = manager.start({
         processId: 'late',
         argv: [process.execPath, script],
         cwd: tmpdir(),
       });
-      await vi.waitFor(() => {
-        expect(internals.startPipe).toHaveBeenCalled();
-      });
+      await spawnStarted.promise;
+      expect(internals.startPipe).toHaveBeenCalled();
       const terminating = manager.terminateAll();
       releaseSpawn!();
       await expect(starting).rejects.toThrow(/shutting down/);
+      expect(kill).toHaveBeenCalledWith('SIGKILL');
+      await vi.advanceTimersByTimeAsync(PROCESS_TERMINATION_GRACE_MS);
       await terminating;
+      vi.useRealTimers();
       await waitForDeath(pid, 2_000);
     } finally {
+      vi.useRealTimers();
       vi.restoreAllMocks();
       if (isAlive(pid)) await child.kill('SIGKILL');
       await child.dispose();

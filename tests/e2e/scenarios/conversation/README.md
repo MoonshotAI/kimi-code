@@ -9,12 +9,15 @@
 | 场景 | 保障什么 | 来源 | 改动须知 |
 |---|---|---|---|
 | `chinese-prompt-and-reply` | 中文提示原样发出，中文回复完整显示、只出现一次 | #5423，迁自 P0 journey | 契约。造景：回复分两段流式输出，内容随意 |
+| `multi-line-prompt-reaches-the-model-as-typed` | 多行提示（含空行、行首空格）原样发给模型，重启后下一次请求里也原样只出现一次 | #5981，迁自旧 Desktop journey `composer-writing` | 契约。造景：提示的具体行和回复内容随意；四个面各用自己的换行方式输入（见 `tests/e2e/AGENTS.md` 提示词一行），展开编辑框、Mod+Enter 这类输入框操作不在契约里 |
 | `continues-after-restart` | 重启后对话回到界面上，下一次请求带着之前的用户消息、回复和工具结果 | #5373 | 契约 |
 | `tools-work-after-two-restarts` | 连续重启两次后，编辑和命令照常审批、照常执行 | #5423，迁自 P0 journey | 契约 |
 | `quit-during-turn-keeps-the-prompt` | 模型回答到一半时用户退出，重开后提示还在；下一条消息里它只出现一次 | #5512 | 契约：被打断的提示只发一次 |
 | `compact-builds-the-next-turn-from-the-summary` | 手动压缩后重启，下一回合从摘要开始，不再带压缩前的回复 | #5423，迁自 P0 journey | 契约 |
 | `compact-after-an-mcp-server-added-a-tool` | MCP 服务刚加了工具时手动压缩不失败，下一回合从摘要开始；新工具只提醒一次 | #5582；守 #4822（老会话手动压缩必然失败，摘要被丢）、#5454 | 契约：压缩成功、提醒恰好一次。和 `cache/mcp-tool-change-keeps-the-tool-list` 分工：那边查缓存前缀，这里查压缩没被取消 |
+| `side-question-stays-out-of-the-conversation` | 用 `/btw` 问的旁路问题按到目前为止的对话回答；问题和回答不进主对话，之后的主请求里没有它们，重启后也是 | #5981，迁自旧 Desktop journey `agents-side-chat-compaction`；守侧聊内容漏进主对话和之后请求的回归 | 契约：旁路问答不进主对话和之后的主请求；旁路请求带着主对话的历史和 side-channel 提醒。ACP 排除：没有旁路问题 |
 | `undo-puts-the-prompt-back` | 撤销把提示退回输入框，下一次请求不带被撤销的回合 | #5530 | 契约：被撤销的回复不进下一次请求。撤销不回滚文件是现状，产品加了回滚就改。缓存断点声明的规矩见 `tests/e2e/AGENTS.md`。ACP 排除是协议如此 |
+| `undo-a-blocked-prompt-and-resubmit` | 提示被 `UserPromptSubmit` hook 拦截后撤销该提示：不报 `session.busy`，提示退回输入框，原样重发正常完成 | #5831（守 #5241 / #5518） | 契约：被拦截回合可以撤销；拦截提醒属于该被拦截回合，随撤销一起移除。ACP 排除是协议无撤销；TUI 排除是驱动缺口：`turnOver()` 认不出无模型回复的 hook 拦截回合 |
 | `recalls-earlier-prompts-after-restart` | 上键按从新到旧调回之前的提示，重启后也能 | #5530 | 契约：顺序从新到旧。只在 Desktop、Web 上跑：TUI 的历史里记着重启用的 `/exit`（现状），由驱动自测覆盖；ACP 的输入归编辑器 |
 | `reopening-with-an-unfinished-background-task-waits-for-the-user` | 重开一个后台子 agent 还在跑的会话时，产品不自己调模型；用户再发消息时，模型只收到一次「任务已停止」的通知 | 修 bug #5583（会话关闭时后台子 agent 没停干净）；守 #4949（恢复时擅自调模型，花用户的钱）、#4836（通知重复） | 契约：用户发消息前不发请求；通知恰好一次；不出现 `[object Object]` |
 
@@ -23,7 +26,7 @@
 - 重启、压缩、撤销对缓存前缀的影响：`cache/`。
 - 失败的回合在重启之后：`errors/`。
 - 重启之后各种工具卡片的显示：`files/file-tool-cards-survive-restart`、`shell/command-card-survives-restart`。
-- 用旧版本写的会话恢复：KAP 层的冷恢复测试 `tests/scenarios/cold-recovery.test.ts`。
+- 用旧版本写的会话恢复：KAP 层的 `tests/scenarios/released-sessions.test.ts`（接着跑）和 `tests/scenarios/cold-recovery.test.ts`（冷恢复）。
 
 ## 红了先看
 

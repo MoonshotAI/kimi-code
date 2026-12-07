@@ -2,13 +2,13 @@ import type {
   FsBrowseResponse,
   FsHomeResponse,
 } from '@moonshot-ai/agent-core-v2/app/hostFolderBrowser/hostFolderBrowser';
-import type { AuthSummary } from '@moonshot-ai/agent-core-v2/app/authLegacy/authLegacy';
+import type { AuthSummary } from '@moonshot-ai/agent-core-v2/features/auth/authLegacy';
 import type { FileMeta } from '@moonshot-ai/agent-core-v2/app/file/fileService';
 import type { UpdateSessionProfileRequest as SessionUpdate } from '@moonshot-ai/agent-core-v2/app/sessionLegacy/sessionProtocol';
 import type {
   ProviderCatalogItem,
   SetDefaultModelResponse,
-} from '@moonshot-ai/agent-core-v2/provider-catalog/model/catalog';
+} from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/model/catalog';
 import type {
   InteractionRespondRequest,
   InteractionRespondResult,

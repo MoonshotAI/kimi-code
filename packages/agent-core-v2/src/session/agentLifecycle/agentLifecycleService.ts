@@ -19,7 +19,7 @@ import { IConfigService } from '#/app/config/config';
 import { ISessionEventBus } from '#/app/event/eventBus';
 import { DEFAULT_PERMISSION_MODE_SECTION } from '#/agent/permissionMode/configSection';
 import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
-import { IKosongConfigService } from '#/app/kosongConfig/kosongConfig';
+import { IKosongConfigService } from '#/features/providerCatalog/config/kosongConfig';
 import { permissionModeConfiguredKey } from '#/agent/permissionMode/permissionModeOps';
 import type { PermissionMode } from '#/agent/permissionPolicy/types';
 import { hasPinnedPermissionMode } from '#/features/tower/tower';
@@ -33,19 +33,20 @@ import {
   makeAgentScopeContext,
 } from '#/agent/scopeContext/scopeContext';
 import { IEnvironmentService } from '#/app/environment/environment';
+import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { TurnEnded } from '#/agent/loop/turnOps';
 import {
   attachInteractionAgent,
   cancelInteractionsForTurn,
   detachInteractionAgent,
-} from '#/agent/interaction/interactionWiring';
+} from '#/features/interaction/interactionWiring';
 import { interactions } from '#/human/interaction/facade';
 import {
   IAgentProfileService,
   type ProfileBindingSnapshot,
 } from '#/agent/profile/profile';
 import { abortError, isAbortError } from '#/_base/utils/abort';
+import { timeoutOutcome } from '#/_base/utils/promise';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
 
@@ -53,7 +54,6 @@ import { historyFromContextPreservingToolNotes } from '#/agent/loop/history';
 import { closeTrailingOpenToolExchange } from '#/agent/contextMemory/openToolExchange';
 import { IAgentEnvironmentBindingSeed, IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import '#/agent/environmentBinding/environmentBindingService';
-import '#/agent/workdirMove/workdirMoveService';
 import { EnvironmentSetBinding } from '#/agent/environmentBinding/environmentBindingOps';
 import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
 import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
@@ -84,7 +84,6 @@ import {
 let nextAgentId = 0;
 
 const REMOVE_PROMPT_QUIESCE_TIMEOUT_MS = 3_000;
-const REMOVE_PROMPT_QUIESCE_POLL_MS = 10;
 
 export class AgentLifecycleService extends Disposable implements IAgentLifecycleService {
   declare readonly _serviceBrand: undefined;
@@ -131,8 +130,10 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
   ) {
     super();
     this._register(
-      bus.subscribe(TurnEnded, (event) => {
-        cancelInteractionsForTurn(event.agentId, this.ctx.sessionId, event.turnId);
+      onCoreTurnLifecycle(bus, {
+        onEnded: (event, envelope) => {
+          cancelInteractionsForTurn(envelope.agentId, this.ctx.sessionId, event.turnId);
+        },
       }),
     );
     this._register(
@@ -590,65 +591,23 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
     if (compaction !== null && !compaction.abortController.signal.aborted) {
       compaction.abortController.abort(reason);
     }
-    const promptIdleDeadline = Date.now() + REMOVE_PROMPT_QUIESCE_TIMEOUT_MS;
-    let releaseQuiescence: (() => void) | undefined;
-    for (;;) {
-      for (const queueId of loop.snapshot().queue.map((item) => item.attributes?.promptId)) {
-        if (queueId !== undefined) loop.cancel({ promptId: queueId }, reason);
-      }
-      loop.cancel(undefined, reason);
-      let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
-      let settled: boolean;
-      try {
-        settled = await Promise.race([
-          Promise.all([loop.settled(), compactionSettled]).then(() => true),
-          new Promise<false>((resolve) => {
-            deadlineTimer = setTimeout(() => {
-              resolve(false);
-            }, promptIdleDeadline - Date.now());
-          }),
-        ]);
-      } finally {
-        clearTimeout(deadlineTimer);
-      }
-      if (!settled) break;
-      let idle = true;
-      try {
-        const snapshot = loop.snapshot();
-        idle = snapshot.state === 'idle' && snapshot.queue.length === 0;
-      } catch {
-        idle = true;
-      }
-      if (idle) {
-        try {
-          const guard = loop.tryAcquireQuiescence();
-          if (guard !== undefined) {
-            releaseQuiescence = () => guard.dispose();
-            break;
-          }
-        } catch {
-          break;
-        }
-      }
-      if (Date.now() >= promptIdleDeadline) break;
-      await new Promise((resolve) => setTimeout(resolve, REMOVE_PROMPT_QUIESCE_POLL_MS));
-    }
     let stopError: Error | undefined;
+    const closing = loop.quiesceAndClose({ reason, timeoutMs: REMOVE_PROMPT_QUIESCE_TIMEOUT_MS });
+    const deadline = timeoutOutcome(REMOVE_PROMPT_QUIESCE_TIMEOUT_MS, undefined);
     try {
-      await loop.close();
+      await Promise.race([compactionSettled, deadline]);
+      await closing;
     } catch (error) {
       stopError = error instanceof Error ? error : new Error(String(error));
-    }
-    try {
-      await handle.accessor.get(IEventDispatcher).flush().catch(onUnexpectedError);
-      managed.killSpace();
-      try {
-        await managed.handle.dispose();
-      } catch (error) {
-        stopError ??= error instanceof Error ? error : new Error(String(error));
-      }
     } finally {
-      releaseQuiescence?.();
+      deadline.clear();
+    }
+    await handle.accessor.get(IEventDispatcher).flush().catch(onUnexpectedError);
+    managed.killSpace();
+    try {
+      await managed.handle.dispose();
+    } catch (error) {
+      stopError ??= error instanceof Error ? error : new Error(String(error));
     }
     if (this.roster.get(agent.agentId) === managed) this.roster.delete(agent.agentId);
     detachInteractionAgent(agent.agentId, this.ctx.sessionId);

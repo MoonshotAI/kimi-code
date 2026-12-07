@@ -1,11 +1,6 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { fetchChatTitle, kimiCodeToolsUrl } from '../src/managed-tools';
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
-});
 
 describe('kimiCodeToolsUrl', () => {
   it('appends /tools to the default base URL', () => {

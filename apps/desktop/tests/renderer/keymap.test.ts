@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   bindingFromEvent,
   bindingsEquivalent,
@@ -47,10 +47,6 @@ function keyEvent(init: {
 function stubPlatform(platform: string): void {
   vi.stubGlobal('navigator', { platform });
 }
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
 
 describe('isHardcodedFindBinding', () => {
   it('reserves mod+f on Apple and leaves ctrl+f free', () => {

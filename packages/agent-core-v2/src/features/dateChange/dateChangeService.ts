@@ -9,7 +9,7 @@ import {
 } from '#/agent/actorService/agentActorService';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
-import { IAgentWorkdirMoveService } from '#/agent/workdirMove/workdirMove';
+import { IAgentWorkdirMoveService } from '#/features/worktree/agent/workdirMove';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
 import { IAgentReminderService } from '#/features/reminder/reminderService';

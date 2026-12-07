@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createControlledPromise } from '@antfu/utils';
+import { held, say } from '@moonshot-ai/testkit/model';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { basename } from 'pathe';
 
 import { IAgentLoopService } from '#/agent/loop/loop';
@@ -21,14 +21,11 @@ import { executeTool } from '../../tools/fixtures/execute-tool';
 import { stubSkill } from './catalog/stubs';
 import {
   createTestAgent,
-  createMockProvider,
   InMemoryWireRecordPersistence,
   skillServices,
+  useTestkitModel,
   type TestAgentContext,
-  type TestAgentOptions,
 } from '../../harness';
-
-type GenerateFn = NonNullable<TestAgentOptions['generate']>;
 
 const COMMIT_SKILL = stubSkill('commit', {
   description: 'commit changes',
@@ -46,6 +43,7 @@ function catalogWithCommit(): InMemorySkillCatalog {
 }
 
 describe('AgentSkillService', () => {
+  const model = useTestkitModel();
   let ctx: TestAgentContext;
 
   afterEach(async () => {
@@ -53,8 +51,8 @@ describe('AgentSkillService', () => {
   });
 
   it('activate prompts with the rendered skill for a known skill', async () => {
-    ctx = createTestAgent(skillServices(catalogWithCommit()));
-    ctx.mockNextResponse({ type: 'text', text: 'done' });
+    ctx = createTestAgent(skillServices(catalogWithCommit()), { model: model() });
+    model().script(say('done'));
 
     const launched = await ctx.get(IAgentSkillService).activate({ name: 'commit' });
     expect(launched.turn_id).toBe(0);
@@ -92,8 +90,9 @@ describe('AgentSkillService', () => {
         reload: async () => {},
         list: async () => skills.listSkills().map(summarizeSkill),
       }),
+      { model: model() },
     );
-    ctx.mockNextResponse({ type: 'text', text: 'done' });
+    model().script(say('done'));
 
     let finished = false;
     const activation = ctx
@@ -311,6 +310,7 @@ describe('SkillTool', () => {
 });
 
 describe('AgentSkillService busy delivery (harness)', () => {
+  const model = useTestkitModel();
   let ctx: TestAgentContext;
 
   afterEach(async () => {
@@ -326,32 +326,17 @@ describe('AgentSkillService busy delivery (harness)', () => {
       }),
     );
 
-    const gate = createControlledPromise<void>();
-    let generateCalls = 0;
-    const generate = createMockProvider(async () => {
-      generateCalls += 1;
-      const n = generateCalls;
-      if (n === 1) await gate;
-      const text = `response-${String(n)}`;
-      return {
-        id: `mock-${String(n)}`,
-        message: { role: 'assistant', content: [{ type: 'text', text }], toolCalls: [] },
-        usage: { inputOther: 1, output: 1, inputCacheRead: 0, inputCacheCreation: 0 },
-        finishReason: 'completed',
-        rawFinishReason: 'stop',
-      };
-    });
+    model().script(held('first-turn', say('response-1')), say('response-2'), say('response-3'));
 
     const persistence = new InMemoryWireRecordPersistence();
-    ctx = createTestAgent(skillServices(catalog), { generate, persistence });
+    ctx = createTestAgent(skillServices(catalog), { model: model(), persistence });
 
     const promptPromise = ctx.rpc.prompt({ input: [{ type: 'text', text: 'start' }] });
-    await vi.waitFor(() => {
-      expect(generateCalls).toBe(1);
-    });
+    const firstTurn = model().hold('first-turn');
+    await firstTurn.reached();
 
     const busyPromise = ctx.get(IAgentSkillService).activate({ name: 'tower', args: 'mission-1' });
-    gate.resolve();
+    firstTurn.release();
     const busyResult = await busyPromise;
     expect(busyResult.turn_id).toBe(1);
 
@@ -361,7 +346,7 @@ describe('AgentSkillService busy delivery (harness)', () => {
     const idleResult = await ctx.get(IAgentSkillService).activate({ name: 'tower', args: 'mission-2' });
     expect(idleResult.turn_id).toBe(2);
     await ctx.get(IAgentLoopService).settled();
-    expect(generateCalls).toBe(3);
+    expect(model().requests()).toHaveLength(3);
 
     const activations = ctx
       .contextData()
@@ -381,32 +366,21 @@ describe('AgentSkillService busy delivery (harness)', () => {
   it('resets nesting depth for each user activation in the same running turn', async () => {
     const catalog = new InMemorySkillCatalog();
     catalog.register(stubSkill('tower'));
-    const gate = createControlledPromise<void>();
-    let generateCalls = 0;
-    const generate = createMockProvider(async () => {
-      generateCalls += 1;
-      await gate;
-      return {
-        id: 'mock-depth-reset',
-        message: { role: 'assistant', content: [{ type: 'text', text: 'done' }], toolCalls: [] },
-        usage: null,
-        finishReason: 'completed',
-        rawFinishReason: 'stop',
-      };
-    });
-    ctx = createTestAgent(skillServices(catalog), { generate });
+    model().script(held('first-turn', say('done')), say('done'));
+    ctx = createTestAgent(skillServices(catalog), { model: model() });
     const promptPromise = ctx.rpc.prompt({ input: [{ type: 'text', text: 'start' }] });
-    await vi.waitFor(() => { expect(generateCalls).toBe(1); });
+    const firstTurn = model().hold('first-turn');
+    await firstTurn.reached();
     const service = ctx.get(IAgentSkillService);
 
     const one = service.activate({ name: 'tower', args: 'one' });
     const two = service.activate({ name: 'tower', args: 'two' });
     const three = service.activate({ name: 'tower', args: 'three' });
 
-    gate.resolve();
+    firstTurn.release();
     await Promise.all([one, two, three]);
     await promptPromise;
     expect(service.modelToolContext()).toEqual({ queryDepth: 1, workspaceDir: undefined });
-    await ctx.untilTurnEnd();
+    await ctx.get(IAgentLoopService).settled();
   });
 });

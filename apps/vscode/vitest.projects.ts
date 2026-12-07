@@ -29,7 +29,7 @@ export const vscodeProjects = [
       name: 'webview',
       include: ['test/webview/**/*.test.{ts,tsx}'],
       environment: 'jsdom',
-      setupFiles: ['./test/webview/setup.ts'],
+      setupFiles: ['test/setup.ts', './test/webview/setup.ts'],
     },
   },
 ];

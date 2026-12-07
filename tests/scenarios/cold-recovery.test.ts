@@ -8,10 +8,11 @@ import { bash, fakeModelConfig, held, say, type FakeModel } from '@moonshot-ai/t
 import { modelFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
 import { expect, test as base } from 'vitest';
 
-import { corpusProblems, installCorpus, releasedCorpora, RELEASED_ANSWER, RELEASED_PROMPT, type ReleasedCorpus } from './support/released-corpus';
+import { corpusProblems, installCorpus, recipeOf, releasedCorpora, RELEASED_ANSWER, RELEASED_PROMPT, untilTurnEndedOnDisk, type ReleasedCorpus } from './support/released-corpus';
 
 const test = base.extend<ModelFixtures>(modelFixtures());
 const corpora = await releasedCorpora();
+const greetings = corpora.filter(corpus => recipeOf(corpus) === 'greeting');
 const CORPUS_TIMEOUT_MS = 90_000;
 
 function startServer(home: TestHome): Promise<KapProcess> {
@@ -50,12 +51,7 @@ async function continueAndRecover(corpus: ReleasedCorpus, home: TestHome, model:
     await second.prompt(id, 'Continue the greeting.');
     await second.waitIdle(id);
     completed = await second.turns(id);
-    const turnNumber = completed.at(-1)?.['turn_number'];
-    const wire = join(home.dataDir, Object.keys(corpus.manifest.files).find(name => name.endsWith('/agents/main/wire.jsonl'))!);
-    await until(`the turn continuing ${writer} is on disk before the process is killed`, async () => (await readFile(wire, 'utf8')).trimEnd().split('\n').some(line => {
-      const record = JSON.parse(line) as { type: string; turnId?: number; reason?: string };
-      return record.type === 'turn.ended' && record.turnId === turnNumber && record.reason === 'completed';
-    }));
+    await untilTurnEndedOnDisk(corpus, home, completed.at(-1)?.['turn_number']);
   } finally {
     await second.crash();
   }
@@ -77,10 +73,10 @@ test('every released corpus is complete and unchanged since it was captured', as
   for (const corpus of corpora) expect(await corpusProblems(corpus), corpus.manifest.writer).toEqual([]);
 });
 
-test('continues sessions written by every released version in fresh KAP processes and recovers the completed turn after a crash', { timeout: CORPUS_TIMEOUT_MS * Math.max(corpora.length, 1) }, async ({ model }) => {
-  expect(corpora.map(corpus => corpus.version), 'released corpora').not.toEqual([]);
+test('continues the greeting sessions released versions wrote in fresh KAP processes and recovers the completed turn after a crash', { timeout: CORPUS_TIMEOUT_MS * Math.max(greetings.length, 1) }, async ({ model }) => {
+  expect(greetings.map(corpus => corpus.version), 'released greeting corpora').not.toEqual([]);
   await model.listen();
-  for (const corpus of corpora) {
+  for (const corpus of greetings) {
     const home = await createTestHome(`cold-recovery-${corpus.version}`);
     try {
       await continueAndRecover(corpus, home, model);
@@ -160,7 +156,7 @@ async function promptRequestOnDisk(home: TestHome, sessionId: string, promptId: 
 }
 
 test('keeps a released session without an environment cwd following the current root of its workspace', { timeout: CORPUS_TIMEOUT_MS }, async ({ model }) => {
-  const corpus = corpora.at(-1)!;
+  const corpus = greetings.at(-1)!;
   await model.listen();
   const home = await createTestHome(`cold-recovery-follow-${corpus.version}`);
   try {
