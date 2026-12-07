@@ -1,4 +1,5 @@
 import { readlink, rm } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'pathe';
 
@@ -48,8 +49,9 @@ const KILL_GRACE_MS = 2_000;
 const OUTPUT_GRACE_MS = 1_000;
 const MAX_NAME_ATTEMPTS = 20;
 const INCLUDE_FILE = '.worktreeinclude';
-const LEFTOVER_REMOVAL_RETRIES = 10;
+const LEFTOVER_REMOVAL_ATTEMPTS = 11;
 const LEFTOVER_REMOVAL_RETRY_DELAY_MS = 150;
+const TRANSIENT_REMOVAL_ERRORS = new Set(['EBUSY', 'EPERM', 'ENOTEMPTY']);
 
 interface Repository {
   readonly root: string;
@@ -286,8 +288,9 @@ export class WorktreeService implements IWorktreeService {
             : check.missing || check.uncommittedFiles > 0
               ? ['--force']
               : [];
+    const hadGitFile = await this.exists(join(check.path, '.git'));
     const removed = await this.git(['worktree', 'remove', ...forceArgs, check.path], repo.root, { untimed: true });
-    if (removed.exitCode !== 0 && !(await this.removeLeftover(repo.root, target, check, forceArgs))) {
+    if (removed.exitCode !== 0 && !(hadGitFile && (await this.finishEmptiedCheckout(repo.root, check.path, forceArgs)))) {
       throw gitFailed(`Could not remove the worktree at ${check.path}.`, removed);
     }
     if (input.deleteBranch && check.branch !== undefined && target.worktree.head !== undefined) {
@@ -300,25 +303,12 @@ export class WorktreeService implements IWorktreeService {
     return check;
   }
 
-  private async removeLeftover(
-    repoRoot: string,
-    target: LinkedEntry,
-    check: WorktreeRemovalCheck,
-    forceArgs: readonly string[],
-  ): Promise<boolean> {
-    if (check.missing && !target.worktree.managed) return false;
-    if (!(await this.isDirectory(check.path)) || (await this.exists(join(check.path, '.git')))) return false;
-    const deleted = await rm(check.path, {
-      recursive: true,
-      force: true,
-      maxRetries: LEFTOVER_REMOVAL_RETRIES,
-      retryDelay: LEFTOVER_REMOVAL_RETRY_DELAY_MS,
-    }).then(
-      () => true,
-      () => false,
-    );
-    if (!deleted) return false;
-    const unregistered = await this.git(['worktree', 'remove', ...forceArgs, check.path], repoRoot);
+  private async finishEmptiedCheckout(repoRoot: string, path: string, forceArgs: readonly string[]): Promise<boolean> {
+    if (!(await this.isDirectory(path)) || (await this.exists(join(path, '.git')))) return false;
+    if (!(await deleteLeftoverFolder(path))) return false;
+    const repo = await this.readRepository(repoRoot, repoRoot);
+    if (!repo.entries.slice(1).some((entry) => sameDir(entry.path, path))) return true;
+    const unregistered = await this.git(['worktree', 'remove', ...forceArgs, path], repoRoot);
     return unregistered.exitCode === 0;
   }
 
@@ -1003,3 +993,19 @@ function includeFailed(detail: string, cause?: unknown): Error2 {
   });
 }
 
+async function deleteLeftoverFolder(path: string): Promise<boolean> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await rm(path, { recursive: true, force: true });
+      return true;
+    } catch (error) {
+      if (attempt >= LEFTOVER_REMOVAL_ATTEMPTS || !isTransientRemovalError(error, path)) return false;
+      await delay(LEFTOVER_REMOVAL_RETRY_DELAY_MS * attempt);
+    }
+  }
+}
+
+function isTransientRemovalError(error: unknown, folder: string): boolean {
+  const { code, path } = error as NodeJS.ErrnoException;
+  return (code !== undefined && TRANSIENT_REMOVAL_ERRORS.has(code)) || (path !== undefined && sameDir(path, folder));
+}

@@ -2,4 +2,4 @@
 "@moonshot-ai/agent-core-v2": patch
 ---
 
-Removing a worktree finishes the job when `git worktree remove` deleted the checkout's files and `.git` file but could not delete the directory itself, as happens on Windows while another process still uses the directory: the leftover directory is deleted with bounded retries and git's registration is cleared. The same applies to a managed worktree that an earlier removal left in that state. An external worktree whose `.git` file was already missing before the removal is still refused.
+Removing a worktree now finishes when git deleted the checkout's contents but could not delete the folder itself, as happens on Windows while another process uses the folder as its working directory: the leftover folder is deleted with bounded retries (about 8 seconds), any remaining git registration is cleared, and the requested branch deletion still runs. Folders git refused to touch, such as locked worktrees, are left as they were.
