@@ -1164,11 +1164,13 @@ describe("VS Code Kimi harness integration (shares one in-process SDK home)", ()
     const runtime = await openRuntimeSession(rig);
 
     await expect(runSlash(runtime, `/add-dir "${additionalDir}"`)).resolves.toBe(true);
+    expect(runtime.session.summary?.additionalDirs).toContain(slashPathOf(additionalDir));
     const sessionId = runtime.id;
     await rig.runtime.detachView("view-1");
     const resumed = await openRuntimeSession(rig, sessionId);
 
-    expect(resumed.session.summary?.additionalDirs).not.toContain(additionalDir);
+    expect(resumed.session.summary?.additionalDirs).toBeDefined();
+    expect(resumed.session.summary?.additionalDirs).not.toContain(slashPathOf(additionalDir));
   });
 
   it("rejects an invalid plan subcommand without leaving the runtime busy", async () => {
