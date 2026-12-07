@@ -2,11 +2,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, h, nextTick, type App } from 'vue';
 
-import type { AppImportableCliSession } from '@moonshot-ai/app-core/api';
+import type { AppImportableCliSession, AppImportableCliSessionGroup } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
 import { cliSessionImportStore, sessionsStore } from '@moonshot-ai/app-client/stores';
 import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { deferred } from '@moonshot-ai/testkit/fixtures';
 
 const { selectSession } = vi.hoisted(() => ({
   selectSession: vi.fn(async () => {}),
@@ -36,6 +37,21 @@ function candidate(id: string, title: string, cwd: string, mins: number): AppImp
   };
 }
 
+function groupOf(cwd: string, items: AppImportableCliSession[], total = items.length): AppImportableCliSessionGroup {
+  return { key: cwd, cwd, workspaceId: items[0]!.workspaceId, total, items };
+}
+
+function groupByCwd(items: readonly AppImportableCliSession[]): AppImportableCliSessionGroup[] {
+  const sorted = items.toSorted((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+  const byDir = new Map<string, AppImportableCliSession[]>();
+  for (const item of sorted) {
+    const list = byDir.get(item.cwd!) ?? [];
+    list.push(item);
+    byDir.set(item.cwd!, list);
+  }
+  return [...byDir.entries()].map(([cwd, list]) => groupOf(cwd, list));
+}
+
 describe('CliSessionImportDialog', () => {
   let app: App | undefined;
   let host: HTMLElement | undefined;
@@ -56,6 +72,7 @@ describe('CliSessionImportDialog', () => {
     host = undefined;
     document.body.innerHTML = '';
     resetClientApi();
+    vi.useRealTimers();
     vi.unstubAllGlobals();
   });
 
@@ -63,7 +80,23 @@ describe('CliSessionImportDialog', () => {
     items: AppImportableCliSession[],
     overrides: Parameters<typeof createFakeKimiWebApi>[0] = {},
   ) {
-    const listImportableCliSessions = vi.fn(async () => ({ count: items.length, items }));
+    const listImportableCliSessions = vi.fn(
+      async (options?: { q?: string; sessionId?: string; cursor?: string; limit?: number }) => {
+        let matched = items;
+        if (options?.sessionId !== undefined) {
+          matched = items.filter((item) => item.id === options.sessionId);
+        } else if (options?.q !== undefined) {
+          const q = options.q.toLowerCase();
+          matched = items.filter(
+            (item) =>
+              item.title?.toLowerCase().includes(q) === true ||
+              item.cwd?.toLowerCase().includes(q) === true ||
+              item.id.toLowerCase().includes(q),
+          );
+        }
+        return { total: matched.length, groups: groupByCwd(matched) };
+      },
+    );
     const importCliSessions = vi.fn(async (ids: string[]) => ({
       results: ids.map((id) => ({ id, ok: true as const })),
       succeeded: ids.length,
@@ -133,21 +166,27 @@ describe('CliSessionImportDialog', () => {
     expect(dirCheckbox.indeterminate).toBe(true);
     expect(document.body.textContent).toContain('已选 2 项');
 
+    vi.useFakeTimers();
     const searchInput = document.querySelector<HTMLInputElement>('.cli-import-dialog__search-input')!;
     searchInput.value = 'mira';
     searchInput.dispatchEvent(new Event('input'));
+    await nextTick();
+    expect(store.loading).toBe(true);
+    await vi.advanceTimersByTimeAsync(200);
     await nextTick();
     expect(dirRows()).toHaveLength(1);
     expect(dirRows()[0]!.textContent).toContain('mira');
 
     searchInput.value = 'kimi-code://sessions/s3';
     searchInput.dispatchEvent(new Event('input'));
+    await vi.advanceTimersByTimeAsync(200);
     await nextTick();
     expect(sessionRows()).toHaveLength(1);
     expect(sessionRows()[0]!.dataset['sessionId']).toBe('s3');
 
     searchInput.value = '不存在的会话';
     searchInput.dispatchEvent(new Event('input'));
+    await vi.advanceTimersByTimeAsync(200);
     await nextTick();
     expect(document.body.textContent).toContain('未找到匹配的会话');
   });
@@ -207,5 +246,59 @@ describe('CliSessionImportDialog', () => {
     await vi.waitFor(() =>
       expect(document.body.textContent).toContain('所有 Kimi Code CLI 会话均已在桌面端显示'),
     );
+  });
+
+  it('shows loading states, appends the next page into the same directory group, and selects only loaded group items', async () => {
+    const p1 = deferred<{ total: number; groups: AppImportableCliSessionGroup[]; nextCursor?: string }>();
+    const p2 = deferred<{ total: number; groups: AppImportableCliSessionGroup[]; nextCursor?: string }>();
+    const listImportableCliSessions = vi
+      .fn()
+      .mockImplementationOnce(() => p1.promise)
+      .mockImplementationOnce(() => p2.promise);
+    mountDialog([], { listImportableCliSessions });
+
+    const opening = store.openDialog();
+    await nextTick();
+    expect(store.loading).toBe(true);
+    expect(document.querySelector('.cli-import-dialog__empty .ui-spinner')).not.toBeNull();
+
+    p1.resolve({
+      total: 3,
+      groups: [groupOf('/Users/test/dev/kimi-code', [candidate('s1', '第一条', '/Users/test/dev/kimi-code', 5)], 3)],
+      nextCursor: 'cursor-1',
+    });
+    await opening;
+    await nextTick();
+    expect(store.loading).toBe(false);
+    expect(sessionRows()).toHaveLength(1);
+
+    const dirCheckbox = dirRows()[0]!.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    dirCheckbox.click();
+    await nextTick();
+    expect(document.body.textContent).toContain('已选 1 项');
+
+    const moreButton = document.querySelector<HTMLButtonElement>('.cli-import-dialog__more-button')!;
+    moreButton.click();
+    await nextTick();
+    expect(store.loadingMore).toBe(true);
+    expect(listImportableCliSessions).toHaveBeenLastCalledWith({ limit: 50, cursor: 'cursor-1' });
+
+    p2.resolve({
+      total: 3,
+      groups: [
+        groupOf('/Users/test/dev/kimi-code', [
+          candidate('s2', '第二条', '/Users/test/dev/kimi-code', 20),
+          candidate('s3', '第三条', '/Users/test/dev/kimi-code', 40),
+        ], 3),
+      ],
+    });
+    await vi.waitFor(() => expect(store.loadingMore).toBe(false));
+    await nextTick();
+
+    expect(dirRows()).toHaveLength(1);
+    expect(sessionRows().map((row) => row.dataset['sessionId'])).toEqual(['s1', 's2', 's3']);
+    expect(dirCheckbox.indeterminate).toBe(true);
+    expect(document.querySelector('.cli-import-dialog__more-button')).toBeNull();
+    expect(document.body.textContent).toContain('已选 1 项');
   });
 });

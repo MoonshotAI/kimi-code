@@ -138,6 +138,7 @@ function stubSessionIndex(summaries: SessionSummary[]): ISessionIndex {
       }
       return { items, nextCursor: undefined };
     },
+    listByDirectory: async () => ({ groups: [], total: 0 }),
     get: async (id) => summaries.find((summary) => summary.id === id),
     count: async () => summaries.length,
     remove: async () => {},

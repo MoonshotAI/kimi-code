@@ -2,7 +2,7 @@
 import { computed, ref, shallowRef, watch } from 'vue';
 
 import type { AppImportableCliSession } from '@moonshot-ai/app-core/api';
-import { basename, parseSessionIdOrLink } from '@moonshot-ai/app-core/lib';
+import { basename } from '@moonshot-ai/app-core/lib';
 import { nextToastKey, toast, useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { useCliSessionImportActions, useDeviceFs } from '@moonshot-ai/app-client/composables';
 import { cliSessionImportStore } from '@moonshot-ai/app-client/stores';
@@ -29,7 +29,6 @@ interface DirectoryGroup {
   readonly key: string;
   readonly name: string;
   readonly path: string;
-  readonly latestMs: number;
   readonly sessions: readonly AppImportableCliSession[];
 }
 
@@ -66,40 +65,33 @@ watch(
   },
 );
 
-const filteredGroups = computed<DirectoryGroup[]>(() => {
-  const raw = search.value.trim();
-  const lowered = raw.toLowerCase();
-  const exactId = raw === '' ? undefined : parseSessionIdOrLink(raw);
-  const matched = store.items.filter((item) => {
-    if (raw === '') return true;
-    if (exactId !== undefined && item.id === exactId) return true;
-    const title = (item.title ?? '').toLowerCase();
-    const cwd = (item.cwd ?? '').toLowerCase();
-    return title.includes(lowered) || cwd.includes(lowered) || item.id.toLowerCase().includes(lowered);
-  });
+watch(search, (value) => store.search(value));
 
-  const byDir = new Map<string, AppImportableCliSession[]>();
-  for (const item of matched.toSorted((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))) {
-    const key = item.cwd ?? item.workspaceId;
-    const list = byDir.get(key) ?? [];
-    list.push(item);
-    byDir.set(key, list);
-  }
-
-  return [...byDir.entries()]
-    .map(([key, sessions]) => {
-      const first = sessions[0]!;
-      const cwd = first.cwd ?? key;
-      return {
-        key,
-        name: first.cwd !== undefined ? basename(first.cwd) : key,
-        path: shortenHomePath(cwd, homeDir.value),
-        latestMs: Date.parse(first.updatedAt),
-        sessions,
-      };
-    })
-    .toSorted((a, b) => b.latestMs - a.latestMs);
+watch([() => store.loadError, () => store.loadMoreError], ([failed, moreFailed]) => {
+  if (!failed && !moreFailed) return;
+  toast(
+    {
+      layout: 'bar',
+      mode: 'replace',
+      title: t('cliSessionImport.loadFailedToast'),
+      variant: 'info',
+      duration: 4000,
+    },
+    nextToastKey(),
+  );
 });
+
+const displayGroups = computed<DirectoryGroup[]>(() =>
+  store.groups.map((group) => {
+    const cwd = group.cwd ?? group.key;
+    return {
+      key: group.key,
+      name: group.cwd !== undefined ? basename(group.cwd) : group.key,
+      path: shortenHomePath(cwd, homeDir.value),
+      sessions: group.items,
+    };
+  }),
+);
 
 const selectedCount = computed(() => selectedIds.value.size);
 
@@ -138,7 +130,9 @@ function close(): void {
 
 async function submit(): Promise<void> {
   if (selectedCount.value === 0 || store.importing) return;
-  const chosen = store.items.filter((item) => selectedIds.value.has(item.id));
+  const chosen = store.groups
+    .flatMap((group) => group.items)
+    .filter((item) => selectedIds.value.has(item.id));
   const ids = chosen.map((item) => item.id);
   const updatedById = new Map(chosen.map((item) => [item.id, item.updatedAt]));
   const candidateCount = store.candidateCount;
@@ -236,55 +230,69 @@ async function submit(): Promise<void> {
       <div v-if="store.loading" class="cli-import-dialog__empty">
         <Spinner size="md" />
       </div>
-      <div v-else-if="filteredGroups.length === 0" class="cli-import-dialog__empty">
+      <div v-else-if="displayGroups.length === 0" class="cli-import-dialog__empty">
         {{
           search.trim() === ''
             ? t('cliSessionImport.emptyAllImported')
             : t('cliSessionImport.emptyNoMatch')
         }}
       </div>
-      <div v-for="group in filteredGroups" v-else :key="group.key" class="cli-import-dialog__group">
-        <div class="cli-import-dialog__dir-row" :data-dir-key="group.key">
-          <Checkbox
-            :model-value="groupAllSelected(group)"
-            :indeterminate="groupPartiallySelected(group)"
-            :disabled="store.importing"
-            :label="group.name"
-            @update:model-value="toggleGroup(group)"
-          />
-          <Icon name="folder" size="sm" class="cli-import-dialog__dir-icon" />
-          <button
-            type="button"
-            class="cli-import-dialog__dir-meta"
-            :disabled="store.importing"
-            @click="toggleGroup(group)"
+      <template v-else>
+        <div v-for="group in displayGroups" :key="group.key" class="cli-import-dialog__group">
+          <div class="cli-import-dialog__dir-row" :data-dir-key="group.key">
+            <Checkbox
+              :model-value="groupAllSelected(group)"
+              :indeterminate="groupPartiallySelected(group)"
+              :disabled="store.importing"
+              :label="group.name"
+              @update:model-value="toggleGroup(group)"
+            />
+            <Icon name="folder" size="sm" class="cli-import-dialog__dir-icon" />
+            <button
+              type="button"
+              class="cli-import-dialog__dir-meta"
+              :disabled="store.importing"
+              @click="toggleGroup(group)"
+            >
+              <span class="cli-import-dialog__dir-name">{{ group.name }}</span>
+              <span class="cli-import-dialog__dir-path">{{ group.path }}</span>
+            </button>
+          </div>
+          <div
+            v-for="item in group.sessions"
+            :key="item.id"
+            class="cli-import-dialog__session-row"
+            :data-session-id="item.id"
           >
-            <span class="cli-import-dialog__dir-name">{{ group.name }}</span>
-            <span class="cli-import-dialog__dir-path">{{ group.path }}</span>
-          </button>
+            <Checkbox
+              :model-value="isSelected(item.id)"
+              :disabled="store.importing"
+              :label="item.title || t('cliSessionImport.untitled')"
+              @update:model-value="toggleSession(item.id)"
+            />
+            <button
+              type="button"
+              class="cli-import-dialog__session-title"
+              :disabled="store.importing"
+              @click="toggleSession(item.id)"
+            >
+              {{ item.title || t('cliSessionImport.untitled') }}
+            </button>
+          </div>
         </div>
-        <div
-          v-for="item in group.sessions"
-          :key="item.id"
-          class="cli-import-dialog__session-row"
-          :data-session-id="item.id"
-        >
-          <Checkbox
-            :model-value="isSelected(item.id)"
+        <div v-if="store.nextCursor !== undefined || store.loadingMore" class="cli-import-dialog__more">
+          <Button
+            class="cli-import-dialog__more-button"
+            variant="secondary"
+            size="sm"
+            :loading="store.loadingMore"
             :disabled="store.importing"
-            :label="item.title || t('cliSessionImport.untitled')"
-            @update:model-value="toggleSession(item.id)"
-          />
-          <button
-            type="button"
-            class="cli-import-dialog__session-title"
-            :disabled="store.importing"
-            @click="toggleSession(item.id)"
+            @click="store.loadMore"
           >
-            {{ item.title || t('cliSessionImport.untitled') }}
-          </button>
+            {{ store.loadingMore ? t('sidebar.loadingMore') : t('sidebar.loadMore') }}
+          </Button>
         </div>
-      </div>
+      </template>
     </div>
 
     <template #foot>
@@ -417,6 +425,11 @@ async function submit(): Promise<void> {
   text-overflow: ellipsis;
   white-space: nowrap;
   display: block;
+}
+.cli-import-dialog__more {
+  display: flex;
+  justify-content: center;
+  padding: var(--space-2) 0 var(--space-1);
 }
 .cli-import-dialog__selection {
   margin-right: auto;

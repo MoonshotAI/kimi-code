@@ -1,4 +1,4 @@
-import { setTimeout as delay } from 'node:timers/promises';
+import { setImmediate as yieldToEventLoop, setTimeout as delay } from 'node:timers/promises';
 
 import { DisposableStore, MutableDisposable, type IDisposable } from '#/_base/di/lifecycle';
 import { ref, type LiveRef } from '#/_base/di/instantiation';
@@ -25,9 +25,13 @@ import { ISessionLockService } from '#/persistence/interface/sessionLock';
 import { SessionErrors } from '#/session/errors';
 import { normalizeSessionDirs } from '#/session/workspaceContext/workspaceRoots';
 import {
+  decodeGroupCursor,
+  encodeGroupCursor,
   IQueryStore,
   QueryStoreVersionMismatchError,
   type Checkpoint,
+  type GroupCursor,
+  type GroupPageRow,
   type Page,
   type QueryFilter,
 } from '#/persistence/interface/queryStore';
@@ -40,11 +44,21 @@ import {
   ISessionIndexMirror,
   PARENT_SESSION_ID_KEY,
   type SessionCountQuery,
+  type SessionDirectoryPage,
+  type SessionDirectoryQuery,
   type SessionIndexStatus,
   type SessionIndexState,
   type SessionListQuery,
   type SessionSummary,
 } from './sessionIndex';
+import {
+  compareGroupCursor,
+  directoryGroupKey,
+  directoryOf,
+  directoryQueryFilter,
+  foldDirectoryGroups,
+  matchesDirectorySummary,
+} from './sessionDirectoryGroups';
 import { markSessionDirty, listDirtyMarks } from './sessionIndexDirtyJournal';
 import {
   SESSION_COLLECTION,
@@ -69,6 +83,7 @@ const SCHEMA_MISMATCH_REASON = 'schema mismatch';
 const PROJECTION_LOCK_MAX_WAIT_MS = 300_000;
 const PROJECTION_LOCK_BACKOFF_MS = [50, 100, 200, 400, 500] as const;
 const UNBOUNDED = Number.MAX_SAFE_INTEGER;
+const LEGACY_GROUP_CHUNK_SIZE = 500;
 
 type SharedSessionQuery = Pick<
   SessionListQuery,
@@ -676,6 +691,15 @@ export class FileSessionIndex implements ISessionIndex {
     );
   }
 
+  listByDirectory(query: SessionDirectoryQuery): Promise<SessionDirectoryPage> {
+    return this.runWhileOpen(() =>
+      this.withReadModel(
+        () => this.listByDirectoryFromReadModel(query),
+        () => this.listByDirectoryLegacy(query),
+      ),
+    );
+  }
+
   count(query: SessionCountQuery): Promise<number> {
     return this.runWhileOpen(() =>
       this.withReadModel(
@@ -815,6 +839,148 @@ export class FileSessionIndex implements ISessionIndex {
     const stored = await this.queryStore.count(SESSION_COLLECTION, filter);
     const counted = queued.filter((summary) => matchesSharedQuery(summary, query));
     return stored + counted.length;
+  }
+
+  private async listByDirectoryFromReadModel(
+    query: SessionDirectoryQuery,
+  ): Promise<SessionDirectoryPage> {
+    const limit = Math.max(1, query.limit);
+    const pending = this.mirror.pending();
+    if (pending.length === 0) {
+      const page = await this.queryStore.pageByGroup<SessionSummary>(SESSION_COLLECTION, {
+        groupBy: 'cwd',
+        groupFallback: 'workspaceId',
+        filter: directoryQueryFilter(query),
+        limit,
+        ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
+      });
+      return foldDirectoryGroups(
+        page.items.map((row) => ({ ...row, value: normalizeSessionDirs(row.value) })),
+        page.total,
+        page.nextCursor,
+      );
+    }
+
+    const cursor = query.cursor === undefined ? undefined : decodeGroupCursor(query.cursor);
+    const page = await this.queryStore.pageByGroup<SessionSummary>(SESSION_COLLECTION, {
+      groupBy: 'cwd',
+      groupFallback: 'workspaceId',
+      filter: directoryQueryFilter(query, pending.map((summary) => summary.id)),
+      limit,
+      ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
+    });
+    const rows: GroupPageRow<SessionSummary>[] = page.items.map((row) => ({
+      ...row,
+      value: normalizeSessionDirs(row.value),
+    }));
+    const storedByGroup = new Map(
+      rows.map((row) => [row.groupKey, { latestAt: row.groupLatestAt, total: row.groupTotal }]),
+    );
+    const matchingPending = pending.filter((summary) => matchesDirectorySummary(summary, query));
+    const pendingCountByGroup = new Map<string, number>();
+    for (const summary of matchingPending) {
+      const key = directoryGroupKey(directoryOf(summary));
+      pendingCountByGroup.set(key, (pendingCountByGroup.get(key) ?? 0) + 1);
+    }
+    for (const summary of matchingPending) {
+      const normalized = normalizeSessionDirs(summary);
+      const groupKey = directoryGroupKey(directoryOf(normalized));
+      const stored = storedByGroup.get(groupKey);
+      const groupLatestAt = Math.max(normalized.updatedAt, stored?.latestAt ?? 0);
+      const rowCursor: GroupCursor = {
+        groupLatestAt,
+        groupKey,
+        updatedAt: normalized.updatedAt,
+        id: normalized.id,
+      };
+      if (cursor !== undefined && compareGroupCursor(rowCursor, cursor) <= 0) continue;
+      rows.push({
+        value: normalized,
+        groupKey,
+        groupLatestAt,
+        groupTotal: (stored?.total ?? 0) + (pendingCountByGroup.get(groupKey) ?? 1),
+        cursor: rowCursor,
+      });
+    }
+    rows.sort((a, b) => compareGroupCursor(a.cursor, b.cursor));
+    const hasMore = rows.length > limit;
+    const kept = hasMore ? rows.slice(0, limit) : rows;
+    const total = cursor === undefined ? page.total + matchingPending.length : page.total;
+    return foldDirectoryGroups(
+      kept,
+      total,
+      hasMore ? encodeGroupCursor(kept.at(-1)!.cursor) : undefined,
+    );
+  }
+
+  private async listByDirectoryLegacy(query: SessionDirectoryQuery): Promise<SessionDirectoryPage> {
+    const limit = Math.max(1, query.limit);
+    const cursor = query.cursor === undefined ? undefined : decodeGroupCursor(query.cursor);
+    const scan = await this.projector.sharedScanForRead((value) => this.authoritativeScanFresh(value));
+    const pendingById = new Map(this.mirror.pending().map((summary) => [summary.id, summary]));
+    const stats = new Map<string, { latestAt: number; total: number }>();
+    const matched: SessionSummary[] = [];
+    const sources: readonly (readonly [readonly SessionSummary[], boolean])[] = [
+      [scan.summaries, true],
+      [[...pendingById.values()], false],
+    ];
+    for (const [list, skipPending] of sources) {
+      for (let start = 0; start < list.length; start += LEGACY_GROUP_CHUNK_SIZE) {
+        const end = Math.min(start + LEGACY_GROUP_CHUNK_SIZE, list.length);
+        for (let index = start; index < end; index += 1) {
+          const raw = list[index]!;
+          if (skipPending && pendingById.has(raw.id)) continue;
+          if (!matchesDirectorySummary(raw, query)) continue;
+          const summary = normalizeSessionDirs(raw);
+          matched.push(summary);
+          const key = directoryGroupKey(directoryOf(summary));
+          const stat = stats.get(key);
+          if (stat === undefined) {
+            stats.set(key, { latestAt: summary.updatedAt, total: 1 });
+          } else {
+            stat.total += 1;
+            if (summary.updatedAt > stat.latestAt) stat.latestAt = summary.updatedAt;
+          }
+        }
+        if (end < list.length) await yieldToEventLoop();
+      }
+    }
+    await yieldToEventLoop();
+
+    const rows: GroupPageRow<SessionSummary>[] = [];
+    for (let start = 0; start < matched.length; start += LEGACY_GROUP_CHUNK_SIZE) {
+      const end = Math.min(start + LEGACY_GROUP_CHUNK_SIZE, matched.length);
+      for (let index = start; index < end; index += 1) {
+        const summary = matched[index]!;
+        const groupKey = directoryGroupKey(directoryOf(summary));
+        const stat = stats.get(groupKey)!;
+        const rowCursor: GroupCursor = {
+          groupLatestAt: stat.latestAt,
+          groupKey,
+          updatedAt: summary.updatedAt,
+          id: summary.id,
+        };
+        if (cursor !== undefined && compareGroupCursor(rowCursor, cursor) <= 0) continue;
+        rows.push({
+          value: summary,
+          groupKey,
+          groupLatestAt: stat.latestAt,
+          groupTotal: stat.total,
+          cursor: rowCursor,
+        });
+      }
+      if (end < matched.length) await yieldToEventLoop();
+    }
+    rows.sort((a, b) => compareGroupCursor(a.cursor, b.cursor));
+    await yieldToEventLoop();
+
+    const hasMore = rows.length > limit;
+    const kept = hasMore ? rows.slice(0, limit) : rows;
+    return foldDirectoryGroups(
+      kept,
+      matched.length,
+      hasMore ? encodeGroupCursor(kept.at(-1)!.cursor) : undefined,
+    );
   }
 
   private mergePending(

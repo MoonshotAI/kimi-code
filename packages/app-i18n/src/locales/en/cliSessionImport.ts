@@ -16,4 +16,5 @@ export default {
   importedToast: 'Imported {n} session(s)',
   importPartialFailed: 'Imported {succeeded} session(s); {failed} failed',
   importFailedToast: 'Import failed. Please try again later.',
+  loadFailedToast: 'Failed to load sessions. Please try again later.',
 };

@@ -14529,15 +14529,45 @@
     },
     "/api/v1/sessions/import-candidates": {
       "get": {
-        "description": "List CLI-created sessions (including archived ones) that are not yet visible to Desktop, ordered by recency. Pass summary_only=true for a COUNT-only badge query. Non-desktop callers always receive an empty result.",
+        "description": "Search CLI-created sessions (including archived ones) that are not yet visible to Desktop, grouped by working directory on the server and paginated by cursor. q matches title, directory, or session id; session_id matches an exact session. Non-desktop callers always receive an empty result.",
         "operationId": "listImportableCliSessions",
         "parameters": [
           {
             "in": "query",
-            "name": "summary_only",
-            "required": true,
+            "name": "q",
+            "required": false,
             "schema": {
-              "type": "boolean"
+              "maxLength": 200,
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "session_id",
+            "required": false,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
             }
           }
         ],
@@ -14559,48 +14589,80 @@
                         "data": {
                           "additionalProperties": false,
                           "properties": {
-                            "count": {
-                              "maximum": 9007199254740991,
-                              "minimum": 0,
-                              "type": "integer"
-                            },
-                            "items": {
+                            "groups": {
                               "items": {
                                 "additionalProperties": false,
                                 "properties": {
-                                  "archived": {
-                                    "type": "boolean"
-                                  },
                                   "cwd": {
                                     "type": "string"
                                   },
-                                  "id": {
+                                  "items": {
+                                    "items": {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "archived": {
+                                          "type": "boolean"
+                                        },
+                                        "cwd": {
+                                          "type": "string"
+                                        },
+                                        "id": {
+                                          "type": "string"
+                                        },
+                                        "title": {
+                                          "type": "string"
+                                        },
+                                        "updated_at": {
+                                          "type": "string"
+                                        },
+                                        "workspace_id": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "id",
+                                        "workspace_id",
+                                        "updated_at",
+                                        "archived"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    "type": "array"
+                                  },
+                                  "key": {
                                     "type": "string"
                                   },
-                                  "title": {
-                                    "type": "string"
-                                  },
-                                  "updated_at": {
-                                    "type": "string"
+                                  "total": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
                                   },
                                   "workspace_id": {
                                     "type": "string"
                                   }
                                 },
                                 "required": [
-                                  "id",
+                                  "key",
                                   "workspace_id",
-                                  "updated_at",
-                                  "archived"
+                                  "total",
+                                  "items"
                                 ],
                                 "type": "object"
                               },
                               "type": "array"
+                            },
+                            "next_cursor": {
+                              "type": "string"
+                            },
+                            "total": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
                             }
                           },
                           "required": [
-                            "count",
-                            "items"
+                            "total",
+                            "groups"
                           ],
                           "type": "object"
                         },
@@ -14622,6 +14684,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorValidationFailedWithDetails"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorPageTokenMismatch"
                     }
                   ]
                 }

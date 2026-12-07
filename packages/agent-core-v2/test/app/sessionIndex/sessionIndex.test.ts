@@ -429,6 +429,30 @@ describe('FileSessionIndex (legacy)', () => {
     expect(await store.count({ ...query, includeArchived: false })).toBe(1);
   });
 
+  it('listByDirectory groups, searches, and paginates without the read model', async () => {
+    await seedSession('a1', { cwd: '/repo/alpha', title: 'alpha one', updatedAt: 10, clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('a2', { cwd: '/repo/alpha', title: 'alpha two', updatedAt: 30, clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('b1', { cwd: '/repo/beta', title: 'beta one', updatedAt: 20, clientKind: 'cli', visibility: ['cli'] });
+    const store = build();
+    const query = { includeArchived: true, clientKinds: ['cli'], hiddenFrom: 'desktop', limit: 2 } as const;
+
+    const p1 = await store.listByDirectory(query);
+    expect(p1.groups.map((g) => [g.key, g.total, g.items.map((s) => s.id)])).toEqual([
+      ['/repo/alpha', 2, ['a2', 'a1']],
+    ]);
+    expect(p1.total).toBe(3);
+    expect(p1.nextCursor).toBeDefined();
+
+    const p2 = await store.listByDirectory({ ...query, cursor: p1.nextCursor });
+    expect(p2.groups.map((g) => [g.key, g.total, g.items.map((s) => s.id)])).toEqual([
+      ['/repo/beta', 1, ['b1']],
+    ]);
+    expect(p2.nextCursor).toBeUndefined();
+
+    const searched = await store.listByDirectory({ ...query, text: 'BETA' });
+    expect(searched.groups.flatMap((g) => g.items.map((s) => s.id))).toEqual(['b1']);
+  });
+
   class CountingStorage extends FileStorageService {
     listCalls = 0;
     override async list(scope: string, prefix?: string): Promise<readonly string[]> {
@@ -1206,6 +1230,61 @@ describe('FileSessionIndex (read model)', () => {
     await mirror.drain();
     expect(await walkPages(store, query, 1)).toEqual(['cli-archived']);
     expect(await store.count(query)).toBe(1);
+  });
+
+  it('listByDirectory groups and paginates via SQLite and merges pending mirror entries without duplicates', async () => {
+    await seedSession('a1', { cwd: '/repo/alpha', title: 'alpha one', updatedAt: 10, clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('a2', { cwd: '/repo/alpha', title: 'alpha two', updatedAt: 30, clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('b1', { cwd: '/repo/beta', title: 'beta one', updatedAt: 20, clientKind: 'cli', visibility: ['cli'] });
+    const store = build();
+    await store.prepare();
+    const query = { includeArchived: true, clientKinds: ['cli'], hiddenFrom: 'desktop', limit: 2 } as const;
+
+    const walkGroups = async (): Promise<{ ids: string[]; groupKeys: string[] }> => {
+      const ids: string[] = [];
+      const groupKeys: string[] = [];
+      let cursor: string | undefined;
+      do {
+        const page = await store.listByDirectory(
+          cursor === undefined ? query : { ...query, cursor },
+        );
+        for (const group of page.groups) {
+          if (groupKeys.at(-1) !== group.key) groupKeys.push(group.key);
+          ids.push(...group.items.map((s) => s.id));
+        }
+        cursor = page.nextCursor;
+      } while (cursor !== undefined);
+      return { ids, groupKeys };
+    };
+
+    expect(await walkGroups()).toEqual({
+      ids: ['a2', 'a1', 'b1'],
+      groupKeys: ['/repo/alpha', '/repo/beta'],
+    });
+
+    mirror.record(
+      summary('a0-new', {
+        cwd: '/repo/alpha',
+        title: 'fresh pending',
+        updatedAt: 40,
+        clientKind: 'cli',
+        visibility: ['cli'],
+      }),
+    );
+    expect(await walkGroups()).toEqual({
+      ids: ['a0-new', 'a2', 'a1', 'b1'],
+      groupKeys: ['/repo/alpha', '/repo/beta'],
+    });
+    expect((await store.listByDirectory(query)).total).toBe(4);
+
+    const searched = await store.listByDirectory({ ...query, text: 'pending' });
+    expect(searched.groups.flatMap((g) => g.items.map((s) => s.id))).toEqual(['a0-new']);
+
+    await mirror.drain();
+    expect(await walkGroups()).toEqual({
+      ids: ['a0-new', 'a2', 'a1', 'b1'],
+      groupKeys: ['/repo/alpha', '/repo/beta'],
+    });
   });
 
   it('listRecent merges a workspace-id set into one recency-ordered page', async () => {

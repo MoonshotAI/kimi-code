@@ -51,7 +51,7 @@ import type {
   AppSshConfigHosts,
   AppProviderCopyResult,
   AppWorkspace,
-  AppImportableCliSessions,
+  AppImportableCliSessionsPage,
   HiddenCliSessionsStatus,
   ApprovalResponse,
   DeleteProviderResult,
@@ -791,32 +791,56 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return this.http.post<WireBatchSessionResponse>('/sessions:restore', { ids });
   }
 
-  async listImportableCliSessions(options?: { summaryOnly?: boolean }): Promise<AppImportableCliSessions> {
+  async listImportableCliSessions(options?: {
+    q?: string;
+    sessionId?: string;
+    limit?: number;
+    cursor?: string;
+  }): Promise<AppImportableCliSessionsPage> {
+    const params: Record<string, string> = {};
+    if (options?.q !== undefined && options.q.length > 0) params['q'] = options.q;
+    if (options?.sessionId !== undefined && options.sessionId.length > 0) params['session_id'] = options.sessionId;
+    if (options?.limit !== undefined) params['limit'] = String(options.limit);
+    if (options?.cursor !== undefined && options.cursor.length > 0) params['cursor'] = options.cursor;
     const data = await this.http.get<{
-      count: number;
-      items: {
-        id: string;
-        title?: string;
-        workspace_id: string;
+      total: number;
+      groups: {
+        key: string;
         cwd?: string;
-        updated_at: string;
-        archived: boolean;
+        workspace_id: string;
+        total: number;
+        items: {
+          id: string;
+          title?: string;
+          workspace_id: string;
+          cwd?: string;
+          updated_at: string;
+          archived: boolean;
+        }[];
       }[];
+      next_cursor?: string;
     }>(
       '/sessions/import-candidates',
-      options?.summaryOnly === true ? { summary_only: 'true' } : undefined,
-      { background: options?.summaryOnly === true },
+      Object.keys(params).length > 0 ? params : undefined,
+      { background: true },
     );
     return {
-      count: data.count,
-      items: data.items.map((item) => ({
-        id: item.id,
-        title: item.title,
-        workspaceId: item.workspace_id,
-        cwd: item.cwd,
-        updatedAt: item.updated_at,
-        archived: item.archived,
+      total: data.total,
+      groups: data.groups.map((group) => ({
+        key: group.key,
+        cwd: group.cwd,
+        workspaceId: group.workspace_id,
+        total: group.total,
+        items: group.items.map((item) => ({
+          id: item.id,
+          title: item.title,
+          workspaceId: item.workspace_id,
+          cwd: item.cwd,
+          updatedAt: item.updated_at,
+          archived: item.archived,
+        })),
       })),
+      nextCursor: data.next_cursor,
     };
   }
 

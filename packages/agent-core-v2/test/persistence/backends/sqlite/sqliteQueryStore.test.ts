@@ -713,4 +713,96 @@ setTimeout(() => { db.exec('COMMIT'); db.close(); }, 50);
       .execute();
     expect(page.items.map((item) => item.id)).toEqual(['b', 'a']);
   });
+
+  it('pageByGroup orders directories by latest activity, keeps group members contiguous, and paginates with a keyset cursor', async () => {
+    const store = build();
+    const entries = [
+      ['a1', '/repo/alpha', 10],
+      ['a2', '/repo/alpha', 30],
+      ['a3', '/repo/alpha', 20],
+      ['b1', '/repo/beta', 25],
+      ['c1', 'C:/Work/Gamma', 40],
+      ['c2', 'c:/work/gamma', 15],
+    ] as const;
+    await store.batch(
+      entries.map(([id, cwd, updatedAt]) => ({
+        kind: 'put' as const,
+        collection: SESSION_COLLECTION,
+        key: id,
+        value: session(id, { cwd, updatedAt }),
+      })),
+    );
+
+    const p1 = await store.pageByGroup<{ id: string }>(SESSION_COLLECTION, {
+      groupBy: 'cwd',
+      groupFallback: 'workspaceId',
+      limit: 2,
+    });
+    expect(p1.items.map((row) => [row.value.id, row.groupKey, row.groupTotal])).toEqual([
+      ['c1', 'c:/work/gamma', 2],
+      ['c2', 'c:/work/gamma', 2],
+    ]);
+    expect(p1.total).toBe(6);
+    expect(p1.nextCursor).toBeDefined();
+
+    const p2 = await store.pageByGroup<{ id: string }>(SESSION_COLLECTION, {
+      groupBy: 'cwd',
+      groupFallback: 'workspaceId',
+      limit: 3,
+      cursor: p1.nextCursor,
+    });
+    expect(p2.items.map((row) => [row.value.id, row.groupKey, row.groupTotal])).toEqual([
+      ['a2', '/repo/alpha', 3],
+      ['a3', '/repo/alpha', 3],
+      ['a1', '/repo/alpha', 3],
+    ]);
+    expect(p2.total).toBe(6);
+    expect(p2.nextCursor).toBeDefined();
+
+    const p3 = await store.pageByGroup<{ id: string }>(SESSION_COLLECTION, {
+      groupBy: 'cwd',
+      groupFallback: 'workspaceId',
+      limit: 3,
+      cursor: p2.nextCursor,
+    });
+    expect(p3.items.map((row) => row.value.id)).toEqual(['b1']);
+    expect(p3.total).toBe(6);
+    expect(p3.nextCursor).toBeUndefined();
+  });
+
+  it('$like pushes down case-insensitive substring search and escapes wildcards', async () => {
+    const store = build();
+    const titles: Readonly<Record<string, string>> = {
+      s1: 'fix 100% bug',
+      s2: 'fix under_score',
+      s3: 'fix back\\slash',
+      s4: 'plain fix',
+    };
+    await store.batch(
+      Object.entries(titles).map(([id, title]) => ({
+        kind: 'put' as const,
+        collection: SESSION_COLLECTION,
+        key: id,
+        value: session(id, { title, cwd: `/repo/${id}` }),
+      })),
+    );
+
+    const searchIds = async (text: string): Promise<string[]> => {
+      const page = await store.pageByGroup<{ id: string }>(SESSION_COLLECTION, {
+        groupBy: 'cwd',
+        groupFallback: 'workspaceId',
+        filter: {
+          $or: [{ title: { $like: text } }, { cwd: { $like: text } }, { id: { $like: text } }],
+        },
+        limit: 10,
+      });
+      return page.items.map((row) => row.value.id).toSorted();
+    };
+
+    expect(await searchIds('100%')).toEqual(['s1']);
+    expect(await searchIds('under_')).toEqual(['s2']);
+    expect(await searchIds('back\\')).toEqual(['s3']);
+    expect(await searchIds('FIX')).toEqual(['s1', 's2', 's3', 's4']);
+    expect(await searchIds('/REPO/S2')).toEqual(['s2']);
+  });
 });

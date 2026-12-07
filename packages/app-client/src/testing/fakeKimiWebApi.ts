@@ -125,7 +125,7 @@ function emptyDaemon(): KimiWebApi {
     connectEvents: () => idleEventConnection(),
     listWorkspaces: async () => [],
     getHiddenCliSessionsStatus: async () => ({ hasHiddenCliSessions: false }),
-    listImportableCliSessions: async () => ({ count: 0, items: [] }),
+    listImportableCliSessions: async () => ({ total: 0, groups: [] }),
     importCliSessions: async (ids) => ({
       results: ids.map((id) => ({ id, ok: true as const })),
       succeeded: ids.length,

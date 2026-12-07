@@ -7,6 +7,7 @@ import {
   IAtomicDocumentStore,
   IEnvironmentService,
   importCliSessionsBatch,
+  InvalidGroupCursorError,
   visibilityClientKind,
   ISessionIndex,
   ISessionIndexMirror,
@@ -15,7 +16,6 @@ import {
   LOCAL_ENVIRONMENT_ID,
   setSessionArchivedBatch,
   type Scope,
-  type SessionCountQuery,
   type SessionSummary,
   type VisibilityClientKind,
 } from '@moonshot-ai/agent-core-v2';
@@ -669,44 +669,67 @@ export function registerSessionListAndBatchRoutes(
       success: { data: importableCliSessionsResponseSchema },
       errors: {
         [ErrorCode.VALIDATION_FAILED]: { detailsSchema },
+        [ErrorCode.PAGE_TOKEN_MISMATCH]: {},
       },
       description:
-        'List CLI-created sessions (including archived ones) that are not yet visible to Desktop, ordered by recency. Pass summary_only=true for a COUNT-only badge query. Non-desktop callers always receive an empty result.',
+        'Search CLI-created sessions (including archived ones) that are not yet visible to Desktop, grouped by working directory on the server and paginated by cursor. q matches title, directory, or session id; session_id matches an exact session. Non-desktop callers always receive an empty result.',
       tags: ['sessions'],
       operationId: 'listImportableCliSessions',
     },
     async (req, reply) => {
       const isDesktopView = visibilityClientKind(requestClientKind(core, req)) === 'desktop';
       if (!isDesktopView) {
-        reply.send(okEnvelope({ count: 0, items: [] }, req.id));
+        reply.send(okEnvelope({ total: 0, groups: [] }, req.id));
         return;
       }
       const index = core.accessor.get(ISessionIndex);
-      const filter = {
-        includeArchived: true,
-        clientKinds: ['cli'],
-        hiddenFrom: 'desktop',
-        excludeChildren: true,
-      } as const satisfies SessionCountQuery;
-      if (req.query.summary_only === true) {
-        const count = await index.count(filter);
-        reply.send(okEnvelope({ count, items: [] }, req.id));
-        return;
+      try {
+        const page = await index.listByDirectory({
+          includeArchived: true,
+          clientKinds: ['cli'],
+          hiddenFrom: 'desktop',
+          limit: req.query.limit ?? 50,
+          ...(req.query.q === undefined ? {} : { text: req.query.q }),
+          ...(req.query.session_id === undefined ? {} : { sessionId: req.query.session_id }),
+          ...(req.query.cursor === undefined ? {} : { cursor: req.query.cursor }),
+        });
+        const groups = page.groups.map((group) => ({
+          key: group.key,
+          cwd: group.cwd,
+          workspace_id: group.workspaceId,
+          total: group.total,
+          items: group.items.map((summary) => ({
+            id: summary.id,
+            title: summary.title,
+            workspace_id: summary.workspaceId,
+            cwd: group.cwd,
+            updated_at: new Date(summary.updatedAt).toISOString(),
+            archived: summary.archived,
+          })),
+        }));
+        reply.send(
+          okEnvelope(
+            {
+              total: page.total,
+              groups,
+              ...(page.nextCursor === undefined ? {} : { next_cursor: page.nextCursor }),
+            },
+            req.id,
+          ),
+        );
+      } catch (error) {
+        if (error instanceof InvalidGroupCursorError) {
+          reply.send(
+            errEnvelope(
+              ErrorCode.PAGE_TOKEN_MISMATCH,
+              'cursor is invalid; discard it and restart from the first page',
+              req.id,
+            ),
+          );
+          return;
+        }
+        throw error;
       }
-      const page = await index.listRecent(filter);
-      const { roots } = await loadWorkspaceVisibility(core);
-      const items = page.items.map((summary) => {
-        const cwd = sessionWorkDir(summary, roots.get(summary.workspaceId));
-        return {
-          id: summary.id,
-          title: summary.title,
-          workspace_id: summary.workspaceId,
-          cwd: cwd === undefined || cwd.length === 0 ? undefined : cwd,
-          updated_at: new Date(summary.updatedAt).toISOString(),
-          archived: summary.archived,
-        };
-      });
-      reply.send(okEnvelope({ count: items.length, items }, req.id));
     },
   );
 

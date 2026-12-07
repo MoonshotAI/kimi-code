@@ -294,7 +294,10 @@ export const hiddenCliSessionsStatusResponseSchema = z.object({
 export type HiddenCliSessionsStatusResponse = z.infer<typeof hiddenCliSessionsStatusResponseSchema>;
 
 export const importableCliSessionsQuerySchema = z.object({
-  summary_only: booleanQueryParam,
+  q: z.string().max(200).optional(),
+  session_id: z.string().min(1).max(200).optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+  cursor: z.string().min(1).optional(),
 });
 export type ImportableCliSessionsQuery = z.infer<typeof importableCliSessionsQuerySchema>;
 
@@ -308,9 +311,19 @@ export const importableCliSessionSchema = z.object({
 });
 export type ImportableCliSession = z.infer<typeof importableCliSessionSchema>;
 
-export const importableCliSessionsResponseSchema = z.object({
-  count: z.number().int().nonnegative(),
+export const importableCliSessionGroupSchema = z.object({
+  key: z.string(),
+  cwd: z.string().optional(),
+  workspace_id: z.string(),
+  total: z.number().int().nonnegative(),
   items: z.array(importableCliSessionSchema),
+});
+export type ImportableCliSessionGroup = z.infer<typeof importableCliSessionGroupSchema>;
+
+export const importableCliSessionsResponseSchema = z.object({
+  total: z.number().int().nonnegative(),
+  groups: z.array(importableCliSessionGroupSchema),
+  next_cursor: z.string().optional(),
 });
 export type ImportableCliSessionsResponse = z.infer<typeof importableCliSessionsResponseSchema>;
 
