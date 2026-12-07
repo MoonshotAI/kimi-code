@@ -245,6 +245,39 @@ describe('CliSessionImportDialog', () => {
     });
   });
 
+  it('imports sessions selected before a search even while the search hides them', async () => {
+    const { importSessions } = mountDialog([
+      candidate('s1', '修复 Windows Enter', '/Users/test/dev/kimi-code', 20),
+      candidate('s2', '调整 /model 排队', '/Users/test/dev/kimi-code', 30),
+      candidate('m1', '写周报', '/Users/test/dev/mira', 10),
+    ]);
+    await store.openDialog();
+    await vi.waitFor(() => expect(sessionRows()).toHaveLength(3));
+    dirRows()
+      .find((row) => row.textContent?.includes('kimi-code'))!
+      .querySelector<HTMLInputElement>('input[type="checkbox"]')!
+      .click();
+    await nextTick();
+
+    vi.useFakeTimers();
+    const searchInput = document.querySelector<HTMLInputElement>('.cli-import-dialog__search-input')!;
+    searchInput.value = '周报';
+    searchInput.dispatchEvent(new Event('input'));
+    await vi.advanceTimersByTimeAsync(200);
+    await nextTick();
+    expect(sessionRows().map((row) => row.dataset['sessionId'])).toEqual(['m1']);
+    sessionRows()[0]!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+    await nextTick();
+    expect(submitButton().textContent).toContain('导入（3）');
+    vi.useRealTimers();
+
+    submitButton().click();
+
+    await vi.waitFor(() => expect(store.dialogOpen).toBe(false));
+    expect(importSessions).toHaveBeenCalledTimes(1);
+    expect(importSessions.mock.calls[0]![0].toSorted()).toEqual(['m1', 's1', 's2']);
+  });
+
   it('shows the all-imported empty state when there are no candidates', async () => {
     mountDialog([]);
     await store.openDialog();

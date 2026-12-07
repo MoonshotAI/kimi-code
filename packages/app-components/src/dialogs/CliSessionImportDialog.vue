@@ -37,7 +37,7 @@ const client = useKimiWebClient();
 const store = cliSessionImportStore();
 const { importSessions } = useCliSessionImportActions();
 const search = ref('');
-const selectedIds = shallowRef<ReadonlySet<string>>(new Set());
+const selected = shallowRef<ReadonlyMap<string, AppImportableSession>>(new Map());
 const homeDir = ref<string | null>(null);
 
 let trackedOpen = false;
@@ -51,7 +51,7 @@ watch(
     }
     if (!trackedOpen) {
       search.value = '';
-      selectedIds.value = new Set();
+      selected.value = new Map();
       void props
         .getFsHome()
         .then((result) => {
@@ -93,35 +93,35 @@ const displayGroups = computed<DirectoryGroup[]>(() =>
   }),
 );
 
-const selectedCount = computed(() => selectedIds.value.size);
+const selectedCount = computed(() => selected.value.size);
 
 function isSelected(id: string): boolean {
-  return selectedIds.value.has(id);
+  return selected.value.has(id);
 }
 
-function toggleSession(id: string): void {
-  const next = new Set(selectedIds.value);
-  if (next.has(id)) next.delete(id);
-  else next.add(id);
-  selectedIds.value = next;
+function toggleSession(item: AppImportableSession): void {
+  const next = new Map(selected.value);
+  if (next.has(item.id)) next.delete(item.id);
+  else next.set(item.id, item);
+  selected.value = next;
 }
 
 function groupAllSelected(group: DirectoryGroup): boolean {
-  return group.sessions.length > 0 && group.sessions.every((item) => selectedIds.value.has(item.id));
+  return group.sessions.length > 0 && group.sessions.every((item) => selected.value.has(item.id));
 }
 
 function groupPartiallySelected(group: DirectoryGroup): boolean {
-  return !groupAllSelected(group) && group.sessions.some((item) => selectedIds.value.has(item.id));
+  return !groupAllSelected(group) && group.sessions.some((item) => selected.value.has(item.id));
 }
 
 function toggleGroup(group: DirectoryGroup): void {
-  const next = new Set(selectedIds.value);
+  const next = new Map(selected.value);
   if (groupAllSelected(group)) {
     for (const item of group.sessions) next.delete(item.id);
   } else {
-    for (const item of group.sessions) next.add(item.id);
+    for (const item of group.sessions) next.set(item.id, item);
   }
-  selectedIds.value = next;
+  selected.value = next;
 }
 
 function close(): void {
@@ -130,9 +130,7 @@ function close(): void {
 
 async function submit(): Promise<void> {
   if (selectedCount.value === 0 || store.importing) return;
-  const chosen = store.groups
-    .flatMap((group) => group.items)
-    .filter((item) => selectedIds.value.has(item.id));
+  const chosen = [...selected.value.values()];
   const ids = chosen.map((item) => item.id);
   const updatedById = new Map(chosen.map((item) => [item.id, item.updatedAt]));
   const candidateCount = store.candidateCount;
@@ -268,13 +266,13 @@ async function submit(): Promise<void> {
               :model-value="isSelected(item.id)"
               :disabled="store.importing"
               :label="item.title || t('cliSessionImport.untitled')"
-              @update:model-value="toggleSession(item.id)"
+              @update:model-value="toggleSession(item)"
             />
             <button
               type="button"
               class="cli-import-dialog__session-title"
               :disabled="store.importing"
-              @click="toggleSession(item.id)"
+              @click="toggleSession(item)"
             >
               {{ item.title || t('cliSessionImport.untitled') }}
             </button>
