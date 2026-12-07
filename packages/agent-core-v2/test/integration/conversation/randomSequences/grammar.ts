@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 
 import * as fc from 'fast-check';
-import { batch, call, disconnect, held, say, streamError, think, thinkSigned, type Hold, type ModelRequest, type ReplyStep, type ScriptedStep } from '@moonshot-ai/testkit/model';
+import { batch, call, disconnect, held, say, streamError, think, thinkSigned, type Hold, type ReplyStep, type ScriptedStep } from '@moonshot-ai/testkit/model';
 
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentPlanService } from '#/features/plan/plan';
@@ -96,7 +96,6 @@ interface HeldTurn {
   readonly turn: number;
   readonly text: string;
   readonly hold: Hold;
-  readonly request: ModelRequest;
   readonly retriesToolCalls: boolean;
 }
 
@@ -495,7 +494,7 @@ export class InterruptedPromptCommand implements SequenceCommand {
     state.turnPrompts.push(text);
     const hold = conversation.model.hold(holdName);
     const request = (await conversation.untilHeld(hold)) ? await hold.reached() : undefined;
-    const interrupted = request === undefined ? [] : await this.interrupt(state, conversation, { turn, text, hold, request, retriesToolCalls: retriedCalls.length > 0 });
+    const interrupted = request === undefined ? [] : await this.interrupt(state, conversation, { turn, text, hold, retriesToolCalls: retriedCalls.length > 0 });
     await conversation.settle();
     await syncPlan(state, conversation);
     const problems = request === undefined ? [] : [...interrupted, ...steerMissedRetry(conversation, request.index, retriedCalls)];
@@ -512,7 +511,7 @@ export class InterruptedPromptCommand implements SequenceCommand {
     return Math.min(this.hold.step, steps.length - 1);
   }
 
-  private async interrupt(state: SequenceState, conversation: Conversation, { turn, text, hold, request, retriesToolCalls }: HeldTurn): Promise<readonly string[]> {
+  private async interrupt(state: SequenceState, conversation: Conversation, { turn, text, hold, retriesToolCalls }: HeldTurn): Promise<readonly string[]> {
     switch (this.hold.interruption) {
       case 'steer': {
         const steer = turnText(turn, 'Also look at the error shapes.');
@@ -520,7 +519,6 @@ export class InterruptedPromptCommand implements SequenceCommand {
         conversation.ledger.act();
         conversation.sending(steer);
         if (!retriesToolCalls) {
-          conversation.expectSteerMergedIntoResults(request);
           await conversation.agent.rpc.steer({ input: [{ type: 'text', text: steer }] });
           return [];
         }
@@ -546,7 +544,6 @@ export class InterruptedPromptCommand implements SequenceCommand {
       case 'stop':
         conversation.ledger.cancel();
         await conversation.agent.rpc.cancel({});
-        conversation.expectNextMessageMergedIntoResults(request, text);
         return [];
       case 'fork': {
         const { problems } = await conversation.fork(undefined, text);

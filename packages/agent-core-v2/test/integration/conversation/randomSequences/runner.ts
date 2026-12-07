@@ -48,7 +48,6 @@ import { flattenChain } from '#/wire/tree/fork';
 import { breakpointFindings } from './anthropicBreakpoints';
 import { LIFECYCLE_HOOKS, TurnLedger, type LifecycleHook } from './lifecycle';
 import {
-  GEMINI_MOVES_TEXT_BEFORE_RESULTS,
   KNOWN_BUGS,
   UNDO_DROPS_SETTLED_TOOLS,
   UNDO_KEEPS_TURN_REMINDERS,
@@ -162,7 +161,6 @@ export interface TurnScript {
 const RESUMED_AGENT_BREAKS = 'The agent resumed from the wire breaks the prompt cache that the live agent keeps:';
 const SETTLED_TOOLS_LOST_BREAK = `the agent resumed from the wire works out its tool list again and sends another one (${UNDO_DROPS_SETTLED_TOOLS.issue} ${UNDO_DROPS_SETTLED_TOOLS.title})`;
 const UNDO_BREAK = 'undo removes the last turn from the history';
-const RESULTS_MERGE_BREAK = `the next user message merges into the tool results the request ended with and goes first (${GEMINI_MOVES_TEXT_BEFORE_RESULTS.issue} ${GEMINI_MOVES_TEXT_BEFORE_RESULTS.title})`;
 
 export class SequenceFailure extends Error {
   constructor(step: string, readonly problems: readonly string[]) {
@@ -691,7 +689,6 @@ export class Conversation {
       const reminders = this.model.requests().map((request) => remindersAfterPrompt(request, prompt)).findLast((found) => found !== undefined) ?? [];
       for (const reminder of reminders) this.keptReminders.add(reminder);
     }
-    this.pendingBreaks = this.pendingBreaks.filter((pending) => pending.goneWithTurn !== prompt);
     while (this.handleNextEntry());
     const sent = this.model.requests().length;
     this.ledger.act();
@@ -1036,11 +1033,6 @@ export class Conversation {
   private lastMainRequest(model: string): ModelRequest | undefined {
     const entry = this.model.promptCache().findLast((cached) => cached.role === 'main' && cached.model === model && !cached.rejected);
     return entry === undefined ? undefined : this.model.request(entry.request);
-  }
-
-  private resultsMergedInto(request: ModelRequest): string | undefined {
-    if (request.protocol !== 'google' || !this.excludes(GEMINI_MOVES_TEXT_BEFORE_RESULTS)) return undefined;
-    return (request.body as GoogleContents).contents?.at(-1)?.parts?.[0]?.functionResponse?.id;
   }
 
   private taskNotices(): number {

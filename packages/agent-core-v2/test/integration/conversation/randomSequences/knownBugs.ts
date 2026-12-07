@@ -15,11 +15,6 @@ export const UNDO_DROPS_SETTLED_TOOLS = excludeKnownBug({
   title: 'restoring an undo drops the tool list the undone turn settled',
 });
 
-export const GEMINI_MOVES_TEXT_BEFORE_RESULTS = excludeKnownBug({
-  issue: '094',
-  title: 'Gemini moves the user text that follows the tool results of the previous request in front of them',
-});
-
 export const STEER_MISSES_RETRIED_TOOL_CALLS = excludeKnownBug({
   issue: '097',
   title: 'a steer does not interrupt the retry of a reply whose failed attempt streamed tool calls',
@@ -28,6 +23,5 @@ export const STEER_MISSES_RETRIED_TOOL_CALLS = excludeKnownBug({
 export const KNOWN_BUGS: readonly KnownBug[] = [
   UNDO_KEEPS_TURN_REMINDERS,
   UNDO_DROPS_SETTLED_TOOLS,
-  GEMINI_MOVES_TEXT_BEFORE_RESULTS,
   STEER_MISSES_RETRIED_TOOL_CALLS,
 ];
