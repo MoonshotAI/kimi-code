@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { appendContext } from '../../agent/contextMemory/stubs';
 
 import { SyncDescriptor } from '#/_base/di/descriptors';
-import { Disposable, DisposableStore } from '#/_base/di/lifecycle';
+import { Disposable, DisposableStore, toDisposable } from '#/_base/di/lifecycle';
 import { IInstantiationService } from '#/_base/di/instantiation';
 import { InstantiationService } from '#/_base/di/instantiationService';
 import { LifecycleScope } from '#/app/scopes';
@@ -230,7 +230,7 @@ describe('AgentLifecycleService', () => {
   let loopPendingPromptIds: string[];
   let loopCancel: ReturnType<typeof vi.fn<IAgentLoopService['cancel']>>;
   let loopSettled: ReturnType<typeof vi.fn<IAgentLoopService['settled']>>;
-  let loopStart: ReturnType<typeof vi.fn<IAgentLoopService['start']>>;
+  let loopReady: ReturnType<typeof vi.fn<IAgentLoopService['ready']>>;
   let loopClose: ReturnType<typeof vi.fn<IAgentLoopService['close']>>;
   let loopSetProfile: ReturnType<typeof vi.fn<IAgentLoopService['setProfile']>>;
   let loopProfileSequence: ProfileBindingSnapshot[];
@@ -436,8 +436,8 @@ describe('AgentLifecycleService', () => {
     loopProfileSequence = [];
     const loopStub = {
       _serviceBrand: undefined,
-      start: vi.fn(async () => {}),
-      started: false,
+      ready: vi.fn(async () => {}),
+      beforeStart: () => toDisposable(() => {}),
       get hasPersistedState() { return loopHasPersistedState; },
       baselineTools: () => [],
       data: () => ({
@@ -514,7 +514,7 @@ describe('AgentLifecycleService', () => {
         }
       })()),
     };
-    loopStart = loopStub.start;
+    loopReady = loopStub.ready;
     loopClose = loopStub.close;
     loopSetProfile = loopStub.setProfile;
     ix.stub(IAgentLoopService, loopStub as unknown as IAgentLoopService);
@@ -686,7 +686,7 @@ describe('AgentLifecycleService', () => {
     expect(main.agentId).toBe('main');
     expect(svc.get('main')).toBe(main);
     expect(svc.handleOf('main')).toBeDefined();
-    expect(loopStart).not.toHaveBeenCalled();
+    expect(loopReady).not.toHaveBeenCalled();
     expect(svc.list()).toEqual([main]);
     await svc.remove(main);
     expect(svc.get('main')).toBeUndefined();
@@ -706,7 +706,7 @@ describe('AgentLifecycleService', () => {
       await vi.waitFor(() => {
         expect(svc.handleOf('main')?.accessor.get(IEventDispatcher).restorePhase).toBe('new');
       });
-      expect(loopStart).not.toHaveBeenCalled();
+      expect(loopReady).not.toHaveBeenCalled();
 
       release();
       const main = await creating;
@@ -826,7 +826,7 @@ describe('AgentLifecycleService', () => {
   it('create and close failures after scope creation keep the context active through async teardown', async () => {
     const failure = new Error('boom');
     loopHasPersistedState = true;
-    loopStart.mockRejectedValueOnce(failure);
+    loopReady.mockRejectedValueOnce(failure);
     loopClose.mockRejectedValueOnce(failure);
     const svc = ix.get(IAgentLifecycleService);
     const bus = ix.get(ISessionEventBus);
@@ -1171,14 +1171,14 @@ describe('AgentLifecycleService', () => {
     });
     expect(log.appended.filter((record) => record.type === 'profile.bind')).toHaveLength(1);
     expect(loopSetProfile).toHaveBeenCalledOnce();
-    expect(loopStart).toHaveBeenCalledOnce();
+    expect(loopReady).toHaveBeenCalledOnce();
     expect(loopSetProfile.mock.invocationCallOrder[0]).toBeLessThan(
-      loopStart.mock.invocationCallOrder[0]!,
+      loopReady.mock.invocationCallOrder[0]!,
     );
-    loopStart.mockClear();
+    loopReady.mockClear();
     loopHasPersistedState = true;
     await svc.create({ agentId: 'restored' });
-    expect(loopStart).toHaveBeenCalledOnce();
+    expect(loopReady).toHaveBeenCalledOnce();
   });
 
   it('does not re-seal a wire log that already has records', async () => {
@@ -1198,7 +1198,7 @@ describe('AgentLifecycleService', () => {
     expect(log.appended.some((record) => record.type === 'metadata')).toBe(false);
     expect(log.appended.some((record) => record.type === 'profile.bind')).toBe(false);
     expect(loopSetProfile).not.toHaveBeenCalled();
-    expect(loopStart).not.toHaveBeenCalled();
+    expect(loopReady).not.toHaveBeenCalled();
   });
 
   it('leaves permission mode at the default when permissionMode is omitted', async () => {

@@ -417,7 +417,7 @@ describe('SessionSubagentScopeCacheService', () => {
         onDidFinishStep: { register: () => ({ dispose: () => {} }) },
       },
       registerLoopErrorHandler: () => ({ dispose: () => {} }),
-      start: async () => {},
+      ready: async () => {},
       snapshot: () => ({
         state: 'idle',
         queue: [],

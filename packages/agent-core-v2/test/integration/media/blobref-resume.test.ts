@@ -11,8 +11,8 @@ import { IWireService } from '#/wire/wire';
 import type { WireRecord } from '#/wire/record';
 import {
   InMemoryWireRecordPersistence,
-  createTestAgent,
   homeDirServices,
+  openTestAgent,
   permissionModeServices,
   type TestkitAgentFixtures,
 } from '../../harness';
@@ -46,7 +46,7 @@ const resumeTest = base.extend<TestkitAgentFixtures>({
   ...modelFixtures(),
   agent: async ({ model }, use) => {
     const persistence = new InMemoryWireRecordPersistence();
-    const agent = createTestAgent(homeDirServices(homeDir), permissionModeServices('yolo'), { model, persistence });
+    const agent = await openTestAgent(homeDirServices(homeDir), permissionModeServices('yolo'), { model, persistence });
     try {
       await use(agent);
       verifyModelOnce(model);
@@ -104,7 +104,7 @@ resumeTest('hydrates spilled inline media with a session path after a cold resum
   const persisted = await agent.persistedWireRecords();
   expect(JSON.stringify(persisted)).toContain('blobref:image/png;');
 
-  await agent.restorePersisted();
+  await agent.restore(persisted);
   model.script(say('continued'));
   await agent.rpc.prompt({ input: [{ type: 'text', text: 'continue' }] });
   expect(await agent.untilTurnEnd()).toContainEqual(completed);

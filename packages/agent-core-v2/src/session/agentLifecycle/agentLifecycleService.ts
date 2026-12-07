@@ -34,7 +34,7 @@ import {
 } from '#/agent/scopeContext/scopeContext';
 import { IEnvironmentService } from '#/app/environment/environment';
 import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
-import { IAgentLoopService } from '#/agent/loop/loop';
+import { IAgentLoopSeed, IAgentLoopService } from '#/agent/loop/loop';
 import {
   attachInteractionAgent,
   cancelInteractionsForTurn,
@@ -275,6 +275,10 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
             }],
             [IAgentBlobService, blobView],
             [IWireService, wire],
+            [IAgentLoopSeed, {
+              _serviceBrand: undefined,
+              initialTools: opts.initialTools,
+            }],
           ],
           configureContainer: (container) => {
             container.anchorKernelEntry(
@@ -349,7 +353,7 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
       stage = 'toolActivation';
       await handle.accessor.get(IAgentToolActivationService).activate();
       stage = 'start';
-      if (shouldStartImmediately) await loop.start(opts.initialTools);
+      if (shouldStartImmediately) await loop.ready();
       return agent;
     } catch (error) {
       this.telemetry.track2('agent_create_failed', {
@@ -423,7 +427,7 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
     }
     const source = sourceManaged.handle;
     const sourceLoop = source.accessor.get(IAgentLoopService);
-    await sourceLoop.start();
+    await sourceLoop.ready();
     const sourceData = sourceLoop.data();
     const override = opts?.binding;
     const sourceBinding = source.accessor.get(IAgentEnvironmentBindingService).current;

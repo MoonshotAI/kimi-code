@@ -783,6 +783,7 @@ describe('Agent resume', () => {
     try {
       const backgroundPersistence = createAgentTaskPersistence(homeDir);
       await backgroundPersistence.appendTaskOutput('agent-new00000', 'newly delivered summary');
+      await ctx.wire.open();
       const steer = vi.spyOn(ctx.get(IAgentLoopService), 'steer');
 
       await ctx.restorePersisted();

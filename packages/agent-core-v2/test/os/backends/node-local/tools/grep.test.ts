@@ -23,6 +23,9 @@ import {
 } from '#/agent/toolRegistry/toolContribution';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
+import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
+import { IAgentStateService } from '#/agent/state/agentState';
+import { AgentStateService } from '#/agent/state/agentStateService';
 import { IEventBus } from '#/app/event/eventBus';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import { IOAuthService } from '#/features/auth/auth';
@@ -358,6 +361,11 @@ describe('GrepTool', () => {
             catalog: { getSkillRoots: () => [] },
           } as unknown as ISessionSkillCatalog);
           reg.define(IGrepTool, ProductionGrepTool);
+          reg.defineInstance(IAgentStateService, new AgentStateService());
+          reg.definePartialInstance(IAgentToolPolicyService, {
+            isToolActive: () => true,
+            isToolActiveForDisclosure: () => true,
+          });
           reg.define(IAgentToolRegistryService, AgentToolRegistryService);
           reg.define(IAgentToolActivationService, AgentToolActivationService);
           reg.defineInstance(ISessionToolPolicyGate, {

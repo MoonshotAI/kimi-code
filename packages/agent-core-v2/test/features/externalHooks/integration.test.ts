@@ -83,7 +83,7 @@ import {
 } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 
-import { createTestAgent, testkitAgentFixtures, useTestkitModel, type TestkitAgentFixtures } from '../../harness';
+import { openTestAgent, testkitAgentFixtures, useTestkitModel, type TestkitAgentFixtures } from '../../harness';
 import { stubBootstrap } from '../../app/bootstrap/stubs';
 import { registerLogServices } from '../../_base/log/stubs';
 import { stubLoopWithHooks, stubToolExecutor } from '../../agent/loop/stubs';
@@ -493,7 +493,7 @@ describe('IExternalHooksRunnerService integration', () => {
     const stopInputs: Array<Record<string, unknown>> = [];
     const stopStates: string[] = [];
     const stops = new Emitter<number>();
-    const ctx = createTestAgent({
+    const ctx = await openTestAgent({
       model: model(),
       hookEngine: {
         trigger: async () => [],

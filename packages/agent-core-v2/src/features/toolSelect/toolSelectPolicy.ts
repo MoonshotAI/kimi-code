@@ -20,17 +20,20 @@ function shapeToolSelectRequest(
   };
 }
 
-export function createToolSelectResolver(toolSelect: IAgentToolSelectService): LlmResolver {
+export function createToolSelectResolver(
+  toolSelect: IAgentToolSelectService | (() => IAgentToolSelectService),
+): LlmResolver {
   return {
     id: 'tool-select',
     recoveryRequest: 'resolved',
     resolve: async (request, ctl) => {
-      await toolSelect.prepareForRequest(ctl.signal);
+      const service = typeof toolSelect === 'function' ? toolSelect() : toolSelect;
+      await service.prepareForRequest(ctl.signal);
       const capabilities =
         withProtocolCapabilities(request.model.spec, request.protocol.base).capability ?? {};
-      const disclosure = toolSelect.enabled(capabilities);
+      const disclosure = service.enabled(capabilities);
       const view = shapeToolSelectRequest(
-        toolSelect,
+        service,
         request.profile?.tools,
         request.content.messages,
         disclosure,
