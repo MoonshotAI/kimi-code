@@ -5,7 +5,7 @@ import type { AppImportableCliSession } from '@moonshot-ai/app-core/api';
 import { basename, parseSessionIdOrLink } from '@moonshot-ai/app-core/lib';
 import { nextToastKey, toast, useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { useCliSessionImportActions, useDeviceFs } from '@moonshot-ai/app-client/composables';
-import { cliSessionImportStore, formatTime } from '@moonshot-ai/app-client/stores';
+import { cliSessionImportStore } from '@moonshot-ai/app-client/stores';
 import { useKimiI18n } from '@moonshot-ai/app-i18n';
 import { Button, Checkbox, Dialog, Icon, Spinner } from '@moonshot-ai/app-ui';
 
@@ -215,7 +215,6 @@ async function submit(): Promise<void> {
     :title="t('cliSessionImport.dialogTitle')"
     :description="t('cliSessionImport.dialogSubtitle')"
     size="lg"
-    height="fixed"
     panel-class="cli-import-dialog"
     initial-focus=".cli-import-dialog__search-input"
     :close-on-esc="!store.importing"
@@ -263,7 +262,6 @@ async function submit(): Promise<void> {
             <span class="cli-import-dialog__dir-name">{{ group.name }}</span>
             <span class="cli-import-dialog__dir-path">{{ group.path }}</span>
           </button>
-          <span class="cli-import-dialog__dir-count">{{ group.sessions.length }}</span>
         </div>
         <div
           v-for="item in group.sessions"
@@ -285,7 +283,6 @@ async function submit(): Promise<void> {
           >
             {{ item.title || t('cliSessionImport.untitled') }}
           </button>
-          <span class="cli-import-dialog__session-time">{{ formatTime(t, item.updatedAt) }}</span>
         </div>
       </div>
     </div>
@@ -345,7 +342,8 @@ async function submit(): Promise<void> {
 .cli-import-dialog__list {
   border: var(--p-hairline) solid var(--color-line);
   border-radius: var(--radius-md);
-  height: 320px;
+  min-height: 120px;
+  max-height: min(360px, 50vh);
   overflow-y: auto;
   padding: var(--space-2);
 }
@@ -385,7 +383,7 @@ async function submit(): Promise<void> {
   flex: 1;
   min-width: 0;
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: var(--space-2);
   border: none;
   background: transparent;
@@ -401,24 +399,24 @@ async function submit(): Promise<void> {
   flex: none;
 }
 .cli-import-dialog__dir-path {
+  flex: 0 1 auto;
+  min-width: 0;
   color: var(--color-text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  min-width: 0;
+  direction: rtl;
+  text-align: left;
+}
+.cli-import-dialog__dir-path::before,
+.cli-import-dialog__dir-path::after {
+  content: '\200E';
 }
 .cli-import-dialog__session-title {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   display: block;
-}
-.cli-import-dialog__dir-count,
-.cli-import-dialog__session-time {
-  flex: none;
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-  font-variant-numeric: tabular-nums;
 }
 .cli-import-dialog__selection {
   margin-right: auto;

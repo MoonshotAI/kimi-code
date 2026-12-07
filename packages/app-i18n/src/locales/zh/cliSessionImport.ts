@@ -3,7 +3,7 @@ export default {
   noticeMessage:
     '升级后在 Kimi Code CLI（含 VS Code / ACP）中新建的会话不会自动出现在桌面端，已有会话保持显示。后续如需在桌面端使用命令行 Kimi Code CLI 会话，可从左侧栏「列表管理」菜单底部导入。',
   noticeConfirm: '我知道了',
-  menuImport: '导入 Kimi Code CLI 会话…',
+  menuImport: '导入会话',
   dialogTitle: '导入 Kimi Code CLI 会话',
   dialogSubtitle: '选择需要在桌面端继续使用的会话，导入后按所在目录分组显示。',
   searchPlaceholder: '搜索标题、目录，或粘贴会话 ID / 链接',

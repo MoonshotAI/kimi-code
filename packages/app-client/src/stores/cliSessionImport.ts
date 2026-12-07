@@ -22,12 +22,8 @@ export const useCliSessionImportStore = defineStore('kimi.cliSessionImport', () 
   async function refreshSummary(): Promise<void> {
     if (!desktopApp.value) return;
     try {
-      const [marker, summary] = await Promise.all([
-        getClientApi().getHiddenCliSessionsStatus(),
-        getClientApi().listImportableCliSessions({ summaryOnly: true }),
-      ]);
+      const marker = await getClientApi().getHiddenCliSessionsStatus();
       hasHiddenCliSessions.value = marker.hasHiddenCliSessions;
-      candidateCount.value = summary.count;
     } catch {}
   }
 

@@ -1142,10 +1142,6 @@ defineExpose({
           <MenuItem class="view-menu-import-cli" @click="openCliSessionImport">
             <Icon name="download" size="sm" />
             {{ t('cliSessionImport.menuImport') }}
-            <span
-              v-if="cliImport.candidateCount > 0"
-              class="view-menu-check anchored-menu-check view-menu-import-cli__count"
-            >{{ cliImport.candidateCount }}</span>
           </MenuItem>
         </template>
       </Menu>

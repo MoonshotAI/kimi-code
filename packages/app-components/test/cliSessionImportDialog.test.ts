@@ -115,7 +115,8 @@ describe('CliSessionImportDialog', () => {
     ]);
     const kimiRow = dirRows()[1]!;
     expect(kimiRow.textContent).toContain('~/dev/kimi-code');
-    expect(kimiRow.textContent).toContain('3');
+    expect(kimiRow.textContent).not.toContain('3');
+    expect(sessionRows()[0]!.textContent).toBe('写周报');
     expect(submitButton().disabled).toBe(true);
     expect(document.body.textContent).toContain('未选择会话');
 
