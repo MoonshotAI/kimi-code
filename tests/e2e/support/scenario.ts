@@ -38,6 +38,7 @@ import { REBUILD_COVERAGE, rebuildCoverage, uncomparedRebuilds, type Rebuild } f
 import { CLOCK_TITLE, CONFIG_TITLE, DISK_TITLES, GIT_TITLE, MCP_TITLES, STEP_TITLES } from './steps';
 import {
   absenceReason,
+  changedLinesOf,
   StartupFailure,
   SURFACES,
   unavailableReason,
@@ -57,15 +58,20 @@ import {
   type Surface,
   type SurfaceDriver,
   type EditorMcpServer,
+  type FileChange,
+  type GitChanges,
   type SurfaceLaunch,
   type SurfacesOf,
   type ToolExpectation,
+  type TodoItem,
+  type TurnChanges,
   type Verb,
 } from './verbs';
 
 export { expect };
 
 export { solidPng } from '@moonshot-ai/testkit/fixtures';
+export { offersPluginSkill, publishPlugin, type MarketplacePlugin } from './plugins';
 export { BROWSER_PERMISSION, browse, browserTab, browserElement, browserDialog, lastBrowserText, openBrowserPage, uploadBrowserFile } from './browser';
 
 export interface SurfaceOptions {
@@ -246,7 +252,7 @@ async function readIfPresent(path: string): Promise<string | undefined> {
   }
 }
 
-function promptCheck(verb: 'send' | 'mention' | 'attach' | 'pasteImage' | 'queue' | 'steer' | 'openSession' | 'searchSession' | 'btw' | 'startGoal'): (text: string) => void {
+function promptCheck(verb: 'send' | 'mention' | 'attach' | 'pasteImage' | 'queue' | 'steer' | 'openSession' | 'searchSession' | 'btw' | 'startGoal' | 'quoteTerminalOutput' | 'rateReply'): (text: string) => void {
   return (text) => {
     const lines = text.split('\n');
     if (verb === 'send' && lines.length > 1) {
@@ -295,7 +301,7 @@ function assertToolExpectation(expectation: ToolExpectation): void {
   }
 }
 
-function lineCheck(verb: 'expectError' | 'expectAbsent' | 'rejectWithFeedback' | 'revisePlan' | 'expectPlanReview' | 'approvePlan' | 'answer' | 'answerOther' | 'switchModel' | 'btw' | 'searchSession'): (text: string) => void {
+function lineCheck(verb: 'expectError' | 'expectAbsent' | 'rejectWithFeedback' | 'revisePlan' | 'expectPlanReview' | 'approvePlan' | 'answer' | 'answerOther' | 'switchModel' | 'setSubagentModel' | 'installPlugin' | 'setPluginEnabled' | 'uninstallPlugin' | 'btw' | 'searchSession' | 'runInTerminal' | 'expectTerminal' | 'quoteTerminalOutput' | 'runShell' | 'expectShellOutput'): (text: string) => void {
   return (text) => {
     if (!/^[ -~]+$/.test(text) || text !== text.trim()) {
       throw new Error(`${verb}() takes one line of printable ASCII without surrounding spaces, got ${JSON.stringify(text)}`);
@@ -304,8 +310,8 @@ function lineCheck(verb: 'expectError' | 'expectAbsent' | 'rejectWithFeedback' |
 }
 
 function assertSkillName(name: string): void {
-  if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) {
-    throw new Error(`useSkill() takes the name of a skill in lowercase letters, digits and dashes, like "release-notes", got ${JSON.stringify(name)}`);
+  if (!/^(?:[a-z0-9][a-z0-9-]*:)?[a-z0-9][a-z0-9-]*$/.test(name)) {
+    throw new Error(`useSkill() takes the name of a skill in lowercase letters, digits and dashes, like "release-notes", or a plugin skill after its plugin, like "release-kit:release-notes", got ${JSON.stringify(name)}`);
   }
 }
 
@@ -339,7 +345,7 @@ function assertObjective(objective: string): void {
   }
 }
 
-function workspaceFileCheck(verb: 'mention' | 'attach' | 'pasteImage'): (path: string) => void {
+function workspaceFileCheck(verb: 'mention' | 'attach' | 'pasteImage' | 'addAttachment' | 'removeAttachment' | 'expectTurnChanges' | 'expectGitChanges'): (path: string) => void {
   return (path) => {
     if (!/^[!-~]+$/.test(path) || workspaceKey(path) !== path || path.endsWith('/')) {
       throw new Error(`${verb}() takes a file as a normalized path relative to the workspace, without spaces, like "src/app.ts", got ${JSON.stringify(path)}`);
@@ -347,12 +353,67 @@ function workspaceFileCheck(verb: 'mention' | 'attach' | 'pasteImage'): (path: s
   };
 }
 
-function assertPastedImage(path: string, text: string): void {
-  workspaceFileCheck('pasteImage')(path);
-  promptCheck('pasteImage')(text);
-  if (!/\.(?:png|jpe?g|gif|webp)$/i.test(path)) {
-    throw new Error(`pasteImage() pastes an image file (.png, .jpg, .jpeg, .gif or .webp), got ${JSON.stringify(path)}`);
+const MOST_FILES_ON_A_TURN_CARD = 3;
+
+function assertChangedFiles(verb: 'expectTurnChanges' | 'expectGitChanges', files: Readonly<Record<string, FileChange>>): void {
+  for (const [path, change] of Object.entries(files)) {
+    workspaceFileCheck(verb)(path);
+    const { added, removed } = changedLinesOf(change);
+    if (added.length + removed.length === 0) {
+      throw new Error(`${verb}() needs at least one added or removed line for each file, got none for ${JSON.stringify(path)}`);
+    }
+    for (const line of [...added, ...removed]) {
+      if (!/^[ -~]+$/.test(line) || line !== line.trim()) {
+        throw new Error(`${verb}() takes each changed line as one line of printable ASCII without surrounding spaces, got ${JSON.stringify(line)}`);
+      }
+    }
   }
+}
+
+function assertTurnChanges(files: TurnChanges): void {
+  assertChangedFiles('expectTurnChanges', files);
+  if (Object.keys(files).length > MOST_FILES_ON_A_TURN_CARD) {
+    throw new Error(`expectTurnChanges() reads at most ${MOST_FILES_ON_A_TURN_CARD} files: the card lists that many and hides the rest behind a "more" button. Got ${JSON.stringify(Object.keys(files))}`);
+  }
+}
+
+function assertGitChanges(files: GitChanges): void {
+  assertChangedFiles('expectGitChanges', files);
+  for (const [path, change] of Object.entries(files)) {
+    const { added, removed } = changedLinesOf(change);
+    if (change.status === 'added' && removed.length > 0) throw new Error(`expectGitChanges() cannot show removed lines in the added file ${JSON.stringify(path)}`);
+    if (change.status === 'deleted' && added.length > 0) throw new Error(`expectGitChanges() cannot show added lines in the deleted file ${JSON.stringify(path)}`);
+  }
+}
+
+const MOST_TODOS_ON_A_CARD = 3;
+
+function assertTodos(todos: readonly TodoItem[]): void {
+  if (todos.length > MOST_TODOS_ON_A_CARD) {
+    throw new Error(`expectTodos() reads at most ${MOST_TODOS_ON_A_CARD} items: the terminal UI folds a longer to-do list behind ctrl+o. Got ${todos.length}`);
+  }
+  for (const { title } of todos) {
+    if (!/^[ -~]+$/.test(title) || title !== title.trim()) {
+      throw new Error(`expectTodos() takes each title as one line of printable ASCII without surrounding spaces, got ${JSON.stringify(title)}`);
+    }
+  }
+  if (new Set(todos.map(({ title }) => title)).size !== todos.length) {
+    throw new Error(`expectTodos() needs distinct titles, so each one names a single item. Got ${JSON.stringify(todos.map(({ title }) => title))}`);
+  }
+}
+
+function imageFileCheck(verb: 'pasteImage' | 'addAttachment' | 'removeAttachment', action: string): (path: string) => void {
+  return (path) => {
+    workspaceFileCheck(verb)(path);
+    if (!/\.(?:png|jpe?g|gif|webp)$/i.test(path)) {
+      throw new Error(`${verb}() ${action} an image file (.png, .jpg, .jpeg, .gif or .webp), got ${JSON.stringify(path)}`);
+    }
+  };
+}
+
+function assertPastedImage(path: string, text: string): void {
+  imageFileCheck('pasteImage', 'pastes')(path);
+  promptCheck('pasteImage')(text);
 }
 
 function assertWorkspaceDirectory(path: string): void {
@@ -365,6 +426,15 @@ function assertWorkspaceDirectory(path: string): void {
 }
 
 const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => void } = {
+  rateReply: (reply, rating, feedback) => {
+    promptCheck('rateReply')(reply);
+    if (feedback === undefined) return;
+    if (rating !== 'down') throw new Error(`rateReply() takes reasons and details only for a 'down' rating; the product asks for them only when the user dislikes a reply, got ${JSON.stringify(rating)}`);
+    if (feedback.reasons.length === 0 || new Set(feedback.reasons).size !== feedback.reasons.length) {
+      throw new Error(`rateReply() needs one or more distinct reasons: the product does not submit details without a reason, got ${JSON.stringify(feedback.reasons)}`);
+    }
+    if (feedback.text !== undefined) promptCheck('rateReply')(feedback.text);
+  },
   send: promptCheck('send'),
   pasteImage: assertPastedImage,
   mention: (path, text) => {
@@ -375,6 +445,8 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
     workspaceFileCheck('attach')(path);
     promptCheck('attach')(text);
   },
+  addAttachment: imageFileCheck('addAttachment', 'adds'),
+  removeAttachment: imageFileCheck('removeAttachment', 'takes away'),
   queue: promptCheck('queue'),
   steer: promptCheck('steer'),
   expectTool: assertToolExpectation,
@@ -387,6 +459,20 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
   answer: lineCheck('answer'),
   answerOther: lineCheck('answerOther'),
   expectApproval: assertApprovalExpectation,
+  expectTurnChanges: assertTurnChanges,
+  expectGitChanges: assertGitChanges,
+  expectTodos: assertTodos,
+  runInTerminal: lineCheck('runInTerminal'),
+  expectTerminal: lineCheck('expectTerminal'),
+  runShell: lineCheck('runShell'),
+  expectShellOutput: (command, line) => {
+    lineCheck('expectShellOutput')(command);
+    lineCheck('expectShellOutput')(line);
+  },
+  quoteTerminalOutput: (line, text) => {
+    lineCheck('quoteTerminalOutput')(line);
+    promptCheck('quoteTerminalOutput')(text);
+  },
   expectError: lineCheck('expectError'),
   expectAbsent: lineCheck('expectAbsent'),
   openSession: promptCheck('openSession'),
@@ -396,7 +482,11 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
   },
   useSkill: assertSkillName,
   switchModel: lineCheck('switchModel'),
+  setSubagentModel: lineCheck('setSubagentModel'),
   setThinkingEffort: assertEffort,
+  installPlugin: lineCheck('installPlugin'),
+  setPluginEnabled: (name) => lineCheck('setPluginEnabled')(name),
+  uninstallPlugin: lineCheck('uninstallPlugin'),
   addDir: assertWorkspaceDirectory,
   btw: (question, reply) => {
     promptCheck('btw')(question);
