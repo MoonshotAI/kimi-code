@@ -32,7 +32,7 @@ Windows 桌面 Bash 的[专项检查](../.github/workflows/desktop-windows-bash.
 | # | 命中条件 | 放哪 |
 |---|---|---|
 | S1 | 测试、夹具或驱动自己假绿或漏报 | 修测试工具，再补一个反例：旧工具上它假绿，新工具上它报错。`tests/e2e/self-test/`、`packages/testkit/test/` |
-| S2 | 确定性测试造不出来：要真实模型、真实的第三方服务或人的判断；或者根因在流程上 | 不写测试。写成评审清单条目，放进根 `AGENTS.md`「改行为之前」的情形清单或 `.agents/skills/review-pr/surfaces.md`；流程问题就改流程。PR 里写明为什么造不出来 |
+| S2 | 确定性测试造不出来：要真实模型、真实的第三方服务或人的判断；或者根因在流程上 | 不写测试。写成评审清单条目，放进根 `AGENTS.md`「改行为之前」的情形清单或 `.agents/skills/review-pr/users.md`；流程问题就改流程。PR 里写明为什么造不出来 |
 | S3 | 权限和安全：某种模式、工具、目标的组合该问没问、该拒没拒，或者鉴权被绕过 | 走真实规则和策略链的测试，表驱动列出对抗变体：`packages/agent-core-v2/test/agent/` 下的 `permissionRules/`、`permissionPolicy/`、`toolApproval/`；服务端鉴权在 `packages/kap-server/test/` |
 | S4 | 要已发布版本写的数据、迁移，或者进程被强杀 | 已发布版本写的会话 `tests/scenarios/released-sessions.test.ts`，新语料用 `pnpm qa:capture-released <版本>` 生成；冷恢复 `tests/scenarios/cold-recovery.test.ts`；或者用 `KapProcess` 起真进程的 KAP 场景。同一版本的正常重启不算，走第二步 |
 | S5 | 要多个客户端、断线重连，或者比较实时和回放 | `tests/scenarios/replay.test.ts`、`packages/app-core/test/replay/`、`packages/app-core/test/reconnect/` |
@@ -90,7 +90,7 @@ Windows 桌面 Bash 的[专项检查](../.github/workflows/desktop-windows-bash.
 - 验收测试一条，放在上面两步选出的层，走用户的正常路径，查用户看得到的结果；在新 E2E 里三样都查：模型收到了什么、界面显示了什么、磁盘变成了什么样。
 - 变体（边界值、错误输入、配置组合）放在能复现的最低一层，表驱动。
 - 新配置项或环境变量属于宿主的接线：至少一条「写对了生效」，再加一条「写错了看得到报错」。
-- 功能改掉了旧行为的，为还在用旧行为的人群钉一条测试，见根 `AGENTS.md`「翻转默认值或删除行为」。
+- 功能改掉了旧行为的，为还在用旧行为的人群钉一条测试，见 `review-pr` 技能的「行为变化」。
 - 新功能带来新的用户操作、现有动作做不到时，在同一个 PR 里加动作，并在每个面上补正例和反例自测；某个面做不到的，动作的 `on` 不含这个面，写明 `absentBecause`。
 - 实验开关后面的功能，`experimental` 阶段的验收测试放在上面选出的层，不强制进新 E2E；某一端升到 `beta` 或转正时，补上 E2E 验收场景。场景用选项 `config: { extra: { experimental: { cli: {…}, desktop: {…} } } }` 打开开关。
 
