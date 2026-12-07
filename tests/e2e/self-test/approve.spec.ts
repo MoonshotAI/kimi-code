@@ -1,4 +1,4 @@
-import { askUserQuestion, bash, edit, read, say } from '@moonshot-ai/testkit/model';
+import { askUserQuestion, bash, edit, exitPlanMode, read, say, writePlan } from '@moonshot-ai/testkit/model';
 
 import { expect, selfTest } from '../support/scenario';
 
@@ -40,6 +40,17 @@ selfTest('approve', {
         await product.answer('SQLite');
         await product.waitIdle();
         await product.expectReply('Noted the choice.');
+      },
+    },
+    'fails at once when a plan review is pending, not an approval, and leaves the review open': {
+      run: async ({ product, model }) => {
+        model.script(writePlan('# Greeting plan\n\n- Add greeting.txt\n'), exitPlanMode(), say('Building it.'));
+        await product.setPlanMode('on');
+        await product.send('Plan a greeting file.');
+        await expect(product.approve()).rejects.toThrow('a plan review is pending');
+        await product.approvePlan();
+        await product.waitIdle();
+        await product.expectReply('Building it.');
       },
     },
     'fails when the turn ends without asking for approval': {

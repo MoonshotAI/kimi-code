@@ -65,8 +65,12 @@ const ONLY_THE_TERMINAL_UI_INITS = {
 };
 const NO_SIDE_QUESTION_OVER_ACP =
   'ACP has no side question: an editor can only send /btw as a prompt, and the agent answers it with "Unknown ACP command: /btw" without asking the model.';
-const NO_FILE_PICKER_IN_THE_TERMINAL =
-  'The terminal UI has no file picker: it attaches only an image pasted from the clipboard, and the E2E leaves the clipboard to the product\'s own copy buttons.';
+const ONLY_THE_TERMINAL_UI_PASTES_FROM_THE_CLIPBOARD = {
+  desktop: 'Desktop reads a pasted image from a browser paste event, which a test can only fake from inside the page; attach() picks the image through the Add menu instead.',
+  web: 'Web reads a pasted image from a browser paste event, which a test can only fake from inside the page; attach() picks the image through the Add menu instead.',
+  acp: 'An editor reads its own clipboard and sends the image as a content block, which attach() covers.',
+};
+const NO_FILE_PICKER_IN_THE_TERMINAL = 'The terminal UI has no file picker: it attaches only an image pasted from the clipboard, which pasteImage() covers.';
 const NO_GOAL_OVER_ACP = 'kimi acp does not publish /goal among its commands, and ACP has no request that starts, pauses, resumes or cancels a goal.';
 const NO_SESSION_LIST = 'The terminal UI and an ACP editor show one conversation and have no session list to pin it in.';
 const ONLY_THE_WEB_UI_HAS_AN_ADDRESS = {
@@ -84,21 +88,17 @@ const NO_ADD_DIR = {
   web: 'The web UI has no /add-dir: it adds a directory to the whole project in the project dialog, which changes every session of the project rather than this one.',
 };
 const ONLY_THE_DOCK_HAS_WORK_PILLS = 'Only Desktop and Web show background task pills above the message input; the terminal UI lists tasks elsewhere and an ACP editor draws its own input.';
+const NO_PLAN_FEEDBACK_OVER_ACP = 'ACP permission options carry only an option id, so an editor can choose Revise on a plan review but cannot send what to change.';
+const NO_REJECT_AND_EXIT_IN_THE_TERMINAL = "Product gap: the terminal UI's plan review offers Approve, Reject and Revise; its Reject keeps plan mode on, and it has no Reject and Exit.";
 const ONLY_DESKTOP_HAS_A_BROWSER = 'Only the Desktop app has a built-in browser that agents control, and only its settings have a Browser page that turns that control off.';
 const SERVER_STOPS_APART_ONLY_ON_THE_WEB = {
   tui: 'The terminal UI runs the engine in its own process; stopping it closes the conversation too.',
   acp: 'An ACP editor starts the agent over stdio; stopping the agent closes the connection the editor sends prompts over.',
   desktop: 'Desktop runs its server inside the app, so the server stops only when the app quits; restart() covers that.',
 };
-const SIGN_IN_OPENS_THE_SYSTEM_BROWSER = {
-  tui: 'The terminal UI opens the sign-in page with the system browser (open, xdg-open or Start-Process), outside anything the driver can see or answer.',
-  acp: 'An ACP editor signs in through the terminal login it starts for the agent, which also opens the system browser.',
-  desktop: 'Desktop opens the sign-in page with the system browser through shell.openExternal, which the driver cannot catch yet.',
-};
-const FEEDBACK_NEEDS_A_SIGN_IN = {
-  tui: 'The terminal UI sends /feedback only for a signed-in Kimi account, and it signs in through the system browser, which the driver cannot see or answer.',
+const FEEDBACK_IN_A_DIALOG = {
+  tui: 'The driver does not drive the panel the terminal UI opens for /feedback yet.',
   acp: 'ACP has no request that sends feedback; an editor leaves feedback to the agent it starts.',
-  desktop: 'Desktop sends feedback only for a signed-in Kimi account, and it signs in through shell.openExternal, which the driver cannot catch yet.',
 };
 const PROVIDERS_IN_SETTINGS = {
   tui: 'The terminal UI adds a provider only from a catalog, its built-in list of known providers or an api.json registry; it has no form where the user types the address and the models of a provider.',
@@ -107,6 +107,14 @@ const PROVIDERS_IN_SETTINGS = {
 
 export const VERBS = {
   send: { on: SURFACES, checksInterface: false },
+  pasteImage: {
+    on: ['tui'],
+    absentBecause: ONLY_THE_TERMINAL_UI_PASTES_FROM_THE_CLIPBOARD,
+    unavailableOn: {
+      win32: 'On Windows the terminal UI reads images only through the native clipboard module, and a test cannot stand in for it without taking over the real clipboard.',
+    },
+    checksInterface: false,
+  },
   mention: { on: SURFACES, checksInterface: false },
   attach: { on: ['acp', 'desktop', 'web'], absentBecause: { tui: NO_FILE_PICKER_IN_THE_TERMINAL }, checksInterface: false },
   queue: { on: ['tui', 'desktop', 'web'], absentBecause: ONE_PROMPT_AT_A_TIME_OVER_ACP, checksInterface: false },
@@ -120,6 +128,10 @@ export const VERBS = {
   reject: { on: SURFACES, checksInterface: false },
   rejectWithFeedback: { on: ['tui', 'desktop', 'web'], absentBecause: NO_REASON_OVER_ACP, checksInterface: false },
   expectApproval: { on: SURFACES, checksInterface: true },
+  approvePlan: { on: SURFACES, checksInterface: false },
+  revisePlan: { on: ['tui', 'desktop', 'web'], absentBecause: NO_PLAN_FEEDBACK_OVER_ACP, checksInterface: false },
+  rejectPlanAndExit: { on: ['desktop', 'web', 'acp'], absentBecause: NO_REJECT_AND_EXIT_IN_THE_TERMINAL, checksInterface: false },
+  expectPlanReview: { on: SURFACES, checksInterface: true },
   answer: { on: SURFACES, checksInterface: false },
   answerOther: { on: ['tui', 'desktop', 'web'], absentBecause: NO_FREE_TEXT_OVER_ACP, checksInterface: false },
   dismissQuestion: { on: SURFACES, checksInterface: false },
@@ -183,8 +195,9 @@ export const VERBS = {
   stopServer: { on: ['web'], absentBecause: SERVER_STOPS_APART_ONLY_ON_THE_WEB, checksInterface: false },
   startServer: { on: ['web'], absentBecause: SERVER_STOPS_APART_ONLY_ON_THE_WEB, checksInterface: false },
   sendWithoutServer: { on: ['web'], absentBecause: SERVER_STOPS_APART_ONLY_ON_THE_WEB, checksInterface: true },
-  signIn: { on: ['web'], absentBecause: SIGN_IN_OPENS_THE_SYSTEM_BROWSER, checksInterface: false },
-  sendFeedback: { on: ['web'], absentBecause: FEEDBACK_NEEDS_A_SIGN_IN, checksInterface: true },
+  signIn: { on: SURFACES, checksInterface: false },
+  signOut: { on: SURFACES, checksInterface: false },
+  sendFeedback: { on: ['desktop', 'web'], absentBecause: FEEDBACK_IN_A_DIALOG, checksInterface: true },
 } as const satisfies Readonly<Record<string, VerbSpec>>;
 
 export type Verb = keyof typeof VERBS;
@@ -308,6 +321,8 @@ export const QUESTION_PENDING = 'a question is pending; answer it with answer() 
 
 export const APPROVAL_PENDING = 'an approval is pending; answer it with approve() or reject() first';
 
+export const PLAN_REVIEW_PENDING = 'a plan review is pending; answer it with approvePlan(), revisePlan() or rejectPlanAndExit() first';
+
 export interface ChangedLines {
   readonly added: readonly string[];
   readonly removed: readonly string[];
@@ -394,6 +409,7 @@ export const PERMISSION_MODE_NAMES: Readonly<Record<PermissionMode, string>> = {
 
 interface VerbSignatures {
   send(text: string): Promise<void>;
+  pasteImage(path: string, text: string): Promise<void>;
   mention(path: string, text: string): Promise<void>;
   attach(path: string, text: string): Promise<void>;
   queue(text: string): Promise<void>;
@@ -407,6 +423,10 @@ interface VerbSignatures {
   reject(): Promise<void>;
   rejectWithFeedback(feedback: string): Promise<void>;
   expectApproval(expectation: ApprovalExpectation): Promise<void>;
+  approvePlan(approach?: string): Promise<void>;
+  revisePlan(feedback: string): Promise<void>;
+  rejectPlanAndExit(): Promise<void>;
+  expectPlanReview(text: string): Promise<void>;
   answer(option: string): Promise<void>;
   answerOther(text: string): Promise<void>;
   dismissQuestion(): Promise<void>;
@@ -464,6 +484,7 @@ interface VerbSignatures {
   startServer(): Promise<void>;
   sendWithoutServer(text: string): Promise<void>;
   signIn(): Promise<void>;
+  signOut(): Promise<void>;
   sendFeedback(text: string, options?: FeedbackOptions): Promise<void>;
 }
 
@@ -492,6 +513,7 @@ export interface ReopenState {
   readonly sessionId?: string;
   readonly port?: string;
   readonly size?: WindowSize;
+  readonly models?: readonly string[];
 }
 
 export interface Reopen {
@@ -525,9 +547,20 @@ export interface FeedbackOptions {
   readonly conversation?: boolean;
 }
 
+export interface KimiSignIn {
+  readonly userCode: string;
+  readonly verificationUrl: string;
+  readonly state: 'pending' | 'approved' | 'denied' | 'signed-in';
+}
+
 export interface KimiAccount {
   readonly baseUrl: string;
   readonly oauthHost: string;
+  readonly modelName: string;
+  readonly modelDisplayName: string;
+  readonly nickname: string;
+  readonly only: boolean;
+  signIns(): readonly KimiSignIn[];
 }
 
 export interface SurfaceLaunch {
@@ -535,6 +568,7 @@ export interface SurfaceLaunch {
   readonly model: FakeModel;
   readonly kimiAccount?: KimiAccount;
   readonly workspaceTrust?: 'trust' | 'exit';
+  readonly args?: readonly string[];
   readonly reopen?: Reopen;
   readonly variant?: Variant;
   readonly editorMcpServers?: readonly EditorMcpServer[];

@@ -3,7 +3,6 @@
     "apps/desktop/e2e/agent-confirm.spec.ts": 1,
     "apps/desktop/e2e/agents-subagents.spec.ts": 2,
     "apps/desktop/e2e/agents-tasks-todos.spec.ts": 2,
-    "apps/desktop/e2e/approval-plan-review.spec.ts": 2,
     "apps/desktop/e2e/async-alert-and-user-answer.spec.ts": 1,
     "apps/desktop/e2e/bash-background.spec.ts": 2,
     "apps/desktop/e2e/browser-agent-control.spec.ts": 1,
