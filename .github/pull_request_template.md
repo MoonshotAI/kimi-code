@@ -26,8 +26,9 @@ See https://github.com/MoonshotAI/kimi-code/blob/main/CONTRIBUTING.md for more.
 <!-- Help the reviewer understand the change without reading the diff.
      For changes that span modules, introduce new concepts, or replace an old path, start with the
      core idea and a diagram of the resulting structure, then the key decisions and where to start reading.
-     End with the size table: core logic / edge-case handling / tests / generated files and docs,
-     and the simpler approach you considered, if any. -->
+     End with the line distribution from `git diff -M --numstat`: by category (core logic /
+     edge-case handling / tests / generated files and docs) and by file, largest first,
+     plus the simpler approach you considered, if any. -->
 
 ## Behavior Changes and Affected Users
 
@@ -49,8 +50,12 @@ See https://github.com/MoonshotAI/kimi-code/blob/main/CONTRIBUTING.md for more.
 
 ## Verification
 
-<!-- Commands you actually ran and their results, scenarios covered, platforms checked.
-     Anything you could not run: "Not verified" and why. -->
+<!-- Prove the PR does what "Requirement or Bug" says: one row per claimed effect.
+     | Effect | Evidence | How to reproduce |
+     Evidence from real runs on this branch: a test that fails on base and passes here,
+     before/after output or screenshots, before/after numbers, or an experiment for docs and prompts.
+     Paste the key lines, not "verified"; full output in a <details> block.
+     Then the commands you ran and platforms checked. No evidence: "Not verified", why, and the risk. -->
 
 ## Development Notes
 
