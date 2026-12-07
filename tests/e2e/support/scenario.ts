@@ -1,4 +1,5 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync, type Dirent } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -550,12 +551,26 @@ class ScenarioSession {
       if (problems.length > 0) throw new Error(`The scenario body passed, but the closing checks failed:\n\n${problems.join('\n\n')}`);
       clean = passed;
     } finally {
+      const diag = (label: string): void => {
+        process.stderr.write(`[diag ${new Date().toISOString()}] ${testInfo.title} :: ${label}\n`);
+      };
+      diag(`finish body done, clean=${String(clean)}`);
       await this.driver?.kill();
+      diag('driver.kill done');
       await model?.close();
+      diag('model.close done');
       await this.kimi?.close();
+      diag('kimi.close done');
       for (const server of this.mcpServers.values()) await server.close();
-      if (clean) await home.remove();
-      else testInfo.annotations.push({ type: 'test home', description: home.root });
+      diag('mcp close done');
+      if (clean) {
+        const outcome = await Promise.race([
+          home.remove().then(() => 'removed', (error: unknown) => `failed: ${String(error)}`),
+          new Promise<string>((resolve) => setTimeout(() => resolve('still running after 20s'), 20_000)),
+        ]);
+        diag(`home.remove: ${outcome}`);
+        if (outcome !== 'removed' && process.platform === 'win32') diagnoseWindowsHome(home.root, diag);
+      } else testInfo.annotations.push({ type: 'test home', description: home.root });
     }
   }
 
@@ -889,6 +904,29 @@ class ScenarioSession {
       else await testInfo.attach(record.name, { body: record.body, contentType: 'text/plain' });
     }
   }
+}
+
+function diagnoseWindowsHome(root: string, diag: (label: string) => void): void {
+  const script = "Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'msedge|chrome|powershell|pwsh|OpenWith|firefox|iexplore|explorer|cmd' } | ForEach-Object { '{0} parent={1} {2} created={3} :: {4}' -f $_.ProcessId, $_.ParentProcessId, $_.Name, $_.CreationDate, $_.CommandLine }";
+  const listed = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8', timeout: 60_000, windowsHide: true });
+  diag(`processes:\n${listed.stdout.split('\n').map((line) => line.slice(0, 400)).join('\n')}\n${listed.stderr}`);
+  const left: string[] = [];
+  const walk = (dir: string, depth: number): void => {
+    let entries: Dirent[];
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch (error) {
+      left.push(`${'  '.repeat(depth)}[unreadable ${dir}: ${String(error)}]`);
+      return;
+    }
+    for (const entry of entries) {
+      if (left.length > 120) return;
+      left.push(`${'  '.repeat(depth)}${entry.name}${entry.isDirectory() ? '/' : ''}`);
+      if (entry.isDirectory()) walk(join(dir, entry.name), depth + 1);
+    }
+  };
+  walk(root, 0);
+  diag(`left under ${root}:\n${left.join('\n')}`);
 }
 
 const test = base.extend<SurfaceOptions & { session: ScenarioSession }>({
