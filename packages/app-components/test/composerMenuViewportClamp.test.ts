@@ -17,7 +17,7 @@ const clientState = vi.hoisted(() => ({
     return true;
   }),
   setSessionModel: vi.fn(),
-  setThinking: vi.fn(),
+  setThinking: vi.fn(async () => true),
   saveModelSelection: vi.fn(async () => true),
   refreshAllProviders: vi.fn(async () => {}),
 }));

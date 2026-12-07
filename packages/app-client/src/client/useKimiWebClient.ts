@@ -2600,7 +2600,7 @@ function effortModelIdForSession(sessionId: string | null | undefined): string |
 
 let effortSelectGeneration = 0;
 
-async function setThinking(level: ThinkingLevel): Promise<void> {
+async function setThinking(level: ThinkingLevel): Promise<boolean> {
   effortSelectGeneration += 1;
   const generation = effortSelectGeneration;
   const triggerSid = rawState.activeSessionId;
@@ -2610,12 +2610,12 @@ async function setThinking(level: ThinkingLevel): Promise<void> {
   const modelEntry = store.activeModels.find((model) => model.id === triggerModelId);
   if (modelEntry?.provider !== MANAGED_KIMI_CODE_PROVIDER_ID) {
     modelProvider.setThinking(level);
-    return;
+    return true;
   }
   const fromEffort = effectiveThinkingLevel(modelEntry, fromThinking);
   if (fromEffort === level) {
     modelProvider.setThinking(level);
-    return;
+    return true;
   }
   const isStale = () =>
     generation !== effortSelectGeneration ||
@@ -2623,12 +2623,12 @@ async function setThinking(level: ThinkingLevel): Promise<void> {
     effortModelIdForSession(triggerSid) !== triggerModelId ||
     rawState.thinking !== fromThinking;
   if (effortSwitchStore().needsLoad()) await effortSwitchStore().refresh();
-  if (isStale()) return;
+  if (isStale()) return false;
   const activeSession = rawState.sessions.find((session) => session.id === triggerSid);
   const currentModel = store.activeModels.find((model) => model.id === triggerModelId);
   if (currentModel?.provider !== MANAGED_KIMI_CODE_PROVIDER_ID) {
     modelProvider.setThinking(level);
-    return;
+    return true;
   }
   const hasConversationHistory =
     activeSession !== undefined &&
@@ -2637,7 +2637,7 @@ async function setThinking(level: ThinkingLevel): Promise<void> {
   const rule = matchEffortSwitchRule(effortSwitchStore().peek(), fromEffort, level, sessionType);
   if (rule === undefined) {
     modelProvider.setThinking(level);
-    return;
+    return true;
   }
   const action = await effortSwitchStore().requestConfirm({
     fromEffort,
@@ -2646,7 +2646,9 @@ async function setThinking(level: ThinkingLevel): Promise<void> {
     hint: resolveModelSwitchHint(rule, detectKimiLocale()),
     warning: resolveModelSwitchWarning(rule, detectKimiLocale()),
   });
-  if (action === 'continue' && !isStale()) modelProvider.setThinking(level);
+  if (action !== 'continue' || isStale()) return false;
+  modelProvider.setThinking(level);
+  return true;
 }
 
 let ensureChatReadyFlight: { sid: string | undefined; promise: Promise<EnsureChatReadyResult> } | null = null;
