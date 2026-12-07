@@ -8,15 +8,17 @@ import {
   createUserMessage,
   type AssistantMessage,
   type Message,
+  type PassthroughFields,
   type StreamedMessagePart,
 } from '#/llm/message';
 import type { LlmPolicy } from '#/llm/policy/policy';
 import type { DecodeSink, LlmModule, Protocol } from '#/llm/protocol/protocol';
-import type {
-  LlmEndpoint,
-  LlmRequest,
-  LlmRequestModel,
-  LlmRequestProfile,
+import {
+  passthroughKey,
+  type LlmEndpoint,
+  type LlmRequest,
+  type LlmRequestModel,
+  type LlmRequestProfile,
 } from '#/llm/request';
 import { createRequester } from '#/llm/requester';
 import type {
@@ -48,16 +50,19 @@ export function testModule<TOptions>(
     messages?: readonly Message[];
     usedTokens?: number;
     options?: TOptions;
+    passthroughKey?: string;
   } = {},
 ): LlmModule<TOptions> {
+  const model = input.model ?? TEST_MODEL;
   return {
-    model: input.model ?? TEST_MODEL,
+    model,
     profile: input.profile ?? {},
     content: {
       messages: input.messages ?? [createUserMessage('hi')],
       usedTokens: input.usedTokens,
     },
     options: input.options,
+    passthroughKey: input.passthroughKey ?? passthroughKey(model.spec, undefined),
   };
 }
 
@@ -177,7 +182,7 @@ export type DecodedEvent =
   | { readonly type: 'messageId'; readonly messageId: string }
   | { readonly type: 'usage'; readonly usage: Partial<TokenUsage> }
   | { readonly type: 'error'; readonly error: LlmRemoteErrorMessage }
-  | { readonly type: 'toolCallEnd'; readonly index?: number | string };
+  | { readonly type: 'toolCallEnd'; readonly index?: number | string; readonly passthrough?: PassthroughFields };
 
 export interface DecodeFixture<TOptions, TResponse, TChunk> {
   readonly name: string;
@@ -232,7 +237,11 @@ function decodeChunks<TOptions, TRequest, TResponse, TChunk, TClient>(
     onMessageId: (messageId) => events.push({ type: 'messageId', messageId }),
     onUsage: (usage) => events.push({ type: 'usage', usage }),
     onError: (error) => events.push({ type: 'error', error }),
-    onToolCallEnd: (index) => events.push({ type: 'toolCallEnd', index }),
+    onToolCallEnd: (index, passthrough) => events.push({
+      type: 'toolCallEnd',
+      index,
+      ...(passthrough === undefined ? {} : { passthrough }),
+    }),
   };
   const decoder = protocol.decoder(module, sink);
   for (const chunk of chunks) decoder.push(chunk);
