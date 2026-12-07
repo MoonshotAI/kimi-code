@@ -1297,8 +1297,11 @@ describe('createWorkspace', () => {
     setMainView: vi.fn(),
     setSessionLoading: vi.fn(),
   };
+  const { createWorkspace } = useWorkspaceActions({ t: (key) => key, refreshWorkspaceSkills: vi.fn() });
+  let pushOperationFailure: MockInstance<ReturnType<typeof warningsStore>['pushOperationFailure']>;
 
   beforeEach(() => {
+    pushOperationFailure = vi.spyOn(warningsStore(), 'pushOperationFailure').mockImplementation(() => {});
     for (const mock of Object.values(hooks)) mock.mockClear();
     setWorkspacesHooks(hooks);
     initClientApi(createFakeKimiWebApi(apiMock as never));
@@ -1307,6 +1310,7 @@ describe('createWorkspace', () => {
   });
 
   afterEach(() => {
+    pushOperationFailure.mockRestore();
     setWorkspacesHooks(null);
     resetClientApi();
     resetKimiClientDeps();
@@ -1319,7 +1323,7 @@ describe('createWorkspace', () => {
     apiMock.addWorkspace = addWorkspace;
     const store = workspacesStore();
 
-    const ws = await store.createWorkspace({ paths: ['/a', '/b', '/c'], name: 'Team' });
+    const ws = await createWorkspace({ paths: ['/a', '/b', '/c'], name: 'Team' });
 
     expect(ws).toEqual(created);
     expect(addWorkspace).toHaveBeenCalledTimes(1);
@@ -1342,11 +1346,11 @@ describe('createWorkspace', () => {
     apiMock.addWorkspace = addWorkspace;
     const store = workspacesStore();
 
-    expect(await store.createWorkspace({ paths: ['/a'], name: 'Team' })).toBeUndefined();
-    expect(await store.createWorkspace({ paths: ['/a'], name: 'Team' })).toEqual(created);
-    await store.createWorkspace({ paths: ['/b'], name: 'Team' });
+    expect(await createWorkspace({ paths: ['/a'], name: 'Team' })).toBeUndefined();
+    expect(await createWorkspace({ paths: ['/a'], name: 'Team' })).toEqual(created);
+    await createWorkspace({ paths: ['/b'], name: 'Team' });
     store.resetCreateWorkspaceAttempt();
-    await store.createWorkspace({ paths: ['/a'], name: 'Team' });
+    await createWorkspace({ paths: ['/a'], name: 'Team' });
 
     const keys = addWorkspace.mock.calls.map((call) => call[0].idempotencyKey);
     expect(keys).toHaveLength(4);
@@ -1360,9 +1364,8 @@ describe('createWorkspace', () => {
     const created = makeWorkspace('wm_2', '/a');
     const addWorkspace = vi.fn().mockResolvedValue(created);
     apiMock.addWorkspace = addWorkspace;
-    const store = workspacesStore();
 
-    await store.createWorkspace({ paths: ['/a'] });
+    await createWorkspace({ paths: ['/a'] });
 
     expect(addWorkspace.mock.calls[0]![0]).toEqual({
       root: '/a',
@@ -1370,29 +1373,23 @@ describe('createWorkspace', () => {
     });
 
     addWorkspace.mockClear();
-    const ws = await store.createWorkspace({ paths: [] });
+    const ws = await createWorkspace({ paths: [] });
     expect(ws).toBeUndefined();
     expect(addWorkspace).not.toHaveBeenCalled();
   });
 
   it('reports daemon failures and returns undefined', async () => {
-    const failure = vi.fn();
-    setWorkspacesHooks({ ...hooks, pushOperationFailure: failure });
     apiMock.addWorkspace = vi.fn().mockRejectedValue(new Error('boom'));
-    const store = workspacesStore();
 
-    const ws = await store.createWorkspace({ paths: ['/a'] });
+    const ws = await createWorkspace({ paths: ['/a'] });
 
     expect(ws).toBeUndefined();
-    expect(failure).toHaveBeenCalledWith('createWorkspace', expect.any(Error), { message: undefined });
+    expect(pushOperationFailure).toHaveBeenCalledWith('createWorkspace', expect.any(Error), { message: undefined }, expect.anything());
   });
 
   it('reports duplicate directories with the localized path-aware message', async () => {
-    const failure = vi.fn();
-    setWorkspacesHooks({ ...hooks, pushOperationFailure: failure });
     const translate = vi.fn((key: string) => key);
-    initClientApi(createFakeKimiWebApi(apiMock as never));
-    setKimiClientDeps({ t: translate });
+    const { createWorkspace: createTranslated } = useWorkspaceActions({ t: translate, refreshWorkspaceSkills: vi.fn() });
     const error = new DaemonApiError({
       code: 40006,
       msg: 'Duplicate source folder: /b',
@@ -1401,10 +1398,10 @@ describe('createWorkspace', () => {
     });
     apiMock.addWorkspace = vi.fn().mockRejectedValue(error);
 
-    const ws = await workspacesStore().createWorkspace({ paths: ['/a', '/b', '/b/'] });
+    const ws = await createTranslated({ paths: ['/a', '/b', '/b/'] });
 
     expect(ws).toBeUndefined();
-    expect(failure).toHaveBeenCalledWith('createWorkspace', error, { message: 'workspace.dialog.duplicateDir' });
+    expect(pushOperationFailure).toHaveBeenCalledWith('createWorkspace', error, { message: 'workspace.dialog.duplicateDir' }, expect.anything());
     expect(translate).toHaveBeenCalledWith('workspace.dialog.duplicateDir', { directory: '/b' });
   });
 });
@@ -1412,7 +1409,7 @@ describe('createWorkspace', () => {
 describe('saveWorkspace', () => {
   const apiMock: Record<string, unknown> = {};
   const refreshWorkspaceSkills = vi.fn();
-  const { saveWorkspace } = useWorkspaceActions({ refreshWorkspaceSkills });
+  const { saveWorkspace } = useWorkspaceActions({ t: (key) => key, refreshWorkspaceSkills });
   let pushOperationFailure: MockInstance<ReturnType<typeof warningsStore>['pushOperationFailure']>;
 
   beforeEach(() => {
@@ -1587,8 +1584,7 @@ describe('saveWorkspace', () => {
 
   it('reports duplicate directories with the localized path-aware message', async () => {
     const translate = vi.fn((key: string) => key);
-    initClientApi(createFakeKimiWebApi(apiMock as never));
-    setKimiClientDeps({ t: translate });
+    const { saveWorkspace: saveTranslated } = useWorkspaceActions({ t: translate, refreshWorkspaceSkills });
     const error = new DaemonApiError({
       code: 40006,
       msg: 'Duplicate source folder: /b',
@@ -1599,7 +1595,7 @@ describe('saveWorkspace', () => {
     const store = workspacesStore();
     store.workspaces = [makeWorkspace('wm_1', '/a')];
 
-    const ok = await saveWorkspace({ id: 'wm_1', additionalDirs: ['/b', '/b/'] });
+    const ok = await saveTranslated({ id: 'wm_1', additionalDirs: ['/b', '/b/'] });
 
     expect(ok).toBe(false);
     expect(pushOperationFailure).toHaveBeenCalledWith('saveWorkspace', error, { message: 'workspace.dialog.duplicateDir' }, expect.anything());

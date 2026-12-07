@@ -262,6 +262,7 @@ const {
   loadMoreSessions,
   ensureFlatSessions,
   loadMoreFlatSessions,
+  createWorkspace,
   saveWorkspace,
   getUsage,
 } = client;
@@ -2362,7 +2363,7 @@ async function onWorkspaceDialogSubmit(payload: { name: string; dirs: string[]; 
   workspaceDialogBusy.value = true;
   try {
     if (dialog.mode === 'create') {
-      const created = await workspaces.createWorkspace({ paths: payload.dirs, name: payload.name, hostId: payload.hostId });
+      const created = await createWorkspace({ paths: payload.dirs, name: payload.name, hostId: payload.hostId });
       if (created === undefined) return;
       await completeWorkspaceCreation();
       track('native_feature_used', { feature: 'workspace_picker' });
