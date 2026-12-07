@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { isPlainObject } from '#/app/config/configPure';
+import { cloneRecord, setDefined } from '#/app/config/toml';
 
 export const SecondaryModelEntryObjectSchema = z.object({
   description: z.string().optional(),
@@ -87,4 +88,37 @@ export function mergeSecondaryModelPatch(
     }
   }
   return out as SecondaryModelConfig;
+}
+
+const KNOWN_SECONDARY_MODEL_TOML_KEYS = [
+  'default_model',
+  'model',
+  'follow_main',
+  'providers',
+  'rule',
+  'models',
+] as const;
+
+export function secondaryModelToToml(value: unknown, rawSnake: unknown): unknown {
+  if (!isPlainObject(value)) return value;
+  const section = value as SecondaryModelConfig;
+  const out = cloneRecord(rawSnake);
+  for (const key of KNOWN_SECONDARY_MODEL_TOML_KEYS) {
+    delete out[key];
+  }
+  setDefined(out, 'default_model', section.defaultModel);
+  setDefined(out, 'model', section.model);
+  if (section.followMain === true) out['follow_main'] = true;
+  if (section.providers !== undefined && section.providers.length > 0) {
+    out['providers'] = [...new Set(section.providers)];
+  }
+  if (section.rule !== undefined && section.rule.trim().length > 0) out['rule'] = section.rule;
+  if (section.models !== undefined) {
+    const models: Record<string, SecondaryModelEntry> = {};
+    for (const [alias, entry] of Object.entries(section.models)) {
+      models[alias] = serializeSecondaryModelEntry(entry);
+    }
+    out['models'] = models;
+  }
+  return out;
 }

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { Error2, ErrorCodes, isError2 } from '#/errors';
-import { cloneRecord, isPlainObject, setDefined } from '#/app/config/toml';
+import { isPlainObject } from '#/app/config/toml';
 import {
   type ConfigDiagnostic,
   type EnvBindings,
@@ -25,7 +25,7 @@ import {
   SecondaryModelConfigSchema,
   SecondaryModelEntryObjectSchema,
   SecondaryModelEntrySchema,
-  serializeSecondaryModelEntry,
+  secondaryModelToToml,
   type SecondaryModelConfig,
   type SecondaryModelEntry,
   type SecondaryModelEntryObject,
@@ -112,39 +112,6 @@ function collectRemovedSecondaryModelKeys(rawSection: unknown): ConfigDiagnostic
     severity: 'warning',
     message,
   }));
-}
-
-const KNOWN_SECONDARY_MODEL_TOML_KEYS = [
-  'default_model',
-  'model',
-  'follow_main',
-  'providers',
-  'rule',
-  'models',
-] as const;
-
-export function secondaryModelToToml(value: unknown, rawSnake: unknown): unknown {
-  if (!isPlainObject(value)) return value;
-  const section = value as SecondaryModelConfig;
-  const out = cloneRecord(rawSnake);
-  for (const key of KNOWN_SECONDARY_MODEL_TOML_KEYS) {
-    delete out[key];
-  }
-  setDefined(out, 'default_model', section.defaultModel);
-  setDefined(out, 'model', section.model);
-  if (section.followMain === true) out['follow_main'] = true;
-  if (section.providers !== undefined && section.providers.length > 0) {
-    out['providers'] = [...new Set(section.providers)];
-  }
-  if (section.rule !== undefined && section.rule.trim().length > 0) out['rule'] = section.rule;
-  if (section.models !== undefined) {
-    const models: Record<string, SecondaryModelEntry> = {};
-    for (const [alias, entry] of Object.entries(section.models)) {
-      models[alias] = serializeSecondaryModelEntry(entry);
-    }
-    out['models'] = models;
-  }
-  return out;
 }
 
 registerConfigSection(SECONDARY_MODEL_SECTION, SecondaryModelConfigSchema, {
