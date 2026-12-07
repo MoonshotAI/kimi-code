@@ -297,7 +297,10 @@ async function walkSize(directory: string, signal?: AbortSignal): Promise<number
   let visited = 0;
   async function walk(dir: string): Promise<void> {
     if (isAborted()) return;
-    const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+    const entries = await readdir(dir, { withFileTypes: true }).catch((error: unknown) => {
+      if (isProbeFailure(error)) throw error;
+      return [];
+    });
     for (const entry of entries) {
       if (isAborted()) return;
       visited += 1;
@@ -307,7 +310,10 @@ async function walkSize(directory: string, signal?: AbortSignal): Promise<number
         await walk(path);
         continue;
       }
-      const info = await lstat(path).catch(() => undefined);
+      const info = await lstat(path).catch((error: unknown) => {
+        if (isProbeFailure(error)) throw error;
+        return undefined;
+      });
       if (info !== undefined) total += info.blocks > 0 ? info.blocks * 512 : info.size;
     }
   }

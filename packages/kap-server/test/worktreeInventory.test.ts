@@ -46,6 +46,10 @@ const fsRealpathHook = vi.hoisted(() => ({
   run: undefined as ((path: string, next: () => Promise<string>) => Promise<string>) | undefined,
 }));
 
+const fsWalkErrorHook = vi.hoisted(() => ({
+  fail: undefined as ((op: 'readdir' | 'lstat', path: string) => NodeJS.ErrnoException | undefined) | undefined,
+}));
+
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   return {
@@ -54,6 +58,16 @@ vi.mock('node:fs/promises', async (importOriginal) => {
       fsStatHook.beforeStat?.(String(args[0]));
       return actual.stat(...args);
     },
+    lstat: (async (...args: Parameters<typeof actual.lstat>) => {
+      const error = fsWalkErrorHook.fail?.('lstat', String(args[0]));
+      if (error !== undefined) throw error;
+      return actual.lstat(...args);
+    }) as typeof actual.lstat,
+    readdir: (async (...args: Parameters<typeof actual.readdir>) => {
+      const error = fsWalkErrorHook.fail?.('readdir', String(args[0]));
+      if (error !== undefined) throw error;
+      return actual.readdir(...args);
+    }) as typeof actual.readdir,
     realpath: (async (...args: Parameters<typeof actual.realpath>) => {
       const next = () => actual.realpath(...args) as Promise<string>;
       const hook = fsRealpathHook.run;
@@ -1615,6 +1629,76 @@ describe('server-v2 worktree inventory', () => {
       expect(item?.size_bytes).toBeGreaterThanOrEqual(4096);
     });
     expect(targetDuCalls).toBe(1);
+  });
+
+  it('marks walked sizes failed on unreadable entries while tolerating entries removed mid-walk', async () => {
+    const { root } = await project('size-walk-error');
+    const path = join(fixture.scratch, 'size-walk-error-one');
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'walk-error-one', path);
+    const lockedDir = join(path, 'locked');
+    const removedDir = join(path, 'removed-dir');
+    const unreadableFile = join(path, 'unreadable-file');
+    const removedFile = join(path, 'zz-removed-file');
+    await mkdir(lockedDir);
+    await mkdir(removedDir);
+    await writeFile(join(lockedDir, 'secret.bin'), 'x'.repeat(4096));
+    await writeFile(join(removedDir, 'gone.bin'), 'x'.repeat(4096));
+    await writeFile(unreadableFile, 'x'.repeat(4096));
+    await writeFile(removedFile, 'x'.repeat(4096));
+
+    const realSpawn = HostProcessService.prototype.spawn;
+    const spawnSpy = vi.spyOn(HostProcessService.prototype, 'spawn').mockImplementation(async function (
+      this: HostProcessService,
+      command,
+      args,
+      options,
+    ) {
+      if (command !== 'du' || options?.cwd !== path) return realSpawn.call(this, command, args, options);
+      const error = new Error('spawn du ENOENT') as NodeJS.ErrnoException;
+      error.code = 'ENOENT';
+      throw error;
+    });
+    const errnoError = (code: string): NodeJS.ErrnoException =>
+      Object.assign(new Error(`${code}: walk failure`), { code });
+    onTestFinished(() => {
+      fsWalkErrorHook.fail = undefined;
+      spawnSpy.mockRestore();
+    });
+    const expectFailed = async (): Promise<void> => {
+      await listWorktrees('?refresh=sizes&size_status=1');
+      await eventually(async () => {
+        const listed = await listWorktrees();
+        const item = listed.items.find((entry) => entry.path === slashPathOf(path));
+        expect(item?.size_status).toBe('failed');
+        expect(item?.size_bytes).toBeUndefined();
+        expect(listed.total_size_bytes).toBeUndefined();
+      });
+      const legacy = await listWorktrees('?refresh=sizes');
+      expect(legacy.items.find((entry) => entry.path === slashPathOf(path))?.size_bytes).toBeUndefined();
+      expect(legacy.total_size_bytes).toBeUndefined();
+    };
+
+    fsWalkErrorHook.fail = (op, target) =>
+      op === 'readdir' && resolve(target) === resolve(lockedDir) ? errnoError('EACCES') : undefined;
+    await expectFailed();
+
+    fsWalkErrorHook.fail = (op, target) =>
+      op === 'lstat' && resolve(target) === resolve(unreadableFile) ? errnoError('EACCES') : undefined;
+    await expectFailed();
+
+    fsWalkErrorHook.fail = (op, target) => {
+      if (op === 'readdir' && resolve(target) === resolve(removedDir)) return errnoError('ENOENT');
+      if (op === 'lstat' && resolve(target) === resolve(removedFile)) return errnoError('ENOENT');
+      return undefined;
+    };
+    await listWorktrees('?refresh=sizes&size_status=1');
+    await eventually(async () => {
+      const listed = await listWorktrees();
+      const item = listed.items.find((entry) => entry.path === slashPathOf(path));
+      expect(item?.size_status).toBe('ready');
+      expect(item?.size_bytes).toBeGreaterThanOrEqual(4096);
+      expect(listed.total_size_bytes).toBe(listed.items.reduce((sum, entry) => sum + (entry.size_bytes ?? 0), 0));
+    });
   });
 
   it('omits total_size_bytes when another worktree size fails so pre-size_status clients never read a partial sum as exact', async () => {
