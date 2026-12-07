@@ -21,6 +21,10 @@ export interface SecondaryModelSelection {
   rule: string;
 }
 
+export function normalizeSecondaryModelDescription(raw: string): string {
+  return raw.replaceAll(/\s*\r?\n\s*/g, ' ').trim();
+}
+
 export function readSecondaryModelSelection(
   config: AppConfig['secondaryModel'],
   groups: readonly SecondaryModelProviderGroup[] = [],
@@ -55,7 +59,7 @@ export function arrangeProviderModels(
   const locked = new Set(providerAliases);
   const byAlias = new Map(items.map((item) => [item.alias, item]));
   return [
-    ...items.filter((item) => !locked.has(item.alias)),
+    ...items.filter((item) => !item.providerLocked && !locked.has(item.alias)),
     ...providerAliases.map((alias) => ({
       ...(byAlias.get(alias) ?? { alias, description: '', effort: '' }),
       providerLocked: true,

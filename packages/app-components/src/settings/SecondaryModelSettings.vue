@@ -1,7 +1,16 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Icon, IconButton, Select, Textarea, Tooltip, useImeComposition } from '@moonshot-ai/app-ui';
+import {
+  Badge,
+  Button,
+  Icon,
+  IconButton,
+  Select,
+  Textarea,
+  Tooltip,
+  useImeComposition,
+} from '@moonshot-ai/app-ui';
 import type { AppConfig, SecondaryModelConfigPatch } from '@moonshot-ai/app-core/api';
 import {
   arrangeProviderModels,
@@ -9,6 +18,7 @@ import {
   defaultThinkingLevelFor,
   effortLabel,
   modelThinkingAvailability,
+  normalizeSecondaryModelDescription,
   providerDisplayName,
   readSecondaryModelSelection,
   segmentsFor,
@@ -46,6 +56,9 @@ const descDraft = ref('');
 let descEditOriginal = '';
 const sectionRef = ref<HTMLElement | null>(null);
 const pickerRef = ref<InstanceType<typeof SecondaryModelPicker> | null>(null);
+const modelListRef = ref<HTMLElement | null>(null);
+const listCanScrollUp = ref(false);
+const listCanScrollDown = ref(false);
 
 const ruleEditing = ref(false);
 const ruleDraft = ref('');
@@ -58,7 +71,9 @@ const ruleSavedTextRef = ref<HTMLElement | null>(null);
 const descTruncated = ref<Record<string, boolean>>({});
 
 let lastEmitted: { value: AppConfig['secondaryModel']; sig: string } | null = null;
+let lastConfigSig: string | null = null;
 let ruleResizeObserver: ResizeObserver | undefined;
+let listResizeObserver: ResizeObserver | undefined;
 
 const optionById = computed(() => {
   const map: Record<string, { label: string; provider: string }> = {};
@@ -74,21 +89,31 @@ const selectedAliases = computed(() => items.value.map((item) => item.alias));
 const followOnly = computed(
   () => followMain.value && items.value.length === 0 && allProviders.value.length === 0,
 );
+const hasInvalidEmptyPool = computed(
+  () => !followMain.value && items.value.length === 0 && allProviders.value.length > 0,
+);
 
 const candidateCount = computed(() => items.value.length + (followMain.value ? 1 : 0));
 
 const ruleApplicable = computed(() => candidateCount.value >= 2);
 
-const summaryText = computed(() => {
-  if (followMain.value && items.value.length === 0) return t('settings.secondaryModelFollowMain');
-  if (items.value.length === 0 && allProviders.value.length > 0) {
-    if (allProviders.value.length === 1) {
-      return t('settings.secondaryModelEmptyProviderSummary', {
-        provider: providerDisplayName(allProviders.value[0]!, t, providerCatalog.providers),
-      });
-    }
-    return t('settings.secondaryModelEmptyProvidersSummary', { count: allProviders.value.length });
+function emptyProvidersSummary(): string {
+  if (allProviders.value.length === 1) {
+    return t('settings.secondaryModelEmptyProviderSummary', {
+      provider: providerDisplayName(allProviders.value[0]!, t, providerCatalog.providers),
+    });
   }
+  return t('settings.secondaryModelEmptyProvidersSummary', { count: allProviders.value.length });
+}
+
+const summaryText = computed(() => {
+  if (items.value.length === 0 && allProviders.value.length > 0) {
+    const emptySummary = emptyProvidersSummary();
+    return followMain.value
+      ? `${t('settings.secondaryModelFollowMain')} · ${emptySummary}`
+      : emptySummary;
+  }
+  if (followMain.value && items.value.length === 0) return t('settings.secondaryModelFollowMain');
   if (candidateCount.value === 1) return optionLabel(items.value[0]!.alias);
   return t('settings.secondaryModelSelectedCount', { count: candidateCount.value });
 });
@@ -101,6 +126,10 @@ const candidatesHint = computed(() => {
   }
   return t('settings.secondaryModelHintMulti');
 });
+
+function isKnownModel(alias: string): boolean {
+  return alias in optionById.value;
+}
 
 function optionLabel(alias: string): string {
   return optionById.value[alias]?.label ?? alias;
@@ -143,7 +172,11 @@ function emitConfig(next: AppConfig['secondaryModel']): void {
 
 function emitSelection(): void {
   if (!ruleApplicable.value) {
-    ruleEditing.value = false;
+    if (ruleEditing.value) {
+      const draft = ruleDraft.value.trim();
+      if (draft.length > 0) rule.value = draft;
+      ruleEditing.value = false;
+    }
     ruleExpanded.value = false;
   }
   emitConfig(
@@ -154,12 +187,32 @@ function emitSelection(): void {
       rule: rule.value,
     }),
   );
+  void nextTick(() => {
+    measureListScroll();
+    measureRuleClamp();
+  });
 }
 
 function syncFromConfig(next: AppConfig['secondaryModel']): void {
+  const nextSig = signatureOf(next);
   if (lastEmitted !== null) {
-    if (signatureOf(next) !== lastEmitted.sig) return;
+    if (nextSig !== lastEmitted.sig) {
+      if (allProviders.value.length > 0) {
+        items.value = arrangeProviderModels(items.value, props.groups, allProviders.value);
+      }
+      return;
+    }
     lastEmitted = null;
+    lastConfigSig = nextSig;
+    if (allProviders.value.length > 0) {
+      items.value = arrangeProviderModels(items.value, props.groups, allProviders.value);
+    }
+    return;
+  }
+
+  const configChanged = lastConfigSig !== nextSig;
+  lastConfigSig = nextSig;
+  if (!configChanged && !next) {
     return;
   }
 
@@ -175,13 +228,45 @@ function syncFromConfig(next: AppConfig['secondaryModel']): void {
   }
   if (ruleEditing.value && selection.rule !== ruleEditOriginal) ruleEditing.value = false;
   ruleExpanded.value = false;
-  void nextTick(measureRuleClamp);
+  void nextTick(() => {
+    measureListScroll();
+    measureRuleClamp();
+  });
 }
 
 watch([() => props.config, () => props.groups], () => syncFromConfig(props.config), {
   immediate: true,
   deep: true,
 });
+
+function hasDirtyInlineDraft(): boolean {
+  const descDirty =
+    editingDescAlias.value !== null &&
+    normalizeSecondaryModelDescription(descDraft.value) !== descEditOriginal;
+  const ruleDirty = ruleEditing.value && ruleDraft.value.trim() !== ruleEditOriginal;
+  return descDirty || ruleDirty;
+}
+
+function discardDrafts(): void {
+  editingDescAlias.value = null;
+  ruleEditing.value = false;
+}
+
+async function confirmDiscard(): Promise<boolean> {
+  if (!hasDirtyInlineDraft()) return true;
+  pickerRef.value?.close();
+  const confirmed = await confirm({
+    title: t('settings.secondaryModelDiscardTitle'),
+    message: t('settings.secondaryModelDiscardMessage'),
+    confirmLabel: t('settings.secondaryModelDiscardConfirm'),
+    cancelLabel: t('common.cancel'),
+    variant: 'danger',
+  });
+  if (confirmed) discardDrafts();
+  return confirmed;
+}
+
+defineExpose({ confirmDiscard, discardDrafts });
 
 function onToggleFollow(): void {
   if (followOnly.value) return;
@@ -238,7 +323,7 @@ function hasGroupDescription(groupIds: ReadonlySet<string>): boolean {
     items.value.some((item) => groupIds.has(item.alias) && item.description.trim().length > 0) ||
     (editingDescAlias.value !== null &&
       groupIds.has(editingDescAlias.value) &&
-      descDraft.value.trim().length > 0)
+      normalizeSecondaryModelDescription(descDraft.value).length > 0)
   );
 }
 
@@ -246,7 +331,7 @@ function hasUnsavedOrSavedMetadata(): boolean {
   return (
     items.value.some((item) => item.description.trim().length > 0) ||
     rule.value.trim().length > 0 ||
-    (editingDescAlias.value !== null && descDraft.value.trim().length > 0) ||
+    (editingDescAlias.value !== null && normalizeSecondaryModelDescription(descDraft.value).length > 0) ||
     (ruleEditing.value && ruleDraft.value.trim().length > 0)
   );
 }
@@ -263,8 +348,7 @@ async function confirmAndResetPool(): Promise<void> {
     });
     if (!confirmed) return;
   }
-  editingDescAlias.value = null;
-  ruleEditing.value = false;
+  discardDrafts();
   ruleExpanded.value = false;
   followMain.value = true;
   allProviders.value = [];
@@ -298,34 +382,18 @@ async function releaseProviderModel(alias: string): Promise<void> {
       entry.options.some((option) => option.id === alias),
   );
   if (!group) return;
-  if (group.options.length === 1) {
-    await onToggleProvider(group.provider);
+  const remainingProviders = allProviders.value.filter((id) => id !== group.provider);
+  const groupIds = new Set(group.options.map((option) => option.id));
+  const remainingItems = items.value
+    .filter((item) => item.alias !== alias)
+    .map((item) => (groupIds.has(item.alias) ? { ...item, providerLocked: false } : item));
+  if (remainingItems.length === 0 && remainingProviders.length === 0) {
+    await confirmAndResetPool();
     return;
   }
-  pickerRef.value?.close();
-  const confirmed = await confirm({
-    title: t('settings.secondaryModelReleaseProviderTitle', {
-      provider: providerDisplayName(group.provider, t, providerCatalog.providers),
-    }),
-    message: t('settings.secondaryModelReleaseProviderMessage', {
-      model: optionLabel(alias),
-      count: group.options.length - 1,
-    }),
-    confirmLabel: t('settings.secondaryModelRemove'),
-    cancelLabel: t('common.cancel'),
-    variant: 'primary',
-  });
-  if (!confirmed) return;
-  const groupIds = new Set(group.options.map((option) => option.id));
   if (editingDescAlias.value === alias) editingDescAlias.value = null;
-  allProviders.value = allProviders.value.filter((id) => id !== group.provider);
-  items.value = arrangeProviderModels(
-    items.value
-      .filter((item) => item.alias !== alias)
-      .map((item) => (groupIds.has(item.alias) ? { ...item, providerLocked: false } : item)),
-    props.groups,
-    allProviders.value,
-  );
+  allProviders.value = remainingProviders;
+  items.value = arrangeProviderModels(remainingItems, props.groups, allProviders.value);
   emitSelection();
 }
 
@@ -342,6 +410,7 @@ function startEditDesc(alias: string): void {
   const item = items.value.find((entry) => entry.alias === alias);
   if (!item || editingDescAlias.value === alias) return;
   saveDesc();
+  saveRule();
   editingDescAlias.value = alias;
   descEditOriginal = item.description;
   descDraft.value = item.description;
@@ -362,10 +431,22 @@ function onDescKeydown(event: KeyboardEvent): void {
   saveDesc();
 }
 
+function shouldSkipBlurSave(event: FocusEvent): boolean {
+  const target = event.target as HTMLElement | null;
+  if (target && document.activeElement === target && !document.hasFocus()) return true;
+  const next = event.relatedTarget as HTMLElement | null;
+  return Boolean(next?.closest('[data-sm-skip-blur-save]'));
+}
+
+function onDescBlur(event: FocusEvent): void {
+  if (shouldSkipBlurSave(event)) return;
+  saveDesc();
+}
+
 function saveDesc(): void {
   const alias = editingDescAlias.value;
   if (alias === null) return;
-  const description = descDraft.value.trim();
+  const description = normalizeSecondaryModelDescription(descDraft.value);
   editingDescAlias.value = null;
   const current = items.value.find((item) => item.alias === alias);
   if (!current || current.description === description) return;
@@ -382,6 +463,8 @@ function onDescPointerEnter(alias: string, event: PointerEvent): void {
 }
 
 function openRuleEditor(draft: string): void {
+  if (!ruleApplicable.value) return;
+  saveDesc();
   ruleEditOriginal = rule.value;
   ruleDraft.value = draft;
   ruleEditing.value = true;
@@ -392,6 +475,18 @@ function cancelRuleEdit(): void {
   ruleEditing.value = false;
 }
 
+function onRuleKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !isComposingKeyEvent(event)) {
+    event.preventDefault();
+    saveRule();
+  }
+}
+
+function onRuleBlur(event: FocusEvent): void {
+  if (shouldSkipBlurSave(event)) return;
+  saveRule();
+}
+
 function clearRule(): void {
   ruleExpanded.value = false;
   rule.value = '';
@@ -399,6 +494,7 @@ function clearRule(): void {
 }
 
 function saveRule(): void {
+  if (!ruleEditing.value) return;
   const nextRule = ruleDraft.value.trim();
   ruleEditing.value = false;
   ruleExpanded.value = false;
@@ -422,6 +518,37 @@ function measureRuleClamp(): void {
   ruleClamped.value = el.scrollHeight > el.clientHeight + 1;
 }
 
+function measureListScroll(): void {
+  const el = modelListRef.value;
+  if (!el) {
+    listCanScrollUp.value = false;
+    listCanScrollDown.value = false;
+    return;
+  }
+  listCanScrollUp.value = el.scrollTop > 1;
+  listCanScrollDown.value = el.scrollTop + el.clientHeight < el.scrollHeight - 1;
+}
+
+watch(
+  modelListRef,
+  (el, _prev, onCleanup) => {
+    listResizeObserver?.disconnect();
+    listResizeObserver = undefined;
+    if (!el) {
+      listCanScrollUp.value = false;
+      listCanScrollDown.value = false;
+      return;
+    }
+    measureListScroll();
+    if (typeof ResizeObserver !== 'undefined') {
+      listResizeObserver = new ResizeObserver(measureListScroll);
+      listResizeObserver.observe(el);
+      onCleanup(() => listResizeObserver?.disconnect());
+    }
+  },
+  { flush: 'post' },
+);
+
 watch(
   ruleSavedTextRef,
   (el, _prev, onCleanup) => {
@@ -441,6 +568,7 @@ watch(
 
 onBeforeUnmount(() => {
   ruleResizeObserver?.disconnect();
+  listResizeObserver?.disconnect();
 });
 </script>
 
@@ -453,12 +581,19 @@ onBeforeUnmount(() => {
       <div class="row sm-candidates-row">
         <span class="rlabel">
           {{ t('settings.secondaryModelCandidates') }}
-          <span class="hint">{{ candidatesHint }}</span>
+          <span
+            class="hint"
+            :class="{ 'is-danger': hasInvalidEmptyPool }"
+            :role="hasInvalidEmptyPool ? 'alert' : undefined"
+          >
+            {{ candidatesHint }}
+          </span>
         </span>
         <div v-if="groups.length > 0" class="select-wrap">
           <SecondaryModelPicker
             ref="pickerRef"
             :summary="summaryText"
+            :error="hasInvalidEmptyPool"
             :follow-main="followMain"
             :follow-disabled="followOnly"
             :selected="selectedAliases"
@@ -472,121 +607,147 @@ onBeforeUnmount(() => {
         <span v-else class="rvalue">{{ summaryText }}</span>
       </div>
 
-      <div v-if="items.length > 0" class="sm-model-list">
-        <div v-if="followMain" class="sm-model-row">
-          <div class="sm-model-head">
-            <div class="sm-line1">
-              <div class="sm-title">
-                <span class="sm-name">{{ t('settings.secondaryModelFollowMain') }}</span>
+      <div
+        v-if="items.length > 0"
+        class="sm-model-list-wrap"
+        :class="{ 'is-scrollable-up': listCanScrollUp, 'is-scrollable-down': listCanScrollDown }"
+      >
+        <div ref="modelListRef" class="sm-model-list" @scroll="measureListScroll">
+          <div v-if="followMain" class="sm-model-row">
+            <div class="sm-model-head">
+              <div class="sm-line1">
+                <div class="sm-title">
+                  <span class="sm-name">{{ t('settings.secondaryModelFollowMain') }}</span>
+                </div>
+                <div class="sm-controls">
+                  <IconButton
+                    size="sm"
+                    tone="danger"
+                    :label="t('settings.secondaryModelRemove')"
+                    :tooltip="t('settings.secondaryModelRemove')"
+                    @click="onToggleFollow"
+                  >
+                    <Icon name="close" size="sm" />
+                  </IconButton>
+                </div>
               </div>
-              <div class="sm-controls">
-                <IconButton
-                  size="sm"
-                  tone="danger"
-                  :label="t('settings.secondaryModelRemove')"
-                  :tooltip="t('settings.secondaryModelRemove')"
-                  @click="onToggleFollow"
-                >
-                  <Icon name="close" size="sm" />
-                </IconButton>
-              </div>
+              <div class="sm-follow-hint">{{ t('settings.secondaryModelFollowRowHint') }}</div>
             </div>
           </div>
-        </div>
 
-        <div
-          v-for="item in items"
-          :key="item.alias"
-          class="sm-model-row"
-          :class="{ 'is-editing': editingDescAlias === item.alias }"
-        >
-          <div class="sm-model-head">
-            <div class="sm-line1">
-              <div class="sm-title">
-                <span class="sm-name">{{ optionLabel(item.alias) }}</span>
-                <span v-if="optionProvider(item.alias)" class="sm-provider">{{ optionProvider(item.alias) }}</span>
-              </div>
-              <div v-if="editingDescAlias !== item.alias" class="sm-controls">
-                <div v-if="supportsThinking(item.alias)" class="sm-effort">
-                  <Select
-                    size="sm"
-                    :model-value="effectiveEffort(item.alias)"
-                    :options="effortOptionsFor(item.alias)"
-                    :aria-label="`${optionLabel(item.alias)} ${t('settings.secondaryModelEffort')}`"
-                    @update:model-value="onEffortChange(item.alias, $event)"
-                  />
+          <div
+            v-for="item in items"
+            :key="item.alias"
+            class="sm-model-row"
+            :class="{ 'is-editing': editingDescAlias === item.alias }"
+          >
+            <div class="sm-model-head">
+              <div class="sm-line1">
+                <div class="sm-title">
+                  <span class="sm-name">{{ optionLabel(item.alias) }}</span>
+                  <span v-if="optionProvider(item.alias)" class="sm-provider">{{ optionProvider(item.alias) }}</span>
+                  <Badge v-if="!isKnownModel(item.alias)" class="sm-provider-badge" variant="warning" size="sm">
+                    {{ t('settings.secondaryModelUnavailable') }}
+                  </Badge>
+                  <Badge v-else-if="item.providerLocked" class="sm-provider-badge" variant="neutral" size="sm">
+                    {{ t('settings.secondaryModelAllProviderModels') }}
+                  </Badge>
                 </div>
-                <span v-else class="hint sm-no-thinking">{{ t('settings.secondaryModelNoThinking') }}</span>
-                <IconButton
-                  size="sm"
-                  :label="t('settings.secondaryModelEditDescription')"
-                  :tooltip="t('settings.secondaryModelEditDescription')"
-                  @click="startEditDesc(item.alias)"
-                >
-                  <Icon name="pencil" size="sm" />
-                </IconButton>
-                <IconButton
-                  size="sm"
-                  tone="danger"
-                  :label="t('settings.secondaryModelRemove')"
-                  :tooltip="t('settings.secondaryModelRemove')"
-                  @click="removeModel(item.alias)"
-                >
-                  <Icon name="close" size="sm" />
-                </IconButton>
+                <div v-if="editingDescAlias !== item.alias" class="sm-controls">
+                  <template v-if="isKnownModel(item.alias)">
+                    <div
+                      v-if="supportsThinking(item.alias) && effortOptionsFor(item.alias).length > 1"
+                      class="sm-effort"
+                    >
+                      <Select
+                        size="sm"
+                        :model-value="effectiveEffort(item.alias)"
+                        :options="effortOptionsFor(item.alias)"
+                        :aria-label="`${optionLabel(item.alias)} ${t('settings.secondaryModelEffort')}`"
+                        @update:model-value="onEffortChange(item.alias, $event)"
+                      />
+                    </div>
+                    <span v-else-if="supportsThinking(item.alias)" class="hint sm-no-thinking">
+                      {{ effortOptionsFor(item.alias)[0]?.label }}
+                    </span>
+                    <span v-else class="hint sm-no-thinking">{{ t('settings.secondaryModelNoThinking') }}</span>
+                  </template>
+                  <IconButton
+                    size="sm"
+                    :label="t('settings.secondaryModelEditDescription')"
+                    :tooltip="t('settings.secondaryModelEditDescription')"
+                    @click="startEditDesc(item.alias)"
+                  >
+                    <Icon name="pencil" size="sm" />
+                  </IconButton>
+                  <IconButton
+                    size="sm"
+                    tone="danger"
+                    :label="t('settings.secondaryModelRemove')"
+                    :tooltip="t('settings.secondaryModelRemove')"
+                    @click="removeModel(item.alias)"
+                  >
+                    <Icon name="close" size="sm" />
+                  </IconButton>
+                </div>
               </div>
-              <div v-else class="sm-controls">
-                <IconButton
-                  size="sm"
-                  :label="t('settings.secondaryModelSave')"
-                  :tooltip="t('settings.secondaryModelSave')"
-                  @click="saveDesc"
+              <Tooltip
+                v-if="editingDescAlias !== item.alias"
+                :text="descTruncated[item.alias] ? item.description : null"
+                placement="bottom"
+                :max-lines="12"
+              >
+                <div
+                  class="sm-second"
+                  :class="{ 'is-empty': !item.description }"
+                  role="button"
+                  tabindex="0"
+                  @click="startEditDesc(item.alias)"
+                  @keydown.enter.prevent="startEditDesc(item.alias)"
+                  @keydown.space.prevent="startEditDesc(item.alias)"
+                  @pointerenter="onDescPointerEnter(item.alias, $event)"
                 >
-                  <Icon name="check" size="sm" />
-                </IconButton>
-                <IconButton
+                  {{ item.description || t('settings.secondaryModelAddDescription') }}
+                </div>
+              </Tooltip>
+              <div v-else class="sm-desc-editor">
+                <Textarea
+                  v-model="descDraft"
+                  class="sm-desc-ta"
                   size="sm"
-                  :label="t('common.cancel')"
-                  :tooltip="t('common.cancel')"
-                  @click="cancelEditDesc"
-                >
-                  <Icon name="close" size="sm" />
-                </IconButton>
+                  :rows="1"
+                  :autosize="true"
+                  :placeholder="t('settings.secondaryModelDescriptionPlaceholder')"
+                  :aria-label="t('settings.secondaryModelEditDescription')"
+                  @keydown="onDescKeydown"
+                  @keydown.esc.stop="cancelEditDesc"
+                  @blur="onDescBlur"
+                  @compositionstart="handleCompositionStart"
+                  @compositionend="handleCompositionEnd"
+                />
+                <div class="sm-desc-actions">
+                  <Button
+                    variant="secondary"
+                    size="xs"
+                    data-sm-skip-blur-save
+                    @pointerdown.prevent
+                    @mousedown.prevent
+                    @click="cancelEditDesc"
+                  >
+                    {{ t('common.cancel') }}
+                  </Button>
+                  <Button
+                    variant="primary"
+                    size="xs"
+                    @pointerdown.prevent
+                    @mousedown.prevent
+                    @click="saveDesc"
+                  >
+                    {{ t('settings.secondaryModelSave') }}
+                  </Button>
+                </div>
               </div>
             </div>
-            <Tooltip
-              v-if="editingDescAlias !== item.alias"
-              :text="descTruncated[item.alias] ? item.description : null"
-              placement="bottom"
-              :max-lines="12"
-            >
-              <div
-                class="sm-second"
-                :class="{ 'is-empty': !item.description }"
-                role="button"
-                tabindex="0"
-                @click="startEditDesc(item.alias)"
-                @keydown.enter.prevent="startEditDesc(item.alias)"
-                @keydown.space.prevent="startEditDesc(item.alias)"
-                @pointerenter="onDescPointerEnter(item.alias, $event)"
-              >
-                {{ item.description || t('settings.secondaryModelAddDescription') }}
-              </div>
-            </Tooltip>
-            <Textarea
-              v-else
-              v-model="descDraft"
-              class="sm-desc-ta"
-              size="sm"
-              :rows="1"
-              :autosize="true"
-              :placeholder="t('settings.secondaryModelDescriptionPlaceholder')"
-              :aria-label="t('settings.secondaryModelEditDescription')"
-              @keydown="onDescKeydown"
-              @keydown.esc.stop="cancelEditDesc"
-              @compositionstart="handleCompositionStart"
-              @compositionend="handleCompositionEnd"
-            />
           </div>
         </div>
       </div>
@@ -597,7 +758,11 @@ onBeforeUnmount(() => {
         <span class="rlabel">
           {{ t('settings.secondaryModelRuleLabel') }}
           <span v-if="!ruleApplicable" class="hint">
-            {{ !followOnly && candidateCount === 1 ? t('settings.secondaryModelRuleHintSingle') : t('settings.secondaryModelRuleHintFollowOnly') }}
+            {{
+              !followOnly && candidateCount === 1
+                ? t('settings.secondaryModelRuleHintSingle')
+                : t('settings.secondaryModelRuleHintFollowOnly')
+            }}
           </span>
           <span v-else class="hint">{{ t('settings.secondaryModelRuleHint') }}</span>
         </span>
@@ -610,10 +775,23 @@ onBeforeUnmount(() => {
           {{ rule ? t('settings.secondaryModelRuleEdit') : t('settings.secondaryModelRuleAdd') }}
         </Button>
         <div v-else-if="ruleApplicable && ruleEditing" class="sm-btn-group">
-          <Button variant="secondary" size="sm" @click="cancelRuleEdit">
+          <Button
+            variant="secondary"
+            size="sm"
+            data-sm-skip-blur-save
+            @pointerdown.prevent
+            @mousedown.prevent
+            @click="cancelRuleEdit"
+          >
             {{ t('common.cancel') }}
           </Button>
-          <Button variant="primary" size="sm" @click="saveRule">
+          <Button
+            variant="primary"
+            size="sm"
+            @pointerdown.prevent
+            @mousedown.prevent
+            @click="saveRule"
+          >
             {{ t('settings.secondaryModelSave') }}
           </Button>
         </div>
@@ -632,13 +810,26 @@ onBeforeUnmount(() => {
           :autosize="true"
           :placeholder="t('settings.secondaryModelRulePlaceholder')"
           :aria-label="t('settings.secondaryModelRuleLabel')"
+          @keydown="onRuleKeydown"
           @keydown.esc.stop="cancelRuleEdit"
+          @blur="onRuleBlur"
+          @compositionstart="handleCompositionStart"
+          @compositionend="handleCompositionEnd"
         />
       </div>
 
       <div v-else-if="rule" class="sm-rule-body" :class="{ 'is-muted': !ruleApplicable }">
         <div class="sm-rule-saved-wrap" :class="{ 'is-clamped': ruleClamped && !ruleExpanded }">
-          <div ref="ruleSavedTextRef" class="sm-rule-saved-text" :class="{ 'is-expanded': ruleExpanded }">
+          <div
+            ref="ruleSavedTextRef"
+            class="sm-rule-saved-text"
+            :class="{ 'is-expanded': ruleExpanded, 'is-editable': ruleApplicable }"
+            :role="ruleApplicable ? 'button' : undefined"
+            :tabindex="ruleApplicable ? 0 : undefined"
+            @click="openRuleEditor(rule)"
+            @keydown.enter.prevent="openRuleEditor(rule)"
+            @keydown.space.prevent="openRuleEditor(rule)"
+          >
             {{ rule }}
           </div>
         </div>
@@ -676,14 +867,39 @@ onBeforeUnmount(() => {
   line-height: var(--leading-normal);
   color: var(--color-text-faint);
 }
+.hint.is-danger {
+  color: var(--color-danger);
+}
 .sm-candidates-row .hint {
   overflow-wrap: anywhere;
 }
+.sm-model-list-wrap {
+  position: relative;
+  border-top: var(--p-hairline) solid var(--color-line);
+}
+.sm-model-list-wrap.is-scrollable-up::before,
+.sm-model-list-wrap.is-scrollable-down::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 24px;
+  pointer-events: none;
+  z-index: 1;
+}
+.sm-model-list-wrap.is-scrollable-up::before {
+  top: 0;
+  background: linear-gradient(var(--color-surface), transparent);
+}
+.sm-model-list-wrap.is-scrollable-down::after {
+  bottom: 0;
+  background: linear-gradient(transparent, var(--color-surface));
+}
 .sm-model-list {
   max-height: min(320px, 40vh);
+  overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: auto;
-  border-top: var(--p-hairline) solid var(--color-line);
 }
 .sm-model-row + .sm-model-row {
   border-top: var(--p-hairline) solid var(--color-line);
@@ -704,13 +920,14 @@ onBeforeUnmount(() => {
 .sm-title {
   flex: 1;
   min-width: 0;
+  overflow: hidden;
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 6px;
 }
 .sm-name {
-  flex: none;
-  max-width: 100%;
+  flex: 0 1 auto;
+  min-width: 0;
   font-family: var(--font-ui);
   font-size: var(--text-sm);
   font-weight: var(--weight-medium);
@@ -721,17 +938,24 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 .sm-provider {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 45%;
   font-family: var(--font-ui);
   font-size: var(--text-xs);
   line-height: 18px;
   color: var(--color-text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 .sm-provider::before {
   content: '·';
   margin-right: 6px;
   opacity: 0.65;
+}
+.sm-provider-badge {
+  flex: none;
 }
 .sm-controls {
   flex: none;
@@ -747,9 +971,19 @@ onBeforeUnmount(() => {
   padding: 0 var(--space-1);
   white-space: nowrap;
 }
+.sm-follow-hint {
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  line-height: 18px;
+  color: var(--color-text-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .sm-second {
   align-self: flex-start;
   min-width: 0;
+  max-width: 100%;
   font-family: var(--font-ui);
   font-size: var(--text-xs);
   line-height: 18px;
@@ -773,14 +1007,25 @@ onBeforeUnmount(() => {
 .sm-second.is-empty:hover {
   color: var(--color-accent);
 }
+.sm-desc-editor {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+.sm-desc-actions {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: -3px 0;
+}
 .sm-model-row .sm-desc-ta,
 .sm-rule-body .sm-rule-ta {
   --sm-field-inset-x: 6px;
   --sm-field-inset-y: 3px;
   display: block;
-  width: calc(100% + 2 * var(--sm-field-inset-x));
   min-height: 0;
-  margin: calc(-1 * var(--sm-field-inset-y)) calc(-1 * var(--sm-field-inset-x));
   padding: calc(var(--sm-field-inset-y) - 1px) calc(var(--sm-field-inset-x) - 1px);
   border: 1px solid var(--color-accent);
   border-radius: var(--radius-xs);
@@ -794,9 +1039,19 @@ onBeforeUnmount(() => {
   box-shadow: none;
 }
 .sm-model-row .sm-desc-ta {
+  flex: 1;
+  width: auto;
+  margin: calc(-1 * var(--sm-field-inset-y)) 0 calc(-1 * var(--sm-field-inset-y)) calc(-1 * var(--sm-field-inset-x));
   max-height: 96px;
   font-size: var(--text-xs);
   line-height: 18px;
+}
+.sm-rule-body .sm-rule-ta {
+  width: calc(100% + 2 * var(--sm-field-inset-x));
+  margin: calc(-1 * var(--sm-field-inset-y)) calc(-1 * var(--sm-field-inset-x));
+  max-height: 186px;
+  font-size: var(--text-sm);
+  line-height: 20px;
 }
 .sm-desc-ta.is-autosize,
 .sm-rule-ta.is-autosize {
@@ -821,11 +1076,6 @@ onBeforeUnmount(() => {
   padding: var(--space-3) var(--space-4) var(--space-4);
   border-top: var(--p-hairline) solid var(--color-line);
 }
-.sm-rule-body .sm-rule-ta {
-  max-height: 186px;
-  font-size: var(--text-sm);
-  line-height: 20px;
-}
 .sm-rule-saved-wrap {
   position: relative;
 }
@@ -838,6 +1088,17 @@ onBeforeUnmount(() => {
   overflow: hidden;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+}
+.sm-rule-saved-text.is-editable {
+  cursor: pointer;
+  border-radius: var(--radius-xs);
+}
+.sm-rule-saved-text.is-editable:hover {
+  color: var(--color-text);
+}
+.sm-rule-saved-text.is-editable:focus-visible {
+  outline: none;
+  box-shadow: var(--p-focus-ring);
 }
 .sm-rule-saved-wrap.is-clamped::after {
   content: '';

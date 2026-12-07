@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildSecondaryModelConfig,
+  normalizeSecondaryModelDescription,
   readSecondaryModelSelection,
   serializeSecondaryModelEntry,
   toSecondaryModelConfigPatch,
@@ -162,5 +163,13 @@ describe('toSecondaryModelConfigPatch', () => {
     ],
   ])('%s', (_label, current, next, expected) => {
     expect(toSecondaryModelConfigPatch(current, next)).toEqual(expected);
+  });
+});
+
+describe('normalizeSecondaryModelDescription', () => {
+  it('collapses embedded line breaks into single spaces and trims', () => {
+    expect(normalizeSecondaryModelDescription('  快速检索\n适合小改动\r\n  成本低  ')).toBe(
+      '快速检索 适合小改动 成本低',
+    );
   });
 });

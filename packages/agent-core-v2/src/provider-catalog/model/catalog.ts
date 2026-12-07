@@ -1,11 +1,13 @@
 import { z } from 'zod';
 
 import type { LlmEndpoint, LlmModelSpec } from '@moonshot-ai/core/llm/request';
+import { modelSupportsThinking } from '@moonshot-ai/core/llm/thinking';
 import type { Protocol, ProtocolProviderOptions } from '#/provider-catalog/protocol/protocol';
 import type { ProviderConfig } from '../provider/provider';
 
 import type { ModelRecord, ModelUpgrade } from './model';
 import { effectiveModelConfig } from './model-auth';
+import { requiresReasoningEffortWithoutOff } from './thinking';
 
 export interface Model {
   readonly id: string;
@@ -81,17 +83,37 @@ function toProtocolModelUpgrade(upgrade: ModelUpgrade | undefined) {
   };
 }
 
+function withProjectedAlwaysThinking(
+  capabilities: readonly string[] | undefined,
+  alwaysThinking: boolean,
+): string[] | undefined {
+  if (!alwaysThinking) return capabilities === undefined ? undefined : [...capabilities];
+  const list = capabilities ? [...capabilities] : [];
+  const hasAlways = list.some((entry) => entry.trim().toLowerCase() === 'always_thinking');
+  return hasAlways ? list : [...list, 'always_thinking'];
+}
+
 export function toProtocolModel(
   model: Model,
   record: ModelRecord,
   providerType?: string,
 ): ModelCatalogItem {
+  const resolvedProviderType = providerType ?? model.providerType;
+  const effective = effectiveModelConfig(record, resolvedProviderType);
   return {
     provider: model.providerName,
     model: model.id,
     display_name: model.displayName ?? model.spec.name,
     max_context_size: model.spec.maxContextSize ?? 0,
-    capabilities: effectiveModelConfig(record, providerType ?? model.providerType).capabilities,
+    capabilities: withProjectedAlwaysThinking(
+      effective.capabilities,
+      modelSupportsThinking(model.spec) &&
+        requiresReasoningEffortWithoutOff(
+          model.protocol,
+          resolvedProviderType,
+          model.spec.thinking,
+        ),
+    ),
     support_efforts:
       model.spec.thinking?.supportEfforts === undefined
         ? undefined
