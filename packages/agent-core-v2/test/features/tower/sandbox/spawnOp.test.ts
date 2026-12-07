@@ -561,6 +561,56 @@ describe('TowerSpawnOp', () => {
     expect(result.isError, JSON.stringify(result)).toBeUndefined();
   });
 
+  it('refuses to stamp a moved target tip when the reviewer audited its spawn tip', async () => {
+    await git(repo, 'checkout', '-b', 'feat/build-gemm');
+    await writeFile(join(repo, 'gemm.ts'), 'export const gemm = 1;\n');
+    await git(repo, 'add', 'gemm.ts');
+    await git(repo, 'commit', '-m', 'gemm v1');
+    const spawnTip = (await execFileAsync('git', ['rev-parse', 'feat/build-gemm'], { cwd: repo })).stdout.trim();
+    await git(repo, 'checkout', 'main');
+
+    runAgent.mockImplementationOnce(async (agent: AgentContext) => {
+      const entry = store.resolveAgent(await store.load(), agent.agentId);
+      expect(entry?.reviewTargetTip).toBe(spawnTip);
+
+      await git(repo, 'checkout', 'feat/build-gemm');
+      await git(repo, 'commit', '--allow-empty', '-m', 'advanced during review');
+      const movedTip = (await execFileAsync('git', ['rev-parse', 'feat/build-gemm'], { cwd: repo })).stdout.trim();
+      await git(repo, 'checkout', 'main');
+
+      const baseInput = {
+        target: 'feat/build-gemm',
+        status: 'clean',
+        merge: 'merge',
+        findings: 'none',
+        decision: 'audited spawn tip',
+      };
+      await expect(store.submitReview('reviewer-a', baseInput)).rejects.toThrow(
+        /advanced since this review started/,
+      );
+      await expect(
+        store.submitReview('reviewer-a', { ...baseInput, reviewedTip: spawnTip }),
+      ).rejects.toThrow(/advanced since this review started/);
+      expect(await store.reviewsFor('feat/build-gemm')).toHaveLength(0);
+
+      const submitted = await store.submitReview('reviewer-a', {
+        ...baseInput,
+        reviewedTip: movedTip,
+        decision: 'also audited the delta up to the moved tip',
+      });
+      expect(submitted.review.reviewedCommit).toBe(movedTip);
+      return {
+        agentId: agent.agentId,
+        turn: undefined,
+        completion: completion.promise,
+      } as unknown as AgentRunHandle;
+    });
+
+    const result = await execute(argsFor('reviewer'));
+    expect(result.isError, JSON.stringify(result)).toBeUndefined();
+    expect(result.output).toContain(`review_tip: ${spawnTip}`);
+  });
+
   it('marks the roster entry died when activity logging fails after registration', async () => {
     const forced = vi
       .spyOn(TowerStore.prototype, 'appendLog')

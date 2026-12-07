@@ -38,8 +38,8 @@ Run a JavaScript orchestration script in the Tower sandbox (main agent, Tower mo
   - Workers require `mission_id`; reviewers require `review_target` (a branch). Names are unique, no surrounding whitespace.
   - Resolves immediately on detach with `{ detached: true, fields: { task: { agentId } } }`; the worker keeps running in the background and its completion wakes you.
   - Pass `model` only when the user explicitly requests one.
-- `tower.review(input: { target: string, status: "clean" | "p1-Nitems" | "p2-Nitems", merge: "merge" | "fix-then-merge" | "hold", findings: string, checks?: string[], decision: string, acceptance_tip?: string })`
-  - `target`: the branch being reviewed.
+- `tower.review(input: { target: string, reviewed_tip?: string, status: "clean" | "p1-Nitems" | "p2-Nitems", merge: "merge" | "fix-then-merge" | "hold", findings: string, checks?: string[], decision: string, acceptance_tip?: string })`
+  - `target`: the branch being reviewed. Roster reviewers are bound to their spawn-time tip (or explicit `reviewed_tip`): if `target` advanced mid-review, submission refuses rather than stamping an unreviewed tip, and `tower.rebase` refuses while a reviewer on that branch is mid-review. `tower.rebase` a mission after its review is submitted, or when no reviewer is currently running on it.
   - `status`: `"clean"`, or `"p1-Nitems"` / `"p2-Nitems"` with N replaced by the finding count at that priority.
   - `findings`: Markdown body of the `## Findings` section — a STRING, NOT an array. Pass `"None"` when clean.
   - `checks`: verified checklist items as `string[]` (rendered as `- [x] ...`).

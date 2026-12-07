@@ -213,6 +213,7 @@ export class TowerReviewOp implements ExecutableTool<TowerReviewInput> {
           );
           const result = await store.submitReview(caller, {
             target: args.target,
+            reviewedTip: args.reviewed_tip,
             status: args.status,
             merge: args.merge,
             findings: args.findings,

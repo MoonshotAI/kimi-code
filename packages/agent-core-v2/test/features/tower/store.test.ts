@@ -1493,6 +1493,42 @@ describe('merge gate', () => {
     expect(state.missions.find((m) => m.id === consumer.id)?.status).toBe('merged');
   });
 
+  it('refuses to rebase a mission branch while its reviewer is mid-review', async () => {
+    const base = await setupMission({
+      title: 'base lib',
+      scope: 'src/lib/**',
+      file: 'src/lib/a.ts',
+      content: 'a\n',
+    });
+    const target = await setupMission({
+      title: 'target app',
+      scope: 'src/app/**',
+      file: 'src/app/b.ts',
+      content: 'b\n',
+    });
+    await store.registerAgent(
+      rosterEntry({ name: 'rev-base', kind: 'reviewer', reviewTarget: base.branch }),
+    );
+    await store.registerAgent(
+      rosterEntry({
+        name: 'rev-live',
+        kind: 'reviewer',
+        agentId: 'agent-rev-live',
+        reviewTarget: target.branch,
+        reviewTargetTip: await git(repo, 'rev-parse', target.branch),
+      }),
+    );
+    await cleanReview('rev-base', base.branch);
+    await store.merge(base.branch);
+
+    await expect(
+      store.rebaseMission('tower', target.id, { activeAgentIds: new Set(['agent-rev-live']) }),
+    ).rejects.toThrow(/reviewer\(s\) rev-live are mid-review/);
+
+    const rebased = await store.rebaseMission('tower', target.id, { activeAgentIds: new Set() });
+    expect(rebased.status).toBe('rebased');
+  });
+
   it('refuses files outside the mission scope until the tower widens it', async () => {
     const mission = await setupMission({
       title: 'feature x',

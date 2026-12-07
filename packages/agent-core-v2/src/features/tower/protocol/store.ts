@@ -171,6 +171,7 @@ export interface TowerFindingInput {
 
 export interface TowerReviewInput {
   readonly target: string;
+  readonly reviewedTip?: string;
   readonly status: string;
   readonly merge: string;
   readonly findings: string;
@@ -2109,6 +2110,12 @@ export class TowerStore {
     const callerEntry = this.assertReviewSubmission(callerName, input, state);
     const existing = options.existing;
     const reviewedCommit = options.reviewedCommit;
+    const claimedTip = input.reviewedTip ?? callerEntry?.reviewTargetTip;
+    if (callerEntry !== undefined && claimedTip !== undefined && claimedTip !== reviewedCommit) {
+      throw new TowerProtocolError(
+        `review target "${input.target}" advanced since this review started or was audited (expected ${claimedTip.slice(0, 7)}, current ${reviewedCommit.slice(0, 7)}) — refusing to stamp ${reviewedCommit.slice(0, 7)} with a verdict on ${claimedTip.slice(0, 7)}: inspect the new diff up to "${reviewedCommit}" and retry tower.review with reviewed_tip="${reviewedCommit}" only if that tip passes, otherwise report to the tower via tower.send so it can spawn a fresh reviewer on the current tip`,
+      );
+    }
     const reviewMissionId =
       callerEntry === undefined
         ? resolveMissionByBranch(state, input.target)?.id
@@ -2885,6 +2892,19 @@ export class TowerStore {
       if (activeAgentIds === undefined && workers.length > 0) {
         throw new TowerProtocolError(
           `worker runtime for ${workers.map((worker) => worker.name).join(', ')} cannot be observed authoritatively — unknown is not idle; retry tower.rebase from the main tower agent`,
+        );
+      }
+      const busyReviewers = state.roster.agents.filter(
+        (agent) =>
+          agent.kind === 'reviewer' &&
+          agent.diedAt === undefined &&
+          (agent.reviewMissionId === mission.id ||
+            (agent.reviewMissionId === undefined && agent.reviewTarget === mission.branch)) &&
+          activeAgentIds?.has(agent.agentId) === true,
+      );
+      if (busyReviewers.length > 0) {
+        throw new TowerProtocolError(
+          `reviewer(s) ${busyReviewers.map((reviewer) => reviewer.name).join(', ')} are mid-review on "${mission.branch}" — wait for their review to be submitted before rebasing so their verdict stays bound to the tip they audited`,
         );
       }
       if (!(await branchExists(this.repoRoot, mission.branch))) {

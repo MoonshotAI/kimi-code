@@ -2041,6 +2041,32 @@ describe('TowerReviewOp', () => {
     expect(accepted.output).toContain('next: feat/build-engine is merge-ready');
   });
 
+  it('checks an explicit reviewed_tip against the target tip at submission', async () => {
+    const store = await setupReviewableBranch();
+    const tip = await git(repo, 'rev-parse', 'feat/build-engine');
+    const base = {
+      target: 'feat/build-engine',
+      status: 'clean' as const,
+      merge: 'merge' as const,
+      findings: 'none',
+      decision: 'ok',
+    };
+
+    const stale = await run(ix.createInstance(TowerReviewOp), {
+      ...base,
+      reviewed_tip: '0'.repeat(40),
+    });
+    expect(stale.isError).toBe(true);
+    expect(stale.output).toContain('advanced since this review started');
+
+    const accepted = await run(ix.createInstance(TowerReviewOp), {
+      ...base,
+      reviewed_tip: tip,
+    });
+    expect(accepted.isError).toBeFalsy();
+    expect((await store.latestReview('feat/build-engine'))?.reviewedCommit).toBe(tip);
+  });
+
   it('distinguishes advisory artifact review from tower-recorded human acceptance', async () => {
     const store = await setupArtifactMission();
     await store.registerAgent({

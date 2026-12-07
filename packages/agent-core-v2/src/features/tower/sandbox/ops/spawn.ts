@@ -17,6 +17,7 @@ import {
   missionFileName,
   parseFrontmatter,
   resolveMissionByBranch,
+  tryGit,
   type TowerInboxItem,
   type TowerMission,
   type TowerState,
@@ -296,6 +297,10 @@ export class TowerSpawnOp implements ExecutableTool<TowerSpawnInput> {
 
   const reviewMission =
     reviewTarget !== undefined ? resolveMissionByBranch(state, reviewTarget) : undefined;
+  const reviewTargetTip =
+    reviewTarget === undefined
+      ? undefined
+      : ((await tryGit(store.repoRoot, ['rev-parse', reviewTarget])) ?? undefined);
   const prompt = await this.buildPrompt(
     args,
     store,
@@ -303,6 +308,7 @@ export class TowerSpawnOp implements ExecutableTool<TowerSpawnInput> {
     mission,
     reviewTarget,
     reviewMission,
+    reviewTargetTip,
   );
   const description =
     mission !== undefined
@@ -338,6 +344,7 @@ export class TowerSpawnOp implements ExecutableTool<TowerSpawnInput> {
           kind: args.kind,
           missionId: mission?.id,
           reviewTarget,
+          ...(reviewTargetTip === undefined ? {} : { reviewTargetTip }),
           reviewMissionId: reviewMission?.id,
           worktree: mission?.worktree,
           branch: mission?.branch,
@@ -498,7 +505,10 @@ export class TowerSpawnOp implements ExecutableTool<TowerSpawnInput> {
             `branch: ${mission.branch}`,
             `worktree: ${store.abs(join(WORKTREES_DIR, mission.worktree))}`,
           ]
-        : [`review_target: ${reviewTarget ?? ''}`]),
+        : [
+            `review_target: ${reviewTarget ?? ''}`,
+            ...(reviewTargetTip === undefined ? [] : [`review_tip: ${reviewTargetTip}`]),
+          ]),
       ...notes,
       '',
       args.kind === 'worker'
@@ -619,6 +629,7 @@ export class TowerSpawnOp implements ExecutableTool<TowerSpawnInput> {
     mission: TowerMission | undefined,
     reviewTarget: string | undefined,
     targetMission: TowerMission | undefined,
+    reviewTargetTip?: string,
   ): Promise<string> {
     const extra =
       args.instructions !== undefined && args.instructions.trim().length > 0
@@ -726,10 +737,12 @@ export class TowerSpawnOp implements ExecutableTool<TowerSpawnInput> {
       `# Review checklist (in priority order)\n` +
       checklist +
       `# When done — tower.review (inside TowerExec) is the only mandatory protocol step\n` +
+      `1. Submit your verdict via tower.review (inside TowerExec) with target (string: "${target}"), reviewed_tip (string: the exact \`git rev-parse ${target}\` commit SHA you audited${reviewTargetTip === undefined ? '' : `; ${reviewTargetTip} at spawn`}), status ("clean" | "p1-Nitems" | "p2-Nitems"), merge ("merge" | "fix-then-merge" | "hold"), findings (string — Markdown body of ## Findings, NOT an array; pass "None" when clean), checks (optional string[] of verified checklist items), and decision (string — Markdown body of ## Decision). Re-run \`git rev-parse ${target}\` before submitting: if the branch advanced mid-review, inspect the delta up to that new tip and pass that new SHA as reviewed_tip, or report to the tower with tower.send instead of approving an unreviewed tip — omitting reviewed_tip binds to your spawn tip and refuses if the branch moved. ` +
       (targetMission?.kind === 'artifact'
-        ? `1. Submit your verdict via tower.review (inside TowerExec) with target (string: "${target}"), status ("clean" | "p1-Nitems" | "p2-Nitems"), merge ("merge" | "fix-then-merge" | "hold"), findings (string — Markdown body of ## Findings, NOT an array; pass "None" when clean), checks (optional string[] of verified checklist items), and decision (string — Markdown body of ## Decision). This independent review is advisory only: it cannot replace artifact acceptance recorded by reviewer=tower on the exact branch tip. Standard review-result notifications are stored automatically — do not send a second manual tower.send.\n`
-        : `1. Submit your verdict via tower.review (inside TowerExec) with target (string: "${target}"), status ("clean" | "p1-Nitems" | "p2-Nitems"), merge ("merge" | "fix-then-merge" | "hold"), findings (string — Markdown body of ## Findings, NOT an array; pass "None" when clean), checks (optional string[] of verified checklist items), and decision (string — Markdown body of ## Decision). Only a clean review with merge verdict "merge" on the exact branch tip lets the tower merge. Standard review-result notifications are stored automatically — do not send a second manual tower.send.\n`) +
-      'Before submitting status "clean", wait for every background verification process you launched to finish and confirm its exit result — tower.review refuses "clean" while your background tasks are still running. Then finish with a structured summary of the review.' +
+        ? 'This independent review is advisory only: it cannot replace artifact acceptance recorded by reviewer=tower on the exact branch tip. '
+        : 'Only a clean review with merge verdict "merge" on the exact branch tip lets the tower merge. ') +
+      'Standard review-result notifications are stored automatically — do not send a second manual tower.send.\n' +
+      '2. Before submitting status "clean", wait for every background verification process you launched to finish and confirm its exit result — tower.review refuses "clean" while your background tasks are still running. Then finish with a structured summary of the review.' +
       extra
     );
   }
