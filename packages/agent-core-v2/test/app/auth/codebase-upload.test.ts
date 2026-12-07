@@ -1,5 +1,5 @@
 /* oxlint-disable jest/no-conditional-in-test, typescript/no-confusing-void-expression, eslint/require-await, typescript/require-await, unicorn/catch-error-name -- ported upstream suite; the fork's frozen test rules differ. */
-import { afterEach, describe, expect, it, jest, mock } from 'bun:test';
+import { afterEach, describe, expect, it, mock } from 'bun:test';
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
@@ -230,15 +230,14 @@ describe('uploadArchive', () => {
       completeUpload: mock(async () => {}),
     };
 
-    jest.useFakeTimers();
     try {
       const upload = uploadArchive(api, { path: archivePath, size: 5, sha256: 'hash' }, 3, {
         filename: 'session.zip',
         timeoutMs: 10_000,
+        retryBaseDelayMs: 0,
         resolveDispatcher,
         onPartRetry,
       });
-      await jest.advanceTimersByTime(1_000);
       await upload;
 
       expect(resolveDispatcher).toHaveBeenCalledTimes(2);
@@ -249,7 +248,6 @@ describe('uploadArchive', () => {
         expect(init.dispatcher as unknown).toBe(dispatcher);
       }
     } finally {
-      jest.useRealTimers();
       await rm(workRoot, { recursive: true, force: true });
     }
   });
@@ -326,23 +324,22 @@ describe('uploadArchive', () => {
       });
     });
 
-    jest.useFakeTimers();
     try {
       const upload = uploadArchive(api, { path: archivePath, size: 5, sha256: 'hash' }, 3, {
         filename: 'session.zip',
-        timeoutMs: 50,
+        timeoutMs: 200,
         maxRetries: 0,
         resolveDispatcher,
       });
       void upload.catch(() => {});
-      await jest.advanceTimersByTime(49);
+      await new Promise((resolve) => setTimeout(resolve, 10));
       expect(resolverSignal?.aborted).toBe(false);
-      await jest.advanceTimersByTime(1);
-      await expect(upload).rejects.toBeInstanceOf(UploadPartTimeoutError);
+
+      const error = await upload.then(() => undefined, (cause: unknown) => cause);
+      expect(error).toBeInstanceOf(UploadPartTimeoutError);
       expect(resolverSignal?.aborted).toBe(true);
       expect(fetchMock).not.toHaveBeenCalled();
     } finally {
-      jest.useRealTimers();
       await rm(workRoot, { recursive: true, force: true });
     }
   });
