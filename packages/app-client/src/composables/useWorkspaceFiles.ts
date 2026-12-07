@@ -64,13 +64,14 @@ async function suggestAtRoots(
 }
 
 function workspaceMachineApi(workspaceId: string | null | undefined) {
-  return getDeviceApi(workspaceId ? workspacesStore().workspaceById.get(workspaceId)?.hostId : undefined);
+  const { workspaceById } = useWorkspaceViews();
+  return getDeviceApi(workspaceId ? workspaceById.value.get(workspaceId)?.hostId : undefined);
 }
 
 export function useWorkspaceFiles() {
   const store = filesStore();
   const { pushOperationFailure } = useWarningActions();
-  const { activeWorkspaceId, visibleWorkspace } = useWorkspaceViews();
+  const { activeWorkspaceId, visibleWorkspace, mergedWorkspaces } = useWorkspaceViews();
 
   async function loadGitStatus(sessionId: string, options?: ReadRequestOptions & { root?: string }): Promise<void> {
     if (options?.signal?.aborted) return;
@@ -196,7 +197,7 @@ export function useWorkspaceFiles() {
       let abs = path;
       if (!isAbsoluteLocalPath(path)) {
         const wid = activeWorkspaceId.value;
-        const root = wid ? workspacesStore().mergedWorkspaces.find((w) => w.id === wid)?.root : undefined;
+        const root = wid ? mergedWorkspaces.value.find((w) => w.id === wid)?.root : undefined;
         if (!root) return true;
         abs = `${root.replace(/[\\/]+$/, '')}/${path}`;
       }

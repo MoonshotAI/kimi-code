@@ -1146,6 +1146,17 @@ it('refreshes skills once when a workspace event precedes a local primary respon
   expect(h.api.listSkills).toHaveBeenCalledTimes(1);
 });
 
+it('keeps the project recency floor following session activity once the client starts', async () => {
+  const h = await setup();
+  const { workspacesStore } = await import('../src/stores/workspaces');
+  const later = '2026-03-01T00:00:00.000Z';
+
+  h.sessionsStore().updateSession('b', (session) => ({ ...session, updatedAt: later }));
+  await nextTick();
+
+  expect(workspacesStore().workspaceRecencyFloor.ws1).toBe(Date.parse(later));
+});
+
 it('leaves the open chat when another client removes its project', async () => {
   const h = await setup();
   const { workspacesStore } = await import('../src/stores/workspaces');

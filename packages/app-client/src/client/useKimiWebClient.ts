@@ -123,6 +123,7 @@ import { useWorkspaceNavigation, type WorkspaceNavigation } from '../composables
 import { useWorkspaceLifecycle } from '../composables/useWorkspaceLifecycle';
 import { useWorkspaceViews } from '../composables/useWorkspaceViews';
 import { useFlatSessions } from '../composables/useFlatSessions';
+import { useWorkspaceRecency } from '../composables/useWorkspaceRecency';
 import { useSessionViews } from '../composables/useSessionViews';
 import { toastWithManage, useWorktreeManageDialogs } from '../composables/useWorktreeManageDialogs';
 import { persistComposerDraftSnapshot } from '../lib/composerDraftLifecycle';
@@ -224,7 +225,6 @@ import type {
   TodoView,
   UIQuestion,
   Workspace,
-  WorkspaceView,
 } from '@moonshot-ai/app-core/client/types';
 
 export type { ColorScheme, FontScale } from '@moonshot-ai/app-core/composables';
@@ -552,7 +552,15 @@ const {
 } = useWorkspaceTrustActions(t);
 const { loadWorkspaces, observeUnseenWorkspaces } = useWorkspaceLoader();
 const { browseFs, getFsHome, mkdirFs } = useDeviceFs();
-const { activeWorkspaceId, visibleWorkspace } = useWorkspaceViews();
+const {
+  activeWorkspaceId,
+  visibleWorkspace,
+  mergedWorkspaces,
+  workspacesView,
+  workspaceById,
+  visibleWorkspaceIds,
+} = useWorkspaceViews();
+const { reconcileOrder, observeWorkspaceRecency } = useWorkspaceRecency();
 const {
   sessionsForView,
   flatSessionsAll,
@@ -569,6 +577,7 @@ const {
 } = useFlatSessions();
 observeSessionMoves();
 observeUnseenWorkspaces();
+observeWorkspaceRecency();
 const {
   pinSession,
   unpinSession,
@@ -2418,7 +2427,7 @@ function chatHostId(sessionId = rawState.activeSessionId): string | undefined {
   const session = rawState.sessions.find((row) => row.id === sessionId);
   const workspaces = workspacesStore();
   const workspaceId = session === undefined ? activeWorkspaceId.value : workspaces.workspaceIdForSession(session);
-  return session?.hostId ?? (workspaceId === null ? undefined : workspaces.workspaceById.get(workspaceId)?.hostId);
+  return session?.hostId ?? (workspaceId === null ? undefined : workspaceById.value.get(workspaceId)?.hostId);
 }
 
 function gateVerdictInput(): ChatGateInput {
@@ -2781,7 +2790,6 @@ const changesByPath = computed<Record<string, string>>(() => {
   return { ...gs.entries };
 });
 
-const workspacesView = computed<WorkspaceView[]>(() => workspacesStore().workspacesView);
 
 
 const SESSION_MENTION_SEARCH_PAGE_SIZE = 50;
@@ -2882,14 +2890,14 @@ watch(
 watch(
   () =>
     [
-      workspacesStore().mergedWorkspaces.map((w) => w.id).join('\0'),
+      mergedWorkspaces.value.map((w) => w.id).join('\0'),
       rawState.loading,
       hostsStore().loaded && hostsStore().hosts.every((host) => host.status === 'ready'),
     ] as const,
   ([idsKey, loading, everyHostListed]) => {
     if (loading || !everyHostListed) return;
     const current = idsKey ? idsKey.split('\0') : [];
-    workspacesStore().reconcileOrder(current);
+    reconcileOrder(current);
   },
 );
 
@@ -3034,12 +3042,11 @@ const doneVisibleCount = ref(FLAT_SESSIONS_PAGE_SIZE);
 
 const doneSessionsAll = computed<Session[]>(() => {
   const _trackedClock = sessionViewsStore().sessionTimeClock;
-  const { visibleWorkspaceIds, workspaceById } = workspacesStore();
   return rawState.doneSessions
-    .filter((s) => visibleWorkspaceIds.has(workspaceIdForSession(s)))
+    .filter((s) => visibleWorkspaceIds.value.has(workspaceIdForSession(s)))
     .map((s) => {
       const workspaceId = workspaceIdForSession(s);
-      const ws = workspaceById.get(workspaceId);
+      const ws = workspaceById.value.get(workspaceId);
       const live = rawState.sessions.find((p) => p.id === s.id);
       const updatedAt =
         live !== undefined && new Date(live.updatedAt).getTime() > new Date(s.updatedAt).getTime()

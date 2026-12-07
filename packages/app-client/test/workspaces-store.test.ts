@@ -36,6 +36,7 @@ import { useWorkspaceActions } from '../src/composables/useWorkspaceActions';
 import { useWorkspaceLifecycle } from '../src/composables/useWorkspaceLifecycle';
 import { useWorkspaceNavigation } from '../src/composables/useWorkspaceNavigation';
 import { useWorkspaceViews } from '../src/composables/useWorkspaceViews';
+import { useWorkspaceRecency } from '../src/composables/useWorkspaceRecency';
 import { createWorkspaceNavigationStub } from '../src/testing/workspaceNavigation';
 import { hostsStore } from '../src/stores/hosts';
 import { sessionsStore } from '../src/stores/sessions';
@@ -44,6 +45,8 @@ import { SESSIONS_INITIAL_PAGE_SIZE, workspacesStore } from '../src/stores/works
 import type { SessionGroupsMapping } from '../src/stores/workspaces';
 
 const { loadWorkspaces, observeUnseenWorkspaces } = useWorkspaceLoader();
+const { mergedWorkspaces, workspacesView, workspaceById, visibleWorkspaceIds } = useWorkspaceViews();
+const { reconcileOrder, observeWorkspaceRecency } = useWorkspaceRecency();
 
 function makeWorkspace(id: string, root: string, extra?: Partial<AppWorkspace>): AppWorkspace {
   return {
@@ -125,13 +128,13 @@ describe('workspacesView ordering', () => {
         visibility: ['cli', 'vscode', 'acp', 'desktop'],
       }),
     ];
-    expect(store.workspacesView.map((w) => w.id)).toEqual(['wd_desktop', 'wd_legacy', 'wd_widened']);
-    expect(store.visibleWorkspaceIds.has('wd_cli')).toBe(false);
+    expect(workspacesView.value.map((w) => w.id)).toEqual(['wd_desktop', 'wd_legacy', 'wd_widened']);
+    expect(visibleWorkspaceIds.value.has('wd_cli')).toBe(false);
 
     setServerHostProfile('cli');
-    expect(store.workspacesView.map((w) => w.id)).toEqual(['wd_cli', 'wd_desktop', 'wd_legacy', 'wd_widened']);
-    expect(store.visibleWorkspaceIds.has('wd_cli')).toBe(true);
-    expect(store.visibleWorkspaceIds.has('wd_vscode')).toBe(false);
+    expect(workspacesView.value.map((w) => w.id)).toEqual(['wd_cli', 'wd_desktop', 'wd_legacy', 'wd_widened']);
+    expect(visibleWorkspaceIds.value.has('wd_cli')).toBe(true);
+    expect(visibleWorkspaceIds.value.has('wd_vscode')).toBe(false);
   });
 
   it('does not synthesize a ghost workspace from a hidden session opened directly by id', () => {
@@ -151,8 +154,8 @@ describe('workspacesView ordering', () => {
         visibility: ['cli'],
       },
     ]);
-    expect(store.workspacesView).toEqual([]);
-    expect(store.visibleWorkspaceIds.size).toBe(0);
+    expect(workspacesView.value).toEqual([]);
+    expect(visibleWorkspaceIds.value.size).toBe(0);
   });
 
   it('manual mode follows the persisted order, unplaced workspaces first', () => {
@@ -163,7 +166,7 @@ describe('workspacesView ordering', () => {
       makeWorkspace('a', '/a'),
     ];
     store.workspaceOrder = ['a', 'b'];
-    expect(store.workspacesView.map((w) => w.id)).toEqual(['c', 'a', 'b']);
+    expect(workspacesView.value.map((w) => w.id)).toEqual(['c', 'a', 'b']);
   });
 
   it('recent mode sorts by max(floor, last_opened_at), unknown last', () => {
@@ -175,21 +178,21 @@ describe('workspacesView ordering', () => {
     ];
     store.workspaceSortMode = 'recent';
     store.workspaceRecencyFloor = { a: Date.parse('2026-01-03T00:00:00.000Z') };
-    expect(store.workspacesView.map((w) => w.id)).toEqual(['a', 'b', 'c']);
+    expect(workspacesView.value.map((w) => w.id)).toEqual(['a', 'b', 'c']);
   });
 
   it('shortens the home prefix in shortPath once fsHome is known', () => {
     const store = workspacesStore();
     store.workspaces = [makeWorkspace('a', '/Users/x/code/app')];
     store.fsHome = '/Users/x';
-    expect(store.workspacesView[0]!.shortPath).toBe('~/code/app');
+    expect(workspacesView.value[0]!.shortPath).toBe('~/code/app');
   });
 
   it('keeps remote roots unshortened because the local home does not apply to them', () => {
     const store = workspacesStore();
     store.workspaces = [makeWorkspace('a', '/home/x/code/app', { hostId: 'devbox' })];
     store.fsHome = '/Users/x';
-    expect(store.workspacesView[0]!.shortPath).toBe('/home/x/code/app');
+    expect(workspacesView.value[0]!.shortPath).toBe('/home/x/code/app');
   });
 
   it('shortens a Windows home whichever separators it uses and shows local roots in native form', () => {
@@ -202,7 +205,7 @@ describe('workspacesView ordering', () => {
       makeWorkspace('other-drive', 'D:/work/app'),
     ];
     store.fsHome = 'C:\\Users\\me';
-    expect(Object.fromEntries(store.workspacesView.map((w) => [w.id, w.shortPath]))).toEqual({
+    expect(Object.fromEntries(workspacesView.value.map((w) => [w.id, w.shortPath]))).toEqual({
       slashed: '~\\code\\app',
       native: '~\\notes',
       home: '~',
@@ -215,7 +218,7 @@ describe('workspacesView ordering', () => {
     const store = workspacesStore();
     store.workspaces = [makeWorkspace('a', 'C:/Users/İlker/code')];
     store.fsHome = 'C:\\Users\\İlker';
-    expect(store.workspacesView[0]!.shortPath).toBe('~\\code');
+    expect(workspacesView.value[0]!.shortPath).toBe('~\\code');
   });
 
   it('shortens only paths inside a known POSIX home and guesses the home only before it is known', () => {
@@ -225,7 +228,7 @@ describe('workspacesView ordering', () => {
       makeWorkspace('sibling', '/Users/xy/app'),
       makeWorkspace('other-user', '/Users/y/app'),
     ];
-    const shortPaths = () => Object.fromEntries(store.workspacesView.map((w) => [w.id, w.shortPath]));
+    const shortPaths = () => Object.fromEntries(workspacesView.value.map((w) => [w.id, w.shortPath]));
     store.fsHome = '/Users/x/';
     expect(shortPaths()).toEqual({ inside: '~/code/app', sibling: '/Users/xy/app', 'other-user': '/Users/y/app' });
     store.fsHome = null;
@@ -236,7 +239,7 @@ describe('workspacesView ordering', () => {
     const store = workspacesStore();
     store.workspaces = [makeWorkspace('a', 'D:/work/app', { hostId: 'winbox' })];
     store.fsHome = 'D:\\work';
-    expect(store.workspacesView[0]!.shortPath).toBe('D:\\work\\app');
+    expect(workspacesView.value[0]!.shortPath).toBe('D:\\work\\app');
   });
 });
 
@@ -261,7 +264,7 @@ describe('ordering actions', () => {
     const store = workspacesStore();
     store.workspaceOrder = ['a', 'gone'];
     store.workspaceRecencyFloor = { a: 10, gone: 20 };
-    store.reconcileOrder(['new', 'a']);
+    reconcileOrder(['new', 'a']);
     expect(store.workspaceOrder).toEqual(['new', 'a']);
     expect(loadWorkspaceOrder()).toEqual(['new', 'a']);
     expect(store.workspaceRecencyFloor).toEqual({ a: 10 });
@@ -275,7 +278,7 @@ describe('ordering actions', () => {
       makeWorkspace('b', '/b', { lastOpenedAt: '2026-01-02T00:00:00.000Z' } as Partial<AppWorkspace>),
     ];
     store.workspaceRecencyFloor = { a: Date.parse('2026-01-03T00:00:00.000Z') };
-    store.reconcileOrder(['a', 'b']);
+    reconcileOrder(['a', 'b']);
     expect(store.workspaceOrder).toEqual(['a', 'b']);
   });
 });
@@ -503,9 +506,9 @@ describe('mergedWorkspaces wiring', () => {
     const store = workspacesStore();
     store.workspaces = [makeWorkspace('a', '/a')];
     sessionsStore().setSessions([makeSession('s1', '2026-01-01T00:00:00.000Z', { cwd: '/derived' })]);
-    expect(store.mergedWorkspaces.map((w) => w.id)).toEqual(['a', '/derived']);
+    expect(mergedWorkspaces.value.map((w) => w.id)).toEqual(['a', '/derived']);
     store.hiddenWorkspaceIds = ['/derived'];
-    expect(store.mergedWorkspaces.map((w) => w.id)).toEqual(['a']);
+    expect(mergedWorkspaces.value.map((w) => w.id)).toEqual(['a']);
   });
 
   it('workspaceIdForSession prefers the session workspaceId, then the registered root match', () => {
@@ -548,7 +551,7 @@ describe('projects seen only through their sessions', () => {
 
     await vi.waitFor(() => expect(store.workspaces.map((w) => w.id)).toEqual(['wd_seen', 'wd_known']));
 
-    expect(store.mergedWorkspaces.find((w) => w.id === 'wd_seen')).toMatchObject({ name: 'app', root: '/app', additionalDirs: ['/lib'] });
+    expect(mergedWorkspaces.value.find((w) => w.id === 'wd_seen')).toMatchObject({ name: 'app', root: '/app', additionalDirs: ['/lib'] });
     expect(listWorkspaces).toHaveBeenCalledOnce();
   });
 
@@ -574,7 +577,7 @@ describe('projects seen only through their sessions', () => {
 
     expect(listWorkspaces).toHaveBeenCalledOnce();
     expect(store.workspaces).toEqual([listed]);
-    expect(store.mergedWorkspaces.map((w) => w.id)).toEqual(['wd_known', 'wd_missing']);
+    expect(mergedWorkspaces.value.map((w) => w.id)).toEqual(['wd_known', 'wd_missing']);
   });
 
   it.each(['rejects', 'answers with nothing'])('keeps the known projects when the list request %s', async (outcome) => {
@@ -658,7 +661,7 @@ describe('removed projects', () => {
   }
 
   function shown(): string[] {
-    return workspacesStore().workspacesView.map((w) => w.id);
+    return workspacesView.value.map((w) => w.id);
   }
 
   let stopObservingUnseen: () => void = () => {};
@@ -810,6 +813,16 @@ describe('removed projects', () => {
 });
 
 describe('recency floor fold', () => {
+  let stopObservingRecency: () => void = () => {};
+
+  beforeEach(() => {
+    stopObservingRecency = observeWorkspaceRecency();
+  });
+
+  afterEach(() => {
+    stopObservingRecency();
+  });
+
   it('folds the pool max(updatedAt) per workspace and persists it', async () => {
     const store = workspacesStore();
     store.workspaces = [makeWorkspace('a', '/a')];
@@ -987,8 +1000,8 @@ describe('loadWorkspaces', () => {
 
     try {
       await loadWorkspaces();
-      expect(store.workspaceById.get('wm_remote')?.hostId).toBe('devbox');
-      expect(store.visibleWorkspaceIds.has('wm_remote')).toBe(false);
+      expect(workspaceById.value.get('wm_remote')?.hostId).toBe('devbox');
+      expect(visibleWorkspaceIds.value.has('wm_remote')).toBe(false);
       expect(openWorkspaceDraft('wm_remote')).toBe(false);
     } finally {
       hostsStore().byId = {};
@@ -1109,24 +1122,23 @@ describe('workspace navigation and lifecycle', () => {
   });
 
   it('re-evaluates empty implicit visibility on workspace lifecycle events', () => {
-    const store = workspacesStore();
     applyWorkspaceEvent({
       type: 'workspaceCreated',
       workspace: makeWorkspace('wd_empty', '/empty', { sessionCount: 0 }),
     });
-    expect(store.workspacesView).toEqual([]);
+    expect(workspacesView.value).toEqual([]);
 
     applyWorkspaceEvent({
       type: 'workspaceUpdated',
       workspace: makeWorkspace('wd_empty', '/empty', { sessionCount: 1 }),
     });
-    expect(store.workspacesView.map((workspace) => workspace.id)).toEqual(['wd_empty']);
+    expect(workspacesView.value.map((workspace) => workspace.id)).toEqual(['wd_empty']);
 
     applyWorkspaceEvent({
       type: 'workspaceUpdated',
       workspace: makeWorkspace('wd_empty', '/empty', { sessionCount: 0 }),
     });
-    expect(store.workspacesView).toEqual([]);
+    expect(workspacesView.value).toEqual([]);
   });
 
   it('applyWorkspaceEvent deleted migrates the active workspace and clears the session', () => {

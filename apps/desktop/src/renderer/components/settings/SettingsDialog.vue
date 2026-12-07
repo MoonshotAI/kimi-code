@@ -5,7 +5,7 @@ import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import type { AppSession } from '../../api/types';
 import { serverEndpointLabel } from '../../api/config';
 import { useDialogFocus } from '@moonshot-ai/app-components';
-import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
+import { useConfirmDialog, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
 import LanguageSwitcher from './LanguageSwitcher.vue';
 import { BrowserTabTitleSetting, FontSettingsPage, FontSettingsRow, GlobalAgentsMdSetting, useSettingsSubpage } from '@moonshot-ai/app-components';
 import type { FontTarget } from '@moonshot-ai/app-core/composables';
@@ -70,6 +70,7 @@ const { sidebarTabs } = useSidebarTabs();
 const { contextInspectorEnabled } = useContextInspector();
 
 const { turnFolding, setTurnFolding } = useTurnFolding();
+const { workspaceById } = useWorkspaceViews();
 const { activityRunFolding, setActivityRunFolding } = useActivityRunFolding();
 const { pasteImageAutoMention, setPasteImageAutoMention } = usePasteImageAutoMention();
 const { inlineSlashTrigger, setInlineSlashTrigger } = useInlineSlashTrigger();
@@ -801,7 +802,7 @@ function archiveWorkspaceOf(session: AppSession): { id: string; label: string; p
   const id = workspacesStore().workspaceIdForSession(session);
   const workspace = workspacesStore().workspaces.find((w) => w.id === id);
   if (workspace === undefined) return { id: workspaceRootKey(session.cwd), label: nativePath(session.cwd) };
-  const shortPath = workspacesStore().workspaceById.get(id)?.shortPath ?? nativePath(workspace.root);
+  const shortPath = workspaceById.value.get(id)?.shortPath ?? nativePath(workspace.root);
   return { id, label: workspace.name, path: hostsStore().workspacePathLabel({ shortPath, hostId: workspace.hostId }, t) };
 }
 

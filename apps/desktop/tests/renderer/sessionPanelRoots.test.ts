@@ -116,7 +116,7 @@ function mountHeader(): void {
 }
 
 function mountEmptyConversation(): void {
-  const { activeWorkspaceId, visibleWorkspace } = useWorkspaceViews();
+  const { activeWorkspaceId, visibleWorkspace, workspacesView } = useWorkspaceViews();
   const status = computed(() => ({
     cwd: sessionsStore().sessions.find((item) => item.id === sessionsStore().activeSessionId)?.cwd ?? '',
   }) as ConversationStatus);
@@ -137,7 +137,7 @@ function mountEmptyConversation(): void {
     loadingMoreMessages: ref(false),
     historyWindowState: ref({ startIndex: 0, totalCount: 0 }),
     sessionPlans: ref([]),
-    workspacesView: computed(() => workspacesStore().workspacesView),
+    workspacesView,
     activeWorkspaceId,
     draftEntry: ref('workspace'),
     draftEntryNonce: ref(0),

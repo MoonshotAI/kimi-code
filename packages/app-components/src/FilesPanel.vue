@@ -21,9 +21,9 @@ const client = useKimiWebClient();
 const sessionId = computed(() => client.activeSessionId.value || null);
 const workspace = computed(() => {
   const id = client.activeWorkspaceId.value;
-  return id === null ? undefined : workspacesStore().mergedWorkspaces.find((w) => w.id === id);
+  return id === null ? undefined : mergedWorkspaces.value.find((w) => w.id === id);
 });
-const { activePanelRoots } = useWorkspaceViews();
+const { activePanelRoots, mergedWorkspaces } = useWorkspaceViews();
 const cwd = computed(() => activePanelRoots.value.root);
 const registeredWorkspaceId = computed(() => {
   const id = client.activeWorkspaceId.value;

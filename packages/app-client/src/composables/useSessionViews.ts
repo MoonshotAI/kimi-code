@@ -21,9 +21,11 @@ import { promptStore } from '../stores/prompt';
 import { formatTime, sessionViewsStore } from '../stores/sessionViews';
 import { sessionsStore } from '../stores/sessions';
 import { SESSIONS_INITIAL_PAGE_SIZE, workspacesStore } from '../stores/workspaces';
+import { useWorkspaceViews } from './useWorkspaceViews';
 
 function createSessionViews() {
   const views = sessionViewsStore();
+  const { visibleWorkspaceIds, workspaceById, workspacesView } = useWorkspaceViews();
 
   const sessionById = computed<ReadonlyMap<string, AppSession>>(
     () => new Map(sessionsStore().sessions.map((session) => [session.id, session])),
@@ -72,12 +74,12 @@ function createSessionViews() {
   const attentionByWorkspace = computed<Record<string, number>>(() => {
     const out: Record<string, number> = {};
     const perSession = attentionBySession.value;
-    const { visibleWorkspaceIds, workspaceIdForSession } = workspacesStore();
+    const { workspaceIdForSession } = workspacesStore();
     for (const s of listedSessions.value) {
       const count = perSession[s.id] ?? 0;
       if (count <= 0) continue;
       const wid = workspaceIdForSession(s);
-      if (!visibleWorkspaceIds.has(wid)) continue;
+      if (!visibleWorkspaceIds.value.has(wid)) continue;
       out[wid] = (out[wid] ?? 0) + count;
     }
     return out;
@@ -85,13 +87,13 @@ function createSessionViews() {
 
   const sessionsForView = computed<Session[]>(() => {
     const _trackedClock = views.sessionTimeClock;
-    const { visibleWorkspaceIds, workspaceById, workspaceIdForSession } = workspacesStore();
+    const { workspaceIdForSession } = workspacesStore();
     return forViewRows(
       listedSessions.value
-        .filter((s) => !s.parentSessionId && visibleWorkspaceIds.has(workspaceIdForSession(s)))
+        .filter((s) => !s.parentSessionId && visibleWorkspaceIds.value.has(workspaceIdForSession(s)))
         .map((s) => ({
           ...baseRow(s),
-          ...placedRow(s, workspaceById, workspaceIdForSession),
+          ...placedRow(s, workspaceById.value, workspaceIdForSession),
           lastPrompt: s.lastPrompt,
         })),
     );
@@ -99,7 +101,7 @@ function createSessionViews() {
 
   const flatSessionsAll = computed<Session[]>(() => {
     const _trackedClock = views.sessionTimeClock;
-    const { visibleWorkspaceIds, workspaceById, workspaceIdForSession } = workspacesStore();
+    const { workspaceIdForSession } = workspacesStore();
     const pinnedSet = new Set(sessionsStore().pinnedSessionIds);
     const byUpdatedDesc = (a: AppSession, b: AppSession) =>
       new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
@@ -110,7 +112,7 @@ function createSessionViews() {
         s.parentSessionId ||
         s.archived ||
         pinnedSet.has(s.id) ||
-        !visibleWorkspaceIds.has(workspaceIdForSession(s))
+        !visibleWorkspaceIds.value.has(workspaceIdForSession(s))
       ) {
         continue;
       }
@@ -130,7 +132,7 @@ function createSessionViews() {
     return flatRows(
       rows.map((s) => ({
         ...baseRow(s),
-        ...placedRow(s, workspaceById, workspaceIdForSession),
+        ...placedRow(s, workspaceById.value, workspaceIdForSession),
         lastPrompt: s.lastPrompt,
         updatedAt: s.updatedAt,
         cwdLabel: s.cwd ? basename(s.cwd) : '-',
@@ -198,7 +200,7 @@ function createSessionViews() {
       list.push(view);
       byId.set(wid, list);
     }
-    return workspacesStore().workspacesView.map((w) => {
+    return workspacesView.value.map((w) => {
       const unavailable = hostsStore().unavailable(w.hostId);
       return {
         workspace: w,
@@ -230,16 +232,16 @@ function createSessionViews() {
 
   const pinnedSessions = computed<Session[]>(() => {
     const _trackedClock = views.sessionTimeClock;
-    const { visibleWorkspaceIds, workspaceById, workspaceIdForSession } = workspacesStore();
+    const { workspaceIdForSession } = workspacesStore();
     const candidates = listedSessions.value.filter(
       (s) =>
-        !s.parentSessionId && !s.archived && visibleWorkspaceIds.has(workspaceIdForSession(s)),
+        !s.parentSessionId && !s.archived && visibleWorkspaceIds.value.has(workspaceIdForSession(s)),
     );
     const pinned = partitionByPinned(candidates, sessionsStore().pinnedSessionIds).pinned;
     return pinnedRows(
       pinned.map((s) => ({
         ...baseRow(s),
-        ...placedRow(s, workspaceById, workspaceIdForSession),
+        ...placedRow(s, workspaceById.value, workspaceIdForSession),
         updatedAt: s.updatedAt,
         pinned: true,
         cwdLabel: s.cwd ? basename(s.cwd) : '-',
@@ -314,7 +316,7 @@ function createSessionViews() {
     doneSessions: AppSession[],
   ): Session[] {
     if (!workspaceId) return [];
-    const ws = workspacesStore().workspaceById.get(workspaceId);
+    const ws = workspaceById.value.get(workspaceId);
     if (hostsStore().unavailable(ws?.hostId)) return [];
     const toRow = (s: AppSession, doneAt?: string): Session => ({
       id: s.id,
