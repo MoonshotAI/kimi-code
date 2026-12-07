@@ -407,8 +407,6 @@ export default {
   serverAddress: '服务器地址',
   serverAddressHint: '当前连接的服务器地址',
   serverVersionHint: '当前连接服务的版本',
-  coreRef: '内置服务版本',
-  coreRefHint: '内置服务对应的核心仓分支与提交',
   copyServerVersion: '复制服务端版本',
   copyServerAddress: '复制服务器地址',
   copied: '已复制',
