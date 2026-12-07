@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 
@@ -44,11 +44,7 @@ export function runtimeEnvironmentCustomizationEnabled(version: string, isPackag
   return releaseChannelName(version, isPackaged) !== 'stable';
 }
 
-export function savedRuntimeEnvironmentFilePath(userDataDir: string = app.getPath('userData')): string {
-  return join(userDataDir, 'runtime-environment-saved.json');
-}
-
-export function legacyRuntimeEnvironmentFilePath(userDataDir: string = app.getPath('userData')): string {
+export function runtimeEnvironmentFilePath(userDataDir: string = app.getPath('userData')): string {
   return join(userDataDir, 'runtime-environment.json');
 }
 
@@ -250,26 +246,9 @@ export function areRuntimeEnvironmentOverridesEqual(
 }
 
 export function readRuntimeEnvironment(userDataDir: string = app.getPath('userData')): PersistedRuntimeEnvironment {
-  const savedFile = savedRuntimeEnvironmentFilePath(userDataDir);
+  let raw: string;
   try {
-    const raw = readFileSync(savedFile, 'utf8').replace(/^\uFEFF/, '');
-    return parsePersistedRuntimeEnvironment(JSON.parse(raw));
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-      if (error instanceof SyntaxError) {
-        throw new RuntimeEnvironmentValidationError({
-          code: 'invalid-json',
-          message: error.message,
-        });
-      }
-      throw error;
-    }
-  }
-
-  const legacyFile = legacyRuntimeEnvironmentFilePath(userDataDir);
-  let legacyRaw: string;
-  try {
-    legacyRaw = readFileSync(legacyFile, 'utf8').replace(/^\uFEFF/, '');
+    raw = readFileSync(runtimeEnvironmentFilePath(userDataDir), 'utf8').replace(/^\uFEFF/, '');
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
       return { enabled: false, overrides: {} };
@@ -277,7 +256,7 @@ export function readRuntimeEnvironment(userDataDir: string = app.getPath('userDa
     throw error;
   }
   try {
-    return parsePersistedRuntimeEnvironment(JSON.parse(legacyRaw));
+    return parsePersistedRuntimeEnvironment(JSON.parse(raw));
   } catch (error) {
     if (error instanceof SyntaxError) {
       throw new RuntimeEnvironmentValidationError({
@@ -296,29 +275,11 @@ let bootLoadError: string | undefined;
 export function writeRuntimeEnvironment(
   input: PersistedRuntimeEnvironment,
   userDataDir: string = app.getPath('userData'),
-  homeDir: string = homedir(),
 ): PersistedRuntimeEnvironment {
   const normalized = parsePersistedRuntimeEnvironment(input);
-  writeAtomicJsonSync(savedRuntimeEnvironmentFilePath(userDataDir), normalized);
-  const activeResolved = normalized.enabled ? resolveRuntimeEnvironmentOverrides(normalized.overrides, homeDir) : {};
-  writeAtomicJsonSync(legacyRuntimeEnvironmentFilePath(userDataDir), activeResolved);
+  writeAtomicJsonSync(runtimeEnvironmentFilePath(userDataDir), normalized);
   bootLoadError = undefined;
   return normalized;
-}
-
-export function syncLegacyRuntimeEnvironmentForBoot(
-  userDataDir: string = app.getPath('userData'),
-  homeDir: string = homedir(),
-): void {
-  if (!runtimeEnvironmentCustomizationEnabled(app.getVersion(), app.isPackaged)) return;
-  try {
-    const savedFile = savedRuntimeEnvironmentFilePath(userDataDir);
-    if (!existsSync(savedFile)) return;
-    const raw = readFileSync(savedFile, 'utf8').replace(/^\uFEFF/, '');
-    const parsed = parsePersistedRuntimeEnvironment(JSON.parse(raw));
-    const activeResolved = parsed.enabled ? resolveRuntimeEnvironmentOverrides(parsed.overrides, homeDir) : {};
-    writeAtomicJsonSync(legacyRuntimeEnvironmentFilePath(userDataDir), activeResolved);
-  } catch {}
 }
 
 function readStoredOriginalEnv(): OriginalEnvSnapshot | null {
@@ -397,9 +358,6 @@ export function applyRuntimeEnvironmentOverrides(
     const value = resolved[key];
     if (value !== undefined) process.env[key] = value;
   }
-  try {
-    writeAtomicJsonSync(legacyRuntimeEnvironmentFilePath(userDataDir), resolved);
-  } catch {}
 }
 
 export function logRuntimeEnvironmentBootIssue(logger: { error: (message: string) => void }): void {
@@ -433,12 +391,8 @@ export function getRuntimeEnvironmentState(userDataDir: string = app.getPath('us
     const message = error instanceof Error ? error.message : String(error);
     let rawJson: string | undefined;
     try {
-      rawJson = readFileSync(savedRuntimeEnvironmentFilePath(userDataDir), 'utf8');
-    } catch {
-      try {
-        rawJson = readFileSync(legacyRuntimeEnvironmentFilePath(userDataDir), 'utf8');
-      } catch {}
-    }
+      rawJson = readFileSync(runtimeEnvironmentFilePath(userDataDir), 'utf8');
+    } catch {}
     return {
       available: true,
       enabled: appliedEnabled,

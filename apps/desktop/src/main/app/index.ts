@@ -11,7 +11,6 @@ import { consumePendingStableImport } from '../release/stable-settings-import';
 import {
   applyRuntimeEnvironmentOverrides,
   logRuntimeEnvironmentBootIssue,
-  syncLegacyRuntimeEnvironmentForBoot,
 } from './runtime-environment';
 
 const DEV_RELAUNCH_EXIT_CODE = 75;
@@ -40,7 +39,6 @@ if (process.platform === 'win32' && process.argv.includes('--restore-lid-sleep-o
     .then(({ restorePowerSettingsForUninstall }) => restorePowerSettingsForUninstall())
     .catch(() => app.exit(1));
 } else {
-  syncLegacyRuntimeEnvironmentForBoot();
   if (!bootActivePrPreview()) {
     applyRuntimeEnvironmentOverrides();
     initMainLogging();

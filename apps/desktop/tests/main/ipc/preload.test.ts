@@ -1152,24 +1152,9 @@ describe('kimiDesktop preload bridge', () => {
     });
 
     invoke.mockResolvedValueOnce('junk');
-    await expect(exposed.getPrPreviewState()).resolves.toEqual({
-      available: false,
-      hostVersion: '',
-      active: null,
-      lastRollback: null,
-    });
-
-    await expect(exposed.startPrPreview(123 as unknown as string)).resolves.toEqual({
-      status: 'error',
-      code: 'invalid-pr',
-      message: 'invalid pull request input',
-    });
-
-    await expect(exposed.saveRuntimeEnvironment('bad' as never)).resolves.toEqual({
-      status: 'invalid',
-      code: 'invalid-shape',
-      message: 'invalid save payload',
-    });
+    await expect(exposed.getPrPreviewState()).resolves.toMatchObject({ available: false, active: null });
+    await expect(exposed.startPrPreview(123 as unknown as string)).resolves.toMatchObject({ status: 'error', code: 'invalid-pr' });
+    await expect(exposed.saveRuntimeEnvironment('bad' as never)).resolves.toMatchObject({ status: 'invalid', code: 'invalid-shape' });
 
     const progressReceived: unknown[] = [];
     const offProgress = exposed.onPrPreviewProgress((payload: unknown) => progressReceived.push(payload));

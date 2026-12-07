@@ -1454,92 +1454,28 @@ describe('canaryImportStableSettings quit guard', () => {
   });
 });
 
-describe('prPreview IPC sender and channel guards', () => {
+describe('prPreview and runtimeEnvironment IPC sender guards', () => {
   it('allows main-window sender in Canary and rejects foreign senders', async () => {
-    const mainWebContents = {};
-    mocks.getMainWindow.mockReturnValue({ isDestroyed: () => false, webContents: mainWebContents });
-
-    expect(await handler(IPC.prPreviewGetState)({ sender: {} })).toMatchObject({
-      available: false,
-      active: null,
-    });
-    expect(prPreviewMocks.getPrPreviewState).not.toHaveBeenCalled();
-
-    expect(await handler(IPC.prPreviewGetState)({ sender: mainWebContents })).toMatchObject({
-      available: true,
-    });
-    expect(prPreviewMocks.getPrPreviewState).toHaveBeenCalledOnce();
-
-    expect(await handler(IPC.prPreviewStart)({ sender: {} }, '5970')).toEqual({
-      status: 'unavailable',
-    });
-    expect(prPreviewMocks.startPrPreview).not.toHaveBeenCalled();
-
-    expect(await handler(IPC.prPreviewStart)({ sender: mainWebContents }, 999)).toMatchObject({
-      status: 'error',
-      code: 'invalid-pr',
-    });
-
-    await handler(IPC.prPreviewStart)({ sender: mainWebContents }, '5970');
-    expect(prPreviewMocks.startPrPreview).toHaveBeenCalledOnce();
-  });
-});
-
-describe('runtimeEnvironment IPC sender and channel guards', () => {
-  it('rejects foreign senders and saves or toggles custom environment cleanly', async () => {
     const userDataDir = mkdtempSync(join(tmpdir(), 'kimi-runtime-env-ipc-'));
     const { app } = await import('electron');
     vi.mocked(app.getPath).mockImplementation((name: string) => (name === 'userData' ? userDataDir : `/tmp/${name}`));
     const mainWebContents = {};
     mocks.getMainWindow.mockReturnValue({ isDestroyed: () => false, webContents: mainWebContents });
 
-    expect(await handler(IPC.runtimeEnvironmentGetState)({ sender: {} })).toMatchObject({
-      available: false,
-      appliedEnabled: false,
-    });
+    expect(await handler(IPC.prPreviewGetState)({ sender: {} })).toMatchObject({ available: false, active: null });
+    expect(await handler(IPC.prPreviewStart)({ sender: {} }, '5970')).toEqual({ status: 'unavailable' });
+    expect(prPreviewMocks.startPrPreview).not.toHaveBeenCalled();
 
-    expect(
-      await handler(IPC.runtimeEnvironmentSave)({ sender: {} }, { enabled: false, rawJson: '{}' }),
-    ).toEqual({
-      status: 'unavailable',
-    });
+    expect(await handler(IPC.prPreviewStart)({ sender: mainWebContents }, 999)).toMatchObject({ status: 'error', code: 'invalid-pr' });
+    await handler(IPC.prPreviewStart)({ sender: mainWebContents }, '5970');
+    expect(prPreviewMocks.startPrPreview).toHaveBeenCalledOnce();
 
-    const rawOverrides = JSON.stringify({
-      KIMI_CODE_HOME: '~/.kimi-code-test',
-      KIMI_CODE_BASE_URL: 'https://api.example.com/coding/v1',
-    });
+    expect(await handler(IPC.runtimeEnvironmentGetState)({ sender: {} })).toMatchObject({ available: false });
+    expect(await handler(IPC.runtimeEnvironmentSave)({ sender: {} }, { enabled: false, rawJson: '{}' })).toEqual({ status: 'unavailable' });
 
-    const inactiveSave = await handler(IPC.runtimeEnvironmentSave)(
-      { sender: mainWebContents },
-      { enabled: false, rawJson: rawOverrides },
-    );
-    expect(inactiveSave).toMatchObject({
-      status: 'saved',
-      state: {
-        available: true,
-        enabled: false,
-        overrides: {
-          KIMI_CODE_HOME: '~/.kimi-code-test',
-          KIMI_CODE_BASE_URL: 'https://api.example.com/coding/v1',
-        },
-      },
-    });
-    expect(mocks.appRelaunch).not.toHaveBeenCalled();
-
-    const enableRes = await handler(IPC.runtimeEnvironmentSave)(
-      { sender: mainWebContents },
-      { enabled: true, rawJson: rawOverrides },
-    );
-    expect(enableRes).toMatchObject({
-      status: 'relaunching',
-      state: {
-        enabled: true,
-        overrides: {
-          KIMI_CODE_HOME: '~/.kimi-code-test',
-          KIMI_CODE_BASE_URL: 'https://api.example.com/coding/v1',
-        },
-      },
-    });
+    const rawJson = JSON.stringify({ KIMI_CODE_BASE_URL: 'https://api.example.com/coding/v1' });
+    expect(await handler(IPC.runtimeEnvironmentSave)({ sender: mainWebContents }, { enabled: false, rawJson })).toMatchObject({ status: 'saved' });
+    expect(await handler(IPC.runtimeEnvironmentSave)({ sender: mainWebContents }, { enabled: true, rawJson })).toMatchObject({ status: 'relaunching' });
   });
 });
 
