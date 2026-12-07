@@ -3,6 +3,7 @@ import type { ThinkingLevel } from '@moonshot-ai/app-core/api';
 export interface ModelMenuDraft {
   readonly modelId: string;
   readonly effort?: ThinkingLevel;
+  readonly picked?: boolean;
 }
 
 interface ApplyModelMenuDraftOptions {
@@ -12,6 +13,7 @@ interface ApplyModelMenuDraftOptions {
   readonly getCurrentSessionId: () => string | null | undefined;
   readonly selectModel: (modelId: string) => Promise<void>;
   readonly setThinking: (effort: ThinkingLevel) => Promise<void>;
+  readonly saveSelection: (modelId: string) => Promise<boolean>;
 }
 
 export async function applyModelMenuDraft(
@@ -28,4 +30,5 @@ export async function applyModelMenuDraft(
     }
   }
   if (draft.effort !== undefined) await options.setThinking(draft.effort);
+  if (draft.picked === true) await options.saveSelection(draft.modelId);
 }

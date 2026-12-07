@@ -35,7 +35,7 @@ import {
   type SessionEnvironmentKind,
 } from '@moonshot-ai/app-core/lib';
 import { buildApprovalBlock } from '@moonshot-ai/app-core/client';
-import { ackThinkingPending, foldDaemonThinkingLevel } from '@moonshot-ai/app-core/lib';
+import { ackThinkingPending, foldDaemonThinkingLevel, thinkingLevelToConfig, thinkingLevelToPersist } from '@moonshot-ai/app-core/lib';
 import { permissionModeFromConfig } from '@moonshot-ai/app-core/lib';
 import { clearTurnFileHistorySession } from './turnFileHistory';
 import { ackSwarmPending, foldDaemonSwarmMode } from '@moonshot-ai/app-core/lib';
@@ -2371,7 +2371,6 @@ const sessionCost = computed<number>(() => {
 });
 
 const modelsReady = computed<boolean>(() => modelsStore().modelsReady);
-const defaultModel = computed<string | null>(() => modelsStore().defaultModel);
 const presetCatalogProviders = computed<AppCatalogProvider[]>(() => modelsStore().catalogProviders);
 const presetCatalogState = computed(() => modelsStore().catalogState);
 const managedProviderStatus = computed<string | null>(() => authStore().managedProviderStatus);
@@ -2450,12 +2449,23 @@ function beginModelSelect(sessionId: string | null | undefined): number {
   return modelSelectSequence;
 }
 
-async function applySelectModel(modelId: string): Promise<void> {
-  const hostId = chatHostId();
-  const switched = await modelProvider.setModel(modelId);
-  if (switched && hostId === undefined && modelId !== defaultModel.value) {
-    void configStore().updateConfig({ defaultModel: modelId });
+function saveModelSelection(modelId: string): Promise<boolean> {
+  if (chatHostId() !== undefined) return Promise.resolve(false);
+  const model = modelsStore().activeModels.find((m) => m.id === modelId);
+  const level = rawState.thinking;
+  const thinking =
+    model === undefined || level === undefined
+      ? undefined
+      : thinkingLevelToConfig(thinkingLevelToPersist(model, level));
+  const current = configStore().config;
+  if (
+    current?.defaultModel === modelId &&
+    (thinking === undefined ||
+      (current.thinking?.enabled === thinking.enabled && current.thinking?.effort === thinking.effort))
+  ) {
+    return Promise.resolve(false);
   }
+  return configStore().updateConfig(thinking === undefined ? { defaultModel: modelId } : { defaultModel: modelId, thinking });
 }
 
 function matchedModelSwitchRuleForActiveSession(
@@ -2501,12 +2511,12 @@ async function runModelSwitchAction(
       return;
     case 'continue':
       if (isSuperseded()) return;
-      await applySelectModel(modelId);
+      await modelProvider.setModel(modelId);
       return;
     case 'compact': {
       if (triggerSid === null || triggerSid === undefined) {
         if (isSuperseded()) return;
-        await applySelectModel(modelId);
+        await modelProvider.setModel(modelId);
         return;
       }
       const sid = triggerSid;
@@ -2535,7 +2545,7 @@ async function runModelSwitchAction(
           const session = rawState.sessions.find((s) => s.id === sid);
           if (session === undefined || session.model !== fromModel) return;
           if (rawState.activeSessionId === sid) {
-            await applySelectModel(modelId);
+            await modelProvider.setModel(modelId);
           } else {
             await modelProvider.setSessionModel(sid, modelId);
           }
@@ -2565,7 +2575,7 @@ async function selectModel(modelId: string): Promise<void> {
   }
   const matched = matchedModelSwitchRuleForActiveSession(modelId);
   if (matched === undefined) {
-    await applySelectModel(modelId);
+    await modelProvider.setModel(modelId);
     return;
   }
   const action = await modelSwitchConfirmStore().requestConfirm({
@@ -3992,6 +4002,7 @@ export function useKimiWebClient() {
     skillsLoaded,
     activateSkill: promptPipeline.activateSkill,
     selectModel,
+    saveModelSelection,
     setSessionModel: (sessionId: string, modelId: string, thinking?: ThinkingLevel) => {
       beginModelSelect(sessionId);
       return modelProvider.setSessionModel(sessionId, modelId, thinking);
