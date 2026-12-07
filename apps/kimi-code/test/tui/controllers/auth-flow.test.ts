@@ -872,6 +872,44 @@ describe('managed workspace state sync', () => {
     expect(authFlow.lastBusinessWorkspaceName()).toBe('Beta Studio');
   });
 
+  it('returns "Not set" as displayName when switching to an unnamed business workspace without a profile', async () => {
+    const { host } = makeHost({ defaultModel: 'k2' });
+    host.harness.auth['status'] = vi.fn(async () => ({
+      providers: [{ providerName: 'managed:kimi-code', hasToken: true }],
+    }));
+    host.harness.auth['getAccountProfile'] = vi.fn(async () => ({
+      kind: 'error' as const,
+      status: 502,
+      message: 'Failed to fetch profile: HTTP 502',
+    }));
+    host.harness.auth['switchWorkspace'] = vi.fn(async () => ({
+      providerName: 'managed:kimi-code',
+      ok: true as const,
+      target: { kind: 'business' as const, businessId: 'biz-2' },
+    }));
+
+    const authFlow = new AuthFlowController(host);
+    const switched = await authFlow.switchWorkspace(
+      { kind: 'business', businessId: 'biz-2' },
+      {
+        kind: 'business',
+        key: 'business:biz-2',
+        target: { kind: 'business', businessId: 'biz-2' },
+        businessId: 'biz-2',
+        name: '   ',
+        status: 'STATUS_ACTIVE',
+        kindLabel: 'Business workspace',
+        current: false,
+        disabled: false,
+        switchable: true,
+        roles: ['owner'],
+      },
+    );
+
+    expect(switched.displayName).toBe('Not set');
+    expect(authFlow.lastBusinessWorkspaceName()).toBeUndefined();
+  });
+
   it('clears lastBusinessWorkspaceName when background refresh sees no OAuth token', async () => {
     const { host, appState } = makeHost();
     const authFlow = new AuthFlowController(host);

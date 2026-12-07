@@ -223,6 +223,54 @@ describe('MobileSettingsSheet enterprise workspace behavior', () => {
     }
   });
 
+  it.each([
+    {
+      locale: 'zh' as const,
+      fallback: '未设置',
+      toastTitle: '当前身份已切换为「未设置」，后续用量计入对应空间',
+    },
+    {
+      locale: 'en' as const,
+      fallback: 'Not set',
+      toastTitle: 'Switched to Not set. Usage will be billed accordingly.',
+    },
+  ])(
+    'renders $fallback for unnamed business workspaces in $locale',
+    async ({ locale, fallback, toastTitle }) => {
+      const unnamed: ManagedWorkspace = {
+        ...businessWorkspace,
+        key: 'business:biz_unnamed',
+        businessId: 'biz_unnamed',
+        name: '   ',
+      };
+      mockManagedWorkspaces.value = [personalWorkspace, unnamed];
+      mockSwitchManagedWorkspace.mockResolvedValueOnce({ ok: true });
+
+      const { el } = mountMobileSettingsSheet(locale);
+      await nextTick();
+      await nextTick();
+
+      const rows = [...el.querySelectorAll<HTMLButtonElement>('.mobile-ws-row')];
+      expect(rows).toHaveLength(2);
+      expect(rows[0]?.querySelector('.srow-label')?.textContent).toBe('Alice');
+      expect(rows[1]?.querySelector('.srow-label')?.textContent).toBe(fallback);
+
+      rows[1]!.click();
+      await Promise.resolve();
+      await nextTick();
+
+      expect(mockSwitchManagedWorkspace).toHaveBeenCalledExactlyOnceWith(
+        { kind: 'business', businessId: 'biz_unnamed' },
+        '   ',
+      );
+      expect(mockToast).toHaveBeenCalledExactlyOnceWith({
+        variant: 'success',
+        position: 'bottom-right',
+        title: toastTitle,
+      });
+    },
+  );
+
   it('does not render the workspace section for a pure personal account', async () => {
     mockManagedWorkspaces.value = [personalWorkspace];
 
