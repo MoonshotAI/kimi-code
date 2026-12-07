@@ -112,6 +112,7 @@ const CREATED_WORKTREES = 'Created Worktrees';
 const DELETE_WORKTREE = 'Delete Worktree';
 const WORKTREES_LOADING = 'Loading Worktrees…';
 const WORKTREES_LOAD_FAILED = 'Couldn’t load Worktrees.';
+const WORKTREES_REFRESH = 'Refresh';
 const NO_UNCOMMITTED_FILES = /There are no uncommitted (?:files|or unpushed changes)\./;
 const UNRECOVERABLE = 'cannot be recovered after deletion.';
 const ALSO_DELETE_BRANCH = /^Also delete (?:the )?local branch/;
@@ -1395,15 +1396,13 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     const confirm = this.page.getByRole('dialog', { name: DELETE_WORKTREE, exact: true });
     try {
       const rows = settings.locator(WORKTREE_ROW);
-      let previous: string | undefined;
-      const listed = await this.wait(`the ${JSON.stringify(CREATED_WORKTREES)} list to finish loading`, async () => {
+      const refresh = settings.getByRole('button', { name: WORKTREES_REFRESH, exact: true });
+      await this.wait(`the ${JSON.stringify(WORKTREES_REFRESH)} button of the Worktrees settings`, async () => ((await refresh.isVisible()) && (await refresh.isEnabled()) ? true : undefined));
+      await this.press('deleteWorktree()', WORKTREES_REFRESH, refresh);
+      const listed = await this.wait(`the ${JSON.stringify(CREATED_WORKTREES)} list to finish refreshing`, async () => {
         if (await settings.getByText(WORKTREES_LOAD_FAILED, { exact: true }).isVisible()) return { kind: 'failed' as const };
-        if (!(await settings.getByRole('heading', { name: CREATED_WORKTREES, exact: true }).isVisible()) || (await settings.getByText(WORKTREES_LOADING, { exact: true }).isVisible())) return undefined;
-        const shown = await rows.allTextContents();
-        const reading = JSON.stringify(shown);
-        const settled = reading === previous;
-        previous = reading;
-        return settled ? { kind: 'listed' as const, shown } : undefined;
+        if (!(await settings.getByRole('heading', { name: CREATED_WORKTREES, exact: true }).isVisible()) || (await settings.getByText(WORKTREES_LOADING, { exact: true }).isVisible()) || !(await refresh.isEnabled())) return undefined;
+        return { kind: 'listed' as const, shown: await rows.allTextContents() };
       });
       if (listed.kind === 'failed') throw new Error(`deleteWorktree() saw the settings show ${JSON.stringify(WORKTREES_LOAD_FAILED)}.\n${await this.describe()}`);
       if (listed.shown.length !== 1) {
