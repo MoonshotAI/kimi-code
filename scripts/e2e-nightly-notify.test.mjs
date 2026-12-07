@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { failureCard, githubClient, jobReport, notify, readResults, send, signature, triageUser, unknownOutcomeCard } from './e2e-nightly-notify.mjs';
+import { failureCard, githubClient, jobReport, notify, readResults, send, signature, SUITES, triageUser, unknownOutcomeCard } from './e2e-nightly-notify.mjs';
 
 const run = {
   id: 42,
@@ -306,6 +306,30 @@ await test('still lists the failed jobs, and says the cases are missing, when do
     '**用例以外的错误**',
     '结果文件没读全，有些用例没有列出\n· 下载 e2e-results-* artifact 失败',
   ]);
+});
+
+await test('names the Windows unit suite, its run and its artifacts instead of E2E when told which suite failed', async () => {
+  const suite = SUITES['windows-unit'];
+  const posted = [];
+  const jobs = [job('windows-suite (3)', 'failure', [['Run tests', 'failure']], ['windows-latest']), job('windows', 'skipped'), notifyJob];
+  const red = { ...noHistory, run: async () => run, jobs: async () => jobs };
+  const missing = join(tmpdir(), 'e2e-nightly-notify-missing-folder');
+  assert.equal(await notify({ runId: '42', resultsDir: missing, resultsDownloadFailed: true, triage: 'triage-bot', suite, github: red, post: async card => posted.push(card) }), 'posted');
+  assert.equal(posted[0].header.title.content, '每晚 Windows 单元测试没通过 · 2026-11-27');
+  assert.deepEqual(texts(posted[0]), [
+    'main@d5263af02 · 定时运行',
+    '**没通过的作业（1 个）**',
+    '· windows-suite (3)：失败，在「Run tests」这一步\n另有 1 个作业被跳过，没有运行',
+    '**用例以外的错误**',
+    '结果文件没读全，有些用例没有列出\n· 下载 windows-unit-results-* artifact 失败',
+    '**上次全绿以来的提交**',
+    'main 上找不到更早的全绿每晚运行，列不出候选提交',
+    'hr',
+    '每片的 Vitest 结果在运行页的 Artifacts 里',
+    run.html_url,
+    `@triage-bot 看到这条消息后，请立刻打开这次 Windows 单元测试运行 [${run.html_url}](${run.html_url})，分析报错的根因是哪个 PR 引入的，然后 @ 提这个 PR 的人，让对方去修。`,
+  ]);
+  assert.equal(unknownOutcomeCard({ runUrl: run.html_url, reason: 'x', rehearsal: true, suite }).header.title.content, '【测试】每晚 Windows 单元测试：没能读到结果');
 });
 
 function rerunResults(platform, failures, policy = { repeats: 5, most: 3 }) {

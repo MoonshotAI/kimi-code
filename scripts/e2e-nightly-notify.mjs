@@ -14,6 +14,17 @@ const TRIAGE_NAME = /^[\p{L}\p{N}_.-]+$/u;
 
 const PLATFORMS = { linux: 'Linux', win32: 'Windows', darwin: 'macOS' };
 
+export const SUITES = {
+  e2e: { failed: '每晚 E2E 没通过', unknown: '每晚 E2E：没能读到结果', run: 'E2E 运行', artifacts: '每个面的报告和失败附件在运行页的 Artifacts 里', results: 'e2e-results-*' },
+  'windows-unit': {
+    failed: '每晚 Windows 单元测试没通过',
+    unknown: '每晚 Windows 单元测试：没能读到结果',
+    run: 'Windows 单元测试运行',
+    artifacts: '每片的 Vitest 结果在运行页的 Artifacts 里',
+    results: 'windows-unit-results-*',
+  },
+};
+
 const EVENTS = { schedule: '定时运行', workflow_dispatch: '手动运行', push: '合并后运行', pull_request: 'PR 上运行' };
 const REHEARSAL = '【测试】';
 const RUN_ID = /^\d+$/;
@@ -187,12 +198,12 @@ export function triageUser(value) {
   return value;
 }
 
-function triageRequest(user, url) {
+function triageRequest(user, url, suite) {
   return {
     tag: 'div',
     text: {
       tag: 'lark_md',
-      content: `@${triageUser(user)} 看到这条消息后，请立刻打开这次 E2E 运行 [${url}](${url})，分析报错的根因是哪个 PR 引入的，然后 @ 提这个 PR 的人，让对方去修。`,
+      content: `@${triageUser(user)} 看到这条消息后，请立刻打开这次 ${suite.run} [${url}](${url})，分析报错的根因是哪个 PR 引入的，然后 @ 提这个 PR 的人，让对方去修。`,
     },
   };
 }
@@ -201,7 +212,7 @@ function somethingFailed(jobs, results) {
   return jobReport(jobs).broken.length > 0 || groupedCases(results).length > 0;
 }
 
-export function failureCard({ run, jobs, results, triage, rehearsal = false, candidates }) {
+export function failureCard({ run, jobs, results, triage, rehearsal = false, candidates, suite = SUITES.e2e }) {
   if (!somethingFailed(jobs, results)) return undefined;
   const { broken, skipped } = jobReport(jobs);
   const groups = groupedCases(results);
@@ -221,13 +232,13 @@ export function failureCard({ run, jobs, results, triage, rehearsal = false, can
   if (range !== undefined) elements.push(...range.elements);
   elements.push(
     { tag: 'hr' },
-    { tag: 'note', elements: [{ tag: 'plain_text', content: '每个面的报告和失败附件在运行页的 Artifacts 里' }] },
+    { tag: 'note', elements: [{ tag: 'plain_text', content: suite.artifacts }] },
     { tag: 'action', actions: [button('查看这次运行', run.html_url, 'primary'), ...(range?.compare === undefined ? [] : [button('查看这些提交', range.compare)])] },
   );
-  if (triage !== undefined) elements.push(triageRequest(triage, run.html_url));
+  if (triage !== undefined) elements.push(triageRequest(triage, run.html_url, suite));
   return {
     config: { wide_screen_mode: true },
-    header: { template: 'red', title: { tag: 'plain_text', content: `${rehearsal ? REHEARSAL : ''}每晚 E2E 没通过 · ${beijingDate(run.run_started_at ?? run.created_at)}` } },
+    header: { template: 'red', title: { tag: 'plain_text', content: `${rehearsal ? REHEARSAL : ''}${suite.failed} · ${beijingDate(run.run_started_at ?? run.created_at)}` } },
     elements,
   };
 }
@@ -269,14 +280,14 @@ export function githubClient({ token, repo, apiUrl = 'https://api.github.com', f
   };
 }
 
-export function unknownOutcomeCard({ runUrl, reason, triage, rehearsal = false }) {
+export function unknownOutcomeCard({ runUrl, reason, triage, rehearsal = false, suite = SUITES.e2e }) {
   const elements = [
     plain(['通知作业没能读到这次运行的结果，不知道有没有作业没通过。', `原因：${shortened(reason)}`]),
     { tag: 'hr' },
     { tag: 'action', actions: [button('查看这次运行', runUrl, 'primary')] },
   ];
-  if (triage !== undefined) elements.push(triageRequest(triage, runUrl));
-  return { config: { wide_screen_mode: true }, header: { template: 'orange', title: { tag: 'plain_text', content: `${rehearsal ? REHEARSAL : ''}每晚 E2E：没能读到结果` } }, elements };
+  if (triage !== undefined) elements.push(triageRequest(triage, runUrl, suite));
+  return { config: { wide_screen_mode: true }, header: { template: 'orange', title: { tag: 'plain_text', content: `${rehearsal ? REHEARSAL : ''}${suite.unknown}` } }, elements };
 }
 
 function failedPlatformsNotOnPush(jobs) {
@@ -294,16 +305,16 @@ async function candidatesFor(github, run, jobs) {
   }
 }
 
-export async function notify({ runId, runUrl, resultsDir, resultsDownloadFailed = false, triage, rehearsal = false, github, post }) {
+export async function notify({ runId, runUrl, resultsDir, resultsDownloadFailed = false, triage, rehearsal = false, suite = SUITES.e2e, github, post }) {
   let card;
   try {
     const run = await github.run(runId);
     const jobs = await github.jobs(runId, run.run_attempt);
-    const results = [...readResults(resultsDir), ...(resultsDownloadFailed ? [{ unreadable: '下载 e2e-results-* artifact 失败' }] : [])];
+    const results = [...readResults(resultsDir), ...(resultsDownloadFailed ? [{ unreadable: `下载 ${suite.results} artifact 失败` }] : [])];
     if (!somethingFailed(jobs, results)) return 'passed';
-    card = failureCard({ run, jobs, results, triage, rehearsal, candidates: await candidatesFor(github, run, jobs) });
+    card = failureCard({ run, jobs, results, triage, rehearsal, candidates: await candidatesFor(github, run, jobs), suite });
   } catch (error) {
-    await post(unknownOutcomeCard({ runUrl, reason: error.message, triage, rehearsal }));
+    await post(unknownOutcomeCard({ runUrl, reason: error.message, triage, rehearsal, suite }));
     throw error;
   }
   await post(card);
@@ -314,6 +325,7 @@ async function main() {
   const { values } = parseArgs({
     options: {
       'results-dir': { type: 'string' },
+      suite: { type: 'string', default: 'e2e' },
       'run-id': { type: 'string' },
       repo: { type: 'string' },
       rehearsal: { type: 'boolean', default: false },
@@ -339,6 +351,7 @@ async function main() {
     .filter(([, value]) => value === undefined || value === '')
     .map(([name]) => name);
   if (missing.length > 0) throw new Error(`Missing ${missing.join(', ')}; the Feishu webhook, its signing secret and the user to mention are repository secrets`);
+  if (!Object.hasOwn(SUITES, values.suite)) throw new Error(`--suite must be one of ${Object.keys(SUITES).join(', ')}, got ${JSON.stringify(values.suite)}`);
   if (!RUN_ID.test(settings.GITHUB_RUN_ID)) throw new Error(`The run ID must be a number, got ${JSON.stringify(settings.GITHUB_RUN_ID)}`);
   if (!dryRun && !settings.FEISHU_E2E_WEBHOOK.startsWith('https://')) throw new Error('FEISHU_E2E_WEBHOOK must be an https:// address');
   const triageValue = settings.FEISHU_E2E_TRIAGE_USER ?? process.env.FEISHU_E2E_TRIAGE_USER;
@@ -350,7 +363,8 @@ async function main() {
   const runUrl = `${process.env.GITHUB_SERVER_URL ?? 'https://github.com'}/${settings.GITHUB_REPOSITORY}/actions/runs/${settings.GITHUB_RUN_ID}`;
   const rehearsal = values.rehearsal;
   const resultsDownloadFailed = values['results-download-failed'];
-  const outcome = await notify({ runId: settings.GITHUB_RUN_ID, runUrl, resultsDir: settings['--results-dir'], resultsDownloadFailed, triage, rehearsal, github, post });
+  const suite = SUITES[values.suite];
+  const outcome = await notify({ runId: settings.GITHUB_RUN_ID, runUrl, resultsDir: settings['--results-dir'], resultsDownloadFailed, triage, rehearsal, suite, github, post });
   if (outcome === 'passed') console.log(`Every job of run ${settings.GITHUB_RUN_ID} passed; nothing was sent to Feishu.`);
   else console.log(dryRun ? 'Printed the Feishu card above instead of sending it (--dry-run).' : 'Posted the failed jobs and cases to Feishu.');
 }

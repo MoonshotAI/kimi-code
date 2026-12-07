@@ -1,5 +1,9 @@
 name: desktop-ci
 
+# 每晚北京时间 03:07（cron `7 19 * * *`，UTC），错开 04:07 的 E2E 夜跑，在 main 上用 6 台 Windows runner 跑全量单测。
+# 有作业没通过时，notify 作业照 E2E 夜跑的做法，用 scripts/e2e-nightly-notify.mjs 往同一个飞书群发卡片：
+# 没通过的分片和用例、上次全绿的夜跑以来的提交，最后 @ 负责排查的人；全部通过不发。
+# 手动触发勾选 notify 也会发；填 notify_run_id 则不跑测试，直接针对那次运行发一张标题带「【测试】」的卡片。
 on:
   workflow_dispatch:
     inputs:
@@ -12,6 +16,16 @@ on:
         type: choice
         options: ['1', '2', '4', '6', '8']
         default: '6'
+      notify:
+        description: Post to Feishu if any Windows shard does not pass, as the nightly run does
+        type: boolean
+        default: false
+      notify_run_id:
+        description: Skip the tests and post a test card to Feishu about this earlier run (its run ID)
+        type: string
+        default: ''
+  schedule:
+    - cron: '7 19 * * *'
   pull_request:
     paths:
       - '.github/workflows/desktop-ci.yml'
@@ -22,8 +36,9 @@ on:
 permissions:
   contents: read
 
+# 每晚运行和试发卡片各用一个组，同一分支上的手动运行挤不掉它们。
 concurrency:
-  group: desktop-ci-${{ github.ref }}
+  group: desktop-ci-${{ github.ref }}-${{ (github.event_name == 'schedule' || inputs.notify_run_id != '') && github.run_id || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -51,16 +66,16 @@ jobs:
           apps/desktop/tests/main/server/embedded-server.test.ts apps/desktop/tests/main/server/windows-bash-runtime.test.ts
           apps/desktop/tests/main/terminal/manager.test.ts --testTimeout=30000
 
-  # 手动触发：不填 tests 时按 shards 把全量分到几台 Windows runner 上；填了就只跑这些文件。
-  # 每片把 Vitest 的 JSON 结果上传成 artifact，方便逐条比对失败。
+  # 每晚和手动触发：不填 tests 时按 shards（每晚是 6）把全量分到几台 Windows runner 上；填了就只跑这些文件。
+  # 每片把 Vitest 的 JSON 结果上传成 artifact，方便逐条比对失败；没通过的用例另写一份给飞书通知读。
   windows-suite:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name != 'pull_request' && inputs.notify_run_id == ''
     runs-on: windows-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(inputs.tests == '' && fromJSON('{"1":"[1]","2":"[1,2]","4":"[1,2,3,4]","6":"[1,2,3,4,5,6]","8":"[1,2,3,4,5,6,7,8]"}')[inputs.shards] || '[1]') }}
+        shard: ${{ fromJSON(inputs.tests == '' && fromJSON('{"1":"[1]","2":"[1,2]","4":"[1,2,3,4]","6":"[1,2,3,4,5,6]","8":"[1,2,3,4,5,6,7,8]"}')[inputs.shards || '6'] || '[1]') }}
     steps:
       - uses: actions/checkout@v6
 
@@ -79,11 +94,12 @@ jobs:
         env:
           TESTS: ${{ inputs.tests }}
           SHARD: ${{ matrix.shard }}
-          SHARDS: ${{ inputs.shards }}
+          SHARDS: ${{ strategy.job-total }}
           RESULT: .tmp/vitest-windows-${{ matrix.shard }}.json
+          NIGHTLY_RESULTS_FILE: .tmp/windows-unit-results-${{ matrix.shard }}.json
         run: |
           $targets = @(if ($env:TESTS) { -split $env:TESTS } else { "--shard=$env:SHARD/$env:SHARDS" })
-          pnpm test @targets --testTimeout=30000 --reporter=default --reporter=json "--outputFile.json=$env:RESULT"
+          pnpm test @targets --testTimeout=30000 --reporter=default --reporter=json --reporter=./scripts/vitest-nightly-results.mjs "--outputFile.json=$env:RESULT"
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
@@ -92,3 +108,49 @@ jobs:
           path: .tmp/vitest-windows-${{ matrix.shard }}.json
           if-no-files-found: warn
           retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: windows-unit-results-${{ matrix.shard }}
+          path: .tmp/windows-unit-results-${{ matrix.shard }}.json
+          if-no-files-found: warn
+          retention-days: 7
+
+  notify:
+    name: Notify Feishu about nightly failures
+    needs: windows-suite
+    if: ${{ always() && (github.event_name == 'schedule' || inputs.notify || inputs.notify_run_id != '') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: scripts
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+      - name: Download the failed cases each shard wrote
+        id: results
+        uses: actions/download-artifact@v8
+        with:
+          pattern: windows-unit-results-*
+          path: ${{ runner.temp }}/windows-unit-results
+          run-id: ${{ inputs.notify_run_id || github.run_id }}
+          github-token: ${{ inputs.notify_run_id != '' && github.token || '' }}
+      - name: Post the shards and cases that did not pass to Feishu
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FEISHU_E2E_WEBHOOK: ${{ secrets.FEISHU_E2E_WEBHOOK }}
+          FEISHU_E2E_SECRET: ${{ secrets.FEISHU_E2E_SECRET }}
+          FEISHU_E2E_TRIAGE_USER: ${{ secrets.FEISHU_E2E_TRIAGE_USER }}
+          NOTIFY_RUN_ID: ${{ inputs.notify_run_id }}
+          RESULTS_DOWNLOAD: ${{ steps.results.outcome }}
+        run: |
+          args=(--suite windows-unit --results-dir "$RUNNER_TEMP/windows-unit-results")
+          if [[ "$RESULTS_DOWNLOAD" != success ]]; then args+=(--results-download-failed); fi
+          if [[ -n "$NOTIFY_RUN_ID" ]]; then args+=(--run-id "$NOTIFY_RUN_ID" --rehearsal); fi
+          node scripts/e2e-nightly-notify.mjs "${args[@]}"
