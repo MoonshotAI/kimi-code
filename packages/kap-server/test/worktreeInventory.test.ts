@@ -7527,4 +7527,175 @@ describe('server-v2 worktree inventory', () => {
       expect(recentCalls()).toBe(2);
     },
   );
+
+  it.skipIf(process.platform === 'win32')(
+    'relists a TTL-cached locked worktree without a .git marker when its ancestor alias retargets',
+    async () => {
+      const { root, workspaceId } = await project('locked-no-marker-retarget');
+      const targetA = join(fixture.scratch, 'locked-no-marker-target-a');
+      const targetB = join(fixture.scratch, 'locked-no-marker-target-b');
+      const alias = join(fixture.scratch, 'locked-no-marker-alias');
+      await mkdir(targetA);
+      await mkdir(targetB);
+      const worktreeA = join(targetA, 'wt');
+      const worktreeB = join(targetB, 'wt');
+      gitOutput(root, 'worktree', 'add', '-q', '-b', 'locked-no-marker-wt', worktreeA);
+      gitOutput(root, 'worktree', 'lock', worktreeA);
+      await cp(worktreeA, worktreeB, { recursive: true });
+      await rm(join(worktreeA, '.git'));
+      await rm(join(worktreeB, '.git'));
+      await symlink(targetA, alias, 'dir');
+
+      const [entryName] = await readdir(join(root, '.git', 'worktrees'));
+      const gitdirPath = join(root, '.git', 'worktrees', entryName!, 'gitdir');
+      await writeFile(gitdirPath, `${join(alias, 'wt', '.git')}\n`);
+
+      const session = await fixture.server.core.accessor.get(ISessionManager).create({
+        workspaceId,
+        workDir: join(alias, 'wt'),
+        clientKind: 'desktop',
+      });
+      const { listWorktrees } = scopedWorktrees([workspaceId]);
+      const service = fixture.server.core.accessor.get(IWorktreeService);
+      const hostFs = fixture.server.core.accessor.get(IHostFileSystem);
+      const originalLstat = hostFs.lstat.bind(hostFs);
+      const coarseRoot = join(alias, 'wt');
+      const lstatSpy = vi.spyOn(hostFs, 'lstat').mockImplementation(async (path) => {
+        const info = await originalLstat(path);
+        return resolve(path) === resolve(coarseRoot) ? { ...info, ino: 0, mtimeMs: 0 } : info;
+      });
+      const listSpy = vi.spyOn(service, 'list');
+      const realNow = Date.now.bind(Date);
+      let offset = 830_000;
+      const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+      onTestFinished(() => {
+        clock.mockRestore();
+        lstatSpy.mockRestore();
+        listSpy.mockRestore();
+      });
+      const mine = async () => (await listWorktrees()).items.filter((item) => item.repo_root === root);
+      const repoCalls = () => listSpy.mock.calls.filter(([cwd]) => resolve(cwd) === resolve(root)).length;
+
+      const initial = await mine();
+      expect(initial.map((item) => item.path)).toEqual([worktreeA]);
+      expect(initial[0]?.sessions.map((ref) => ref.id)).toEqual([session.id]);
+      expect(repoCalls()).toBe(1);
+
+      offset = 830_500;
+      const cached = await mine();
+      expect(cached.map((item) => item.path)).toEqual([worktreeA]);
+      expect(repoCalls()).toBe(1);
+
+      await rm(alias);
+      await symlink(targetB, alias, 'dir');
+
+      offset = 831_000;
+      const retargeted = await mine();
+      expect(retargeted.map((item) => item.path)).toEqual([worktreeB]);
+      expect(retargeted[0]?.sessions.map((ref) => ref.id)).toEqual([session.id]);
+      expect(repoCalls()).toBe(2);
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'revalidates an expired in-flight session snapshot before sharing it with a concurrent request',
+    async () => {
+      const { root, workspaceId } = await project('session-alias-inflight-share');
+      const targetA1 = join(fixture.scratch, 'session-inflight-target-a1');
+      const targetA2 = join(fixture.scratch, 'session-inflight-target-a2');
+      const targetB = join(fixture.scratch, 'session-inflight-target-b');
+      const aliasA = join(fixture.scratch, 'session-inflight-alias-a');
+      const aliasB = join(fixture.scratch, 'session-inflight-alias-b');
+      await mkdir(targetA1);
+      await mkdir(targetA2);
+      await mkdir(targetB);
+      const worktreeA1 = join(targetA1, 'wt');
+      const worktreeA2 = join(targetA2, 'wt');
+      const worktreeB = join(targetB, 'wt');
+      gitOutput(root, 'worktree', 'add', '-q', '-b', 'session-inflight-a1', worktreeA1);
+      gitOutput(root, 'worktree', 'add', '-q', '-b', 'session-inflight-a2', worktreeA2);
+      gitOutput(root, 'worktree', 'add', '-q', '-b', 'session-inflight-b', worktreeB);
+      await symlink(targetA1, aliasA, 'dir');
+      await symlink(targetB, aliasB, 'dir');
+
+      const manager = fixture.server.core.accessor.get(ISessionManager);
+      const sessionA = await manager.create({
+        workspaceId,
+        workDir: join(aliasA, 'wt'),
+        clientKind: 'desktop',
+      });
+      const sessionB = await manager.create({
+        workspaceId,
+        workDir: join(aliasB, 'wt'),
+        clientKind: 'desktop',
+      });
+      const { listWorktrees } = scopedWorktrees([workspaceId]);
+      const sessionIndex = fixture.server.core.accessor.get(ISessionIndex);
+      const listRecentSpy = vi.spyOn(sessionIndex, 'listRecent');
+      const cwdA = resolve(aliasA, 'wt');
+      const cwdB = resolve(aliasB, 'wt');
+      let armed = false;
+      const firstAliasResolved = withResolvers();
+      const peerAliasHeld = withResolvers();
+      const releasePeerAlias = withResolvers();
+      const realNow = Date.now.bind(Date);
+      let offset = 840_000;
+      const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+      onTestFinished(() => {
+        armed = false;
+        fsRealpathHook.run = undefined;
+        releasePeerAlias.resolve();
+        clock.mockRestore();
+        listRecentSpy.mockRestore();
+      });
+      fsRealpathHook.run = async (path, next) => {
+        if (!armed) return next();
+        if (resolve(path) === cwdA) {
+          const resolved = await next();
+          firstAliasResolved.resolve();
+          return resolved;
+        }
+        if (resolve(path) === cwdB) {
+          peerAliasHeld.resolve();
+          await releasePeerAlias.promise;
+        }
+        return next();
+      };
+      const mine = async () =>
+        new Map(
+          (await listWorktrees()).items
+            .filter((item) => item.repo_root === root)
+            .map((item) => [item.path, item.sessions.map((ref) => ref.id)] as const),
+        );
+      const recentCalls = () =>
+        listRecentSpy.mock.calls.filter(([query]) => query?.includeArchived === true).length;
+
+      const initial = await mine();
+      expect(initial.get(worktreeA1)).toEqual([sessionA.id]);
+      expect(initial.get(worktreeA2)).toEqual([]);
+      expect(initial.get(worktreeB)).toEqual([sessionB.id]);
+      expect(recentCalls()).toBe(1);
+
+      armed = true;
+      offset = 842_500;
+      const first = mine();
+      first.catch(() => undefined);
+      await Promise.all([firstAliasResolved.promise, peerAliasHeld.promise]);
+      await rm(aliasA);
+      await symlink(targetA2, aliasA, 'dir');
+      armed = false;
+
+      offset = 842_600;
+      const second = mine();
+      second.catch(() => undefined);
+      releasePeerAlias.resolve();
+
+      await first;
+      const shared = await second;
+      expect(shared.get(worktreeA1)).toEqual([]);
+      expect(shared.get(worktreeA2)).toEqual([sessionA.id]);
+      expect(shared.get(worktreeB)).toEqual([sessionB.id]);
+      expect(recentCalls()).toBe(3);
+    },
+  );
 });

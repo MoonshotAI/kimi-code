@@ -91,6 +91,7 @@ interface CachedRepo {
   readonly worktreesStamp: string;
   readonly listing: WorktreeListing;
   readonly gitStamps: ReadonlyMap<string, string>;
+  readonly rootTrackedPaths: ReadonlySet<string>;
 }
 
 interface SnapshotRepo {
@@ -523,52 +524,79 @@ export class WorktreeInventory {
     return [controlDir, self, head, refs, packed, worktrees].join('|');
   }
 
-  private async worktreeMarkerStamp(path: string): Promise<string> {
+  private async worktreeMarkerStamp(path: string, trackRootWithoutGit = false): Promise<string> {
     const [root, git] = await Promise.all([
       this.fs.lstat(path).catch(() => undefined),
       this.fs.lstat(join(path, '.git')).catch(() => undefined),
     ]);
+    if (git === undefined && !trackRootWithoutGit) {
+      return `${root?.isSymbolicLink === true ? 'link' : '-'}:-:-`;
+    }
     const gitStamp =
       git === undefined
         ? '-'
         : git.isDirectory && git.isSymbolicLink !== true
           ? `dir:${git.ino ?? 0}`
           : `${git.ino ?? 0}:${git.mtimeMs ?? 0}:${git.size}`;
-    const resolved = git === undefined ? '-' : await this.fs.realpath(path).catch(() => '-');
-    return `${root?.isSymbolicLink === true ? 'link' : '-'}:${gitStamp}:${resolved}`;
+    const rootKind =
+      root === undefined ? 'missing' : root.isSymbolicLink === true ? 'link' : root.isDirectory ? 'dir' : 'file';
+    const resolved = root === undefined ? '-' : await this.fs.realpath(path).catch(() => '-');
+    return `${rootKind}:${gitStamp}:${resolved}`;
   }
 
-  private async markerStamps(paths: readonly string[]): Promise<ReadonlyMap<string, string>> {
+  private async markerStamps(
+    paths: readonly string[],
+    trackRoot?: (path: string) => boolean,
+  ): Promise<ReadonlyMap<string, string>> {
     const unique = [...new Set(paths)];
-    const stamps = await mapConcurrent(unique, REALPATH_CONCURRENCY, (path) => this.worktreeMarkerStamp(path));
+    const stamps = await mapConcurrent(unique, REALPATH_CONCURRENCY, (path) =>
+      this.worktreeMarkerStamp(path, trackRoot?.(path) ?? false),
+    );
     return new Map(unique.map((path, index) => [path, stamps[index]!]));
   }
 
-  private async worktreeGitStamps(listing: WorktreeListing): Promise<ReadonlyMap<string, string>> {
-    return this.markerStamps(listing.worktrees.map((worktree) => worktree.path));
+  private async worktreeGitStamps(
+    listing: WorktreeListing,
+    rootTrackedPaths: ReadonlySet<string>,
+  ): Promise<ReadonlyMap<string, string>> {
+    return this.markerStamps(
+      listing.worktrees.map((worktree) => worktree.path),
+      (path) => rootTrackedPaths.has(path),
+    );
   }
 
-  private async registeredWorktreeMarkers(controlDir: string): Promise<ReadonlyMap<string, string>> {
+  private async registeredWorktreeMarkers(
+    controlDir: string,
+  ): Promise<{ readonly stamps: ReadonlyMap<string, string>; readonly lockedPaths: ReadonlySet<string> }> {
     const worktreesDir = join(controlDir, 'worktrees');
     const entries = await this.fs.readdir(worktreesDir).catch(() => []);
     const names = entries.map((entry) => entry.name).toSorted();
-    const pointers = await mapConcurrent(names, REALPATH_CONCURRENCY, (name) =>
-      this.fs.readBytes(join(worktreesDir, name, 'gitdir'), GIT_POINTER_STAMP_BYTES).catch(() => undefined),
+    const registered = await mapConcurrent(names, REALPATH_CONCURRENCY, async (name) => {
+      const dir = join(worktreesDir, name);
+      const [bytes, locked] = await Promise.all([
+        this.fs.readBytes(join(dir, 'gitdir'), GIT_POINTER_STAMP_BYTES).catch(() => undefined),
+        this.statStamp(join(dir, 'locked')),
+      ]);
+      if (bytes === undefined) return undefined;
+      const dotGit = resolve(dir, Buffer.from(bytes).toString('utf8').trim());
+      return basename(dotGit) === '.git' ? { path: dirname(dotGit), locked: locked !== '-' } : undefined;
+    });
+    const present = registered.filter((item) => item !== undefined);
+    const lockedPaths = new Set(present.filter((item) => item.locked).map((item) => item.path));
+    const stamps = await this.markerStamps(
+      present.map((item) => item.path),
+      (path) => lockedPaths.has(path),
     );
-    const paths: string[] = [];
-    for (const [index, bytes] of pointers.entries()) {
-      if (bytes === undefined) continue;
-      const dotGit = resolve(join(worktreesDir, names[index]!), Buffer.from(bytes).toString('utf8').trim());
-      if (basename(dotGit) === '.git') paths.push(dirname(dotGit));
-    }
-    return this.markerStamps(paths);
+    return { stamps, lockedPaths };
   }
 
   private async worktreeMarkersStamp(cached: CachedRepo): Promise<string | undefined> {
     const paths = [...cached.gitStamps.keys()];
     const expected = [...cached.gitStamps.values()];
     const unchanged = await stableBatchUnchanged(expected, () =>
-      mapConcurrent(paths, REALPATH_CONCURRENCY, (path) => this.worktreeMarkerStamp(path)),
+      mapConcurrent(paths, REALPATH_CONCURRENCY, (path) =>
+        this.worktreeMarkerStamp(path, cached.rootTrackedPaths.has(path)),
+      ),
     );
     return unchanged ? JSON.stringify(expected) : undefined;
   }
@@ -951,7 +979,7 @@ export class WorktreeInventory {
         }
         for (const ref of candidates) {
           for (let attempt = 0; ; attempt += 1) {
-            const [stamp, worktreesStamp, before] = await Promise.all([
+            const [stamp, worktreesStamp, registered] = await Promise.all([
               this.repoStamp(ref.controlDir),
               this.worktreeRegistryStamp(ref.controlDir),
               this.registeredWorktreeMarkers(ref.controlDir),
@@ -962,18 +990,28 @@ export class WorktreeInventory {
               repoMismatch = true;
               break;
             }
-            const gitStamps = await this.worktreeGitStamps(listing);
-            const omitted = await this.markerStamps([...before.keys()].filter((path) => !gitStamps.has(path)));
+            const rootTrackedPaths = new Set(registered.lockedPaths);
+            for (const worktree of listing.worktrees) {
+              if (!worktree.missing) rootTrackedPaths.add(worktree.path);
+            }
+            const gitStamps = await this.worktreeGitStamps(listing, rootTrackedPaths);
+            const omitted = await this.markerStamps(
+              [...registered.stamps.keys()].filter((path) => !gitStamps.has(path)),
+              (path) => rootTrackedPaths.has(path),
+            );
             const afterWorktreesStamp = await this.worktreeRegistryStamp(ref.controlDir);
             const stable =
               afterWorktreesStamp === worktreesStamp &&
-              [...before].every(([path, marker]) => (gitStamps.get(path) ?? omitted.get(path)) === marker);
+              [...registered.stamps].every(
+                ([path, marker]) => (gitStamps.get(path) ?? omitted.get(path)) === marker,
+              );
             if (stable) {
               const next: CachedRepo = {
                 stamp,
                 worktreesStamp,
                 listing,
                 gitStamps: new Map([...gitStamps, ...omitted]),
+                rootTrackedPaths,
               };
               this.repoListings.set(ref.key, next);
               return { ref, listing, cached: next };
@@ -1154,33 +1192,42 @@ export class WorktreeInventory {
 
   private async sessionSnapshot(force = false, filter?: WorktreeVisibilityFilter): Promise<SessionIndexSnapshot> {
     const key = sessionFilterKey(filter);
-    const now = Date.now();
-    const cached = this.sessionCaches.get(key);
-    if (!force && cached !== undefined && cached.expiresAt > now) {
-      if (!(await this.sessionAliasesChanged(cached.value)) && this.sessionCaches.get(key) === cached) {
-        return cached.value;
-      }
-    }
-    const pending = this.sessionFlights.get(key);
-    if (force && pending !== undefined) {
-      await pending.catch(() => undefined);
-    }
-    const inFlight = this.sessionFlights.get(key);
-    if (inFlight !== undefined) return inFlight;
-    const flight = this.buildSessionSnapshot(filter)
-      .then((value) => {
-        if (this.sessionFlights.get(key) === flight) {
-          const finishedAt = Date.now();
-          pruneVisibilityCaches(this.sessionCaches, finishedAt);
-          this.sessionCaches.set(key, { expiresAt: finishedAt + INVENTORY_CACHE_TTL_MS, value });
+    for (let attempt = 0; ; attempt += 1) {
+      const cached = this.sessionCaches.get(key);
+      if (!force && cached !== undefined && cached.expiresAt > Date.now()) {
+        if (!(await this.sessionAliasesChanged(cached.value)) && this.sessionCaches.get(key) === cached) {
+          return cached.value;
         }
-        return value;
-      })
-      .finally(() => {
-        if (this.sessionFlights.get(key) === flight) this.sessionFlights.delete(key);
-      });
-    this.sessionFlights.set(key, flight);
-    return flight;
+      }
+      const pending = this.sessionFlights.get(key);
+      if (force && pending !== undefined) {
+        await pending.catch(() => undefined);
+      }
+      const inFlight = this.sessionFlights.get(key);
+      if (inFlight !== undefined) {
+        const snapshot = await inFlight;
+        if (attempt + 1 < LISTING_MARKER_ATTEMPTS && (await this.sessionAliasesChanged(snapshot))) {
+          if (this.sessionFlights.get(key) === inFlight) this.sessionFlights.delete(key);
+          if (this.sessionCaches.get(key)?.value === snapshot) this.sessionCaches.delete(key);
+          continue;
+        }
+        return snapshot;
+      }
+      const flight = this.buildSessionSnapshot(filter)
+        .then((value) => {
+          if (this.sessionFlights.get(key) === flight) {
+            const finishedAt = Date.now();
+            pruneVisibilityCaches(this.sessionCaches, finishedAt);
+            this.sessionCaches.set(key, { expiresAt: finishedAt + INVENTORY_CACHE_TTL_MS, value });
+          }
+          return value;
+        })
+        .finally(() => {
+          if (this.sessionFlights.get(key) === flight) this.sessionFlights.delete(key);
+        });
+      this.sessionFlights.set(key, flight);
+      return flight;
+    }
   }
 
   private async buildSessionSnapshot(filter?: WorktreeVisibilityFilter): Promise<SessionIndexSnapshot> {
