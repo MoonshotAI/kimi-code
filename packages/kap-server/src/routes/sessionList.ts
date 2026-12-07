@@ -676,7 +676,7 @@ export function registerSessionListAndBatchRoutes(
         [ErrorCode.PAGE_TOKEN_MISMATCH]: {},
       },
       description:
-        'Search sessions created by client_kinds (default: every importable kind) that are hidden from the target client, including archived ones, grouped by working directory on the server and paginated by cursor. q matches title, directory, or session id; session_id matches an exact session.',
+        'Search sessions created by client_kinds (default: every importable kind) that are hidden from the target client and have a prompt, including archived ones, grouped by working directory on the server and paginated by cursor. q matches title, directory, or session id; session_id matches an exact session.',
       tags: ['sessions'],
       operationId: 'listImportableSessions',
     },

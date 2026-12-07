@@ -163,6 +163,7 @@ async function seedMatrixSessions(
         version: 2,
         cwd: workDir,
         title: `${marker} session`,
+        lastPrompt: `${marker} prompt`,
         createdAt,
         updatedAt: createdAt,
         archived: false,

@@ -404,20 +404,23 @@ describe('FileSessionIndex (legacy)', () => {
     expect(await store.count({ workspaceIds: [workspaceId], visibility: 'cli' })).toBe(3);
   });
 
-  it('listByDirectory filters legacy candidates to un-widened top-level CLI sessions', async () => {
-    await seedSession('cli-active', { cwd: '/repo/cli', createdAt: 5, updatedAt: 50, clientKind: 'cli', visibility: ['cli'] });
-    await seedSession('cli-archived', { cwd: '/repo/cli', createdAt: 4, updatedAt: 40, archived: true, clientKind: 'cli', visibility: ['cli'] });
+  it('listByDirectory filters legacy candidates to un-widened top-level CLI sessions with a prompt', async () => {
+    await seedSession('cli-active', { cwd: '/repo/cli', createdAt: 5, updatedAt: 50, lastPrompt: 'p', clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('cli-archived', { cwd: '/repo/cli', createdAt: 4, updatedAt: 40, lastPrompt: 'p', archived: true, clientKind: 'cli', visibility: ['cli'] });
     await seedSession('cli-child', {
       cwd: '/repo/cli',
       createdAt: 3,
       updatedAt: 45,
+      lastPrompt: 'p',
       clientKind: 'cli',
       visibility: ['cli'],
       custom: { parent_session_id: 'cli-active', child_session_kind: 'child' },
     });
-    await seedSession('cli-widened', { cwd: '/repo/cli', createdAt: 2, updatedAt: 35, clientKind: 'cli', visibility: ['cli', 'desktop'] });
-    await seedSession('vscode', { cwd: '/repo/vsc', createdAt: 1, updatedAt: 30, clientKind: 'vscode', visibility: ['vscode'] });
-    await seedSession('legacy', { cwd: '/repo/legacy', createdAt: 1, updatedAt: 20 });
+    await seedSession('cli-widened', { cwd: '/repo/cli', createdAt: 2, updatedAt: 35, lastPrompt: 'p', clientKind: 'cli', visibility: ['cli', 'desktop'] });
+    await seedSession('cli-no-prompt', { cwd: '/repo/cli', createdAt: 2, updatedAt: 48, clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('cli-empty-prompt', { cwd: '/repo/cli', createdAt: 2, updatedAt: 47, lastPrompt: '', clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('vscode', { cwd: '/repo/vsc', createdAt: 1, updatedAt: 30, lastPrompt: 'p', clientKind: 'vscode', visibility: ['vscode'] });
+    await seedSession('legacy', { cwd: '/repo/legacy', createdAt: 1, updatedAt: 20, lastPrompt: 'p' });
     const store = build();
     const query = { includeArchived: true, clientKinds: ['cli'], target: 'desktop', limit: 10 } as const;
 
@@ -430,9 +433,9 @@ describe('FileSessionIndex (legacy)', () => {
   });
 
   it('listByDirectory groups, searches, and paginates without the read model', async () => {
-    await seedSession('a1', { cwd: '/repo/alpha', title: 'alpha one', updatedAt: 10, clientKind: 'cli', visibility: ['cli'] });
-    await seedSession('a2', { cwd: '/repo/alpha', title: 'alpha two', updatedAt: 30, clientKind: 'cli', visibility: ['cli'] });
-    await seedSession('b1', { cwd: '/repo/beta', title: 'beta one', updatedAt: 20, clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('a1', { cwd: '/repo/alpha', title: 'alpha one', lastPrompt: 'p', updatedAt: 10, clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('a2', { cwd: '/repo/alpha', title: 'alpha two', lastPrompt: 'p', updatedAt: 30, clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('b1', { cwd: '/repo/beta', title: 'beta one', lastPrompt: 'p', updatedAt: 20, clientKind: 'cli', visibility: ['cli'] });
     const store = build();
     const query = { includeArchived: true, clientKinds: ['cli'], target: 'desktop', limit: 2 } as const;
 
@@ -1192,19 +1195,22 @@ describe('FileSessionIndex (read model)', () => {
     expect(await store.count({ workspaceIds: [workspaceId], visibility: 'desktop' })).toBe(3);
   });
 
-  it('listByDirectory pushes candidate filters to SQLite and drops pending mirror widening immediately', async () => {
-    await seedSession('cli-active', { cwd: '/repo/cli', createdAt: 6, updatedAt: 60, clientKind: 'cli', visibility: ['cli'] });
-    await seedSession('cli-archived', { cwd: '/repo/cli', createdAt: 5, updatedAt: 50, archived: true, clientKind: 'cli', visibility: ['cli'] });
+  it('listByDirectory pushes candidate filters, including the prompt requirement, to SQLite and drops pending mirror widening immediately', async () => {
+    await seedSession('cli-active', { cwd: '/repo/cli', createdAt: 6, updatedAt: 60, lastPrompt: 'p', clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('cli-archived', { cwd: '/repo/cli', createdAt: 5, updatedAt: 50, lastPrompt: 'p', archived: true, clientKind: 'cli', visibility: ['cli'] });
     await seedSession('cli-child', {
       cwd: '/repo/cli',
       createdAt: 4,
       updatedAt: 55,
+      lastPrompt: 'p',
       clientKind: 'cli',
       visibility: ['cli'],
       custom: { parent_session_id: 'cli-active', child_session_kind: 'child' },
     });
-    await seedSession('vscode', { cwd: '/repo/vsc', createdAt: 3, updatedAt: 40, clientKind: 'vscode', visibility: ['vscode'] });
-    await seedSession('legacy', { cwd: '/repo/legacy', createdAt: 2, updatedAt: 30 });
+    await seedSession('cli-no-prompt', { cwd: '/repo/cli', createdAt: 4, updatedAt: 58, clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('cli-empty-prompt', { cwd: '/repo/cli', createdAt: 4, updatedAt: 57, lastPrompt: '', clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('vscode', { cwd: '/repo/vsc', createdAt: 3, updatedAt: 40, lastPrompt: 'p', clientKind: 'vscode', visibility: ['vscode'] });
+    await seedSession('legacy', { cwd: '/repo/legacy', createdAt: 2, updatedAt: 30, lastPrompt: 'p' });
     const store = build();
     await store.prepare();
     const query = { includeArchived: true, clientKinds: ['cli'], target: 'desktop', limit: 1 } as const;
@@ -1227,8 +1233,18 @@ describe('FileSessionIndex (read model)', () => {
         cwd: '/repo/cli',
         createdAt: 6,
         updatedAt: 60,
+        lastPrompt: 'p',
         clientKind: 'cli',
         visibility: ['cli', 'desktop'],
+      }),
+    );
+    mirror.record(
+      summary('cli-pending-no-prompt', {
+        cwd: '/repo/cli',
+        createdAt: 7,
+        updatedAt: 70,
+        clientKind: 'cli',
+        visibility: ['cli'],
       }),
     );
     expect(await candidateIds()).toEqual(['cli-archived']);
@@ -1240,7 +1256,7 @@ describe('FileSessionIndex (read model)', () => {
   });
 
   it('listByDirectory rejects an invalid cursor without degrading the read model', async () => {
-    await seedSession('a1', { cwd: '/repo/alpha', updatedAt: 10, clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('a1', { cwd: '/repo/alpha', updatedAt: 10, lastPrompt: 'p', clientKind: 'cli', visibility: ['cli'] });
     const store = build();
     await store.prepare();
     const query = { includeArchived: true, clientKinds: ['cli'], target: 'desktop', limit: 1 } as const;
@@ -1259,9 +1275,9 @@ describe('FileSessionIndex (read model)', () => {
   });
 
   it('listByDirectory groups and paginates via SQLite and merges pending mirror entries without duplicates', async () => {
-    await seedSession('a1', { cwd: '/repo/alpha', title: 'alpha one', updatedAt: 10, clientKind: 'cli', visibility: ['cli'] });
-    await seedSession('a2', { cwd: '/repo/alpha', title: 'alpha two', updatedAt: 30, clientKind: 'cli', visibility: ['cli'] });
-    await seedSession('b1', { cwd: '/repo/beta', title: 'beta one', updatedAt: 20, clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('a1', { cwd: '/repo/alpha', title: 'alpha one', lastPrompt: 'p', updatedAt: 10, clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('a2', { cwd: '/repo/alpha', title: 'alpha two', lastPrompt: 'p', updatedAt: 30, clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('b1', { cwd: '/repo/beta', title: 'beta one', lastPrompt: 'p', updatedAt: 20, clientKind: 'cli', visibility: ['cli'] });
     const store = build();
     await store.prepare();
     const query = { includeArchived: true, clientKinds: ['cli'], target: 'desktop', limit: 2 } as const;
@@ -1292,6 +1308,7 @@ describe('FileSessionIndex (read model)', () => {
       summary('a0-new', {
         cwd: '/repo/alpha',
         title: 'fresh pending',
+        lastPrompt: 'p',
         updatedAt: 40,
         clientKind: 'cli',
         visibility: ['cli'],

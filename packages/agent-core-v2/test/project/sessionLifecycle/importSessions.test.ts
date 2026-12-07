@@ -17,7 +17,7 @@ import { getLiveSessionById } from '#/app/sessionManager/sessionLookup';
 import { drainAppendLogRetirements } from '#/persistence/backends/node-fs/appendLogStore';
 import { drainQueryStoreDisposals } from '#/persistence/backends/sqlite/sqliteQueryStore';
 import { importSessionsBatch } from '#/project/sessionLifecycle/importSessions';
-import type { SessionMeta } from '#/session/sessionMetadata/sessionMetadata';
+import { ISessionMetadata, type SessionMeta } from '#/session/sessionMetadata/sessionMetadata';
 import { drainSessionMetadataWrites } from '#/session/sessionMetadata/sessionMetadataService';
 
 import { stubClientIdentity } from '../../app/bootstrap/stubs';
@@ -83,8 +83,10 @@ describe('importSessionsBatch', () => {
   it('imports a cold CLI session without materializing it, widening its project and preserving timestamps', async () => {
     const sessions = accessor.get(ISessionManager);
     await sessions.create({ workDir, sessionId: 'cli-cold', clientKind: 'cli' });
+    await getLiveSessionById(accessor, 'cli-cold')!.accessor.get(ISessionMetadata).applyPromptMetadata('fix the build', 'fix the build');
     await sessions.close('cli-cold');
     await accessor.get(ISessionIndexMirror).drain();
+    expect((await accessor.get(ISessionIndex).listByDirectory(importableQuery)).total).toBe(1);
     const before = await readDiskMeta('cli-cold');
     expect(getLiveSessionById(accessor, 'cli-cold')).toBeUndefined();
     expect(before.visibility).toEqual(['cli']);
