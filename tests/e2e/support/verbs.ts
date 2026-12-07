@@ -76,6 +76,10 @@ const ONLY_THE_TERMINAL_UI_PASTES_FROM_THE_CLIPBOARD = {
 const NO_FILE_PICKER_IN_THE_TERMINAL = 'The terminal UI has no file picker: it attaches only an image pasted from the clipboard, which pasteImage() covers.';
 const NO_PLUGINS_OVER_ACP =
   'kimi acp publishes no /plugins command and ACP has no request that installs, turns off or removes a plugin; an editor gets the plugins the user manages in the terminal UI or the app.';
+const ONLY_THE_APP_SHOWS_TURN_CHANGES =
+  'Only Desktop and Web put a card of the files a turn changed under its reply; the terminal UI and an ACP editor show each edit on its own tool call and no summary of the turn.';
+const ONLY_THE_APP_SHOWS_GIT_CHANGES =
+  'Only Desktop and Web have the Changes view of the working tree (Ctrl+Shift+G); the terminal UI and an ACP editor have no view of git changes.';
 const NO_ATTACHMENT_LIST = {
   tui: 'The terminal UI has no file picker and no list of attachments: a pasted image is a placeholder in the input text, and only the placeholders the text still holds go with the message.',
   acp: 'An editor builds the prompt itself and sends its attachments in the same session/prompt; the agent never sees an attachment the user adds and takes away before sending.',
@@ -134,6 +138,8 @@ export const VERBS = {
   background: { on: ['tui', 'desktop', 'web'], absentBecause: NO_BACKGROUNDING_OVER_ACP, checksInterface: false },
   expectTask: { on: ['tui', 'desktop', 'web'], absentBecause: TASK_LIST_OVER_ACP, checksInterface: true },
   expectComposerLayout: { on: ['desktop', 'web'], absentBecause: ONLY_THE_DOCK_HAS_WORK_PILLS, checksInterface: true },
+  expectTurnChanges: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_TURN_CHANGES, checksInterface: true },
+  expectGitChanges: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: true },
   stopTask: { on: ['tui', 'desktop', 'web'], absentBecause: NO_TASK_STOP_OVER_ACP, checksInterface: false },
   approve: { on: SURFACES, checksInterface: false },
   reject: { on: SURFACES, checksInterface: false },
@@ -365,6 +371,25 @@ export interface ChangedLines {
   readonly removed: readonly string[];
 }
 
+export interface FileChange {
+  readonly added?: readonly string[];
+  readonly removed?: readonly string[];
+}
+
+export type TurnChanges = Readonly<Record<string, FileChange>>;
+
+export type GitFileStatus = 'added' | 'modified' | 'deleted';
+
+export interface GitFileChange extends FileChange {
+  readonly status: GitFileStatus;
+}
+
+export type GitChanges = Readonly<Record<string, GitFileChange>>;
+
+export function changedLinesOf({ added, removed }: FileChange): ChangedLines {
+  return { added: added ?? [], removed: removed ?? [] };
+}
+
 interface CommandOrWriteApproval {
   readonly name: Exclude<ApprovalToolName, 'Edit'>;
   readonly target: string;
@@ -457,6 +482,8 @@ interface VerbSignatures {
   background(): Promise<void>;
   expectTask(expectation: TaskExpectation): Promise<void>;
   expectComposerLayout(): Promise<void>;
+  expectTurnChanges(files: TurnChanges): Promise<void>;
+  expectGitChanges(files: GitChanges): Promise<void>;
   stopTask(description: string): Promise<void>;
   approve(options?: ApproveOptions): Promise<void>;
   reject(): Promise<void>;

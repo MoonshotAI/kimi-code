@@ -39,6 +39,7 @@
 | [`approval/`](scenarios/approval/README.md) | 审批前看得到要做什么，批准、拒绝、停止的结果和用户选的一样，权限模式生效且保留 |
 | [`browser/`](scenarios/browser/README.md) | 用户接管后 agent 的下一步被拒绝，工作区外文件上传须经用户批准，拒绝时页面收不到文件 |
 | [`cache/`](scenarios/cache/README.md) | 用户操作之后，请求仍然延续 prompt 缓存前缀 |
+| [`changes/`](scenarios/changes/README.md) | 回复下的改动卡片和 Changes 视图列出的文件、每个文件的改动行和磁盘上一致，重启、撤销、提交之后跟着变 |
 | [`config/`](scenarios/config/README.md) | 用户配置在四个面上都生效，写错时不挡会话、看得到哪里错 |
 | [`conversation/`](scenarios/conversation/README.md) | 重启、压缩、撤销之后对话接得上，模型收到的上下文对 |
 | [`errors/`](scenarios/errors/README.md) | 模型服务出错时重试或明确失败，失败后能接着用 |

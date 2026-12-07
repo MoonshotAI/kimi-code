@@ -38,6 +38,7 @@ import { REBUILD_COVERAGE, rebuildCoverage, uncomparedRebuilds, type Rebuild } f
 import { CLOCK_TITLE, CONFIG_TITLE, DISK_TITLES, GIT_TITLE, MCP_TITLES, STEP_TITLES } from './steps';
 import {
   absenceReason,
+  changedLinesOf,
   StartupFailure,
   SURFACES,
   unavailableReason,
@@ -57,9 +58,12 @@ import {
   type Surface,
   type SurfaceDriver,
   type EditorMcpServer,
+  type FileChange,
+  type GitChanges,
   type SurfaceLaunch,
   type SurfacesOf,
   type ToolExpectation,
+  type TurnChanges,
   type Verb,
 } from './verbs';
 
@@ -340,12 +344,45 @@ function assertObjective(objective: string): void {
   }
 }
 
-function workspaceFileCheck(verb: 'mention' | 'attach' | 'pasteImage' | 'addAttachment' | 'removeAttachment'): (path: string) => void {
+function workspaceFileCheck(verb: 'mention' | 'attach' | 'pasteImage' | 'addAttachment' | 'removeAttachment' | 'expectTurnChanges' | 'expectGitChanges'): (path: string) => void {
   return (path) => {
     if (!/^[!-~]+$/.test(path) || workspaceKey(path) !== path || path.endsWith('/')) {
       throw new Error(`${verb}() takes a file as a normalized path relative to the workspace, without spaces, like "src/app.ts", got ${JSON.stringify(path)}`);
     }
   };
+}
+
+const MOST_FILES_ON_A_TURN_CARD = 3;
+
+function assertChangedFiles(verb: 'expectTurnChanges' | 'expectGitChanges', files: Readonly<Record<string, FileChange>>): void {
+  for (const [path, change] of Object.entries(files)) {
+    workspaceFileCheck(verb)(path);
+    const { added, removed } = changedLinesOf(change);
+    if (added.length + removed.length === 0) {
+      throw new Error(`${verb}() needs at least one added or removed line for each file, got none for ${JSON.stringify(path)}`);
+    }
+    for (const line of [...added, ...removed]) {
+      if (!/^[ -~]+$/.test(line) || line !== line.trim()) {
+        throw new Error(`${verb}() takes each changed line as one line of printable ASCII without surrounding spaces, got ${JSON.stringify(line)}`);
+      }
+    }
+  }
+}
+
+function assertTurnChanges(files: TurnChanges): void {
+  assertChangedFiles('expectTurnChanges', files);
+  if (Object.keys(files).length > MOST_FILES_ON_A_TURN_CARD) {
+    throw new Error(`expectTurnChanges() reads at most ${MOST_FILES_ON_A_TURN_CARD} files: the card lists that many and hides the rest behind a "more" button. Got ${JSON.stringify(Object.keys(files))}`);
+  }
+}
+
+function assertGitChanges(files: GitChanges): void {
+  assertChangedFiles('expectGitChanges', files);
+  for (const [path, change] of Object.entries(files)) {
+    const { added, removed } = changedLinesOf(change);
+    if (change.status === 'added' && removed.length > 0) throw new Error(`expectGitChanges() cannot show removed lines in the added file ${JSON.stringify(path)}`);
+    if (change.status === 'deleted' && added.length > 0) throw new Error(`expectGitChanges() cannot show added lines in the deleted file ${JSON.stringify(path)}`);
+  }
 }
 
 function imageFileCheck(verb: 'pasteImage' | 'addAttachment' | 'removeAttachment', action: string): (path: string) => void {
@@ -396,6 +433,8 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
   answer: lineCheck('answer'),
   answerOther: lineCheck('answerOther'),
   expectApproval: assertApprovalExpectation,
+  expectTurnChanges: assertTurnChanges,
+  expectGitChanges: assertGitChanges,
   expectError: lineCheck('expectError'),
   expectAbsent: lineCheck('expectAbsent'),
   openSession: promptCheck('openSession'),

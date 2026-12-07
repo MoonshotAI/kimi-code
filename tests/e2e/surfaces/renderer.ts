@@ -15,6 +15,7 @@ import {
   QUESTION_PENDING,
   waitOutcome,
   wantedOutput,
+  changedLinesOf,
   describeChanges,
   missingChanges,
   type ApprovalExpectation,
@@ -38,6 +39,10 @@ import {
   type ToolStatus,
   type CustomProvider,
   type FeedbackOptions,
+  type FileChange,
+  type GitChanges,
+  type GitFileStatus,
+  type TurnChanges,
 } from '../support/verbs';
 
 const REJECTION_NOTICE = 'was not run because the user rejected the approval request';
@@ -133,6 +138,23 @@ const PLUGIN_ENABLED = 'Enabled';
 const PLUGIN_MORE_ACTIONS = 'More actions';
 const UNINSTALL_PLUGIN = 'Uninstall';
 const UNINSTALL_PLUGIN_CONFIRM = 'Uninstall plugin';
+const TURN_FILES = '.turn-files';
+const TURN_FILES_TITLE = '.tf-title';
+const TURN_FILE = 'button.tf-file';
+const TURN_FILE_STATS = '.tf-add, .tf-del';
+const TURN_DIFF_TAB = 'Turn Diff';
+const CHANGES_TAB = 'Changes';
+const CHANGES_SHORTCUT = 'Control+Shift+G';
+const CHANGES_LIST_MODE = 'List';
+const CHANGES_COUNT = '.dv-change-count';
+const CHANGES_ROW = 'button.ch-row';
+const CHANGES_BADGE = '.badge';
+const CHANGES_PATH = '.fpath';
+const CHANGES_CLEAN = 'Working tree clean, no changes';
+const CHANGES_BACK = 'Back';
+const DIFF_SIGNS = '.hl-row .hl-sign';
+const DIFF_TEXTS = '.hl-row .hl-text';
+const GIT_BADGES: { readonly [S in GitFileStatus]: string } = { added: '+', modified: 'M', deleted: '−' };
 const ARCHIVED_TITLE = 'Archived sessions';
 const ARCHIVED_ROW = '.archive-row';
 const ARCHIVED_NAME = '.archive-name';
@@ -311,6 +333,59 @@ function cardShows(lines: readonly string[], { name, target }: ApprovalExpectati
 function cardChanges(lines: readonly string[]): ChangedLines {
   const changed = (sign: string): string[] => lines.flatMap((line, index) => (line === sign && index + 1 < lines.length ? [lines[index + 1] ?? ''] : []));
   return { added: changed('+'), removed: changed('-') };
+}
+
+interface TurnCardReading {
+  readonly title: string;
+  readonly files: readonly string[];
+}
+
+interface GitListReading {
+  readonly count: string;
+  readonly files: readonly string[];
+  readonly clean: boolean;
+}
+
+function changeStats(change: FileChange): string {
+  const { added, removed } = changedLinesOf(change);
+  return `${added.length > 0 ? `+${added.length}` : ''}${removed.length > 0 ? `−${removed.length}` : ''}`;
+}
+
+function wantedTurnCard(files: TurnChanges): TurnCardReading | null {
+  const entries = Object.entries(files);
+  if (entries.length === 0) return null;
+  return {
+    title: entries.length === 1 ? '1 file changed' : `${entries.length} files changed`,
+    files: entries.map(([path, change]) => `${path} ${changeStats(change)}`).toSorted(),
+  };
+}
+
+function describeTurnCard(reading: TurnCardReading | null): string {
+  return reading === null ? 'no file change card' : `a card titled ${JSON.stringify(reading.title)} listing ${JSON.stringify(reading.files)}`;
+}
+
+function wantedGitList(files: GitChanges): GitListReading {
+  const entries = Object.entries(files);
+  return {
+    count: entries.length === 1 ? '1 file' : `${entries.length} files`,
+    files: entries.map(([path, change]) => `${GIT_BADGES[change.status]} ${path}`).toSorted(),
+    clean: entries.length === 0,
+  };
+}
+
+function describeGitList(reading: GitListReading): string {
+  return reading.clean ? `${JSON.stringify(reading.count)} and ${JSON.stringify(CHANGES_CLEAN)}` : `${JSON.stringify(reading.count)} listing ${JSON.stringify(reading.files)}`;
+}
+
+function endingInPath(path: string): RegExp {
+  return new RegExp(`(?:^|[\\\\/])${path.split('/').map((part) => containing(part).source).join(String.raw`[\\/]`)}$`);
+}
+
+async function diffChanges(scope: Locator): Promise<ChangedLines> {
+  const signs = await scope.locator(DIFF_SIGNS).allTextContents();
+  const texts = await scope.locator(DIFF_TEXTS).allTextContents();
+  const signed = (sign: string): string[] => texts.filter((_, index) => signs[index] === sign);
+  return { added: signed('+'), removed: signed('-') };
 }
 
 function occurrences(texts: readonly string[], text: string): number {
@@ -664,6 +739,124 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       return { problem };
     });
     if (problem !== null) throw new Error(problem);
+  }
+
+  async expectTurnChanges(files: TurnChanges): Promise<void> {
+    const verb = 'expectTurnChanges()';
+    const wanted = wantedTurnCard(files);
+    let shown: TurnCardReading | null = null;
+    try {
+      await until(
+        `the newest file change card to show ${describeTurnCard(wanted)}`,
+        async () => {
+          shown = await this.turnCardReading();
+          return JSON.stringify(shown) === JSON.stringify(wanted) ? true : undefined;
+        },
+        { timeoutMs: TIMEOUTS.wait },
+      );
+    } catch (cause) {
+      if (!(cause instanceof WaitTimeoutError)) throw cause;
+      throw new Error(`${verb} wanted ${describeTurnCard(wanted)}, but the conversation shows ${describeTurnCard(shown)}.\n${await this.describe()}`, { cause });
+    }
+    if (wanted === null) return;
+    const card = this.conversation().locator(TURN_FILES).last();
+    const panel = this.page.getByRole('complementary', { name: DETAIL_PANEL });
+    const tab = panel.getByRole('tab', { name: TURN_DIFF_TAB, exact: true });
+    try {
+      for (const [path, change] of Object.entries(files)) {
+        await this.press(verb, path, card.getByRole('button', { name: path, exact: true }));
+        await this.expectDiff(verb, `the Turn Diff of ${JSON.stringify(path)}`, panel, path, change);
+      }
+    } finally {
+      if ((await tab.count()) > 0) await this.press(verb, CLOSE_TAB, this.panelTabClose(tab.first()));
+    }
+  }
+
+  async expectGitChanges(files: GitChanges): Promise<void> {
+    const verb = 'expectGitChanges()';
+    const panel = this.page.getByRole('complementary', { name: DETAIL_PANEL });
+    const tab = panel.getByRole('tab', { name: CHANGES_TAB, exact: true });
+    if ((await tab.count()) > 0) {
+      throw new Error(`${verb} opens the Changes view itself to make it read the working tree again, but a Changes tab is already open.\n${await this.describe()}`);
+    }
+    await this.focusComposer(verb);
+    await this.page.keyboard.press(CHANGES_SHORTCUT);
+    try {
+      await this.wait('the Changes tab to open', async () => ((await panel.getByRole('tab', { name: CHANGES_TAB, exact: true, selected: true }).count()) > 0 ? true : undefined));
+      const listMode = panel.getByRole('tab', { name: CHANGES_LIST_MODE, exact: true });
+      if ((await listMode.getAttribute('aria-selected', { timeout: TIMEOUTS.wait })) !== 'true') await this.press(verb, CHANGES_LIST_MODE, listMode);
+      const wanted = wantedGitList(files);
+      let shown: GitListReading | undefined;
+      try {
+        await until(
+          `the Changes view to show ${describeGitList(wanted)}`,
+          async () => {
+            shown = await this.gitListReading(panel);
+            return JSON.stringify(shown) === JSON.stringify(wanted) ? true : undefined;
+          },
+          { timeoutMs: TIMEOUTS.wait },
+        );
+      } catch (cause) {
+        if (!(cause instanceof WaitTimeoutError)) throw cause;
+        const reading = shown === undefined ? 'nothing' : describeGitList(shown);
+        throw new Error(`${verb} wanted the Changes view to show ${describeGitList(wanted)}, but it shows ${reading}.\n${await this.describe()}`, { cause });
+      }
+      for (const [path, change] of Object.entries(files)) {
+        await this.press(verb, path, panel.locator(CHANGES_ROW).filter({ has: this.page.getByText(path, { exact: true }) }));
+        await this.expectDiff(verb, `the Changes diff of ${JSON.stringify(path)}`, panel, path, change);
+        await this.press(verb, CHANGES_BACK, panel.getByRole('button', { name: CHANGES_BACK, exact: true }));
+        await this.wait('the Changes list to come back', async () => ((await panel.locator(CHANGES_ROW).count()) > 0 ? true : undefined));
+      }
+    } finally {
+      if ((await tab.count()) > 0) await this.press(verb, CLOSE_TAB, this.panelTabClose(tab.first()));
+    }
+  }
+
+  private async turnCardReading(): Promise<TurnCardReading | null> {
+    const cards = this.conversation().locator(TURN_FILES);
+    const count = await cards.count();
+    if (count === 0) return null;
+    const card = cards.nth(count - 1);
+    const title = squashed((await card.locator(TURN_FILES_TITLE).allTextContents()).join(''));
+    const files: string[] = [];
+    for (const row of await card.getByRole('listitem').all()) {
+      const [path] = await attributesOf(row.locator(TURN_FILE), 'aria-label');
+      files.push(`${path ?? '?'} ${(await row.locator(TURN_FILE_STATS).allTextContents()).join('')}`);
+    }
+    return { title, files: files.toSorted() };
+  }
+
+  private async gitListReading(panel: Locator): Promise<GitListReading> {
+    const files: string[] = [];
+    for (const row of await panel.locator(CHANGES_ROW).all()) {
+      const badge = (await row.locator(CHANGES_BADGE).allTextContents()).join('');
+      const path = (await row.locator(CHANGES_PATH).allTextContents()).join('');
+      files.push(`${badge} ${path}`);
+    }
+    return {
+      count: squashed((await panel.locator(CHANGES_COUNT).allTextContents()).join('')),
+      files: files.toSorted(),
+      clean: (await panel.getByText(CHANGES_CLEAN, { exact: true }).count()) > 0,
+    };
+  }
+
+  private async expectDiff(verb: string, label: string, panel: Locator, path: string, change: FileChange): Promise<void> {
+    const wanted = changedLinesOf(change);
+    let shown: ChangedLines = { added: [], removed: [] };
+    try {
+      await until(
+        `${label} to show its changed lines`,
+        async () => {
+          if ((await panel.getByText(endingInPath(path)).count()) === 0) return undefined;
+          shown = await diffChanges(panel);
+          return JSON.stringify(shown) === JSON.stringify(wanted) ? true : undefined;
+        },
+        { timeoutMs: TIMEOUTS.wait },
+      );
+    } catch (cause) {
+      if (!(cause instanceof WaitTimeoutError)) throw cause;
+      throw new Error(`${verb} opened ${label}, which shows:\n${describeChanges(shown)}\nbut wanted:\n${describeChanges(wanted)}\n${await this.describe()}`, { cause });
+    }
   }
 
   async background(): Promise<void> {
@@ -2222,9 +2415,13 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     await this.wait('the plan panel to close', async () => ((await close.count()) === 0 ? true : undefined));
   }
 
-  private async closeSideChat(panel: Locator, tab: Locator): Promise<void> {
+  private panelTabClose(tab: Locator): Locator {
     const closeTab = this.page.getByRole('button', { name: CLOSE_TAB, exact: true });
-    await this.press('btw()', CLOSE_TAB, tab.locator('xpath=ancestor::*').filter({ has: closeTab }).last().getByRole('button', { name: CLOSE_TAB, exact: true }));
+    return tab.locator('xpath=ancestor::*').filter({ has: closeTab }).last().getByRole('button', { name: CLOSE_TAB, exact: true });
+  }
+
+  private async closeSideChat(panel: Locator, tab: Locator): Promise<void> {
+    await this.press('btw()', CLOSE_TAB, this.panelTabClose(tab));
     const confirm = this.page.getByRole('dialog', { name: CLOSE_SIDE_CHAT_DIALOG, exact: true }).getByRole('button', { name: CLOSE_SIDE_CHAT, exact: true });
     const sideChats = panel.getByRole('tab', { name: SIDE_CHAT });
     const closed = await this.wait('the side chat to ask before closing, or to close', async () => {

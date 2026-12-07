@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import type { BrowserContext, Page } from '@playwright/test';
 
-import type { ApprovalExpectation, ApproveOptions, CustomProvider, Diagnostic, FeedbackOptions, Frame, GoalAction, GoalState, KimiAccount, PermissionMode, PlanModeState, ReopenState, SessionBadge, SurfaceDriver, TaskExpectation, ToolExpectation } from '../support/verbs';
+import type { ApprovalExpectation, ApproveOptions, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalState, KimiAccount, PermissionMode, PlanModeState, ReopenState, SessionBadge, SurfaceDriver, TaskExpectation, ToolExpectation, TurnChanges } from '../support/verbs';
 import { RendererSurface, WELCOME_DIALOG, type MenuPage } from './renderer';
 
 const TRUST_DIALOG = 'Trust this project';
@@ -303,6 +303,14 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   expectComposerLayout(): Promise<void> {
     return this.window().expectComposerLayout();
+  }
+
+  expectTurnChanges(files: TurnChanges): Promise<void> {
+    return this.window().expectTurnChanges(files);
+  }
+
+  expectGitChanges(files: GitChanges): Promise<void> {
+    return this.window().expectGitChanges(files);
   }
 
   compact(): Promise<void> {

@@ -1,4 +1,4 @@
-import { PERMISSION_MODE_NAMES, waitOutcome, wantedChanges, wantedOutput, type Actions, type ApprovalExpectation, type GoalAction, type GoalState, type SessionBadge, type WaitOutcome, type TaskStatus, type ToolExpectation, type ToolStatus, type Verb } from './verbs';
+import { changedLinesOf, PERMISSION_MODE_NAMES, waitOutcome, wantedChanges, wantedOutput, type Actions, type ApprovalExpectation, type FileChange, type GitFileStatus, type GoalAction, type GoalState, type SessionBadge, type WaitOutcome, type TaskStatus, type ToolExpectation, type ToolStatus, type Verb } from './verbs';
 
 const LONGEST_QUOTE = 60;
 
@@ -23,6 +23,14 @@ const GOAL_STATE_STEPS: { readonly [S in GoalState]: string } = {
 };
 
 const TASK_STATUS_WORDS: { readonly [S in TaskStatus]: string } = { running: '正在跑', done: '已完成', failed: '失败了', stopped: '已停止' };
+
+const GIT_STATUS_WORDS: { readonly [S in GitFileStatus]: string } = { added: '新增', modified: '修改', deleted: '删除' };
+
+function fileChangeWords(path: string, change: FileChange): string {
+  const { added, removed } = changedLinesOf(change);
+  const counts = [added.length > 0 ? `+${added.length}` : '', removed.length > 0 ? `−${removed.length}` : ''].filter((count) => count !== '');
+  return `${quote(path)}（${counts.join(' ')}）`;
+}
 
 export function quote(text: string): string {
   return `「${text.length > LONGEST_QUOTE ? `${text.slice(0, LONGEST_QUOTE)}…` : text}」`;
@@ -57,6 +65,14 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   background: () => '用户把正在跑的命令转到后台',
   expectTask: ({ description, status, output }) => `检查后台任务：${quote(description)}${TASK_STATUS_WORDS[status]}${output === undefined ? '' : `，输出里有${quote(output)}`}`,
   expectComposerLayout: () => '检查后台任务条下方的插话提示和输入框的间距',
+  expectTurnChanges: (files) =>
+    Object.keys(files).length === 0
+      ? '检查对话里没有改动文件的卡片'
+      : `检查最新一张改动文件卡片列出${Object.entries(files).map(([path, change]) => fileChangeWords(path, change)).join('、')}，逐个点开核对改动的行`,
+  expectGitChanges: (files) =>
+    Object.keys(files).length === 0
+      ? '用户打开 Changes 视图（Ctrl+Shift+G），检查工作区没有改动'
+      : `用户打开 Changes 视图（Ctrl+Shift+G），检查列出${Object.entries(files).map(([path, change]) => `${GIT_STATUS_WORDS[change.status]}${fileChangeWords(path, change)}`).join('、')}，逐个点开核对改动的行`,
   stopTask: (description) => `用户在任务列表里停掉${quote(description)}`,
   approve: (options) => (options?.for === 'session' ? '用户批准，本会话内同样的操作不再询问' : '用户批准'),
   reject: () => '用户拒绝',

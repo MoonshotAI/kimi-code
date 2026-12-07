@@ -14,7 +14,6 @@ const turnsTranscriptSpecs = [
   ...specsWithPrefix('transcript-', 'turn-'),
   'bash-background.spec.ts',
   'agents-subagents.spec.ts',
-  'files-turn-changes.spec.ts',
 ];
 
 const tieredSpecs = [
