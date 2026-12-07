@@ -269,8 +269,10 @@ export {
   buildManagedAccountProfile,
   fetchManagedAccountProfile,
   fetchManagedWorkspaces,
+  formatBusinessWorkspaceName,
   kimiCodeWorkspacesUrl,
   parseManagedWorkspacesPayload,
+  UNNAMED_BUSINESS_WORKSPACE_NAME,
 } from './managed-workspaces';
 export type {
   FetchManagedAccountProfileOk,
