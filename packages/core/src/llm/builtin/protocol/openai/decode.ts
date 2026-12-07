@@ -216,7 +216,6 @@ interface BufferedStreamToolCall {
   id?: string;
   arguments: string;
   emitted: boolean;
-  passthroughDirty: boolean;
   extras?: Record<string, unknown>;
   passthrough?: PassthroughFields;
 }
@@ -288,109 +287,52 @@ export function createDecoder(
   onReasoningKey?: (reasoningKey: string) => void,
 ): Decoder<RawChunk> {
   const bufferedToolCalls = new Map<number | string, BufferedStreamToolCall>();
-  const pendingIndexlessToolCalls: (BufferedStreamToolCall & { position: number })[] = [];
-  const openIndexlessPositions = new Set<number>();
-  let activeIndexlessToolCall: BufferedStreamToolCall | undefined;
   const seenIndexes = new Set<number | string>();
   let lastActiveIndex: number | string | undefined;
   let seenReasoningContent = false;
 
-  const flushActiveIndexlessPassthrough = (): void => {
-    if (activeIndexlessToolCall?.passthroughDirty !== true) return;
-    sink.onToolCallEnd(undefined, activeIndexlessToolCall.passthrough);
-    activeIndexlessToolCall.passthroughDirty = false;
-  };
-
   const closeActiveToolCall = (): void => {
-    openIndexlessPositions.clear();
-    flushActiveIndexlessPassthrough();
-    activeIndexlessToolCall = undefined;
     if (lastActiveIndex === undefined) return;
-    const buffered = bufferedToolCalls.get(lastActiveIndex);
-    if (buffered?.emitted === true) {
-      sink.onToolCallEnd(lastActiveIndex, buffered.passthroughDirty ? buffered.passthrough : undefined);
-      buffered.passthroughDirty = false;
+    if (bufferedToolCalls.get(lastActiveIndex)?.emitted === true) {
+      sink.onToolCallEnd(lastActiveIndex);
     }
     lastActiveIndex = undefined;
   };
 
-  const flushRemainingToolCalls = (): void => {
-    closeActiveToolCall();
-    for (const [index, buffered] of bufferedToolCalls) {
-      if (!buffered.emitted || !buffered.passthroughDirty) continue;
-      sink.onToolCallEnd(index, buffered.passthrough);
-      buffered.passthroughDirty = false;
-    }
-  };
-
   function convertStreamToolCall(
     toolCall: RawStreamToolCallDelta,
-    position: number,
   ): StreamedMessagePart[] {
     const passthrough = collectPassthrough(toolCall, TOOL_CALL_FIELDS, passthroughKey);
+    if ((toolCall.function === undefined || toolCall.function === null) && passthrough === undefined) {
+      return [];
+    }
+    const streamIndex = toolCall.index;
     const extras = toolCall.extras !== undefined && toolCall.extras !== null ? toolCall.extras : undefined;
     const functionName = toolCall.function?.name;
     const functionArguments = toolCall.function?.arguments;
     const hasConcreteName = typeof functionName === 'string' && functionName.length > 0;
     const hasArguments = typeof functionArguments === 'string' && functionArguments.length > 0;
 
-    if (toolCall.index === undefined) {
-      if (!hasConcreteName) {
-        if (openIndexlessPositions.has(position) && activeIndexlessToolCall !== undefined) {
-          if (passthrough !== undefined) {
-            activeIndexlessToolCall.passthrough = mergePassthrough(activeIndexlessToolCall.passthrough, passthrough);
-            activeIndexlessToolCall.passthroughDirty = true;
-          }
-          return hasArguments ? [{ type: 'tool_call_part', argumentsPart: functionArguments }] : [];
-        }
-        if (toolCall.id !== undefined || hasArguments || extras !== undefined || passthrough !== undefined) {
-          let pending = pendingIndexlessToolCalls.find((entry) => entry.position === position);
-          if (pending === undefined) {
-            pending = { position, arguments: '', emitted: false, passthroughDirty: false };
-            pendingIndexlessToolCalls.push(pending);
-          }
-          if (toolCall.id !== undefined) pending.id = toolCall.id;
-          if (hasArguments) pending.arguments += functionArguments;
-          if (extras !== undefined) pending.extras = { ...pending.extras, ...extras };
-          if (passthrough !== undefined) pending.passthrough = mergePassthrough(pending.passthrough, passthrough);
-        }
-        return [];
+    if (streamIndex === undefined) {
+      if (hasConcreteName) {
+        return [
+          {
+            type: 'function',
+            id: toolCall.id ?? randomUUID(),
+            name: functionName,
+            arguments: functionArguments ?? null,
+            extras,
+            ...(passthrough === undefined ? {} : { passthrough }),
+          },
+        ];
       }
-      flushActiveIndexlessPassthrough();
-      const pendingIndex = pendingIndexlessToolCalls.findIndex((entry) => entry.position === position);
-      const [pending] = pendingIndexlessToolCalls.splice(pendingIndex >= 0 ? pendingIndex : 0, 1);
-      const initialArguments =
-        pending !== undefined && pending.arguments.length > 0
-          ? pending.arguments + (functionArguments ?? '')
-          : (functionArguments ?? null);
-      const mergedPassthrough = mergePassthrough(pending?.passthrough, passthrough);
-      const mergedExtras = extras === undefined ? pending?.extras : { ...pending?.extras, ...extras };
-      activeIndexlessToolCall = {
-        arguments: '',
-        emitted: true,
-        passthroughDirty: false,
-        extras: mergedExtras,
-        passthrough: mergedPassthrough,
-      };
-      openIndexlessPositions.add(position);
-      return [
-        {
-          type: 'function',
-          id: toolCall.id ?? pending?.id ?? randomUUID(),
-          name: functionName,
-          arguments: initialArguments,
-          extras: mergedExtras,
-          ...(mergedPassthrough === undefined ? {} : { passthrough: mergedPassthrough }),
-        },
-      ];
+      if (hasArguments) {
+        return [{ type: 'tool_call_part', argumentsPart: functionArguments }];
+      }
+      return [];
     }
 
-    const streamIndex = toolCall.index;
-    const buffered = bufferedToolCalls.get(streamIndex) ?? {
-      arguments: '',
-      emitted: false,
-      passthroughDirty: false,
-    };
+    const buffered = bufferedToolCalls.get(streamIndex) ?? { arguments: '', emitted: false };
     if (toolCall.id !== undefined) {
       buffered.id = toolCall.id;
     }
@@ -399,7 +341,6 @@ export function createDecoder(
     }
     if (passthrough !== undefined) {
       buffered.passthrough = mergePassthrough(buffered.passthrough, passthrough);
-      buffered.passthroughDirty = true;
     }
     bufferedToolCalls.set(streamIndex, buffered);
     if (!buffered.emitted) {
@@ -410,7 +351,6 @@ export function createDecoder(
         return [];
       }
       buffered.emitted = true;
-      buffered.passthroughDirty = false;
       const initialArguments =
         buffered.arguments.length > 0
           ? buffered.arguments + (functionArguments ?? '')
@@ -470,7 +410,7 @@ export function createDecoder(
         for (const part of decodeContent(delta.content, passthroughKey)) {
           sink.onDelta(part);
         }
-        for (const [position, toolCall] of (delta.tool_calls ?? []).entries()) {
+        for (const toolCall of delta.tool_calls ?? []) {
           const streamIndex = toolCall.index;
           if (
             streamIndex !== undefined &&
@@ -481,18 +421,18 @@ export function createDecoder(
             seenIndexes.add(streamIndex);
             lastActiveIndex = streamIndex;
           }
-          for (const part of convertStreamToolCall(toolCall, position)) {
+          for (const part of convertStreamToolCall(toolCall)) {
             sink.onDelta(part);
           }
         }
       }
       const finishReason = chunk.choices?.[0]?.finish_reason;
       if (finishReason !== undefined && finishReason !== null) {
-        flushRemainingToolCalls();
+        closeActiveToolCall();
         sink.onFinish(normalizeFinishReason(finishReason));
       }
     },
-    end: flushRemainingToolCalls,
+    end: closeActiveToolCall,
   };
 }
 

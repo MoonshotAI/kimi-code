@@ -1,5 +1,4 @@
 import { resolveEndpoint } from '#/llm/endpoint';
-import type { PassthroughFields } from '#/llm/message';
 import { isAbortError, toLlmErrorMessage, toLlmSyntaxErrorMessage } from '#/llm/protocol/errors';
 import type { DecodeSink, LlmModule, ProtocolReply } from '#/llm/protocol/protocol';
 import { passthroughKey, type LlmRequest } from '#/llm/request';
@@ -23,7 +22,7 @@ export interface LlmGenerateFailure {
 export interface LlmGenerateControl {
   readonly signal: AbortSignal;
   readonly onEvent?: (event: LlmGenerateEvent) => void;
-  readonly onToolCallEnd?: (index?: number | string, passthrough?: PassthroughFields) => void;
+  readonly onToolCallEnd?: (index?: number | string) => void;
 }
 
 function moduleOf(request: LlmRequest): LlmModule {
@@ -152,9 +151,9 @@ function createEventSink(
       failure = { error: message };
       log.info({ error: message }, 'llm decoder failed');
     },
-    onToolCallEnd: (index, passthrough) => {
+    onToolCallEnd: (index) => {
       log.info({ index }, 'llm tool call ended');
-      onToolCallEnd?.(index, passthrough);
+      onToolCallEnd?.(index);
     },
     failure: () => failure,
   };

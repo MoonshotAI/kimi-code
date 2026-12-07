@@ -575,7 +575,7 @@ export function salvageInterruptedMessage(message: AssistantMessage): AssistantM
 
 export interface MessageAccumulator {
   push(part: StreamedMessagePart): { part: StreamedMessagePart; block: number | undefined };
-  toolCallEnd(index?: number | string, passthrough?: PassthroughFields): ToolCall | undefined;
+  toolCallEnd(index?: number | string): ToolCall | undefined;
   finish(): AssistantMessage;
 }
 
@@ -650,24 +650,16 @@ export function createMessageAccumulator(): MessageAccumulator {
       }
       return { part: pending, block: pendingBlock };
     },
-    toolCallEnd(index, passthrough) {
-      let completed: ToolCall | undefined;
+    toolCallEnd(index) {
       if (
-        pending !== null &&
-        isToolCall(pending) &&
-        (index === undefined || pending._streamIndex === index)
+        pending === null ||
+        !isToolCall(pending) ||
+        (index !== undefined && pending._streamIndex !== index)
       ) {
-        flush();
-        completed = message.toolCalls.at(-1);
-      } else if (index !== undefined) {
-        const arrayIndex = toolCallIndexMap.get(index);
-        completed = arrayIndex === undefined ? undefined : message.toolCalls[arrayIndex];
+        return undefined;
       }
-      if (completed === undefined) return undefined;
-      if (passthrough !== undefined) {
-        completed.passthrough = mergePassthrough(completed.passthrough, passthrough);
-      }
-      return completed;
+      flush();
+      return message.toolCalls.at(-1);
     },
     finish(): AssistantMessage {
       flush();

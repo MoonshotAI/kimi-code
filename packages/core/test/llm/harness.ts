@@ -8,7 +8,6 @@ import {
   createUserMessage,
   type AssistantMessage,
   type Message,
-  type PassthroughFields,
   type StreamedMessagePart,
 } from '#/llm/message';
 import type { LlmPolicy } from '#/llm/policy/policy';
@@ -182,7 +181,7 @@ export type DecodedEvent =
   | { readonly type: 'messageId'; readonly messageId: string }
   | { readonly type: 'usage'; readonly usage: Partial<TokenUsage> }
   | { readonly type: 'error'; readonly error: LlmRemoteErrorMessage }
-  | { readonly type: 'toolCallEnd'; readonly index?: number | string; readonly passthrough?: PassthroughFields };
+  | { readonly type: 'toolCallEnd'; readonly index?: number | string };
 
 export interface DecodeFixture<TOptions, TResponse, TChunk> {
   readonly name: string;
@@ -237,11 +236,7 @@ function decodeChunks<TOptions, TRequest, TResponse, TChunk, TClient>(
     onMessageId: (messageId) => events.push({ type: 'messageId', messageId }),
     onUsage: (usage) => events.push({ type: 'usage', usage }),
     onError: (error) => events.push({ type: 'error', error }),
-    onToolCallEnd: (index, passthrough) => events.push({
-      type: 'toolCallEnd',
-      index,
-      ...(passthrough === undefined ? {} : { passthrough }),
-    }),
+    onToolCallEnd: (index) => events.push({ type: 'toolCallEnd', index }),
   };
   const decoder = protocol.decoder(module, sink);
   for (const chunk of chunks) decoder.push(chunk);

@@ -244,8 +244,8 @@ export async function runAttempt(
     const result = await generate(request, {
       signal,
       onEvent: handle,
-      onToolCallEnd: (index, passthrough) => {
-        const toolCall = inner.toolCallEnd(index, passthrough);
+      onToolCallEnd: (index) => {
+        const toolCall = inner.toolCallEnd(index);
         if (toolCall !== undefined) {
           if (index !== undefined) toolCallIndexes.set(toolCall.id, index);
           emitToolCallEnd(toolCall, index);

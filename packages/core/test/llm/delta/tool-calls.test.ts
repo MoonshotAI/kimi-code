@@ -90,24 +90,31 @@ describe('OpenAI passthrough fields', () => {
     },
   ];
 
-  it('preserves late passthrough fields across interleaved tool-call deltas without extra part events', async () => {
+  it('preserves passthrough fields from single-chunk parallel tool calls', async () => {
     const key = `${server().url}/v1#test-model`;
     server().llm.on({ predicate: () => true }, rawMockResponse('openai-chat', {
       sse: {
         events: [
           openAIChunk({
-            tool_calls: [{ index: 0, id: 'call_1', function: { name: 'first', arguments: '{}' } }],
+            role: 'assistant',
+            tool_calls: [{
+              index: 0,
+              id: 'call_1',
+              type: 'function',
+              function: { name: 'first', arguments: '{"city":"Paris"}' },
+              extra_content: { google: { thought_signature: 'sig-1' } },
+            }],
           }),
           openAIChunk({
-            tool_calls: [{ index: 1, id: 'call_2', function: { name: 'second', arguments: '{}' } }],
+            role: 'assistant',
+            tool_calls: [{
+              index: 1,
+              id: 'call_2',
+              type: 'function',
+              function: { name: 'second', arguments: '{"city":"Tokyo"}' },
+            }],
           }),
-          openAIChunk({
-            tool_calls: [{ index: 0, extra_content: { google: { thought_signature: 'sig-1' } } }],
-          }),
-          openAIChunk({
-            tool_calls: [{ index: 1, extra_content: { google: { thought_signature: 'sig-2' } } }],
-          }),
-          openAIChunk({}, { finishReason: 'tool_calls' }),
+          openAIChunk({ content: '', role: 'assistant' }, { finishReason: 'tool_calls' }),
         ],
       },
     }));
@@ -119,7 +126,7 @@ describe('OpenAI passthrough fields', () => {
     const message = doneOutcome(result.outcome).message;
     expect(message.toolCalls.map((call) => call.passthrough)).toEqual([
       { [key]: { extra_content: { google: { thought_signature: 'sig-1' } } } },
-      { [key]: { extra_content: { google: { thought_signature: 'sig-2' } } } },
+      undefined,
     ]);
     expect(result.events.filter((event) => event.type === 'llm.delta.part').map((event) => event.part.type)).toEqual([
       'function',
@@ -131,30 +138,21 @@ describe('OpenAI passthrough fields', () => {
     ]);
   });
 
-  it('keeps indexless passthrough metadata on its own slot before and after function names', async () => {
+  it('preserves passthrough fields from single-chunk indexless tool calls', async () => {
     const key = `${server().url}/v1#test-model`;
     server().llm.on({ predicate: () => true }, rawMockResponse('openai-chat', {
       sse: {
         events: [
           openAIChunk({
-            tool_calls: [
-              { extra_content: { google: { thought_signature: 'sig-1' } } },
-              { id: 'call_2', extra_content: { google: { thought_signature: 'sig-2' } } },
-            ],
+            role: 'assistant',
+            tool_calls: [{
+              id: 'call_no_index',
+              type: 'function',
+              function: { name: 'first', arguments: '{}' },
+              extra_content: { google: { thought_signature: 'sig-no-index' } },
+            }],
           }),
-          openAIChunk({
-            tool_calls: [
-              { id: 'call_1', function: { name: 'first', arguments: '{}' } },
-              { x_vendor: { slot: 2 } },
-            ],
-          }),
-          openAIChunk({
-            tool_calls: [{ function: { name: 'second', arguments: '{}' } }],
-          }),
-          openAIChunk({
-            tool_calls: [{ extra_content: { google: { thought_signature: 'sig-2-late' } } }],
-          }),
-          openAIChunk({}, { finishReason: 'tool_calls' }),
+          openAIChunk({ role: 'assistant' }, { finishReason: 'tool_calls' }),
         ],
       },
     }));
@@ -164,15 +162,10 @@ describe('OpenAI passthrough fields', () => {
     });
 
     const calls = doneOutcome(result.outcome).message.toolCalls;
-    expect(calls.map((call) => call.id)).toEqual(['call_1', 'call_2']);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.id).toBe('call_no_index');
     expect(calls[0]?.passthrough).toEqual({
-      [key]: { extra_content: { google: { thought_signature: 'sig-1' } } },
-    });
-    expect(calls[1]?.passthrough).toEqual({
-      [key]: {
-        extra_content: { google: { thought_signature: 'sig-2-late' } },
-        x_vendor: { slot: 2 },
-      },
+      [key]: { extra_content: { google: { thought_signature: 'sig-no-index' } } },
     });
   });
 

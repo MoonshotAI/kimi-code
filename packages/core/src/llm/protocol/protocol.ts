@@ -1,5 +1,5 @@
 import type { ResolvedEndpoint } from '#/llm/endpoint';
-import type { PassthroughFields, StreamedMessagePart } from '#/llm/message';
+import type { StreamedMessagePart } from '#/llm/message';
 import type {
   LlmRequestContent,
   LlmRequestModel,
@@ -36,7 +36,7 @@ export interface DecodeSink {
   onMessageId(messageId: string): void;
   onUsage(usage: Partial<TokenUsage>): void;
   onError(message: LlmRemoteErrorMessage): void;
-  onToolCallEnd(index?: number | string, passthrough?: PassthroughFields): void;
+  onToolCallEnd(index?: number | string): void;
 }
 
 export interface Decoder<TChunk = unknown> {
