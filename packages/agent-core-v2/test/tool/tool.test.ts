@@ -1486,7 +1486,7 @@ describe('subagent models reminder', () => {
     ]);
   });
 
-  it('renders the pool in config order, marks the caller model, and updates live when secondary_model changes without mutating tool definitions', async () => {
+  it('renders the pool in config order with descriptions, and updates live when secondary_model changes without mutating tool definitions', async () => {
     ctx = createTestAgent(
       { model: model() },
       modelProviderServices(modelCatalogResolving('mock-model', 'provider/fast', 'provider/smart')),
@@ -1512,7 +1512,7 @@ describe('subagent models reminder', () => {
         '<system-reminder>',
         'Available subagent models (pass one via model for every new subagent):',
         '- provider/fast: fast and cheap',
-        '- mock-model (your current model): the main model, great at hard things',
+        '- mock-model: the main model, great at hard things',
         '- provider/smart',
         '</system-reminder>',
       ].join('\n'),
@@ -1569,7 +1569,7 @@ describe('subagent models reminder', () => {
     expect(subagentModelReminders()).toEqual([]);
   });
 
-  it('renders follow_main, providers, effort markers, and rule across catalog and main-model changes, withdrawing at one candidate', async () => {
+  it('lists inherit for follow_main with providers, effort markers, and rule, re-announcing on catalog and config changes but not on main-model switches', async () => {
     ctx = createTestAgent(
       { model: model() },
       modelProviderServices(modelCatalogResolving('mock-model', 'provider/fast', 'provider/smart')),
@@ -1595,7 +1595,8 @@ describe('subagent models reminder', () => {
       [
         '<system-reminder>',
         'Available subagent models (pass one via model for every new subagent):',
-        '- mock-model (your current model): deep reasoning (inherits your thinking effort)',
+        '- inherit: inherits your model and thinking effort',
+        '- mock-model: deep reasoning',
         '- provider/fast [effort: low]: fast and cheap',
         '',
         'Selection rule:',
@@ -1615,9 +1616,7 @@ describe('subagent models reminder', () => {
 
     await ctx.get(IAgentLoopService).setModel('provider/smart');
     await runTurn('turn 3');
-    expect(subagentModelReminders()[2]).toContain(
-      '- provider/smart (your current model): inherits your model and thinking effort',
-    );
+    expect(subagentModelReminders()).toHaveLength(2);
 
     await config.replace(SECONDARY_MODEL_SECTION, {
       followMain: true,
@@ -1627,8 +1626,8 @@ describe('subagent models reminder', () => {
       },
     });
     await runTurn('turn 4');
-    expect(subagentModelReminders()[3]).toContain(
-      '- inherit (your current model: provider/smart) [effort: off]: inherits your model and thinking effort\n- provider/smart [effort: high]: deep\n- provider/fast: fast and cheap',
+    expect(subagentModelReminders()[2]).toContain(
+      '- inherit: inherits your model and thinking effort\n- provider/smart [effort: high]: deep\n- provider/fast: fast and cheap',
     );
 
     await config.replace(SECONDARY_MODEL_SECTION, {
@@ -1639,22 +1638,19 @@ describe('subagent models reminder', () => {
       },
     });
     await runTurn('turn 5');
-    expect(subagentModelReminders()[4]).toContain(
-      '- provider/smart (your current model) [effort: off]: deep',
+    expect(subagentModelReminders()[3]).toContain(
+      '- inherit: inherits your model and thinking effort\n- provider/smart [effort: off]: deep',
     );
-    expect(subagentModelReminders()[4]).not.toContain('- inherit');
 
     await ctx.get(IAgentLoopService).setModel('mock-model');
     await runTurn('turn 6');
-    expect(subagentModelReminders()[5]).toContain(
-      '- inherit (your current model: mock-model): inherits your model and thinking effort',
-    );
+    expect(subagentModelReminders()).toHaveLength(4);
 
     await config.replace(SECONDARY_MODEL_SECTION, { models: { 'provider/fast': '' } });
     await runTurn('turn 7');
     await runTurn('turn 8');
-    expect(subagentModelReminders()).toHaveLength(7);
-    expect(subagentModelReminders()[6]).toBe(
+    expect(subagentModelReminders()).toHaveLength(5);
+    expect(subagentModelReminders()[4]).toBe(
       '<system-reminder>\nThe subagent model list was withdrawn: only one subagent model is configured now, and subagents bind it automatically. Omit the model parameter.\n</system-reminder>',
     );
   });
@@ -2321,7 +2317,7 @@ describe('Agent tool execution contract', () => {
 
   it('keeps follow_main via inherit orthogonal to a same-alias pool entry with a different effort', async () => {
     const lifecycle = createAgentLifecycleStub({
-      createAgentIds: ['agent-inherit', 'agent-pool-default', 'agent-inherit-2', 'agent-pool-low'],
+      createAgentIds: ['agent-inherit', 'agent-pool-default'],
     });
     const context = createAgentToolContext(
       lifecycle,
@@ -2368,35 +2364,6 @@ describe('Agent tool execution contract', () => {
     expect(lifecycle.create).toHaveBeenLastCalledWith(
       expect.objectContaining({
         binding: expect.objectContaining({ model: 'mock-model', thinking: 'high' }),
-      }),
-    );
-
-    const config = context.get(IConfigService) as StubConfigService;
-    await config.replace(SECONDARY_MODEL_SECTION, {
-      followMain: true,
-      models: { 'mock-model': { effort: 'low' }, 'provider/fast': 'fast and cheap' },
-    });
-    context.get(IAgentLoopService).update({ thinkingLevel: 'high' });
-
-    await executeAgentTool(context, {
-      prompt: 'Investigate',
-      description: 'Find cause',
-      model: 'inherit',
-    });
-    expect(lifecycle.create).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        binding: expect.objectContaining({ model: 'mock-model', thinking: 'high' }),
-      }),
-    );
-
-    await executeAgentTool(context, {
-      prompt: 'Investigate',
-      description: 'Find cause',
-      model: 'mock-model',
-    });
-    expect(lifecycle.create).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        binding: expect.objectContaining({ model: 'mock-model', thinking: 'low' }),
       }),
     );
   });

@@ -470,24 +470,26 @@ describe('SessionSubagentModelsValidationService', () => {
     expect(resolve()).toBeUndefined();
   });
 
-  it('rejects the reserved inherit alias in secondary_model or in [models] when follow_main is enabled', () => {
+  it('rejects the reserved inherit alias as a pool entry, whether written explicitly or expanded from providers', () => {
     modelIds.add('inherit');
     modelProviders.set('inherit', 'other');
     modelIds.add('other/fast');
     modelProviders.set('other/fast', 'other');
     configuredProviders.add('other');
 
-    setup({});
-    expect(resolve()).toBeUndefined();
-
-    setup({ [SECONDARY_MODEL_SECTION]: { models: { 'other/fast': '' } } });
-    expect(resolve()).toBeUndefined();
+    for (const secondaryModel of [
+      undefined,
+      { models: { 'other/fast': '' } },
+      { followMain: true, models: { 'other/fast': '' } },
+    ]) {
+      setup(secondaryModel === undefined ? {} : { [SECONDARY_MODEL_SECTION]: secondaryModel });
+      expect(resolve()).toBeUndefined();
+    }
 
     for (const secondaryModel of [
       { models: { inherit: 'bad' } },
       { defaultModel: 'inherit' },
       { providers: ['other'] },
-      { followMain: true, models: { 'other/fast': '' } },
     ]) {
       setup({ [SECONDARY_MODEL_SECTION]: secondaryModel });
       const error = resolve();

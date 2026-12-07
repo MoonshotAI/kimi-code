@@ -2733,7 +2733,7 @@ describe('subagent config section', () => {
     disposables.dispose();
   });
 
-  it('resolves follow_main via inherit, folds only equal-effort same-alias entries, and keeps distinct efforts separate', async () => {
+  it('offers inherit as a candidate whenever follow_main is set, and binds pool aliases from the pool', async () => {
     const own = { modelAlias: 'provider/main', thinkingLevel: 'medium' };
     const following = await createConfig(
       {},
@@ -2751,11 +2751,9 @@ describe('subagent config section', () => {
       thinking: 'medium',
       modelSource: 'inherited',
     });
-    expect(read(following.config, 'provider/main')).toEqual({
-      model: 'provider/main',
-      thinking: 'medium',
-      modelSource: 'inherited',
-    });
+    expect(() => read(following.config, 'provider/main')).toThrow(
+      'Invalid model "provider/main". Available models: inherit, provider/fast.',
+    );
     expect(read(following.config, 'provider/fast')).toEqual({
       model: 'provider/fast',
       thinking: 'on',
@@ -2765,37 +2763,39 @@ describe('subagent config section', () => {
     following.disposables.dispose();
 
     const sameEffortCaller = { modelAlias: 'provider/main', thinkingLevel: 'on' };
-    const foldedSingle = await createConfig(
+    const callerInPool = await createConfig(
       {},
       '[secondary_model]\nfollow_main = true\nproviders = ["provider"]\n',
     );
     const mainCatalog = catalogOf('provider/main');
-    expect(resolveSubagentBinding(foldedSingle.config, mainCatalog, sameEffortCaller)).toEqual({
-      model: 'provider/main',
-      thinking: 'on',
-      modelSource: 'inherited',
-    });
+    expect(() =>
+      resolveSubagentBinding(callerInPool.config, mainCatalog, sameEffortCaller),
+    ).toThrow('Available models: inherit, provider/main.');
     expect(
-      resolveSubagentBinding(foldedSingle.config, mainCatalog, sameEffortCaller, 'inherit'),
+      resolveSubagentBinding(callerInPool.config, mainCatalog, sameEffortCaller, 'inherit'),
     ).toEqual({
       model: 'provider/main',
       thinking: 'on',
       modelSource: 'inherited',
     });
-    expect(() => resolveSubagentBinding(foldedSingle.config, mainCatalog, own)).toThrow(
-      'Available models: inherit, provider/main.',
-    );
-    expect(resolveSubagentBinding(foldedSingle.config, mainCatalog, own, 'inherit')).toEqual({
-      model: 'provider/main',
-      thinking: 'medium',
-      modelSource: 'inherited',
-    });
-    expect(resolveSubagentBinding(foldedSingle.config, mainCatalog, own, 'provider/main')).toEqual({
+    expect(
+      resolveSubagentBinding(callerInPool.config, mainCatalog, sameEffortCaller, 'provider/main'),
+    ).toEqual({
       model: 'provider/main',
       thinking: 'on',
       modelSource: 'secondary_pool',
     });
-    foldedSingle.disposables.dispose();
+    expect(resolveSubagentBinding(callerInPool.config, mainCatalog, own, 'inherit')).toEqual({
+      model: 'provider/main',
+      thinking: 'medium',
+      modelSource: 'inherited',
+    });
+    expect(resolveSubagentBinding(callerInPool.config, mainCatalog, own, 'provider/main')).toEqual({
+      model: 'provider/main',
+      thinking: 'on',
+      modelSource: 'secondary_pool',
+    });
+    callerInPool.disposables.dispose();
 
     const explicitConflict = await createConfig(
       {},
