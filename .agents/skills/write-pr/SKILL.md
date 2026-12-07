@@ -101,9 +101,10 @@ description: 在 kimi-code 仓库里创建或更新 PR 时使用：如何写出�
 | 路径 | benchmark |
 |---|---|
 | 桌面端历史窗口 | `pnpm qa:history-perf` |
-| TUI 渲染 | `packages/pi-tui/test/` 下的 `*-bench.ts` |
-| kap-server 搜索 | `pnpm --filter @moonshot-ai/kap-server test:bench` |
-| minidb | `pnpm --filter @moonshot-ai/minidb bench` |
+| TUI 渲染 | `apps/kimi-code/test/tui/` 下的 `*.bench.ts`，`packages/pi-tui/test/` 下的 `*-bench.ts` |
+| 发给模型的上下文投影 | `packages/agent-core-v2/test/agent/contextProjector/contextProjector.bench.ts` |
+
+`*.bench.ts` 用 `pnpm exec vitest bench <文件>` 跑。
 
 没有现成 benchmark 的，不要求为这个 PR 新写一个；写清判断依据即可。
 
