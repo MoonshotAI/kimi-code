@@ -13,6 +13,7 @@ import {
   networkGuardEnv,
   osHomeEnv,
   readNetworkViolations,
+  removeDirectory,
   testEnv,
 } from '@moonshot-ai/testkit/fixtures';
 import { startFakeModel, type FakeModel } from '@moonshot-ai/testkit/model';
@@ -147,7 +148,7 @@ export const test = base.extend<Options & Fixtures>({
     const dir = await realpath(await mkdtemp(join(tmpdir(), 'kimi-desktop-e2e-')));
     await use(dir);
     if (testInfo.status === testInfo.expectedStatus) {
-      await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+      await removeDirectory(dir);
     } else {
       testInfo.annotations.push({ type: 'scratch', description: dir });
     }
