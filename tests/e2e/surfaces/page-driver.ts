@@ -489,7 +489,7 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     ].join('\n');
   }
 
-  private window(): RendererSurface {
+  protected window(): RendererSurface {
     if (this.renderer === undefined) throw new Error(`The ${this.name} page is not ready.`);
     return this.renderer;
   }

@@ -36,6 +36,10 @@ test('writes manual permissions to the test config', async ({ testHome }) => {
 
 需要真实的 git 仓库时，用 `await createGitRepository(dir, { files })`：它在 `dir` 初始化仓库，写入 `files`（相对路径到内容）并提交一次。要验证 worktree 相关的行为，用 `await createGitWorktree({ main, worktree }, { files })`：它在 `main` 建同样的仓库，再用 `git worktree add` 在 `worktree` 检出新分支。两者都调用系统的 `git`，提交身份和关闭签名用命令行参数指定，不改动全局 git 配置。同一个文件里要建很多份相同仓库时，先 `const template = await createGitRepositoryTemplate({ files })`，每个用例用 `await template.copyTo(dir)` 复制一份独立的仓库，比每次 `git init` 加提交快；用完调用 `template.dispose()`。用例里直接跑 git 命令并断言输出时，用同步的 `gitOutput(dir, ...args)`：它带上同样的提交身份，返回去掉末尾换行的 stdout，命令失败时抛错。要测拉取远端时卡住的情况（超时、取消），用 `const remote = await startHangingGitRemote()` 在本机回环地址起一个只接受连接、永不回应的 `git://` 服务，`remote.addTo(dir)` 把它加成 `origin`，并让 `origin/main` 指向当前 `HEAD`；`remote.connections` 是已接受的连接数，用完调用 `await remote.close()`。断言 Bash 工具打印的工作目录时，用 `bashPathOf(path)` 把本机路径换成 Git Bash 的写法：Windows 上 `C:\Users\me\app` 写成 `/c/Users/me/app`，其他平台原样返回。[git 夹具](../src/fixtures/git.ts)
 
+## 浏览器场景的本地站点
+
+`await startBrowserSite()` 在 `127.0.0.1` 的随机端口启动页面。`site.origin + '/save'` 上的 Save 按钮向服务器 POST；`site.origin + '/upload'` 上有标为 Receipt 的文件输入框，选择后 POST 文件名，取消后 POST 取消事件。`site.saves`、`site.files`、`site.cancels` 记录服务器实际收到的结果，不读取页面 DOM。用完在 `finally` 中 `await site.close()`，关闭监听和连接。新 E2E 通过 `browserSite: true` 自动管理这段生命周期。
+
 ## 挂一个假的 MCP 服务
 
 仓库里所有测试用的 MCP 服务都来自这里，测试不要自己用 SDK 搭服务：`pnpm lint` 里的 `scripts/checks/test-doubles.mjs` 会拦下测试文件里新出现的 `new McpServer(`、`new StdioServerTransport(`、`new StreamableHTTPServerTransport(`、`new SSEServerTransport(`。两种服务共用同一份工具目录：每个工具有名字、描述、JSON Schema 和回复，给了 `callLog` 就把每次调用按行写进这个文件，用 `readMcpCalls(callLog)` 读回。

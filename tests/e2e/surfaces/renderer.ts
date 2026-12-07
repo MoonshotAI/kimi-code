@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 
 import { TIMEOUTS, until, WaitTimeoutError } from '@moonshot-ai/testkit/fixtures';
 import type { Locator, Page } from '@playwright/test';
@@ -1758,6 +1758,36 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     }
     await this.closeSettings('setBrowserControl()', settings);
     if (already) throw new Error(`setBrowserControl() asked to turn agent control of the built-in browser ${wanted}, but it is already ${wanted}.\n${await this.describe()}`);
+  }
+
+  async takeOverBrowser(pages: () => readonly Page[]): Promise<void> {
+    const toolbar = await this.browserPrompt(pages, 'browser-control', 'toolbar', 'Agent is in control', 'takeOverBrowser(): the agent is not in control; no toolbar is shown');
+    await toolbar.getByRole('button', { name: 'Take over', exact: true }).click({ timeout: TIMEOUTS.wait });
+    await toolbar.waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
+  }
+
+  async answerUpload(pages: () => readonly Page[], choice: 'allow' | 'deny', file: string): Promise<void> {
+    if (!isAbsolute(file)) throw new Error(`answerUpload() needs an absolute file path, got ${JSON.stringify(file)}`);
+    const dialog = await this.browserPrompt(pages, 'browser-overlay', 'dialog', 'Allow upload?', 'answerUpload(): no upload is waiting');
+    const files = await dialog.getByRole('listitem').allTextContents();
+    if (files.length !== 1 || files[0] !== file) {
+      throw new Error(`answerUpload() expected ${JSON.stringify(file)}, but the dialog names ${JSON.stringify(files)}; nothing was pressed.`);
+    }
+    await dialog.getByRole('button', { name: choice === 'allow' ? 'Allow once' : 'Deny', exact: true }).click({ timeout: TIMEOUTS.wait });
+    await dialog.waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
+  }
+
+  private async browserPrompt(pages: () => readonly Page[], surface: 'browser-control' | 'browser-overlay', role: 'toolbar' | 'dialog', name: string, missing: string): Promise<Locator> {
+    let prompt: Locator | undefined;
+    await this.settle(`the browser ${role} ${JSON.stringify(name)} to appear or the turn to end`, async () => {
+      const page = pages().find((candidate) => !candidate.isClosed() && candidate.url().startsWith(`app://renderer/${surface}.html`));
+      const candidate = page?.getByRole(role, { name, exact: true });
+      if (candidate === undefined || !(await candidate.isVisible())) return false;
+      prompt = candidate;
+      return true;
+    });
+    if (prompt === undefined) throw new Error(`${missing}.\n${await this.describe()}`);
+    return prompt;
   }
 
   async addProvider(provider: CustomProvider): Promise<void> {

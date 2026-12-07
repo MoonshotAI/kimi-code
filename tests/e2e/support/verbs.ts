@@ -203,6 +203,8 @@ export const VERBS = {
   setThinkingEffort: { on: SURFACES, checksInterface: false },
   addDir: { on: ['tui'], absentBecause: NO_ADD_DIR, checksInterface: false },
   setBrowserControl: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_BROWSER, checksInterface: false },
+  takeOverBrowser: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_BROWSER, checksInterface: false },
+  answerUpload: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_BROWSER, checksInterface: false },
   setPlanMode: { on: SURFACES, checksInterface: false },
   btw: { on: ['tui', 'desktop', 'web'], absentBecause: NO_SIDE_QUESTION_OVER_ACP, checksInterface: false },
   startGoal: { on: ['tui', 'desktop', 'web'], absentBecause: NO_GOAL_OVER_ACP, checksInterface: false },
@@ -495,6 +497,8 @@ interface VerbSignatures {
   setThinkingEffort(effort: string): Promise<void>;
   addDir(path: string): Promise<void>;
   setBrowserControl(state: BrowserControl): Promise<void>;
+  takeOverBrowser(): Promise<void>;
+  answerUpload(choice: 'allow' | 'deny', file: string): Promise<void>;
   setPlanMode(state: PlanModeState): Promise<void>;
   btw(question: string, reply: string): Promise<void>;
   startGoal(objective: string): Promise<void>;

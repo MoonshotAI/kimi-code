@@ -12,6 +12,8 @@ import {
   productRecords,
   snapshotDirectory,
   startFakeMcpHttpServer,
+  startBrowserSite,
+  type BrowserSite,
   writeKimiConfig,
   writeMcpConfig,
   type DirectorySnapshot,
@@ -64,6 +66,7 @@ import {
 export { expect };
 
 export { solidPng } from '@moonshot-ai/testkit/fixtures';
+export { BROWSER_PERMISSION, browse, browserTab, browserElement, browserDialog, lastBrowserText, openBrowserPage, uploadBrowserFile } from './browser';
 
 export interface SurfaceOptions {
   surface: Surface | undefined;
@@ -91,6 +94,7 @@ export interface ScenarioGit {
 }
 
 export interface ScenarioOptions {
+  readonly browserSite?: true;
   readonly workspace?: Readonly<Record<string, string | Uint8Array>>;
   readonly homeFiles?: Readonly<Record<string, string>>;
   readonly git?: ScenarioGit;
@@ -115,6 +119,7 @@ export interface WorktreeCheckout {
 }
 
 export interface Workspace {
+  path(path: string): string;
   read(path: string): Promise<string>;
   write(path: string, content: string): Promise<void>;
   expectFile(path: string, content: string): Promise<void>;
@@ -124,6 +129,8 @@ export interface Workspace {
 }
 
 export interface ScenarioContext<S extends Surface> {
+  readonly site: BrowserSite;
+  readonly homeFile: (path: string) => string;
   readonly product: ProductOn<S>;
   readonly model: FakeModel;
   readonly kimi: KimiServices;
@@ -136,6 +143,8 @@ export interface ScenarioContext<S extends Surface> {
 export type ScenarioBody<S extends Surface> = (context: ScenarioContext<S>) => Promise<void>;
 
 interface RunningContext {
+  readonly site: BrowserSite;
+  readonly homeFile: (path: string) => string;
   readonly product: Actions;
   readonly model: FakeModel;
   readonly kimi: KimiServices;
@@ -421,6 +430,7 @@ class ScenarioSession {
   private home: TestHome | undefined;
   private model: FakeModel | undefined;
   private kimi: KimiServices | undefined;
+  private site: BrowserSite | undefined;
   private kimiOnly = false;
   private readonly mcpServers = new Map<string, FakeMcpHttpServer>();
   private readonly editorMcpServers: EditorMcpServer[] = [];
@@ -457,6 +467,8 @@ class ScenarioSession {
     this.workspaceTrust = options.workspaceTrust;
     const home = await createTestHome(`e2e-${this.surface}`);
     this.home = home;
+    const site = options.browserSite === true ? await startBrowserSite() : undefined;
+    this.site = site;
     assertOutsideGitWorkTree(home.workspace);
     await Promise.all([
       seedFiles(home.workspace, options.workspace ?? {}),
@@ -481,6 +493,15 @@ class ScenarioSession {
       if (frames === 'every-step') await this.show('00 启动完成');
     });
     return {
+      get site(): BrowserSite {
+        if (site === undefined) throw new Error('site needs the browserSite scenario option.');
+        return site;
+      },
+      homeFile: (path) => {
+        const key = workspaceKey(path);
+        if (!Object.hasOwn(options.homeFiles ?? {}, key)) throw new Error(`homeFile() needs a file declared in homeFiles, got ${JSON.stringify(path)}`);
+        return join(home.home, key);
+      },
       product: this.userActions(),
       model,
       get kimi(): KimiServices {
@@ -564,6 +585,7 @@ class ScenarioSession {
       await model?.close();
       await this.kimi?.close();
       for (const server of this.mcpServers.values()) await server.close();
+      await this.site?.close();
       if (clean) await home.remove();
       else testInfo.annotations.push({ type: 'test home', description: home.root });
     }
@@ -763,6 +785,7 @@ class ScenarioSession {
 
   private workspace(root: string): Workspace {
     return {
+      path: (path) => join(root, workspaceKey(path)),
       read: (path) => readFile(join(root, workspaceKey(path)), 'utf8'),
       write: (path, content) =>
         base.step(DISK_TITLES.write(path, content), async () => {

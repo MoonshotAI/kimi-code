@@ -18,6 +18,7 @@ import { ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/typ
 import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { WaitTimeoutError } from '#/errors';
+import { startBrowserSite } from '#/fixtures/browser-site';
 import { CLI_BUILD_ENV, KIMI_SERVICE_URL, kimiCliBuild, kimiCliCommand, kimiCliEnv, kimiServiceStubs } from '#/fixtures/cli';
 import { kimiConfigToml, mergeKimiConfig } from '#/fixtures/config';
 import { expectGolden, jsonDifferences, REFRESH_ENV, stableJson } from '#/fixtures/golden';
@@ -1560,4 +1561,26 @@ describe('expectGolden', () => {
     expect(jsonDifferences({ a: [1, { b: 2 }] }, { a: [1, { b: 2 }] })).toEqual([]);
     expect(jsonDifferences([1], { 0: 1 })).toEqual([{ pointer: '', expected: [1], actual: { 0: 1 } }]);
   });
+});
+
+it('records saves and uploaded file names only after the browser site receives their POSTs', async () => {
+  const site = await startBrowserSite();
+  try {
+    expect(site.origin).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+    expect(await (await fetch(`${site.origin}/save`)).text()).toContain('Save sends the receipt');
+    expect(await (await fetch(`${site.origin}/upload`)).text()).toContain('<label>Receipt');
+    expect(site.saves).toBe(0);
+    expect(site.files).toEqual([]);
+    expect((await fetch(`${site.origin}/save`, { method: 'POST' })).status).toBe(204);
+    expect((await fetch(`${site.origin}/files`, { method: 'POST', body: JSON.stringify(['receipt.txt']) })).status).toBe(204);
+    expect((await fetch(`${site.origin}/files`, { method: 'POST', body: JSON.stringify([42]) })).status).toBe(400);
+    expect((await fetch(`${site.origin}/cancel`, { method: 'POST' })).status).toBe(204);
+    expect(site.saves).toBe(1);
+    expect(site.files).toEqual(['receipt.txt']);
+    expect(site.cancels).toBe(1);
+    expect((await fetch(`${site.origin}/missing`)).status).toBe(404);
+  } finally {
+    await site.close();
+  }
+  await expect(fetch(`${site.origin}/save`)).rejects.toThrow();
 });
