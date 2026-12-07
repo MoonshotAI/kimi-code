@@ -37,7 +37,9 @@ scenario(
       say('You closed the desk.'),
     );
     await product.send('Check the status of the desk.');
-    await model.hold('alert-open').reached();
+    const opened = lastBrowserText(await model.hold('alert-open').reached());
+    expect(opened).toContain('operation: page.element.click');
+    expect(opened).toMatch(/^ +dialog-[\w-]+,[\w-]+,alert,"[^"]+",Everything is up to date,agent,/m);
     await product.expectPageDialog('Everything is up to date', 'agent');
     await product.closeBrowserTab('Draft desk');
     model.hold('alert-open').release();
@@ -46,7 +48,7 @@ scenario(
     expect(closed).toContain('operation: tab.get_state');
     expect(closed).toContain('ok: false');
     expect(closed).toContain('BROWSER_USER_TAKEOVER');
-    expect(site.decisions).toEqual(['Draft deleted']);
+    expect(closed).not.toMatch(/^(?:pendingDialogs|handledDialogs|notices)\b/m);
     await product.expectReply('You closed the desk.');
   },
 );
