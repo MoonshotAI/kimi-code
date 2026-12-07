@@ -2,12 +2,7 @@ import { ref } from 'vue';
 import { defineStore } from 'pinia';
 import { v4 as randomUUID } from 'uuid';
 import { isDaemonApiError, isDaemonNetworkError, type AppUiPreferences } from '@moonshot-ai/app-core/api';
-import {
-  importLocalUiPreferencesFromNowOn,
-  localUiPreferencesToImport,
-  uiPreferences,
-  type UiPreferencesMode,
-} from '@moonshot-ai/app-core/lib';
+import { legacyUiPreferenceValues, uiPreferences, type UiPreferencesMode } from '@moonshot-ai/app-core/lib';
 import { getClientApi } from '../client/api';
 import type { OperationFailureReporter } from '../contracts';
 import { clientPinia } from './pinia';
@@ -53,7 +48,7 @@ export const useUiPreferencesStore = defineStore('kimi.uiPreferences', () => {
     const api = getClientApi();
     const snapshot = await api.getUiPreferences();
     if (uiPreferences.imported && snapshot.revision > 0) return snapshot;
-    const legacy = localUiPreferencesToImport();
+    const legacy = legacyUiPreferenceValues();
     if (Object.keys(legacy).length === 0) {
       uiPreferences.markImported();
       return snapshot;
@@ -72,7 +67,6 @@ export const useUiPreferencesStore = defineStore('kimi.uiPreferences', () => {
       if (isNotFound(error)) uiPreferences.fallBackToLocal();
       else if (!isUnreachable(error)) uiPreferencesHooks?.pushOperationFailure('loadUiPreferences', error);
     } finally {
-      importLocalUiPreferencesFromNowOn();
       buffered = [];
       synced.value = true;
     }

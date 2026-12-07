@@ -119,7 +119,6 @@ export class UiPreferencesState {
   private readonly skippedWhilePending = new Map<string, number>();
   private readonly changeListeners = new Set<ChangeListener>();
   private readonly queueListeners = new Set<() => void>();
-  private readonly bindListeners = new Set<() => void>();
 
   get mode(): UiPreferencesMode {
     return this.currentMode;
@@ -134,7 +133,6 @@ export class UiPreferencesState {
   }
 
   bind(serverKey: string): void {
-    for (const listener of this.bindListeners) listener();
     this.serverKey = serverKey;
     this.revision = undefined;
     this.inflight.clear();
@@ -260,11 +258,6 @@ export class UiPreferencesState {
   onQueued(listener: () => void): () => void {
     this.queueListeners.add(listener);
     return () => this.queueListeners.delete(listener);
-  }
-
-  onBind(listener: () => void): () => void {
-    this.bindListeners.add(listener);
-    return () => this.bindListeners.delete(listener);
   }
 
   private saveOutbox(): void {

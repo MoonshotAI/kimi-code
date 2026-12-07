@@ -242,21 +242,6 @@ export function legacyUiPreferenceValues(): Record<string, unknown> {
   return values;
 }
 
-let importLocalValues = false;
-
-uiPreferences.onBind(() => {
-  importLocalValues =
-    Object.keys(legacyUiPreferenceValues()).length > 0 || safeGetString(STORAGE_KEYS.hiddenWorkspaces) !== null;
-});
-
-export function localUiPreferencesToImport(): Record<string, unknown> {
-  return importLocalValues ? legacyUiPreferenceValues() : {};
-}
-
-export function importLocalUiPreferencesFromNowOn(): void {
-  importLocalValues = true;
-}
-
 export function loadUnread(key: string = STORAGE_KEYS.unread): Record<string, boolean> {
   const raw = safeGetString(key);
   if (!raw) return {};
