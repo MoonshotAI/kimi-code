@@ -1,18 +1,27 @@
+import { readFile } from 'node:fs/promises';
+import { delimiter, join } from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
 
-import { deferred } from '@moonshot-ai/testkit/fixtures';
+import { createTestHome, deferred, fakeMcpServer, readMcpCalls, readMcpStarts } from '@moonshot-ai/testkit/fixtures';
 import { call, createFakeModel, held, reply, say, withUsage } from '@moonshot-ai/testkit/model';
 import { verifyModelOnce } from '@moonshot-ai/testkit/vitest';
-import { expect, test as base } from 'vitest';
+import { expect, test as base, vi } from 'vitest';
 
 import { IAgentUserToolService } from '#/agent/userTool/userTool';
+import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
+import { McpConnectionManager } from '#/mcpCore/connection-manager';
+import { HostEnvironmentService } from '#/os/backends/node-local/hostEnvironmentService';
+import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
+import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import type { IHostProcess } from '#/os/interface/hostProcess';
 
 import {
+  appService,
   configServices,
   createCommandRunner,
   createTestAgent,
   execEnvServices,
+  mcpServices,
   permissionModeServices,
   takeRequestsWithoutModel,
   testkitAgentFixtures,
@@ -22,6 +31,67 @@ import {
 const test = base.extend<TestkitAgentFixtures>(testkitAgentFixtures());
 
 const completed = expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ reason: 'completed' }) });
+
+test('completes a turn using an MCP server launched through a PATH shim, including .cmd on Windows', async ({ model }) => {
+  const home = await createTestHome('mcp-path-shim');
+  try {
+    const binDir = join(home.root, 'bin');
+    const argvLog = join(home.root, 'argv.json');
+    const startLog = join(home.root, 'starts.jsonl');
+    const callLog = join(home.root, 'calls.jsonl');
+    const entry = fakeMcpServer('shim', {
+      shim: { binDir, argvLog, args: ['two words', '你好 世界'] },
+      startLog,
+      callLog,
+      tools: [{ name: 'ping', reply: 'MCP PATH shim returned: 你好 世界' }],
+    });
+    const pathKey = Object.keys(process.env).find((key) => key.toLowerCase() === 'path') ?? 'PATH';
+    vi.stubEnv(pathKey, [binDir, process.env[pathKey]].filter((value) => value !== undefined).join(delimiter));
+    const host = new HostEnvironmentService();
+    await host.ready;
+    const manager: McpConnectionManager = new McpConnectionManager({
+      environmentResolver: {
+        _serviceBrand: undefined,
+        inspect: () => agent.get(IAgentEnvironmentService).inspect(),
+        acquire: (_binding, required) => agent.get(IAgentEnvironmentService).acquire(required),
+        acquireWhenReady: (_binding, required) => agent.get(IAgentEnvironmentService).acquireWhenReady(required),
+      },
+      environmentId: 'local',
+      stdioCwd: home.workspace,
+    });
+    const agent = createTestAgent(
+      { model, cwd: home.workspace },
+      appService(IHostEnvironment, host),
+      execEnvServices({ processRunner: new HostProcessService() }),
+      mcpServices({ manager }),
+      permissionModeServices('yolo'),
+    );
+    try {
+      await manager.connectAll({ shim: { transport: 'stdio', command: entry.command, args: [...entry.args], env: entry.env } });
+      model.script(reply(call('mcp__shim__ping', {}, { id: 'shim-call' })), say('The shim tool completed.'));
+      await agent.rpc.prompt({ input: [{ type: 'text', text: 'Call the shim server ping tool.' }] });
+      expect(await agent.untilTurnEnd()).toContainEqual(completed);
+
+      const requests = model.requests('main');
+      expect(requests).toHaveLength(2);
+      expect(requests[1]!.view.messages.filter(({ role }) => role === 'tool').map(({ callId, text }) => ({ callId, text }))).toEqual([
+        { callId: 'shim-call', text: expect.stringMatching(/^Wall time: \d+\.\d{3} seconds\nMCP PATH shim returned: 你好 世界$/) },
+      ]);
+      expect(JSON.parse(await readFile(argvLog, 'utf8'))).toEqual([entry.args[0], 'two words', '你好 世界']);
+      expect((await readMcpStarts(startLog)).map(({ server }) => server)).toEqual(['shim']);
+      expect(await readMcpCalls(callLog)).toEqual([{ server: 'shim', tool: 'ping', arguments: {} }]);
+      verifyModelOnce(model);
+    } finally {
+      try {
+        await agent.dispose();
+      } finally {
+        await manager.shutdown();
+      }
+    }
+  } finally {
+    await home.remove();
+  }
+});
 
 test('drives the engine from the shared testkit script and reads the request the provider sent', async ({ agent, model }) => {
   model.script(say('Hello from the agent.'), say('I remember.'));

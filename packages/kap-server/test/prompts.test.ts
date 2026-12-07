@@ -50,7 +50,7 @@ import { replaceFile } from '@moonshot-ai/core/utils/fs';
 import { HostFileSystem } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostFsService';
 import { HostProcessService } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostProcessService';
 import { FakeEnvironment } from '@moonshot-ai/agent-core-v2/environment/fakeEnvironment';
-import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
+import { normalize, removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { type RunningServer, startServer } from '../src/start';
@@ -1177,7 +1177,7 @@ describe('server-v2 /api/v1 prompts', () => {
 
     const mediaPath = join(sessionMediaDir(server!, id), `${finalFileId}.png`);
     expect(pngDimensions(await readFileEventually(mediaPath))).toEqual({ width: 2000, height: 1000 });
-    expect(JSON.stringify(content)).not.toContain(mediaPath);
+    expect(JSON.stringify(normalize(content, { paths: { '<session-media>': mediaPath } }))).not.toContain('<session-media>');
 
     const original = await server!.core.accessor.get(IFileService).get(uploaded.id);
     expect(original.meta.size).toBe(bigPng.length);
@@ -1258,7 +1258,7 @@ describe('server-v2 /api/v1 prompts', () => {
     ]);
 
     const mediaPath = await expectSessionMedia(server!, id, `${uploaded.id}.png`, smallPng);
-    expect(JSON.stringify(content)).not.toContain(mediaPath);
+    expect(JSON.stringify(normalize(content, { paths: { '<session-media>': mediaPath } }))).not.toContain('<session-media>');
 
     expect(JSON.stringify(content)).not.toContain('kimi-file://');
   });
@@ -2024,7 +2024,7 @@ describe('server-v2 /api/v1 prompts', () => {
       expect(image.source.kind).toBe('session_media');
       await expectSessionMedia(server!, id, `${image.source.file_id}.png`, smallPng);
       expect(JSON.stringify(content)).not.toContain('kimi-file://');
-      expect(JSON.stringify(content)).not.toContain(sourcePath);
+      expect(JSON.stringify(normalize(content, { paths: { '<source>': sourcePath } }))).not.toContain('<source>');
     } finally {
       await rm(outside, { recursive: true, force: true });
     }
