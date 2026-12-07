@@ -93,6 +93,10 @@ interface JournalScan {
   readonly truncation: AppendLogTruncation | undefined;
 }
 
+type WriteTask =
+  | { readonly kind: 'rewrite'; readonly records: WireRecord[]; readonly truncation?: AppendLogTruncation }
+  | { readonly kind: 'append'; readonly item: PreparedAppend };
+
 export class WireService extends Service implements IWireService, IAgentJournal {
   declare readonly _serviceBrand: undefined;
 
@@ -100,7 +104,7 @@ export class WireService extends Service implements IWireService, IAgentJournal 
   private lines = 0;
   private lastClearLine: number | undefined;
   private readonly agentId: string;
-  private readonly writeBuffer: (() => Promise<void>)[] = [];
+  private readonly writeBuffer: WriteTask[] = [];
   private writeDrain: Promise<void> | undefined;
   private lastWriteError: Error | undefined;
   private treeSnapshot: WireTree | undefined;
@@ -164,29 +168,44 @@ export class WireService extends Service implements IWireService, IAgentJournal 
 
   private async scanIntoReplica(): Promise<void> {
     await this.waitForWrites();
+    const refreshStaleRewrite = this.writeBuffer[0]?.kind === 'rewrite' && this.externallyModified();
+    if (!refreshStaleRewrite) {
+      await this.drainWriteBuffer();
+    }
+    const deferred = refreshStaleRewrite
+      ? this.writeBuffer.splice(1).flatMap((task) => (task.kind === 'append' ? [task.item] : []))
+      : [];
     const concurrent: PreparedAppend[] = [];
     this.appendsDuringScan = concurrent;
     let scan: JournalScan;
     try {
       scan = await this.readStableEntries();
     } catch (error) {
+      if (refreshStaleRewrite) {
+        this.writeBuffer.push(...deferred.map((item): WriteTask => ({ kind: 'append', item })));
+      }
       for (const item of concurrent) this.appendOpened(item);
       throw error;
     } finally {
       this.appendsDuringScan = undefined;
+    }
+    if (refreshStaleRewrite) {
+      this.writeBuffer.shift();
     }
     this.replica.reset(scan.entries);
     this.replicaRevision += 1;
     this.lines = scan.lines;
     this.lastClearLine = scan.lastClearLine;
     this.updateTreeSnapshot(scan.entries.map(runtimeLineOf), this.lines);
-    if (scan.truncation !== undefined && scan.rewriteRecords !== undefined) {
-      this.enqueueRepair(scan.rewriteRecords, scan.truncation);
-    } else if (scan.rewriteRecords !== undefined) {
-      this.enqueueRewrite(scan.rewriteRecords);
+    if (scan.rewriteRecords !== undefined) {
+      this.enqueueWrite({
+        kind: 'rewrite',
+        records: scan.rewriteRecords,
+        truncation: scan.truncation,
+      });
     }
     this.opened = true;
-    for (const item of concurrent) {
+    for (const item of [...deferred, ...concurrent]) {
       this.appendOpened(item);
     }
     if (scan.rewriteRecords !== undefined) {
@@ -242,15 +261,10 @@ export class WireService extends Service implements IWireService, IAgentJournal 
       });
       return;
     }
-    this.enqueueWrite(async () => {
-      if (item.blobs.length > 0) await this.blobService.writeBlobs(item.blobs);
-      this.log.append(this.wireScope, AGENT_WIRE_RECORD_KEY, item.persistent, {
-        onError: onUnexpectedError,
-      });
-    });
+    this.enqueueWrite({ kind: 'append', item });
   }
 
-  private enqueueWrite(task: () => Promise<void>): void {
+  private enqueueWrite(task: WriteTask): void {
     this.writeBuffer.push(task);
     this.kickWrites();
   }
@@ -260,8 +274,9 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     this.writeDrain = (async () => {
       try {
         while (this.writeBuffer.length > 0) {
-          await this.writeBuffer[0]!();
-          this.writeBuffer.shift();
+          const head = this.writeBuffer[0]!;
+          await this.runWriteTask(head);
+          if (this.writeBuffer[0] === head) this.writeBuffer.shift();
         }
       } catch (error) {
         this.lastWriteError = error instanceof Error ? error : new Error(String(error), { cause: error });
@@ -273,6 +288,32 @@ export class WireService extends Service implements IWireService, IAgentJournal 
         this.writeDrain = undefined;
       }
     })();
+  }
+
+  private async runWriteTask(task: WriteTask): Promise<void> {
+    if (task.kind === 'append') {
+      if (task.item.blobs.length > 0) await this.blobService.writeBlobs(task.item.blobs);
+      this.log.append(this.wireScope, AGENT_WIRE_RECORD_KEY, task.item.persistent, {
+        onError: onUnexpectedError,
+      });
+      return;
+    }
+    if (task.truncation !== undefined) {
+      await this.repairJournal(task.records, task.truncation);
+      return;
+    }
+    await this.rewriteJournal(task.records);
+  }
+
+  private async drainWriteBuffer(): Promise<void> {
+    this.kickWrites();
+    await this.waitForWrites();
+    if (this.writeBuffer.length === 0) return;
+    throw this.lastWriteError ?? new WireError(
+      WireErrors.codes.RECORDS_WRITE_FAILED,
+      'Wire journal has unflushed records',
+      { details: { scope: this.wireScope, key: AGENT_WIRE_RECORD_KEY } },
+    );
   }
 
   private async waitForWrites(): Promise<void> {
@@ -617,54 +658,56 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     return this.log.externallyModified(this.wireScope, AGENT_WIRE_RECORD_KEY);
   }
 
-  private enqueueRewrite(records: WireRecord[]): void {
-    this.enqueueWrite(async () => {
-      if (
-        !this.sessionLocks.tryHold(this.sessionContext.sessionId) ||
-        this.externallyModified()
-      ) {
-        throw new WireError(
-          WireErrors.codes.RECORDS_WRITE_FAILED,
-          'Wire journal migration did not complete; record was not appended',
-          { details: { scope: this.wireScope, key: AGENT_WIRE_RECORD_KEY } },
-        );
-      }
-      await this.log.rewrite(this.wireScope, AGENT_WIRE_RECORD_KEY, records);
-    });
-  }
-
-  private enqueueRepair(records: WireRecord[], truncation: AppendLogTruncation): void {
-    this.enqueueWrite(async () => {
-      if (
-        this.sessionLocks.tryHold(this.sessionContext.sessionId) &&
-        !this.externallyModified()
-      ) {
-        const outcome = await repairWireJournal(
-          {
-            appendLog: this.log,
-            storage: this.storage,
-            log: this.logger,
-            telemetry: this.telemetry,
-          },
-          this.wireScope,
-          AGENT_WIRE_RECORD_KEY,
-          records,
-          truncation,
-        );
-        if (outcome !== 'failed') return;
-      }
+  private async rewriteJournal(records: WireRecord[]): Promise<void> {
+    if (
+      !this.sessionLocks.tryHold(this.sessionContext.sessionId) ||
+      this.externallyModified()
+    ) {
       throw new WireError(
         WireErrors.codes.RECORDS_WRITE_FAILED,
-        'Wire journal repair did not complete; record was not appended',
-        {
-          details: {
-            scope: this.wireScope,
-            key: AGENT_WIRE_RECORD_KEY,
-            lineNumber: truncation.lineNumber,
-          },
-        },
+        'Wire journal migration did not complete; record was not appended',
+        { details: { scope: this.wireScope, key: AGENT_WIRE_RECORD_KEY } },
       );
+    }
+    let failure: { readonly error: unknown } | undefined;
+    await this.log.rewrite(this.wireScope, AGENT_WIRE_RECORD_KEY, records, {
+      onError: (error) => {
+        failure = { error };
+      },
     });
+    if (failure !== undefined) throw failure.error;
+  }
+
+  private async repairJournal(records: WireRecord[], truncation: AppendLogTruncation): Promise<void> {
+    if (
+      this.sessionLocks.tryHold(this.sessionContext.sessionId) &&
+      !this.externallyModified()
+    ) {
+      const outcome = await repairWireJournal(
+        {
+          appendLog: this.log,
+          storage: this.storage,
+          log: this.logger,
+          telemetry: this.telemetry,
+        },
+        this.wireScope,
+        AGENT_WIRE_RECORD_KEY,
+        records,
+        truncation,
+      );
+      if (outcome !== 'failed') return;
+    }
+    throw new WireError(
+      WireErrors.codes.RECORDS_WRITE_FAILED,
+      'Wire journal repair did not complete; record was not appended',
+      {
+        details: {
+          scope: this.wireScope,
+          key: AGENT_WIRE_RECORD_KEY,
+          lineNumber: truncation.lineNumber,
+        },
+      },
+    );
   }
 
   async drainPersisted(): Promise<void> {
@@ -674,15 +717,7 @@ export class WireService extends Service implements IWireService, IAgentJournal 
 
   async flush(): Promise<void> {
     await this.openPromise;
-    this.kickWrites();
-    await this.waitForWrites();
-    if (this.writeBuffer.length > 0) {
-      throw this.lastWriteError ?? new WireError(
-        WireErrors.codes.RECORDS_WRITE_FAILED,
-        'Wire journal has unflushed records',
-        { details: { scope: this.wireScope, key: AGENT_WIRE_RECORD_KEY } },
-      );
-    }
+    await this.drainWriteBuffer();
     await this.log.flushLog(this.wireScope, AGENT_WIRE_RECORD_KEY);
   }
 

@@ -16,6 +16,7 @@ import {
   type WireRecord,
 } from '#/index';
 import { IWireService } from '#/wire/wire';
+import type { IAgentBlobService } from '#/agent/blob/agentBlobService';
 import { noopTelemetryService } from '#/app/telemetry/telemetry';
 import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
 import { sessionOccupiedError, ISessionLockService } from '#/persistence/interface/sessionLock';
@@ -64,6 +65,7 @@ function createAgentWireHarness(
   log: IAppendLogStore,
   storage?: IFileSystemStorageService,
   locks?: ISessionLockService,
+  blob?: IAgentBlobService,
 ): IWireService {
   const disposable = new DisposableStore();
   disposables.push(disposable);
@@ -73,6 +75,7 @@ function createAgentWireHarness(
   return registerTestAgentWire(ix, SCOPE, {
     log,
     storage,
+    blob,
     logger: noopLogger,
     telemetry: noopTelemetryService,
   });
@@ -777,5 +780,142 @@ describe('WireService replica', () => {
       'turn.ended',
     ]);
     expect(scans).toBe(0);
+  });
+
+  it('retries a failed blob write before rescanning an externally modified journal instead of dropping it from the replica', async () => {
+    const { dir, log, storage } = await createFileAppendLogHarness();
+    let failBlob = true;
+    const blob: IAgentBlobService = {
+      _serviceBrand: undefined,
+      dehydrateParts: (parts) => ({
+        parts,
+        blobs: [{ hash: 'h-rescan', data: new Uint8Array([1, 2, 3]) }],
+      }),
+      writeBlobs: async () => {
+        if (failBlob) throw new Error('blob disk full');
+      },
+      loadParts: async (parts) => parts,
+      isBlobRef: () => false,
+    };
+    const svc = createAgentWireHarness(log, storage, undefined, blob);
+    await svc.seal();
+    await svc.open();
+
+    svc.appendRecord({ ...prompt(0), parts: [{ type: 'text', text: 'image' }] }, (record, transform) => ({
+      ...record,
+      parts: transform(record['parts'] as readonly unknown[]),
+    }));
+    await expect(svc.flush()).rejects.toThrow('blob disk full');
+    expect(svc.lineCount()).toBe(2);
+
+    await writeFile(join(dir, SCOPE, KEY), `${JSON.stringify(prompt(99))}\n`, { flag: 'a' });
+    expect(svc.externallyModified()).toBe(true);
+
+    let scans = 0;
+    const originalReadStream = storage.readStream.bind(storage);
+    storage.readStream = async function* (scope, key, range) {
+      scans += 1;
+      yield* originalReadStream(scope, key, range);
+    };
+
+    await expect(svc.readTaskRestore()).rejects.toThrow('blob disk full');
+    expect(scans).toBe(0);
+    expect(svc.lineCount()).toBe(2);
+    expect(svc.readRestoreChains().journal.map((record) => record['turnId'] ?? record.type)).toEqual(['metadata', 0]);
+
+    svc.appendRecord(prompt(1));
+    failBlob = false;
+    await svc.readTaskRestore();
+
+    expect(scans).toBe(1);
+    expect(svc.externallyModified()).toBe(false);
+    expect(svc.lineCount()).toBe(4);
+    const onDisk = (await collect<WireRecord>(log)).map((record) => record['turnId'] ?? record.type);
+    expect(onDisk).toEqual(['metadata', 99, 0, 1]);
+    expect(svc.readRestoreChains().journal.map((record) => record['turnId'] ?? record.type)).toEqual(onDisk);
+    expect(svc.readHumanJournal().map(({ line }) => line)).toEqual([2, 3, 4]);
+  });
+
+  it('replaces a stale deferred migration rewrite on external rescan instead of stacking a second rewrite over buffered appends', async () => {
+    const { dir, log, storage } = await createFileAppendLogHarness();
+    await mkdir(join(dir, SCOPE), { recursive: true });
+    await writeFile(join(dir, SCOPE, KEY), `${JSON.stringify(prompt(0))}\n`);
+
+    const locks = new InMemorySessionLockService();
+    const hold = locks.hold.bind(locks);
+    let occupied = true;
+    locks.hold = (sessionId) => {
+      if (occupied) throw sessionOccupiedError(sessionId);
+      hold(sessionId);
+    };
+    const svc = createAgentWireHarness(log, storage, locks);
+    await svc.open();
+    expect(svc.lineCount()).toBe(2);
+
+    svc.appendRecord(prompt(1));
+    await expect(svc.flush()).rejects.toThrow('Wire journal migration did not complete');
+
+    await writeFile(join(dir, SCOPE, KEY), `${JSON.stringify(prompt(99))}\n`, { flag: 'a' });
+    expect(svc.externallyModified()).toBe(true);
+
+    let rewrites = 0;
+    const originalWrite = storage.write.bind(storage);
+    storage.write = async (scope, key, data, options) => {
+      if (key === KEY) rewrites += 1;
+      return originalWrite(scope, key, data, options);
+    };
+
+    await svc.readTaskRestore();
+    expect(svc.lineCount()).toBe(4);
+    expect(svc.readRestoreChains().journal.map((record) => record['turnId'] ?? record.type)).toEqual(['metadata', 0, 99, 1]);
+
+    occupied = false;
+    await svc.flush();
+
+    expect(rewrites).toBe(1);
+    expect(svc.externallyModified()).toBe(false);
+    expect(svc.lineCount()).toBe(4);
+    const onDisk = (await collect<WireRecord>(log)).map((record) => record['turnId'] ?? record.type);
+    expect(onDisk).toEqual(['metadata', 0, 99, 1]);
+    expect(svc.readRestoreChains().journal.map((record) => record['turnId'] ?? record.type)).toEqual(onDisk);
+  });
+
+  it('rescans an externally modified journal after a failed migration write without latching the append log read path', async () => {
+    const { dir, log, storage } = await createFileAppendLogHarness();
+    await mkdir(join(dir, SCOPE), { recursive: true });
+    await writeFile(join(dir, SCOPE, KEY), `${JSON.stringify(prompt(0))}\n`);
+
+    let failWrite = true;
+    let rewrites = 0;
+    const originalWrite = storage.write.bind(storage);
+    storage.write = async (scope, key, data, options) => {
+      if (key === KEY) {
+        if (failWrite) throw Object.assign(new Error('migration disk full'), { code: 'ENOSPC' });
+        rewrites += 1;
+      }
+      return originalWrite(scope, key, data, options);
+    };
+    const svc = createAgentWireHarness(log, storage);
+    await svc.open();
+    expect(svc.lineCount()).toBe(2);
+
+    svc.appendRecord(prompt(1));
+    await expect(svc.flush()).rejects.toThrow('migration disk full');
+
+    await writeFile(join(dir, SCOPE, KEY), `${JSON.stringify(prompt(99))}\n`, { flag: 'a' });
+    expect(svc.externallyModified()).toBe(true);
+
+    await svc.readTaskRestore();
+    expect(svc.lineCount()).toBe(4);
+    expect(svc.readRestoreChains().journal.map((record) => record['turnId'] ?? record.type)).toEqual(['metadata', 0, 99, 1]);
+
+    failWrite = false;
+    await svc.flush();
+
+    expect(rewrites).toBe(1);
+    expect(svc.externallyModified()).toBe(false);
+    const onDisk = (await collect<WireRecord>(log)).map((record) => record['turnId'] ?? record.type);
+    expect(onDisk).toEqual(['metadata', 0, 99, 1]);
+    expect(svc.readRestoreChains().journal.map((record) => record['turnId'] ?? record.type)).toEqual(onDisk);
   });
 });
