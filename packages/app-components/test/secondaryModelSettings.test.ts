@@ -192,7 +192,7 @@ async function editDescription(label: string, value: string): Promise<void> {
   const textarea = modelRow(label).querySelector<HTMLTextAreaElement>('textarea')!;
   textarea.value = value;
   textarea.dispatchEvent(new Event('input', { bubbles: true }));
-  buttonWithText('保存', modelRow(label)).click();
+  modelRow(label).querySelector<HTMLButtonElement>('button[aria-label="保存"]')!.click();
   await nextTick();
 }
 
@@ -316,7 +316,7 @@ describe('SecondaryModelSettings', () => {
     await nextTick();
     expect(updates).toHaveLength(0);
 
-    buttonWithText('取消', editingRow).click();
+    editingRow.querySelector<HTMLButtonElement>('button[aria-label="取消"]')!.click();
     await nextTick();
     expect(updates).toHaveLength(0);
     expect(modelRow('Kimi K2').textContent).toContain('擅长推理');
@@ -331,6 +331,26 @@ describe('SecondaryModelSettings', () => {
       models: { 'kimi/k2': { effort: 'max' }, 'kimi/highspeed': '深度调试' },
     });
     expect(modelRow('Kimi K2').textContent).toContain('添加描述…');
+
+    modelRow('Kimi Highspeed').querySelector<HTMLElement>('.sm-second')!.click();
+    await nextTick();
+    const enterTextarea = modelRow('Kimi Highspeed').querySelector<HTMLTextAreaElement>('textarea')!;
+    enterTextarea.value = '回车保存';
+    enterTextarea.dispatchEvent(new Event('input', { bubbles: true }));
+    enterTextarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true }));
+    enterTextarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, bubbles: true }));
+    await nextTick();
+    expect(modelRow('Kimi Highspeed').querySelector('textarea')).toBe(enterTextarea);
+    expect(updates.at(-1)).toEqual({
+      models: { 'kimi/k2': { effort: 'max' }, 'kimi/highspeed': '深度调试' },
+    });
+
+    enterTextarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await nextTick();
+    expect(modelRow('Kimi Highspeed').querySelector('textarea')).toBeNull();
+    expect(updates.at(-1)).toEqual({
+      models: { 'kimi/k2': { effort: 'max' }, 'kimi/highspeed': '回车保存' },
+    });
   });
 
   it('confirms before clearing the last candidate when metadata exists (closing the dropdown first), and resets directly when clean', async () => {
@@ -512,7 +532,7 @@ describe('SecondaryModelSettings', () => {
     });
     await openDropdown();
     expect(menuOption('Kimi Highspeed').getAttribute('aria-selected')).toBe('false');
-    expect(maybeButtonWithText('保存', modelRow('Plain Model'))).toBeUndefined();
+    expect(modelRow('Plain Model').querySelector('button[aria-label="保存"]')).toBeNull();
   });
 
   it('confirms turning an all-models provider into individual picks when one of its models is removed', async () => {

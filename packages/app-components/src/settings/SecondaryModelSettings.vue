@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Icon, IconButton, Select, Textarea, Tooltip } from '@moonshot-ai/app-ui';
+import { Button, Icon, IconButton, Select, Textarea, Tooltip, useImeComposition } from '@moonshot-ai/app-ui';
 import type { AppConfig, SecondaryModelConfigPatch } from '@moonshot-ai/app-core/api';
 import {
   arrangeProviderModels,
@@ -32,6 +32,7 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 const { confirm } = useConfirmDialog();
+const { handleCompositionStart, handleCompositionEnd, isComposingKeyEvent } = useImeComposition();
 const providerCatalog = modelsStore();
 const hosts = hostsStore();
 
@@ -355,6 +356,12 @@ function cancelEditDesc(): void {
   editingDescAlias.value = null;
 }
 
+function onDescKeydown(event: KeyboardEvent): void {
+  if (event.key !== 'Enter' || event.shiftKey || isComposingKeyEvent(event)) return;
+  event.preventDefault();
+  saveDesc();
+}
+
 function saveDesc(): void {
   const alias = editingDescAlias.value;
   if (alias === null) return;
@@ -528,6 +535,24 @@ onBeforeUnmount(() => {
                   <Icon name="close" size="sm" />
                 </IconButton>
               </div>
+              <div v-else class="sm-controls">
+                <IconButton
+                  size="sm"
+                  :label="t('settings.secondaryModelSave')"
+                  :tooltip="t('settings.secondaryModelSave')"
+                  @click="saveDesc"
+                >
+                  <Icon name="check" size="sm" />
+                </IconButton>
+                <IconButton
+                  size="sm"
+                  :label="t('common.cancel')"
+                  :tooltip="t('common.cancel')"
+                  @click="cancelEditDesc"
+                >
+                  <Icon name="close" size="sm" />
+                </IconButton>
+              </div>
             </div>
             <Tooltip
               v-if="editingDescAlias !== item.alias"
@@ -548,26 +573,20 @@ onBeforeUnmount(() => {
                 {{ item.description || t('settings.secondaryModelAddDescription') }}
               </div>
             </Tooltip>
-            <div v-else class="sm-edit">
-              <Textarea
-                v-model="descDraft"
-                class="sm-desc-ta"
-                size="sm"
-                :rows="1"
-                :autosize="true"
-                :placeholder="t('settings.secondaryModelDescriptionPlaceholder')"
-                :aria-label="t('settings.secondaryModelEditDescription')"
-                @keydown.esc.stop="cancelEditDesc"
-              />
-              <div class="sm-btn-group">
-                <Button variant="secondary" size="sm" @click="cancelEditDesc">
-                  {{ t('common.cancel') }}
-                </Button>
-                <Button variant="primary" size="sm" @click="saveDesc">
-                  {{ t('settings.secondaryModelSave') }}
-                </Button>
-              </div>
-            </div>
+            <Textarea
+              v-else
+              v-model="descDraft"
+              class="sm-desc-ta"
+              size="sm"
+              :rows="1"
+              :autosize="true"
+              :placeholder="t('settings.secondaryModelDescriptionPlaceholder')"
+              :aria-label="t('settings.secondaryModelEditDescription')"
+              @keydown="onDescKeydown"
+              @keydown.esc.stop="cancelEditDesc"
+              @compositionstart="handleCompositionStart"
+              @compositionend="handleCompositionEnd"
+            />
           </div>
         </div>
       </div>
@@ -590,6 +609,14 @@ onBeforeUnmount(() => {
         >
           {{ rule ? t('settings.secondaryModelRuleEdit') : t('settings.secondaryModelRuleAdd') }}
         </Button>
+        <div v-else-if="ruleApplicable && ruleEditing" class="sm-btn-group">
+          <Button variant="secondary" size="sm" @click="cancelRuleEdit">
+            {{ t('common.cancel') }}
+          </Button>
+          <Button variant="primary" size="sm" @click="saveRule">
+            {{ t('settings.secondaryModelSave') }}
+          </Button>
+        </div>
         <Button v-else-if="!ruleApplicable && rule" variant="secondary" size="sm" @click="clearRule">
           {{ t('settings.secondaryModelRuleClear') }}
         </Button>
@@ -601,22 +628,12 @@ onBeforeUnmount(() => {
           v-model="ruleDraft"
           class="sm-rule-ta"
           size="sm"
-          :rows="3"
+          :rows="1"
           :autosize="true"
           :placeholder="t('settings.secondaryModelRulePlaceholder')"
           :aria-label="t('settings.secondaryModelRuleLabel')"
           @keydown.esc.stop="cancelRuleEdit"
         />
-        <div class="sm-rule-foot">
-          <div class="sm-btn-group">
-            <Button variant="secondary" size="sm" @click="cancelRuleEdit">
-              {{ t('common.cancel') }}
-            </Button>
-            <Button variant="primary" size="sm" @click="saveRule">
-              {{ t('settings.secondaryModelSave') }}
-            </Button>
-          </div>
-        </div>
       </div>
 
       <div v-else-if="rule" class="sm-rule-body" :class="{ 'is-muted': !ruleApplicable }">
@@ -756,21 +773,30 @@ onBeforeUnmount(() => {
 .sm-second.is-empty:hover {
   color: var(--color-accent);
 }
-.sm-edit {
-  display: flex;
-  align-items: flex-end;
-  gap: var(--space-2);
-  margin: -6px 0 -6px -9px;
+.sm-model-row .sm-desc-ta,
+.sm-rule-body .sm-rule-ta {
+  --sm-field-inset-x: 6px;
+  --sm-field-inset-y: 3px;
+  display: block;
+  width: calc(100% + 2 * var(--sm-field-inset-x));
+  min-height: 0;
+  margin: calc(-1 * var(--sm-field-inset-y)) calc(-1 * var(--sm-field-inset-x));
+  padding: calc(var(--sm-field-inset-y) - 1px) calc(var(--sm-field-inset-x) - 1px);
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-xs);
+  background: var(--color-surface-overlay);
+  box-shadow: none;
+  resize: none;
 }
-.sm-edit .sm-desc-ta {
-  flex: 1;
-  min-width: 0;
-  min-height: 30px;
-  max-height: 102px;
-  padding: 5px 8px;
+.sm-model-row .sm-desc-ta:focus,
+.sm-rule-body .sm-rule-ta:focus {
+  border-color: var(--color-accent);
+  box-shadow: none;
+}
+.sm-model-row .sm-desc-ta {
+  max-height: 96px;
   font-size: var(--text-xs);
   line-height: 18px;
-  border-radius: var(--radius-sm);
 }
 .sm-desc-ta.is-autosize,
 .sm-rule-ta.is-autosize {
@@ -796,19 +822,9 @@ onBeforeUnmount(() => {
   border-top: var(--p-hairline) solid var(--color-line);
 }
 .sm-rule-body .sm-rule-ta {
-  width: calc(100% + 9px);
-  min-height: 74px;
-  max-height: 182px;
-  margin: -7px 0 0 -9px;
-  padding: 6px 8px;
+  max-height: 186px;
   font-size: var(--text-sm);
   line-height: 20px;
-}
-.sm-rule-foot {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  margin-top: var(--space-2);
 }
 .sm-rule-saved-wrap {
   position: relative;
@@ -872,14 +888,6 @@ onBeforeUnmount(() => {
   }
   .sm-line1 {
     flex-wrap: wrap;
-  }
-  .sm-edit {
-    flex-direction: column;
-    align-items: stretch;
-    margin-bottom: 0;
-  }
-  .sm-btn-group {
-    justify-content: flex-end;
   }
 }
 </style>
