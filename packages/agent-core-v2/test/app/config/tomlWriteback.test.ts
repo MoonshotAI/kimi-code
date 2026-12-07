@@ -150,6 +150,108 @@ describe('planConfigWriteback', () => {
     );
   });
 
+  describe('inline entry tables', () => {
+    function writeModels(
+      text: string,
+      previousValue: unknown,
+      nextValue: Record<string, unknown>,
+      otherDomains: Record<string, unknown> = {},
+    ): string | undefined {
+      const update: DomainUpdate = {
+        snakeKey: 'secondary_model',
+        previousValue,
+        nextValue,
+        inlineEntryTables: ['models'],
+      };
+      return planConfigWriteback(text, [update], { ...otherDomains, secondary_model: nextValue });
+    }
+
+    function reloadedOrder(text: string | undefined): string[] {
+      const parsed = parseToml(text ?? '') as { secondary_model: { models: Record<string, unknown> } };
+      return Object.keys(parsed.secondary_model.models);
+    }
+
+    it('adds a new table-valued entry inline so later plain entries keep their order', () => {
+      const first = writeModels(
+        '[secondary_model.models]\n"p/a" = "first"\n',
+        { models: { 'p/a': 'first' } },
+        { models: { 'p/a': 'first', 'p/b': { effort: 'low' } } },
+      );
+      expect(first).toBe('[secondary_model.models]\n"p/a" = "first"\n"p/b" = { effort = "low" }\n');
+      const second = writeModels(
+        first!,
+        { models: { 'p/a': 'first', 'p/b': { effort: 'low' } } },
+        { models: { 'p/a': 'first', 'p/b': { effort: 'low' }, 'p/c': 'third' } },
+      );
+      expect(reloadedOrder(second)).toEqual(['p/a', 'p/b', 'p/c']);
+    });
+
+    it('rewrites hand-written entry sub-tables as one inline block in the loaded order', () => {
+      const text = [
+        '[secondary_model]',
+        'default_model = "p/a"',
+        '',
+        '[secondary_model.models]',
+        '"p/a" = "first"',
+        '',
+        '[secondary_model.models."p/b"]',
+        'effort = "low"',
+        '',
+        '[secondary_model.models."p/c"]',
+        'description = "third"',
+        'effort = "high"',
+        '',
+      ].join('\n');
+      const previous = {
+        default_model: 'p/a',
+        models: { 'p/a': 'first', 'p/b': { effort: 'low' }, 'p/c': { description: 'third', effort: 'high' } },
+      };
+      const next = {
+        default_model: 'p/a',
+        models: { 'p/a': 'first', 'p/b': { effort: 'low' }, 'p/c': 'third' },
+      };
+      const result = writeModels(text, previous, next);
+      expect(result).toBe(
+        [
+          '[secondary_model]',
+          'default_model = "p/a"',
+          '',
+          '[secondary_model.models]',
+          '"p/a" = "first"',
+          '"p/b" = { effort = "low" }',
+          '"p/c" = "third"',
+          '',
+        ].join('\n'),
+      );
+      expect(reloadedOrder(result)).toEqual(['p/a', 'p/b', 'p/c']);
+    });
+
+    it('writes a fresh section with inline entries', () => {
+      const next = {
+        default_model: 'p/b',
+        models: { 'p/a': 'first', 'p/b': { description: 'second', effort: 'low' }, 'p/c': '' },
+      };
+      const result = writeModels('[thinking]\nenabled = true\n', undefined, next, {
+        thinking: { enabled: true },
+      });
+      expect(result).toBe(
+        [
+          '[thinking]',
+          'enabled = true',
+          '[secondary_model]',
+          'default_model = "p/b"',
+          '',
+          '[secondary_model.models]',
+          '"p/a" = "first"',
+          '"p/b" = { description = "second", effort = "low" }',
+          '"p/c" = ""',
+          '',
+        ].join('\n'),
+      );
+      expect(reloadedOrder(result)).toEqual(['p/a', 'p/b', 'p/c']);
+    });
+  });
+
   it('edits nested sub-tables without touching sibling lines', () => {
     const text = [
       '[providers.acme.limits]',

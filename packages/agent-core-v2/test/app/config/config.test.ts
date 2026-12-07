@@ -2647,6 +2647,20 @@ describe('subagent config section', () => {
       '"provider/fast" = "fast and cheap"\n"provider/smart" = { description = "hard tasks", effort = "high" }\n"provider/mid" = "balanced"',
     );
 
+    await config.set(SECONDARY_MODEL_SECTION, { models: { 'provider/new': { effort: 'low' } } });
+    await config.set(SECONDARY_MODEL_SECTION, { models: { 'provider/last': '' } });
+    expect(await readToml()).toContain(
+      '"provider/mid" = "balanced"\n"provider/new" = { effort = "low" }\n"provider/last" = ""\n',
+    );
+    await config.reload();
+    expect(candidateOrder()).toEqual([
+      'provider/fast',
+      'provider/smart',
+      'provider/mid',
+      'provider/new',
+      'provider/last',
+    ]);
+
     disposables.dispose();
   });
 

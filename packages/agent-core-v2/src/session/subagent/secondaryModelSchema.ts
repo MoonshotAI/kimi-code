@@ -32,6 +32,8 @@ export function serializeSecondaryModelEntry(entry: SecondaryModelEntry): Second
   return description.length > 0 ? { description, effort } : { effort };
 }
 
+export const SECONDARY_MODEL_INLINE_ENTRY_TABLES = ['models'] as const;
+
 const KNOWN_SECONDARY_MODEL_TOML_KEYS = ['default_model', 'model', 'models'] as const;
 
 export function secondaryModelToToml(value: unknown, rawSnake: unknown): unknown {

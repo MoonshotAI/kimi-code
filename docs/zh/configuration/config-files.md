@@ -222,7 +222,7 @@ default_model = "kimi-code/kimi-for-coding-highspeed"
 字段之间的约束：
 
 - `default_model`：配置 `models` 表时必填，且必须是其中的 key。
-- `models`：字符串 value 等价于只写 `description`，中英文均可，空字符串表示只列出别名、不给提示。未设置 `effort` 时保存配置仍写成纯字符串，只有显式设置 `effort` 时才写成 `{ description = "...", effort = "..." }`。
+- `models`：字符串 value 等价于只写 `description`，中英文均可，空字符串表示只列出别名、不给提示。未设置 `effort` 时保存配置仍写成纯字符串，只有显式设置 `effort` 时才写成 `{ description = "...", effort = "..." }` 内联表。条目始终按池中顺序写在 `[secondary_model.models]` 一张表里；手写的 `[secondary_model.models."<alias>"]` 子表会在下次保存这一节时改写为同样顺序的内联表。
 - 条目 `effort`：池中每个模型都必须支持自己条目上写的档位；未写 `effort` 的模型使用自己的默认档位。
 
 池别名引用的是 `[models]` 表的当前内容：如果之后删除供应商、登出账号，或其刷新后的模型列表不再包含某个别名，会话启动时会报出指明失效别名的配置错误，修正或移除对应条目即可恢复。系统不会自动改写 `[secondary_model]` 节。
