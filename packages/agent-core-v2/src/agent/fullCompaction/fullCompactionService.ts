@@ -45,6 +45,7 @@ import { AgentErrorEvent } from '#/agent/mcp/mcpEvents';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { ISessionRunGate } from '#/session/sessionActivity/sessionRunGate';
 import { renderCompactionInstruction } from './compactionInstruction';
+import { compactionRequestUsedTokens } from './compactionBudget';
 import { renderContextRecoveryPointer } from './contextRecovery';
 import {
   IAgentFullCompactionService,
@@ -75,7 +76,6 @@ import { OrderedHookSlot } from '#/hooks';
 export const MAX_COMPACTION_RETRY_ATTEMPTS = 5;
 const DEFAULT_COMPACTION_MAX_COMPLETION_TOKENS = 128 * 1024;
 const OVERFLOW_CONTEXT_SAFETY_RATIO = 0.85;
-const COMPLETION_BUDGET_ESTIMATE_MARGIN_RATIO = 0.02;
 const OVERFLOW_STATUS_RECOVERY_RATIO = 0.5;
 const MAX_COMPACTION_OVERFLOW_SHRINK_ATTEMPTS = 3;
 const COMPACTION_OVERFLOW_SHRINK_RATIOS = [0.7, 0.5, 0.35] as const;
@@ -647,6 +647,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     const originalRaw = [...this.loopService.rawHistory()];
     const originalHistory = this.loopService.previewRequestContent().messages.map((entry) => contextFromHistoryEntry(entry));
     const anchorIndex = findLatestAssistantUsageIndex(originalHistory);
+    const anchor = anchorIndex >= 0 ? originalHistory[anchorIndex]! : undefined;
     const prefixToSummarize = anchorIndex >= 0 ? originalHistory.slice(0, anchorIndex) : originalHistory;
     const compactedCount = prefixToSummarize.length;
     const tokensBefore =
@@ -704,11 +705,13 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
               )
             : profiledRequestTokens;
         const effectiveMaxTokens = this.getEffectiveMaxContextTokens();
-        const usedContextTokens =
-          effectiveMaxTokens > 0
-            ? estimatedCompactionRequestTokens +
-              Math.ceil(effectiveMaxTokens * COMPLETION_BUDGET_ESTIMATE_MARGIN_RATIO)
-            : undefined;
+        const usedContextTokens = compactionRequestUsedTokens({
+          anchorUsage: anchor?.usage,
+          instructionTokens: this.tokenCounting.estimateMessage(instructionMessage),
+          estimatedRequestTokens: estimatedCompactionRequestTokens,
+          maxTokens: effectiveMaxTokens,
+          droppedCount,
+        });
         const outputSqueezedByWindow =
           maxContextTokens > 0 &&
           usedContextTokens !== undefined &&

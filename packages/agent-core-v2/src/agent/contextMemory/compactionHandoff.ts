@@ -93,11 +93,12 @@ export function buildContextCompactionShape(
     };
   }
 
-  const suffix = history.slice(input.compactedCount);
+  const committed = history.filter((message) => !isAssistantPlaceholder(message));
+  const suffix = committed.slice(input.compactedCount);
   const preserveVerbatimSuffix = suffix.some(
-    (message) => message.role === 'tool' || (message.role === 'assistant' && !isAssistantPlaceholder(message)),
+    (message) => message.role === 'tool' || message.role === 'assistant',
   );
-  const userSelectionSource = preserveVerbatimSuffix ? history.slice(0, input.compactedCount) : history;
+  const userSelectionSource = preserveVerbatimSuffix ? committed.slice(0, input.compactedCount) : committed;
   const compactableUserMessages = collectCompactableUserMessages(userSelectionSource);
   const selection = selectCompactionUserMessages(
     compactableUserMessages,

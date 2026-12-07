@@ -3,14 +3,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import {
-  agentContextOf,
   closeSessionById,
   DYNAMIC_TOOL_SCHEMA_VARIANT,
   getLiveSessionById,
   IAgentLifecycleService,
   IAgentLoopService,
   IEventDispatcher,
-  ISessionTokenCountingService,
   IWireService,
   type ContextMessage,
   type IAgentScopeHandle,

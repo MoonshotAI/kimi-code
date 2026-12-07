@@ -990,6 +990,20 @@ describe('Agent context', () => {
       const withUser = buildContextCompactionShape([...prefix, anchor, userMessage('new question')], liveInput);
       expect(withUser.messages.slice(3).map(textOf)).toEqual(['latest reply', 'new question']);
     });
+
+    it('ignores in-flight empty assistant placeholders from journal replay so live and replay shapes match', () => {
+      const pendingQuestion = userMessage('new question');
+      const placeholder: ContextMessage = { role: 'assistant', content: [], toolCalls: [], partial: true };
+      const live = buildContextCompactionShape([...prefix, anchor, pendingQuestion], liveInput);
+      const replayed = buildContextCompactionShape([...prefix, anchor, pendingQuestion, placeholder], {
+        ...liveInput,
+        tokensAfter: live.tokensAfter,
+        anchorInputTokens: live.anchorInputTokens,
+      });
+
+      expect(replayed.messages).toEqual(live.messages);
+      expect(replayed.tokensAfter).toBe(live.tokensAfter);
+    });
   });
 
   it('preserves surrogate pairs when truncating from the end', () => {
