@@ -361,7 +361,12 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
       key,
     };
     if (catchUp) {
-      this.replayAttachments([attachment]);
+      this.runInDispatchCriticalSection(() => {
+        this.replayAttachments([attachment]);
+        this.stateAttachments.set(key, attachment);
+        this.addTargets(this.stateTargets, attachment);
+      });
+      return;
     }
     this.stateAttachments.set(key, attachment);
     this.addTargets(this.stateTargets, attachment);
@@ -392,15 +397,19 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
       throw new BugIndicatingError(`Durable participant '${attachment.id}' is already attached`);
     }
     if (this.restorePhase === 'ready') {
+      let replayed = false;
       try {
-        this.replayAttachments([attachment]);
+        this.runInDispatchCriticalSection(() => {
+          this.replayAttachments([attachment]);
+          replayed = true;
+          this.participantAttachments.set(attachment.id, attachment);
+          this.addTargets(this.participantTargets, attachment);
+          this.notifyDidReplay([attachment], { ok: true });
+        });
       } catch (error) {
-        this.notifyDidReplay([attachment], { ok: false });
+        if (!replayed) this.notifyDidReplay([attachment], { ok: false });
         throw error;
       }
-      this.participantAttachments.set(attachment.id, attachment);
-      this.addTargets(this.participantTargets, attachment);
-      this.notifyDidReplay([attachment], { ok: true });
       return toDisposable(() => { this.detachParticipant(attachment); });
     }
     this.participantAttachments.set(attachment.id, attachment);
@@ -549,7 +558,14 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
       commit: (state) => { model._commitState(state); },
     };
     if (this.restorePhase === 'ready') {
-      this.replayAttachments([attachment]);
+      this.runInDispatchCriticalSection(() => {
+        this.replayAttachments([attachment]);
+        this.modelAttachments.set(definition, attachment);
+        this.participantAttachments.set(attachment.id, attachment);
+        this.addTargets(this.participantTargets, attachment);
+        this.rebuildModelTargets();
+      });
+      return;
     }
     this.modelAttachments.set(definition, attachment);
     this.participantAttachments.set(attachment.id, attachment);
@@ -600,27 +616,35 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
         this.queue.push({ event, resolve, reject });
       });
     }
+    try {
+      this.runInDispatchCriticalSection(() => this.executeEvent(event));
+      return Promise.resolve();
+    } catch (error) {
+      return Promise.reject(error);
+    }
+  }
+
+  private runInDispatchCriticalSection<T>(action: () => T): T {
+    if (this.dispatching) return action();
     this.dispatching = true;
     this.dispatchingSince = Date.now();
-    let failure: { readonly error: unknown } | undefined;
     try {
-      this.executeEvent(event);
+      const result = action();
       this.drainQueue();
+      return result;
     } catch (error) {
       for (const entry of this.queue.splice(0)) {
         entry.reject(error);
       }
-      failure = { error };
+      throw error;
     } finally {
       this.queue.length = 0;
       this.dispatching = false;
       this.dispatchingSince = undefined;
       this.queueStuckWarned = false;
       this.drainDepth = 0;
+      this.notifyDidDispatch();
     }
-    this.notifyDidDispatch();
-    if (failure !== undefined) return Promise.reject(failure.error);
-    return Promise.resolve();
   }
 
   private notifyDidDispatch(): void {

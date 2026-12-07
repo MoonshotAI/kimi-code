@@ -958,6 +958,81 @@ describe('EventDispatcherService', () => {
     expect(state.items).toEqual(['history', 'from-did-replay']);
   });
 
+  it('defers synchronous dispatch during late participant replay and commit until after indexing', async () => {
+    await dispatcher.dispatch(new ItemAdd({ item: 'history' }));
+    await dispatcher.restore();
+
+    let state: CheckpointedState = { items: [] };
+    let dispatchedFromCommit = false;
+    dispatcher.attach({
+      id: 'runtime.test.late-reentrant',
+      events: [ItemAdd],
+      undoable: false,
+      transition: (draft: CheckpointedState, event: unknown) => {
+        if (!(event instanceof ItemAdd)) return;
+        draft.items.push(event.item);
+        if (event.item === 'history') void dispatcher.dispatch(new ItemAdd({ item: 'from-transition' }));
+      },
+      commit: (next: CheckpointedState) => {
+        state = next;
+        if (dispatchedFromCommit || next.items.length === 0) return;
+        dispatchedFromCommit = true;
+        void dispatcher.dispatch(new ItemAdd({ item: 'from-commit' }));
+      },
+      getState: () => state,
+    });
+
+    expect(state.items).toEqual(['history', 'from-transition', 'from-commit']);
+    expect(journal.map((record) => record['item'])).toEqual(['history', 'from-transition', 'from-commit']);
+  });
+
+  it('rejects reentrant dispatches queued during a failed late replay without indexing the participant', async () => {
+    journal.push(new ItemAdd({ item: 'a' }).serialize(), new ItemAdd({ item: 'b' }).serialize());
+    await dispatcher.restore();
+
+    let queued: Promise<void> | undefined;
+    const outcomes: boolean[] = [];
+    const attachFailed = () => dispatcher.attach({
+      id: 'runtime.test.late-reentrant-failure',
+      events: [ItemAdd],
+      undoable: false,
+      transition: (_draft: CheckpointedState, event: unknown) => {
+        if (!(event instanceof ItemAdd)) return;
+        if (event.item === 'a') queued = dispatcher.dispatch(new ItemAdd({ item: 'queued' }));
+        if (event.item === 'b') throw new Error('late replay boom');
+      },
+      onDidReplay: (_state, { ok }) => {
+        outcomes.push(ok);
+      },
+      getState: () => ({ items: [] }),
+      commit: () => {},
+    });
+
+    expect(attachFailed).toThrow('late replay boom');
+    await expect(queued).rejects.toThrow('late replay boom');
+    expect(outcomes).toEqual([false]);
+    expect(journal.map((record) => record['item'])).toEqual(['a', 'b']);
+
+    await dispatcher.dispatch(new ItemAdd({ item: 'after-failure' }));
+    expect(journal.map((record) => record['item'])).toEqual(['a', 'b', 'after-failure']);
+  });
+
+  it('defers synchronous dispatch during post-restore state contribution until after indexing', async () => {
+    await dispatcher.dispatch(new ItemAdd({ item: 'history' }));
+    await dispatcher.restore();
+
+    const lateKey = defineState('state.test.late.reentrant', (): CheckpointedState => ({ items: [] }))
+      .replayable({ schema: z.object({ items: z.array(z.string()) }) })
+      .on(ItemAdd, (s, e) => {
+        s.items.push(e.item);
+        if (e.item === 'history') void dispatcher.dispatch(new ItemAdd({ item: 'from-state-fold' }));
+      });
+    agentState.contributeState(lateKey);
+
+    expect(agentState.get(lateKey).items).toEqual(['history', 'from-state-fold']);
+    expect(journal.map((record) => record['item'])).toEqual(['history', 'from-state-fold']);
+  });
+
   it('catches up a post-restore attach synchronously including prior post-restore live events', async () => {
     await dispatcher.dispatch(new ItemAdd({ item: 'history' }));
     await dispatcher.restore();
@@ -1196,6 +1271,66 @@ describe('EventDispatcherService', () => {
 
       await scoped.dispatch(new ItemAdd({ item: 'next' }));
       expect(readItems()).toEqual(['before-restore', 'after-restore', 'next']);
+    } finally {
+      scoped.dispose();
+    }
+  });
+
+  it('defers synchronous dispatch during post-restore Agent model catch-up until after indexing', async () => {
+    const emptyView = <T,>(): CollectionView<T> => ({
+      items: [],
+      records: [],
+      onDidChange: () => ({ dispose: () => {} }),
+    });
+    class ReentrantLateModel extends AgentModel<CheckpointedState> {
+      constructor(context: ConstructorParameters<typeof AgentModel<CheckpointedState>>[0]) {
+        super(context);
+        this.on(ItemAdd, (event) => {
+          this.state.items.push(event.item);
+          if (event.item === 'history') void scoped.dispatch(new ItemAdd({ item: 'from-model-applier' }));
+        });
+      }
+    }
+    const definition: AgentModelDefinition<CheckpointedState, ReentrantLateModel> = {
+      id: 'test.reentrant-late-model',
+      model: ReentrantLateModel,
+      state: { initial: () => ({ items: [] }), schema: z.object({ items: z.array(z.string()) }) },
+      events: [ItemAdd],
+      undoable: false,
+    };
+    let modelItems: AgentModelDefinition<any, any>[] = [];
+    let notifyModelsChanged: ((change: { added: AgentModelDefinition<any, any>[]; removed: AgentModelDefinition<any, any>[] }) => void) | undefined;
+    const modelView: CollectionView<AgentModelDefinition<any, any>> = {
+      get items() {
+        return modelItems;
+      },
+      records: [],
+      onDidChange: (listener) => {
+        notifyModelsChanged = listener;
+        return { dispose: () => {} };
+      },
+    };
+    const records: WireRecord[] = [];
+    const scope = makeAgentScopeContext({ agentId: 'main', agentScope: 'agents/main' });
+    const space = scope.agentContext.space as AgentSpaceImpl;
+    const scoped = new EventDispatcherService(
+      stubWireJournal(records),
+      new EventBusService(),
+      scope,
+      new AgentStateService(),
+      noopLogger as ILogService,
+      emptyView<EventStateContributionRecord>(),
+      modelView,
+    );
+    try {
+      await scoped.dispatch(new ItemAdd({ item: 'history' }));
+      await scoped.restore();
+
+      modelItems = [definition];
+      notifyModelsChanged?.({ added: [definition], removed: [] });
+      const items = space.use(definition, (model) => model._state().items);
+      expect(items).toEqual(['history', 'from-model-applier']);
+      expect(records.map((record) => record['item'])).toEqual(['history', 'from-model-applier']);
     } finally {
       scoped.dispose();
     }
