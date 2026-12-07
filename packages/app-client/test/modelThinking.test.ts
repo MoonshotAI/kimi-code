@@ -191,18 +191,6 @@ describe('modelThinking', () => {
       expect(thinkingLevelForModelSwitch(undefined, 'max', true)).toBe('max');
       expect(thinkingLevelForModelSwitch(undefined, undefined, true)).toBeUndefined();
     });
-
-    it('prefers the daemon-wide config default over the catalog default on a switch', () => {
-      expect(
-        thinkingLevelForModelSwitch(effortModel, 'off', true, { enabled: true, effort: 'low' }),
-      ).toBe('low');
-    });
-
-    it('falls back to the catalog default when the target model does not declare the config level', () => {
-      expect(
-        thinkingLevelForModelSwitch(booleanModel, 'off', true, { enabled: true, effort: 'low' }),
-      ).toBe('on');
-    });
   });
 
   describe('effectiveThinkingLevel', () => {
@@ -455,7 +443,7 @@ describe('useModelProviderState thinking on model selection', () => {
     expect(state.thinking).toBe('high');
   });
 
-  it('prefers the daemon-wide config default over the catalog default when switching the draft model', async () => {
+  it('uses the target model own default, not the config default, when switching the draft model', async () => {
     const state = createState({
       defaultModel: booleanAppModel.id,
       configThinking: { enabled: true, effort: 'low' },
@@ -464,7 +452,43 @@ describe('useModelProviderState thinking on model selection', () => {
 
     await provider.setModel(effortAppModel.id);
 
-    expect(state.thinking).toBe('low');
+    expect(state.thinking).toBe('high');
+    expect(state.draftThinkingExplicit).toBe(true);
+  });
+
+  it('uses the model own default, not the config default, when switching the draft back to the global default model', async () => {
+    const state = createState({
+      defaultModel: effortAppModel.id,
+      configThinking: { enabled: true, effort: 'low' },
+    });
+    const provider = createModelProvider(state);
+
+    await provider.setModel(booleanAppModel.id);
+    expect(state.thinking).toBe('on');
+
+    await provider.setModel(effortAppModel.id);
+    expect(state.thinking).toBe('high');
+  });
+
+  it('keeps the picked model own default after the pick becomes the global default model', async () => {
+    const state = reactive(
+      createState({
+        defaultModel: booleanAppModel.id,
+        configThinking: { enabled: true, effort: 'max' },
+      }),
+    ) as ExtendedState;
+    const provider = createModelProvider(state);
+
+    await provider.setModel(effortAppModel.id);
+    await nextTick();
+    expect(state.thinking).toBe('high');
+
+    modelsStore().setDefaultModel(effortAppModel.id);
+    state.config = { thinking: { enabled: true, effort: 'max' } } as ExtendedState['config'];
+    await nextTick();
+
+    expect(state.thinking).toBe('high');
+    expect(state.draftThinkingExplicit).toBe(true);
   });
 
   it('uses the target model catalog default, not the config default, when switching models in an active session', async () => {

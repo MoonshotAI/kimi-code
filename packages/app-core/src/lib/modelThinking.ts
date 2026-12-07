@@ -102,10 +102,9 @@ export function thinkingLevelForModelSwitch(
   model: ModelThinkingInfo | undefined,
   currentLevel: ThinkingLevel | undefined,
   isSwitch: boolean,
-  configThinking?: unknown,
 ): ThinkingLevel | undefined {
   if (!isSwitch || model === undefined) return currentLevel;
-  return thinkingLevelFromConfig(configThinking, model) ?? defaultThinkingLevelFor(model);
+  return defaultThinkingLevelFor(model);
 }
 
 let thinkingWriteSeq = 0;
