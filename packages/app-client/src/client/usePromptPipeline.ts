@@ -120,6 +120,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     mapSendAuthFailure,
   });
   const pendingSubmitBySession = new Map<string, { promise: Promise<void>; resolve: () => void }>();
+  const unsentPrompts = new Map<string, { stopped: boolean }>();
   const importedHeldFailures = new Set<string>();
   const sentToWorktreeHold = new Map<string, { promptId: string; prompt: PromptEnvelope }>();
   const worktreeWaitersBySession = new Map<string, Array<(ready: boolean) => void>>();
@@ -594,6 +595,8 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     const { text, skills } = prompt;
     const tempId = nextOptimisticMsgId();
     const promptId = newPromptId();
+    const unsent = { stopped: false };
+    unsentPrompts.set(promptId, unsent);
     let outcome: 'ok' | 'rejected' | null = null;
     try {
       const api = getClientApi();
@@ -629,12 +632,19 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
       };
       const attempt = async () => {
         if (permissionsStore().sessionTeardownGenFor(sid) !== sessionGenAtEntry) return null;
+        if (unsent.stopped) return null;
+        unsentPrompts.delete(promptId);
         return submitWithNetworkRetry(() => api.submitPrompt(sid, request));
       };
       const result = opts?.recoverConflicts === true
         ? await retryWhileOccupied(sid, attempt)
         : await attempt();
-      if (result === null) return rollBackSubmit(sid, tempId);
+      if (result === null) {
+        rollBackSubmit(sid, tempId);
+        if (!unsent.stopped) return 'rejected';
+        outcome = 'ok';
+        return outcome;
+      }
       if (result.status === 'failed') throw new PromptFailedError(promptId);
       if (opts?.throughWorktreeHold === true) sentToWorktreeHold.set(sid, { promptId, prompt });
 
@@ -646,6 +656,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
       if (!dismissedOccupied) pushSendFailure('sendPrompt', err, sid);
       return outcome;
     } finally {
+      unsentPrompts.delete(promptId);
       endFlight();
       if (outcome === 'ok') resumeQueueIfIdle(sid);
     }
@@ -1057,7 +1068,9 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
 
     if (promptId !== undefined) {
       try {
-        if (!(await api.abortPrompt(sid, promptId)).aborted) return false;
+        const unsent = unsentPrompts.get(promptId);
+        if (unsent !== undefined) unsent.stopped = true;
+        else if (!(await api.abortPrompt(sid, promptId)).aborted) return false;
         const pending = promptStore().optimisticMessagesBySession[sid] ?? [];
         promptStore().setOptimisticMessages(sid, pending.filter((msg) => msg.metadata?.['kimiWeb.promptId'] !== promptId));
         resumeQueueIfIdle(sid);

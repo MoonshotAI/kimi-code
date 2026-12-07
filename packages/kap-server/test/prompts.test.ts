@@ -5,6 +5,7 @@ import {
   IAgentLifecycleService,
   IAgentPermissionModeService,
   IAgentLoopService,
+  IAgentSkillService,
   IAgentStateService,
   IAgentSwarmService,
   IAgentToolPolicyService,
@@ -16,6 +17,7 @@ import {
   ISessionContext,
   ISessionMetadata,
   IProjectInstanceManager,
+  ISessionManager,
   MAX_IMAGE_DECODE_BYTES,
   CoreLoopEvent,
   Error2,
@@ -695,6 +697,123 @@ describe('server-v2 /api/v1 prompts', () => {
     expect(submitted.body.data.prompt_id).toBe('submission-1');
     expect(submit).toHaveBeenCalledTimes(1);
     expect(getLiveSessionById(server!.core.accessor, id)).not.toBe(handle);
+  });
+
+  it.each([false, true])('answers an abort sent while the prompt is still being prepared at once and retracts the prompt (skills=%s)', async (withSkills) => {
+    const id = await createSession(home as string);
+    await createMainAgent(id);
+    const loop = getLiveSessionById(server!.core.accessor, id)!
+      .accessor.get(IAgentLifecycleService)
+      .handleOf('main')!
+      .accessor.get(IAgentLoopService);
+    let preparing: () => void = () => {};
+    const prepareStarted = new Promise<void>((started) => { preparing = started; });
+    let releasePrepare: () => void = () => {};
+    const prepareGate = new Promise<void>((release) => { releasePrepare = release; });
+    vi.spyOn(loop, 'setModel').mockImplementationOnce(async (model) => {
+      preparing();
+      await prepareGate;
+      return { model };
+    });
+
+    try {
+      const submitted = call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
+        content: [{ type: 'text', text: 'stopped while it is prepared' }],
+        model: 'example-model',
+        skills: withSkills ? [{ name: 'update-config' }] : undefined,
+        prompt_id: 'submission-early-stop',
+      });
+      await prepareStarted;
+      const aborted = await call<{ aborted: boolean }>('POST', `/api/v1/sessions/${id}/prompts/submission-early-stop:abort`);
+      expect(aborted.body.code).toBe(0);
+      expect(aborted.body.data).toEqual({ aborted: true });
+      releasePrepare();
+
+      expect((await submitted).body.code).toBe(0);
+      expect(loop.promptSnapshot('submission-early-stop')?.state).toBe('cancelled');
+      expect(JSON.stringify(loop.history())).not.toContain('stopped while it is prepared');
+    } finally {
+      releasePrepare();
+    }
+  });
+
+  it('answers 40402 to an abort sent while a direct steer is still being prepared', async () => {
+    const id = await createSession(home as string);
+    await createMainAgent(id);
+    const loop = getLiveSessionById(server!.core.accessor, id)!
+      .accessor.get(IAgentLifecycleService)
+      .handleOf('main')!
+      .accessor.get(IAgentLoopService);
+    let preparing: () => void = () => {};
+    const prepareStarted = new Promise<void>((started) => { preparing = started; });
+    let releasePrepare: () => void = () => {};
+    const prepareGate = new Promise<void>((release) => { releasePrepare = release; });
+    vi.spyOn(loop, 'setModel').mockImplementationOnce(async (model) => {
+      preparing();
+      await prepareGate;
+      return { model };
+    });
+
+    try {
+      const steered = call<PromptItemWire>('POST', `/api/v1/sessions/${id}/steer`, {
+        content: [{ type: 'text', text: 'a steer that is not stoppable early' }],
+        model: 'example-model',
+        prompt_id: 'steer-early-stop',
+      });
+      await prepareStarted;
+      const aborted = await call('POST', `/api/v1/sessions/${id}/prompts/steer-early-stop:abort`);
+      expect(aborted.body.code).toBe(40402);
+      releasePrepare();
+      expect((await steered).body.code).toBe(0);
+      loop.cancel();
+    } finally {
+      releasePrepare();
+    }
+  });
+
+  it('keeps a stop that arrives while a stale session reloads, and retracts the resubmitted prompt with a skill', async () => {
+    const id = await createSession(home as string);
+    await createMainAgent(id);
+    const handle = getLiveSessionById(server!.core.accessor, id)!;
+    const staleSkill = handle.accessor
+      .get(IAgentLifecycleService)
+      .handleOf('main')!
+      .accessor.get(IAgentSkillService);
+    vi.spyOn(staleSkill, 'promptWithSkills').mockRejectedValueOnce(new Error2(ErrorCodes.SESSION_STALE, 'stale'));
+    const sessions = server!.core.accessor.get(ISessionManager);
+    const close = sessions.close.bind(sessions);
+    let reloading: () => void = () => {};
+    const reloadStarted = new Promise<void>((started) => { reloading = started; });
+    let releaseReload: () => void = () => {};
+    const reloadGate = new Promise<void>((release) => { releaseReload = release; });
+    const closeSpy = vi.spyOn(sessions, 'close').mockImplementationOnce(async (sessionId) => {
+      reloading();
+      await reloadGate;
+      return close(sessionId);
+    });
+
+    try {
+      const submitted = call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
+        content: [{ type: 'text', text: 'stopped while the session reloads' }],
+        skills: [{ name: 'update-config' }],
+        prompt_id: 'submission-stale-stop',
+      });
+      await reloadStarted;
+      const aborted = await call<{ aborted: boolean }>('POST', `/api/v1/sessions/${id}/prompts/submission-stale-stop:abort`);
+      releaseReload();
+
+      expect(aborted.body.code).toBe(0);
+      expect(aborted.body.data).toEqual({ aborted: true });
+      expect((await submitted).body.code).toBe(0);
+      const reloaded = getLiveSessionById(server!.core.accessor, id)!;
+      expect(reloaded).not.toBe(handle);
+      const loop = reloaded.accessor.get(IAgentLifecycleService).handleOf('main')!.accessor.get(IAgentLoopService);
+      expect(loop.promptSnapshot('submission-stale-stop')?.state).toBe('cancelled');
+      expect(JSON.stringify(loop.history())).not.toContain('stopped while the session reloads');
+    } finally {
+      releaseReload();
+      closeSpy.mockRestore();
+    }
   });
 
   it.each([false, true])('preserves client metadata through submission and cold resume (skills=%s)', async (withSkills) => {
