@@ -12,6 +12,7 @@ import {
   ConfigWarning,
   CapabilityChanged,
   IAppendLogStore,
+  IAtomicDocumentStore,
   IConfigService,
   IEventService,
   IFeatureManager,
@@ -108,7 +109,6 @@ import {
 import { TranscriptService } from './services/transcript/transcriptService';
 import type { FeedbackProxyResolver } from './services/feedback/feedbackService';import { HostBridgeManager, hostSnapshots } from './services/hosts/hostBridgeManager';
 import { UiPreferencesStore } from './services/uiPreferences/uiPreferencesStore';
-import { IAtomicDocumentStore } from '@moonshot-ai/agent-core-v2/persistence/interface/atomicDocumentStore';
 import {
   matchHostProxyPath,
   proxyHostWebSocket,
