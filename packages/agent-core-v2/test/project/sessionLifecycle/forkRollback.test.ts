@@ -1,7 +1,9 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'pathe';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 
 import '#/index';
 import type { Scope } from '#/_base/di/scope';
@@ -39,8 +41,8 @@ describe('session fork rollback', () => {
       await drainSessionMetadataWrites();
       await drainLogCloses();
     }
-    await rm(homeDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
-    await rm(workDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    await removeDirectory(homeDir);
+    await removeDirectory(workDir);
   });
 
   it('leaves no session index entry when widening the project visibility fails', async () => {

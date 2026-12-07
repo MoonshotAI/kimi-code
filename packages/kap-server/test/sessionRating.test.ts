@@ -1,5 +1,5 @@
 import { strictEqual } from 'node:assert';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Writable } from 'node:stream';
@@ -28,6 +28,7 @@ import {
   ToolResultEvent,
 } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
 import { startKimiServices, type KimiServices } from '@moonshot-ai/testkit/services';
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import type { SessionRatingResult } from '../src/protocol/rest-session-rating';
 import { pino } from 'pino';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -187,7 +188,7 @@ describe('session rating preview', () => {
 
   afterAll(async () => {
     await server.close();
-    await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    await removeDirectory(home);
   });
 
   function previewEvents(): [unknown, unknown, unknown][] {
@@ -267,7 +268,7 @@ describe('session rating preview outside development', () => {
 
   afterAll(async () => {
     await server.close();
-    await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    await removeDirectory(home);
   });
 
   it('ignores the preview switch when debug endpoints are off', async () => {
@@ -353,7 +354,7 @@ describe('session rating lifecycle', () => {
     await server.close();
     cloud.verify();
     await cloud.close();
-    await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    await removeDirectory(home);
   });
 
   it('does not settle on close and accepts an answer after the scope is disposed', async () => {

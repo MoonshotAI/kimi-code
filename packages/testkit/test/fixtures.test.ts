@@ -31,7 +31,7 @@ import {
   runGit,
   startHangingGitRemote,
 } from '#/fixtures/git';
-import { createTestHome, osHomeEnv, PRODUCT_RECORD_MAX_BYTES, productRecords, UNUSUAL_PATH_PART, type TestHome } from '#/fixtures/home';
+import { createTestHome, osHomeEnv, PRODUCT_RECORD_MAX_BYTES, productRecords, removeDirectory, UNUSUAL_PATH_PART, type TestHome } from '#/fixtures/home';
 import { fakeMcpServer, readMcpCalls, readMcpStarts, writeMcpConfig, type McpServerEntry } from '#/fixtures/mcp';
 import { startFakeMcpHttpServer } from '#/fixtures/mcp-http';
 import { BROKEN_DATA_URLS, dataUrl, mp4Header, ONE_PIXEL_PNG_BASE64, solidPng } from '#/fixtures/media';
@@ -56,6 +56,40 @@ async function startScript(home: TestHome, source: string, options: Partial<Star
   const entry = join(home.root, `probe-${Math.random().toString(36).slice(2)}.mjs`);
   await writeFile(entry, `import { connect } from 'node:net';\n${source}\n`);
   return TestProcess.start({ label: 'probe', command: { entry }, cwd: home.workspace, env: testEnv(), logDir: home.root, ...options });
+}
+
+const CAN_HOLD_A_PATH = process.platform === 'darwin' || process.platform === 'win32';
+
+interface HeldPath {
+  readonly path: string;
+  release(): Promise<void>;
+}
+
+async function holdPathDeepIn(home: TestHome): Promise<HeldPath> {
+  const deep = join(home.home, 'AppData', 'Local', 'Vendor', 'User Data', 'Default', 'Cache');
+  await mkdir(deep, { recursive: true });
+  let released = false;
+  if (process.platform === 'win32') {
+    const holder = await startScript(home, "console.log('ready');\nsetInterval(() => {}, 60_000);", { cwd: deep });
+    await holder.waitForLine((line) => line === 'ready');
+    return {
+      path: deep,
+      release: async () => {
+        if (!released) await holder.forceKill();
+        released = true;
+      },
+    };
+  }
+  const locked = join(deep, 'data_0');
+  await writeFile(locked, 'x');
+  execFileSync('chflags', ['uchg', locked]);
+  return {
+    path: locked,
+    release: async () => {
+      if (!released && existsSync(locked)) execFileSync('chflags', ['nouchg', locked]);
+      released = true;
+    },
+  };
 }
 
 describe('bashPathOf', () => {
@@ -874,6 +908,40 @@ describe('createTestHome', () => {
       await home.remove();
     }
   });
+});
+
+describe('removeDirectory', () => {
+  it.runIf(CAN_HOLD_A_PATH)('gives up within seconds and names the path when something deep in the directory stays held', async () => {
+    const home = await createTestHome('testkit-remove');
+    const held = await holdPathDeepIn(home);
+    try {
+      await expect(removeDirectory(home.root)).rejects.toThrow(held.path);
+    } finally {
+      await held.release();
+      await home.remove();
+    }
+  }, 20_000);
+
+  it.runIf(CAN_HOLD_A_PATH)('retries after failing on a held path and removes the directory once the path is released', async () => {
+    const home = await createTestHome('testkit-remove');
+    const held = await holdPathDeepIn(home);
+    const listedByFirstAttempt = join(home.root, 'listed-by-first-attempt');
+    const listedByRetry = join(home.root, 'listed-by-retry');
+    await writeFile(listedByFirstAttempt, 'x');
+    try {
+      const removal = removeDirectory(home.root);
+      await vi.waitFor(() => expect(existsSync(listedByFirstAttempt)).toBe(false), { timeout: 2_000 });
+      await writeFile(listedByRetry, 'x');
+      await vi.waitFor(() => expect(existsSync(listedByRetry)).toBe(false), { timeout: 2_000 });
+      expect(existsSync(held.path)).toBe(true);
+      await held.release();
+      await removal;
+      expect(existsSync(home.root)).toBe(false);
+    } finally {
+      await held.release();
+      await home.remove();
+    }
+  }, 20_000);
 });
 
 describe('snapshotDirectory', () => {

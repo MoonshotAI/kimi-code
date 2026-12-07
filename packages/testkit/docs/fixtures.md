@@ -24,7 +24,7 @@ test('writes manual permissions to the test config', async ({ testHome }) => {
 });
 ```
 
-`testHome.dataDir` 放 `config.toml` 和产品数据，`testHome.workspace` 放待处理的项目文件，`testHome.home` 可以作为被测程序的 `HOME`。夹具在用例结束时清理这三处目录。手动创建时，用 `createTestHome()` 取得同样的对象，在 `finally` 里执行 `await home.remove()`。目录名里带 `UNUSUAL_PATH_PART`（一个空格加一个中文字符），用例拼 shell 命令、写正则或比对显示出来的路径时，要按带空格、非 ASCII 字符的路径来写：命令里的路径加引号，正则不用 `\S+` 截路径。[临时目录和配置用例](../test/fixtures.test.ts)
+`testHome.dataDir` 放 `config.toml` 和产品数据，`testHome.workspace` 放待处理的项目文件，`testHome.home` 可以作为被测程序的 `HOME`。夹具在用例结束时清理这三处目录。手动创建时，用 `createTestHome()` 取得同样的对象，在 `finally` 里执行 `await home.remove()`。删除测试自己建的其他临时目录，用 `await removeDirectory(path)`，不要用带 `maxRetries` 的 `rm`：`removeDirectory` 遇到被占用或受保护的文件（`EBUSY`、`EPERM` 等）时整体重试约 5 秒，仍删不掉就报错并写出那个文件的路径；`rm` 的 `maxRetries` 在每层目录各重试一遍，深处一个删不掉的文件会让清理挂上几分钟甚至更久。目录名里带 `UNUSUAL_PATH_PART`（一个空格加一个中文字符），用例拼 shell 命令、写正则或比对显示出来的路径时，要按带空格、非 ASCII 字符的路径来写：命令里的路径加引号，正则不用 `\S+` 截路径。[临时目录和配置用例](../test/fixtures.test.ts)
 
 用例失败、要附上产品留下的记录时，用 `await productRecords(home)`：它列出 `dataDir/logs/` 下的所有文件（名字是 `product-log-<相对路径>`），以及每个会话目录里的文件，例如 `wire.jsonl`、会话日志和 `state.json`（名字是 `product-session-<会话 ID 前 8 位>/<会话目录里的相对路径>`）。工作区文件的历史副本（`file-history`）、在线标记（`presence`）和会话索引不在其中。记录的 `path` 指向列出时复制出来的快照（在 `home.root/product-records/` 下），不是产品目录里的原文件：产品收尾时可能还在原子写入（先写 `state.json.tmp.*` 再改名），之后再去复制原文件会碰上它已经不在；列出时就已消失的文件直接跳过。超过 `PRODUCT_RECORD_MAX_BYTES`（16 MiB）的文件不附原文，换成一条写明路径和大小的说明。[实现](../src/fixtures/home.ts)
 
