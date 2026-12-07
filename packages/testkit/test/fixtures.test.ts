@@ -41,7 +41,7 @@ import { killProcessTree, nodeShellCommand, readNetworkViolations, TestProcess, 
 import { repoPath } from '#/fixtures/repo';
 import { contentDigest, directoryChanges, snapshotDirectory } from '#/fixtures/snapshot';
 import { deferred, gate, until, waitForEvent } from '#/fixtures/wait';
-import { zipArchive } from '#/fixtures/zip';
+import { zipArchive, zipDirectory } from '#/fixtures/zip';
 import { fakeModelConfig } from '#/model/provider-config';
 import { useKimiServices } from '#/vitest/index';
 import { holdTimeout, nextTimeout } from '#/vitest/timers';
@@ -295,7 +295,7 @@ describe('TestProcess', () => {
     }
   }, 20_000);
 
-  it('reaps the process group of a child that already exited while a grandchild still holds its output', async () => {
+  it.skipIf(process.platform === 'win32')('reaps the process group of a child that already exited while a grandchild still holds its output', async () => {
     const home = await createTestHome('testkit-process');
     try {
       const child = await startScript(home, [
@@ -579,6 +579,16 @@ describe('useIsolatedTestProcess', () => {
     expect(basename(temp).startsWith(`tk${UNUSUAL_PATH_PART}-`)).toBe(true);
     expect(realpathSync(dirname(temp))).toBe(dirname(process.env['HOME'] ?? ''));
     for (const key of ['TMPDIR', 'TMP', 'TEMP']) expect(process.env[key]).toBe(temp);
+  });
+
+  it('names the home folder the way native realpath does', () => {
+    const home = process.env['HOME'] ?? '';
+    expect(realpathSync.native(home)).toBe(home);
+  });
+
+  it.runIf(process.platform === 'win32')('expands 8.3 short names in the temp folder, as native realpath does on Windows', () => {
+    const temp = tmpdir();
+    expect(realpathSync.native(temp)).toBe(temp);
   });
 
   it('names every test home with a space and a non-ASCII character, also outside the preset temp folder', async () => {
@@ -969,6 +979,20 @@ describe('zipArchive', () => {
     const central = archive.readUInt32LE(end + 16);
     expect(archive.readUInt32LE(central)).toBe(0x02014b50);
     expect(archive.includes(Buffer.from('skills/demo/SKILL.md'))).toBe(true);
+  });
+
+  it('zips a directory under slash-separated names in sorted order, with an entry per folder', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'zip-directory-'));
+    await mkdir(join(root, 'skills', 'demo'), { recursive: true });
+    await writeFile(join(root, 'skills', 'demo', 'SKILL.md'), 'hi');
+    await writeFile(join(root, 'kimi.plugin.json'), '{"name":"demo"}');
+
+    expect(Buffer.from(await zipDirectory(root))).toEqual(Buffer.from(zipArchive({
+      'kimi.plugin.json': '{"name":"demo"}',
+      'skills/': '',
+      'skills/demo/': '',
+      'skills/demo/SKILL.md': 'hi',
+    })));
   });
 });
 
