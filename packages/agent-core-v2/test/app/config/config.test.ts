@@ -74,6 +74,13 @@ import {
 } from '#/app/kosongConfig/configSection';
 import '#/agent/loop/configSection';
 import {
+  DEFAULT_REQUEST_BYTE_BUDGET_BYTES,
+  LLM_REQUEST_BYTE_BUDGET_ENV,
+  LLM_REQUESTER_SECTION,
+  resolveRequestByteBudget,
+  type LlmRequesterConfig,
+} from '#/agent/llmRequester/configSection';
+import {
   MCP_SECTION,
   MCP_STARTUP_TIMEOUT_ENV,
   MCP_STARTUP_WAIT_ENV,
@@ -3494,6 +3501,51 @@ describe('ConfigService persistence guards', () => {
 
     expect(config.inspect(THINKING_SECTION).userValue).toEqual({ enabled: true });
     expect(await stored(storage)).toBe('[thinking]\nenabled = false\n');
+
+    disposables.dispose();
+  });
+});
+
+describe('llm requester config section', () => {
+  it('registers an empty default and a positive-int budget schema', () => {
+    const registry = new ConfigRegistry();
+
+    const section = registry.getSection(LLM_REQUESTER_SECTION);
+    expect(section).toBeDefined();
+    expect(section?.defaultValue).toEqual({});
+
+    expect(registry.validate(LLM_REQUESTER_SECTION, {})).toEqual({});
+    expect(registry.validate(LLM_REQUESTER_SECTION, { requestByteBudget: 1024 })).toEqual({
+      requestByteBudget: 1024,
+    });
+    expect(() => registry.validate(LLM_REQUESTER_SECTION, { requestByteBudget: 0 })).toThrow();
+    expect(() => registry.validate(LLM_REQUESTER_SECTION, { requestByteBudget: 1.5 })).toThrow();
+  });
+
+  it('resolves the byte budget from the env var and falls back to the 32 MiB default', async () => {
+    const env: Record<string, string> = {};
+    const disposables = new DisposableStore();
+    const ix = disposables.add(new TestInstantiationService());
+    ix.stub(ILogService, stubLog());
+    ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
+    ix.stub(IFileSystemStorageService, new InMemoryStorageService());
+    ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
+    ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.set(IConfigService, new SyncDescriptor(ConfigService));
+    const config = ix.get(IConfigService);
+    await config.ready;
+
+    expect(config.get<LlmRequesterConfig>(LLM_REQUESTER_SECTION)).toEqual({});
+    expect(resolveRequestByteBudget(config)).toBe(DEFAULT_REQUEST_BYTE_BUDGET_BYTES);
+
+    env[LLM_REQUEST_BYTE_BUDGET_ENV] = 'abc';
+    expect(resolveRequestByteBudget(config)).toBe(DEFAULT_REQUEST_BYTE_BUDGET_BYTES);
+
+    env[LLM_REQUEST_BYTE_BUDGET_ENV] = '4096';
+    expect(config.get<LlmRequesterConfig>(LLM_REQUESTER_SECTION)).toEqual({
+      requestByteBudget: 4096,
+    });
+    expect(resolveRequestByteBudget(config)).toBe(4096);
 
     disposables.dispose();
   });

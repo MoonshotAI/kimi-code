@@ -11,6 +11,7 @@ import { parseBooleanEnv } from "#/_base/utils/env";
 import { timeoutOutcome } from "#/_base/utils/promise";
 import { AgentLoopRequestObserver } from "./requestObservation";
 import { registerAgentMediaPolicy, registerAgentMediaTools } from "./mediaPolicy";
+import { createRequestBudgetResolver } from "./requestBudget";
 import type { RequestConfigSnapshot } from "./requesterContract";
 import { AgentLoopProjector } from "./projector";
 import { createStructureRecovery, createStructureResolver } from "./projectionPolicy";
@@ -540,6 +541,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     registerAgentMediaTools(policy);
     policy.addResolver(createStructureResolver(this.projector));
     registerAgentMediaPolicy(policy, this.mediaResolver);
+    policy.addResolver(createRequestBudgetResolver({ config: this.config, logger: this.logger }));
     policy.addResolver(createRequestMetadataResolver(
       this.requestMetadata,
       (request) => this.wantsRequestMetadata(request),

@@ -127,7 +127,7 @@ export function stripMediaParts(
   );
 }
 
-const MEDIA_RECOVERY_ID = 'media-degrade';
+export const MEDIA_RECOVERY_ID = 'media-degrade';
 const IMAGE_FORMAT_PROVIDER_MESSAGE_PATTERNS = [
   /unsupported media type for base64 image/i,
   /invalid data url for image/i,
