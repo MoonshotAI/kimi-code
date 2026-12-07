@@ -403,30 +403,29 @@ describe('FileSessionIndex (legacy)', () => {
     expect(await store.count({ workspaceIds: [workspaceId], visibility: 'cli' })).toBe(3);
   });
 
-  it('filters legacy import candidates by hiddenFrom, clientKinds, and excludeChildren', async () => {
-    await seedSession('cli-active', { createdAt: 5, updatedAt: 50, clientKind: 'cli', visibility: ['cli'] });
-    await seedSession('cli-archived', { createdAt: 4, updatedAt: 40, archived: true, clientKind: 'cli', visibility: ['cli'] });
+  it('listByDirectory filters legacy candidates to un-widened top-level CLI sessions', async () => {
+    await seedSession('cli-active', { cwd: '/repo/cli', createdAt: 5, updatedAt: 50, clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('cli-archived', { cwd: '/repo/cli', createdAt: 4, updatedAt: 40, archived: true, clientKind: 'cli', visibility: ['cli'] });
     await seedSession('cli-child', {
+      cwd: '/repo/cli',
       createdAt: 3,
       updatedAt: 45,
       clientKind: 'cli',
       visibility: ['cli'],
       custom: { parent_session_id: 'cli-active', child_session_kind: 'child' },
     });
-    await seedSession('cli-widened', { createdAt: 2, updatedAt: 35, clientKind: 'cli', visibility: ['cli', 'desktop'] });
-    await seedSession('vscode', { createdAt: 1, updatedAt: 30, clientKind: 'vscode', visibility: ['vscode'] });
-    await seedSession('legacy', { createdAt: 1, updatedAt: 20 });
+    await seedSession('cli-widened', { cwd: '/repo/cli', createdAt: 2, updatedAt: 35, clientKind: 'cli', visibility: ['cli', 'desktop'] });
+    await seedSession('vscode', { cwd: '/repo/vsc', createdAt: 1, updatedAt: 30, clientKind: 'vscode', visibility: ['vscode'] });
+    await seedSession('legacy', { cwd: '/repo/legacy', createdAt: 1, updatedAt: 20 });
     const store = build();
-    const query = {
-      includeArchived: true,
-      clientKinds: ['cli'],
-      hiddenFrom: 'desktop',
-      excludeChildren: true,
-    } as const;
+    const query = { includeArchived: true, clientKinds: ['cli'], hiddenFrom: 'desktop', limit: 10 } as const;
 
-    expect((await store.listRecent(query)).items.map((s) => s.id)).toEqual(['cli-active', 'cli-archived']);
-    expect(await store.count(query)).toBe(2);
-    expect(await store.count({ ...query, includeArchived: false })).toBe(1);
+    const all = await store.listByDirectory(query);
+    expect(all.total).toBe(2);
+    expect(all.groups.flatMap((g) => g.items.map((s) => s.id))).toEqual(['cli-active', 'cli-archived']);
+    const unarchived = await store.listByDirectory({ ...query, includeArchived: false });
+    expect(unarchived.total).toBe(1);
+    expect(unarchived.groups.flatMap((g) => g.items.map((s) => s.id))).toEqual(['cli-active']);
   });
 
   it('listByDirectory groups, searches, and paginates without the read model', async () => {
@@ -1192,44 +1191,51 @@ describe('FileSessionIndex (read model)', () => {
     expect(await store.count({ workspaceIds: [workspaceId], visibility: 'desktop' })).toBe(3);
   });
 
-  it('pushes CLI import candidate queries to the read model and accounts for pending mirror widening', async () => {
-    await seedSession('cli-active', { createdAt: 6, updatedAt: 60, clientKind: 'cli', visibility: ['cli'] });
-    await seedSession('cli-archived', { createdAt: 5, updatedAt: 50, archived: true, clientKind: 'cli', visibility: ['cli'] });
+  it('listByDirectory pushes candidate filters to SQLite and drops pending mirror widening immediately', async () => {
+    await seedSession('cli-active', { cwd: '/repo/cli', createdAt: 6, updatedAt: 60, clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('cli-archived', { cwd: '/repo/cli', createdAt: 5, updatedAt: 50, archived: true, clientKind: 'cli', visibility: ['cli'] });
     await seedSession('cli-child', {
+      cwd: '/repo/cli',
       createdAt: 4,
       updatedAt: 55,
       clientKind: 'cli',
       visibility: ['cli'],
       custom: { parent_session_id: 'cli-active', child_session_kind: 'child' },
     });
-    await seedSession('vscode', { createdAt: 3, updatedAt: 40, clientKind: 'vscode', visibility: ['vscode'] });
-    await seedSession('legacy', { createdAt: 2, updatedAt: 30 });
+    await seedSession('vscode', { cwd: '/repo/vsc', createdAt: 3, updatedAt: 40, clientKind: 'vscode', visibility: ['vscode'] });
+    await seedSession('legacy', { cwd: '/repo/legacy', createdAt: 2, updatedAt: 30 });
     const store = build();
     await store.prepare();
-    const query = {
-      includeArchived: true,
-      clientKinds: ['cli'],
-      hiddenFrom: 'desktop',
-      excludeChildren: true,
-    } as const;
+    const query = { includeArchived: true, clientKinds: ['cli'], hiddenFrom: 'desktop', limit: 1 } as const;
+    const candidateIds = async (): Promise<string[]> => {
+      const ids: string[] = [];
+      let cursor: string | undefined;
+      do {
+        const page = await store.listByDirectory(cursor === undefined ? query : { ...query, cursor });
+        ids.push(...page.groups.flatMap((g) => g.items.map((s) => s.id)));
+        cursor = page.nextCursor;
+      } while (cursor !== undefined);
+      return ids;
+    };
 
-    expect(await walkPages(store, query, 1)).toEqual(['cli-active', 'cli-archived']);
-    expect(await store.count(query)).toBe(2);
+    expect(await candidateIds()).toEqual(['cli-active', 'cli-archived']);
+    expect((await store.listByDirectory({ ...query, limit: 10 })).total).toBe(2);
 
     mirror.record(
       summary('cli-active', {
+        cwd: '/repo/cli',
         createdAt: 6,
         updatedAt: 60,
         clientKind: 'cli',
         visibility: ['cli', 'desktop'],
       }),
     );
-    expect(await walkPages(store, query, 1)).toEqual(['cli-archived']);
-    expect(await store.count(query)).toBe(1);
+    expect(await candidateIds()).toEqual(['cli-archived']);
+    expect((await store.listByDirectory({ ...query, limit: 10 })).total).toBe(1);
 
     await mirror.drain();
-    expect(await walkPages(store, query, 1)).toEqual(['cli-archived']);
-    expect(await store.count(query)).toBe(1);
+    expect(await candidateIds()).toEqual(['cli-archived']);
+    expect((await store.listByDirectory({ ...query, limit: 10 })).total).toBe(1);
   });
 
   it('listByDirectory groups and paginates via SQLite and merges pending mirror entries without duplicates', async () => {

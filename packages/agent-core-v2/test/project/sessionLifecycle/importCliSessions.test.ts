@@ -77,7 +77,7 @@ describe('importCliSessionsBatch', () => {
     includeArchived: true,
     clientKinds: ['cli'],
     hiddenFrom: 'desktop',
-    excludeChildren: true,
+    limit: 10,
   } as const;
 
   it('imports a cold CLI session without materializing it, widening its project and preserving timestamps', async () => {
@@ -103,7 +103,7 @@ describe('importCliSessionsBatch', () => {
     const project = await accessor.get(IProjectService).get(summary!.workspaceId);
     expect(project?.visibility).toEqual(['cli', 'desktop']);
     expect(summary?.visibility).toEqual(['cli', 'desktop']);
-    expect(await accessor.get(ISessionIndex).count(importableQuery)).toBe(0);
+    expect((await accessor.get(ISessionIndex).listByDirectory(importableQuery)).total).toBe(0);
   });
 
   it('imports a live CLI session idempotently and appends the widened visibility to session_index.jsonl', async () => {

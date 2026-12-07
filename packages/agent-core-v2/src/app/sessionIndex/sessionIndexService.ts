@@ -87,7 +87,7 @@ const LEGACY_GROUP_CHUNK_SIZE = 500;
 
 type SharedSessionQuery = Pick<
   SessionListQuery,
-  'workspaceIds' | 'includeArchived' | 'visibility' | 'hiddenFrom' | 'clientKinds' | 'excludeChildren'
+  'workspaceIds' | 'includeArchived' | 'visibility'
 >;
 
 function applySharedQueryFilters(
@@ -101,17 +101,7 @@ function applySharedQueryFilters(
         : { $in: [...query.workspaceIds] };
   }
   if (query.includeArchived !== true) filter['archived'] = false;
-  if (query.visibility !== undefined || query.hiddenFrom !== undefined) {
-    filter['visibility'] = {
-      ...(query.visibility === undefined ? {} : { $visibleTo: query.visibility }),
-      ...(query.hiddenFrom === undefined ? {} : { $hiddenFrom: query.hiddenFrom }),
-    };
-  }
-  if (query.clientKinds !== undefined) {
-    filter['clientKind'] =
-      query.clientKinds.length === 1 ? query.clientKinds[0] : { $in: [...query.clientKinds] };
-  }
-  if (query.excludeChildren === true) filter[`custom.${PARENT_SESSION_ID_KEY}`] = { $exists: false };
+  if (query.visibility !== undefined) filter['visibility'] = { $visibleTo: query.visibility };
 }
 
 function matchesSharedQuery(
@@ -125,23 +115,7 @@ function matchesSharedQuery(
     return false;
   }
   if (query.includeArchived !== true && summary.archived) return false;
-  if (!isVisibleToClient(summary.visibility, query.visibility)) return false;
-  if (
-    query.hiddenFrom !== undefined &&
-    (summary.visibility === undefined || summary.visibility.includes(query.hiddenFrom))
-  ) {
-    return false;
-  }
-  if (
-    query.clientKinds !== undefined &&
-    (summary.clientKind === undefined || !query.clientKinds.includes(summary.clientKind))
-  ) {
-    return false;
-  }
-  if (query.excludeChildren === true && summary.custom?.[PARENT_SESSION_ID_KEY] !== undefined) {
-    return false;
-  }
-  return true;
+  return isVisibleToClient(summary.visibility, query.visibility);
 }
 
 interface CursorPosition {
