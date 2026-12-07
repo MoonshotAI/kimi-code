@@ -132,4 +132,76 @@ describe('DebugMenu capsule with PR preview and custom backend environment', () 
       rawJson: expect.stringContaining('"KIMI_CODE_HOME": "~/.kimi-code-test"'),
     });
   });
+
+  it('prefills PR number from deep-link openModal without auto-starting until user confirms', async () => {
+    const startPrPreview = vi.fn(async () => ({ status: 'cancelled' as const }));
+    (globalThis as { kimiDesktop?: unknown }).kimiDesktop = {
+      getCanaryInfo: vi.fn(async () => ({ enabled: true, isCanaryBuild: true, isRealCanaryBuild: true })),
+      getUpdateStatus: vi.fn(async () => ({ state: 'idle' })),
+      checkForUpdates: vi.fn(async () => ({ outcome: 'latest' })),
+      onUpdateStatus: vi.fn(() => () => {}),
+      downloadUpdate: vi.fn(async () => {}),
+      installUpdate: vi.fn(async () => {}),
+      getPrPreviewState: vi.fn(async () => ({
+        available: true,
+        hostVersion: '1.40.0-canary.2',
+        active: null,
+        lastRollback: null,
+      })),
+      startPrPreview,
+      cancelPrPreviewDownload: vi.fn(async () => {}),
+      exitPrPreview: vi.fn(async () => ({ status: 'relaunching' })),
+      dismissPrPreviewRollback: vi.fn(async () => {}),
+      onPrPreviewProgress: vi.fn(() => () => {}),
+      getRuntimeEnvironmentState: vi.fn(async () => ({
+        available: true,
+        enabled: false,
+        overrides: {},
+        appliedEnabled: false,
+        appliedOverrides: {},
+      })),
+      saveRuntimeEnvironment: vi.fn(),
+    };
+
+    const { usePrPreview } = await import('../../src/renderer/composables/usePrPreview');
+    const { default: PrPreviewModal } = await import('../../src/renderer/components/PrPreviewModal.vue');
+    const prPreview = usePrPreview();
+
+    host = document.createElement('div');
+    document.body.append(host);
+    app = createApp({
+      setup() {
+        return () =>
+          h(PrPreviewModal, {
+            open: prPreview.modalOpen.value,
+            'onUpdate:open': (next: boolean) => {
+              prPreview.modalOpen.value = next;
+            },
+          });
+      },
+    });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.provide(IconResolverKey, (name: string) =>
+      defineComponent({ name: `StubIcon_${name}`, render: () => h('span', { 'data-icon': name }) }),
+    );
+    app.mount(host);
+    await flushPromises();
+
+    prPreview.openModal('6054');
+    await flushPromises();
+
+    const input = document.body.querySelector<HTMLInputElement>('form.prp input');
+    expect(input?.value).toBe('6054');
+    expect(startPrPreview).not.toHaveBeenCalled();
+
+    prPreview.openModal('6099');
+    await flushPromises();
+    expect(input?.value).toBe('6099');
+    expect(startPrPreview).not.toHaveBeenCalled();
+
+    document.body.querySelector<HTMLFormElement>('form.prp')!
+      .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await flushPromises();
+    expect(startPrPreview).toHaveBeenCalledExactlyOnceWith('6099');
+  });
 });

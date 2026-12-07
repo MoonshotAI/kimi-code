@@ -37,6 +37,8 @@ import BusinessMembershipRevokedDialog from './components/BusinessMembershipRevo
 import { ErrorBoundary } from '@moonshot-ai/app-components';
 import SettingsDialog from './components/settings/SettingsDialog.vue';
 import UpdateDialog from './components/UpdateDialog.vue';
+import PrPreviewModal from './components/PrPreviewModal.vue';
+import { usePrPreview } from './composables/usePrPreview';
 import { AddWorkspaceDialog, WorkspaceEditDialog } from '@moonshot-ai/app-components';
 import { ConfirmDialogHost, PastedTextDialog, WorktreeManageDialogHost, openPastedTextDialog, usePastedTextStats } from '@moonshot-ai/app-components';
 import BrowserOverlayConfirmHost from './components/browser-overlay/BrowserOverlayConfirmHost.vue';
@@ -145,6 +147,7 @@ let offAuthRequired: (() => void) | null = null;
 useMenuDragRegions();
 const client = useKimiWebClient();
 const updateTracker = useUpdateStatus();
+const prPreview = usePrPreview();
 const desktopBridge = hasDesktopBridge();
 const { sessionMentions } = useSessionMentions();
 const sessionViews = sessionViewsStore();
@@ -305,6 +308,10 @@ watch(
 useTrayAttention(client);
 
 useJumpList(client, (payload) => {
+  if (payload.action === 'pr-preview') {
+    prPreview.openModal(String(payload.pr));
+    return;
+  }
   runWhenInitialized(client.initialized, () => {
     if (payload.action === 'new-chat') {
       setSessionIntent('jump_list');
@@ -2895,6 +2902,7 @@ function openPr(url: string): void {
     />
     </div>
     <UpdateDialog v-if="updateTracker.dialogOpen.value" />
+    <PrPreviewModal v-if="prPreview.available.value || prPreview.modalOpen.value" v-model:open="prPreview.modalOpen.value" />
     <!-- First-run onboarding wizard (language → appearance → notifications →
          Kimi login). Held back until the first load settled so it can't cover
          the connecting splash. Outside `.app` like LoginDialog — `.app` goes

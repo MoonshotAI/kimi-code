@@ -10,7 +10,6 @@ import {
 } from '@moonshot-ai/app-client/composables';
 import { usePrPreview, type PrPreviewRollbackNotice } from '../composables/usePrPreview';
 import { useRuntimeEnvironment } from '../composables/useRuntimeEnvironment';
-import PrPreviewModal from './PrPreviewModal.vue';
 import RuntimeEnvironmentDialog from './settings/RuntimeEnvironmentDialog.vue';
 
 const { t } = useI18n();
@@ -18,7 +17,6 @@ const { confirm } = useConfirmDialog();
 const canary = useCanaryChannel();
 const prPreview = usePrPreview();
 const runtimeEnv = useRuntimeEnvironment();
-const prModalOpen = ref(false);
 const envModalOpen = ref(false);
 
 const buildInfo = (() => {
@@ -176,7 +174,7 @@ function openActivePr(): void {
 
 function openPrPreviewModal(): void {
   closeMenu();
-  prModalOpen.value = true;
+  prPreview.openModal();
 }
 
 function openEnvModal(): void {
@@ -305,7 +303,6 @@ watch(
       </Menu>
     </Teleport>
 
-    <PrPreviewModal v-model:open="prModalOpen" />
     <RuntimeEnvironmentDialog v-model:open="envModalOpen" />
   </span>
 </template>
