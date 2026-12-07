@@ -3,14 +3,16 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { nextTick } from 'vue';
 
 const memStorage = new Map<string, string>();
-vi.stubGlobal('localStorage', {
-  getItem: (key: string) => memStorage.get(key) ?? null,
-  setItem: (key: string, value: string) => void memStorage.set(key, value),
-  removeItem: (key: string) => void memStorage.delete(key),
-  clear: () => memStorage.clear(),
+beforeEach(() => {
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => memStorage.get(key) ?? null,
+    setItem: (key: string, value: string) => void memStorage.set(key, value),
+    removeItem: (key: string) => void memStorage.delete(key),
+    clear: () => memStorage.clear(),
+  });
 });
 
-import type { AppSession, AppWorkspace, KimiWebApi } from '@moonshot-ai/app-core/api';
+import type { AppSession, AppWorkspace } from '@moonshot-ai/app-core/api';
 import { DaemonApiError } from '@moonshot-ai/app-core/api';
 import {
   loadActiveWorkspace,
@@ -22,11 +24,13 @@ import {
   loadWorkspaceSort,
   STORAGE_KEYS,
 } from '@moonshot-ai/app-core/lib';
+import { setServerHostProfile } from '@moonshot-ai/app-core/composables';
+import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { noopProductTracker, setProductTracker } from '../src/contracts';
 import { hostsStore } from '../src/stores/hosts';
 import { sessionsStore } from '../src/stores/sessions';
-import { warningsStore } from '../src/stores/warnings';
 import { SESSIONS_INITIAL_PAGE_SIZE, setWorkspacesHooks, workspacesStore } from '../src/stores/workspaces';
 import type { SessionGroupsMapping } from '../src/stores/workspaces';
 
@@ -83,14 +87,63 @@ function resetStore(): void {
   store.sessionsCursorByWorkspace = {};
   store.sessionsInitialCountByWorkspace = {};
   sessionsStore().setSessions([]);
+  setServerHostProfile(null);
 }
 
 beforeEach(() => {
   memStorage.clear();
+  initClientApi(createFakeKimiWebApi());
   resetStore();
 });
 
+afterEach(() => {
+  resetClientApi();
+});
+
 describe('workspacesView ordering', () => {
+  it('filters non-desktop workspaces on a desktop host profile and keeps all on cli', () => {
+    setServerHostProfile('desktop');
+    const store = workspacesStore();
+    store.workspaces = [
+      makeWorkspace('wd_cli', '/cli', { clientKind: 'cli', visibility: ['cli', 'vscode', 'acp'] }),
+      makeWorkspace('wd_desktop', '/desktop', { clientKind: 'desktop' }),
+      makeWorkspace('wd_legacy', '/legacy'),
+      makeWorkspace('wd_vscode', '/vscode', { clientKind: 'vscode', visibility: ['vscode'] }),
+      makeWorkspace('wd_widened', '/widened', {
+        clientKind: 'cli',
+        visibility: ['cli', 'vscode', 'acp', 'desktop'],
+      }),
+    ];
+    expect(store.workspacesView.map((w) => w.id)).toEqual(['wd_desktop', 'wd_legacy', 'wd_widened']);
+    expect(store.visibleWorkspaceIds.has('wd_cli')).toBe(false);
+
+    setServerHostProfile('cli');
+    expect(store.workspacesView.map((w) => w.id)).toEqual(['wd_cli', 'wd_desktop', 'wd_legacy', 'wd_widened']);
+    expect(store.visibleWorkspaceIds.has('wd_cli')).toBe(true);
+    expect(store.visibleWorkspaceIds.has('wd_vscode')).toBe(false);
+  });
+
+  it('does not synthesize a ghost workspace from a hidden session opened directly by id', () => {
+    setServerHostProfile('desktop');
+    const store = workspacesStore();
+    store.workspaces = [];
+    sessionsStore().setSessions([
+      {
+        id: 's-hidden',
+        title: 'hidden cli session',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+        busy: false,
+        archived: false,
+        cwd: '/cli-only',
+        clientKind: 'cli',
+        visibility: ['cli'],
+      },
+    ]);
+    expect(store.workspacesView).toEqual([]);
+    expect(store.visibleWorkspaceIds.size).toBe(0);
+  });
+
   it('manual mode follows the persisted order, unplaced workspaces first', () => {
     const store = workspacesStore();
     store.workspaces = [
@@ -126,6 +179,53 @@ describe('workspacesView ordering', () => {
     store.workspaces = [makeWorkspace('a', '/home/x/code/app', { hostId: 'devbox' })];
     store.fsHome = '/Users/x';
     expect(store.workspacesView[0]!.shortPath).toBe('/home/x/code/app');
+  });
+
+  it('shortens a Windows home whichever separators it uses and shows local roots in native form', () => {
+    const store = workspacesStore();
+    store.workspaces = [
+      makeWorkspace('slashed', 'C:/Users/me/code/app'),
+      makeWorkspace('native', 'C:\\Users\\me\\notes'),
+      makeWorkspace('home', 'c:/users/me'),
+      makeWorkspace('sibling', 'C:/Users/meow/app'),
+      makeWorkspace('other-drive', 'D:/work/app'),
+    ];
+    store.fsHome = 'C:\\Users\\me';
+    expect(Object.fromEntries(store.workspacesView.map((w) => [w.id, w.shortPath]))).toEqual({
+      slashed: '~\\code\\app',
+      native: '~\\notes',
+      home: '~',
+      sibling: 'C:\\Users\\meow\\app',
+      'other-drive': 'D:\\work\\app',
+    });
+  });
+
+  it('keeps the separator after a home whose name changes length when lowercased', () => {
+    const store = workspacesStore();
+    store.workspaces = [makeWorkspace('a', 'C:/Users/İlker/code')];
+    store.fsHome = 'C:\\Users\\İlker';
+    expect(store.workspacesView[0]!.shortPath).toBe('~\\code');
+  });
+
+  it('shortens only paths inside a known POSIX home and guesses the home only before it is known', () => {
+    const store = workspacesStore();
+    store.workspaces = [
+      makeWorkspace('inside', '/Users/x/code/app'),
+      makeWorkspace('sibling', '/Users/xy/app'),
+      makeWorkspace('other-user', '/Users/y/app'),
+    ];
+    const shortPaths = () => Object.fromEntries(store.workspacesView.map((w) => [w.id, w.shortPath]));
+    store.fsHome = '/Users/x/';
+    expect(shortPaths()).toEqual({ inside: '~/code/app', sibling: '/Users/xy/app', 'other-user': '/Users/y/app' });
+    store.fsHome = null;
+    expect(shortPaths()).toEqual({ inside: '~/code/app', sibling: '~/app', 'other-user': '~/app' });
+  });
+
+  it('shows a Windows root on a remote host in native form without shortening it', () => {
+    const store = workspacesStore();
+    store.workspaces = [makeWorkspace('a', 'D:/work/app', { hostId: 'winbox' })];
+    store.fsHome = 'D:\\work';
+    expect(store.workspacesView[0]!.shortPath).toBe('D:\\work\\app');
   });
 });
 
@@ -169,29 +269,22 @@ describe('ordering actions', () => {
   });
 });
 
-describe('workspace pinning', () => {
-  it('pins, toggles and persists workspace ids without duplicates', () => {
+describe('workspace pinnedWorkspaceIds', () => {
+  it('replaces pinned workspace ids and persists them', () => {
     const store = workspacesStore();
-    store.pinWorkspace('a');
-    store.pinWorkspace('a');
-    store.pinWorkspace('b');
+    store.setPinnedWorkspaceIds(['a', 'b']);
     expect(store.pinnedWorkspaceIds).toEqual(['a', 'b']);
     expect(loadPinnedWorkspaces()).toEqual(['a', 'b']);
 
-    store.togglePinWorkspace('a');
+    store.setPinnedWorkspaceIds(['b']);
     expect(store.pinnedWorkspaceIds).toEqual(['b']);
     expect(loadPinnedWorkspaces()).toEqual(['b']);
-
-    store.togglePinWorkspace('a');
-    expect(store.pinnedWorkspaceIds).toEqual(['b', 'a']);
-    expect(loadPinnedWorkspaces()).toEqual(['b', 'a']);
   });
 
   it('drops pinned state when a workspace is hidden or removed', () => {
     const store = workspacesStore();
     store.workspaces = [makeWorkspace('a', '/a'), makeWorkspace('b', '/b')];
-    store.pinWorkspace('a');
-    store.pinWorkspace('b');
+    store.setPinnedWorkspaceIds(['a', 'b']);
 
     store.hideWorkspace('a');
     expect(store.pinnedWorkspaceIds).toEqual(['b']);
@@ -223,6 +316,55 @@ describe('active workspace resolution', () => {
   it('resolves to null when no workspace exists', () => {
     expect(workspacesStore().activeWorkspaceId).toBeNull();
     expect(workspacesStore().visibleWorkspace).toBeNull();
+  });
+
+  it('roots the active panels at the selected session working directory and at the project root on the draft page', () => {
+    const store = workspacesStore();
+    store.workspaces = [makeWorkspace('wd_repo', '/repo', { additionalDirs: ['/shared'] })];
+    store.storedActiveWorkspaceId = 'wd_repo';
+    sessionsStore().setSessions([
+      makeSession('wt', '2026-01-02T00:00:00.000Z', { workspaceId: 'wd_repo', cwd: '/repo-wt' }),
+      makeSession('main', '2026-01-01T00:00:00.000Z', { workspaceId: 'wd_repo', cwd: '/repo' }),
+    ]);
+    sessionsStore().setActiveSessionId(undefined);
+    expect(store.activePanelRoot).toBe('/repo');
+    expect(store.activePanelRoots).toEqual({ root: '/repo', roots: ['/repo', '/shared'] });
+
+    sessionsStore().setActiveSessionId('wt');
+    expect(store.activePanelRoot).toBe('/repo-wt');
+    expect(store.activePanelRoots).toEqual({ root: '/repo-wt', roots: ['/repo-wt', '/shared'] });
+
+    sessionsStore().setActiveSessionId('main');
+    expect(store.activePanelRoot).toBe('/repo');
+    expect(store.activePanelRoots).toEqual({ root: '/repo', roots: ['/repo', '/shared'] });
+    sessionsStore().setActiveSessionId(undefined);
+  });
+
+  it('roots the active panels at the session working directory alone when no project is visible', () => {
+    const store = workspacesStore();
+    store.hiddenWorkspaceIds = ['wd_gone'];
+    sessionsStore().setSessions([makeSession('loose', '2026-01-01T00:00:00.000Z', { workspaceId: 'wd_gone', cwd: '/loose' })]);
+    expect(store.visibleWorkspace).toBeNull();
+    expect(store.activePanelRoots).toEqual({ root: '', roots: [] });
+
+    sessionsStore().setActiveSessionId('loose');
+    expect(store.activePanelRoots).toEqual({ root: '/loose', roots: ['/loose'] });
+    expect(store.activePanelRoot).toBe('/loose');
+    sessionsStore().setActiveSessionId(undefined);
+  });
+
+  it('roots the active panels in the project of the session when another project is visible', () => {
+    const store = workspacesStore();
+    store.workspaces = [
+      makeWorkspace('wd_hidden', '/hidden', { additionalDirs: ['/hidden-lib'] }),
+      makeWorkspace('wd_other', '/other', { additionalDirs: ['/other-lib'], sessionCount: 1 }),
+    ];
+    store.hiddenWorkspaceIds = ['wd_hidden'];
+    sessionsStore().setSessions([makeSession('s1', '2026-01-01T00:00:00.000Z', { workspaceId: 'wd_hidden', cwd: '/hidden-wt' })]);
+    sessionsStore().setActiveSessionId('s1');
+    expect(store.visibleWorkspace?.id).toBe('wd_other');
+    expect(store.activePanelRoots).toEqual({ root: '/hidden-wt', roots: ['/hidden-wt', '/hidden-lib'] });
+    sessionsStore().setActiveSessionId(undefined);
   });
 
   it('treats only a workspace on an SSH host as non-local', () => {
@@ -341,6 +483,292 @@ describe('mergedWorkspaces wiring', () => {
   });
 });
 
+describe('projects seen only through their sessions', () => {
+  const listed = makeWorkspace('wd_known', '/known');
+  const listWorkspaces = vi.fn<() => Promise<AppWorkspace[]>>();
+
+  beforeEach(() => {
+    listWorkspaces.mockReset();
+    initClientApi(createFakeKimiWebApi({ listWorkspaces } as never));
+    setKimiClientDeps({ t: (key) => key });
+  });
+
+  afterEach(() => {
+    resetClientApi();
+    resetKimiClientDeps();
+  });
+
+  function showSessions(...sessions: { id: string; workspaceId: string; cwd: string }[]): void {
+    sessionsStore().setSessions(sessions.map(({ id, ...extra }) => makeSession(id, '2026-01-01T00:00:00.000Z', extra)));
+  }
+
+  it('lists the projects again and shows the one the server knows instead of the session directory', async () => {
+    const store = workspacesStore();
+    listWorkspaces.mockResolvedValue([listed, makeWorkspace('wd_seen', '/app', { name: 'app', additionalDirs: ['/lib'] })]);
+    store.workspaces = [listed];
+    showSessions({ id: 's1', workspaceId: 'wd_seen', cwd: '/app-fix' }, { id: 's2', workspaceId: 'wd_seen', cwd: '/app-feat' });
+
+    await vi.waitFor(() => expect(store.workspaces.map((w) => w.id)).toEqual(['wd_seen', 'wd_known']));
+
+    expect(store.mergedWorkspaces.find((w) => w.id === 'wd_seen')).toMatchObject({ name: 'app', root: '/app', additionalDirs: ['/lib'] });
+    expect(listWorkspaces).toHaveBeenCalledOnce();
+  });
+
+  it('keeps every project it already knows as it is', async () => {
+    const store = workspacesStore();
+    listWorkspaces.mockResolvedValue([makeWorkspace('wd_known', '/known', { name: 'stale answer' }), makeWorkspace('wd_fresh', '/fresh')]);
+    store.workspaces = [makeWorkspace('wd_known', '/known', { name: 'renamed here' })];
+    showSessions({ id: 's1', workspaceId: 'wd_fresh', cwd: '/fresh-wt' });
+
+    await vi.waitFor(() => expect(store.workspaces).toHaveLength(2));
+    expect(store.workspaces.find((w) => w.id === 'wd_known')?.name).toBe('renamed here');
+  });
+
+  it('asks once about a project the server does not list', async () => {
+    const store = workspacesStore();
+    listWorkspaces.mockResolvedValue([listed]);
+    store.workspaces = [listed];
+    showSessions({ id: 's1', workspaceId: 'wd_missing', cwd: '/missing' });
+    await vi.waitFor(() => expect(listWorkspaces).toHaveBeenCalledOnce());
+    showSessions({ id: 's1', workspaceId: 'wd_missing', cwd: '/missing' }, { id: 's2', workspaceId: 'wd_missing', cwd: '/missing' });
+    await nextTick();
+    await nextTick();
+
+    expect(listWorkspaces).toHaveBeenCalledOnce();
+    expect(store.workspaces).toEqual([listed]);
+    expect(store.mergedWorkspaces.map((w) => w.id)).toEqual(['wd_known', 'wd_missing']);
+  });
+
+  it.each(['rejects', 'answers with nothing'])('keeps the known projects when the list request %s', async (outcome) => {
+    const store = workspacesStore();
+    if (outcome === 'rejects') listWorkspaces.mockRejectedValue(new Error('down'));
+    else listWorkspaces.mockResolvedValue([]);
+    store.workspaces = [listed];
+    showSessions({ id: 's1', workspaceId: `wd_unreachable_${outcome}`, cwd: '/app-fix' });
+    await vi.waitFor(() => expect(listWorkspaces).toHaveBeenCalledOnce());
+    await nextTick();
+
+    expect(store.workspaces).toEqual([listed]);
+  });
+
+  it('asks again with the next session when the list request failed', async () => {
+    const store = workspacesStore();
+    const app = makeWorkspace('wd_retried', '/app');
+    const first = { id: 's1', workspaceId: app.id, cwd: '/app-fix' };
+    listWorkspaces.mockRejectedValueOnce(new Error('HTTP 500')).mockResolvedValue([listed, app]);
+    store.workspaces = [listed];
+    showSessions(first);
+    await vi.waitFor(() => expect(listWorkspaces).toHaveBeenCalledOnce());
+    await nextTick();
+    showSessions(first, { id: 's2', workspaceId: app.id, cwd: '/app-feat' });
+
+    await vi.waitFor(() => expect(store.workspaces.map((w) => w.id)).toEqual([app.id, listed.id]));
+    expect(listWorkspaces).toHaveBeenCalledTimes(2);
+  });
+
+  it('lists the projects again after a reload answered with a list from before their first session', async () => {
+    const store = workspacesStore();
+    const app = makeWorkspace('wd_reloaded', '/app');
+    let answerHome!: (home: { home: string; recentRoots: string[] }) => void;
+    const getFsHome = () => new Promise((resolve) => { answerHome = resolve; });
+    initClientApi(createFakeKimiWebApi({ listWorkspaces, getFsHome } as never));
+    setKimiClientDeps({ t: (key) => key });
+    listWorkspaces.mockResolvedValueOnce([listed]).mockResolvedValue([listed, app]);
+    store.workspaces = [listed];
+    const reload = store.loadWorkspaces();
+    showSessions({ id: 's1', workspaceId: app.id, cwd: '/app-fix' });
+    await vi.waitFor(() => expect(store.workspaces.map((w) => w.id)).toEqual([app.id, listed.id]));
+
+    answerHome({ home: '', recentRoots: [] });
+    await reload;
+
+    await vi.waitFor(() => expect(store.workspaces.map((w) => w.id)).toEqual([app.id, listed.id]));
+  });
+
+  it('does not ask about listed projects', async () => {
+    const store = workspacesStore();
+    store.workspaces = [listed];
+    showSessions({ id: 's1', workspaceId: 'wd_known', cwd: '/known-wt' });
+    await nextTick();
+    await nextTick();
+
+    expect(listWorkspaces).not.toHaveBeenCalled();
+  });
+});
+
+describe('removed projects', () => {
+  const app = makeWorkspace('wd_app', '/app', { name: 'app' });
+  const listWorkspaces = vi.fn<() => Promise<AppWorkspace[]>>();
+  const deleteWorkspace = vi.fn<(id: string) => Promise<void>>();
+
+  function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void; reject: (error: unknown) => void } {
+    let resolve!: (value: T) => void;
+    let reject!: (error: unknown) => void;
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  }
+
+  function showChat(id: string, cwd: string, workspaceId = app.id): void {
+    sessionsStore().setSessions([
+      ...sessionsStore().sessions.filter((s) => s.id !== id),
+      makeSession(id, '2026-01-01T00:00:00.000Z', { workspaceId, cwd }),
+    ]);
+  }
+
+  function shown(): string[] {
+    return workspacesStore().workspacesView.map((w) => w.id);
+  }
+
+  beforeEach(() => {
+    listWorkspaces.mockReset();
+    deleteWorkspace.mockReset().mockResolvedValue(undefined);
+    initClientApi(createFakeKimiWebApi({
+        listWorkspaces,
+        deleteWorkspace,
+        getFsHome: async () => ({ home: '', recentRoots: [] }),
+      } as never));
+    setKimiClientDeps({
+      t: (key) => key,
+    });
+    workspacesStore().workspaces = [app];
+  });
+
+  afterEach(() => {
+    resetClientApi();
+    resetKimiClientDeps();
+  });
+
+  it('come back when the server lists them again after they were removed', async () => {
+    const store = workspacesStore();
+    showChat('old', '/app');
+    await store.deleteWorkspace(app.id);
+    listWorkspaces.mockResolvedValue([]);
+    await store.loadWorkspaces();
+    expect(shown()).toEqual([]);
+
+    listWorkspaces.mockResolvedValue([app]);
+    await store.loadWorkspaces();
+
+    expect(shown()).toEqual([app.id]);
+    expect(loadHiddenWorkspaceIds()).toEqual([]);
+  });
+
+  it('come back on the next start when they were used again meanwhile', async () => {
+    const store = workspacesStore();
+    store.workspaces = [];
+    store.hiddenWorkspaceIds = ['wd_app_last_month', 'wd_unused'];
+    listWorkspaces.mockResolvedValue([makeWorkspace('wd_app_last_month', '/app', { name: 'app' })]);
+
+    await store.loadWorkspaces();
+
+    expect(shown()).toEqual(['wd_app_last_month']);
+    expect(loadHiddenWorkspaceIds()).toEqual(['wd_unused']);
+  });
+
+  it('stay hidden while only their sessions are left', async () => {
+    const store = workspacesStore();
+    listWorkspaces.mockResolvedValue([]);
+    await store.deleteWorkspace(app.id);
+    showChat('old', '/app-fix');
+    await vi.waitFor(() => expect(listWorkspaces).toHaveBeenCalledOnce());
+    await store.loadWorkspaces();
+    showChat('older', '/app');
+    await nextTick();
+    await nextTick();
+
+    expect(listWorkspaces).toHaveBeenCalledTimes(2);
+    expect(shown()).toEqual([]);
+    expect(store.hiddenWorkspaceIds).toEqual([app.id]);
+  });
+
+  it('come back when a search finds a new chat in them', async () => {
+    const store = workspacesStore();
+    showChat('old', '/app');
+    await store.deleteWorkspace(app.id);
+    await nextTick();
+    expect(shown()).toEqual([]);
+    expect(listWorkspaces).not.toHaveBeenCalled();
+
+    listWorkspaces.mockResolvedValue([app]);
+    showChat('new', '/app-feat');
+    await vi.waitFor(() => expect(shown()).toEqual([app.id]));
+
+    expect(listWorkspaces).toHaveBeenCalledOnce();
+    expect(store.workspaces).toEqual([app]);
+    expect(loadHiddenWorkspaceIds()).toEqual([]);
+  });
+
+  it('do not pop up from a list that was requested before the removal finished', async () => {
+    const store = workspacesStore();
+    const removal = deferred<void>();
+    const before = deferred<AppWorkspace[]>();
+    const during = deferred<AppWorkspace[]>();
+    deleteWorkspace.mockReturnValue(removal.promise);
+    listWorkspaces.mockReturnValueOnce(before.promise).mockReturnValueOnce(during.promise);
+
+    const firstLoad = store.loadWorkspaces();
+    const removing = store.deleteWorkspace(app.id);
+    const secondLoad = store.loadWorkspaces();
+    before.resolve([app]);
+    await firstLoad;
+    expect(shown()).toEqual([]);
+
+    removal.resolve();
+    await removing;
+    during.resolve([app]);
+    await secondLoad;
+    expect(shown()).toEqual([]);
+    expect(loadHiddenWorkspaceIds()).toEqual([app.id]);
+
+    listWorkspaces.mockResolvedValue([app]);
+    await store.loadWorkspaces();
+    expect(shown()).toEqual([app.id]);
+  });
+
+  it('do not pop up from a list that was requested before another client removed them', async () => {
+    const store = workspacesStore();
+    const stale = deferred<AppWorkspace[]>();
+    listWorkspaces.mockReturnValueOnce(stale.promise);
+    const load = store.loadWorkspaces();
+    store.applyWorkspaceEvent({ type: 'workspaceDeleted', workspaceId: app.id, root: app.root });
+    stale.resolve([app]);
+    await load;
+    expect(shown()).toEqual([]);
+
+    listWorkspaces.mockResolvedValue([app]);
+    await store.loadWorkspaces();
+    expect(shown()).toEqual([app.id]);
+  });
+
+  it('stay hidden for this run when the server could not be told about the removal', async () => {
+    const store = workspacesStore();
+    const unreachable = makeWorkspace('wd_unreachable', '/unreachable');
+    store.workspaces = [unreachable];
+    deleteWorkspace.mockRejectedValue(new Error('offline'));
+    listWorkspaces.mockResolvedValue([unreachable]);
+    await store.deleteWorkspace(unreachable.id);
+    await store.loadWorkspaces();
+
+    expect(shown()).toEqual([]);
+    expect(store.hiddenWorkspaceIds).toEqual([unreachable.id]);
+  });
+
+  it('stay hidden when they are projects the user created, which only an unreachable host still lists', async () => {
+    const store = workspacesStore();
+    const remote = makeWorkspace('wm_remote', '/srv/app', { hostId: 'devbox' });
+    store.hiddenWorkspaceIds = [remote.id];
+    listWorkspaces.mockResolvedValue([app, remote]);
+
+    await store.loadWorkspaces();
+
+    expect(shown()).toEqual([app.id]);
+    expect(store.hiddenWorkspaceIds).toEqual([remote.id]);
+  });
+});
+
 describe('recency floor fold', () => {
   it('folds the pool max(updatedAt) per workspace and persists it', async () => {
     const store = workspacesStore();
@@ -431,10 +859,12 @@ describe('grouped pagination actions', () => {
 
 describe('loadWorkspaces', () => {
   beforeEach(() => {
-    setKimiClientDeps({ api: () => apiMock as unknown as KimiWebApi, t: (key) => key });
+    initClientApi(createFakeKimiWebApi(apiMock as never));
+    setKimiClientDeps({ t: (key) => key });
   });
 
   afterEach(() => {
+    resetClientApi();
     resetKimiClientDeps();
   });
 
@@ -449,6 +879,48 @@ describe('loadWorkspaces', () => {
     expect(store.workspaces[0]!.name).toBe('Overridden');
     expect(store.fsHome).toBe('/Users/x');
     expect(store.recentRoots).toEqual(['/a']);
+  });
+
+  it('moves a rename this browser kept locally to the server and forgets the local copy', async () => {
+    apiMock.listWorkspaces = vi.fn().mockResolvedValue([makeWorkspace('a', '/a')]);
+    apiMock.getFsHome = vi.fn().mockResolvedValue({ home: '', recentRoots: [] });
+    apiMock.updateWorkspace = vi.fn().mockResolvedValue(makeWorkspace('a', '/a', { name: 'Mine' }));
+    memStorage.set(STORAGE_KEYS.workspaceNameOverridesById, JSON.stringify({ a: 'Mine' }));
+    const store = workspacesStore();
+
+    await store.loadWorkspaces();
+
+    await vi.waitFor(() => expect(loadWorkspaceNameOverridesById()).toEqual({}));
+    expect(apiMock.updateWorkspace).toHaveBeenCalledWith('a', { name: 'Mine' });
+    expect(store.workspaces[0]!.name).toBe('Mine');
+  });
+
+  it('keeps a name the server already has and drops the older local rename', async () => {
+    apiMock.listWorkspaces = vi.fn().mockResolvedValue([makeWorkspace('a', '/a', { name: 'From desktop' })]);
+    apiMock.getFsHome = vi.fn().mockResolvedValue({ home: '', recentRoots: [] });
+    apiMock.updateWorkspace = vi.fn();
+    memStorage.set(STORAGE_KEYS.workspaceNameOverridesById, JSON.stringify({ a: 'Old local' }));
+    const store = workspacesStore();
+
+    await store.loadWorkspaces();
+
+    await vi.waitFor(() => expect(store.workspaces[0]!.name).toBe('From desktop'));
+    expect(apiMock.updateWorkspace).not.toHaveBeenCalled();
+    expect(loadWorkspaceNameOverridesById()).toEqual({});
+  });
+
+  it('keeps the local rename when the server cannot take it yet', async () => {
+    apiMock.listWorkspaces = vi.fn().mockResolvedValue([makeWorkspace('a', '/a')]);
+    apiMock.getFsHome = vi.fn().mockResolvedValue({ home: '', recentRoots: [] });
+    apiMock.updateWorkspace = vi.fn().mockRejectedValue(new Error('down'));
+    memStorage.set(STORAGE_KEYS.workspaceNameOverridesById, JSON.stringify({ a: 'Mine' }));
+    const store = workspacesStore();
+
+    await store.loadWorkspaces();
+
+    await vi.waitFor(() => expect(apiMock.updateWorkspace).toHaveBeenCalled());
+    expect(loadWorkspaceNameOverridesById()).toEqual({ a: 'Mine' });
+    expect(store.workspaces[0]!.name).toBe('Mine');
   });
 
   it('clears the registry when the daemon calls fail (derived workspaces still work)', async () => {
@@ -541,11 +1013,13 @@ describe('workspaces store session orchestration', () => {
     for (const mock of Object.values(apiMock)) mock.mockReset();
     for (const mock of Object.values(hooks)) mock.mockClear();
     setWorkspacesHooks(hooks);
-    setKimiClientDeps({ api: () => apiMock as unknown as KimiWebApi, t: (key) => key });
+    initClientApi(createFakeKimiWebApi(apiMock as never));
+    setKimiClientDeps({ t: (key) => key });
   });
 
   afterEach(() => {
     setWorkspacesHooks(null);
+    resetClientApi();
     resetKimiClientDeps();
   });
 
@@ -690,6 +1164,7 @@ describe('workspaces store session orchestration', () => {
   });
 
   it('exits the active session and clears host state when a host is disabled or removed, but stays on connection failure', async () => {
+    initClientApi(createFakeKimiWebApi({ ...apiMock, deviceApi: () => createFakeKimiWebApi() } as never));
     const store = workspacesStore();
     store.workspaces = [
       makeWorkspace('wd_remote', '/srv/a', { hostId: 'devbox' }),
@@ -812,12 +1287,14 @@ describe('createWorkspace', () => {
   beforeEach(() => {
     for (const mock of Object.values(hooks)) mock.mockClear();
     setWorkspacesHooks(hooks);
-    setKimiClientDeps({ api: () => apiMock as unknown as KimiWebApi, t: (key) => key });
+    initClientApi(createFakeKimiWebApi(apiMock as never));
+    setKimiClientDeps({ t: (key) => key });
     workspacesStore().resetCreateWorkspaceAttempt();
   });
 
   afterEach(() => {
     setWorkspacesHooks(null);
+    resetClientApi();
     resetKimiClientDeps();
     workspacesStore().resetCreateWorkspaceAttempt();
   });
@@ -885,7 +1362,8 @@ describe('createWorkspace', () => {
   });
 
   it('reports daemon failures and returns undefined', async () => {
-    const failure = vi.spyOn(warningsStore(), 'pushOperationFailure');
+    const failure = vi.fn();
+    setWorkspacesHooks({ ...hooks, pushOperationFailure: failure });
     apiMock.addWorkspace = vi.fn().mockRejectedValue(new Error('boom'));
     const store = workspacesStore();
 
@@ -893,13 +1371,14 @@ describe('createWorkspace', () => {
 
     expect(ws).toBeUndefined();
     expect(failure).toHaveBeenCalledWith('createWorkspace', expect.any(Error), { message: undefined });
-    failure.mockRestore();
   });
 
   it('reports duplicate directories with the localized path-aware message', async () => {
-    const failure = vi.spyOn(warningsStore(), 'pushOperationFailure');
+    const failure = vi.fn();
+    setWorkspacesHooks({ ...hooks, pushOperationFailure: failure });
     const translate = vi.fn((key: string) => key);
-    setKimiClientDeps({ api: () => apiMock as unknown as KimiWebApi, t: translate });
+    initClientApi(createFakeKimiWebApi(apiMock as never));
+    setKimiClientDeps({ t: translate });
     const error = new DaemonApiError({
       code: 40006,
       msg: 'Duplicate source folder: /b',
@@ -913,18 +1392,33 @@ describe('createWorkspace', () => {
     expect(ws).toBeUndefined();
     expect(failure).toHaveBeenCalledWith('createWorkspace', error, { message: 'workspace.dialog.duplicateDir' });
     expect(translate).toHaveBeenCalledWith('workspace.dialog.duplicateDir', { directory: '/b' });
-    failure.mockRestore();
   });
 });
 
 describe('saveWorkspace', () => {
   const apiMock: Record<string, unknown> = {};
+  const pushOperationFailure = vi.fn();
+  const refreshWorkspaceSkills = vi.fn();
 
   beforeEach(() => {
-    setKimiClientDeps({ api: () => apiMock as unknown as KimiWebApi, t: (key) => key });
+    pushOperationFailure.mockReset();
+    refreshWorkspaceSkills.mockReset();
+    setWorkspacesHooks({
+      selectSession: vi.fn(async () => {}),
+      writeSessionUrl: vi.fn(),
+      setMainView: vi.fn(),
+      setSessionLoading: vi.fn(),
+      setActiveSessionId: vi.fn(),
+      refreshWorkspaceSkills,
+      pushOperationFailure,
+    });
+    initClientApi(createFakeKimiWebApi(apiMock as never));
+    setKimiClientDeps({ t: (key) => key });
   });
 
   afterEach(() => {
+    setWorkspacesHooks(null);
+    resetClientApi();
     resetKimiClientDeps();
     setProductTracker(noopProductTracker);
   });
@@ -1007,6 +1501,45 @@ describe('saveWorkspace', () => {
     expect(setWorkspacePrimary.mock.invocationCallOrder[0]).toBeLessThan(updateWorkspace.mock.invocationCallOrder[0]!);
   });
 
+  it('promotes a picked directory that is registered under the other separator form without adding it again', async () => {
+    const promoted = makeWorkspace('wm_1', 'C:/repo/b', { name: 'Old', additionalDirs: ['C:/repo/a'] });
+    const updated = makeWorkspace('wm_1', 'C:/repo/b', { name: 'New', additionalDirs: ['C:/repo/a'] });
+    const updateWorkspace = vi.fn().mockResolvedValue(updated);
+    const setWorkspacePrimary = vi.fn().mockResolvedValue(promoted);
+    apiMock.updateWorkspace = updateWorkspace;
+    apiMock.setWorkspacePrimary = setWorkspacePrimary;
+    const store = workspacesStore();
+    store.workspaces = [makeWorkspace('wm_1', 'C:/repo/a', { name: 'Old', additionalDirs: ['C:/repo/b'] })];
+
+    const ok = await store.saveWorkspace({
+      id: 'wm_1',
+      name: 'New',
+      additionalDirs: ['C:/repo/a'],
+      primary: 'C:\\repo\\b',
+    });
+
+    expect(ok).toBe(true);
+    expect(updateWorkspace).toHaveBeenCalledOnce();
+    expect(updateWorkspace).toHaveBeenCalledWith('wm_1', { name: 'New', additionalDirs: ['C:/repo/a'] });
+    expect(setWorkspacePrimary).toHaveBeenCalledWith('wm_1', 'C:\\repo\\b');
+  });
+
+  it('keeps the primary when the picked primary is the current root under the other separator form', async () => {
+    const updated = makeWorkspace('wm_1', 'C:/repo/a', { name: 'New', additionalDirs: [] });
+    const updateWorkspace = vi.fn().mockResolvedValue(updated);
+    const setWorkspacePrimary = vi.fn();
+    apiMock.updateWorkspace = updateWorkspace;
+    apiMock.setWorkspacePrimary = setWorkspacePrimary;
+    const store = workspacesStore();
+    store.workspaces = [makeWorkspace('wm_1', 'C:/repo/a', { name: 'Old', additionalDirs: [] })];
+
+    const ok = await store.saveWorkspace({ id: 'wm_1', name: 'New', primary: 'C:\\repo\\a' });
+
+    expect(ok).toBe(true);
+    expect(setWorkspacePrimary).not.toHaveBeenCalled();
+    expect(updateWorkspace).toHaveBeenCalledExactlyOnceWith('wm_1', { name: 'New' });
+  });
+
   it('falls back to an id-keyed local override on 40410 rename-only', async () => {
     const updateWorkspace = vi.fn().mockRejectedValue(
       new DaemonApiError({ code: 40410, msg: 'workspace not found', requestId: 'r' }),
@@ -1024,7 +1557,6 @@ describe('saveWorkspace', () => {
   });
 
   it('reports 40410 instead of falling back when additionalDirs are included', async () => {
-    const failure = vi.spyOn(warningsStore(), 'pushOperationFailure');
     apiMock.updateWorkspace = vi.fn().mockRejectedValue(
       new DaemonApiError({ code: 40410, msg: 'workspace not found', requestId: 'r' }),
     );
@@ -1034,16 +1566,15 @@ describe('saveWorkspace', () => {
     const ok = await store.saveWorkspace({ id: 'wm_1', name: 'New', additionalDirs: ['/b'] });
 
     expect(ok).toBe(false);
-    expect(failure).toHaveBeenCalledWith('saveWorkspace', expect.any(DaemonApiError), { message: undefined });
+    expect(pushOperationFailure).toHaveBeenCalledWith('saveWorkspace', expect.any(DaemonApiError), { message: undefined });
     expect(loadWorkspaceNameOverridesById()).toEqual({});
     expect(store.workspaces[0]!.name).toBe('Old');
-    failure.mockRestore();
   });
 
   it('reports duplicate directories with the localized path-aware message', async () => {
-    const failure = vi.spyOn(warningsStore(), 'pushOperationFailure');
     const translate = vi.fn((key: string) => key);
-    setKimiClientDeps({ api: () => apiMock as unknown as KimiWebApi, t: translate });
+    initClientApi(createFakeKimiWebApi(apiMock as never));
+    setKimiClientDeps({ t: translate });
     const error = new DaemonApiError({
       code: 40006,
       msg: 'Duplicate source folder: /b',
@@ -1057,9 +1588,8 @@ describe('saveWorkspace', () => {
     const ok = await store.saveWorkspace({ id: 'wm_1', additionalDirs: ['/b', '/b/'] });
 
     expect(ok).toBe(false);
-    expect(failure).toHaveBeenCalledWith('saveWorkspace', error, { message: 'workspace.dialog.duplicateDir' });
+    expect(pushOperationFailure).toHaveBeenCalledWith('saveWorkspace', error, { message: 'workspace.dialog.duplicateDir' });
     expect(translate).toHaveBeenCalledWith('workspace.dialog.duplicateDir', { directory: '/b' });
-    failure.mockRestore();
   });
 
   it('tracks project-config and manually added directories with distinct sources', async () => {
@@ -1153,7 +1683,8 @@ describe('saveWorkspace', () => {
   });
 
   it('forwards mkdirFs to the daemon API and surfaces rejections', async () => {
-    setKimiClientDeps({ api: () => apiMock as unknown as KimiWebApi, t: (key) => key });
+    initClientApi(createFakeKimiWebApi(apiMock as never));
+    setKimiClientDeps({ t: (key) => key });
     apiMock.mkdirFs = vi.fn().mockResolvedValueOnce({ path: '/Users/x/fresh' });
     const store = workspacesStore();
 

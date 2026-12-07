@@ -1,6 +1,7 @@
 /* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import { z } from 'zod';
 
+import { isUserCancellation } from '#/_base/utils/abort';
 import type { KimiErrorPayload } from '#/_base/errors/serialize';
 import {
   ContextAppendLoopEvent,
@@ -11,10 +12,35 @@ import {
 import { isUndoAnchorTurnPrompt, isValidUndoCount } from '#/agent/undo/turnUndo';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { AgentEvent2, type SerializedEvent2 } from '#/app/event/event2';
-import type { ContentPart } from '@moonshot-ai/core/llm/message';
+import type { ContentPart, ToolDescription } from '@moonshot-ai/core/llm/message';
+import type { TurnContinuation } from '@moonshot-ai/core/loop/index';
+import { ErrorCodes, isError2 } from '#/errors';
 import { defineState, registerUndoableProtocol } from '#/state/state';
 
+import { isMaxStepsExceededError, type TurnResult } from './loop';
 import type { TurnEndReason, TurnInterruptReason } from './turnEvents';
+
+const settledToolSchema = z.object({
+  name: z.string(),
+  description: z.string(),
+  parameters: z.custom<Record<string, unknown>>(),
+  deferred: z.literal(true).optional(),
+});
+
+const toolsSettledSchema = z.object({
+  agentId: z.string(),
+  tools: z.array(settledToolSchema).readonly(),
+});
+
+export class ToolsSettled extends AgentEvent2<z.infer<typeof toolsSettledSchema>> {
+  static override readonly type = 'tools.settled';
+  static override readonly durable = true;
+  static override readonly schema = toolsSettledSchema;
+}
+export interface ToolsSettled {
+  readonly agentId: string;
+  readonly tools: readonly ToolDescription[];
+}
 
 export interface TurnModelState {
   readonly nextTurnId: number;
@@ -117,6 +143,7 @@ const turnEndedSchema = z.object({
   requestId: z.string().optional(),
   replyModel: turnModelSchema.optional(),
   modelSteps: z.array(turnModelStepSchema).optional(),
+  continuation: z.enum(['turn', 'background', 'none']).optional(),
 });
 
 export interface TurnEndedPayload {
@@ -130,12 +157,12 @@ export interface TurnEndedPayload {
   readonly requestId?: string;
   readonly replyModel?: TurnReplyModel;
   readonly modelSteps?: TurnModelStep[];
+  readonly continuation?: TurnContinuation;
 }
 
 export class TurnEnded extends AgentEvent2<TurnEndedPayload> {
   static override readonly type = 'turn.ended';
   static override readonly durable = true;
-  static override readonly observable = true;
   static override readonly schema = turnEndedSchema;
 
   override serialize(): SerializedEvent2 {
@@ -151,11 +178,21 @@ export class TurnEnded extends AgentEvent2<TurnEndedPayload> {
     if (this.requestId !== undefined) record['requestId'] = this.requestId;
     if (this.replyModel !== undefined) record['replyModel'] = this.replyModel;
     if (this.modelSteps !== undefined) record['modelSteps'] = this.modelSteps;
+    if (this.continuation !== undefined) record['continuation'] = this.continuation;
     record['time'] = this.time;
     return record as SerializedEvent2;
   }
 }
 export interface TurnEnded extends TurnEndedPayload {}
+
+export function turnInterruptReason(
+  result: Extract<TurnResult, { readonly type: 'cancelled' | 'failed' }>,
+): TurnInterruptReason {
+  if (result.type === 'cancelled') return isUserCancellation(result.reason) ? 'user_cancelled' : 'aborted';
+  if (isMaxStepsExceededError(result.error)) return 'max_steps';
+  if (isError2(result.error) && result.error.code === ErrorCodes.PROVIDER_FILTERED) return 'filtered';
+  return 'error';
+}
 
 export const turnKey = defineState(
   'turn',
@@ -180,6 +217,7 @@ export const turnKey = defineState(
     return { ...next, anchorTurnIds: [...s.anchorTurnIds, assigned] };
   })
   .on(TurnSteer, () => {})
+  .on(ToolsSettled, () => {})
   .on(ContextUndo, (s, e) => {
     const firstRemoved = s.anchorTurnIds[s.anchorTurnIds.length - e.count];
     const lastEnded = s.lastEnded;
@@ -214,6 +252,7 @@ export interface TurnEndedEvent {
   readonly durationMs?: number;
   readonly interruptReason?: TurnInterruptReason;
   readonly requestId?: string;
+  readonly continuation?: TurnContinuation;
 }
 
 function advanceTurnClock(

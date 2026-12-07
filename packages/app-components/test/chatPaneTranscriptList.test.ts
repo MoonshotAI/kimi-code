@@ -32,7 +32,6 @@ vi.mock('@moonshot-ai/app-composer/transcript', async () => {
     }),
     copyComposerSnapshot: vi.fn(),
     copyTextWithFlavor: vi.fn(),
-    isBubbleInternalScroll: () => false,
   };
 });
 
@@ -48,7 +47,7 @@ vi.mock('@moonshot-ai/app-client/client', async () => {
       detachTask: vi.fn(),
       unqueue: vi.fn(),
     }),
-    getKimiWebApi: () => ({}),
+    getClientApi: () => ({}),
   };
 });
 
@@ -99,7 +98,6 @@ afterEach(() => {
   app?.unmount();
   app = null;
   host.remove();
-  vi.unstubAllGlobals();
 });
 
 describe('ChatPane with the transcript list', () => {

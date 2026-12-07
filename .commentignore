@@ -3,8 +3,6 @@
 # Vendored upstream code that carries license headers.
 packages/pi-tui/
 
-packages/minidb/
-
 # Doc comments define the public SDK API.
 packages/node-sdk/src/
 

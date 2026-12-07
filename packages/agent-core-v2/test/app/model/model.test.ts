@@ -2,17 +2,16 @@ import { describe, expect, it } from 'vitest';
 
 import { ConfigRegistry } from '#/app/config/configService';
 import { ErrorCodes, Error2 } from '#/errors';
-import { kimiModelEnvOverlay, ENV_MODEL_ALIAS_KEY } from '#/app/kosongConfig/envOverlay';
+import { kimiModelEnvOverlay, ENV_MODEL_ALIAS_KEY } from '#/features/providerCatalog/config/envOverlay';
 import {
   ENV_MODEL_PROVIDER_KEY,
   MODELS_SECTION,
   ModelsSectionSchema,
   modelsFromToml,
   modelsToToml,
-} from '#/app/kosongConfig/configSection';
-import { type ModelRecord } from '#/llm-adapter/model/model';
-import { effectiveModelConfig } from '#/llm-adapter/model/model-auth';
-
+} from '#/features/providerCatalog/config/configSection';
+import { type ModelRecord } from '#/features/providerCatalog/catalog/model/model';
+import { effectiveModelConfig } from '#/features/providerCatalog/catalog/model/model-auth';
 
 describe('effectiveModelConfig', () => {
   it('clamps the input cap to the effective total window without mutating the source', () => {
@@ -501,7 +500,7 @@ describe('kimiModelEnvOverlay', () => {
     expect(kimiModelEnvOverlay.strip?.('modelOverrides', { temperature: 0.3 }, {})).toBeUndefined();
   });
 
-  it('self-registers into ConfigRegistry without ModelService instantiation', () => {
+  it('self-registers into ConfigRegistry without ProviderCatalogService instantiation', () => {
     const freshRegistry = new ConfigRegistry();
     expect(freshRegistry.listEffectiveOverlays()).toContain(kimiModelEnvOverlay);
   });

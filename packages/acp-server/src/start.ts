@@ -8,13 +8,21 @@ import {
   drainSessionIndexMirror,
   drainSessionMetadataWrites,
   getLiveSessionById,
+  IAgentLifecycleService,
+  IAgentPermissionModeService,
+  IAgentStateService,
   ISessionContext,
   IAppendLogStore,
+  IEventBus,
+  IFlagService,
   ISessionIndexMirror,
   logSeed,
+  MAIN_AGENT_ID,
+  planKey,
   resolveConfigPath,
   resolveKimiHome,
   resolveLoggingConfig,
+  type ClientKind,
   type Scope,
   type ScopeSeed,
   sessionMediaOriginalsDir,
@@ -25,14 +33,18 @@ import { createKlient } from '@moonshot-ai/klient/memory';
 import { acpClientFromContext } from './acp-client';
 import { IAcpConnection } from './acp-fs';
 import './acp-terminal';
+import { DEFAULT_MODE_ID } from './modes';
 import { AcpServer, type AcpServerOptions, createAcpAgentApp } from './server';
 
-export interface RunAcpServerOptions extends AcpServerOptions {
+const ACP_CLIENT_KIND = 'acp' satisfies ClientKind;
+
+export interface RunAcpServerOptions extends Omit<AcpServerOptions, 'resolveSessionMode' | 'resolveMainAgentBus'> {
   readonly homeDir?: string;
   readonly configPath?: string;
   readonly input?: NodeJS.ReadableStream;
   readonly output?: NodeJS.WritableStream;
   readonly extraSeeds?: ScopeSeed;
+  readonly signal?: AbortSignal;
 }
 
 export interface RunningAcpServer {
@@ -63,14 +75,19 @@ export async function runAcpServerWithStream(
     {
       homeDir,
       configPath,
+      env: process.env,
       clientIdentity: {
         productName: opts.agentInfo?.name ?? 'kimi-code-acp',
         version: opts.agentInfo?.version ?? '0.0.0',
         platform: 'kimi_code_cli',
       },
+      args: {
+        clientKind: ACP_CLIENT_KIND,
+      },
     },
     [...logSeed(logging), ...(opts.extraSeeds ?? [])],
   );
+  await core.accessor.get(IFlagService).ready;
 
   const klient = createKlient({ scope: core });
   const acpConnection = core.accessor.get(IAcpConnection);
@@ -91,11 +108,24 @@ export async function runAcpServerWithStream(
     terminalAuthEnv: opts.terminalAuthEnv,
     terminalAuthLegacyCommand: opts.terminalAuthLegacyCommand,
     slashCommands: opts.slashCommands,
+    resolveSessionMode: (sessionId) => {
+      const session = getLiveSessionById(core.accessor, sessionId);
+      const main = session?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
+      if (main === undefined) return undefined;
+      const states = main.accessor.get(IAgentStateService);
+      if (states.has(planKey) && states.get(planKey).active) return 'plan';
+      const permission = main.accessor.get(IAgentPermissionModeService).mode;
+      return permission === 'manual' ? DEFAULT_MODE_ID : permission;
+    },
     resolveOriginalsDir: (sessionId) => {
       const handle = getLiveSessionById(core.accessor, sessionId);
       return handle === undefined
         ? undefined
         : sessionMediaOriginalsDir(handle.accessor.get(ISessionContext).sessionDir);
+    },
+    resolveMainAgentBus: (sessionId) => {
+      const session = getLiveSessionById(core.accessor, sessionId);
+      return session?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)?.accessor.get(IEventBus);
     },
   });
   resolveServer(server);
@@ -135,6 +165,19 @@ export async function runAcpServer(opts: RunAcpServerOptions = {}): Promise<void
   const output = (opts.output ?? process.stdout) as Writable;
   const stream = ndJsonStream(Writable.toWeb(output), Readable.toWeb(input));
   const server = await runAcpServerWithStream(stream, opts);
-  await server.conn.closed;
+  await Promise.race([server.conn.closed, abortedPromise(opts.signal)]);
   await server.close();
+}
+
+function abortedPromise(signal: AbortSignal | undefined): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal === undefined) return;
+    if (signal.aborted) {
+      resolve();
+      return;
+    }
+    signal.addEventListener('abort', () => {
+      resolve();
+    }, { once: true });
+  });
 }

@@ -8,8 +8,8 @@ import { AgentLoopRequestObserver } from '#/agent/loop/requestObservation';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IEventDispatcher } from '#/state/eventDispatcher';
-import { ISessionTokenCountingService } from '#/session/tokenCounting/sessionTokenCounting';
-import { ISessionUsageService } from '#/session/usage/sessionUsage';
+import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
+import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 import { SessionRequestAttributionService } from '#/session/requestAttribution/requestAttributionService';
 import { AgentStateService } from '#/agent/state/agentStateService';
 import type { ContentPart, MediaPart, Message } from '@moonshot-ai/core/llm/message';
@@ -332,7 +332,8 @@ describe('projector tool-exchange normalization', () => {
     const history = [assistant('', ['call_image']), result];
 
     expect(project(history)[1]?.content).toEqual([
-      { type: 'text', text: `image result\n${note}` },
+      { type: 'text', text: 'image result' },
+      { type: 'text', text: note },
     ]);
     expect(result.content).toEqual([{ type: 'text', text: 'image result' }]);
   });

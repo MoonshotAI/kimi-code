@@ -2,14 +2,20 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'pathe';
 
+import { deferred } from '@moonshot-ai/testkit/fixtures';
+import { say, type FakeModel } from '@moonshot-ai/testkit/model';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LifecycleScope } from '#/app/scopes';
 import { type IAgentScopeHandle } from '#/_base/di/scope';
 import { IAgentTaskService, type AgentTaskInfo } from '#/agent/task/task';
+import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
 import { runAgentTurn } from '#/session/subagent/runAgentTurn';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { TurnStarted } from '#/agent/loop/turnEvents';
-import { TurnPrompt } from '#/agent/loop/turnOps';
+import { lastUserMessage, onCoreTurnLifecycle, type CoreTurnStart } from '#/agent/loop/coreLoopEvent';
+import {
+  subscribeLegacyTurnEvents,
+  type ProjectedTurnEvent,
+} from '#/agent/loop/legacyTurnEventProjector';
 import { IEventBus } from '#/app/event/eventBus';
 import {
   ISessionSubagentService,
@@ -21,6 +27,7 @@ import {
   taskServices,
   createTestAgent,
   homeDirServices,
+  useTestkitModel,
   type TestAgentContext,
 } from '../../harness';
 import {
@@ -51,8 +58,29 @@ function mockSubagentRuns(
   });
 }
 
-function startControlledAgent(ctx: TestAgentContext, description: string) {
-  return startAgentTaskInLoop(ctx, {
+function pendingResult(result: string): { readonly done: Promise<{ readonly result: string }>; finish(): void } {
+  let finish = (): void => {};
+  const done = new Promise<{ readonly result: string }>((resolve) => {
+    finish = () => resolve({ result });
+  });
+  return { done, finish: () => finish() };
+}
+
+function completeTogether(ctx: TestAgentContext, count: number): void {
+  const outputs = ctx.get(IAgentTaskOutputService);
+  const createCompletion = outputs.createCompletion.bind(outputs);
+  const allCompleted = deferred();
+  let completed = 0;
+  vi.spyOn(outputs, 'createCompletion').mockImplementation(async (...args) => {
+    completed += 1;
+    if (completed === count) allCompleted.resolve();
+    await allCompleted.promise;
+    return createCompletion(...args);
+  });
+}
+
+function startControlledAgent(ctx: TestAgentContext, model: FakeModel, description: string) {
+  return startAgentTaskInLoop(ctx, model, {
     description,
     prompt: description,
     run_in_background: true,
@@ -64,9 +92,10 @@ describe('task notification → main agent (real Agent instance)', () => {
     let ctx: TestAgentContext;
     let background: IAgentTaskService;
     let loop: IAgentLoopService;
+    const model = useTestkitModel({ checkCalls: false });
 
     beforeEach(() => {
-      ctx = createTestAgent();
+      ctx = createTestAgent({ model: model() });
       background = ctx.get(IAgentTaskService);
       loop = ctx.get(IAgentLoopService);
       loop.update({ activeToolNames: [] });
@@ -82,22 +111,31 @@ describe('task notification → main agent (real Agent instance)', () => {
 
     it('IDLE: completed bg agent notification auto-launches a turn that consumes it', async () => {
       expect(loop.snapshot().activeTurnId).toBeUndefined();
-      expect(ctx.llmCalls.length).toBe(0);
-      mockSubagentRuns(ctx, new Map([
-        ['idle-state repro', Promise.resolve({ result: 'background agent finished its job' })],
-      ]));
+      expect(model().requests()).toHaveLength(0);
+      const run = pendingResult('background agent finished its job');
+      mockSubagentRuns(ctx, new Map([['idle-state repro', run.done]]));
 
-      const turnStarted: TurnStarted[] = [];
-      const turnPrompts: TurnPrompt[] = [];
-      const subscription = ctx.get(IEventBus).subscribe(TurnStarted, (event) => {
-        turnStarted.push(event);
-      });
-      const promptSubscription = ctx.get(IEventBus).subscribe(TurnPrompt, (event) => {
-        turnPrompts.push(event);
+      const turnStarted: CoreTurnStart[] = [];
+      const turnPrompts: Array<Extract<ProjectedTurnEvent, { type: 'turn.prompt' }>> = [];
+      const subscription = onCoreTurnLifecycle(
+        ctx.get(IEventBus),
+        {
+          onStarted: (_turnId, _envelope, started) => {
+            turnStarted.push(started);
+          },
+        },
+        { fallbackMessage: () => lastUserMessage(loop.rawHistory()) },
+      );
+      const promptSubscription = subscribeLegacyTurnEvents(ctx.get(IEventBus), {
+        agentId: 'main',
+        onEvent: (event) => {
+          if (event.type === 'turn.prompt') turnPrompts.push(event);
+        },
       });
       const turnEnd = ctx.untilTurnEnd();
-      const { handler } = await startControlledAgent(ctx, 'idle-state repro');
-      ctx.mockNextResponse({ type: 'text', text: 'ack from main agent' });
+      const { handler } = await startControlledAgent(ctx, model(), 'idle-state repro');
+      model().script(say('ack from main agent'));
+      run.finish();
       const taskId = handler.taskId;
       await handler;
       await background.wait(taskId);
@@ -106,8 +144,8 @@ describe('task notification → main agent (real Agent instance)', () => {
       await turnEnd;
       await loop.settled();
 
-      expect(ctx.llmCalls.length).toBe(2);
-      const flatHistoryText = JSON.stringify(ctx.llmCalls.at(-1)!.history);
+      expect(model().requests()).toHaveLength(3);
+      const flatHistoryText = JSON.stringify(model().requests().at(-1)!.view.messages);
       expect(flatHistoryText).toContain('<notification');
       expect(flatHistoryText).toContain('task.completed');
       expect(flatHistoryText).toContain(taskId);
@@ -131,14 +169,13 @@ describe('task notification → main agent (real Agent instance)', () => {
       mockSubagentRuns(ctx, new Map([
         ['busy-state repro', Promise.resolve({ result: 'busy-state bg result' })],
       ]));
-      ctx.mockNextResponse({ type: 'text', text: 'first turn ack' });
+      model().script(say('first turn ack'));
 
       const promptPromise = ctx.rpc.prompt({
         input: [{ type: 'text', text: 'kick off a turn' }],
       });
-      const { handler } = await startControlledAgent(ctx, 'busy-state repro');
-      ctx.mockNextResponse({ type: 'text', text: 'notification ack' });
-      ctx.mockNextResponse({ type: 'text', text: 'drain turn ack' });
+      const { handler } = await startControlledAgent(ctx, model(), 'busy-state repro');
+      model().script(say('notification ack'), say('drain turn ack'));
       const taskId = handler.taskId;
       await handler;
 
@@ -150,8 +187,8 @@ describe('task notification → main agent (real Agent instance)', () => {
       await ctx.untilTurnEnd();
       await loop.settled();
 
-      const delivered = ctx.llmCalls.some((call) => {
-        const flat = JSON.stringify(call.history);
+      const delivered = model().requests().some((request) => {
+        const flat = JSON.stringify(request.view.messages);
         return flat.includes('<notification') && flat.includes(taskId);
       });
       expect(delivered).toBe(true);
@@ -164,20 +201,18 @@ describe('task notification → main agent (real Agent instance)', () => {
     });
 
     it('IDLE × N: a GROUP of bg agents completes — the first notification launches one turn, the rest fold in', async () => {
-      mockSubagentRuns(ctx, new Map([
-        ['group-1', Promise.resolve({ result: 'bg #1 result' })],
-        ['group-2', Promise.resolve({ result: 'bg #2 result' })],
-        ['group-3', Promise.resolve({ result: 'bg #3 result' })],
-      ]));
-      const handlers = await Promise.all([
-        startControlledAgent(ctx, 'group-1'),
-        startControlledAgent(ctx, 'group-2'),
-        startControlledAgent(ctx, 'group-3'),
+      const runs = new Map([
+        ['group-1', pendingResult('bg #1 result')],
+        ['group-2', pendingResult('bg #2 result')],
+        ['group-3', pendingResult('bg #3 result')],
       ]);
+      mockSubagentRuns(ctx, new Map([...runs].map(([prompt, run]) => [prompt, run.done])));
+      completeTogether(ctx, runs.size);
+      const handlers = [];
+      for (const prompt of runs.keys()) handlers.push(await startControlledAgent(ctx, model(), prompt));
       const turnEnd = ctx.untilTurnEnd();
-      ctx.mockNextResponse({ type: 'text', text: 'ack group 1' });
-      ctx.mockNextResponse({ type: 'text', text: 'ack group 2' });
-      ctx.mockNextResponse({ type: 'text', text: 'ack group 3' });
+      model().script(say('ack group'));
+      for (const run of runs.values()) run.finish();
       const taskIds = handlers.map(({ handler }) => handler.taskId);
 
       for (const id of taskIds) await background.wait(id);
@@ -190,7 +225,7 @@ describe('task notification → main agent (real Agent instance)', () => {
         expect(loop.snapshot().hasPendingRequests).toBe(false);
       }, { timeout: 2000 });
 
-      const flatHistoryText = JSON.stringify(ctx.llmCalls.map((call) => call.history));
+      const flatHistoryText = JSON.stringify(model().requests().map((request) => request.view.messages));
       for (const id of taskIds) expect(flatHistoryText).toContain(id);
       const notifications = ctx.context.history().filter((message) => message.origin?.kind === 'task');
       expect(notifications).toHaveLength(3);
@@ -199,17 +234,17 @@ describe('task notification → main agent (real Agent instance)', () => {
     });
 
     it('RACE: bg completion right after turn end launches its own turn', async () => {
-      mockSubagentRuns(ctx, new Map([
-        ['race-after-turn', Promise.resolve({ result: 'post-turn bg result' })],
-      ]));
-      ctx.mockNextResponse({ type: 'text', text: 'first user-prompted ack' });
+      const run = pendingResult('post-turn bg result');
+      mockSubagentRuns(ctx, new Map([['race-after-turn', run.done]]));
+      model().script(say('first user-prompted ack'));
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'hello main agent' }] });
       await ctx.untilTurnEnd();
-      expect(ctx.llmCalls.length).toBe(1);
+      expect(model().requests()).toHaveLength(1);
 
       const turnEnd = ctx.untilTurnEnd();
-      const { handler } = await startControlledAgent(ctx, 'race-after-turn');
-      ctx.mockNextResponse({ type: 'text', text: 'ack from bg notification' });
+      const { handler } = await startControlledAgent(ctx, model(), 'race-after-turn');
+      model().script(say('ack from bg notification'));
+      run.finish();
       const taskId = handler.taskId;
       await handler;
       await background.wait(taskId);
@@ -217,8 +252,8 @@ describe('task notification → main agent (real Agent instance)', () => {
       await turnEnd;
       await loop.settled();
 
-      expect(ctx.llmCalls.length).toBe(3);
-      const flatHistoryText = JSON.stringify(ctx.llmCalls.at(-1)!.history);
+      expect(model().requests()).toHaveLength(4);
+      const flatHistoryText = JSON.stringify(model().requests().at(-1)!.view.messages);
       expect(flatHistoryText).toContain('<notification');
       expect(flatHistoryText).toContain(taskId);
       expect(flatHistoryText).toContain('<output-file');
@@ -226,6 +261,9 @@ describe('task notification → main agent (real Agent instance)', () => {
   });
 
   describe('kill ordering vs child loop unwind', () => {
+    const mainModel = useTestkitModel();
+    const childModel = useTestkitModel();
+
     function agentScopeHandle(ctx: TestAgentContext, id: string): IAgentScopeHandle {
       return {
         id,
@@ -236,12 +274,12 @@ describe('task notification → main agent (real Agent instance)', () => {
     }
 
     it('stops child tasks without notifying the child after the parent is killed', async () => {
-      const main = createTestAgent(taskServices());
-      const child = createTestAgent();
+      const main = createTestAgent(taskServices(), { model: mainModel() });
+      const child = createTestAgent({ model: childModel() });
       try {
-        const childTask = await startControlledTaskInLoop(child, { description: 'child detached work' });
+        const childTask = await startControlledTaskInLoop(child, childModel(), { description: 'child detached work' });
         const childTaskId = childTask.handler.taskId;
-        child.mockNextResponse({ type: 'text', text: 'child final response' });
+        childModel().script(say('child final response'));
 
         const childHandle = agentScopeHandle(child, 'agent-child');
         const childLoop = child.get(IAgentLoopService);
@@ -266,12 +304,12 @@ describe('task notification → main agent (real Agent instance)', () => {
         );
 
         const notificationTurnEnd = main.untilTurnEnd();
-        const { handler } = await startControlledAgent(main, 'kill-order repro');
-        main.mockNextResponse({ type: 'text', text: 'ack from main agent' });
+        const { handler } = await startControlledAgent(main, mainModel(), 'kill-order repro');
+        mainModel().script(say('ack from main agent'));
         const taskId = handler.taskId;
         await handler;
         await vi.waitFor(() => {
-          expect(child.llmCalls).toHaveLength(3);
+          expect(childModel().requests()).toHaveLength(3);
         });
         expect(childLoop.snapshot().state).toBe('idle');
         expect(childTasks.list(true).map((info) => info.taskId)).toEqual([childTaskId]);
@@ -283,14 +321,14 @@ describe('task notification → main agent (real Agent instance)', () => {
         expect(childTasks.getTask(childTaskId)?.status).toBe('killed');
         expect(childTasks.list(true)).toEqual([]);
         expect(child.context.history().filter((message) => message.origin?.kind === 'task')).toEqual([]);
-        expect(child.llmCalls).toHaveLength(3);
+        expect(childModel().requests()).toHaveLength(3);
 
         await vi.waitFor(() => {
-          expect(main.llmCalls.length).toBeGreaterThanOrEqual(1);
+          expect(mainModel().requests().length).toBeGreaterThanOrEqual(1);
         }, { timeout: 2000 });
         await notificationTurnEnd;
         await main.get(IAgentLoopService).settled();
-        const notified = JSON.stringify(main.llmCalls.at(-1)!.history);
+        const notified = JSON.stringify(mainModel().requests().at(-1)!.view.messages);
         expect(notified).toContain(taskId);
         expect(notified).toMatch(/task\.killed/);
         expect(childLoop.snapshot().state).toBe('idle');
@@ -307,6 +345,7 @@ describe('task notification → main agent (real Agent instance)', () => {
     let background: IAgentTaskService;
     let loop: IAgentLoopService;
     let previousTasks: AgentTaskInfo[];
+    const model = useTestkitModel();
 
     beforeEach(async () => {
       sessionDir = await mkdtemp(join(tmpdir(), 'kimi-bg-resume-repro-'));
@@ -334,7 +373,7 @@ describe('task notification → main agent (real Agent instance)', () => {
         },
       ];
 
-      ctx = createTestAgent(homeDirServices(sessionDir), taskServices());
+      ctx = createTestAgent(homeDirServices(sessionDir), taskServices(), { model: model() });
       background = ctx.get(IAgentTaskService);
       loop = ctx.get(IAgentLoopService);
       loop.update({ activeToolNames: [] });
@@ -350,10 +389,16 @@ describe('task notification → main agent (real Agent instance)', () => {
     });
 
     it('RESUME: previous-session terminal and lost tasks record prompt-only turns without model requests', async () => {
-      const launches: TurnStarted[] = [];
-      const launchSubscription = ctx.get(IEventBus).subscribe(TurnStarted, (event) => {
-        launches.push(event);
-      });
+      const launches: CoreTurnStart[] = [];
+      const launchSubscription = onCoreTurnLifecycle(
+        ctx.get(IEventBus),
+        {
+          onStarted: (_turnId, _envelope, started) => {
+            launches.push(started);
+          },
+        },
+        { fallbackMessage: () => lastUserMessage(loop.rawHistory()) },
+      );
 
       await restoreTaskHistory(ctx, previousTasks);
       await loop.settled();
@@ -361,7 +406,7 @@ describe('task notification → main agent (real Agent instance)', () => {
       expect(background.getTask('agent-prev0000')?.status).toBe('lost');
       expect(launches).toHaveLength(2);
       expect(launches.every((event) => event.origin?.kind === 'task')).toBe(true);
-      expect(ctx.llmCalls).toEqual([]);
+      expect(model().requests()).toEqual([]);
       expect(loop.snapshot().activeTurnId).toBeUndefined();
       expect(loop.snapshot().hasPendingRequests).toBe(false);
 
@@ -374,7 +419,7 @@ describe('task notification → main agent (real Agent instance)', () => {
       expect(flatContext).toMatch(/task\.lost/);
       expect(flatContext).not.toContain('task_resume_termination');
 
-      ctx.mockNextResponse({ type: 'text', text: 'follow-up after resume' });
+      model().script(say('follow-up after resume'));
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'continue after resume' }] });
       await ctx.untilTurnEnd();
       await loop.settled();
@@ -382,8 +427,8 @@ describe('task notification → main agent (real Agent instance)', () => {
 
       expect(launches).toHaveLength(3);
       expect(launches[2]?.origin).toEqual({ kind: 'user' });
-      expect(ctx.llmCalls).toHaveLength(1);
-      const llmHistory = JSON.stringify(ctx.llmCalls[0]!.history);
+      expect(model().requests()).toHaveLength(1);
+      const llmHistory = JSON.stringify(model().requests()[0]!.view.messages);
       expect(llmHistory).toContain('bash-prev0000');
       expect(llmHistory).toContain('agent-prev0000');
       expect(llmHistory).toContain('continue after resume');

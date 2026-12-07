@@ -3,11 +3,13 @@ import * as win32Path from 'node:path/win32';
 
 import { createHash, randomUUID } from 'node:crypto';
 
+import { ref, type LiveRef } from '#/_base/di/instantiation';
 import { type IDisposable } from '#/_base/di/lifecycle';
 import { Service } from '#/_base/di/service';
 import { Error2, ErrorCodes } from '#/errors';
 import { generateHeroSlug } from '#/_base/utils/hero-slug';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { PlanModeInjection } from '#/features/plan/injection/planModeInjection';
 import { IHostEnvironment } from '#/os/interface/hostEnvironment';
@@ -31,7 +33,7 @@ import { realpathExistingPrefix } from '#/environment/environment';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { IEventDispatcher } from '#/state/eventDispatcher';
-import { AgentStatusUpdated } from '#/agent/usage/usageEvents';
+import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import { ContextUndone } from '#/agent/undo/undoService';
 import type { ToolFileAccess } from '#/tool/toolContract';
 import {
@@ -67,6 +69,7 @@ export class AgentPlanService extends Service implements IAgentPlanService {
     @IAgentToolApprovalService private readonly toolApproval: IAgentToolApprovalService,
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IAgentStateService private readonly agentState: IAgentStateService,
+    @ref(IAgentModeMutexService) private readonly modeMutex: LiveRef<IAgentModeMutexService>,
   ) {
     super();
     this.agentState.contributeState(planKey);
@@ -189,13 +192,13 @@ export class AgentPlanService extends Service implements IAgentPlanService {
     if (this.isActive) {
       throw new Error2(ErrorCodes.SESSION_PLAN_MODE_INVALID, 'Already in plan mode');
     }
-
     const target = this.planFileTarget(id);
     let enterRecorded = false;
     try {
       if (target !== undefined) {
         await this.ensurePlanDirectory(target);
       }
+      await this.modeMutex.current?.beforePlanEnter();
       await this.dispatcher.dispatch(new PlanModeEnter({ agentId: this.agentCtx.agentId, id }));
       this.telemetry.setContext({ mode: 'plan' });
       enterRecorded = true;

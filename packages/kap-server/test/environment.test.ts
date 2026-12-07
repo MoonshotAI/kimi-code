@@ -6,15 +6,17 @@ import { dirname, join } from 'node:path';
 import {
   closeSessionById,
   ISessionIndex,
-  IWorkspaceInstanceManager,
+  IProjectInstanceManager,
 } from '@moonshot-ai/agent-core-v2';
+import { fakeMcpServer } from '@moonshot-ai/testkit/fixtures';
 import { say } from '@moonshot-ai/testkit/model';
 import { kapFixtures, type KapFixtures } from '@moonshot-ai/testkit/vitest';
-import { afterAll, beforeAll, describe, expect, it, test as base } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, test as base, vi } from 'vitest';
 
 import { type RunningServer, startServer } from '../src/start';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 import { authHeaders } from './helpers/auth';
+import { PRODUCT_DEFAULT_READ_MODEL } from './helpers/readModel';
 
 const require = createRequire(import.meta.url);
 
@@ -61,10 +63,6 @@ function resolveExecServerFixture(): string {
   return join(dirname(packageJson), 'test', 'remote', 'fixtures', 'exec-server-child.ts');
 }
 
-function resolveMcpServerFixture(): string {
-  const packageJson = require.resolve('@moonshot-ai/agent-core-v2/package.json');
-  return join(dirname(packageJson), 'test', 'mcpCore', 'fixtures', 'mock-stdio-server.mjs');
-}
 
 function configToml(): string {
   const node = process.execPath;
@@ -89,7 +87,7 @@ describe('server-v2 /api/v1 environment routes', () => {
     beforeAll(async () => {
       home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-environment-on-'));
       await writeFile(join(home, 'config.toml'), configToml(), 'utf-8');
-      process.env['KIMI_CODE_WATCH'] = '1';
+      vi.stubEnv('KIMI_CODE_WATCH', '1');
       server = await startServer({
         hostIdentity: TEST_HOST_IDENTITY,
         host: '127.0.0.1',
@@ -100,12 +98,15 @@ describe('server-v2 /api/v1 environment routes', () => {
       base = `http://127.0.0.1:${server.port}`;
     });
 
+    beforeEach(() => {
+      vi.stubEnv('KIMI_CODE_WATCH', '1');
+    });
+
     afterAll(async () => {
       if (server !== undefined) {
         await server.close();
         server = undefined;
       }
-      delete process.env['KIMI_CODE_WATCH'];
       if (home !== undefined) {
         await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
         home = undefined;
@@ -207,6 +208,7 @@ describe('server-v2 /api/v1 environment routes', () => {
 
 const kapTest = base.extend<KapFixtures<RunningServer>>(kapFixtures({
   startServer,
+  env: PRODUCT_DEFAULT_READ_MODEL,
   config: {
     extra: {
       environments: {
@@ -222,7 +224,7 @@ const kapTest = base.extend<KapFixtures<RunningServer>>(kapFixtures({
 
 kapTest('offers the MCP tools of the project in the first request of a session whose environment connects slower than the servers start', { timeout: 60_000 }, async ({ kap, model }) => {
   await writeFile(join(kap.home.dataDir, 'mcp.json'), JSON.stringify({
-    mcpServers: { slow: { command: process.execPath, args: [resolveMcpServerFixture()], env: { KIMI_TEST_MCP_START_DELAY_MS: '300' } } },
+    mcpServers: { slow: fakeMcpServer('slow', { tools: [{ name: 'echo', description: 'Echoes input text', inputSchema: { properties: { text: { type: 'string' } }, required: ['text'] }, reply: { text: { argument: 'text' } } }], startDelayMs: 300 }) },
   }));
   model.script(say('done'));
   const session = await kap.rest.post<SessionWire>('/api/v1/sessions', {

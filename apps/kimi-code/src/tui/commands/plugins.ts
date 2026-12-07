@@ -7,7 +7,7 @@ import {
   type PluginInfo,
   type PluginSummary,
   type Session,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 import { Spacer } from '@moonshot-ai/pi-tui';
 
 import { Markdown } from '#/tui/components/markdown/markdown';
@@ -267,6 +267,7 @@ async function showPluginsPicker(
     initialTab: options?.initialTab,
     selectedId: options?.selectedId,
     pluginHint: options?.pluginHint,
+    terminalRows: () => host.state.terminal.rows,
     onSelect: (selection) => {
       void handlePluginsPanelSelection(
         host,

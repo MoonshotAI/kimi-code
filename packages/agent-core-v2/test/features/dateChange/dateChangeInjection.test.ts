@@ -3,6 +3,7 @@ import { appendContext } from '../../agent/contextMemory/stubs';
 import { tmpdir } from 'node:os';
 import { join } from 'pathe';
 
+import { say } from '@moonshot-ai/testkit/model';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import type { ContextMessage } from '#/agent/contextMemory/types';
@@ -21,6 +22,7 @@ import {
   createTestAgent,
   hostEnvironmentServices,
   InMemoryWireRecordPersistence,
+  useTestkitModel,
   type TestAgentContext,
 } from '../../harness';
 import { runWillBeginStepHooks } from '../../agent/loop/stubs';
@@ -77,10 +79,11 @@ describe('AgentDateChangeService', () => {
   let clock: TestHostClock;
   let loop: IAgentLoopService;
   let profile: IAgentLoopService;
+  const model = useTestkitModel();
 
   beforeEach(async () => {
     clock = testHostClock(INITIAL_INSTANT);
-    ctx = createTestAgent({ autoConfigure: false }, appService(IHostClock, clock));
+    ctx = createTestAgent({ autoConfigure: false, model: model() }, appService(IHostClock, clock));
     context = ctx.get(IAgentLoopService);
     loop = ctx.get(IAgentLoopService);
     profile = ctx.get(IAgentLoopService);
@@ -289,15 +292,16 @@ describe('AgentDateChangeService', () => {
       'You are a deterministic test agent.',
       ctx.get(ISessionContext).cwd,
     );
-    ctx.mockNextResponse({ type: 'text', text: 'first answer' });
+    model().script(say('first answer'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'first turn' }] });
     await ctx.untilTurnEnd();
     await runWillBeginStepHooks(loop);
     expect(dateReminders(context)).toHaveLength(1);
 
+    model().expectCacheBreak('undo rewrites the history', { at: 'history' });
     await ctx.get(IAgentConversationUndoService).undo(1);
     expect(dateReminders(context)).toHaveLength(1);
-    ctx.mockNextResponse({ type: 'text', text: 'replacement answer' });
+    model().script(say('replacement answer'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'replacement turn' }] });
     await ctx.untilTurnEnd();
 
@@ -312,15 +316,16 @@ describe('AgentDateChangeService', () => {
       'You are a deterministic test agent.',
       ctx.get(ISessionContext).cwd,
     );
-    ctx.mockNextResponse({ type: 'text', text: 'first answer' });
+    model().script(say('first answer'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'first turn' }] });
     await ctx.untilTurnEnd();
     await runWillBeginStepHooks(loop);
     expect(dateReminders(context)).toHaveLength(1);
 
+    model().expectCacheBreak('undo rewrites the history', { at: 'history' });
     await ctx.get(IAgentConversationUndoService).undo(1);
     expect(dateReminders(context)).toHaveLength(1);
-    ctx.mockNextResponse({ type: 'text', text: 'replacement answer' });
+    model().script(say('replacement answer'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'replacement turn' }] });
     await ctx.untilTurnEnd();
 
@@ -445,5 +450,56 @@ describe('AgentDateChangeService', () => {
     expect(changeText).toContain('2026-07-30');
     expect(changeText).toContain(TEST_TIME_ZONE);
     expect(changeText).toContain('local client');
+  });
+});
+
+describe('AgentDateChangeService on a Windows session cwd', () => {
+  let ctx: TestAgentContext | undefined;
+  let clock: TestHostClock;
+
+  async function startAgent(sessionCwd: string, renderedCwd: string): Promise<IAgentLoopService> {
+    clock = testHostClock(INITIAL_INSTANT);
+    ctx = createTestAgent({ autoConfigure: false, cwd: sessionCwd }, appService(IHostClock, clock));
+    await ctx.restorePersisted();
+    ctx.configure();
+    const loop = ctx.get(IAgentLoopService);
+    updateSystemPrompt(loop, 'You are a deterministic test agent.', renderedCwd);
+    return loop;
+  }
+
+  afterEach(async () => {
+    try {
+      await ctx?.expectResumeMatches();
+    } finally {
+      await ctx?.dispose();
+      ctx = undefined;
+    }
+  });
+
+  it.each([
+    ['the SDK spells the session cwd with forward slashes', 'C:/Users/me/project'],
+    ['the drive letter is lower case', 'c:\\Users\\me\\project'],
+  ])('discloses and announces the date when %s', async (_, sessionCwd) => {
+    const loop = await startAgent(sessionCwd, 'C:\\Users\\me\\project');
+
+    await runWillBeginStepHooks(loop);
+    expect(dateReminders(loop).map(messageText)).toEqual([expect.stringContaining('2026-07-29')]);
+
+    clock.set('2026-07-30T04:00:00.000Z');
+    await runWillBeginStepHooks(loop);
+    expect(dateReminders(loop).map(messageText)).toEqual([
+      expect.stringContaining('2026-07-29'),
+      expect.stringContaining('The date has changed. Today\'s date is now 2026-07-30'),
+    ]);
+  });
+
+  it('never injects when the snapshot belongs to another Windows directory', async () => {
+    const loop = await startAgent('C:/Users/me/other', 'C:\\Users\\me\\project');
+
+    await runWillBeginStepHooks(loop);
+    clock.set('2026-07-30T04:00:00.000Z');
+    await runWillBeginStepHooks(loop);
+
+    expect(dateReminders(loop)).toHaveLength(0);
   });
 });

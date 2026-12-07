@@ -691,6 +691,31 @@ describe('useMentionMenu — skills section', () => {
     expect(row && row.kind === 'skill' && row.matchPositions).toEqual([4, 5, 6]);
   });
 
+  it('labels single-workspace project skills without a raw folder basename', () => {
+    const { mention } = setup('@rev', undefined, {
+      skills: [
+        { name: 'review', description: 'Review', path: '/work/workspace/review/SKILL.md', source: 'project', workspaceDir: '/work/workspace' },
+      ],
+    });
+    mention.update();
+    const row = mention.items.value.find((item) => item.kind === 'skill');
+    expect(row && row.kind === 'skill' ? [row.sourceKind, row.workspaceLabel] : undefined).toEqual(['project', undefined]);
+  });
+
+  it('keeps workspace basenames on filtered mention items when skills span multiple workspaces', () => {
+    const { mention } = setup('@backend', undefined, {
+      skills: [
+        { name: 'frontend-lint', description: 'Lint', path: '/work/frontend/lint/SKILL.md', source: 'project', workspaceDir: '/work/frontend/' },
+        { name: 'backend-lint', description: 'Lint', path: '/work/backend/lint/SKILL.md', source: 'project', workspaceDir: '/work/backend' },
+      ],
+    });
+    mention.update();
+    const rows = mention.items.value.filter((item) => item.kind === 'skill');
+    expect(rows.map((row) => row.kind === 'skill' ? [row.skill.name, row.sourceKind, row.workspaceLabel] : null)).toEqual([
+      ['backend-lint', 'project', 'backend'],
+    ]);
+  });
+
   it('matches skills by subsequence for tokens of 3+ chars (separator-bridging)', () => {
     const { mention } = setup('@larkim', undefined, {
       skills: [
@@ -1224,7 +1249,7 @@ describe('useMentionMenu — sessions', () => {
     target.mention.select(target.mention.items.value[0]!);
 
     expect(calls).toEqual([{
-      entry: { kind: 'session', name: 'Fix login redirect', path: 'wd_app_0123456789ab/session_1' },
+      entry: { kind: 'session', name: 'Fix login redirect', path: 'session_1' },
       range: { start: 4, end: 8 },
     }]);
     expect(target.mention.open.value).toBe(false);

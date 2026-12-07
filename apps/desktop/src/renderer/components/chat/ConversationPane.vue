@@ -4,8 +4,8 @@ import { computed, inject, nextTick, onMounted, onUnmounted, provide, ref, watch
 import { useI18n } from 'vue-i18n';
 import type { ChatTurn, ConversationStatus, OpenMediaRequest, QueuedPromptView, TaskItem, TurnAttachment, UIQuestion } from '../../types';
 import type { QuestionResponse } from '../../api/types';
-import { useSidebarTabs } from '@moonshot-ai/app-core';
-import { ChatPane } from '@moonshot-ai/app-components';
+import { useSidebarTabs } from '@moonshot-ai/app-core/composables';
+import { ChatPane, JumpToBottomPill } from '@moonshot-ai/app-components';
 import { HostNotice, resolveCompactPhase, WorkspaceIcon } from '@moonshot-ai/app-components/support';
 import { hostsStore } from '@moonshot-ai/app-client/stores';
 import { isWideTableLayoutActive, useWideTableToc } from '@moonshot-ai/app-components';
@@ -24,7 +24,8 @@ import { WorkspaceRecentSessions } from '@moonshot-ai/app-components';
 import { ConversationToc, type ConversationTocItem } from '@moonshot-ai/app-components';
 import TranscriptSearch from './TranscriptSearch.vue';
 import { KimiCodeWordmark, KimiMascotPeek } from '@moonshot-ai/app-components';
-import { Icon, Spinner, Tooltip, trackMenuSurface, useImeComposition } from '@moonshot-ai/app-ui';
+import { CreateEnvironmentPicker, CreateSourceBranchPicker } from '@moonshot-ai/app-components';
+import { Icon, Menu, MenuItem, MenuSearch, menuNavigationIndex, Spinner, Tooltip, useImeComposition } from '@moonshot-ai/app-ui';
 import { filterWorkspaces } from '@moonshot-ai/app-core/lib';
 import { safeRemove, STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
 import { isMacosDesktop } from '@moonshot-ai/app-core/lib';
@@ -85,7 +86,6 @@ const emit = defineEmits<{
   interrupt: [];
   continue: [];
   steerQueued: [index: number];
-  pickModel: [];
   login: [];
   configureModel: [];
   openMedia: [payload: OpenMediaRequest];
@@ -141,13 +141,11 @@ const draftEntry = client.draftEntry;
 const workspaceName = computed(() => client.visibleWorkspace.value?.name);
 const activeHostId = computed(() => client.visibleWorkspace.value?.hostId);
 const hostBlocked = computed(() => hostsStore().blocked(activeHostId.value));
-const workspaceRoot = computed(() => client.visibleWorkspace.value?.root ?? client.status.value.cwd);
-const workspaceDirs = computed(() => {
-  const root = workspaceRoot.value;
-  if (!root) return [];
-  const registered = workspacesStore().workspaces.find((ws) => ws.id === activeWorkspaceId.value);
-  return [root, ...(registered?.additionalDirs ?? [])];
-});
+const panelRoots = computed(() => workspacesStore().activePanelRoots);
+const sessionWorktree = client.activeSessionWorktree;
+const interruptible = computed(
+  () => props.working === true || client.activeSessionEnvironment.value === 'settingUp',
+);
 const turnError = computed(() => client.activeTurnError.value ?? null);
 const turnRetry = computed(() => client.activeTurnRetry.value ?? null);
 const turnEnd = client.activeTurnEnd;
@@ -155,6 +153,7 @@ const recentSessions = computed(() => client.recentSessionsForWorkspace(client.a
 
 const {
   trustDenied,
+  trustReadPending,
   trustRejected,
   trustGateOpen,
   busy: trustBusy,
@@ -162,6 +161,13 @@ const {
   rejectTrust,
   gateSubmitForTrust,
 } = useWorkspaceTrust();
+
+const trustSubmitBlockedReason = computed(() =>
+  trustReadPending.value && !hostBlocked.value ? t('workspace.trust.checking') : undefined,
+);
+const trustSubmitBlockedTooltip = computed(() =>
+  trustReadPending.value && !hostBlocked.value ? t('workspace.trust.checkingHint') : undefined,
+);
 
 function gateSubmit(): boolean {
   return !hostBlocked.value && gateSubmitForTrust();
@@ -182,6 +188,7 @@ const {
   hostWidth: conversationHostWidth,
   mode: sessionInfoMode,
   visible: sessionInfoVisible,
+  switching: sessionInfoSwitching,
   toggle: toggleSessionInfo,
 } = useSessionInfoLayout({
   host: conversationRootRef,
@@ -196,8 +203,8 @@ function onRejectTrust(): void {
 }
 
 const wsPickOpen = ref(false);
-const wsPanelRef = ref<HTMLElement | null>(null);
-trackMenuSurface(wsPickOpen, wsPanelRef);
+const wsPanelRef = ref<InstanceType<typeof Menu> | null>(null);
+const wsChipRef = ref<HTMLButtonElement | null>(null);
 const wsPickUp = ref(false);
 const wsPickMaxHeight = ref<string | null>(null);
 
@@ -214,7 +221,7 @@ const showWorkspaceHome = computed(
 const hasWorkspaces = computed(() => workspaces.value.length > 0);
 
 const workspaceQuery = ref('');
-const wsSearchInputRef = ref<HTMLInputElement | null>(null);
+const wsSearchRef = ref<InstanceType<typeof MenuSearch> | null>(null);
 const filteredWorkspaces = computed(() =>
   filterWorkspaces(workspaces.value, workspaceQuery.value, hostsStore().searchTerms),
 );
@@ -225,12 +232,44 @@ watch(wsPickOpen, async (open) => {
     return;
   }
   await nextTick();
-  wsSearchInputRef.value?.focus();
+  wsSearchRef.value?.focus();
 });
+
+function closeWsPick(restoreFocus = false): void {
+  wsPickOpen.value = false;
+  if (restoreFocus) wsChipRef.value?.focus();
+}
+
+function wsPanelItems(): HTMLElement[] {
+  return [...(wsPanelRef.value?.el?.querySelectorAll<HTMLElement>('.ui-menu-item:not(:disabled)') ?? [])];
+}
+
+function focusWsItem(key: string, shiftKey = false): boolean {
+  const items = wsPanelItems();
+  const current = items.indexOf(document.activeElement as HTMLElement);
+  const next = menuNavigationIndex(key, shiftKey, current, items.length);
+  if (next === null || next < 0) return false;
+  items[next]?.focus();
+  return true;
+}
+
+function onWsPanelKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    event.stopPropagation();
+    closeWsPick(true);
+    return;
+  }
+  if (event.key === 'Tab') return;
+  if (focusWsItem(event.key)) {
+    event.preventDefault();
+    event.stopPropagation();
+  }
+}
 
 function toggleWsPick(event: MouseEvent): void {
   if (wsPickOpen.value) {
-    wsPickOpen.value = false;
+    closeWsPick();
     return;
   }
   const anchor = (event.currentTarget as HTMLElement | null)?.closest('.ws-anchor');
@@ -349,8 +388,8 @@ function resolveAgentTaskId(toolCallId: string): string | undefined {
   return undefined;
 }
 provide(ResolveAgentTaskIdKey, resolveAgentTaskId);
-const modelDisplay = inject(ModelDisplayKey);
-const subagentEffort = inject(SubagentEffortKey);
+const modelDisplay = inject(ModelDisplayKey, undefined);
+const subagentEffort = inject(SubagentEffortKey, undefined);
 function resolveAgentModel(
   toolCallId: string,
   agentId?: string,
@@ -544,6 +583,7 @@ type ComposerHandle = {
   loadAttachmentsForEdit: (atts: TurnAttachment[]) => void;
   restoreDraftEntries?: (entries: AttachmentEntry[]) => void;
   focus: () => void;
+  openModelMenu?: (targetSid?: string) => void;
   clearAfterDispatch: (expectedSnapshot?: ComposerDocumentSnapshot) => void;
   anyPopupOpen?: boolean;
   isEmpty?: () => boolean;
@@ -589,6 +629,10 @@ function bindChatDock(el: RefArg): void {
           ? el.restoreDraftEntries.bind(el)
           : undefined,
       focus: el.focus.bind(el),
+      openModelMenu:
+        'openModelMenu' in el && typeof el.openModelMenu === 'function'
+          ? el.openModelMenu.bind(el)
+          : undefined,
       clearAfterDispatch:
         'clearAfterDispatch' in el && typeof el.clearAfterDispatch === 'function'
           ? el.clearAfterDispatch.bind(el)
@@ -690,7 +734,7 @@ const forkPending = computed(
 
 const { armed: escInterruptArmed, press: pressEscInterrupt, reset: resetEscInterrupt } = useEscInterrupt({
   sessionId: () => props.sessionId,
-  working: () => props.working,
+  working: () => interruptible.value,
   interrupt: handleInterrupt,
 });
 
@@ -719,7 +763,7 @@ async function selectAllRegion(target: EventTarget | null): Promise<void> {
   const attended = target instanceof Element && target !== document.body ? target : lastPointerTarget;
   const panel = closestRegion(attended, '.global-preview');
   if (panel) {
-    selectContentsOf(panel);
+    selectContentsOf(panel.querySelector('[data-panel-content]') ?? panel);
     return;
   }
   historySelection.value = true;
@@ -741,7 +785,7 @@ function onKeyDown(event: KeyboardEvent): void {
     !event.repeat &&
     !isComposingKeyEvent(event)
   ) {
-    if (props.working) {
+    if (interruptible.value) {
       event.preventDefault();
       pressEscInterrupt();
     }
@@ -800,7 +844,7 @@ const showEmptyToggles = computed(
   () => !props.mobile && turns.value.length === 0 && !sessionLoading.value,
 );
 
-defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMention, insertScreenshotAnnotation, addComposerFiles, hasInsertableComposer, isComposerEmpty, clearComposerAfterDispatch, focusComposer, notifyUndone, selectAllRegion, focusGoal, closeDockPanel, composerPopupOpen });
+defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMention, insertScreenshotAnnotation, addComposerFiles, hasInsertableComposer, isComposerEmpty, clearComposerAfterDispatch, focusComposer, openModelMenu: (targetSid?: string) => (dockedComposerRef.value ?? emptyComposerRef.value)?.openModelMenu?.(targetSid), notifyUndone, selectAllRegion, focusGoal, closeDockPanel, composerPopupOpen });
 </script>
 
 <template>
@@ -853,8 +897,8 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
             <WorkspaceHome
               v-if="showWorkspaceHome"
               :workspace-name="activeWorkspaceLabel"
-              :workspace-root="workspaceRoot"
-              :workspace-dirs="workspaceDirs"
+              :workspace-root="panelRoots.root"
+              :workspace-dirs="panelRoots.roots"
               :workspace-host-id="activeHostId"
             />
             <div v-else class="empty-hint">
@@ -868,77 +912,73 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
               <div v-if="hasWorkspaces" class="ws-anchor">
                 <Tooltip :text="t('conversation.switchWorkspace')">
                   <button
+                    ref="wsChipRef"
                     type="button"
-                    class="ws-chip"
+                    class="chip-trigger ws-chip"
                     :class="{ open: wsPickOpen }"
+                    aria-haspopup="dialog"
                     :aria-expanded="wsPickOpen"
                     @click.stop="toggleWsPick"
                   >
                     <WorkspaceIcon :host-id="activeHostId" status="all" />
                     <span class="ws-chip-name">{{ activeWorkspaceLabel }}</span>
-                    <Icon class="ws-chip-chev" name="chevron-down" size="sm" />
+                    <Icon class="chip-trigger-chev" name="chevron-down" size="sm" />
                   </button>
                 </Tooltip>
-                <div
+                <Menu
                   v-if="wsPickOpen"
                   ref="wsPanelRef"
                   class="ws-panel"
                   :class="{ up: wsPickUp }"
                   :style="wsPickMaxHeight ? { maxHeight: wsPickMaxHeight } : undefined"
-                  role="menu"
+                  role="dialog"
+                  :aria-label="t('conversation.switchWorkspace')"
+                  @keydown="onWsPanelKeydown"
                 >
-                  <div class="ws-search">
-                    <Icon name="search" size="sm" />
-                    <input
-                      ref="wsSearchInputRef"
-                      v-model="workspaceQuery"
-                      class="ws-search-input"
-                      type="text"
-                      :placeholder="t('workspace.projectSearchPlaceholder')"
-                      :aria-label="t('workspace.projectSearchPlaceholder')"
-                      autocomplete="off"
-                      @click.stop
-                      @keydown.stop
-                    />
-                  </div>
-                  <div class="ws-list">
-                    <button
+                  <MenuSearch
+                    ref="wsSearchRef"
+                    v-model="workspaceQuery"
+                    class="ws-search"
+                    divider
+                    :placeholder="t('workspace.projectSearchPlaceholder')"
+                    @navigate="focusWsItem"
+                    @escape="closeWsPick(true)"
+                    @click.stop
+                    @keydown.stop
+                  />
+                  <div class="ws-list" role="listbox" :aria-label="t('conversation.switchWorkspace')">
+                    <MenuItem
                       v-for="w in filteredWorkspaces"
                       :key="w.id"
-                      type="button"
                       class="ws-row"
-                      :class="{ on: w.id === activeWorkspaceId }"
+                      role="option"
+                      :selected="w.id === activeWorkspaceId"
+                      :description="hostsStore().workspacePathLabel(w, t)"
                       :disabled="hostsStore().blocked(w.hostId)"
-                      role="menuitem"
                       @click.stop="pickWorkspace(w.id)"
                     >
-                      <WorkspaceIcon :host-id="w.hostId" status="all" />
-                      <span class="ws-info">
-                        <span class="ws-name">{{ w.name }}</span>
-                        <span class="ws-path">{{ hostsStore().workspacePathLabel(w, t) }}</span>
-                      </span>
-                      <Icon v-if="w.id === activeWorkspaceId" class="ws-check" name="check" size="sm" />
-                    </button>
+                      <template #icon><WorkspaceIcon :host-id="w.hostId" status="all" /></template>
+                      <span class="ws-name">{{ w.name }}</span>
+                    </MenuItem>
                     <div v-if="filteredWorkspaces.length === 0" class="ws-empty">
                       {{ t('workspace.projectSearchNoResults') }}
                     </div>
                   </div>
-                  <div class="ws-divider" />
-                  <button
-                    type="button"
-                    class="ws-action"
-                    role="menuitem"
-                    @click.stop="wsPickOpen = false; emit('addWorkspace')"
-                  >
+                  <MenuItem separator />
+                  <MenuItem role="button" @click.stop="closeWsPick(); emit('addWorkspace')">
                     <Icon name="folder-plus" />
                     <span>{{ t('conversation.addWorkspace') }}</span>
-                  </button>
-                </div>
+                  </MenuItem>
+                </Menu>
               </div>
-              <button v-else type="button" class="ws-chip ws-ghost" @click="emit('addWorkspace')">
+              <button v-else type="button" class="chip-trigger ws-chip ws-ghost" @click="emit('addWorkspace')">
                 <Icon name="folder-plus" />
                 <span>{{ t('conversation.addWorkspace') }}</span>
               </button>
+              <template v-if="hasWorkspaces">
+                <CreateEnvironmentPicker :workspace-id="activeWorkspaceId" />
+                <CreateSourceBranchPicker :workspace-id="activeWorkspaceId" />
+              </template>
               <HostNotice class="empty-host-notice" :host-id="activeHostId" />
               <KimiMascotPeek ref="mascotRef" class="ws-mascot" />
             </div>
@@ -947,6 +987,8 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
               :interrupt-armed="escInterruptArmed"
               class="empty-composer"
               hide-context
+              :session-submit-blocked-reason="trustSubmitBlockedReason"
+              :session-submit-blocked-tooltip="trustSubmitBlockedTooltip"
               :before-submit="gateSubmit"
               :defer-submit-reset="true"
               :extra-builtin-commands="feedbackCommands"
@@ -957,13 +999,12 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
               @command="handleComposerCommand"
               @interrupt="handleInterrupt"
               @focus-goal="focusGoal"
-              @pick-model="emit('pickModel')"
               @login="emit('login')"
               @configure-model="emit('configureModel')"
             />
             <!-- Backdrop must live outside the composer card (container-type
                  captures position:fixed). -->
-            <div v-if="wsPickOpen" class="ws-backdrop" @click="wsPickOpen = false" />
+            <div v-if="wsPickOpen" class="ws-backdrop" @click="closeWsPick()" />
             <!-- The lower spacer hosts the recent sessions: the hero keeps its
                  fixed vertical middle whether or not the list exists. -->
             <div class="empty-spacer empty-tail">
@@ -986,6 +1027,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
               :history-state="historyState"
               :render-all-history="transcriptSearchOpen || historySelection"
               :cwd="status.cwd"
+              :worktree="sessionWorktree"
               :approvals="approvals"
               :questions="questions"
               :turn-active="turnActive"
@@ -1041,6 +1083,8 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
         :pending-approval="pendingApproval"
         :approval-busy="approvalBusy"
         :mobile="mobile"
+        :session-submit-blocked-reason="trustSubmitBlockedReason"
+        :session-submit-blocked-tooltip="trustSubmitBlockedTooltip"
         :before-submit="gateSubmit"
         :defer-submit-reset="true"
         :extra-builtin-commands="feedbackCommands"
@@ -1055,7 +1099,6 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
         @command="handleComposerCommand"
         @interrupt="handleInterrupt"
         @focus-goal="focusGoal"
-        @pick-model="emit('pickModel')"
         @login="emit('login')"
         @configure-model="emit('configureModel')"
       >
@@ -1063,20 +1106,15 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
           <HostNotice class="dock-host-notice" :host-id="activeHostId" />
         </template>
       </ChatDock>
-      <Transition name="pill">
-        <button
-          v-if="showPill && turns.length > 0"
-          class="newmsg-pill"
-          :style="{ bottom: `${dockHeight + 12}px` }"
-          :aria-label="t('conversation.jumpToLatestAria')"
-          @click="scrollToBottom(true)"
-        >
-          <Icon class="pill-chevron" name="arrow-down" size="sm" />
-          {{ t('conversation.newMessages') }}
-        </button>
-      </Transition>
+      <JumpToBottomPill
+        :show="showPill && turns.length > 0"
+        :style="{ bottom: `${dockHeight + 12}px` }"
+        :label="t('conversation.newMessages')"
+        :aria-label="t('conversation.jumpToLatestAria')"
+        @click="scrollToBottom(true)"
+      />
       </div>
-      <Transition name="session-info-slide">
+      <Transition name="session-info-slide" :css="!sessionInfoSwitching">
       <SessionInfoPanel
         v-if="sessionInfoPanelVisible"
         :key="sessionInfoMode"
@@ -1120,6 +1158,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
   </section>
 </template>
 
+<style scoped src="@moonshot-ai/app-components/chip-trigger.css"></style>
 <style scoped>
 .con {
   --read-max: 760px;
@@ -1235,6 +1274,33 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
     width: 100%;
     min-width: 0;
   }
+  .con.mobile .ws-pill-row {
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1-5);
+    height: auto;
+    padding: 0 var(--dock-inline-right, max(12px, var(--safe-right))) var(--space-1) var(--dock-inline-left, max(12px, var(--safe-left)));
+  }
+  .con.mobile .ws-pill-row :deep(.chip-trigger) {
+    height: 32px;
+    margin-bottom: 0;
+    padding: 0 var(--space-3);
+    font-size: var(--text-sm);
+  }
+  .con.mobile .ws-anchor,
+  .con.mobile .ws-pill-row :deep(.wsb) {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .con.mobile .ws-mascot {
+    display: none;
+  }
+  .con.mobile .empty-host-notice {
+    flex: 1 1 100%;
+    order: 1;
+    margin: 0;
+  }
 }
 
 .empty-spacer { flex: 1; }
@@ -1258,7 +1324,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
   user-select: none;
 }
 .empty-hint-title {
-  font-size: calc(var(--ui-font-size) + 16px);
+  font-size: calc(var(--text-base) + 16px);
   font-optical-sizing: auto;
   font-weight: 600;
 }
@@ -1266,7 +1332,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
   display: inline-flex;
   align-items: center;
   gap: 9px;
-  color: var(--dim);
+  color: var(--color-text-muted);
   font-weight: 400;
 }
 .empty-logo {
@@ -1287,6 +1353,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
   box-sizing: border-box;
   display: flex;
   align-items: flex-end;
+  gap: var(--space-1);
   height: 36px;
   padding: 0 var(--dock-inline-right, 16px) 0 calc(var(--dock-inline-left, 16px) + var(--space-4));
   font-family: var(--font-ui);
@@ -1305,30 +1372,6 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
   min-width: 0;
 }
 
-.ws-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 100%;
-  height: 28px;
-  margin-bottom: 4px;
-  padding: 0 var(--space-2);
-  background: var(--color-selected);
-  -webkit-backdrop-filter: blur(30px);
-  backdrop-filter: blur(30px);
-  border: none;
-  border-radius: 10px;
-  color: var(--color-text);
-  font-family: inherit;
-  font-size: var(--ui-font-size-sm);
-  cursor: pointer;
-  transition: color var(--duration-base) var(--ease-out);
-}
-.ws-chip:hover,
-.ws-chip.open {
-  color: var(--color-text-strong);
-}
-.ws-chip:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }
 .ws-chip > .kw-icon { flex: none; }
 .ws-chip-name {
   min-width: 0;
@@ -1337,11 +1380,6 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
   white-space: nowrap;
   font-weight: var(--weight-option-label);
 }
-.ws-chip-chev {
-  flex: none;
-  transition: transform var(--duration-base) var(--ease-out);
-}
-.ws-chip.open .ws-chip-chev { transform: rotate(180deg); }
 
 .ws-backdrop {
   position: fixed;
@@ -1352,25 +1390,16 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
 .ws-panel {
   position: absolute;
   box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
   left: 0;
   top: calc(100% + var(--space-1));
   z-index: var(--z-dropdown);
   width: max-content;
-  min-width: max(calc(var(--space-8) * 8), 100%);
   max-width: min(calc(var(--space-8) * 12), calc(100vw - var(--space-8)));
   max-height: calc(var(--space-8) * 10);
   overflow: hidden;
-  background: var(--color-menu-bg);
-  -webkit-backdrop-filter: var(--p-menu-backdrop);
-  backdrop-filter: var(--p-menu-backdrop);
-  border: var(--p-hairline) solid var(--color-line);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm);
-  padding: var(--space-1);
   animation: ws-pop var(--duration-base) var(--ease-out);
 }
+.ws-panel.ui-menu { min-width: max(calc(var(--space-8) * 8), 100%); }
 .ws-panel.up {
   top: auto;
   bottom: calc(100% + var(--space-1));
@@ -1385,36 +1414,6 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
-.ws-search {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex: none;
-  margin: 0 var(--space-1);
-  padding: var(--space-2) var(--space-1);
-  border-bottom: var(--p-hairline) solid var(--color-line);
-  color: var(--color-text-faint);
-}
-
-.ws-search:focus-within {
-  border-bottom-color: var(--color-line-strong);
-}
-
-.ws-search-input {
-  flex: 1;
-  min-width: 0;
-  border: none;
-  outline: none;
-  background: transparent;
-  color: var(--color-text);
-  font-family: var(--font-ui);
-  font-size: var(--text-sm);
-}
-
-.ws-search-input::placeholder {
-  color: var(--color-text-faint);
-}
-
 .ws-list {
   flex: 1;
   min-height: 0;
@@ -1424,131 +1423,11 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
 
 .ws-empty {
   padding: var(--space-3) var(--space-2);
-  color: var(--muted);
+  color: var(--color-text-faint);
   font-size: var(--text-sm);
   text-align: center;
   user-select: none;
 }
 
-.ws-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  width: 100%;
-  text-align: left;
-  background: none;
-  border: none;
-  border-radius: var(--radius-dropdown-row);
-  padding: var(--space-1) var(--space-2);
-  cursor: pointer;
-  font-family: var(--font-ui);
-}
-.ws-row > .kw-icon,
-.ws-row > .ws-icon { flex: none; color: var(--muted); }
-.ws-row:hover { background: var(--color-hover); }
-.ws-row.on { background: var(--color-selected); }
-.ws-row:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }
-.ws-row:disabled { cursor: default; }
-.ws-row:disabled:hover { background: none; }
-.ws-row:disabled .ws-name { color: var(--color-text-faint); }
-.ws-info {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
-.ws-name {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--text-base);
-  font-weight: var(--weight-option-label);
-  color: var(--color-text);
-  line-height: var(--leading-normal);
-}
-.ws-path {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--text-xs);
-  font-weight: var(--weight-option-label);
-  color: var(--muted);
-  line-height: var(--leading-normal);
-}
-.ws-check {
-  flex: none;
-  margin-left: var(--space-3);
-  color: var(--color-text);
-}
-
-.ws-divider {
-  height: 1px;
-  margin: var(--space-1) var(--space-2);
-  background: var(--line);
-}
-
-.ws-action {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  width: 100%;
-  text-align: left;
-  background: none;
-  border: none;
-  border-radius: var(--radius-dropdown-row);
-  padding: var(--space-2);
-  cursor: pointer;
-  font-family: var(--font-ui);
-  font-size: var(--text-base);
-  font-weight: var(--weight-medium);
-  color: var(--dim);
-}
-.ws-action > .kw-icon { flex: none; color: var(--muted); }
-.ws-action span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ws-action:hover { background: var(--color-hover); color: var(--color-text); }
-.ws-action:hover > .kw-icon { color: var(--dim); }
-.ws-action:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }
-
-.newmsg-pill {
-  position: absolute;
-  left: 50%;
-  bottom: 12px;
-  transform: translateX(-50%);
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
-  border-radius: 999px;
-  border: var(--p-hairline) solid var(--line);
-  background: var(--panel);
-  color: var(--color-text);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-ui-strong);
-  cursor: pointer;
-  box-shadow: var(--shadow-sm);
-  z-index: var(--z-sticky);
-}
-.pill-chevron {
-  width: 12px;
-  height: 12px;
-}
-.pill-enter-active,
-.pill-leave-active {
-  transition: opacity 0.2s ease, transform 0.2s ease;
-}
-.pill-enter-from,
-.pill-leave-to {
-  opacity: 0;
-  transform: translateX(-50%) translateY(8px);
-}
-
-.con { background: var(--bg); }
-.newmsg-pill { font-family: var(--sans); }
+.con { background: var(--color-bg); }
 </style>

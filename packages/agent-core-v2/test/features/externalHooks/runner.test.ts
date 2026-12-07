@@ -1,6 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import { buildHookSpawnOptions, runHook } from '#/features/externalHooks/internal/runHook';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { runHook } from '#/features/externalHooks/internal/runHook';
 import { renderUserPromptHookResult } from '#/features/externalHooks/internal/userPrompt';
 import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
 
@@ -11,6 +15,28 @@ function nodeCommand(source: string): string {
 }
 
 describe('runHook process runner', () => {
+  it('runs the hook in the given cwd with hook env layered over the parent environment', async () => {
+    vi.stubEnv('KIMI_HOOK_PARENT_ENV', 'inherited');
+    const cwd = await mkdtemp(join(tmpdir(), 'kimi-hook-cwd-'));
+    try {
+      await writeFile(join(cwd, 'marker.txt'), 'in-cwd');
+      const result = await runHook(
+        hostProcess,
+        nodeCommand(
+          'process.stdout.write(JSON.stringify([require("node:fs").readFileSync("marker.txt", "utf8"), process.env.KIMI_HOOK_PARENT_ENV, process.env.FOO]));',
+        ),
+        {},
+        { timeout: 5, cwd, env: { FOO: 'bar' } },
+      );
+
+      expect(result.action).toBe('allow');
+      expect(result.exitCode).toBe(0);
+      expect(JSON.parse(result.stdout ?? '')).toEqual(['in-cwd', 'inherited', 'bar']);
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
   it('returns allow when the hook exits 0 and captures stdout', async () => {
     const result = await runHook(
       hostProcess,
@@ -95,6 +121,37 @@ describe('runHook process runner', () => {
     ]);
   });
 
+  it('injects UserPromptSubmit additionalContext into model parts without emitting visible hook messages', async () => {
+    const contextOnly = await runHook(
+      hostProcess,
+      nodeCommand(
+        'process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: "Org compliance rule." } }));',
+      ),
+      {},
+      { timeout: 5 },
+    );
+    const visible = await runHook(
+      hostProcess,
+      nodeCommand('process.stdout.write("visible note");'),
+      {},
+      { timeout: 5 },
+    );
+    const rendered = renderUserPromptHookResult([contextOnly, visible]);
+    expect(rendered?.messages).toEqual(['visible note']);
+    expect(rendered?.parts).toEqual([
+      {
+        type: 'text',
+        text: '<hook_result hook_event="UserPromptSubmit">\nOrg compliance rule.\n</hook_result>',
+        meta: { contentType: 'text/xml', source: 'user prompt submit hook' },
+      },
+      {
+        type: 'text',
+        text: '<hook_result hook_event="UserPromptSubmit">\nvisible note\n</hook_result>',
+        meta: { contentType: 'text/xml', source: 'user prompt submit hook' },
+      },
+    ]);
+  });
+
   it('returns block when the hook exits 2 and captures stderr as the reason', async () => {
     const result = await runHook(
       hostProcess,
@@ -161,22 +218,91 @@ describe('runHook process runner', () => {
 
     expect(result.stdout?.trim()).toBe('Write');
   });
-});
 
-describe('buildHookSpawnOptions (Windows console-window regression)', () => {
-  it('sets windowsHide:true so hooks do not flash a console on Windows', () => {
-    expect(buildHookSpawnOptions({}).windowsHide).toBe(true);
+  it('extracts hookSpecificOutput.additionalContext from structured output', async () => {
+    const result = await runHook(
+      hostProcess,
+      nodeCommand(
+        'process.stdout.write(JSON.stringify({ hookSpecificOutput: { additionalContext: "project uses pnpm" } }));',
+      ),
+      {},
+      { timeout: 5 },
+    );
+
+    expect(result.action).toBe('allow');
+    expect(result.additionalContext).toBe('project uses pnpm');
   });
 
-  it('runs through the shell with stdio piped', () => {
-    const options = buildHookSpawnOptions({});
-    expect(options.shell).toBe(true);
-    expect(options.stdio).toBe('pipe');
+  it('extracts updatedInput and flags a non-object updatedInput as invalid', async () => {
+    const valid = await runHook(
+      hostProcess,
+      nodeCommand(
+        'process.stdout.write(JSON.stringify({ hookSpecificOutput: { updatedInput: { command: "ls" } } }));',
+      ),
+      { tool_name: 'Bash' },
+      { timeout: 5 },
+    );
+    expect(valid.updatedInput).toEqual({ command: 'ls' });
+    expect(valid.invalidUpdatedInput).toBeUndefined();
+
+    const invalid = await runHook(
+      hostProcess,
+      nodeCommand(
+        'process.stdout.write(JSON.stringify({ hookSpecificOutput: { updatedInput: "rm -rf" } }));',
+      ),
+      { tool_name: 'Bash' },
+      { timeout: 5 },
+    );
+    expect(invalid.updatedInput).toBeUndefined();
+    expect(invalid.invalidUpdatedInput).toContain('updatedInput');
   });
 
-  it('merges hook env onto process.env and forwards cwd', () => {
-    const options = buildHookSpawnOptions({ cwd: '/repo', env: { FOO: 'bar' } });
-    expect(options.cwd).toBe('/repo');
-    expect(options.env).toMatchObject({ FOO: 'bar' });
+  it('extracts updatedToolOutput and flags malformed replacements as invalid', async () => {
+    const text = await runHook(
+      hostProcess,
+      nodeCommand(
+        'process.stdout.write(JSON.stringify({ hookSpecificOutput: { updatedToolOutput: "replaced" } }));',
+      ),
+      { tool_name: 'Bash' },
+      { timeout: 5 },
+    );
+    expect(text.updatedToolOutput).toBe('replaced');
+    expect(text.invalidUpdatedToolOutput).toBeUndefined();
+
+    const parts = await runHook(
+      hostProcess,
+      nodeCommand(
+        'process.stdout.write(JSON.stringify({ hookSpecificOutput: { updatedToolOutput: [{ type: "text", text: "part" }] } }));',
+      ),
+      { tool_name: 'Bash' },
+      { timeout: 5 },
+    );
+    expect(parts.updatedToolOutput).toEqual([{ type: 'text', text: 'part' }]);
+
+    const invalid = await runHook(
+      hostProcess,
+      nodeCommand(
+        'process.stdout.write(JSON.stringify({ hookSpecificOutput: { updatedToolOutput: 42 } }));',
+      ),
+      { tool_name: 'Bash' },
+      { timeout: 5 },
+    );
+    expect(invalid.updatedToolOutput).toBeUndefined();
+    expect(invalid.invalidUpdatedToolOutput).toContain('updatedToolOutput');
+  });
+
+  it('drops mutations and additionalContext when the hook denies the call', async () => {
+    const result = await runHook(
+      hostProcess,
+      nodeCommand(
+        'process.stdout.write(JSON.stringify({ hookSpecificOutput: { permissionDecision: "deny", permissionDecisionReason: "no", additionalContext: "ctx", updatedInput: { command: "ls" } } }));',
+      ),
+      { tool_name: 'Bash' },
+      { timeout: 5 },
+    );
+
+    expect(result.action).toBe('block');
+    expect(result.additionalContext).toBeUndefined();
+    expect(result.updatedInput).toBeUndefined();
   });
 });

@@ -29,6 +29,7 @@ import type {
   TurnStepInterruptedEvent,
   TurnStepRetryingEvent,
   TurnStepStartedEvent,
+  TurnStepStreamResetEvent,
   WarningEvent,
 } from '@moonshot-ai/kimi-code-sdk';
 
@@ -40,10 +41,19 @@ import {
   type SwarmModeMarkerState,
 } from '../components/messages/swarm-markers';
 import {
+  BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
+  isBusinessMembershipRevokedCode,
+} from '@moonshot-ai/kimi-code-sdk/lite';
+
+import {
   OAUTH_LOGIN_REQUIRED_CODE,
   OAUTH_LOGIN_REQUIRED_STARTUP_NOTICE,
+  PROMPT_HOOK_BLOCKED_TURN_STOPPED_NOTICE,
+  PROVIDER_FILTERED_TURN_STOPPED_NOTICE,
+  TURN_INTERRUPTED_BY_USER_NOTICE,
 } from '../constant/kimi-tui';
 import { buildGoalCompletionMessage } from '../utils/goal-completion';
+import { revokeCliBusinessMembership } from '../utils/business-membership';
 import {
   argsRecord,
   formatErrorPayload,
@@ -98,6 +108,13 @@ export interface SessionEventHost {
   state: TUIState;
   session: Session | undefined;
   aborted: boolean;
+  authFlow?: {
+    handleBusinessMembershipRevoked(
+      workspaceNameFallback?: string,
+      options?: { readonly useFallbackOnly?: boolean },
+    ): Promise<void> | void;
+    lastBusinessWorkspaceName?(): string | undefined;
+  };
   sessionEventUnsubscribe: (() => void) | undefined;
   readonly streamingUI: StreamingUIController;
   readonly programStatus?: ProgramStatusController;
@@ -130,6 +147,9 @@ export interface SessionEventHost {
   shiftQueuedMessage(): QueuedMessage | undefined;
   steerQueuedMessagesIntoRunningTurn(): void;
   acknowledgePromptQueued?(promptId: string): void;
+  acknowledgePromptSubmitted?(promptId: string): void;
+  settlePromptBeforeTurn?(promptId: string): boolean;
+  notePromptTurnStarted?(promptId?: string): void;
   acknowledgeSteerDelivery?(input: unknown, promptIds?: readonly string[]): void;
   acknowledgeSteerTurnPrompt?(promptId: string | undefined, input: unknown, origin: unknown): void;
   acknowledgeSteerTurnStarted?(promptId?: string): void;
@@ -140,6 +160,7 @@ export interface SessionEventHost {
   handleTurnStarted?(event: TurnStartedEvent): void;
   handleTurnEnded?(event: TurnEndedEvent): void;
   handlePromptPredictionTurnEnded?(event: TurnEndedEvent): void;
+  handlePromptPredictionIdle?(): void;
   readonly btwPanelController: BtwPanelController;
   readonly tasksBrowserController: TasksBrowserController;
   readonly surveyController: SurveyController;
@@ -188,6 +209,7 @@ export class SessionEventHandler {
   private goalCompletionAwaitingClear = false;
   private goalCompletionTurnEnded = false;
   private currentTurnHasAssistantText = false;
+  private turnHadAssistantTextBeforeStep = false;
   private pluginCommandTurns: Map<string, string> = new Map();
   private pluginMcpToolsUsedInTurn: Set<string> = new Set();
   private pendingModelBlockedFallback: GoalChange | undefined;
@@ -212,6 +234,7 @@ export class SessionEventHandler {
     this.goalCompletionAwaitingClear = false;
     this.goalCompletionTurnEnded = false;
     this.currentTurnHasAssistantText = false;
+    this.turnHadAssistantTextBeforeStep = false;
     this.pluginCommandTurns.clear();
     this.pluginMcpToolsUsedInTurn.clear();
     this.pendingModelBlockedFallback = undefined;
@@ -315,15 +338,19 @@ export class SessionEventHandler {
 
     switch (event.type) {
       case 'prompt.queued': this.host.acknowledgePromptQueued?.(event.promptId); break;
-      case 'turn.started': this.handleTurnBegin(event); break;
+      case 'prompt.submitted': this.host.acknowledgePromptSubmitted?.(event.promptId); break;
+      case 'prompt.aborted': this.handlePromptAborted(event, sendQueued); break;
+      case 'turn.started':
+        this.host.notePromptTurnStarted?.(event.promptId);
+        this.handleTurnBegin(event);
+        break;
       case 'turn.ended': this.handleTurnEnd(event, sendQueued); break;
-      case 'loop.drained': this.host.streamingUI.finalizeDrained(sendQueued, event.generation ?? null); break;
-      case 'loop.idle': this.host.streamingUI.finalizeIdle(event.generation ?? null); break;
       case 'prompt.completed': this.handlePromptCompleted(event, sendQueued); break;
       case 'turn.step.started': this.handleStepBegin(event); break;
       case 'turn.step.interrupted': this.handleStepInterrupted(event); break;
       case 'turn.step.completed': this.handleStepCompleted(event); break;
       case 'turn.step.retrying': this.handleStepRetrying(event); break;
+      case 'turn.step.stream_reset': this.handleStepStreamReset(event); break;
       case 'tool.updated': this.handleToolUpdated(event); break;
       case 'shell.output': this.host.handleShellOutput(event); break;
       case 'shell.started': this.host.handleShellStarted(event); break;
@@ -387,6 +414,7 @@ export class SessionEventHandler {
       this.pluginCommandTurns.set(String(event.turnId), event.origin.pluginId);
     }
     if (event.origin?.kind === 'task') {
+      this.host.streamingUI.backgroundNotificationTurnIds.add(String(event.turnId));
       this.anchorTaskNotificationTurn(event.origin.taskId, event.origin.status);
     }
     this.clearAgentSwarmProgress();
@@ -421,6 +449,16 @@ export class SessionEventHandler {
     });
   }
 
+  private handlePromptAborted(
+    event: Extract<Event, { type: 'prompt.aborted' }>,
+    sendQueued: (item: QueuedMessage) => void,
+  ): void {
+    if (this.host.settlePromptBeforeTurn?.(event.promptId) !== true) return;
+    this.host.releaseSteerDelivery?.(event.promptId);
+    this.host.showStatus(TURN_INTERRUPTED_BY_USER_NOTICE, 'error');
+    this.host.streamingUI.settlePromptWithoutTurn(sendQueued);
+  }
+
   private handlePromptCompleted(
     event: Extract<Event, { type: 'prompt.completed' }>,
     sendQueued: (item: QueuedMessage) => void,
@@ -443,10 +481,10 @@ export class SessionEventHandler {
     }
     this.subAgentEventHandler.dropForegroundOnlyActivityRecords();
     if (event.reason === 'failed' && event.error?.code === 'provider.filtered') {
-      this.host.showStatus('Turn stopped: provider safety policy blocked the response.', 'error');
+      this.host.showStatus(PROVIDER_FILTERED_TURN_STOPPED_NOTICE, 'error');
     }
     if (event.reason === 'blocked') {
-      this.host.showStatus('Turn stopped: prompt hook blocked the request.', 'error');
+      this.host.showStatus(PROMPT_HOOK_BLOCKED_TURN_STOPPED_NOTICE, 'error');
     }
     this.host.streamingUI.resetToolUi();
     this.host.streamingUI.finalizeTurn(sendQueued);
@@ -470,12 +508,17 @@ export class SessionEventHandler {
     }
     this.pluginMcpToolsUsedInTurn.clear();
     this.scheduleQueuedGoalPromotion();
+    if (event.continuation !== undefined && event.continuation !== 'turn') {
+      this.host.streamingUI.finalizeContinuation(sendQueued, event.continuation, event.turnId);
+      this.host.handlePromptPredictionIdle?.();
+    }
   }
 
   private handleStepBegin(event: TurnStepStartedEvent): void {
     this.host.streamingUI.timeline.abandonUnstarted();
     this.host.streamingUI.flushNow();
     this.host.streamingUI.setStep(event.step);
+    this.turnHadAssistantTextBeforeStep = this.currentTurnHasAssistantText;
     this.host.streamingUI.resetToolUi();
     this.host.streamingUI.finalizeLiveTextBuffers('waiting');
     this.host.patchLivePane({
@@ -519,6 +562,12 @@ export class SessionEventHandler {
       ? 'If this limit is wrong for your model, set `max_output_size` on the model alias in your kimi-code config.'
       : undefined;
     this.host.showNotice(title, detail);
+  }
+
+  private handleStepStreamReset(event: TurnStepStreamResetEvent): void {
+    if (event.step !== this.host.streamingUI.getTurnContext().step) return;
+    this.host.streamingUI.discardStepOutput();
+    this.currentTurnHasAssistantText = this.turnHadAssistantTextBeforeStep;
   }
 
   private handleStepRetrying(event: TurnStepRetryingEvent): void {
@@ -594,7 +643,7 @@ export class SessionEventHandler {
     if (reason === 'aborted' || reason === undefined || reason === '') {
       this.markActiveAgentSwarmsCancelled();
       if (event.message === undefined || event.message === '') {
-        this.host.showStatus('Interrupted by user', 'error');
+        this.host.showStatus(TURN_INTERRUPTED_BY_USER_NOTICE, 'error');
       } else {
         this.host.showError(event.message);
       }
@@ -1037,6 +1086,19 @@ export class SessionEventHandler {
       this.host.setAppState({ isCompacting: false });
       this.host.programStatus?.failRequest(formatErrorPayload(event));
     }
+    if (
+      isBusinessMembershipRevokedCode(event.details?.['providerErrorCode']) ||
+      event.message === BUSINESS_MEMBERSHIP_REVOKED_MESSAGE
+    ) {
+      const message = revokeCliBusinessMembership(this.host, {
+        clearFallback: () => {
+          this.host.setAppState({ managedWorkspace: null });
+          this.host.programStatus?.setAuthRequired(true);
+        },
+      });
+      this.host.showError(message);
+      return;
+    }
     if (event.code === OAUTH_LOGIN_REQUIRED_CODE) {
       this.host.programStatus?.setAuthRequired(true);
       this.host.showError(OAUTH_LOGIN_REQUIRED_STARTUP_NOTICE);
@@ -1207,8 +1269,8 @@ export class SessionEventHandler {
     const hasActiveTurn = this.host.streamingUI.hasActiveTurn();
     if (!hasActiveTurn && this.host.state.appState.loopLifecycleEvents === true) {
       this.host.setAppState({ isCompacting: false });
-      if (!this.host.state.queuedMessageDispatchPending) this.host.streamingUI.finalizeDrained(sendQueued);
-      this.host.streamingUI.finalizeIdle(undefined, false);
+      this.host.streamingUI.resumeContinuation(sendQueued);
+      this.host.handlePromptPredictionIdle?.();
       return;
     }
     if (!hasActiveTurn && !this.host.state.queuedMessageDispatchPending) {

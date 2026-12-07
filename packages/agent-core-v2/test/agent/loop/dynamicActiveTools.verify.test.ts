@@ -2,7 +2,7 @@ import { call, say, type ModelRequest } from '@moonshot-ai/testkit/model';
 import { expect, test as base } from 'vitest';
 
 import { createUserMessage } from '@moonshot-ai/core/llm/message';
-import { historyFromContext } from '#/agent/loop/history';
+import { historyEntryFromContext } from '#/agent/loop/history';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentUserToolService } from '#/agent/userTool/userTool';
@@ -64,14 +64,13 @@ test('keeps turn and operation request tools frozen at the loop-start baseline',
 
   userTools.unregister('UserMid');
   const signal = new AbortController().signal;
-  const requester = await loop.requester.prepareOperation(
-    { source: () => ({ type: 'operation', requestKind: 'verify_active_tools' }) },
-    signal,
-  );
-  await requester.generate(
-    { content: { messages: [{ role: 'user', content: [{ type: 'text', text: 'summarize' }] }] }, profile: {} },
-    { signal },
-  );
+  model.expectCacheBreak('the test sends its own messages through an operation request', { at: 'history' });
+  agent.skipResumeCheck('the last request carries the operation request messages, not the conversation history a resume rebuilds');
+  await loop.requester.with({
+    content: { messages: [{ role: 'user', content: [{ type: 'text', text: 'summarize' }] }] },
+    attributes: { kind: 'verify_active_tools' },
+    policy: { retry: { maxAttemptsPerStep: 1 } },
+  }).generate({}, { signal });
   const requests = model.requests('main');
   expect(requests).toHaveLength(4);
   expect(toolNames(requests[3]!)).toEqual(first);
@@ -114,13 +113,13 @@ test('keeps the compaction-style operation request prefix-aligned with the turn 
   expect(loop.getActiveToolNames()).not.toContain('Read');
 
   const instruction = createUserMessage('Compact the conversation.');
-  const messages = historyFromContext([...loop.history(), instruction]);
+  const messages = [...loop.history(), instruction].map(historyEntryFromContext);
   const signal = new AbortController().signal;
-  const requester = await loop.requester.prepareOperation(
-    { source: () => ({ type: 'operation', requestKind: 'full_compaction' }) },
-    signal,
-  );
-  await requester.generate({ content: { messages }, profile: {} }, { signal });
+  await loop.requester.with({
+    content: { messages },
+    attributes: { kind: 'compaction' },
+    policy: { retry: { maxAttemptsPerStep: 1 } },
+  }).generate({}, { signal });
 
   const operations = model.requests('compaction');
   expect(operations).toHaveLength(1);

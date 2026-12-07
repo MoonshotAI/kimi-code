@@ -1,14 +1,19 @@
 // Historical coverage: PR #101 (stream timing), PR #1448 (request trace), PR #3624 (retry lifecycle), PR #4820 (DI-free LLM core).
-import { describe, expect, it } from 'vitest';
+import { getEventListeners } from 'node:events';
+
+import { beforeEach, describe, expect, it } from 'vitest';
 
 import { anthropicProtocol } from '#/llm/builtin/protocol/anthropic/index';
+import { googleGenAIProtocol } from '#/llm/builtin/protocol/google-genai/index';
 import { openAIProtocol } from '#/llm/builtin/protocol/openai/index';
 import { kimiOpenAIProtocol } from '#/llm/builtin/provider/kimi/protocol';
 import {
   createAssistantMessage,
+  createSystemMessage,
   createToolMessage,
   createUserMessage,
 } from '#/llm/message';
+import type { LlmResolver } from '#/llm/policy/resolver';
 import { setLog } from '#/utils/log';
 
 import {
@@ -18,9 +23,107 @@ import {
   openAICompletion,
   rawMockResponse,
   runGenerate,
+  TEST_MODEL,
   testModule,
   useAimockServer,
 } from '../harness';
+
+const WEATHER_PROFILE = {
+  tools: [{
+    name: 'weather',
+    description: 'Get weather',
+    parameters: { type: 'object', properties: { city: { type: 'string' } } },
+  }],
+} as const;
+
+const GEMINI_REPLY = {
+  candidates: [{ content: { role: 'model', parts: [{ text: 'ok' }] }, finishReason: 'STOP' }],
+};
+
+const ANTHROPIC_STREAM = [
+  {
+    type: 'message_start',
+    message: {
+      id: 'msg-1',
+      type: 'message',
+      role: 'assistant',
+      model: 'test-model',
+      content: [],
+      stop_reason: null,
+      usage: { input_tokens: 1, output_tokens: 1 },
+    },
+  },
+  { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+  { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'ok' } },
+  { type: 'content_block_stop', index: 0 },
+  { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 1 } },
+  { type: 'message_stop' },
+];
+
+describe('resolved context budget', () => {
+  const server = useAimockServer();
+  const profile = {
+    tools: [{
+      name: 'lookup',
+      description: 'x'.repeat(8192),
+      parameters: { type: 'object' },
+      deferred: true,
+    }],
+  } as const;
+  const model = { ...TEST_MODEL, spec: { ...TEST_MODEL.spec, maxContextSize: 1024 } };
+  const resolvers: readonly LlmResolver[] = [{
+    id: 'disclose-tools',
+    recoveryRequest: 'resolved',
+    resolve: async (request) => ({
+      ...request,
+      profile: {
+        ...request.profile,
+        tools: request.profile?.tools?.filter((tool) => tool.deferred !== true),
+      },
+      content: {
+        ...request.content,
+        messages: [...request.content.messages, createSystemMessage('Load catalog')],
+      },
+    }),
+  }];
+
+  beforeEach(() => {
+    server().llm.on({ predicate: () => true }, rawMockResponse('openai-chat', {
+      json: openAICompletion({ content: 'ok' }, { finishReason: 'stop' }),
+    }));
+  });
+
+  it.each([
+    { usedTokens: undefined, messages: undefined, maxTokens: 1017 },
+    { usedTokens: 0, messages: undefined, maxTokens: 1024 },
+    { usedTokens: 800, messages: undefined, maxTokens: 224 },
+    { usedTokens: 2048, messages: undefined, maxTokens: 1 },
+    {
+      usedTokens: undefined,
+      messages: [
+        createUserMessage('earlier'),
+        createAssistantMessage([{ type: 'text', text: 'ok' }], [], {
+          usage: { inputOther: 100, inputCacheRead: 600, inputCacheCreation: 50, output: 50 },
+        }),
+        createUserMessage('hi'),
+      ],
+      maxTokens: 217,
+    },
+  ])('budgets the resolved request with usage $usedTokens and output cap $maxTokens', async ({ usedTokens, messages, maxTokens }) => {
+    const module = testModule<never>({ model, profile, usedTokens, messages });
+    const original = structuredClone(module);
+    const result = await runGenerate(kimiOpenAIProtocol, {
+      module,
+      endpoint: aimockEndpoint(server().url),
+      stream: false,
+      resolvers,
+    });
+
+    expect(result.outcome.type).toBe('done');
+    expect(server().llm.getRequests().map(({ body }) => body?.['max_completion_tokens'])).toEqual([maxTokens]);
+    expect(module).toEqual(original);
+  });
+});
 
 describe('LLM run boundaries', () => {
   const server = useAimockServer();
@@ -61,7 +164,7 @@ describe('LLM run boundaries', () => {
     ));
 
     const streamed = await runGenerate(openAIProtocol, {
-      module: testModule(),
+      module: testModule({ profile: WEATHER_PROFILE }),
       endpoint: aimockEndpoint(server().url),
     });
     const done = doneOutcome(streamed.outcome);
@@ -115,7 +218,7 @@ describe('LLM run boundaries', () => {
     expect(streamed.events.at(-1)).toMatchObject({ type: 'llm.ended', outcome: done });
 
     const replayed = doneOutcome((await runGenerate(openAIProtocol, {
-      module: testModule(),
+      module: testModule({ profile: WEATHER_PROFILE }),
       endpoint: aimockEndpoint(server().url),
       stream: false,
     })).outcome);
@@ -208,6 +311,85 @@ describe('LLM run boundaries', () => {
     expect(result.outcome).toMatchObject({ type: 'aborted', message: null });
     expect(result.events.map((event) => event.type)).toEqual(['llm.started', 'llm.ended']);
     expect(server().llm.getRequests()).toHaveLength(0);
+  });
+
+  it.each([
+    {
+      request: 'streamed Gemini',
+      outcome: 'done',
+      run: (signal: AbortSignal) => {
+        server().llm.on({ predicate: () => true }, rawMockResponse('gemini', { sse: { events: [GEMINI_REPLY] } }));
+        return runGenerate(googleGenAIProtocol, {
+          module: testModule(),
+          endpoint: aimockEndpoint(server().url, '/v1beta'),
+          signal,
+        });
+      },
+    },
+    {
+      request: 'non-streaming Gemini',
+      outcome: 'done',
+      run: (signal: AbortSignal) => {
+        server().llm.on({ predicate: () => true }, rawMockResponse('gemini', { json: GEMINI_REPLY }));
+        return runGenerate(googleGenAIProtocol, {
+          module: testModule(),
+          endpoint: aimockEndpoint(server().url, '/v1beta'),
+          stream: false,
+          signal,
+        });
+      },
+    },
+    {
+      request: 'rejected Gemini',
+      outcome: 'failed',
+      run: (signal: AbortSignal) => {
+        server().llm.on({ predicate: () => true }, rawMockResponse('gemini', {
+          status: 400,
+          json: { error: { code: 400, status: 'INVALID_ARGUMENT', message: 'bad request' } },
+        }));
+        return runGenerate(googleGenAIProtocol, {
+          module: testModule(),
+          endpoint: aimockEndpoint(server().url, '/v1beta'),
+          signal,
+        });
+      },
+    },
+    {
+      request: 'streamed OpenAI',
+      outcome: 'done',
+      run: (signal: AbortSignal) => {
+        server().llm.on({ predicate: () => true }, rawMockResponse('openai-chat', {
+          sse: { events: [openAIChunk({ content: 'ok' }, { finishReason: 'stop' })] },
+        }));
+        return runGenerate(openAIProtocol, {
+          module: testModule(),
+          endpoint: aimockEndpoint(server().url),
+          signal,
+        });
+      },
+    },
+    {
+      request: 'streamed Anthropic',
+      outcome: 'done',
+      run: (signal: AbortSignal) => {
+        server().llm.on({ predicate: () => true }, rawMockResponse('anthropic', {
+          sse: { events: ANTHROPIC_STREAM, eventNames: true },
+        }));
+        return runGenerate(anthropicProtocol, {
+          module: testModule(),
+          endpoint: aimockEndpoint(server().url, ''),
+          signal,
+        });
+      },
+    },
+  ])('as a long-running session, I want a finished $request request to leave no listener on my abort signal', async ({ outcome, run }) => {
+    const session = new AbortController();
+    const signal = AbortSignal.any([session.signal, new AbortController().signal]);
+
+    const result = await run(signal);
+
+    expect(result.outcome.type).toBe(outcome);
+    expect(getEventListeners(signal, 'abort')).toEqual([]);
   });
 
   it('as an event consumer, I want resolver rewrites to emit a notice before the requested summary', async () => {

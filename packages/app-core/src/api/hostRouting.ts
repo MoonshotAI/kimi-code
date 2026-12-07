@@ -10,7 +10,7 @@ import type {
 } from './types';
 import type { DaemonKimiWebApi } from './daemon/client';
 
-type Route = 'local' | 'session' | 'localSession' | 'workspace' | 'file' | 'custom';
+type Route = 'local' | 'session' | 'sessionSync' | 'localSession' | 'workspace' | 'file' | 'custom';
 
 const ROUTES = {
   dispose: 'custom',
@@ -45,6 +45,7 @@ const ROUTES = {
   reloadSession: 'session',
   takeoverSessionLock: 'session',
   deleteSession: 'session',
+  sessionWorktreeAction: 'session',
   archiveSessions: 'custom',
   restoreSessions: 'custom',
   getAgentTurns: 'session',
@@ -61,6 +62,8 @@ const ROUTES = {
   forkSession: 'session',
   startBtw: 'session',
   closeAgent: 'session',
+  predictNextPrompt: 'session',
+  cancelPromptPrediction: 'session',
   respondApproval: 'session',
   respondQuestion: 'session',
   dismissQuestion: 'session',
@@ -70,6 +73,7 @@ const ROUTES = {
   listCapabilities: 'local',
   getCapability: 'local',
   installCapability: 'local',
+  requestCapabilityPermissions: 'local',
   listPlugins: 'local',
   getPluginInfo: 'local',
   previewPlugin: 'local',
@@ -95,7 +99,7 @@ const ROUTES = {
   getGitStatusBatch: 'session',
   getPullRequestBatch: 'session',
   getFileDiff: 'session',
-  getFileDownloadUrl: 'session',
+  getFileDownloadUrl: 'sessionSync',
   downloadSessionFile: 'session',
   openFile: 'localSession',
   revealFile: 'localSession',
@@ -109,6 +113,12 @@ const ROUTES = {
   deleteWorkspace: 'custom',
   getWorkspaceTrust: 'workspace',
   trustWorkspace: 'workspace',
+  getWorkspaceGitBranches: 'workspace',
+  listWorktrees: 'local',
+  inspectWorktrees: 'local',
+  removeWorktree: 'local',
+  lookupWorktree: 'local',
+  enclosingRepoRoot: 'local',
   browseFs: 'local',
   mkdirFs: 'local',
   listHosts: 'custom',
@@ -135,12 +145,14 @@ const ROUTES = {
   uploadFile: 'custom',
   getFileUrl: 'file',
   getFileBlob: 'file',
-  getSessionMediaUrl: 'session',
+  getSessionMediaUrl: 'sessionSync',
   getSessionMediaBlob: 'session',
   readHostFileContent: 'local',
   downloadHostFile: 'local',
   getConfig: 'local',
   setConfig: 'local',
+  readHostTextFile: 'local',
+  writeHostTextFile: 'local',
   getAuth: 'local',
   startOAuthLogin: 'local',
   pollOAuthLogin: 'local',
@@ -148,8 +160,13 @@ const ROUTES = {
   logout: 'local',
   getUsage: 'local',
   getUserInfo: 'local',
+  listManagedWorkspaces: 'local',
+  switchManagedWorkspace: 'local',
   getOAuthRegion: 'local',
   getClientConfig: 'local',
+  getUiPreferences: 'local',
+  patchUiPreferences: 'local',
+  importUiPreferences: 'local',
 } as const satisfies Record<keyof KimiWebApi, Route>;
 
 const IMMEDIATE_CUSTOM: ReadonlySet<string> = new Set([
@@ -292,6 +309,12 @@ export class HostRouter implements HostRoutingControls {
       const owner = this.sessionHost.get(key);
       if (owner === undefined) return this.dispatchUnknownSession(method, route, args);
       return this.dispatchSession(method, route, args, owner ?? undefined);
+    }
+    if (route === 'sessionSync') {
+      const owner = this.sessionHost.get(key);
+      if (owner === undefined) void this.ownerOf(key).catch(() => undefined);
+      const api = this.apiFor(owner ?? undefined);
+      return api[method]!(...args);
     }
     const hostId = route === 'workspace' ? this.workspaceHost.get(key) : route === 'file' ? this.fileHost.get(key) : undefined;
     const api = this.apiFor(hostId);
@@ -492,7 +515,7 @@ export class HostRouter implements HostRoutingControls {
         if (!connected) stale = true;
         else if (stale) {
           stale = false;
-          handlers.onConnectionChange(true);
+          handlers.onConnectionChange(true, hostId);
         }
       },
     };
@@ -518,9 +541,9 @@ export class HostRouter implements HostRoutingControls {
         if (event.type === 'hostsChanged') this.applyHostRecords(event.hosts);
         else handlers.onEvent(event, meta);
       },
-      onConnectionChange: (connected) => {
+      onConnectionChange: (connected, hostId) => {
         if (connected) void this.refreshHosts().catch(() => undefined);
-        handlers.onConnectionChange(connected);
+        handlers.onConnectionChange(connected, hostId);
       },
     });
     return {

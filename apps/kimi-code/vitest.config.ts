@@ -12,10 +12,7 @@ export default defineConfig({
   },
   test: {
     name: 'cli',
-    tags: [{ name: 'smoke' }],
-    env: {
-      KIMI_LOG_LEVEL: 'off',
-    },
     include: ['test/**/*.test.ts', 'test/**/*.test.tsx'],
+    setupFiles: ['test/setup.ts'],
   },
 });

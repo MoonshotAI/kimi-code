@@ -9,8 +9,6 @@ import {
   ensureCodeBlockToggles,
   ensureCodeCopyTooltip,
   pruneWrapKeys,
-  toggleCodeNums,
-  toggleCodeWrap,
   toggleWrapIndex,
 } from './codeWrap';
 import { nextTick } from 'vue';
@@ -339,7 +337,7 @@ describe('ensureCodeBlockToggles', () => {
   });
 });
 
-describe('toggleCodeWrap', () => {
+describe('wrap toggle button', () => {
   it('toggles the wrap class, icon, label and pressed state on click', () => {
     const { container } = makeContainer();
     ensureCodeBlockToggles(container, LABELS);
@@ -360,7 +358,7 @@ describe('toggleCodeWrap', () => {
   });
 });
 
-describe('toggleCodeNums', () => {
+describe('numbers toggle button', () => {
   it('toggles the numbers class, label and pressed state on click, independently of wrap', () => {
     const { container } = makeContainer({ withPierre: true });
     ensureCodeBlockToggles(container, LABELS);
@@ -403,7 +401,7 @@ describe('applyCodeBlockState', () => {
     expect(host.shadowPre!.getAttribute('data-md-nums')).toBe('on');
     expect(host.shadowPre!.getAttribute('data-overflow')).toBe('scroll');
 
-    toggleCodeWrap(container, LABELS);
+    wrapToggleOf(container).click();
     expect(host.shadowPre!.getAttribute('data-md-nums')).toBe('on');
     expect(host.shadowPre!.getAttribute('data-overflow')).toBe('wrap');
 
@@ -416,8 +414,8 @@ describe('applyCodeBlockState', () => {
     const { container } = makeContainer({ withPierre: true });
     const host = pierreHostOf(container);
     ensureCodeBlockToggles(container, LABELS);
-    toggleCodeWrap(container, LABELS);
-    toggleCodeNums(container, LABELS);
+    wrapToggleOf(container).click();
+    numsToggleOf(container).click();
 
     const fresh = new StubElement();
     fresh.setAttribute('data-overflow', 'scroll');
@@ -429,7 +427,8 @@ describe('applyCodeBlockState', () => {
 
   it('no-ops when the block has no shadow renderer mounted', () => {
     const { container } = makeContainer();
-    toggleCodeWrap(container, LABELS);
+    ensureCodeBlockToggles(container, LABELS);
+    wrapToggleOf(container).click();
     expect(() => applyCodeBlockState(container)).not.toThrow();
     expect(stubOf(container).classList.contains(CODE_WRAP_CLASS)).toBe(true);
   });
@@ -547,11 +546,11 @@ describe('mutation-free re-ensure (MutationObserver loop guard)', () => {
     expect(button.htmlSetCount).toBe(n + 1);
 
     n = button.htmlSetCount;
-    toggleCodeWrap(container, LABELS);
+    button.click();
     expect(button.htmlSetCount).toBe(n + 1);
 
     n = button.htmlSetCount;
-    ensureCodeBlockToggles(container, LABELS);
+    ensureCodeBlockToggles(container, ZH_LABELS);
     expect(button.htmlSetCount).toBe(n);
   });
 });
@@ -560,8 +559,8 @@ describe('shadow pre rebuild replay', () => {
   it('replays wrap + numbers state when pierre rebuilds the shadow pre', () => {
     const { container } = makeContainer({ withPierre: true });
     ensureCodeBlockToggles(container, LABELS);
-    toggleCodeWrap(container, LABELS);
-    toggleCodeNums(container, LABELS);
+    wrapToggleOf(container).click();
+    numsToggleOf(container).click();
     const host = pierreHostOf(container);
     expect(host.shadowPre!.getAttribute('data-overflow')).toBe('wrap');
     expect(host.shadowPre!.getAttribute('data-md-nums')).toBe('on');
@@ -588,7 +587,7 @@ describe('shadow pre rebuild replay', () => {
     applyCodeBlockState(container);
     expect(host.shadowPre!.attrSetCount).toBe(0);
 
-    toggleCodeWrap(container, LABELS);
+    wrapToggleOf(container).click();
     expect(host.shadowPre!.attrSetCount).toBe(1);
     applyCodeBlockState(container);
     expect(host.shadowPre!.attrSetCount).toBe(1);
@@ -836,15 +835,16 @@ describe('codeTooltip singleton (ensureCodeTooltip)', () => {
     expect(head.appended).toHaveLength(1);
     expect(head.appended[0]!.id).toBe('md-code-tip-style');
     const css = head.appended[0]!.textContent;
-    expect(css).toContain('var(--color-text)');
-    expect(css).toContain('var(--z-tooltip)');
+    expect(css).not.toContain('var(--color-text)');
+    expect(css).not.toContain('var(--z-tooltip)');
     expect(css).toContain('max-width: var(--p-tip-max-w);');
-    expect(css).toContain('padding: var(--space-1) var(--space-2);');
+    expect(css).not.toContain('padding:');
     expect(css).not.toContain('280px');
     expect(css).not.toContain('4px 8px');
     expect(css).not.toContain('1.35');
     expect(body.appended).toHaveLength(1);
     expect(bubble().getAttribute('role')).toBe('tooltip');
+    expect(bubble().classList.contains('ui-tip-surface')).toBe(true);
     expect(docListeners.get('mouseover')).toBeUndefined();
     expect(docListeners.get('pointermove')).toHaveLength(2);
   });

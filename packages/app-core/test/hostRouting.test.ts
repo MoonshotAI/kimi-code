@@ -54,6 +54,8 @@ function client(workspaces: AppWorkspace[], overrides: Record<string, unknown> =
       listCapabilities: vi.fn(async () => []),
       getAuth: vi.fn(async () => ({})),
       getUserInfo: vi.fn(async () => ({})),
+      listManagedWorkspaces: vi.fn(async () => ({ kind: 'ok', workspaces: [] })),
+      switchManagedWorkspace: vi.fn(async () => ({ kind: 'ok', provider: 'kimi-code', target: { kind: 'personal' } })),
       getUsage: vi.fn(async () => ({})),
       deleteWorkspace: vi.fn(async () => undefined),
       openInApp: vi.fn(async () => undefined),
@@ -290,15 +292,17 @@ describe('HostRouter', () => {
     expect(local.api.restoreSessions).not.toHaveBeenCalled();
   });
 
-  it('looks up an unknown session before producing its media URL', async () => {
+  it('returns session URLs synchronously and uses the owning host once it is known', async () => {
     const { api, local, remote } = await setup();
     local.api.findSession.mockResolvedValue({ id: 'remote-session', hostId: 'dev' });
     remote.api.getSessionMediaUrl.mockReturnValue('remote-media-url');
+    Object.assign(local.api, { getFileDownloadUrl: vi.fn(() => 'local-download-url') });
 
-    await expect(api.getSessionMediaUrl('remote-session', 'image.png')).resolves.toBe('remote-media-url');
-    expect(local.api.findSession).toHaveBeenCalledWith('remote-session');
+    expect(api.getSessionMediaUrl('remote-session', 'image.png')).toBe('local-media-url');
+    expect(api.getFileDownloadUrl('unknown-session', 'a.md')).toBe('local-download-url');
+
+    await vi.waitFor(() => expect(api.getSessionMediaUrl('remote-session', 'image.png')).toBe('remote-media-url'));
     expect(remote.api.getSessionMediaUrl).toHaveBeenCalledWith('remote-session', 'image.png');
-    expect(local.api.getSessionMediaUrl).not.toHaveBeenCalled();
   });
 
   it('asks this machine which host owns a session it has not seen yet', async () => {
@@ -430,6 +434,22 @@ describe('HostRouter', () => {
     hostHandlers.onConnectionChange(true);
     expect(handlers.onConnectionChange).toHaveBeenCalledTimes(2);
     expect(handlers.onConnectionChange).not.toHaveBeenCalledWith(false);
+  });
+
+  it('names the host whose stream connected and leaves the local stream unnamed', async () => {
+    const { api, local, remote } = await setup();
+    await api.listWorkspaces();
+    const handlers = { onEvent: vi.fn(), onError: vi.fn(), onConnectionChange: vi.fn() } as unknown as KimiEventHandlers;
+
+    api.connectEvents(handlers);
+    const hostHandlers = (remote.api.connectEvents.mock.calls as unknown as [KimiEventHandlers][])[0]![0];
+    hostHandlers.onConnectionChange(false);
+    hostHandlers.onConnectionChange(true);
+    expect(handlers.onConnectionChange).toHaveBeenLastCalledWith(true, 'dev');
+
+    const localHandlers = (local.api.connectEvents.mock.calls as unknown as [KimiEventHandlers][])[0]![0];
+    localHandlers.onConnectionChange(true);
+    expect(handlers.onConnectionChange).toHaveBeenLastCalledWith(true, undefined);
   });
 
   it('dispatches conversation subscriptions to the stream of the session host', async () => {

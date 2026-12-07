@@ -113,7 +113,6 @@ describe('ConversationToc adaptive layout', () => {
     container.remove();
     restorePrototypeProperty('getBoundingClientRect', originalRectDescriptor);
     restorePrototypeProperty('offsetParent', originalOffsetParent);
-    vi.unstubAllGlobals();
   });
 
   it('shows with the expanded width capped at 260px when there is plenty of room', async () => {

@@ -7,6 +7,8 @@ import type {
   KimiEventHandlers,
   KimiWebApi,
 } from '@moonshot-ai/app-core/api';
+import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { agentState } from './agentFrames';
 
@@ -17,10 +19,12 @@ function listedOf(s: AppSession): AppSession {
 const clientApiMock: Record<string, unknown> = {};
 
 beforeEach(() => {
-  setKimiClientDeps({ api: () => clientApiMock as unknown as KimiWebApi, t: (key) => key });
+  initClientApi(createFakeKimiWebApi(clientApiMock as never));
+  setKimiClientDeps({ t: (key) => key });
 });
 
 afterEach(() => {
+  resetClientApi();
   resetKimiClientDeps();
 });
 
@@ -60,6 +64,8 @@ function setVisibility(state: DocumentVisibilityState): void {
 describe('active session unread on turn end', () => {
   it('clears automatic unread on visibility and preserves manual unread until the session is opened', { timeout: 30_000 }, async () => {
     vi.resetModules();
+    const { initClientApi: initFreshClientApi } = await import('../src/client/api');
+    initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
     setVisibility('visible');
     window.localStorage.clear();
 

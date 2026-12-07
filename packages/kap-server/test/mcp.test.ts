@@ -174,7 +174,6 @@ describe('server /api/v1/mcp', () => {
   let base: string;
 
   afterEach(async () => {
-    vi.unstubAllEnvs();
     if (server !== undefined) {
       await server.close();
       server = undefined;

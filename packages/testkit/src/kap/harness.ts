@@ -1,9 +1,14 @@
+import { join } from 'node:path';
+
+import { TestkitError } from '#/errors';
 import { mergeKimiConfig, writeKimiConfig, type KimiConfig } from '#/fixtures/config';
 import { testEnv } from '#/fixtures/env';
 import { createTestHome, type TestHome } from '#/fixtures/home';
+import { writeMcpConfig, type McpServerEntry } from '#/fixtures/mcp';
 import { KapClient } from '#/kap/client';
 import type { KapFrame } from '#/kap/frames';
 import type { FakeModel } from '#/model/fake-model';
+import type { CacheBreakOptions } from '#/model/prompt-cache';
 import { fakeModelConfig, type FakeProviderOptions } from '#/model/provider-config';
 
 export interface KapHostIdentity {
@@ -41,12 +46,22 @@ export interface StartKapOptions<O extends KapLaunchOptions, S extends KapRunnin
   readonly model?: FakeModel;
   readonly provider?: FakeProviderOptions;
   readonly config?: KimiConfig;
+  readonly mcpServers?: Readonly<Record<string, McpServerEntry>>;
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly serverOptions?: Partial<O>;
   readonly home?: TestHome;
   readonly isolateHome?: boolean;
   readonly onFrame?: (frame: KapFrame) => void;
   readonly token?: string;
+}
+
+export interface RestartBreak extends CacheBreakOptions {
+  readonly reason: string;
+}
+
+export interface RestartCheckPlan {
+  readonly skipped?: string;
+  readonly breaks: readonly RestartBreak[];
 }
 
 export const TESTKIT_HOST_IDENTITY: KapHostIdentity = { productName: 'testkit', version: '0.0.0-test', platform: 'testkit' };
@@ -62,6 +77,8 @@ export class KapHarness<S extends KapRunningServer = KapRunningServer> extends K
   private readonly state: { server: S };
   private restoreHome: (() => void) | undefined;
   private closed = false;
+  private restartCheckSkipped: string | undefined;
+  private readonly restartBreaks: RestartBreak[] = [];
 
   private constructor(
     options: StartKapOptions<KapLaunchOptions, S>,
@@ -88,6 +105,7 @@ export class KapHarness<S extends KapRunningServer = KapRunningServer> extends K
       (merged, next) => mergeKimiConfig(merged, next),
     );
     await writeKimiConfig(home.dataDir, config);
+    if (options.mcpServers !== undefined) await writeMcpConfig(join(home.dataDir, 'mcp.json'), options.mcpServers);
     const restoreHome = options.isolateHome === false ? undefined : pointHomeAt(home.home);
     const generic = options as unknown as StartKapOptions<KapLaunchOptions, S>;
     try {
@@ -110,6 +128,19 @@ export class KapHarness<S extends KapRunningServer = KapRunningServer> extends K
     this.state.server = await launch(this.options, this.home, this.token);
   }
 
+  get restartCheck(): RestartCheckPlan {
+    const breaks = [...this.restartBreaks];
+    return this.restartCheckSkipped === undefined ? { breaks } : { skipped: this.restartCheckSkipped, breaks };
+  }
+
+  skipRestartCheck(reason: string): void {
+    this.restartCheckSkipped = requireReason('skipRestartCheck', reason);
+  }
+
+  expectRestartBreak(reason: string, options: CacheBreakOptions = {}): void {
+    this.restartBreaks.push({ ...options, reason: requireReason('expectRestartBreak', reason) });
+  }
+
   async writeConfig(config: KimiConfig): Promise<void> {
     await writeKimiConfig(this.home.dataDir, config);
   }
@@ -130,6 +161,11 @@ export class KapHarness<S extends KapRunningServer = KapRunningServer> extends K
 
 export function startKap<O extends KapLaunchOptions, S extends KapRunningServer>(options: StartKapOptions<O, S>): Promise<KapHarness<S>> {
   return KapHarness.start(options);
+}
+
+function requireReason(method: string, reason: string): string {
+  if (reason.trim() === '') throw new TestkitError(`kap.${method}() needs a reason that says why the test needs it`);
+  return reason;
 }
 
 function launch<S extends KapRunningServer>(options: StartKapOptions<KapLaunchOptions, S>, home: TestHome, token: string): Promise<S> {

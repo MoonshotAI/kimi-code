@@ -16,6 +16,8 @@ import type {
   ConversationTurnHeader,
   UserMessageItem,
 } from '@moonshot-ai/app-core/conversation';
+import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { agentState } from './agentFrames';
 import { networkError } from './daemonErrors';
@@ -62,13 +64,14 @@ async function compileClientModules(): Promise<void> {
 await compileClientModules();
 
 beforeEach(() => {
-  setKimiClientDeps({ api: () => clientApiMock as unknown as KimiWebApi, t: (key) => key });
+  initClientApi(createFakeKimiWebApi(clientApiMock as never));
+  setKimiClientDeps({ t: (key) => key });
 });
 
 afterEach(() => {
   vi.useRealTimers();
+  resetClientApi();
   resetKimiClientDeps();
-  vi.unstubAllGlobals();
 });
 
 function session(id: string): AppSession {
@@ -98,9 +101,11 @@ function session(id: string): AppSession {
   };
 }
 
-async function boot(opts: { deferPages?: boolean; sessionIds?: string[] } = {}) {
+async function boot(opts: { deferPages?: boolean; sessionIds?: string[]; promptPrediction?: boolean } = {}) {
   vi.stubGlobal('WebSocket', class {});
   vi.resetModules();
+  const { initClientApi: initFreshClientApi } = await import('../src/client/api');
+  initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
   const sessions = (opts.sessionIds ?? ['s1']).map(session);
   let handlers: KimiEventHandlers | undefined;
   const connection: KimiEventConnection = {
@@ -135,6 +140,7 @@ async function boot(opts: { deferPages?: boolean; sessionIds?: string[] } = {}) 
       capabilities: {},
       openInApps: [],
       dangerousBypassAuth: false,
+      experimentalFlags: opts.promptPrediction === true ? { prompt_prediction: true } : {},
       backend: 'v2' as const,
     })),
     getConfig: vi.fn(async () => ({ providers: {}, defaultModel: 'model-1' })),
@@ -165,6 +171,8 @@ async function boot(opts: { deferPages?: boolean; sessionIds?: string[] } = {}) 
     listSkills,
     listSkillsForWorkspace: vi.fn(async () => []),
     generateSessionTitle,
+    predictNextPrompt: vi.fn(async () => null),
+    cancelPromptPrediction: vi.fn(async () => true),
     getFileUrl: (fileId: string) => `file:${fileId}`,
     connectEvents: vi.fn((next: KimiEventHandlers) => {
       handlers = next;
@@ -184,8 +192,14 @@ async function boot(opts: { deferPages?: boolean; sessionIds?: string[] } = {}) 
   const frame = (sid: string, next: ConversationFrame) => handlers!.onConversation?.(sid, 'main', next);
   const agentStatus = (sid: string, status: AppAgentState['status'] | 'compacting', extra: Partial<AppAgentState> = {}) =>
     handlers!.onAgentState?.(sid, 'main', status === 'compacting' ? agentState('idle', { ...extra, compacting: true }) : agentState(status, extra));
-  const header = (ordinal: number, outcome?: ConversationOutcome): ConversationTurnHeader => ({
-    turn_id: `t${ordinal}`,
+  const turnId = (ordinal: number): string => opts.promptPrediction === true ? `t_${ordinal}` : `t${ordinal}`;
+  const header = (
+    ordinal: number,
+    outcome?: ConversationOutcome,
+    id = turnId(ordinal),
+    extra: Partial<ConversationTurnHeader> = {},
+  ): ConversationTurnHeader => ({
+    turn_id: id,
     ordinal,
     turn_number: ordinal + 1,
     kind: 'agent',
@@ -193,14 +207,21 @@ async function boot(opts: { deferPages?: boolean; sessionIds?: string[] } = {}) 
     outcome,
     started_at: AT,
     steps: [],
+    ...extra,
   });
-  const startTurn = (sid: string, ordinal: number, promptId: string, text: string) => {
+  const startTurn = (sid: string, ordinal: number, promptId: string, text: string, id = turnId(ordinal)) => {
     agentStatus(sid, 'running');
-    frame(sid, { type: 'turn.started', turn: header(ordinal) });
-    frame(sid, { type: 'item.ended', turn_id: `t${ordinal}`, item: opener(promptId, text) });
+    frame(sid, { type: 'turn.started', turn: header(ordinal, undefined, id) });
+    frame(sid, { type: 'item.ended', turn_id: id, item: opener(promptId, text) });
   };
-  const endTurn = (sid: string, ordinal: number, outcome: ConversationOutcome = 'completed') => {
-    frame(sid, { type: 'turn.ended', turn: header(ordinal, outcome) });
+  const endTurn = (
+    sid: string,
+    ordinal: number,
+    outcome: ConversationOutcome = 'completed',
+    id = turnId(ordinal),
+    continuation?: ConversationTurnHeader['continuation'],
+  ) => {
+    frame(sid, { type: 'turn.ended', turn: header(ordinal, outcome, id, { continuation }) });
     agentStatus(sid, 'idle');
   };
   const sentPromptId = (index: number) => submitPrompt.mock.calls[index]![1].promptId!;
@@ -208,7 +229,7 @@ async function boot(opts: { deferPages?: boolean; sessionIds?: string[] } = {}) 
   const turnEndReads = { getGitStatus, getSessionWarnings, listSkills, generateSessionTitle };
   const event = (sid: string, appEvent: AppEvent) => handlers!.onEvent(appEvent, { sessionId: sid });
 
-  return { client, submitPrompt, frame, startTurn, endTurn, agentStatus, event, sentPromptId, warningsStore, turnEndReads };
+  return { api, client, submitPrompt, frame, startTurn, endTurn, agentStatus, event, sentPromptId, warningsStore, turnEndReads };
 }
 
 describe('conversation events in the client', () => {
@@ -283,6 +304,36 @@ describe('conversation events in the client', () => {
     expect(h.turnEndReads.getGitStatus).toHaveBeenCalled();
     expect(h.turnEndReads.getSessionWarnings).toHaveBeenCalled();
     expect(h.turnEndReads.listSkills).toHaveBeenCalled();
+  });
+
+  it('suppresses completion while another turn follows, notifying on background, none, and legacy frames', async () => {
+    const h = await boot();
+    const { notificationsStore } = await import('../src/stores/notifications');
+    const notifyCompletion = vi.spyOn(notificationsStore(), 'maybeNotifyCompletion');
+
+    h.startTurn('s1', 0, 'msg_0', 'first');
+    h.endTurn('s1', 0, 'completed', 't0', 'turn');
+    expect(notifyCompletion).not.toHaveBeenCalled();
+    expect(h.turnEndReads.generateSessionTitle).toHaveBeenCalledTimes(1);
+
+    h.startTurn('s1', 1, 'msg_1', 'second');
+    h.endTurn('s1', 1, 'completed', 't1', 'background');
+    expect(notifyCompletion).toHaveBeenCalledTimes(1);
+    expect(notifyCompletion).toHaveBeenLastCalledWith('s1', expect.objectContaining({ promptId: 'msg_1' }));
+
+    h.startTurn('s1', 2, 'msg_2', 'task notification');
+    h.endTurn('s1', 2, 'completed', 't2', 'none');
+    expect(notifyCompletion).toHaveBeenCalledTimes(2);
+    expect(notifyCompletion).toHaveBeenLastCalledWith('s1', expect.objectContaining({ promptId: 'msg_2' }));
+
+    h.startTurn('s1', 3, 'msg_3', 'legacy server');
+    h.endTurn('s1', 3, 'completed', 't3');
+    expect(notifyCompletion).toHaveBeenCalledTimes(3);
+    expect(notifyCompletion).toHaveBeenLastCalledWith('s1', expect.objectContaining({ promptId: 'msg_3' }));
+
+    h.startTurn('s1', 4, 'msg_4', 'cancelled');
+    h.endTurn('s1', 4, 'interrupted', 't4', 'none');
+    expect(notifyCompletion).toHaveBeenCalledTimes(3);
   });
 
   it('drops a sent prompt the server lost while disconnected and sends the next queued one', async () => {
@@ -366,8 +417,89 @@ describe('conversation events in the client', () => {
     expect(userTexts()).toEqual(['hello there']);
   });
 
-  it('reads the main turn as running from the agent frame, and from the session row only before any frame', async () => {
+  it('keeps working from the echo of a sent prompt until both the conversation and the agent say the turn ended', async () => {
     const h = await boot();
+    h.agentStatus('s1', 'idle');
+    await expect(h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'hello there' }))).resolves.toBe('ok');
+    expect(h.client.inFlight.value).toBe(false);
+    expect(h.client.working.value).toBe(true);
+
+    const running: ConversationTurnHeader = {
+      turn_id: 't0',
+      ordinal: 0,
+      turn_number: 1,
+      kind: 'agent',
+      status: 'running',
+      started_at: AT,
+      steps: [],
+    };
+    h.frame('s1', { type: 'turn.started', turn: running });
+    h.frame('s1', { type: 'item.ended', turn_id: 't0', item: opener(h.sentPromptId(0), 'hello there') });
+    expect(h.client.working.value).toBe(true);
+    expect(h.client.activity.value).toBe('running');
+
+    h.agentStatus('s1', 'running');
+    h.agentStatus('s1', 'idle');
+    expect(h.client.working.value).toBe(true);
+
+    h.frame('s1', { type: 'turn.ended', turn: { ...running, status: 'ended', outcome: 'completed' } });
+    await vi.waitFor(() => expect(h.client.working.value).toBe(false));
+    expect(h.client.activity.value).toBe('idle');
+  });
+
+  it('stops counting a running conversation turn once the conversation failed to load and the agent is idle', async () => {
+    const h = await boot();
+    h.startTurn('s1', 0, 'msg_before_restart', 'work');
+    await vi.waitFor(() => expect(h.client.turns.value.some((turn) => turn.role === 'user')).toBe(true));
+    expect(h.client.working.value).toBe(true);
+
+    h.frame('s1', { type: 'turns.failed', code: 'internal', msg: 'conversation unavailable' });
+    h.agentStatus('s1', 'idle');
+    await vi.waitFor(() => expect(h.client.working.value).toBe(false));
+    expect(h.client.activity.value).toBe('idle');
+  });
+
+  it('holds a message queued while the echoed turn starts until the conversation shows the turn ended', async () => {
+    const h = await boot();
+    h.agentStatus('s1', 'idle');
+    await expect(h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'first' }))).resolves.toBe('ok');
+    const running: ConversationTurnHeader = {
+      turn_id: 't0',
+      ordinal: 0,
+      turn_number: 1,
+      kind: 'agent',
+      status: 'running',
+      started_at: AT,
+      steps: [],
+    };
+    h.frame('s1', { type: 'turn.started', turn: running });
+    h.frame('s1', { type: 'item.ended', turn_id: 't0', item: opener(h.sentPromptId(0), 'first') });
+    await vi.waitFor(() => expect(h.client.turns.value[0]?.id).toBe(h.sentPromptId(0)));
+
+    await expect(h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'second' }))).resolves.toBe('queued');
+    expect(h.client.queued.value.map((entry) => entry.text)).toEqual(['second']);
+    h.agentStatus('s1', 'running');
+    h.agentStatus('s1', 'idle');
+    expect(h.client.queued.value.map((entry) => entry.text)).toEqual(['second']);
+    expect(h.submitPrompt).toHaveBeenCalledTimes(1);
+
+    h.frame('s1', { type: 'turn.ended', turn: { ...running, status: 'ended', outcome: 'completed' } });
+    await vi.waitFor(() => expect(h.submitPrompt).toHaveBeenCalledTimes(2));
+    expect(h.submitPrompt.mock.calls[1]![1].content).toEqual([{ type: 'text', text: 'second' }]);
+  });
+
+  it('reads the main turn state and drives the prompt prediction lifecycle after a normal turn', async () => {
+    vi.stubGlobal('document', {
+      visibilityState: 'visible',
+      hasFocus: () => true,
+      addEventListener: vi.fn(),
+      title: '',
+    });
+    const h = await boot({ promptPrediction: true });
+    clientApiMock['updateSession'] = vi.fn(async () => ({ id: 's1' }));
+    const hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    const predict = clientApiMock['predictNextPrompt'] as ReturnType<typeof vi.fn>;
+    const cancel = clientApiMock['cancelPromptPrediction'] as ReturnType<typeof vi.fn>;
     h.event('s1', { type: 'sessionWorkChanged', sessionId: 's1', busy: true, mainTurnActive: true });
     expect(h.client.turnActive.value).toBe(true);
     expect(h.client.activity.value).toBe('running');
@@ -378,6 +510,148 @@ describe('conversation events in the client', () => {
 
     h.agentStatus('s1', 'running');
     expect(h.client.working.value).toBe(true);
+
+    expect(h.client.promptPredictionHasTurn.value).toBe(false);
+    predict.mockResolvedValueOnce('next step');
+    h.startTurn('s1', 0, 'msg_remote', 'work');
+    h.endTurn('s1', 0);
+    await vi.waitFor(() => expect(h.client.promptPrediction.value?.text).toBe('next step'));
+    expect(h.client.promptPredictionHasTurn.value).toBe(true);
+    expect(predict).toHaveBeenCalledWith('s1', {
+      predictionId: expect.any(String),
+      expectedTurnId: 0,
+    });
+    const { modeStore } = await import('../src/stores/mode');
+    modeStore().setPlanMode(true);
+    expect(h.client.promptPrediction.value).toBeNull();
+    expect(h.client.acceptPromptPrediction('tab')).toBeNull();
+    modeStore().setPlanMode(false);
+    await vi.waitFor(() => expect(h.client.promptPrediction.value?.text).toBe('next step'));
+    expect(h.client.acceptPromptPrediction('tab')).toBe('next step');
+    expect(h.client.promptPrediction.value).toMatchObject({ accepted: true });
+    h.client.handlePromptPredictionInput();
+    expect(h.client.promptPrediction.value).toMatchObject({ accepted: true });
+    h.client.handlePromptPredictionSubmit('next step edited');
+    expect(h.client.promptPrediction.value).toBeNull();
+
+    let resolvePrediction!: (value: string) => void;
+    const latePrediction = new Promise<string>((resolve) => {
+      resolvePrediction = resolve;
+    });
+    predict.mockReturnValueOnce(latePrediction);
+    h.startTurn('s1', 1, 'msg_next', 'next');
+    h.endTurn('s1', 1);
+    await vi.waitFor(() => expect(predict).toHaveBeenCalledTimes(2));
+    h.client.handlePromptPredictionInput();
+    expect(cancel).not.toHaveBeenCalled();
+    resolvePrediction('late result');
+    await vi.waitFor(() => expect(h.client.promptPrediction.value?.text).toBe('late result'));
+    h.endTurn('s1', 1);
+    expect(predict).toHaveBeenCalledTimes(2);
+
+    const { promptStore } = await import('../src/stores/prompt');
+    promptStore().inFlightBySession['s1'] = true;
+    h.startTurn('s1', 2, 'msg_settle', 'settle');
+    h.endTurn('s1', 2);
+    expect(predict).toHaveBeenCalledTimes(2);
+    promptStore().inFlightBySession['s1'] = false;
+    await vi.waitFor(() => expect(predict).toHaveBeenCalledTimes(3));
+
+    const storage = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => { storage.set(key, value); },
+      removeItem: (key: string) => { storage.delete(key); },
+    });
+    const { draftStorageKey, safeGetString, safeRemove, safeSetString } = await import('@moonshot-ai/app-core/lib');
+    safeSetString(draftStorageKey('s1'), 'draft');
+    expect(safeGetString(draftStorageKey('s1'))).toBe('draft');
+    h.startTurn('s1', 3, 'msg_draft', 'draft');
+    h.endTurn('s1', 3);
+    safeRemove(draftStorageKey('s1'));
+    expect(predict).toHaveBeenCalledTimes(3);
+
+    const { createPromptPrediction } = await import('../src/client/promptPrediction');
+    let activeSession = 's1';
+    let emptyInput = true;
+    let resolveFirstSession!: (value: string) => void;
+    const directPredict = vi.fn((sessionId: string) => sessionId === 's1'
+      ? new Promise<string>((resolve) => { resolveFirstSession = resolve; })
+      : Promise.resolve(`${sessionId} result`));
+    const directController = createPromptPrediction({
+      api: () => ({
+        predictNextPrompt: directPredict,
+      }),
+      isActiveSession: (sessionId) => sessionId === activeSession,
+      canPredict: (sessionId) => sessionId === activeSession,
+      hasEmptyInput: () => emptyInput,
+    });
+    emptyInput = false;
+    directController.handleTurnEnded('s1', 'first', 0, true);
+    expect(directPredict).not.toHaveBeenCalled();
+    emptyInput = true;
+    expect(directController.accept('tab')).toBeNull();
+    expect(directController.active.value).toBeDefined();
+    resolveFirstSession('first result');
+    await Promise.resolve();
+    await Promise.resolve();
+    directController.handleTurnStarted('s2');
+    directController.handleTurnEnded('s2', 'background', 99, true);
+    expect(directController.suggestion.value).toMatchObject({ text: 'first result' });
+    expect(directPredict).toHaveBeenCalledTimes(1);
+    emptyInput = false;
+    directController.handleInput();
+    expect(directController.suggestion.value).toMatchObject({ text: 'first result', parked: true });
+    emptyInput = true;
+    const parked = directController.suggestion.value;
+    directController.handleInput();
+    expect(directController.suggestion.value).not.toBe(parked);
+    expect(directController.suggestion.value).toMatchObject({ text: 'first result', parked: true });
+    expect(directController.accept('right')).toBe('first result');
+    expect(directController.suggestion.value).toMatchObject({ acceptedRevision: 1 });
+    expect(directController.accept('tab')).toBe('first result');
+    expect(directController.suggestion.value).toMatchObject({ acceptedRevision: 2 });
+    expect(directPredict).toHaveBeenCalledTimes(1);
+    directController.handleSubmit('first result');
+    expect(directController.suggestion.value).toBeNull();
+
+    directController.handleTurnEnded('s1', 'pending', 1, true);
+    emptyInput = false;
+    directController.handleInput();
+    expect(directController.active.value).toMatchObject({ parked: true });
+    emptyInput = true;
+    directController.handleInput();
+    expect(directController.accept('tab')).toBeNull();
+    expect(directController.active.value).toMatchObject({ parked: true, acceptKey: 'tab' });
+    resolveFirstSession('pending result');
+    await vi.waitFor(() => expect(directController.suggestion.value).toMatchObject({ text: 'pending result', accepted: true }));
+    expect(directPredict).toHaveBeenCalledTimes(2);
+    directController.handleSubmit('pending result');
+    expect(directController.suggestion.value).toBeNull();
+
+    activeSession = 's2';
+    directController.handleTurnEnded('s2', 'second', 0, true);
+    directController.refresh();
+    await vi.waitFor(() => expect(directPredict).toHaveBeenCalledTimes(3));
+    expect(directPredict).toHaveBeenNthCalledWith(3, 's2', {
+      predictionId: expect.any(String),
+      expectedTurnId: 0,
+    });
+    directController.handleTurnEnded('s2', 'replacement', 0, true);
+    await vi.waitFor(() => expect(directPredict).toHaveBeenCalledTimes(4));
+    expect(directPredict).toHaveBeenNthCalledWith(4, 's2', {
+      predictionId: expect.any(String),
+      expectedTurnId: 0,
+    });
+    directPredict.mockResolvedValueOnce(null);
+    directController.handleTurnEnded('s2', 'empty', 1, true);
+    await vi.waitFor(() => expect(directPredict).toHaveBeenCalledTimes(5));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(directController.active.value).toBeUndefined();
+    expect(directController.suggestion.value).toBeNull();
+    expect(directController.canAttemptPrediction()).toBe(false);
+    hasFocus.mockRestore();
   });
 
   it('stops the running turn by its opener prompt, else falls back to session cancel', async () => {
@@ -556,11 +830,122 @@ describe('model turn error notices', () => {
   });
 });
 
+describe('compaction failures', () => {
+  const REFUSED = 'APIStatusError: The example service refused to summarize.';
+  const cancelled = { type: 'notice', level: 'warning', title: 'Context compaction did not finish', code: 'compaction.cancelled' } as const;
+  const failed = { type: 'notice', level: 'error', title: REFUSED, code: 'compaction.failed' } as const;
+  const failure = expect.objectContaining({ severity: 'error', title: 'warnings.agentError.compactionFailed', message: REFUSED });
+  const failedItem = {
+    type: 'system',
+    kind: 'compaction',
+    item_id: 'c0',
+    status: 'ended',
+    outcome: 'failed',
+    created_at: AT,
+    trigger: 'manual',
+    error: { code: 'compaction.failed', message: REFUSED, status_code: 400, request_id: 'req-1' },
+  } as const;
+  const deliverFailure = (h: Awaited<ReturnType<typeof boot>>, sessionId: string) => {
+    h.frame(sessionId, { type: 'turn.started', turn: { turn_id: 'tc', ordinal: 5, kind: 'system', status: 'running', started_at: AT, steps: [] } });
+    h.frame(sessionId, { type: 'item.ended', turn_id: 'tc', item: failedItem });
+    h.frame(sessionId, cancelled);
+    h.frame(sessionId, failed);
+  };
+
+  it('shows why a compaction failed in the transcript of the open session, without a toast', async () => {
+    const h = await boot();
+    const { modelSwitchConfirmStore } = await import('../src/stores/modelSwitchConfirm');
+    const { promptStore } = await import('../src/stores/prompt');
+    h.agentStatus('s1', 'compacting');
+    const settled = modelSwitchConfirmStore().waitCompactionSettled('s1', 60_000);
+    h.agentStatus('s1', 'idle');
+    h.warningsStore().resetWarnings();
+
+    deliverFailure(h, 's1');
+
+    await expect(settled).resolves.toBe('cancelled');
+    expect(promptStore().hasUnsettledCompaction('s1')).toBe(false);
+    await vi.waitFor(() => expect(h.client.turns.value.at(-1)).toMatchObject({
+      role: 'compaction',
+      compaction: {
+        trigger: 'manual',
+        error: { code: 'compaction.failed', message: REFUSED, statusCode: 400, requestId: 'req-1' },
+      },
+    }));
+    expect(h.warningsStore().warnings).toEqual([]);
+  });
+
+  it('keeps the did-not-finish note when nothing failed', async () => {
+    const h = await boot();
+    h.warningsStore().resetWarnings();
+
+    h.frame('s1', cancelled);
+
+    expect(h.warningsStore().warnings).toEqual([
+      expect.objectContaining({ severity: 'warning', title: 'warnings.noteLabel', message: 'Context compaction did not finish' }),
+    ]);
+  });
+
+  it('keeps the did-not-finish note of the next cancelled compaction after a failure', async () => {
+    const h = await boot();
+    deliverFailure(h, 's1');
+    h.agentStatus('s1', 'compacting');
+    h.agentStatus('s1', 'idle');
+    h.warningsStore().resetWarnings();
+
+    h.frame('s1', cancelled);
+
+    expect(h.warningsStore().warnings).toEqual([
+      expect.objectContaining({ severity: 'warning', title: 'warnings.noteLabel', message: 'Context compaction did not finish' }),
+    ]);
+  });
+
+  it('names a failed compaction in another session as a compaction failure, in one toast', async () => {
+    const h = await boot({ sessionIds: ['s1', 's2'] });
+    await h.client.selectSession('s2');
+    await h.client.selectSession('s1');
+    h.warningsStore().resetWarnings();
+
+    deliverFailure(h, 's2');
+
+    expect(h.warningsStore().warnings).toEqual([failure]);
+  });
+
+  it('still raises one toast when a compaction in another session fails on authentication', async () => {
+    const h = await boot({ sessionIds: ['s1', 's2'] });
+    await h.client.selectSession('s2');
+    await h.client.selectSession('s1');
+    h.warningsStore().resetWarnings();
+    const DENIED = 'Unauthorized: the example key was rejected.';
+
+    h.frame('s2', { type: 'turn.started', turn: { turn_id: 'tc', ordinal: 5, kind: 'system', status: 'running', started_at: AT, steps: [] } });
+    h.frame('s2', { type: 'item.ended', turn_id: 'tc', item: { ...failedItem, error: { code: 'provider.auth_error', message: DENIED, status_code: 401 } } });
+    h.frame('s2', cancelled);
+    h.frame('s2', { type: 'notice', level: 'error', title: DENIED, code: 'provider.auth_error' });
+
+    expect(h.warningsStore().warnings).toEqual([
+      expect.objectContaining({ severity: 'error', title: 'warnings.agentError.compactionFailed', message: DENIED }),
+    ]);
+  });
+
+  it('keeps hiding an authentication error of another session that no compaction failure announced', async () => {
+    const h = await boot({ sessionIds: ['s1', 's2'] });
+    await h.client.selectSession('s2');
+    await h.client.selectSession('s1');
+    deliverFailure(h, 's2');
+    h.warningsStore().resetWarnings();
+
+    h.frame('s2', { type: 'notice', level: 'error', title: 'Unauthorized', code: 'provider.auth_error' });
+
+    expect(h.warningsStore().warnings).toEqual([]);
+  });
+});
+
 describe('model availability notices', () => {
   it('opens the model picker from the unavailable-model confirmation dialog', async () => {
     const h = await boot();
     const { useConfirmDialog } = await import('../src/composables/useConfirmDialog');
-    const { registerModelPickerOpener } = await import('../src/client/deps');
+    const { registerModelPickerOpener } = await import('../src/contracts');
     const open = vi.fn(async () => {});
     registerModelPickerOpener(open);
     const { current, runAction } = useConfirmDialog();
@@ -595,6 +980,7 @@ describe('model availability notices', () => {
     const h = await boot();
     h.frame('s1', { type: 'notice', level: 'warning', code: 'model.not_configured', title: 'old-model' });
     clientApiMock['updateSession'] = vi.fn(async () => ({ id: 's1' }));
+    clientApiMock['setConfig'] = vi.fn(async (patch) => patch);
     await h.client.selectModel('stub');
     expect(h.client.unavailableModelBySession.value['s1']).toBeUndefined();
 
@@ -685,5 +1071,83 @@ describe('session continuation', () => {
     });
     h.agentStatus('s1', 'idle');
     await vi.waitFor(() => expect(h.client.working.value).toBe(false));
+  });
+
+  it('refreshes server experimental metadata and context inspector override on configChanged', async () => {
+    const h = await boot();
+    const { configStore } = await import('../src/stores/config');
+    const { useContextInspector } = await import('@moonshot-ai/app-core');
+    useContextInspector().setContextInspectorEnabled(false);
+    expect(useContextInspector().contextInspectorEnabled.value).toBe(false);
+
+    vi.mocked(h.api.getMeta!).mockResolvedValueOnce({
+      serverVersion: '0.0.0',
+      serverId: 'server-1',
+      startedAt: '2026-01-01T00:00:00.000Z',
+      capabilities: {},
+      openInApps: [],
+      dangerousBypassAuth: false,
+      experimentalFlags: { notify_user: true },
+      experimentalBeta: {
+        profile: 'cli',
+        enabled: true,
+        source: 'config',
+        env: 'KIMI_CODE_EXPERIMENTAL_FLAG',
+        configValue: true,
+      },
+      experimentalFeatures: [
+        {
+          id: 'notify_user',
+          title: 'Notify user',
+          description: 'Progress notifications',
+          stage: 'beta',
+          effectTiming: 'next-session',
+          env: 'KIMI_CODE_EXPERIMENTAL_NOTIFY_USER',
+          enabled: true,
+          active: true,
+          source: 'beta-config',
+        },
+      ],
+      backend: 'v2',
+    });
+
+    h.event('__global__', {
+      type: 'configChanged',
+      changedFields: [],
+      config: { providers: {}, experimental: { cli: { beta: true } } },
+    });
+
+    await vi.waitFor(() => expect(configStore().experimentalBeta?.enabled).toBe(true));
+    expect(useContextInspector().contextInspectorEnabled.value).toBe(true);
+    expect(configStore().experimentalFlags['notify_user']).toBe(true);
+  });
+
+  it('preserves config warning dedupe when an ordinary configChanged omits warnings', async () => {
+    const h = await boot();
+    const { warningsStore } = await import('../src/stores/warnings');
+    const store = warningsStore();
+    const diagnostic = { message: 'Skipping untrusted managed file /etc/kimi/code/policy.toml' };
+
+    h.event('__global__', {
+      type: 'configChanged',
+      changedFields: ['defaultModel'],
+      config: { providers: {}, warnings: [diagnostic] },
+    });
+    await vi.waitFor(() =>
+      expect(store.warnings.filter((item) => item.message === diagnostic.message)).toHaveLength(1),
+    );
+
+    h.event('__global__', {
+      type: 'configChanged',
+      changedFields: ['defaultModel'],
+      config: { providers: {} },
+    });
+    h.event('__global__', {
+      type: 'configChanged',
+      changedFields: ['defaultModel'],
+      config: { providers: {}, warnings: [diagnostic] },
+    });
+    await vi.waitFor(() => expect(store.warnings.length).toBeGreaterThan(0));
+    expect(store.warnings.filter((item) => item.message === diagnostic.message)).toHaveLength(1);
   });
 });

@@ -1,6 +1,6 @@
 
 import { ref, shallowRef } from 'vue';
-import type { RestAbortInfo, RestFailureInfo, RestRequestInfo, RestResponseInfo } from '@moonshot-ai/app-core';
+import type { RestAbortInfo, RestFailureInfo, RestRequestInfo, RestResponseInfo } from '@moonshot-ai/app-core/contracts';
 import { logError } from '@moonshot-ai/app-core/lib';
 import { safeGetString, safeRemove, safeSetString, STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
 
@@ -47,7 +47,7 @@ const EXPORT_TRACE_EVENTS = [
   'ws:stale-reconnect',
 ] as const;
 
-type ExportTraceEvent = (typeof EXPORT_TRACE_EVENTS)[number];
+export type ExportTraceEvent = (typeof EXPORT_TRACE_EVENTS)[number];
 
 export interface ExportTraceMetadata {
   sessionId?: string;

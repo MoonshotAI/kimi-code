@@ -2,7 +2,7 @@
 import { computed, inject, nextTick, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, IconButton } from '@moonshot-ai/app-ui';
-import { PinScrollKey } from '@moonshot-ai/app-client/contracts';
+import { PinScrollKey } from '@moonshot-ai/app-core/contracts';
 import MessageTime from './MessageTime.vue';
 import { useHistoryState } from './historyState';
 
@@ -109,7 +109,7 @@ function toggle(): void {
 }
 .gn-text {
   font-weight: var(--weight-section-label);
-  color: var(--muted);
+  color: var(--color-text-faint);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -127,7 +127,7 @@ function toggle(): void {
   display: block;
   font-size: var(--text-sm);
   font-weight: var(--weight-medium);
-  color: var(--muted);
+  color: var(--color-text-faint);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

@@ -22,10 +22,11 @@ import { IConfigRegistry, IConfigService } from '#/app/config/config';
 import { ConfigRegistry, ConfigService } from '#/app/config/configService';
 import { IFeatureManager } from '#/app/feature/featureManager';
 import { FeatureManagerService } from '#/app/feature/featureManagerService';
+import { MASTER_ENV } from '#/app/flag/experimentalConfig';
 import { EXPERIMENTAL_SECTION, IFlagService } from '#/app/flag/flag';
 import { IFlagRegistry } from '#/app/flag/flagRegistry';
 import { FlagRegistryService } from '#/app/flag/flagRegistryService';
-import { FlagService, MASTER_ENV } from '#/app/flag/flagService';
+import { FlagService } from '#/app/flag/flagService';
 import { LifecycleScope } from '#/app/scopes';
 import { AgentToolContribution } from '#/agent/toolRegistry/toolContribution';
 import { IFeatureAssemblyService } from '#/features/featureAssembly';
@@ -39,6 +40,7 @@ import { TOWER_FLAG_ID } from '#/features/tower/tower';
 import { ITowerRateLimitService } from '#/features/tower/towerRateLimit';
 import {
   TowerFeature,
+  TOWER_TOOL_CONTRIBUTIONS,
   isTowerFeatureAssembled,
 } from '#/features/tower/towerFeature';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
@@ -101,27 +103,22 @@ describe('TowerFeature — experimental flag gating', () => {
     const profiles = collectionViewOf(host.app, AgentProfileContribution).items;
     expect(profiles).toHaveLength(1);
     expect(profiles[0]!.sourceId).toBe('feature:tower');
+    const contributedAgentServices = manager
+      .contributedServices()
+      .filter((entry) => entry.scope === LifecycleScope.Agent)
+      .map((entry) => entry.id);
+    for (const tool of TOWER_TOOL_CONTRIBUTIONS) {
+      expect(contributedAgentServices).toContain(tool.id);
+    }
     const agent = host.child(LifecycleScope.Agent, 'agent-1');
-    const tools = collectionViewOf(agent, AgentToolContribution).items.map((record) =>
-      record.options.name,
-    );
-    expect(tools.toSorted()).toEqual(
-      [
-        'TowerComplete',
-        'TowerFinding',
-        'TowerInbox',
-        'TowerInit',
-        'TowerMerge',
-        'TowerMission',
-        'TowerPlan',
-        'TowerRebase',
-        'TowerReview',
-        'TowerSend',
-        'TowerSpawn',
-        'TowerStatus',
-        'TowerTeardown',
-      ].toSorted(),
-    );
+    const records = collectionViewOf(agent, AgentToolContribution).items;
+    expect(records.map((record) => record.options.name)).toEqual(['TowerExec']);
+    expect(records[0]!.options.disclosure).toBeUndefined();
+    expect(
+      records
+        .filter((record) => record.options.when !== undefined)
+        .map((record) => record.options.name),
+    ).toEqual(['TowerExec']);
     host.dispose();
   });
 
@@ -184,7 +181,7 @@ describe('TowerFeature — config-sourced flag assembly', () => {
   }
 
   it('assembles a config-sourced flag at startup', async () => {
-    const { flags } = await makeRealFlags({ experimental: { [TOWER_FLAG_ID]: true } });
+    const { flags } = await makeRealFlags({ experimental: { cli: { [TOWER_FLAG_ID]: true } } });
     const host = createScopedTestHost([[IFlagService, flags]]);
 
     expect(isTowerFeatureAssembled(flags)).toBe(true);
@@ -198,7 +195,7 @@ describe('TowerFeature — config-sourced flag assembly', () => {
         ),
     ).toHaveLength(1);
     const agent = host.child(LifecycleScope.Agent, 'agent-1');
-    expect(collectionViewOf(agent, AgentToolContribution).items).toHaveLength(13);
+    expect(collectionViewOf(agent, AgentToolContribution).items).toHaveLength(1);
     host.dispose();
   });
 
@@ -209,7 +206,7 @@ describe('TowerFeature — config-sourced flag assembly', () => {
     expect(manager.units().map((unit) => unit.name)).toEqual(['tower']);
     expect(isTowerFeatureAssembled(flags)).toBe(false);
 
-    await config.set(EXPERIMENTAL_SECTION, { [TOWER_FLAG_ID]: true });
+    await config.set(EXPERIMENTAL_SECTION, { cli: { [TOWER_FLAG_ID]: true } });
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(flags.enabled(TOWER_FLAG_ID)).toBe(true);
@@ -249,8 +246,10 @@ describe('tower flag — resolution', () => {
     expect(flags.explain(TOWER_FLAG_ID)).toMatchObject({
       id: TOWER_FLAG_ID,
       env: TOWER_FLAG_ENV,
-      defaultEnabled: false,
+      stage: 'experimental',
+      effectTiming: 'restart',
       enabled: false,
+      active: false,
       source: 'default',
     });
   });
@@ -265,7 +264,7 @@ describe('tower flag — resolution', () => {
 
   it('uses config unless the dedicated env overrides it', async () => {
     const configured = makeFlags();
-    await configured.config.set(EXPERIMENTAL_SECTION, { [TOWER_FLAG_ID]: true });
+    await configured.config.set(EXPERIMENTAL_SECTION, { cli: { [TOWER_FLAG_ID]: true } });
     expect(configured.flags.explain(TOWER_FLAG_ID)).toMatchObject({
       enabled: true,
       source: 'config',
@@ -273,7 +272,7 @@ describe('tower flag — resolution', () => {
     });
 
     const overridden = makeFlags({ [TOWER_FLAG_ENV]: 'false' });
-    await overridden.config.set(EXPERIMENTAL_SECTION, { [TOWER_FLAG_ID]: true });
+    await overridden.config.set(EXPERIMENTAL_SECTION, { cli: { [TOWER_FLAG_ID]: true } });
     expect(overridden.flags.explain(TOWER_FLAG_ID)).toMatchObject({
       enabled: false,
       source: 'env',
@@ -281,24 +280,23 @@ describe('tower flag — resolution', () => {
     });
   });
 
-  it('lets the master env turn the flag on only when env and config are unset', async () => {
+  it('ignores the beta master env and beta config switch because tower is experimental', async () => {
     const masterOnly = makeFlags({ [MASTER_ENV]: 'true' });
     expect(masterOnly.flags.explain(TOWER_FLAG_ID)).toMatchObject({
-      enabled: true,
-      source: 'master-env',
-    });
-
-    const configured = makeFlags({ [MASTER_ENV]: 'true' });
-    await configured.config.set(EXPERIMENTAL_SECTION, { [TOWER_FLAG_ID]: false });
-    expect(configured.flags.explain(TOWER_FLAG_ID)).toMatchObject({
       enabled: false,
-      source: 'config',
-      configValue: false,
+      source: 'default',
     });
 
-    const overridden = makeFlags({ [TOWER_FLAG_ENV]: 'false', [MASTER_ENV]: 'true' });
+    const betaConfigured = makeFlags();
+    await betaConfigured.config.set(EXPERIMENTAL_SECTION, { cli: { beta: true } });
+    expect(betaConfigured.flags.explain(TOWER_FLAG_ID)).toMatchObject({
+      enabled: false,
+      source: 'default',
+    });
+
+    const overridden = makeFlags({ [TOWER_FLAG_ENV]: 'true', [MASTER_ENV]: 'false' });
     expect(overridden.flags.explain(TOWER_FLAG_ID)).toMatchObject({
-      enabled: false,
+      enabled: true,
       source: 'env',
     });
   });

@@ -1,8 +1,8 @@
-import { VideoUploadUnsupportedError } from '#/llm-adapter/contract/errors';
+import { VideoUploadUnsupportedError } from '#/features/providerCatalog/catalog/errors';
 import { errorStatusCode } from '@moonshot-ai/core/llm/protocol/errors';
 import type { VideoURLPart } from '@moonshot-ai/core/llm/message';
-import type { Protocol } from '#/llm-adapter/protocol/protocol';
-import { ProtocolErrors } from '#/llm-adapter/protocol/errors';
+import type { Protocol } from '#/features/providerCatalog/catalog/protocol/protocol';
+import { ProtocolErrors } from '#/features/providerCatalog/catalog/protocol/errors';
 
 export function isMediaUploadAuthError(error: unknown): boolean {
   if (typeof error !== 'object' || error === null) return false;

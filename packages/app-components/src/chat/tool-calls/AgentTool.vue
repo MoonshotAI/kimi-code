@@ -6,7 +6,7 @@ import { Icon, IconButton, Spinner } from '@moonshot-ai/app-ui';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import type { ToolCall } from '@moonshot-ai/app-core/client/types';
 import { ResolveAgentModelKey, ResolveAgentTaskIdKey, ResolveAgentTaskStateKey, ResolveDetachableTaskKey } from '@moonshot-ai/app-client/contracts';
-import { toolLabel } from '@moonshot-ai/app-components';
+import { toolLabel } from '../../lib/toolMeta';
 import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';
 
@@ -16,7 +16,7 @@ const props = withDefaults(defineProps<{ tool: ToolCall; mobile?: boolean }>(), 
 
 const emit = defineEmits<{ detach: [toolCallId: string] }>();
 
-const panelApi = inject(panelApiKey);
+const panelApi = inject(panelApiKey, undefined);
 
 interface AgentInput {
   description?: string;
@@ -41,16 +41,16 @@ function parseAgentInput(arg: string): AgentInput {
 const input = computed(() => parseAgentInput(props.tool.arg));
 const status = computed<'running' | 'ok' | 'error'>(() => props.tool.status as 'running' | 'ok' | 'error');
 
-const task = computed(() => input.value.description || input.value.subagentType || toolLabel(props.tool.name));
+const task = computed(() => input.value.description || input.value.subagentType || toolLabel(t, props.tool.name));
 const agentType = computed(() => (input.value.description ? input.value.subagentType : ''));
 
-const resolveAgentTaskId = inject(ResolveAgentTaskIdKey);
-const resolveAgentModel = inject(ResolveAgentModelKey);
+const resolveAgentTaskId = inject(ResolveAgentTaskIdKey, undefined);
+const resolveAgentModel = inject(ResolveAgentModelKey, undefined);
 const agentTarget = computed(
   () => props.tool.agentId ?? resolveAgentTaskId?.(props.tool.id),
 );
 const canOpenAgent = computed(() => agentTarget.value !== undefined);
-const resolveAgentTaskState = inject(ResolveAgentTaskStateKey);
+const resolveAgentTaskState = inject(ResolveAgentTaskStateKey, undefined);
 const taskState = computed(() =>
   input.value.runInBackground
     ? resolveAgentTaskState?.(props.tool.id, agentTarget.value)

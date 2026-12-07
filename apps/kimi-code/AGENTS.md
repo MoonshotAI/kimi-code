@@ -65,10 +65,11 @@
 ## 通用编码要求
 
 - `src/cli/exec-server.ts` 只通过 SDK 的轻量子路径 `@moonshot-ai/kimi-code-sdk/exec-server` 动态加载执行器；进程入口不能引入 SDK 主模块和重的 CLI 模块（`test/cli/exec-server.test.ts` 检查）。
+- SDK 主入口 `@moonshot-ai/kimi-code-sdk` 会加载整个 agent-core-v2 引擎。只有用到 `createKimiHarness`、`SDKRpcClientV2`、配置 RPC（`createKimiConfigRpc`、`KimiConfigRpcClient`）或 `KimiForCodingProvider` 的模块才从主入口导入值；其他模块的错误、日志、配置、目录等能力从 `@moonshot-ai/kimi-code-sdk/lite` 导入，否则所有经过这个模块的测试文件都要多加载一遍引擎。只从主入口取类型时写 `import type`：在 `verbatimModuleSyntax` 下，`import { type X }` 会保留成副作用导入，照样加载引擎。`test/cli/sdk-entry.test.ts` 检查 `src` 里从主入口导入值的每条语句都至少用到一个 `/lite` 没有的导出；`packages/node-sdk/test/lite.test.ts` 检查 `/lite` 不加载引擎根入口、不注册配置段和作用域服务。
 - 工作区信任关卡之前的启动路径（`KimiTUI.start()` -> `maybeRunWorkspaceTrustPrompt()`）上，不能用裸命令名启动子进程：在 Windows 上，cmd.exe / CreateProcess 会先从当前目录解析命令名，所以被植入不受信任工作区的二进制文件，会在用户确认信任之前就运行。确实避免不了外部命令时，用 `src/utils/process/resolve-command.ts` 里的 `resolveCommandPath` 解析：它返回在 PATH 中命中的绝对路径，并拒绝位于 cwd 内的匹配。
 
 ## 浏览器 Web UI 产物
 
 - 桌面端与浏览器共用 `apps/desktop/src/renderer`。在仓库根目录运行 `pnpm build:web`，Web 版本会生成到 `apps/desktop/web-dist`。
-- 要为 CLI 打包，在仓库根目录运行 `pnpm sync:web`。它通过 `scripts/sync-web-dist.mjs` 构建 Web 版本并复制到 `apps/kimi-code/dist-web`。完整的 `pnpm build` 会在 CLI 的 prebuild 阶段自动同步，`scripts/check-web-assets.mjs` 会在打包时检查入口文件。两个产物目录都由 Git 忽略。
+- 要为 CLI 打包，在仓库根目录运行 `pnpm sync:web`。它通过 `scripts/sync-web-dist.mjs` 构建 Web 版本并复制到 `apps/kimi-code/web-dist`。完整的 `pnpm build` 会在 CLI 的 prebuild 阶段自动同步，`scripts/check-web-assets.mjs` 会在打包时检查入口文件。两个产物目录都由 Git 忽略。
 - 本地联调时，在仓库根目录分别运行 `pnpm dev:server` 和 `pnpm dev:web`。Web 开发服务器将 `/api/v1` 和 `/api/v2` 代理到 `KIMI_SERVER_URL`，默认地址为 `http://127.0.0.1:58627`。

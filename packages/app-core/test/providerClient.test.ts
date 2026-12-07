@@ -150,7 +150,7 @@ describe('DaemonKimiWebApi.updateProvider', () => {
       defaultModel: 'gpt-4.1',
       models: [
         { model: 'gpt-4.1', maxContextSize: 1047576, displayName: 'GPT-4.1', maxOutputSize: 32768 },
-        { model: 'gpt-4.1-mini', maxContextSize: 1047576 },
+        { model: 'gpt-4.1-mini', maxContextSize: 1047576, protocol: 'openai_responses' },
       ],
     });
 
@@ -164,7 +164,7 @@ describe('DaemonKimiWebApi.updateProvider', () => {
       default_model: 'gpt-4.1',
       models: [
         { model: 'gpt-4.1', max_context_size: 1047576, display_name: 'GPT-4.1', max_output_size: 32768 },
-        { model: 'gpt-4.1-mini', max_context_size: 1047576 },
+        { model: 'gpt-4.1-mini', max_context_size: 1047576, protocol: 'openai_responses' },
       ],
     });
     expect(result).toEqual({

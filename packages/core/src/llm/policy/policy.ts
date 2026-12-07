@@ -1,5 +1,5 @@
 import { estimateUsedContextTokens } from '#/llm/context-usage';
-import { createSystemMessage, type SystemMessage, type ToolDescription } from '#/llm/message';
+import type { ToolDescription } from '#/llm/message';
 import { isAbortError, toLlmErrorMessage } from '#/llm/protocol/errors';
 import type { LlmRequest } from '#/llm/request';
 import type { LlmOutcome, LlmRunEvent, LlmRunRequested, LlmRunStarted } from '#/llm/response';
@@ -41,6 +41,31 @@ export interface LlmRunControl {
     context: { readonly appliedRecoveries: readonly LlmRecoveryRecord[] },
   ) => void;
   readonly onEvent?: (event: LlmRunEvent) => void;
+}
+
+function mergePolicyLists<T>(
+  base: LlmPolicyList<T> | undefined,
+  extra: LlmPolicyList<T> | undefined,
+): LlmPolicyList<T> | undefined {
+  if (base === undefined) return extra;
+  if (extra === undefined) return base;
+  return () => [...listOf(base), ...listOf(extra)];
+}
+
+export function mergeLlmPolicies(base: LlmPolicy | undefined, extra: LlmPolicy | undefined): LlmPolicy | undefined {
+  if (base === undefined) return extra;
+  if (extra === undefined) return base;
+  const retry = base.retry === undefined
+    ? extra.retry
+    : extra.retry === undefined
+      ? base.retry
+      : { ...base.retry, ...extra.retry };
+  return {
+    resolvers: mergePolicyLists(base.resolvers, extra.resolvers),
+    recoveries: mergePolicyLists(base.recoveries, extra.recoveries),
+    retryables: mergePolicyLists(base.retryables, extra.retryables),
+    ...(retry === undefined ? {} : { retry }),
+  };
 }
 
 export interface LlmRequesterExecution {
@@ -124,12 +149,29 @@ export function llmStartedEvent(request: LlmRequest): LlmRunStarted {
   };
 }
 
+function requestedKindOf(kind: string | undefined): LlmRunRequested['kind'] {
+  if (kind === 'loop' || kind === 'compaction' || kind === 'prediction') return kind;
+  return undefined;
+}
+
 export function llmRequestedEvent(request: LlmRequest, attempt: number): LlmRunRequested {
   const { maxOutputTokens, ...summary } = llmStartedEvent(request);
   const encoder = new TextEncoder();
+  const attributes = request.attributes;
+  const kind = requestedKindOf(attributes?.kind);
+  const turnStep = attributes?.turnId === undefined
+    ? undefined
+    : attributes.step === undefined
+      ? undefined
+      : `${String(attributes.turnId)}.${String(attributes.step)}`;
+  const droppedCount = attributes?.logFields?.['droppedCount'];
   return {
     ...summary,
     type: 'llm.requested',
+    ...(kind === undefined ? {} : { kind }),
+    ...(attributes?.modelAlias === undefined ? {} : { modelAlias: attributes.modelAlias }),
+    ...(turnStep === undefined ? {} : { turnStep }),
+    ...(typeof droppedCount === 'number' ? { droppedCount } : {}),
     maxTokens: typeof maxOutputTokens === 'number' ? maxOutputTokens : undefined,
     systemPromptHash: summary.systemPromptHash ?? sha256Hex(encoder.encode('')),
     toolsHash: summary.toolsHash ?? sha256Hex(encoder.encode('[]')),
@@ -147,17 +189,7 @@ export async function runLlmRequest(
     const started: LlmRunEvent = llmStartedEvent(request);
     log.info({ ...started }, 'llm event');
     control.onEvent?.(started);
-    const sizedRequest: LlmRequest =
-      request.content.usedTokens === undefined
-        ? {
-            ...request,
-            content: {
-              ...request.content,
-              usedTokens: estimateUsedContextTokens(request.content.messages, request.profile),
-            },
-          }
-        : request;
-    outcome = await runAttempts(sizedRequest, control, execution.recoveries);
+    outcome = await runAttempts(request, control, execution.recoveries);
   } catch (error) {
     if (control.signal.aborted || isAbortError(error)) {
       outcome = { type: 'aborted', message: null, usage: undefined };
@@ -189,18 +221,17 @@ export async function runLlmRequest(
 /**
  * Drives the attempts of one LLM request.
  *
- * For each attempt, applies recovery and resolvers, adds any temporary correction,
- * calls runAttempt, emits request/retry events, and enforces retry delays,
- * attempt limits, and cancellation.
+ * For each attempt, applies recovery and resolvers, calls runAttempt,
+ * emits request/retry events, and enforces retry delays, attempt limits,
+ * and cancellation.
  *
  * Invariants:
  * - Each attempt settles through an independent accumulator.
  * - Retry partial assistant messages never enter conversation history; only the final outcome can.
  * - Failed-attempt usage never contributes to a successful outcome or session usage.
- * - Invalid tool calls never execute; corrections use only a temporary SystemMessage.
- * - Bounded invalid-argument retries are immediate; infinite retries use Retry-After or backoff.
+ * - Retries use Retry-After when provided, otherwise exponential backoff.
  * - Cancellation prevents further attempts, including while waiting for a retry delay.
- * - Final non-invalid failures may be salvaged; invalid-argument failures retain no text.
+ * - Final failures may salvage usable assistant text without tool calls.
  *
  * State:
  * buildAttempt(N) -> apply recovery/resolvers -> settle
@@ -219,20 +250,9 @@ async function runAttempts(
   const policy = request.policy ?? {};
   const ledger = createRecoveryLedger(recoveries.read(request));
   let attempt = 1;
-  // Currently only set for invalid tool-call arguments to guide the next generation.
-  let toolArgumentCorrectionMessage: SystemMessage | undefined;
   const maxAttempts = resolveMaxAttempts(policy.retry);
   while (!signal.aborted) {
-    const requestForAttempt = toolArgumentCorrectionMessage === undefined
-      ? request
-      : {
-          ...request,
-          content: {
-            ...request.content,
-            messages: [...request.content.messages, toolArgumentCorrectionMessage],
-          },
-        };
-    const recoveredRequest = ledger.apply(requestForAttempt);
+    const recoveredRequest = ledger.apply(request);
     let resolvedRequest = recoveredRequest;
     let recoveryRequest = recoveredRequest;
     for (const resolver of listOf(policy.resolvers)) {
@@ -254,6 +274,16 @@ async function runAttempts(
       }
     }
 
+    if (resolvedRequest.content.usedTokens === undefined) {
+      resolvedRequest = {
+        ...resolvedRequest,
+        content: {
+          ...resolvedRequest.content,
+          usedTokens: estimateUsedContextTokens(resolvedRequest.content.messages, resolvedRequest.profile),
+        },
+      };
+    }
+
     control.onAttempt?.(resolvedRequest, { appliedRecoveries: ledger.applied });
     const requested: LlmRunEvent = llmRequestedEvent(resolvedRequest, attempt);
     log.info({ ...requested }, 'llm event');
@@ -271,13 +301,6 @@ async function runAttempts(
     const result = await runAttempt(resolvedRequest, { signal, onEvent });
     if (result.type === 'done' || result.type === 'aborted') {
       return result;
-    }
-    // Invalid arguments set a temporary correction. It survives transient failures
-    // without a salvaged message and is cleared when another failure has output.
-    if (result.error.kind === 'invalid_tool_arguments') {
-      toolArgumentCorrectionMessage = createSystemMessage(result.error.message);
-    } else if (result.message !== undefined) {
-      toolArgumentCorrectionMessage = undefined;
     }
 
     const proposal = await proposeFirst(listOf(policy.recoveries), {
@@ -314,13 +337,10 @@ async function runAttempts(
     }
 
     if (shouldRetry(policy.retry, attempt, result.error, listOf(policy.retryables))) {
-      const invalidToolArguments = result.error.kind === 'invalid_tool_arguments';
-      const delayMs = invalidToolArguments && policy.retry?.infiniteRetry !== true
-        ? 0
-        : (readRetryAfterMs(result.error) ?? retryBackoffDelay(attempt - 1));
+      const delayMs = readRetryAfterMs(result.error) ?? retryBackoffDelay(attempt - 1);
       const retry: LlmRunEvent = {
         type: 'llm.retry',
-        reason: invalidToolArguments ? 'invalid_tool_arguments' : 'backoff',
+        reason: 'backoff',
         failedAttempt: attempt,
         nextAttempt: attempt + 1,
         maxAttempts,

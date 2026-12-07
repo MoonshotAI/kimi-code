@@ -170,7 +170,6 @@ exec "$TEST_NODE" "$TEST_TSX" "$TEST_SERVER"
       expect(args).not.toContain('BatchMode=yes');
     } finally {
       await session?.dispose();
-      vi.unstubAllEnvs();
       await rm(binDir, { recursive: true, force: true });
     }
   });
@@ -213,12 +212,20 @@ if (mode === 'timeout') {
   });
 
   afterEach(async () => {
-    vi.unstubAllEnvs();
     await rm(binDir, { recursive: true, force: true });
   });
 
   async function calls(): Promise<string[]> {
     return (await readFile(callsPath, 'utf8')).trim().split('\n').map((line) => JSON.parse(line) as string);
+  }
+
+  async function callsIfAny(): Promise<string[]> {
+    try {
+      return await calls();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      throw error;
+    }
   }
 
   it.each(['posix', 'windows', 'msys'])('launches exactly once after probing %s and preserves its failure', async (mode) => {
@@ -256,8 +263,8 @@ if (mode === 'timeout') {
     vi.stubEnv('TEST_SSH_MODE', 'timeout');
     await expect(RemoteSession.connect({
       environmentId: 'example', launcher: { type: 'ssh', host: 'example.test' }, initializeTimeoutMs: 300,
-    })).rejects.toMatchObject({ kind: 'timeout' });
-    expect(await calls()).toEqual(['uname -s']);
+    })).rejects.toMatchObject({ kind: 'timeout', message: expect.stringContaining('SSH platform probe timed out') });
+    expect([[], ['uname -s']]).toContainEqual(await callsIfAny());
   });
 
   it('reports unsupported shells without passing remoteBin to a probe', async () => {

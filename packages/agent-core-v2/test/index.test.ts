@@ -28,8 +28,8 @@ import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
-import { TokenCountingMeasured } from '#/agent/tokenCounting/tokenCountingOps';
-import { TurnStepInterrupted, TurnStepRetrying } from '#/agent/loop/turnEvents';
+import { TokenCountingMeasured } from '#/features/tokenCounting/agent/tokenCountingOps';
+import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { ToolsUpdateStore } from '#/features/todo/todoOps';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import type { Event2Class } from '#/app/event/event2';
@@ -75,6 +75,7 @@ const V1_RECORD_TYPES: ReadonlySet<string> = new Set([
 ]);
 const V2_ONLY_RECORD_TYPES: ReadonlySet<string> = new Set([
   'tools.reset_active_tools',
+  'tools.settled',
   'profile.bind',
 ]);
 
@@ -183,29 +184,40 @@ describe('v1 wire vocabulary', () => {
     ]);
   });
 
-  it('keeps step retrying and interrupted events live-only and replays safely', async () => {
+  it('keeps core loop retry and step-ended events live-only and replays safely', async () => {
     await dispatcher.restore();
     await dispatcher.dispatch(
-      new TurnStepRetrying({
+      new CoreLoopEvent({
         agentId: 'test-agent',
-        turnId: 1,
-        step: 2,
-        failedAttempt: 1,
-        nextAttempt: 2,
-        maxAttempts: 10,
-        delayMs: 500,
-        errorName: 'APIStatusError',
-        errorMessage: 'Overloaded',
-        statusCode: 429,
+        event: {
+          type: 'llm.retry',
+          turnId: 1,
+          step: 2,
+          reason: 'backoff',
+          error: {
+            kind: 'rate_limit',
+            message: 'Overloaded',
+            requestId: null,
+            retryAfterMs: null,
+            headers: null,
+            retryable: true,
+          },
+          failedAttempt: 1,
+          nextAttempt: 2,
+          maxAttempts: 10,
+          delayMs: 500,
+        },
       }),
     );
     await dispatcher.dispatch(
-      new TurnStepInterrupted({
+      new CoreLoopEvent({
         agentId: 'test-agent',
-        turnId: 1,
-        step: 2,
-        reason: 'error',
-        message: 'boom',
+        event: {
+          type: 'step.ended',
+          turnId: 1,
+          step: 2,
+          outcome: { type: 'failed', error: new Error('boom') },
+        },
       }),
     );
     const records = await readRecords();
@@ -266,7 +278,6 @@ describe('conversation-time checkpoint registration', () => {
     'goalForkNotice',
     'turn',
     'fullCompaction.wireRanges',
-    'swarmReminderDelivered',
   ]);
   const CONTEXT_OWNER_STATE = 'contextMemory';
   const CONTEXT_EVENTS: readonly Event2Class[] = [

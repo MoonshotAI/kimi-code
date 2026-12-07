@@ -73,10 +73,11 @@ describe('SlashMenu pointer selection', () => {
 
 
 describe('skill source labels', () => {
-  it('renders global, built-in and plugin labels in the slash menu only for skill rows', async () => {
+  it('renders localized project, global, built-in and plugin labels in the slash menu only for skill rows', async () => {
     app = createApp({
       render: () => h(SlashMenu, {
         items: [
+          { name: '/skill:review', desc: 'Project skill', isSkill: true, sourceKind: 'project' },
           { name: '/skill:global', desc: 'Global skill', isSkill: true, sourceKind: 'global' },
           { name: '/builtin', desc: 'Built-in skill', isSkill: true, sourceKind: 'builtin' },
           { name: '/skill:from-plugin', desc: 'Plugin skill', isSkill: true, sourceKind: 'plugin' },
@@ -90,19 +91,68 @@ describe('skill source labels', () => {
     await nextTick();
 
     expect([...document.querySelectorAll('.slash-dir')].map((element) => element.textContent)).toEqual([
+      'Project',
       'Global',
       'Built-in',
       'Plugin',
     ]);
   });
 
-  it('renders global, built-in and plugin labels in the mention menu', async () => {
+  it('appends the workspace folder to project labels in zh when disambiguation is needed', async () => {
+    app = createApp({
+      render: () => h(SlashMenu, {
+        items: [
+          { name: '/skill:review', desc: '项目技能', isSkill: true, sourceKind: 'project', workspaceLabel: 'frontend' },
+          { name: '/skill:review', desc: '项目技能', isSkill: true, sourceKind: 'project', workspaceLabel: 'backend' },
+          { name: '/skill:global', desc: '全局技能', isSkill: true, sourceKind: 'global' },
+          { name: '/builtin', desc: '内置技能', isSkill: true, sourceKind: 'builtin' },
+        ],
+        activeIndex: 0,
+      }),
+    });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.mount(host);
+    await nextTick();
+
+    expect([...document.querySelectorAll('.slash-dir')].map((element) => element.textContent)).toEqual([
+      '项目 · frontend',
+      '项目 · backend',
+      '全局',
+      '内置',
+    ]);
+  });
+
+  it('renders localized project, global, built-in and plugin labels in the mention menu', async () => {
     app = createApp({
       render: () => h(MentionMenu, {
         items: [
+          { kind: 'skill', skill: { name: 'review', description: 'Project skill', source: 'project', path: '/work/workspace/review/SKILL.md', workspaceDir: '/work/workspace' } },
           { kind: 'skill', skill: { name: 'global', description: 'Global skill', source: 'user', path: '/user/global/SKILL.md' } },
           { kind: 'skill', skill: { name: 'builtin', description: 'Built-in skill', source: 'builtin', path: 'builtin://builtin' } },
           { kind: 'skill', skill: { name: 'from-plugin', description: 'Plugin skill', source: 'plugin', path: '/plugins/demo/skills/from-plugin/SKILL.md' } },
+        ],
+        activeIndex: 0,
+        loading: false,
+      }),
+    });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.mount(host);
+    await nextTick();
+
+    expect([...document.querySelectorAll('.mention-dir')].map((element) => element.textContent)).toEqual([
+      '项目',
+      '全局',
+      '内置',
+      '插件',
+    ]);
+  });
+
+  it('renders multi-workspace mention labels computed from the full skill list in en', async () => {
+    app = createApp({
+      render: () => h(MentionMenu, {
+        items: [
+          { kind: 'skill', skill: { name: 'review', description: 'Project skill', source: 'project', path: '/work/frontend/review/SKILL.md', workspaceDir: '/work/frontend' }, sourceKind: 'project', workspaceLabel: 'frontend' },
+          { kind: 'skill', skill: { name: 'review', description: 'Project skill', source: 'project', path: '/work/backend/review/SKILL.md', workspaceDir: '/work/backend' }, sourceKind: 'project', workspaceLabel: 'backend' },
         ],
         activeIndex: 0,
         loading: false,
@@ -113,9 +163,8 @@ describe('skill source labels', () => {
     await nextTick();
 
     expect([...document.querySelectorAll('.mention-dir')].map((element) => element.textContent)).toEqual([
-      'Global',
-      'Built-in',
-      'Plugin',
+      'Project · frontend',
+      'Project · backend',
     ]);
   });
 
@@ -210,25 +259,25 @@ describe('skill grouping', () => {
     const sections = [...document.querySelectorAll('.slash-section-label')];
     expect(sections.map((section) => section.textContent)).toEqual(['Commands', 'Skills']);
     expect(sections[0]?.nextElementSibling?.querySelector('.slash-name')?.textContent).toBe('plan');
-    expect(sections[1]?.nextElementSibling?.querySelector('.slash-name')?.textContent).toBe('skill:lark-calendar');
+    expect(sections[1]?.nextElementSibling?.querySelector('.slash-name')?.textContent).toBe('lark-calendar');
     expect([...document.querySelectorAll('.slash-item')].map((row) => row.querySelector('.slash-icon') !== null))
       .toEqual([false, true, true]);
     expect(document.querySelector('.composer-menu-hints')?.textContent).toContain('complete');
     expect([...document.querySelectorAll('.slash-name')].map((element) => element.textContent)).toEqual([
       'plan',
-      'skill:lark-calendar',
-      'skill:lark-approval',
+      'lark-calendar',
+      'lark-approval',
     ]);
   });
 
-  it('highlights the match in a name shown without its leading slash', async () => {
+  it('highlights the match in a name shown without its leading slash and skill prefix', async () => {
     app = createApp({
       render: () => h(SlashMenu, {
         items: [
           { name: '/plan', desc: 'commands.plan.desc' },
           { name: '/skill:lark-calendar', desc: 'Calendar', isSkill: true },
         ],
-        ranges: [{ name: [[1, 3]] }, { name: [[0, 2], [7, 11]] }],
+        ranges: [{ name: [[1, 3]] }, { name: [[1, 6], [7, 11]] }],
         activeIndex: 0,
       }),
     });
@@ -237,9 +286,26 @@ describe('skill grouping', () => {
     await nextTick();
 
     const names = [...document.querySelectorAll('.slash-name')];
-    expect(names.map((name) => name.textContent)).toEqual(['plan', 'skill:lark-calendar']);
+    expect(names.map((name) => name.textContent)).toEqual(['plan', 'lark-calendar']);
     expect(names.map((name) => [...name.querySelectorAll('.slash-match')].map((hit) => hit.textContent)))
-      .toEqual([['pl'], ['s', 'lark']]);
+      .toEqual([['pl'], ['lark']]);
+  });
+
+  it('drops highlights that only match the hidden skill prefix when computing ranges from the query', async () => {
+    app = createApp({
+      render: () => h(SlashMenu, {
+        items: [{ name: '/skill:lark-calendar', desc: 'Calendar', isSkill: true }],
+        query: 'skill',
+        activeIndex: 0,
+      }),
+    });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.mount(host);
+    await nextTick();
+
+    const name = document.querySelector('.slash-name')!;
+    expect(name.textContent).toBe('lark-calendar');
+    expect(name.querySelectorAll('.slash-match')).toHaveLength(0);
   });
 });
 

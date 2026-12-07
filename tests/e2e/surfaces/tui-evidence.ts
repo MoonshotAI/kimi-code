@@ -1,0 +1,78 @@
+const ANCHOR_ROWS = 6;
+const MIN_ANCHOR_ROWS = 2;
+const CUT_SHORT = '…';
+
+export function squash(text: string): string {
+  return text.replaceAll(/\s+/g, '');
+}
+
+export function rowsSince(before: readonly string[], now: readonly string[]): readonly string[] {
+  const end = before.findLastIndex((row) => row.trim() !== '') + 1;
+  for (let dropped = 0; dropped < end; dropped += 1) {
+    const anchorEnd = end - dropped;
+    const start = Math.max(0, anchorEnd - ANCHOR_ROWS);
+    const anchor = before.slice(start, anchorEnd);
+    if (anchor.filter((row) => row.trim() !== '').length < MIN_ANCHOR_ROWS) continue;
+    const at = bestOccurrence(before, start, anchor, now);
+    if (at !== undefined) return withoutKept(before.slice(anchorEnd, end), now.slice(at + anchor.length));
+  }
+  const earlier = before.slice(0, end);
+  const fresh = withoutKept(earlier, now);
+  const stayed = nonBlank(now) - nonBlank(fresh);
+  if (stayed >= MIN_ANCHOR_ROWS && stayed * 2 >= nonBlank(earlier)) return fresh;
+  for (let overlap = Math.min(end, now.length); overlap > 0; overlap -= 1) {
+    if (before.slice(end - overlap, end).every((row, index) => row === now[index])) return now.slice(overlap);
+  }
+  return now;
+}
+
+function nonBlank(rows: readonly string[]): number {
+  return rows.filter((row) => row.trim() !== '').length;
+}
+
+function bestOccurrence(before: readonly string[], start: number, anchor: readonly string[], now: readonly string[]): number | undefined {
+  let best: { readonly at: number; readonly reach: number } | undefined;
+  for (let at = 0; at + anchor.length <= now.length; at += 1) {
+    if (!anchor.every((row, index) => now[at + index] === row)) continue;
+    let reach = 0;
+    while (reach < start && reach < at && before[start - 1 - reach] === now[at - 1 - reach]) reach += 1;
+    const closer = best !== undefined && reach === best.reach && Math.abs(at - start) < Math.abs(best.at - start);
+    if (best === undefined || reach > best.reach || closer) best = { at, reach };
+  }
+  return best?.at;
+}
+
+function withoutKept(kept: readonly string[], after: readonly string[]): readonly string[] {
+  const common = Array.from({ length: kept.length + 1 }, () => Array.from({ length: after.length + 1 }, () => 0));
+  for (let i = kept.length - 1; i >= 0; i -= 1) {
+    for (let j = after.length - 1; j >= 0; j -= 1) {
+      common[i]![j] = kept[i] === after[j] ? common[i + 1]![j + 1]! + 1 : Math.max(common[i + 1]![j]!, common[i]![j + 1]!);
+    }
+  }
+  const fresh: string[] = [];
+  let i = 0;
+  for (let j = 0; j < after.length; ) {
+    if (i < kept.length && kept[i] === after[j]) {
+      i += 1;
+      j += 1;
+    } else if (i < kept.length && common[i + 1]![j]! >= common[i]![j + 1]!) {
+      i += 1;
+    } else {
+      fresh.push(after[j] ?? '');
+      j += 1;
+    }
+  }
+  return fresh;
+}
+
+export function mayRead(shown: string, text: string): boolean {
+  const visible = shown.trimEnd();
+  const whole = squash(text);
+  if (!visible.endsWith(CUT_SHORT)) return squash(visible).startsWith(whole);
+  const start = squash(visible.slice(0, -CUT_SHORT.length));
+  return start !== '' && whole.startsWith(start);
+}
+
+export function pinnedProvesSent(pinned: string | undefined, latest: string | undefined, text: string): boolean {
+  return pinned !== undefined && mayRead(pinned, text) && (latest === undefined || !mayRead(latest, text));
+}

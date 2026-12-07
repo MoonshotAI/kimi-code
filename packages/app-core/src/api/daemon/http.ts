@@ -18,6 +18,11 @@ export const SERVER_AUTH_UNAUTHORIZED_CODE = 40101;
 export const KIMI_AUTH_REQUIRED_CODE = 40111;
 export const KIMI_AUTH_REJECTED_CODE = 40112;
 
+export interface DaemonEnvelope<T> {
+  data: T;
+  details: unknown;
+}
+
 export interface DaemonHttpClientOptions {
   origin: string;
   identity?: ClientIdentity;
@@ -215,6 +220,7 @@ export class DaemonHttpClient {
       response = await fetch(url, {
         method: 'GET',
         headers,
+        cache: opts?.cache,
         signal: opts?.signal ? combinedSignal(REQUEST_TIMEOUT_MS, opts.signal) : timeoutSignal(),
       });
     } catch (err) {
@@ -334,6 +340,14 @@ export class DaemonHttpClient {
     opts?: DaemonRequestOptions,
   ): Promise<T> {
     return this.request<T>('POST', path, body, undefined, opts);
+  }
+
+  async postWithDetails<T>(
+    path: string,
+    body?: unknown,
+    opts?: DaemonRequestOptions,
+  ): Promise<DaemonEnvelope<T>> {
+    return this.requestEnvelope<T>('POST', path, body, undefined, opts);
   }
 
   async postZip(
@@ -693,6 +707,10 @@ export class DaemonHttpClient {
     return this.request<T>('PUT', path, body);
   }
 
+  async putText<T>(path: string, query: RestQuery, content: string): Promise<T> {
+    return this.request<T>('PUT', path, content, query, {}, 'text');
+  }
+
   async delete<T>(path: string): Promise<T> {
     return this.request<T>('DELETE', path);
   }
@@ -703,7 +721,19 @@ export class DaemonHttpClient {
     body?: unknown,
     query?: RestQuery,
     opts: DaemonRequestOptions = {},
+    format: 'json' | 'text' = 'json',
   ): Promise<T> {
+    return (await this.requestEnvelope<T>(method, path, body, query, opts, format)).data;
+  }
+
+  private async requestEnvelope<T>(
+    method: string,
+    path: string,
+    body?: unknown,
+    query?: RestQuery,
+    opts: DaemonRequestOptions = {},
+    format: 'json' | 'text' = 'json',
+  ): Promise<DaemonEnvelope<T>> {
     const allowCodes = opts.allowCodes ?? [];
     const timeoutMs = opts.timeoutMs ?? REQUEST_TIMEOUT_MS;
     const callerSignal = opts.signal;
@@ -730,18 +760,18 @@ export class DaemonHttpClient {
       };
       this.addClientHeaders(headers);
       if (body !== undefined) {
-        headers['Content-Type'] = 'application/json; charset=utf-8';
+        headers['Content-Type'] = format === 'text' ? 'text/plain; charset=utf-8' : 'application/json; charset=utf-8';
       }
 
       const startedAt = Date.now();
-      this.tracer.restRequest?.({ method, path, url, requestId, headers: traceRequestHeaders(headers), body: opts.sensitive ? undefined : body, queueMs });
+      this.tracer.restRequest?.({ method, path, url, requestId, headers: traceRequestHeaders(headers), body: opts.sensitive || format === 'text' ? undefined : body, queueMs });
 
       let response: Response;
       try {
         response = await fetch(url, {
           method,
           headers,
-          body: body !== undefined ? JSON.stringify(body) : undefined,
+          body: format === 'text' ? String(body) : body !== undefined ? JSON.stringify(body) : undefined,
           redirect: opts.sensitive ? 'error' : undefined,
           signal: callerSignal !== undefined ? combinedSignal(timeoutMs, callerSignal) : timeoutSignal(timeoutMs),
         });
@@ -800,7 +830,7 @@ export class DaemonHttpClient {
         });
       }
 
-      return envelope.data as T;
+      return { data: envelope.data as T, details: envelope.details };
     } finally {
       release?.();
     }

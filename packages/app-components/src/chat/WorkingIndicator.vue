@@ -1,6 +1,7 @@
 <script setup lang="ts">
 defineProps<{
   label?: string;
+  labelDetail?: string | null;
   idle?: boolean;
   staticLabel?: boolean;
 }>();
@@ -14,7 +15,9 @@ defineProps<{
         <span class="wi-eye wi-eye--right" />
       </span>
     </span>
-    <span v-if="label" class="wi-label">{{ label }}</span>
+    <span v-if="label || labelDetail" class="wi-label">
+      {{ label }}<span v-if="labelDetail" aria-hidden="true"> · {{ labelDetail }}</span>
+    </span>
     <slot />
   </div>
 </template>
@@ -30,6 +33,7 @@ defineProps<{
   font-size: var(--markdown-body-font-size);
   line-height: var(--markdown-body-line-height);
   color: var(--color-text-muted);
+  user-select: none;
 }
 
 .wi-face {
@@ -63,7 +67,7 @@ defineProps<{
 }
 
 .wi-label {
-  animation: wi-breathe 1.6s var(--ease-in-out) infinite;
+  animation: ui-breathe 1.6s var(--ease-in-out) infinite;
 }
 
 .working-indicator.idle .wi-eyes,
@@ -81,15 +85,6 @@ defineProps<{
 @keyframes wi-blink {
   0%, 88%, 100% { transform: translate(-50%, -50%) scaleY(1); }
   92% { transform: translate(-50%, -50%) scaleY(0.15); }
-}
-@keyframes wi-breathe {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.45;
-  }
 }
 @media (prefers-reduced-motion: reduce) {
   .wi-eyes,

@@ -1,21 +1,34 @@
 import {
+  ErrorCodes,
   IBootstrapService,
   IHostFileSystem,
-  IWorkspaceService,
-  IWorkspaceSessions,
-  IWorkspaceTrust,
-  IWorkspaceTrustStore,
+  IProjectService,
+  IProjectTrust,
+  IProjectTrustStore,
+  IProjectAliases,
+  ISessionIndex,
+  isError2,
+  isVisibleToClient,
+  visibilityClientKind,
   type Scope,
-  type Workspace,
+  type Project,
+  type VisibilityClientKind,
 } from '@moonshot-ai/agent-core-v2';
-import { workspaceRootKey } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
+import { normalizeDir, workspaceRootKey } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 import { isAbsolute, join, normalize, resolve } from 'node:path';
 
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
 import { requestLog } from '../lib/requestLog';
-import { defineRoute } from '../middleware/defineRoute';
+import { callerClientKind, requestClientKind } from '../lib/requestClientKind';
+import {
+  defineRoute,
+  type DeleteRouteHost,
+  type GetRouteHost,
+  type PatchRouteHost,
+  type PostRouteHost,
+} from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import {
   createWorkspaceRequestSchema,
@@ -35,40 +48,7 @@ import {
 import type { Workspace as WorkspaceWire } from '../protocol/workspace';
 import { collectFromHosts, hostProjects, type HostSources } from '../services/hosts/hostFanout';
 
-interface WorkspaceRouteHost {
-  get(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> } | undefined,
-    handler: (
-      req: { id: string; query: unknown },
-      reply: { send(payload: unknown): unknown },
-    ) => Promise<void> | void,
-  ): unknown;
-  post(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> },
-    handler: (
-      req: { id: string; body: unknown; params: unknown },
-      reply: { send(payload: unknown): unknown },
-    ) => Promise<void> | void,
-  ): unknown;
-  patch(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> },
-    handler: (
-      req: { id: string; body: unknown; params: unknown },
-      reply: { send(payload: unknown): unknown },
-    ) => Promise<void> | void,
-  ): unknown;
-  delete(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> } | undefined,
-    handler: (
-      req: { id: string; params: unknown },
-      reply: { send(payload: unknown): unknown },
-    ) => Promise<void> | void,
-  ): unknown;
-}
+type WorkspaceRouteHost = GetRouteHost & PostRouteHost & PatchRouteHost & DeleteRouteHost;
 
 const detailsSchema = z.array(z.object({ path: z.string(), message: z.string() }));
 const duplicateDirDetailsSchema = z.array(z.object({ path: z.string(), directory: z.string() }));
@@ -85,15 +65,20 @@ export function registerWorkspacesRoutes(app: WorkspaceRouteHost, core: Scope, h
       tags: ['workspaces'],
     },
     async (req, reply) => {
-      const items = await core.accessor.get(IWorkspaceService).list();
-      const projected = await Promise.all(items.map((ws) => toWireWorkspace(core, ws)));
+      const hostClientKind = core.accessor.get(IBootstrapService).clientKind;
+      const clientKind = visibilityClientKind(callerClientKind(core, req.headers));
+      const items = (await core.accessor.get(IProjectService).list()).filter((ws) =>
+        isVisibleToClient(ws.visibility, clientKind),
+      );
+      const projected = await Promise.all(items.map((ws) => toWireWorkspace(core, ws, clientKind)));
       if (req.query.hosts !== 'include' || hosts === undefined) {
         reply.send(okEnvelope({ items: projected }, req.id));
         return;
       }
-      const remote = await collectFromHosts(hosts, (session) => hostProjects<WorkspaceWire>(session));
+      const remote = await collectFromHosts(hosts, (session) => hostProjects<WorkspaceWire>(session, hostClientKind));
+      const visibleRemote = remote.items.filter((ws) => isVisibleToClient(ws.visibility, clientKind));
       reply.send(
-        okEnvelope({ items: [...projected, ...remote.items] }, req.id),
+        okEnvelope({ items: [...projected, ...visibleRemote] }, req.id),
       );
     },
   );
@@ -147,11 +132,12 @@ export function registerWorkspacesRoutes(app: WorkspaceRouteHost, core: Scope, h
         reply.send(additional.envelope);
         return;
       }
-      const ws = await core.accessor.get(IWorkspaceService).create({
+      const ws = await core.accessor.get(IProjectService).create({
         root,
         name: req.body.name,
         additionalDirs: additional.dirs,
         idempotencyKey: req.body.idempotency_key,
+        clientKind: requestClientKind(core, req),
       });
       reply.send(okEnvelope(await toWireWorkspace(core, ws), req.id));
     },
@@ -180,14 +166,8 @@ export function registerWorkspacesRoutes(app: WorkspaceRouteHost, core: Scope, h
     },
     async (req, reply) => {
       const { workspace_id } = req.params;
-      const registry = core.accessor.get(IWorkspaceService);
-      const existing = await registry.get(workspace_id);
-      if (existing === undefined) {
-        reply.send(
-          errEnvelope(ErrorCode.WORKSPACE_NOT_FOUND, `workspace ${workspace_id} does not exist`, req.id),
-        );
-        return;
-      }
+      const existing = await findWorkspace(core, workspace_id, req.id, reply);
+      if (existing === undefined) return;
       let additionalDirs: readonly string[] | undefined;
       if (req.body.additional_dirs !== undefined) {
         const additional = await normalizeAdditionalDirsInput(
@@ -202,7 +182,7 @@ export function registerWorkspacesRoutes(app: WorkspaceRouteHost, core: Scope, h
         }
         additionalDirs = additional.dirs;
       }
-      const ws = await registry.update(workspace_id, {
+      const ws = await core.accessor.get(IProjectService).update(workspace_id, {
         name: req.body.name,
         additionalDirs,
       });
@@ -236,7 +216,7 @@ export function registerWorkspacesRoutes(app: WorkspaceRouteHost, core: Scope, h
     },
     async (req, reply) => {
       const { workspace_id } = req.params;
-      const registry = core.accessor.get(IWorkspaceService);
+      const registry = core.accessor.get(IProjectService);
       const existing = await registry.get(workspace_id);
       if (existing === undefined) {
         reply.send(
@@ -340,20 +320,16 @@ export function registerWorkspacesRoutes(app: WorkspaceRouteHost, core: Scope, h
         [ErrorCode.VALIDATION_FAILED]: { detailsSchema },
         [ErrorCode.FS_PATH_NOT_FOUND]: {},
         [ErrorCode.WORKSPACE_NOT_FOUND]: {},
+        [ErrorCode.WORKSPACE_PRIMARY_IMMUTABLE]: {},
       },
-      description: 'Promote a source folder to the primary directory (atomic swap; id and bucket unchanged)',
+      description:
+        'Promote a source folder to the primary directory (atomic swap; id and bucket unchanged). An implicit workspace keeps the directory it was opened from and is rejected with WORKSPACE_PRIMARY_IMMUTABLE',
       tags: ['workspaces'],
     },
     async (req, reply) => {
       const { workspace_id } = req.params;
-      const registry = core.accessor.get(IWorkspaceService);
-      const existing = await registry.get(workspace_id);
-      if (existing === undefined) {
-        reply.send(
-          errEnvelope(ErrorCode.WORKSPACE_NOT_FOUND, `workspace ${workspace_id} does not exist`, req.id),
-        );
-        return;
-      }
+      const existing = await findWorkspace(core, workspace_id, req.id, reply);
+      if (existing === undefined) return;
       const resolved = resolveAdditionalDirPath(core, existing.root, req.body.path);
       const resolvedKey = workspaceRootKey(resolved);
       const inSet =
@@ -383,7 +359,14 @@ export function registerWorkspacesRoutes(app: WorkspaceRouteHost, core: Scope, h
         );
         return;
       }
-      const ws = await registry.setPrimary(workspace_id, resolved);
+      let ws: Project | undefined;
+      try {
+        ws = await core.accessor.get(IProjectService).setPrimary(workspace_id, resolved);
+      } catch (error) {
+        if (!isError2(error) || error.code !== ErrorCodes.WORKSPACE_PRIMARY_IMMUTABLE) throw error;
+        reply.send(errEnvelope(ErrorCode.WORKSPACE_PRIMARY_IMMUTABLE, error.message, req.id));
+        return;
+      }
       if (ws === undefined) {
         reply.send(
           errEnvelope(ErrorCode.WORKSPACE_NOT_FOUND, `workspace ${workspace_id} does not exist`, req.id),
@@ -409,7 +392,7 @@ export function registerWorkspacesRoutes(app: WorkspaceRouteHost, core: Scope, h
       tags: ['workspaces'],
     },
     async (req, reply) => {
-      const dirs = await core.accessor.get(IWorkspaceService).readProjectConfigDirs(req.query.root);
+      const dirs = await core.accessor.get(IProjectService).readProjectConfigDirs(req.query.root);
       reply.send(okEnvelope({ additional_dirs: dirs }, req.id));
     },
   );
@@ -429,7 +412,7 @@ function resolveAdditionalDirPath(core: Scope, root: string, input: string): str
       : trimmed.startsWith('~/')
         ? join(osHomeDir, trimmed.slice(2))
         : trimmed;
-  return isAbsolute(expanded) ? normalize(expanded) : resolve(root, expanded);
+  return normalizeDir(isAbsolute(expanded) ? normalize(expanded) : resolve(root, expanded));
 }
 
 async function normalizeAdditionalDirsInput(
@@ -470,26 +453,44 @@ async function normalizeAdditionalDirsInput(
   return { dirs };
 }
 
-type TrustReply = { send(payload: unknown): unknown };
+type WorkspaceReply = { send(payload: unknown): unknown };
+
+async function findWorkspace(
+  core: Scope,
+  workspaceId: string,
+  requestId: string,
+  reply: WorkspaceReply,
+): Promise<Project | undefined> {
+  const ws = await core.accessor.get(IProjectService).get(workspaceId);
+  if (ws === undefined) {
+    reply.send(
+      errEnvelope(ErrorCode.WORKSPACE_NOT_FOUND, `workspace ${workspaceId} does not exist`, requestId),
+    );
+  }
+  return ws;
+}
 
 async function resolveTrust(
   core: Scope,
   workspaceId: string,
   requestId: string,
-  reply: TrustReply,
-): Promise<IWorkspaceTrust | undefined> {
-  const ws = await core.accessor.get(IWorkspaceService).get(workspaceId);
-  if (ws === undefined) {
-    reply.send(
-      errEnvelope(ErrorCode.WORKSPACE_NOT_FOUND, `workspace ${workspaceId} does not exist`, requestId),
-    );
-    return undefined;
-  }
-  return core.accessor.get(IWorkspaceTrustStore).forRoots([ws.root, ...ws.additionalDirs]);
+  reply: WorkspaceReply,
+): Promise<IProjectTrust | undefined> {
+  const ws = await findWorkspace(core, workspaceId, requestId, reply);
+  return ws === undefined ? undefined : core.accessor.get(IProjectTrustStore).forProject(ws);
 }
 
-export async function toWireWorkspace(core: Scope, ws: Workspace): Promise<WorkspaceWire> {
-  const sessionCount = await core.accessor.get(IWorkspaceSessions).count(ws.id);
+export async function toWireWorkspace(
+  core: Scope,
+  ws: Project,
+  clientKind: VisibilityClientKind | undefined = visibilityClientKind(core.accessor.get(IBootstrapService).clientKind),
+): Promise<WorkspaceWire> {
+  const workspaceIds = await core.accessor.get(IProjectAliases).resolveAliasIds(ws.id);
+  const sessionCount = await core.accessor.get(ISessionIndex).count({
+    workspaceIds,
+    includeArchived: true,
+    visibility: clientKind,
+  });
   return {
     id: ws.id,
     root: ws.root,
@@ -499,11 +500,13 @@ export async function toWireWorkspace(core: Scope, ws: Workspace): Promise<Works
     created_at: new Date(ws.createdAt).toISOString(),
     last_opened_at: new Date(ws.lastOpenedAt).toISOString(),
     session_count: sessionCount,
+    client_kind: ws.clientKind,
+    visibility: ws.visibility === undefined ? undefined : [...ws.visibility],
   };
 }
 
 function buildDuplicateDirEnvelope(index: number, dir: string, requestId: string) {
-  const directory = resolve(dir);
+  const directory = normalizeDir(resolve(dir));
   return errEnvelope(
     ErrorCode.WORKSPACE_DUPLICATE_DIR,
     `Duplicate source folder: ${directory}`,

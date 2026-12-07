@@ -9,7 +9,20 @@ export {
   type TomlValue,
 } from '#/fixtures/config';
 export { CLI_BUILD_ENV, KIMI_SERVICE_URL, kimiCliBuild, kimiCliCommand, kimiCliEnv, kimiServiceStubs, type KimiCliBuild } from '#/fixtures/cli';
-export { isolateProcessEnv, TEST_ENV_DEFAULTS, testEnv, type TestEnvOptions } from '#/fixtures/env';
+export { isolateProcessEnv, TEST_ENV_DEFAULTS, testEnv, UNIT_TEST_SWITCHES, type TestEnvOptions } from '#/fixtures/env';
+export {
+  bashPathOf,
+  createGitRepository,
+  createGitRepositoryTemplate,
+  createGitWorktree,
+  gitOutput,
+  runGit,
+  startHangingGitRemote,
+  type GitRepositoryOptions,
+  type GitRepositoryTemplate,
+  type GitWorktreeLayout,
+  type HangingGitRemote,
+} from '#/fixtures/git';
 export {
   describeDifferences,
   expectGolden,
@@ -20,7 +33,35 @@ export {
   type GoldenOptions,
   type JsonDifference,
 } from '#/fixtures/golden';
-export { createTestHome, osHomeEnv, removeDirectory, type TestHome } from '#/fixtures/home';
+export { createTestHome, osHomeEnv, PRODUCT_RECORD_MAX_BYTES, productRecords, removeDirectory, UNUSUAL_PATH_PART, type ProductRecord, type TestHome } from '#/fixtures/home';
+export {
+  FAKE_MCP_SERVER,
+  fakeMcpServer,
+  fakeMcpServerName,
+  readMcpCalls,
+  readMcpLeftChildren,
+  readMcpStarts,
+  writeMcpConfig,
+  type FakeMcpCatalog,
+  type FakeMcpExit,
+  type FakeMcpProcessTool,
+  type FakeMcpReply,
+  type FakeMcpServerOptions,
+  type FakeMcpStart,
+  type FakeMcpText,
+  type FakeMcpTool,
+  type McpCall,
+  type McpConfigEntry,
+  type McpRemoteServerEntry,
+  type McpServerEntry,
+} from '#/fixtures/mcp';
+export {
+  startFakeMcpHttpServer,
+  type FakeMcpHttpRequest,
+  type FakeMcpHttpResponse,
+  type FakeMcpHttpServer,
+  type FakeMcpHttpServerOptions,
+} from '#/fixtures/mcp-http';
 export { BROKEN_DATA_URLS, dataUrl, mp4Header, ONE_PIXEL_PNG_BASE64, solidPng } from '#/fixtures/media';
 export {
   installNetworkGuard,
@@ -40,7 +81,7 @@ export {
   type StartTestProcessOptions,
 } from '#/fixtures/process';
 export { repoPath } from '#/fixtures/repo';
-export { createNormalizer, FIXED_TIME, normalize, type NormalizeOptions, type Normalizer } from '#/fixtures/normalize';
+export { createNormalizer, FIXED_TIME, normalize, slashPathOf, type NormalizeOptions, type Normalizer } from '#/fixtures/normalize';
 export { contentDigest, directoryChanges, snapshotDirectory, type DirectoryChange, type DirectorySnapshot } from '#/fixtures/snapshot';
 export { TIMEOUTS } from '#/fixtures/timeouts';
 export {
@@ -55,3 +96,4 @@ export {
   type Subscribe,
   type UntilOptions,
 } from '#/fixtures/wait';
+export { zipArchive, type ZipEntries } from '#/fixtures/zip';

@@ -9,21 +9,10 @@ import type {
   KimiWebApi,
   PromptSubmission,
 } from '@moonshot-ai/app-core/api';
-import { resetKimiClientDeps, setKimiClientDeps as installKimiClientDeps, type KimiClientDeps } from '../src/client/deps';
+import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
+import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { agentState } from './agentFrames';
-
-function setKimiClientDeps(deps: KimiClientDeps): void {
-  installKimiClientDeps({
-    ...deps,
-    api: () => {
-      const api = deps.api();
-      if (api.getWorkspaceTrust === undefined) {
-        Object.assign(api, { getWorkspaceTrust: vi.fn(async () => ({ trusted: true })) });
-      }
-      return api;
-    },
-  });
-}
 
 function listedOf(s: AppSession): AppSession {
   return {
@@ -39,10 +28,12 @@ const clientApiMock: Record<string, unknown> = {};
 
 beforeEach(() => {
   clientApiMock.getWorkspaceTrust = vi.fn(async () => ({ trusted: true }));
-  setKimiClientDeps({ api: () => clientApiMock as unknown as KimiWebApi, t: (key) => key });
+  initClientApi(createFakeKimiWebApi(clientApiMock as unknown as KimiWebApi));
+  setKimiClientDeps({ t: (key) => key });
 });
 
 afterEach(() => {
+  resetClientApi();
   resetKimiClientDeps();
 });
 
@@ -105,6 +96,8 @@ describe('useKimiWebClient session work reconnect baseline', () => {
     async () => {
     vi.stubGlobal('WebSocket', class {});
     vi.resetModules();
+    const { initClientApi: initFreshClientApi } = await import('../src/client/api');
+    initFreshClientApi(createFakeKimiWebApi(clientApiMock as unknown as KimiWebApi));
 
     const stale = session('stale', true, true);
     const liveWork = session('live-work', false, false);
@@ -465,13 +458,14 @@ describe('useKimiWebClient session work reconnect baseline', () => {
       vi.useRealTimers();
     } finally {
       connection.close();
-      vi.unstubAllGlobals();
     }
   });
 
   it("keeps a side-chat agent pending approval across main transcript frames", async () => {
     vi.stubGlobal('WebSocket', class {});
     vi.resetModules();
+    const { initClientApi: initFreshClientApi } = await import('../src/client/api');
+    initFreshClientApi(createFakeKimiWebApi(clientApiMock as unknown as KimiWebApi));
 
     const target = session('side-approval', false, false);
     let handlers: KimiEventHandlers | undefined;
@@ -593,13 +587,14 @@ describe('useKimiWebClient session work reconnect baseline', () => {
       );
     } finally {
       connection.close();
-      vi.unstubAllGlobals();
     }
   });
 
   it('shows the pending swarm pick while its profile write is in flight', async () => {
     vi.stubGlobal('WebSocket', class {});
     vi.resetModules();
+    const { initClientApi: initFreshClientApi } = await import('../src/client/api');
+    initFreshClientApi(createFakeKimiWebApi(clientApiMock as unknown as KimiWebApi));
 
     const target = session('swarm-target', false, false);
     let handlers: KimiEventHandlers | undefined;
@@ -681,13 +676,14 @@ describe('useKimiWebClient session work reconnect baseline', () => {
       await vi.waitFor(() => expect(client.swarmMode.value).toBe(true));
     } finally {
       connection.close();
-      vi.unstubAllGlobals();
     }
   });
 
   it('keeps session interactions in step with interaction events and notifies each interaction once', async () => {
     vi.stubGlobal('WebSocket', class {});
     vi.resetModules();
+    const { initClientApi: initFreshClientApi } = await import('../src/client/api');
+    initFreshClientApi(createFakeKimiWebApi(clientApiMock as unknown as KimiWebApi));
 
     const target = session('interaction-events', false, false);
     let handlers: KimiEventHandlers | undefined;
@@ -818,13 +814,14 @@ describe('useKimiWebClient session work reconnect baseline', () => {
       );
     } finally {
       connection.close();
-      vi.unstubAllGlobals();
     }
   });
 
   it('settles a cancelled task row from its task event', async () => {
     vi.stubGlobal('WebSocket', class {});
     vi.resetModules();
+    const { initClientApi: initFreshClientApi } = await import('../src/client/api');
+    initFreshClientApi(createFakeKimiWebApi(clientApiMock as unknown as KimiWebApi));
 
     const target = session('skew-target', false, false);
     let handlers: KimiEventHandlers | undefined;
@@ -921,7 +918,6 @@ describe('useKimiWebClient session work reconnect baseline', () => {
       await vi.waitFor(() => expect(statusOf()).toBe('cancelled'));
     } finally {
       connection.close();
-      vi.unstubAllGlobals();
     }
   });
 
@@ -931,6 +927,8 @@ describe('useKimiWebClient session work reconnect baseline', () => {
   ])('notifies for a live sub-agent question in %s session', async (_, selected) => {
     vi.stubGlobal('WebSocket', class {});
     vi.resetModules();
+    const { initClientApi: initFreshClientApi } = await import('../src/client/api');
+    initFreshClientApi(createFakeKimiWebApi(clientApiMock as unknown as KimiWebApi));
 
     const target = session('aux-notify', false, false);
     let handlers: KimiEventHandlers | undefined;
@@ -1021,13 +1019,14 @@ describe('useKimiWebClient session work reconnect baseline', () => {
       );
     } finally {
       connection.close();
-      vi.unstubAllGlobals();
     }
   });
 
   it('drops a side chat’s pending approval when the side chat closes and keeps it out after a re-seed', async () => {
     vi.stubGlobal('WebSocket', class {});
     vi.resetModules();
+    const { initClientApi: initFreshClientApi } = await import('../src/client/api');
+    initFreshClientApi(createFakeKimiWebApi(clientApiMock as unknown as KimiWebApi));
 
     const target = session('btw-notify', false, false);
     let handlers: KimiEventHandlers | undefined;
@@ -1129,7 +1128,6 @@ describe('useKimiWebClient session work reconnect baseline', () => {
       await vi.waitFor(() => expect(approvalIds()).toEqual(['inter-main-1']));
     } finally {
       connection.close();
-      vi.unstubAllGlobals();
     }
   });
 
@@ -1145,6 +1143,8 @@ describe('useKimiWebClient session work reconnect baseline', () => {
       setItem: (key: string, value: string) => { storageData.set(key, String(value)); },
     });
     vi.resetModules();
+    const { initClientApi: initFreshClientApi } = await import('../src/client/api');
+    initFreshClientApi(createFakeKimiWebApi(clientApiMock as unknown as KimiWebApi));
 
     const target = session('tower-persist', false, false);
     let handlers: KimiEventHandlers | undefined;
@@ -1233,13 +1233,14 @@ describe('useKimiWebClient session work reconnect baseline', () => {
       expect(JSON.parse(storageData.get(STORAGE_KEYS.towerMode) ?? '{}')).toEqual({});
     } finally {
       connection.close();
-      vi.unstubAllGlobals();
     }
   });
 
   it('does not mark a session unread when a post-baseline bump meets a terminal last turn', async () => {
     vi.stubGlobal('WebSocket', class {});
     vi.resetModules();
+    const { initClientApi: initFreshClientApi } = await import('../src/client/api');
+    initFreshClientApi(createFakeKimiWebApi(clientApiMock as unknown as KimiWebApi));
 
     const oldSession = session('baseline-terminal-bump-old', false, false);
     const freshSession = session('baseline-terminal-bump-fresh', false, false);
@@ -1323,7 +1324,6 @@ describe('useKimiWebClient session work reconnect baseline', () => {
       expect(notifySpy).not.toHaveBeenCalled();
     } finally {
       connection.close();
-      vi.unstubAllGlobals();
     }
   });
 

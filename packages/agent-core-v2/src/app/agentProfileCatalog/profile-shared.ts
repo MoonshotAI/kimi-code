@@ -8,6 +8,7 @@ import {
   type SystemPromptRenderResult,
 } from './agentProfileCatalog';
 import { BUILTIN_AGENT_PROFILE_SOURCE_ID } from './builtinAgentProfileLoader';
+import { renderOrganizationInstructions } from './organizationInstructions';
 
 import SYSTEM_PROMPT_TEMPLATE from './system.md?raw';
 import CODING_SECTION from './coding.md?raw';
@@ -125,8 +126,15 @@ export function renderAgentProfilePrompt(
   context: AgentProfileContext,
 ): SystemPromptRenderResult {
   const rendered = profile.renderSystemPrompt(context);
-  if (context.notifyUserActive !== true || rendered.text.includes(NOTIFY_USER_GUIDANCE)) return rendered;
-  return { ...rendered, text: `${rendered.text}\n\n${NOTIFY_USER_GUIDANCE}` };
+  const organization = renderOrganizationInstructions(context.organizationInstructions);
+  let text = rendered.text;
+  if (organization.length > 0 && !text.includes(organization)) {
+    text = `${organization}\n\n${text}`;
+  }
+  if (context.notifyUserActive === true && !text.includes(NOTIFY_USER_GUIDANCE)) {
+    text = `${text}\n\n${NOTIFY_USER_GUIDANCE}`;
+  }
+  return text === rendered.text ? rendered : { ...rendered, text };
 }
 
 const ADDITIONAL_DIRS_SECTION_PROSE =
@@ -157,6 +165,9 @@ export function systemPromptVars(
   const skills = context.skills ?? '';
   const pluginSections = context.pluginSections ?? '';
   const additionalDirsInfo = context.additionalDirsInfo ?? '';
+  const organizationInstructions = renderOrganizationInstructions(
+    context.organizationInstructions,
+  );
   const agentsMd = context.agentsMd ?? '';
   const todoListGuidance = context.todoListActive === true ? `${TODO_LIST_GUIDANCE}\n\n` : '';
   const deliveringWorkSection =
@@ -195,6 +206,8 @@ export function systemPromptVars(
       additionalDirsInfo.length > 0
         ? `\n\n## Additional Directories\n\n${ADDITIONAL_DIRS_SECTION_PROSE}\n\n${additionalDirsInfo}\n\n`
         : '',
+    organization_section:
+      organizationInstructions.length > 0 ? `${organizationInstructions}\n\n` : '',
     skills,
     skills_section:
       skills.length > 0

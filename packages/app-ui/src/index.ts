@@ -20,6 +20,7 @@ export { default as Kbd } from './components/ui/Kbd.vue';
 export { default as Link } from './components/ui/Link.vue';
 export { default as Menu } from './components/ui/Menu.vue';
 export { default as MenuItem } from './components/ui/MenuItem.vue';
+export { default as MenuSearch } from './components/ui/MenuSearch.vue';
 export { default as PanelHeader } from './components/ui/PanelHeader.vue';
 export { default as Pill } from './components/ui/Pill.vue';
 export { default as RadioCardGroup } from './components/ui/RadioCardGroup.vue';
@@ -45,8 +46,16 @@ export {
   trackMenuSurface,
 } from './composables/menuStack';
 export { ensurePointerTracking, isSyntheticPointerMove } from './composables/pointerMovement';
+export { installImeCompositionLatch, isImeKeyEvent } from './composables/imeComposition';
 export { useImeComposition } from './composables/useImeComposition';
-export { IconResolverKey, SIZE_PX, type IconSize } from './icons';
+export {
+  dragOverlayScrollbarThumb,
+  overlayScrollbarThumb,
+  useOverlayScrollbar,
+  type OverlayScrollbarThumb,
+  type UseOverlayScrollbar,
+} from './composables/useOverlayScrollbar';
+export { IconResolverKey, SIZE_PX, type IconSize } from './iconResolver';
 
 export { default as MetricBadge } from './components/ui/MetricBadge.vue';
-export { menuNavigationIndex } from './composables/menuNavigation';
+export { focusMenuContainerItem, menuNavigationIndex } from './composables/menuNavigation';

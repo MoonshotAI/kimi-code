@@ -92,6 +92,7 @@ const DEFAULT_STARTUP_TIMEOUT_MS = 30_000;
 const DEFAULT_RECONNECT_INITIAL_DELAY_MS = 5_000;
 const DEFAULT_RECONNECT_MAX_DELAY_MS = 300_000;
 const MAX_FAILURE_STREAK = 31;
+const STABLE_CONNECTION_MS = 60_000;
 
 type RuntimeMcpClient = StdioMcpClient | HttpMcpClient | SseMcpClient;
 const defaultLog: Logger = {
@@ -142,6 +143,13 @@ type McpEntryEvent =
       readonly attemptId: number;
       readonly error: unknown;
       readonly client?: RuntimeMcpClient;
+    }
+  | {
+      readonly type: 'toolsChanged';
+      readonly client: RuntimeMcpClient;
+      readonly tools: readonly Tool[];
+      readonly rawTools: readonly MCPToolDefinition[];
+      readonly enabledNames: ReadonlySet<string>;
     }
   | { readonly type: 'probeSucceeded'; readonly attemptId: number; readonly client: RuntimeMcpClient }
   | {
@@ -227,7 +235,7 @@ export class McpConnectionManager implements McpConnectionView {
   }
 
   private resolveDeferred(config: McpServerConfig): boolean {
-    return config.deferred ?? this.options.resolveDefaults?.().defaultDeferred ?? false;
+    return config.deferred ?? this.options.resolveDefaults?.().defaultDeferred ?? true;
   }
 
   resolved(
@@ -490,11 +498,13 @@ export class McpConnectionManager implements McpConnectionView {
   }
 
   private transition(entry: InternalEntry, event: McpEntryEvent): void {
+    if (this.connectionProvedStable(entry)) entry.failureStreak = 0;
     const plan = this.planTransition(entry, event);
     if (plan === undefined) return;
     const automaticRetry = entry.state === 'connecting' && entry.failureStreak > 0;
     const before = toPublicEntry(entry);
-    const fromFamily = entry.state === 'connected' || entry.state === 'probing';
+    const previousState = entry.state;
+    const fromFamily = previousState === 'connected' || previousState === 'probing';
     const toFamily = plan.target === 'connected' || plan.target === 'probing';
     if (!(fromFamily && toFamily)) entry.attemptId += 1;
     if (fromFamily && !toFamily) {
@@ -518,6 +528,9 @@ export class McpConnectionManager implements McpConnectionView {
       entry.enabledNames = undefined;
       entry.connectedAt = undefined;
     }
+    if (plan.tools !== undefined) entry.tools = plan.tools;
+    if (plan.rawTools !== undefined) entry.rawTools = plan.rawTools;
+    if (plan.enabledNames !== undefined) entry.enabledNames = plan.enabledNames;
     entry.error = undefined;
     entry.nextRetryAt = undefined;
     if (plan.target !== 'connecting') entry.attemptPromise = undefined;
@@ -534,18 +547,14 @@ export class McpConnectionManager implements McpConnectionView {
       }
       case 'connected': {
         if (plan.client !== undefined) {
-          entry.tools = plan.tools;
-          entry.rawTools = plan.rawTools;
-          entry.enabledNames = plan.enabledNames;
-          entry.connectedAt = this.oauthService?.now() ?? Date.now();
-          entry.failureStreak = 0;
+          entry.connectedAt = this.now();
           this.attachSessionEvidence(entry, plan.client, entry.attemptId);
         }
         break;
       }
       case 'probing': {
         const client = entry.client;
-        if (client !== undefined) {
+        if (client !== undefined && previousState !== 'probing') {
           const attemptId = entry.attemptId;
           const reason = plan.weakReason ?? {};
           void this.enqueueOperation(entry.name, () => this.runProbe(entry, client, attemptId, reason));
@@ -618,10 +627,20 @@ export class McpConnectionManager implements McpConnectionView {
           if (event.client !== undefined) this.closeForLifecycle(entry, event.client);
           return undefined;
         }
-        const target = this.failureTarget(classifyStartupFailure(event.error));
+        const target = this.failureTarget(entry, classifyStartupFailure(event.error));
         if (target === 'needsAuth') return { target, error: needsAuthHint(entry.name) };
         return { target, error: formatStartupError(event.error, event.client) };
       }
+      case 'toolsChanged':
+        if (from !== 'connected' && from !== 'probing') return undefined;
+        if (entry.client !== event.client) return undefined;
+        return {
+          target: from,
+          tools: event.tools,
+          rawTools: event.rawTools,
+          enabledNames: event.enabledNames,
+          forceEmit: true,
+        };
       case 'probeSucceeded':
         if (from !== 'probing') return undefined;
         if (!this.isCurrent(entry, event.attemptId)) return undefined;
@@ -658,14 +677,24 @@ export class McpConnectionManager implements McpConnectionView {
     }
   }
 
-  private failureTarget(kind: McpFailureKind): 'failed' | 'needsAuth' | 'retryWaiting' {
+  private failureTarget(entry: InternalEntry, kind: McpFailureKind): 'failed' | 'needsAuth' | 'retryWaiting' {
     if (kind === 'config' || kind === 'protocol' || kind === 'auth-static') return 'failed';
     if (kind === 'auth-oauth' && this.oauthService !== undefined) return 'needsAuth';
+    if (entry.config.transport === 'stdio' && entry.failureStreak === 0) return 'failed';
     return this.retryOrFailed();
   }
 
   private retryOrFailed(): 'retryWaiting' | 'failed' {
     return this.options.reconnectRetryEnabled === true ? 'retryWaiting' : 'failed';
+  }
+
+  private connectionProvedStable(entry: InternalEntry): boolean {
+    if (entry.state !== 'connected' && entry.state !== 'probing') return false;
+    return entry.connectedAt !== undefined && this.now() - entry.connectedAt >= STABLE_CONNECTION_MS;
+  }
+
+  private now(): number {
+    return this.oauthService?.now() ?? Date.now();
   }
 
   private nextRetryDelayMs(streak: number): number {
@@ -709,6 +738,7 @@ export class McpConnectionManager implements McpConnectionView {
         return;
       }
       entry.attemptClient = startupClient;
+      this.attachToolsChanged(entry, startupClient);
       const discovered = await withTimeout(
         this.connectAndDiscoverTools(startupClient, entry.config),
         timeoutMs,
@@ -740,6 +770,47 @@ export class McpConnectionManager implements McpConnectionView {
       if (entry.client !== client) return;
       this.transition(entry, { type: 'sessionEvidence', evidence });
     });
+  }
+
+  private attachToolsChanged(entry: InternalEntry, client: RuntimeMcpClient): void {
+    const refresh = { scheduled: false, dirty: false };
+    const requestRefresh = (): void => {
+      if (this.entries.get(entry.name) !== entry) return;
+      if (entry.client !== client && entry.attemptClient !== client) return;
+      if (refresh.scheduled) {
+        refresh.dirty = true;
+        return;
+      }
+      refresh.scheduled = true;
+      void this.enqueueOperation(entry.name, async () => {
+        try {
+          if (this.entries.get(entry.name) !== entry) return;
+          if (entry.client !== client) return;
+          const discovered = await this.discoverTools(client, entry.config);
+          if (this.entries.get(entry.name) !== entry) return;
+          if (entry.client !== client) return;
+          this.transition(entry, {
+            type: 'toolsChanged',
+            client,
+            tools: discovered.tools,
+            rawTools: discovered.rawTools,
+            enabledNames: computeEnabledNames(entry.config, discovered.tools),
+          });
+        } catch (error) {
+          this.log.warn('mcp tool refresh failed', {
+            server: entry.name,
+            reason: error instanceof Error ? error.message : String(error),
+          });
+        } finally {
+          refresh.scheduled = false;
+          if (refresh.dirty) {
+            refresh.dirty = false;
+            requestRefresh();
+          }
+        }
+      });
+    };
+    client.onToolsChanged(requestRefresh);
   }
 
   private async runProbe(
@@ -863,6 +934,13 @@ export class McpConnectionManager implements McpConnectionView {
     config: McpServerConfig,
   ): Promise<{ tools: Tool[]; rawTools: MCPToolDefinition[] }> {
     await client.connect();
+    return this.discoverTools(client, config);
+  }
+
+  private async discoverTools(
+    client: RuntimeMcpClient,
+    config: McpServerConfig,
+  ): Promise<{ tools: Tool[]; rawTools: MCPToolDefinition[] }> {
     let mcpTools: MCPToolDefinition[];
     try {
       mcpTools = await client.listTools();

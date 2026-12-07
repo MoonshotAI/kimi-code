@@ -123,7 +123,6 @@ afterEach(() => {
     Object.defineProperty(process, 'platform', originalPlatformDescriptor);
   }
   vi.restoreAllMocks();
-  vi.unstubAllEnvs();
   vi.clearAllMocks();
 });
 

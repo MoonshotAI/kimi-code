@@ -1,5 +1,5 @@
 import { createDecorator } from "#/_base/di/instantiation";
-import type { ApprovalResponse } from "#/agent/interaction/approval";
+import type { ApprovalResponse } from "#/features/interaction/approval";
 
 export interface PermissionApprovalResultRecord {
   readonly turnId: number;
@@ -12,13 +12,19 @@ export interface PermissionApprovalResultRecord {
 
 export type PermissionRuleDecision = 'allow' | 'deny' | 'ask';
 
-export type PermissionRuleScope = 'turn-override' | 'session-runtime' | 'project' | 'user';
+export type ConfiguredPermissionRuleScope = 'turn-override' | 'session-runtime' | 'project' | 'user';
 
-export interface PermissionRule {
+export type PermissionRuleScope = 'managed' | ConfiguredPermissionRuleScope;
+
+export interface ConfiguredPermissionRule {
   readonly decision: PermissionRuleDecision;
-  readonly scope: PermissionRuleScope;
+  readonly scope: ConfiguredPermissionRuleScope;
   readonly pattern: string;
   readonly reason?: string;
+}
+
+export interface PermissionRule extends Omit<ConfiguredPermissionRule, 'scope'> {
+  readonly scope: PermissionRuleScope;
 }
 
 export interface IAgentPermissionRulesService {

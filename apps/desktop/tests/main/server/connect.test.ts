@@ -118,7 +118,9 @@ function fakeHandle(origin = 'http://127.0.0.1:54321'): DesktopServerHandle {
   return {
     origin,
     port: Number(origin.split(':').at(-1)),
+    recoverHosts: vi.fn(),
     shutdownTelemetry: vi.fn().mockResolvedValue(undefined),
+    killChildProcessesSync: vi.fn(),
     close: vi.fn().mockResolvedValue(undefined),
   };
 }
@@ -135,8 +137,8 @@ beforeEach(() => {
   mocks.stat.mockResolvedValue({ isFile: () => true });
   mocks.dataUrl.mockReset();
   mocks.dataUrl.mockReturnValue('error-url');
-  delete process.env['KIMI_SERVER_URL'];
-  delete process.env['KIMI_RENDERER_DEV_URL'];
+  vi.stubEnv('KIMI_SERVER_URL', undefined);
+  vi.stubEnv('KIMI_RENDERER_DEV_URL', undefined);
   vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
   vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
 });
@@ -370,6 +372,22 @@ describe('connect', () => {
     expect(win.loadURL).not.toHaveBeenCalled();
   });
 
+  it('kills the child processes of a server whose close is still running', async () => {
+    const { closeServerHandle, connect, killServerChildProcessesSync } = await importConnect();
+    const handle = fakeHandle();
+    vi.mocked(handle.close).mockReturnValue(new Promise<void>(() => {}));
+    mocks.startDesktopServer.mockResolvedValue(handle);
+    await connect(fakeWindow() as unknown as MainWindow);
+
+    killServerChildProcessesSync();
+    expect(handle.killChildProcessesSync).toHaveBeenCalledOnce();
+
+    void closeServerHandle();
+    await vi.waitFor(() => expect(handle.close).toHaveBeenCalledOnce());
+    killServerChildProcessesSync();
+    expect(handle.killChildProcessesSync).toHaveBeenCalledTimes(2);
+  });
+
   it('does not start an embedded server when quit begins during the shell probe', async () => {
     const { closeServerHandle, connect } = await importConnect();
     let resolveProbe!: () => void;
@@ -417,7 +435,7 @@ describe('connect', () => {
 
   it('connects to an external server (KIMI_SERVER_URL) without starting the embedded one', async () => {
     const { connect } = await importConnect();
-    process.env['KIMI_SERVER_URL'] = 'http://127.0.0.1:58627';
+    vi.stubEnv('KIMI_SERVER_URL', 'http://127.0.0.1:58627');
     const win = fakeWindow();
 
     await connect(win as unknown as MainWindow);
@@ -432,7 +450,7 @@ describe('connect', () => {
 
   it('awaits the probe before reading the external server token', async () => {
     const { connect } = await importConnect();
-    process.env['KIMI_SERVER_URL'] = 'http://127.0.0.1:58627';
+    vi.stubEnv('KIMI_SERVER_URL', 'http://127.0.0.1:58627');
     mocks.readFileSync.mockReturnValue('tok\n');
 
     await connect(fakeWindow() as unknown as MainWindow);
@@ -486,7 +504,7 @@ describe('connect', () => {
 
   it('does not track a renderer result in external-server mode', async () => {
     const { connect } = await importConnect();
-    process.env['KIMI_SERVER_URL'] = 'http://127.0.0.1:58627';
+    vi.stubEnv('KIMI_SERVER_URL', 'http://127.0.0.1:58627');
     const win = fakeWindow();
 
     await connect(win as unknown as MainWindow);
@@ -699,5 +717,22 @@ describe('startup_connect_result', () => {
       'startup_failure_screen_shown',
       expect.anything(),
     );
+  });
+
+  it('forwards recoverServerHosts only while an embedded server handle is active', async () => {
+    const { connect, closeServerHandle, recoverServerHosts } = await importConnect();
+    const recoverHosts = vi.fn();
+    mocks.startDesktopServer.mockResolvedValue({ ...fakeHandle(), recoverHosts });
+
+    recoverServerHosts();
+    expect(recoverHosts).not.toHaveBeenCalled();
+
+    await connect(fakeWindow() as unknown as MainWindow);
+    recoverServerHosts();
+    expect(recoverHosts).toHaveBeenCalledOnce();
+
+    await closeServerHandle();
+    recoverServerHosts();
+    expect(recoverHosts).toHaveBeenCalledOnce();
   });
 });

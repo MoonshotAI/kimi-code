@@ -6,6 +6,7 @@ import { isSwarmRejection } from '../lib/parseSwarmResult';
 import type {
   CompactionItem,
   ConversationAttachment,
+  ConversationError,
   ConversationItem,
   ConversationMedia,
   ConversationRequestDebug,
@@ -24,7 +25,15 @@ import {
   toolResultText,
   withReadMediaDetails,
 } from './toolCalls';
-import type { ChatTurn, TaskNotification, ToolCall, ToolMedia, TurnAttachment, TurnBlock } from './types';
+import type {
+  ChatTurn,
+  TaskNotification,
+  ToolCall,
+  ToolMedia,
+  TurnAttachment,
+  TurnBlock,
+  TurnCompactionError,
+} from './types';
 import { mcpAuthCardOf } from './mcpAuthCard';
 import { inlineReferencedIndexes } from './userMessageText';
 
@@ -37,6 +46,7 @@ export interface ConversationProjectionOptions {
 
 export interface ConversationProjector {
   (turns: readonly ConversationTurn[], options: ConversationProjectionOptions): ChatTurn[];
+  forget(sessionId: string): void;
 }
 
 interface Segment {
@@ -61,10 +71,34 @@ type ThinkingBlock = Extract<TurnBlock, { kind: 'thinking' }>;
 
 const toolCalls = new WeakMap<ToolCallItem, { readonly sessionId: string; readonly tool: ToolCall }>();
 
+interface LiveThinkingAnchor {
+  readonly daemonStartedAt: string;
+  readonly localStartedAt: string;
+}
+
 export function createConversationProjector(): ConversationProjector {
   let previous = new Map<string, Segment>();
   let previousOut: ChatTurn[] = [];
-  return (turns, options) => {
+  const liveThinkingStarts = new Map<string, Map<string, LiveThinkingAnchor>>();
+  const project = (turns: readonly ConversationTurn[], options: ConversationProjectionOptions): ChatTurn[] => {
+    const previousStarts = liveThinkingStarts.get(options.sessionId);
+    const liveAnchors = new Map<string, LiveThinkingAnchor>();
+    const liveStarts = new Map<string, string>();
+    for (const turn of turns) {
+      for (const item of turn.items) {
+        if (item.type === 'reasoning' && item.status === 'running' && item.text.length > 0) {
+          const prior = previousStarts?.get(item.item_id);
+          const anchor =
+            prior?.daemonStartedAt === item.started_at
+              ? prior
+              : { daemonStartedAt: item.started_at, localStartedAt: new Date().toISOString() };
+          liveAnchors.set(item.item_id, anchor);
+          liveStarts.set(item.item_id, anchor.localStartedAt);
+        }
+      }
+    }
+    if (liveAnchors.size === 0) liveThinkingStarts.delete(options.sessionId);
+    else liveThinkingStarts.set(options.sessionId, liveAnchors);
     const next = new Map<string, Segment>();
     const out: ChatTurn[] = [];
     let numbered = 0;
@@ -78,7 +112,7 @@ export function createConversationProjector(): ConversationProjector {
         sameOptions(cached.options, options) &&
         cached.turns.length === segmentTurns.length &&
         segmentTurns.every((turn, index) => cached.turns[index] === turn);
-      const segment = hit ? cached : { turns: segmentTurns, startNo, options, out: projectTurns(segmentTurns, startNo, options) };
+      const segment = hit ? cached : { turns: segmentTurns, startNo, options, out: projectTurns(segmentTurns, startNo, options, liveStarts) };
       if (!hit) reused = false;
       next.set(segmentTurns[0]!.turn_id, segment);
       for (const turn of segment.out) {
@@ -91,6 +125,10 @@ export function createConversationProjector(): ConversationProjector {
     previousOut = out;
     return out;
   };
+  project.forget = (sessionId: string): void => {
+    liveThinkingStarts.delete(sessionId);
+  };
+  return project;
 }
 
 export function conversationToTurns(
@@ -147,6 +185,7 @@ export function conversationTurnError(turn: ConversationTurn | undefined): AppTu
     retryable: turn.error.retryable,
     statusCode: turn.error.status_code,
     requestId: turn.error.request_id,
+    providerErrorCode: turn.error.provider_error_code,
     endReason: turn.end_reason,
   };
 }
@@ -160,6 +199,7 @@ export function conversationTurnRetry(turn: ConversationTurn | undefined): AppTu
     maxAttempts: retry.max_attempts,
     delayMs: retry.delay_ms,
     errorName: retry.error.name,
+    errorMessage: retry.error.message,
     statusCode: retry.error.status_code,
   };
 }
@@ -196,7 +236,12 @@ function sameOptions(a: ConversationProjectionOptions, b: ConversationProjection
   );
 }
 
-function projectTurns(turns: readonly ConversationTurn[], startNo: number, options: ConversationProjectionOptions): ChatTurn[] {
+function projectTurns(
+  turns: readonly ConversationTurn[],
+  startNo: number,
+  options: ConversationProjectionOptions,
+  liveThinkingStarts: ReadonlyMap<string, string>,
+): ChatTurn[] {
   const out: ChatTurn[] = [];
   let no = startNo;
   let group: AssistantGroup | undefined;
@@ -341,7 +386,7 @@ function projectTurns(turns: readonly ConversationTurn[], startNo: number, optio
           if (item.text.length === 0) break;
           const g = assistantGroup(turn, promptId, item.item_id, item.created_at);
           g.thinkingParts.push(item.text);
-          g.blocks.push({ kind: 'thinking', thinking: item.text, startedAt: item.started_at, durationMs: item.duration_ms, ...streaming(item.status), ...debugOf(item) });
+          g.blocks.push({ kind: 'thinking', thinking: item.text, startedAt: liveThinkingStarts.get(item.item_id) ?? item.started_at, durationMs: item.duration_ms, ...streaming(item.status), ...debugOf(item) });
           if (g.chat.id !== item.item_id) g.chat.endedAt = item.created_at;
           lastAssistant = g;
           break;
@@ -526,7 +571,21 @@ function compactionTurn(item: CompactionItem, no: number): ChatTurn {
     role: 'compaction',
     no,
     text: item.summary ?? '',
-    compaction: { trigger: item.trigger, tokensBefore: item.tokens_before, tokensAfter: item.tokens_after },
+    compaction: {
+      trigger: item.trigger,
+      tokensBefore: item.tokens_before,
+      tokensAfter: item.tokens_after,
+      ...(item.error === undefined ? {} : { error: compactionErrorOf(item.error) }),
+    },
+  };
+}
+
+function compactionErrorOf(error: ConversationError): TurnCompactionError {
+  return {
+    code: error.code,
+    message: error.message,
+    ...(error.status_code === undefined ? {} : { statusCode: error.status_code }),
+    ...(error.request_id === undefined ? {} : { requestId: error.request_id }),
   };
 }
 

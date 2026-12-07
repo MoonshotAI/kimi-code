@@ -1,3 +1,4 @@
+import type { KapFrame } from '@moonshot-ai/testkit/kap';
 import { bash, fakeModelConfig, say, think, withUsage, type FakeProviderType, type ProtocolName } from '@moonshot-ai/testkit/model';
 import { test as base, describe, expect } from 'vitest';
 
@@ -82,5 +83,72 @@ describe.each(PROVIDERS)('the engine reading a $type stream split at random byte
     expect(items.find((item) => item.type === 'tool_call')).toMatchObject({ name: 'Bash', outcome: 'completed' });
     expect(model.requests('main')[1]?.view.messages.find((message) => message.role === 'tool')?.text).toContain('你好，世界🙂');
     expect(items.filter((item) => item.type === 'assistant_message').map((item) => item['text'])).toEqual(['先检查一下。', '完成了 ✅']);
+  });
+});
+
+describe.each(PROVIDERS)('the engine keeping one prompt cache prefix with a $type provider', ({ type }) => {
+  const test = base.extend<ScenarioFixtures>(scenarioFixtures({ provider: type, modelOptions: { checkPromptCache: true, reportCachedTokens: true } }));
+
+  test('extends the previous request on every step and turn and records the cached tokens', async ({ kap, model }) => {
+    model.script(bash(`echo cache-${type}`), say('first answer'), say('second answer'));
+    const session = await kap.createSession();
+
+    await kap.prompt(session.id, 'run it');
+    await kap.waitIdle(session.id);
+    await kap.prompt(session.id, 'run it again');
+    await kap.waitIdle(session.id);
+
+    const main = model.promptCache().filter((entry) => entry.role === 'main');
+    expect(main.map(({ request, baseline, reusedFrom }) => ({ request, baseline, reusedFrom }))).toEqual([
+      { request: main[0]?.request, baseline: undefined, reusedFrom: undefined },
+      { request: main[1]?.request, baseline: main[0]?.request, reusedFrom: main[0]?.request },
+      { request: main[2]?.request, baseline: main[1]?.request, reusedFrom: main[1]?.request },
+    ]);
+    expect(main.map((entry) => entry.break)).toEqual([undefined, undefined, undefined]);
+    const [, second] = await kap.turns(session.id);
+    expect(second?.['steps']).toEqual([expect.objectContaining({ usage: expect.objectContaining({ input_cache_read: main[2]?.reusedTokens }) })]);
+    expect(main[2]?.reusedTokens).toBeGreaterThan(0);
+  });
+});
+
+describe('renaming a provider', () => {
+  test('keeps an open session on its model and answering when the provider is renamed by its display name', async ({ kap, model }) => {
+    const config = fakeModelConfig(model, {
+      type: 'openai',
+      alias: 'alt/model-a',
+      providerAlias: 'alt',
+      modelName: 'model-a',
+      maxContextSize: 128_000,
+      apiKey: 'alt-key',
+    });
+    await kap.writeConfig(config);
+    await kap.restart();
+    model.script(say('before the rename'), say('after the rename'));
+    const session = await kap.createSession({ agentConfig: { model: 'alt/model-a' } });
+    await kap.prompt(session.id, 'first question');
+    await kap.waitIdle(session.id);
+    const socket = await kap.connect();
+    await socket.subscribe(session.id);
+    const isMainAgentFrame = (frame: KapFrame): boolean =>
+      frame.type === 'agent' && frame['session_id'] === session.id && frame['agent_id'] === 'main';
+    await socket.waitFor((frame) => isMainAgentFrame(frame) && frame['model'] === 'alt/model-a');
+
+    const beforeRename = socket.mark();
+    const renamed = await kap.rest.put<{ provider: { id: string; display_name?: string } }>('/api/v1/providers/alt', {
+      type: 'openai',
+      base_url: config.providers!['alt']!.baseUrl!,
+      display_name: '我的网关',
+      models: [{ model: 'model-a', max_context_size: 128_000 }],
+    });
+    expect(renamed.provider).toMatchObject({ id: 'alt', display_name: '我的网关' });
+
+    await kap.prompt(session.id, 'second question');
+    await socket.waitFor((frame) => frame.type === 'turn.ended' && frame['session_id'] === session.id, { after: beforeRename });
+    await kap.waitIdle(session.id);
+    const afterRename = socket.frames.slice(beforeRename).filter(isMainAgentFrame);
+    expect(afterRename.filter((frame) => frame['missing_model'] !== undefined)).toEqual([]);
+    expect((await kap.turns(session.id)).map((turn) => turn['outcome'])).toEqual(['completed', 'completed']);
+    expect(model.requests('main').at(-1)).toMatchObject({ authorization: 'Bearer alt-key', view: { model: 'model-a' } });
+    await socket.close();
   });
 });

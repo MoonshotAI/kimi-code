@@ -5,6 +5,7 @@ import type { FsEntry } from '@moonshot-ai/app-core/api';
 import type { FileItem } from '@moonshot-ai/app-core/client';
 import { fileTypeIcon, pathDirname } from '@moonshot-ai/app-core/lib';
 import { filesStore } from '@moonshot-ai/app-client/stores';
+import { useWorkspaceFiles } from '@moonshot-ai/app-client/composables';
 import { Button, Icon, IconButton, Input, MenuItem, ScrollArea, Spinner } from '@moonshot-ai/app-ui';
 import FileTree from './FileTree.vue';
 import { openFileContextMenu } from './chat/fileContextMenu';
@@ -24,6 +25,7 @@ const emit = defineEmits<{
 }>();
 
 const store = filesStore();
+const { loadFileTreeChildren, toggleFileTreeDir, refreshFileTree, searchFiles } = useWorkspaceFiles();
 
 const NO_EXPANDED: Record<string, boolean> = {};
 
@@ -68,32 +70,32 @@ function failedOf(path: string): boolean {
 function ensureRoot(): void {
   const state = store.fileTreeBySession[treeKey.value];
   if (state === undefined || state.children[treeBase.value] === undefined) {
-    void store.loadFileTreeChildren(treeKey.value, treeBase.value, workspaceScope.value);
+    void loadFileTreeChildren(treeKey.value, treeBase.value, workspaceScope.value);
   }
 }
 
 function refresh(): void {
   if (treeBase.value === '.') {
-    void store.refreshFileTree(treeKey.value, workspaceScope.value);
+    void refreshFileTree(treeKey.value, workspaceScope.value);
     return;
   }
-  void store.refreshFileTree(treeKey.value, workspaceScope.value).then(() => {
+  void refreshFileTree(treeKey.value, workspaceScope.value).then(() => {
     if (treeBase.value !== '.') {
-      void store.loadFileTreeChildren(treeKey.value, treeBase.value, workspaceScope.value);
+      void loadFileTreeChildren(treeKey.value, treeBase.value, workspaceScope.value);
     }
   });
 }
 
 function retryRoot(): void {
-  void store.loadFileTreeChildren(treeKey.value, treeBase.value, workspaceScope.value);
+  void loadFileTreeChildren(treeKey.value, treeBase.value, workspaceScope.value);
 }
 
 function onToggle(path: string): void {
-  void store.toggleFileTreeDir(treeKey.value, toStorePath(path), workspaceScope.value);
+  void toggleFileTreeDir(treeKey.value, toStorePath(path), workspaceScope.value);
 }
 
 function onRetry(path: string): void {
-  void store.loadFileTreeChildren(treeKey.value, toStorePath(path), workspaceScope.value);
+  void loadFileTreeChildren(treeKey.value, toStorePath(path), workspaceScope.value);
 }
 
 function onSelect(path: string): void {
@@ -125,7 +127,7 @@ watch(debouncedQuery, async (value) => {
   const seq = ++searchSeq;
   searching.value = true;
   try {
-    const items = await store.searchFiles(value, { root: treeCwd.value });
+    const items = await searchFiles(value, { root: treeCwd.value });
     if (seq === searchSeq) results.value = items.filter((item) => item.kind !== 'directory');
   } finally {
     if (seq === searchSeq) searching.value = false;
@@ -153,6 +155,13 @@ watch(
   { immediate: true },
 );
 
+watch(
+  () => treeState.value?.children[treeBase.value] === undefined,
+  (missing) => {
+    if (missing) ensureRoot();
+  },
+);
+
 onBeforeUnmount(() => {
   if (debounceTimer !== null) clearTimeout(debounceTimer);
   searchSeq += 1;
@@ -170,7 +179,8 @@ onBeforeUnmount(() => {
         :disabled="anyLoading"
         @click="refresh"
       >
-        <Icon name="refresh" size="md" :class="{ 'fts-spinning': anyLoading }" />
+        <Spinner v-if="anyLoading" size="xs" />
+        <Icon v-else name="refresh" size="md" />
       </IconButton>
     </div>
     <div v-if="rootFailed && !searchActive" class="fts-error">
@@ -262,7 +272,7 @@ onBeforeUnmount(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--muted);
+  color: var(--color-text-faint);
 }
 
 .fts-hint {
@@ -270,17 +280,7 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   padding: var(--space-4) var(--space-2);
-  color: var(--muted);
+  color: var(--color-text-faint);
   font-size: var(--text-xs);
-}
-
-@keyframes fts-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-.fts-spinning {
-  animation: fts-spin 0.7s linear infinite;
 }
 </style>

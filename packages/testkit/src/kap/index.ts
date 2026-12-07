@@ -1,4 +1,4 @@
-export { TestkitError, WaitTimeoutError } from '#/errors';
+export { KapInvariantError, KapRestartCheckError, KapSchemaError, TestkitError, WaitTimeoutError } from '#/errors';
 export {
   KapClient,
   type CreateSessionOptions,
@@ -16,8 +16,11 @@ export {
   type KapHostIdentity,
   type KapLaunchOptions,
   type KapRunningServer,
+  type RestartBreak,
+  type RestartCheckPlan,
   type StartKapOptions,
 } from '#/kap/harness';
+export { verifyKapInvariants, type VerifyKapInvariantsOptions } from '#/kap/invariants';
 export { KapProcess, type KapStopMode, type StartKapProcessOptions } from '#/kap/process';
 export {
   dropFrames,
@@ -39,6 +42,8 @@ export {
   type KapReplayCheckpoint,
   type KapStreamPages,
 } from '#/kap/recording';
-export { KapEnvelopeError, KapRest, type KapRequest, type QueryValue } from '#/kap/rest';
-export { KapCommandError, KapSocket, WS_BEARER_PROTOCOL_PREFIX, type FrameWaitOptions, type SubscribeOptions } from '#/kap/socket';
+export { KapEnvelopeError, KapRest, type KapExchange, type KapExchangeRecorder, type KapRequest, type QueryValue } from '#/kap/rest';
+export { verifyKapRestart } from '#/kap/restart-check';
+export { verifyKapSchemas } from '#/kap/schemas';
+export { KapCommandError, KapSocket, WS_BEARER_PROTOCOL_PREFIX, type FrameWaitOptions, type KapUnsubscription, type SubscribeOptions } from '#/kap/socket';
 export type * from '#/kap/types';

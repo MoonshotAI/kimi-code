@@ -18,9 +18,11 @@ const fakes = vi.hoisted(() => ({
     selectFileTreeRoot: ReturnType<typeof vi.fn>;
   },
   workspaces: null as unknown as {
-    workspaces: Array<{ id: string; root: string; name: string; additionalDirs: string[] }>;
-    mergedWorkspaces: Array<{ id: string; root: string; name: string; additionalDirs: string[] }>;
+    workspaces: Array<{ id: string; root: string; name: string; additionalDirs: string[]; hostId?: string }>;
+    mergedWorkspaces: Array<{ id: string; root: string; name: string; additionalDirs: string[]; hostId?: string }>;
+    activePanelRoots: { root: string; roots: string[] };
   },
+  previewOptions: null as unknown as { client: { getFsHome: (hostId?: string) => Promise<{ home: string; recentRoots: string[] }> } },
   preview: null as unknown as Record<string, unknown> & {
     openFilePreview: ReturnType<typeof vi.fn>;
     closeFilePreview: ReturnType<typeof vi.fn>;
@@ -39,7 +41,10 @@ vi.mock('@moonshot-ai/app-client/stores', () => ({
 
 vi.mock('@moonshot-ai/app-client/contracts', () => ({ track: vi.fn() }));
 vi.mock('@moonshot-ai/app-client/composables', () => ({
-  useFilePreview: () => fakes.preview,
+  useFilePreview: (options: unknown) => {
+    fakes.previewOptions = options as { client: { getFsHome: (hostId?: string) => Promise<{ home: string; recentRoots: string[] }> } };
+    return fakes.preview;
+  },
 }));
 vi.mock('@moonshot-ai/app-ui', () => ({
   EmptyState: { render: () => null },
@@ -59,10 +64,11 @@ vi.mock('../src/FileTreeRootSelect.vue', () => ({
 vi.mock('../src/FileTreeSidebar.vue', () => ({
   default: {
     props: ['sessionId', 'workspaceId', 'cwd', 'root', 'selectedPath'],
-    render(this: { workspaceId?: string; root?: string }) {
+    render(this: { workspaceId?: string; cwd: string; root?: string }) {
       return h('div', {
         class: 'tree-sidebar',
         'data-workspace-id': this.workspaceId,
+        'data-cwd': this.cwd,
         'data-root': this.root,
       });
     },
@@ -103,6 +109,7 @@ beforeEach(() => {
     status: ref({ cwd: '/repo' }),
     turns: ref([]),
     getFileDownloadUrl: vi.fn(),
+    getFsHome: vi.fn(async () => ({ home: '/home/test', recentRoots: [] })),
     readHostFileContent: vi.fn(),
     readFileContent: vi.fn(),
     readWorkspaceFileBlob: vi.fn(),
@@ -124,10 +131,12 @@ beforeEach(() => {
     { id: 'w1', root: '/repo', name: 'A', additionalDirs: ['/extra-a'] },
     { id: 'w2', root: '/repo', name: 'B', additionalDirs: ['/extra-b'] },
   ]);
-  fakes.workspaces = {
+  fakes.workspaces = reactive({
     workspaces: items,
     mergedWorkspaces: items,
-  };
+    activePanelRoots: { root: '/repo', roots: ['/repo', '/extra-a'] },
+  });
+  fakes.previewOptions = null;
   fakes.preview = {
     previewTarget: ref(null),
     previewFile: ref(null),
@@ -174,6 +183,7 @@ describe('FilesPanel draft preview scope', () => {
     fakes.preview.openFilePreview.mockClear();
 
     fakes.client.activeWorkspaceId.value = 'w2';
+    fakes.workspaces.activePanelRoots = { root: '/repo', roots: ['/repo', '/extra-b'] };
     await nextTick();
 
     expect(fakes.preview.closeFilePreview).toHaveBeenCalledOnce();
@@ -184,6 +194,7 @@ describe('FilesPanel draft preview scope', () => {
 
   it('retains the cwd preview key when no workspace ID is available', async () => {
     fakes.client.activeWorkspaceId.value = null;
+    fakes.workspaces.activePanelRoots = { root: '/repo', roots: ['/repo'] };
     previews.set('workspace:/repo', { path: 'legacy.txt' });
 
     await mountPanel();
@@ -207,7 +218,7 @@ describe('FilesPanel draft preview scope', () => {
     await nextTick();
     fakes.preview.closeFilePreview.mockClear();
 
-    fakes.workspaces.mergedWorkspaces[0]!.additionalDirs = [];
+    fakes.workspaces.activePanelRoots = { root: '/repo', roots: ['/repo'] };
     await nextTick();
 
     expect(fakes.preview.closeFilePreview).toHaveBeenCalledOnce();
@@ -226,10 +237,33 @@ describe('FilesPanel draft preview scope', () => {
     expect(sidebar.getAttribute('data-root')).toBe('/extra-a');
   });
 
+  it('queries the home directory on the active workspace host', async () => {
+    fakes.workspaces.mergedWorkspaces[0]!.hostId = 'devbox';
+    await mountPanel();
+
+    await fakes.previewOptions.client.getFsHome();
+
+    expect(fakes.client.getFsHome).toHaveBeenCalledWith('devbox');
+  });
+
   it('does not treat a derived workspace ID as registered', async () => {
     fakes.workspaces.workspaces = [];
     await mountPanel();
 
     expect(host.querySelector<HTMLElement>('.tree-sidebar')!.getAttribute('data-workspace-id')).toBeNull();
+  });
+});
+
+describe('FilesPanel session roots', () => {
+  it('roots the tree at a worktree session working directory instead of the project root', async () => {
+    fakes.client.activeSessionId.value = 's1';
+    fakes.workspaces.activePanelRoots = { root: '/repo-wt', roots: ['/repo-wt', '/extra-a'] };
+
+    await mountPanel();
+
+    const sidebar = host.querySelector<HTMLElement>('.tree-sidebar')!;
+    expect(sidebar.getAttribute('data-cwd')).toBe('/repo-wt');
+    expect(sidebar.getAttribute('data-root')).toBe('/repo-wt');
+    expect(fakes.files.resolveFileTreeRoot).toHaveBeenLastCalledWith('w1', ['/repo-wt', '/extra-a'], '/repo-wt');
   });
 });

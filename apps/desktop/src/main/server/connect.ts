@@ -3,7 +3,7 @@ import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { app } from 'electron';
-import type { MainWindow } from '../window/main-window';
+import type { MainWindow } from '../window/window-registry';
 import { resolveKimiHome } from '@moonshot-ai/kimi-code-sdk';
 import { serverTokenPath } from '@moonshot-ai/kap-server';
 
@@ -23,6 +23,7 @@ import { IPC } from '../ipc/ipc-channels';
 import type { StartupConnectResultEvent } from '../diagnostics/telemetry-events';
 
 let serverHandle: DesktopServerHandle | null = null;
+let closingServerHandle: DesktopServerHandle | null = null;
 let serverInitialization: Promise<DesktopServerHandle | null> | null = null;
 let serverCloseRequested = false;
 let serverClosePromise: Promise<void> | null = null;
@@ -83,6 +84,10 @@ export function embeddedServerOrigin(): string | null {
   return serverHandle?.origin ?? null;
 }
 
+export function recoverServerHosts(): void {
+  serverHandle?.recoverHosts();
+}
+
 export function readServerToken(): string | undefined {
   try {
     const token = readFileSync(serverTokenPath(resolveKimiHome()), 'utf-8').trim();
@@ -100,8 +105,13 @@ export function closeServerHandle(): Promise<void> {
     } catch {}
     const handle = serverHandle;
     serverHandle = null;
+    closingServerHandle = handle;
     await handle?.close();
   })());
+}
+
+export function killServerChildProcessesSync(): void {
+  (serverHandle ?? closingServerHandle)?.killChildProcessesSync();
 }
 
 export function shutdownServerTelemetry(): Promise<void> | null {

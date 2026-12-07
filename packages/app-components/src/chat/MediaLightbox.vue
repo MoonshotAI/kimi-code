@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import AuthMedia from './AuthMedia.vue';
 import { Icon, Menu, MenuItem, Tooltip, openDialogCount } from '@moonshot-ai/app-ui';
 import { openImagePreview, type ImagePreviewHandle } from '@moonshot-ai/app-client/lib';
-import { getKimiWebApi } from '@moonshot-ai/app-client/client';
+import { getClientApi } from '@moonshot-ai/app-client/client';
 import { OpenWithDefaultAppKey, RevealInFolderKey } from '@moonshot-ai/app-client/contracts';
 import { useWarningsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
@@ -124,7 +124,7 @@ async function currentBlob(): Promise<Blob> {
     if (res?.ok) return res.blob();
   }
   if (media.fileId) {
-    const api = getKimiWebApi();
+    const api = getClientApi();
     return media.sessionId ? api.getSessionMediaBlob(media.sessionId, media.fileId) : api.getFileBlob(media.fileId);
   }
   const res = await fetch(media.url);
@@ -270,7 +270,7 @@ function detachMenuListeners(): void {
 onMounted(() => {
   if (isImage.value) {
     previewHandle = openImagePreview({
-      api: getKimiWebApi(),
+      api: getClientApi(),
       images: gallery,
       index: initialIndex,
       thumbImg: props.originImg ?? null,
@@ -355,7 +355,7 @@ onBeforeUnmount(() => {
     <div
       v-if="isImage && menuPos"
       ref="menuBoxRef"
-      class="media-preview-menu"
+      class="ui-menu-floating media-preview-menu"
       :style="menuStyle"
       @keydown="onMenuKeydown"
     >
@@ -407,7 +407,7 @@ onBeforeUnmount(() => {
 .media-lightbox-name {
   max-width: 100%;
   color: var(--color-text-on-scrim);
-  font-size: var(--ui-font-size-xs);
+  font-size: var(--text-xs);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -441,7 +441,6 @@ onBeforeUnmount(() => {
   background: var(--color-surface-sunken);
 }
 .media-preview-menu {
-  position: fixed;
   z-index: var(--z-modal-dropdown);
   -webkit-app-region: no-drag;
 }

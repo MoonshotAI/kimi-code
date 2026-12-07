@@ -117,6 +117,7 @@ export interface ToolExecutionSnapshot<TFields extends object = object, TPrepare
   readonly detached: boolean;
   readonly fields: Readonly<Partial<TFields>>;
   readonly prepared?: TPrepared;
+  readonly result?: ToolResult;
   readonly error?: ToolError;
   readonly stopReason?: string;
   readonly outputError?: string;
@@ -201,7 +202,7 @@ export type ToolExecutionEvent<TFields extends object = object, TPrepared = unkn
 export interface ToolExecutorHook<TContext = unknown, TPrepared = unknown> {
   validating?(
     context: ToolPrepareContext<any, TContext>,
-  ): ToolDecision | void;
+  ): ToolDecision | void | Promise<ToolDecision | void>;
   starting?(
     context: ToolDecisionContext<any, TContext, TPrepared>,
   ): ToolStartingDecision | void | Promise<ToolStartingDecision | void>;

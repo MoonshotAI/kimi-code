@@ -12,7 +12,7 @@ import {
 } from '#/tui/controllers/editor-keyboard';
 import { ImageAttachmentStore } from '#/tui/utils/image-attachment-store';
 import { parseImageMeta } from '#/utils/image/image-mime';
-import { ImageLimits, type KimiHarness } from '@moonshot-ai/kimi-code-sdk';
+import { ImageLimits, type KimiHarness } from '@moonshot-ai/kimi-code-sdk/lite';
 
 const { readClipboardMedia } = vi.hoisted(() => ({ readClipboardMedia: vi.fn() }));
 
@@ -49,7 +49,7 @@ function createPasteHarness(
       activeDialog: null,
       appState: { streamingPhase: 'idle', isCompacting: false },
       footer: { setTransientHint: vi.fn() },
-      ui: { requestRender: vi.fn() },
+      ui: { requestRender: vi.fn(), addInputListener: vi.fn(() => () => {}) },
     },
     session:
       options.sessionDir === undefined

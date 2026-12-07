@@ -27,15 +27,19 @@ import type { Event } from '@moonshot-ai/agent-core-v2/events';
 import type { ToolInputDisplay } from '@moonshot-ai/agent-core-v2/tool/toolInputDisplay';
 import {
   agentContextOf,
+  CoreLoopEvent,
   INTERACTION_TAG_AGENT_ID,
   INTERACTION_TAG_SESSION_ID,
   IAgentLifecycleService,
   IAgentLoopService,
   IEventBus,
   interactions,
+  isMissingConfiguredModelError,
   ISessionTokenCountingService,
   ISessionUsageService,
+  lastUserMessage,
   MAIN_AGENT_ID,
+  subscribeLegacyTurnEvents,
   toDisposable,
   type Event2,
   type IAgentScopeHandle,
@@ -43,6 +47,7 @@ import {
   type Interaction,
   type ISessionScopeHandle,
 } from '@moonshot-ai/agent-core-v2';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 
 import type {
   ApprovalRequest,
@@ -70,7 +75,7 @@ export interface SessionEventSink {
 }
 
 /**
- * The v2 approval payload (`agent-core-v2/src/agent/interaction/approval.ts` —
+ * The v2 approval payload (`agent-core-v2/src/features/interaction/approval.ts` —
  * the package index exports only the service identifier, not the model). A
  * superset of v1's `ApprovalRequest`: the extra id/sessionId fields are
  * stripped when the handler is fed, while agentId remains available.
@@ -86,7 +91,7 @@ interface ApprovalInteractionPayload {
   readonly display: ToolInputDisplay;
 }
 
-/** The v2 question payload (`agent-core-v2/src/agent/interaction/question.ts`). */
+/** The v2 question payload (`agent-core-v2/src/features/interaction/question.ts`). */
 interface QuestionInteractionPayload {
   readonly id?: string;
   readonly turnId?: number;
@@ -104,7 +109,7 @@ interface UserToolInteractionPayload {
 
 export class SessionEventWiring {
   private readonly disposables: IDisposable[] = [];
-  private readonly agentSubscriptions = new Map<string, IDisposable>();
+  private readonly agentSubscriptions = new Map<string, IDisposable[]>();
   /** Pending interactions already handed to the sink (the kernel re-fires the full pending set on every change). */
   private readonly bridgedInteractionIds = new Set<string>();
   private disposed = false;
@@ -147,8 +152,8 @@ export class SessionEventWiring {
     for (const disposable of this.disposables) {
       disposable.dispose();
     }
-    for (const subscription of this.agentSubscriptions.values()) {
-      subscription.dispose();
+    for (const subscriptions of this.agentSubscriptions.values()) {
+      for (const subscription of subscriptions) subscription.dispose();
     }
     this.agentSubscriptions.clear();
   }
@@ -157,22 +162,34 @@ export class SessionEventWiring {
     if (this.disposed || this.agentSubscriptions.has(agent.id)) return;
     const sessionId = this.session.id;
     const agentId = agent.id;
-    this.agentSubscriptions.set(
-      agentId,
-      agent.accessor.get(IEventBus).subscribe((event) => {
+    const bus = agent.accessor.get(IEventBus);
+    const loop = agent.accessor.get(IAgentLoopService) as IAgentLoopService | undefined;
+    this.agentSubscriptions.set(agentId, [
+      subscribeLegacyTurnEvents(bus, {
+        agentId,
+        fallbackMessage: () => (loop === undefined ? undefined : lastUserMessage(loop.rawHistory())),
+        isTurnEnding: () => loop?.snapshot().turn?.ending === true,
+        snapshot: () => loop?.snapshot(),
+        onEvent: (event) => {
+          const translated = translateDomainEvent(event, sessionId, agentId);
+          if (translated !== undefined) this.sink.receiveEvent(translated);
+        },
+      }),
+      bus.subscribe((event) => {
+        if (event instanceof CoreLoopEvent || event.type === CoreLoopEvent.type) return;
         const enriched =
           event.type === 'agent.status.updated' ? withStatusSnapshot(agent, event) : event;
         const translated = translateDomainEvent(enriched, sessionId, agentId);
         if (translated !== undefined) this.sink.receiveEvent(translated);
       }),
-    );
+    ]);
   }
 
   private detachAgent(agentId: string): void {
-    const subscription = this.agentSubscriptions.get(agentId);
-    if (subscription === undefined) return;
+    const subscriptions = this.agentSubscriptions.get(agentId);
+    if (subscriptions === undefined) return;
     this.agentSubscriptions.delete(agentId);
-    subscription.dispose();
+    for (const subscription of subscriptions) subscription.dispose();
   }
 
   private bridgeNewPendingInteractions(): void {
@@ -286,20 +303,44 @@ function withStatusSnapshot(agent: IAgentScopeHandle, event: Event2<any>): Event
   }
   const context = agentContextOf(agent);
   const contextTokens = tokenCounting.statusSize(context);
-  const model = profile.getModel() === '' ? undefined : profile.resolveModelContext().model;
-  const maxContextTokens = model?.maxInputSize ?? model?.maxContextSize;
+  const { modelAlias, maxContextTokens } = readStatusModelContext(agent);
   const contextUsage =
-    Number.isFinite(contextTokens) &&
-    maxContextTokens !== undefined &&
-    Number.isFinite(maxContextTokens) &&
-    maxContextTokens > 0
+    Number.isFinite(contextTokens) && maxContextTokens > 0
       ? contextTokens / maxContextTokens
       : undefined;
   return Object.assign({}, event, {
     usage: usageService.status(context),
     contextTokens,
-    maxContextTokens,
+    maxContextTokens: maxContextTokens > 0 ? maxContextTokens : undefined,
     contextUsage,
-    model: profile.getModel(),
+    model: modelAlias,
   }) as unknown as Event2<any>;
+}
+
+export function readStatusModelContext(agent: IAgentScopeHandle): {
+  readonly modelAlias: string;
+  readonly maxContextTokens: number;
+} {
+  const profile = agent.accessor.get(IAgentLoopService);
+  const modelAlias = profile.getModel();
+  let modelSpec;
+  try {
+    modelSpec = modelAlias === '' ? undefined : profile.resolveModelContext().model;
+  } catch (error) {
+    if (agent.id !== MAIN_AGENT_ID || !isMissingConfiguredModelError(error, modelAlias)) {
+      throw error;
+    }
+  }
+  let maxContextTokens = modelSpec?.maxInputSize ?? modelSpec?.maxContextSize ?? 0;
+  if (maxContextTokens === 0) {
+    const catalog = agent.accessor.get(IProviderCatalogService) as IProviderCatalogService | undefined;
+    const defaultModel = catalog?.getDefaultModelId();
+    if (defaultModel !== undefined && defaultModel.length > 0 && catalog !== undefined) {
+      try {
+        const model = catalog.get(defaultModel);
+        maxContextTokens = model.spec.maxInputSize ?? model.spec.maxContextSize ?? 0;
+      } catch {}
+    }
+  }
+  return { modelAlias, maxContextTokens };
 }
