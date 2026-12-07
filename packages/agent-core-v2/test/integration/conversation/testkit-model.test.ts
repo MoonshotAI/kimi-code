@@ -1,7 +1,20 @@
-import { held, say, withUsage } from '@moonshot-ai/testkit/model';
+import { PassThrough, Readable } from 'node:stream';
+
+import { deferred } from '@moonshot-ai/testkit/fixtures';
+import { call, createFakeModel, held, reply, say, withUsage } from '@moonshot-ai/testkit/model';
+import { verifyModelOnce } from '@moonshot-ai/testkit/vitest';
 import { expect, test as base } from 'vitest';
 
-import { createTestAgent, takeRequestsWithoutModel, testkitAgentFixtures, type TestkitAgentFixtures } from '../../harness';
+import type { IHostProcess } from '#/os/interface/hostProcess';
+import {
+  createCommandRunner,
+  createTestAgent,
+  execEnvServices,
+  permissionModeServices,
+  takeRequestsWithoutModel,
+  testkitAgentFixtures,
+  type TestkitAgentFixtures,
+} from '../../harness';
 
 const test = base.extend<TestkitAgentFixtures>(testkitAgentFixtures());
 
@@ -57,6 +70,127 @@ test('keeps room for a complete compaction summary when measured usage is below 
   expect(model.requests('main').at(-1)!.texts('user')).toEqual(
     expect.arrayContaining([expect.stringContaining('Summary retaining the important context.')]),
   );
+});
+
+async function withStoppedTurnAfterBackgroundCompletion(
+  run: (context: { readonly agent: ReturnType<typeof createTestAgent>; readonly model: ReturnType<typeof createFakeModel> }) => Promise<void>,
+): Promise<void> {
+  const bgStarted = deferred();
+  const bgExit = deferred<number>();
+  const stdout = new PassThrough();
+  let exitCode: number | null = null;
+  const heldProcess: IHostProcess = {
+    _serviceBrand: undefined,
+    pid: 101,
+    get exitCode() {
+      return exitCode;
+    },
+    stdin: new PassThrough(),
+    stdout,
+    stderr: Readable.from(['']),
+    wait: () => bgExit.promise,
+    kill: async () => {
+      if (exitCode !== null) return;
+      exitCode = 137;
+      bgExit.resolve(137);
+    },
+    dispose: () => {},
+  };
+  const immediate = createCommandRunner('ok');
+  const model = createFakeModel();
+  const agent = createTestAgent(
+    { model },
+    permissionModeServices('yolo'),
+    execEnvServices({
+      processRunner: {
+        _serviceBrand: undefined,
+        spawn: (command, args, options) => {
+          if (args?.some((arg) => arg.includes('hold-background-task')) !== true) {
+            return immediate.spawn(command, args, options);
+          }
+          bgStarted.resolve();
+          return Promise.resolve(heldProcess);
+        },
+      },
+    }),
+  );
+  try {
+    agent.configure({
+      modelCapabilities: { image_in: false, video_in: false, tool_use: true, thinking: false, maxContextSize: 131_072 },
+    });
+    model.script(
+      reply(call('Bash', { command: 'hold-background-task', description: 'Hold background task', run_in_background: true }, { id: 'call_bg' })),
+      say('Background task started.'),
+    );
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Start a background task.' }] });
+    expect(await agent.untilTurnEnd()).toContainEqual(completed);
+    await bgStarted.promise;
+
+    model.script(held('second-turn', say(['Working on it']), 1));
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Second turn to cancel.' }] });
+    await model.hold('second-turn').reached();
+
+    const terminated = agent.once('task.terminated');
+    stdout.end('background output');
+    exitCode = 0;
+    bgExit.resolve(0);
+    await terminated;
+
+    const cancelledTurn = agent.untilTurnEnd();
+    const cancelledEvent = agent.once('turn.ended');
+    await agent.rpc.cancel({});
+    model.hold('second-turn').release();
+    expect(await cancelledTurn).toContainEqual(
+      expect.objectContaining({
+        event: 'core.loop.event',
+        args: expect.objectContaining({
+          committed: expect.objectContaining({ reason: 'cancelled', interruptReason: 'user_cancelled' }),
+        }),
+      }),
+    );
+    await cancelledEvent;
+    await run({ agent, model });
+    verifyModelOnce(model);
+  } finally {
+    await agent.dispose();
+    await model.close();
+  }
+}
+
+test('allows undo after stopping a turn whose background task just finished', async () => {
+  await withStoppedTurnAfterBackgroundCompletion(async ({ agent, model }) => {
+    model.expectCacheBreak('undo removes the cancelled turn', { at: 'history' });
+    model.script(say('Background task acknowledged.'));
+    const noticeTurn = agent.untilTurnEnd();
+    await expect(agent.rpc.undoHistory({ count: 1 })).resolves.toBe(1);
+    expect(await noticeTurn).toContainEqual(completed);
+
+    const noticeTexts = model.requests('main').at(-1)!.texts('user').join('\n');
+    expect(noticeTexts).toContain('Start a background task.');
+    expect(noticeTexts).not.toContain('Second turn to cancel.');
+    expect(noticeTexts).toContain('task.completed');
+  });
+});
+
+test('allows manual compaction after stopping a turn whose background task just finished and delivers the notice on the next prompt', async () => {
+  await withStoppedTurnAfterBackgroundCompletion(async ({ agent, model }) => {
+    const requestsBeforeCompact = model.requests('main').length;
+    model.lane('compaction').script(say('Summary with the background start.'));
+    const compacted = agent.once('compaction.completed');
+    await agent.rpc.beginCompaction({});
+    await compacted;
+    expect(model.requests('compaction')).toHaveLength(1);
+    expect(model.requests('main')).toHaveLength(requestsBeforeCompact);
+
+    model.script(say('Acknowledged the background result.'));
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'What happened?' }] });
+    await agent.untilTurnEnd();
+    expect(await agent.untilTurnEnd()).toContainEqual(completed);
+
+    const userTexts = model.requests('main').at(-1)!.texts('user').join('\n');
+    expect(userTexts).toContain('What happened?');
+    expect(userTexts).toContain('task.completed');
+  });
 });
 
 base('fails an engine test whose agent sends a request without a model', async () => {
