@@ -109,6 +109,7 @@ source "$REPO_ROOT/apps/desktop/scripts/ci/macos-sign-setup.sh"
 pnpm --filter kimi-code-app run build:renderer
 pnpm --filter kimi-code-app run build:native:screenshot
 pnpm --filter kimi-code-app run build:native:clamshell
+pnpm --filter kimi-code-app run build:native:local-network
 pnpm --filter kimi-code-app exec tsdown
 pnpm --filter kimi-code-app exec electron-builder --config electron-builder.config.cjs --arm64
 

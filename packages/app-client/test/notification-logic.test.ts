@@ -79,6 +79,18 @@ describe('useNotification preferences', () => {
     expect(store.notifySound).toBe(false);
     expect(safeGetString(STORAGE_KEYS.notifySound)).toBe('0');
   });
+
+  it('syncPermission refreshes notifyPermission from the current Notification permission', () => {
+    (globalThis as Record<string, unknown>).Notification = { permission: 'granted' };
+    try {
+      expect(store.syncPermission()).toBe('granted');
+      expect(store.notifyPermission).toBe('granted');
+    } finally {
+      delete (globalThis as Record<string, unknown>).Notification;
+    }
+    expect(store.syncPermission()).toBe('denied');
+    expect(store.notifyPermission).toBe('denied');
+  });
 });
 
 describe('notification copy', () => {

@@ -104,6 +104,7 @@ const WHITELIST = [
   'getBrowserState',
   'getPathForFile',
   'getScreenshotGuidance',
+  'getSystemPermissions',
   'getUpdateAutoDownload',
   'getUpdateStatus',
   'getVibrancy',
@@ -122,6 +123,7 @@ const WHITELIST = [
   'listOpenInApps',
   'log',
   'reportStartupMilestone',
+  'requestSystemPermission',
   'nativeTerminalInput',
   'nativeTerminalResize',
   'onDeepLinkAuth',
@@ -151,6 +153,7 @@ const WHITELIST = [
   'onUpdateStatus',
   'openExternal',
   'openInApp',
+  'openSystemPermissionSettings',
   'setDockIconChoice',
   'setGlobalShortcut',
   'setGlobalShortcutSuspended',
@@ -276,6 +279,41 @@ describe('kimiDesktop preload bridge', () => {
     for (const key of Object.keys(exposed)) {
       expect(typeof exposed[key]).toBe(key === 'browserOverlaySupported' || key === 'sessionLinksSupported' ? 'boolean' : 'function');
     }
+  });
+
+  it('wires system permission methods with permission ID and response validation', async () => {
+    await import('../../../src/main/ipc/preload');
+    const [, exposed] = expose.mock.calls[0]!;
+    const snapshot = {
+      supported: true,
+      items: [
+        { id: 'localNetwork', status: null, action: 'check' },
+        { id: 'screenRecording', status: 'denied', action: 'open-settings', requiresRestart: true },
+        { id: 'folderAccess', status: 'on-demand', action: 'open-settings' },
+        { id: 'notifications', status: 'not-determined', action: 'request' },
+      ],
+    };
+    invoke.mockResolvedValueOnce(snapshot);
+    await expect(exposed.getSystemPermissions({ notificationPermission: 'default' })).resolves.toEqual(snapshot);
+    expect(invoke).toHaveBeenLastCalledWith('kimi:system-permissions-get-all', { notificationPermission: 'default' });
+
+    invoke.mockResolvedValueOnce(snapshot);
+    await expect(exposed.requestSystemPermission('localNetwork', { notificationPermission: 'granted' })).resolves.toEqual(snapshot);
+    expect(invoke).toHaveBeenLastCalledWith('kimi:system-permissions-request', 'localNetwork', { notificationPermission: 'granted' });
+
+    await exposed.openSystemPermissionSettings('folderAccess');
+    expect(invoke).toHaveBeenLastCalledWith('kimi:system-permissions-open-settings', 'folderAccess');
+
+    invoke.mockClear();
+    await expect(exposed.getSystemPermissions({ notificationPermission: 'bad' })).rejects.toThrow('invalid query');
+    for (const removed of ['camera', 'microphone', 'location', 'fullDiskAccess', 'accessibility']) {
+      await expect(exposed.requestSystemPermission(removed)).rejects.toThrow('invalid request');
+      await expect(exposed.openSystemPermissionSettings(removed)).rejects.toThrow('invalid permission');
+    }
+    expect(invoke).not.toHaveBeenCalled();
+
+    invoke.mockResolvedValueOnce({ supported: true, items: [{ id: 'camera', status: 'granted', action: 'none' }] });
+    await expect(exposed.getSystemPermissions()).rejects.toThrow('invalid response');
   });
 
   it('wires prevent system sleep methods to their IPC channels', async () => {
