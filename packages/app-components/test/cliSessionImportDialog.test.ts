@@ -185,7 +185,8 @@ describe('CliSessionImportDialog', () => {
     const kimiRow = dirRows()[1]!;
     expect(kimiRow.textContent).toContain('~/dev/kimi-code');
     expect(kimiRow.textContent).not.toContain('3');
-    expect(sessionRows()[0]!.textContent).toBe('写周报');
+    expect(sessionRows()[0]!.querySelector('.cli-import-dialog__session-title')!.textContent!.trim()).toBe('写周报');
+    expect(sessionRows()[0]!.querySelector('.cli-import-dialog__session-time')!.textContent).toBe('10m');
     expect(submitButton().disabled).toBe(true);
     expect(document.body.textContent).toContain('未选择会话');
 
@@ -225,6 +226,34 @@ describe('CliSessionImportDialog', () => {
     await vi.advanceTimersByTimeAsync(200);
     await nextTick();
     expect(document.body.textContent).toContain('未找到匹配的会话');
+  });
+
+  it('collapses and expands a directory from its name while the group checkbox keeps selecting its sessions', async () => {
+    mountDialog([
+      candidate('s1', '修复 Windows Enter', '/Users/test/dev/kimi-code', 20),
+      candidate('s2', '调整 /model 排队', '/Users/test/dev/kimi-code', 120),
+      candidate('m1', '写周报', '/Users/test/dev/mira', 10),
+    ]);
+    await store.openDialog();
+    await vi.waitFor(() => expect(sessionRows()).toHaveLength(3));
+    const kimiRow = dirRows().find((row) => row.textContent?.includes('kimi-code'))!;
+    const toggle = kimiRow.querySelector<HTMLButtonElement>('.cli-import-dialog__dir-meta')!;
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+
+    toggle.click();
+    await nextTick();
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(sessionRows().map((row) => row.dataset['sessionId'])).toEqual(['m1']);
+    expect(document.body.textContent).toContain('未选择会话');
+
+    kimiRow.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+    await nextTick();
+    expect(document.body.textContent).toContain('已选 2 项');
+
+    toggle.click();
+    await nextTick();
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(sessionRows().map((row) => row.dataset['sessionId'])).toEqual(['m1', 's1', 's2']);
   });
 
   it('imports selected sessions, refreshes each imported project once through the session list, opens the newest one, and tracks counts', async () => {

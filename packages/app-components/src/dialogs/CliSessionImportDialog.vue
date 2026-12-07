@@ -5,7 +5,7 @@ import type { AppImportableSession } from '@moonshot-ai/app-core/api';
 import { basename } from '@moonshot-ai/app-core/lib';
 import { nextToastKey, toast, useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { useCliSessionImportActions, useDeviceFs } from '@moonshot-ai/app-client/composables';
-import { cliSessionImportStore } from '@moonshot-ai/app-client/stores';
+import { cliSessionImportStore, formatTime } from '@moonshot-ai/app-client/stores';
 import { useKimiI18n } from '@moonshot-ai/app-i18n';
 import { Button, Checkbox, Dialog, Icon, Spinner } from '@moonshot-ai/app-ui';
 
@@ -38,6 +38,7 @@ const store = cliSessionImportStore();
 const { importSessions } = useCliSessionImportActions();
 const search = ref('');
 const selected = shallowRef<ReadonlyMap<string, AppImportableSession>>(new Map());
+const collapsed = shallowRef<ReadonlySet<string>>(new Set());
 const homeDir = ref<string | null>(null);
 
 let trackedOpen = false;
@@ -52,6 +53,7 @@ watch(
     if (!trackedOpen) {
       search.value = '';
       selected.value = new Map();
+      collapsed.value = new Set();
       void props
         .getFsHome()
         .then((result) => {
@@ -122,6 +124,16 @@ function toggleGroup(group: DirectoryGroup): void {
     for (const item of group.sessions) next.set(item.id, item);
   }
   selected.value = next;
+}
+
+function isCollapsed(key: string): boolean {
+  return collapsed.value.has(key);
+}
+
+function toggleCollapse(key: string): void {
+  const next = new Set(collapsed.value);
+  if (!next.delete(key)) next.add(key);
+  collapsed.value = next;
 }
 
 function close(): void {
@@ -245,38 +257,45 @@ async function submit(): Promise<void> {
               :label="group.name"
               @update:model-value="toggleGroup(group)"
             />
-            <Icon name="folder" size="sm" class="cli-import-dialog__dir-icon" />
+            <Icon
+              :name="isCollapsed(group.key) ? 'folder-closed' : 'folder'"
+              size="sm"
+              class="cli-import-dialog__dir-icon"
+            />
             <button
               type="button"
               class="cli-import-dialog__dir-meta"
-              :disabled="store.importing"
-              @click="toggleGroup(group)"
+              :aria-expanded="!isCollapsed(group.key)"
+              @click="toggleCollapse(group.key)"
             >
               <span class="cli-import-dialog__dir-name">{{ group.name }}</span>
               <span class="cli-import-dialog__dir-path">{{ group.path }}</span>
             </button>
           </div>
-          <div
-            v-for="item in group.sessions"
-            :key="item.id"
-            class="cli-import-dialog__session-row"
-            :data-session-id="item.id"
-          >
-            <Checkbox
-              :model-value="isSelected(item.id)"
-              :disabled="store.importing"
-              :label="item.title || t('cliSessionImport.untitled')"
-              @update:model-value="toggleSession(item)"
-            />
-            <button
-              type="button"
-              class="cli-import-dialog__session-title"
-              :disabled="store.importing"
-              @click="toggleSession(item)"
+          <template v-if="!isCollapsed(group.key)">
+            <div
+              v-for="item in group.sessions"
+              :key="item.id"
+              class="cli-import-dialog__session-row"
+              :data-session-id="item.id"
             >
-              {{ item.title || t('cliSessionImport.untitled') }}
-            </button>
-          </div>
+              <Checkbox
+                :model-value="isSelected(item.id)"
+                :disabled="store.importing"
+                :label="item.title || t('cliSessionImport.untitled')"
+                @update:model-value="toggleSession(item)"
+              />
+              <button
+                type="button"
+                class="cli-import-dialog__session-title"
+                :disabled="store.importing"
+                @click="toggleSession(item)"
+              >
+                {{ item.title || t('cliSessionImport.untitled') }}
+              </button>
+              <span class="cli-import-dialog__session-time">{{ formatTime(t, item.updatedAt) }}</span>
+            </div>
+          </template>
         </div>
         <div v-if="store.nextCursor !== undefined || store.loadingMore" class="cli-import-dialog__more">
           <Button
@@ -423,6 +442,12 @@ async function submit(): Promise<void> {
   text-overflow: ellipsis;
   white-space: nowrap;
   display: block;
+}
+.cli-import-dialog__session-time {
+  flex: none;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
 }
 .cli-import-dialog__more {
   display: flex;
