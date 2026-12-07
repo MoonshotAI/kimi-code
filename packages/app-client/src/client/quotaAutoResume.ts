@@ -1569,13 +1569,10 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     return true;
   }
 
-  function markTurnStarted(sessionId: string): void {
-    const task =
-      running?.sessionId === sessionId
-        ? running
-        : unsettledDispatch?.sessionId === sessionId
-          ? unsettledDispatch
-          : undefined;
+  function markTurnStarted(sessionId: string, promptId?: string): void {
+    const matches = (task: PendingResume | undefined): boolean =>
+      task?.sessionId === sessionId && (promptId === undefined || task.promptId === promptId);
+    const task = matches(running) ? running : matches(unsettledDispatch) ? unsettledDispatch : undefined;
     if (task === undefined) return;
     if (running === task) running = undefined;
     if (unsettledDispatch === task) {
@@ -1611,9 +1608,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     }
     if (pending !== undefined && shouldClear(pending.sessionId)) dropPending(pending);
     if (running !== undefined && shouldClear(running.sessionId)) cancelRunning(running);
-    if (!host.enabled()) {
-      releaseMatchingStoredReservation((record) => shouldClear(record.sessionId));
-    }
+    releaseMatchingStoredReservation((record) => shouldClear(record.sessionId));
     maybeStopWatchdog();
   }
 

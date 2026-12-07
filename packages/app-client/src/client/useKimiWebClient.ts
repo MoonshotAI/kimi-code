@@ -1425,12 +1425,12 @@ async function submitQuotaAutoResume(
     ) {
       return false;
     }
-    quotaAutoResumeController.markTurnStarted(sessionId);
+    quotaAutoResumeController.markTurnStarted(sessionId, input.promptId);
     return true;
   };
   const confirmAndSettle = async (): Promise<boolean> => {
     if (!(await confirmQuotaAutoResumeStarted(sessionId, input.turnId, input.promptId))) return false;
-    quotaAutoResumeController.markTurnStarted(sessionId);
+    quotaAutoResumeController.markTurnStarted(sessionId, input.promptId);
     return true;
   };
   const settleWithdrawnLaunch = async (): Promise<boolean> => {
@@ -1473,7 +1473,7 @@ async function submitQuotaAutoResume(
       }
       return await settleWithdrawnLaunch();
     }
-    quotaAutoResumeController.markTurnStarted(sessionId);
+    quotaAutoResumeController.markTurnStarted(sessionId, input.promptId);
     return true;
   } catch (err) {
     if (submitState.settledLaunch !== undefined && isBlockedAutoResumeTurn(submitState.settledLaunch)) {
@@ -2830,7 +2830,7 @@ function onMainTurnStarted(entry: ConversationEntry, turn: ConversationTurn): vo
   if (autoResumeSubmitStates.has(entry.sessionId)) {
     observeAutoResumeTurn(entry, turn);
   } else if (hasQuotaAutoResumeMetadata(turn)) {
-    quotaAutoResumeController.markTurnStarted(entry.sessionId);
+    quotaAutoResumeController.markTurnStarted(entry.sessionId, openerPromptId(turn));
   } else {
     quotaAutoResumeController.cancelSession(entry.sessionId);
   }

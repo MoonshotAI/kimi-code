@@ -5261,6 +5261,112 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
   });
 
+  it('does not settle a restored cleanup for prompt B when a different auto-resume prompt A starts', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const promptB = stablePromptId('kimi-quota-auto-resume:s1:t-restore-b');
+    const promptA = stablePromptId('kimi-quota-auto-resume:s1:t-earlier-a');
+    const shared = new Map<string, string>([
+      [
+        STORAGE_KEYS.quotaAutoResumePending,
+        JSON.stringify({
+          sessionId: 's1',
+          failedTurnId: 't-restore-b',
+          resetAt,
+          failedAt: BASE_MS,
+          updatedAt: BASE_MS,
+          promptId: promptB,
+          dispatchedAt: new Date(BASE_MS).toISOString(),
+        }),
+      ],
+    ]);
+    const h = await bootClient({
+      enabled: true,
+      managedAuth: true,
+      deferTurns: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      storage: shared,
+    });
+    h.abortPrompt.mockRejectedValueOnce(new Error('abort transport lost'));
+    h.releaseTurnLookups();
+    await flushAsync();
+    expect(h.abortPrompt).toHaveBeenCalledTimes(1);
+    expect(h.abortPrompt).toHaveBeenCalledWith('s1', promptB);
+    expect(JSON.parse(shared.get(STORAGE_KEYS.quotaAutoResumePending)!)).toMatchObject({ promptId: promptB });
+    h.getAgentTurns.mockImplementation(async () => ({ turns: [], has_more: false }));
+
+    const runningA = {
+      turn_id: 't-delayed-a',
+      ordinal: 1,
+      kind: 'agent' as const,
+      status: 'running' as const,
+      started_at: new Date(BASE_MS + 1_000).toISOString(),
+      steps: [],
+    };
+    h.emitConversation('s1', { type: 'turn.started', turn: runningA });
+    h.emitConversation('s1', {
+      type: 'item.started',
+      turn_id: runningA.turn_id,
+      item: openerItem(promptA, { kimi_quota_auto_resume: { turnId: 't-earlier-a', resetAt } }),
+    });
+    h.emitConversation('s1', { type: 'turn.started', turn: runningA });
+    await flushAsync();
+
+    expect(shared.has(STORAGE_KEYS.quotaAutoResumeConsumed)).toBe(false);
+    expect(JSON.parse(shared.get(STORAGE_KEYS.quotaAutoResumePending)!)).toMatchObject({
+      promptId: promptB,
+      dispatchedAt: expect.any(String),
+    });
+
+    await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_RETRY_DELAYS_MS[0]!);
+    await flushAsync();
+    expect(h.abortPrompt).toHaveBeenCalledTimes(2);
+    expect(h.abortPrompt.mock.calls[1]).toEqual(['s1', promptB]);
+    expect(shared.has(STORAGE_KEYS.quotaAutoResumePending)).toBe(false);
+    expect(shared.has(STORAGE_KEYS.quotaAutoResumeConsumed)).toBe(false);
+  });
+
+  it('releases an unadopted local reservation from another tab when the managed workspace switches', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const shared = new Map<string, string>();
+    const h = await bootClient({
+      enabled: true,
+      managedAuth: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      storage: shared,
+    });
+    await flushAsync();
+    shared.set(
+      STORAGE_KEYS.quotaAutoResumePending,
+      JSON.stringify({
+        sessionId: 's1',
+        failedTurnId: 't-other-tab',
+        resetAt,
+        failedAt: BASE_MS,
+        updatedAt: BASE_MS,
+        promptId: stablePromptId('kimi-quota-auto-resume:s1:t-other-tab'),
+      }),
+    );
+
+    const switched = await h.client.switchManagedWorkspace({ kind: 'business', businessId: 'b1' }, 'Biz');
+    expect(switched.ok).toBe(true);
+    await flushAsync();
+    expect(shared.has(STORAGE_KEYS.quotaAutoResumePending)).toBe(false);
+
+    await h.client.selectSession('s2');
+    await flushAsync();
+    h.startLiveTurn('s2', 't-after-switch');
+    h.failLiveTurn('s2', 't-after-switch');
+    await flushAsync();
+    expect(JSON.parse(shared.get(STORAGE_KEYS.quotaAutoResumePending)!)).toMatchObject({
+      sessionId: 's2',
+      failedTurnId: 't-after-switch',
+    });
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    expect(h.submitPrompt).toHaveBeenCalledTimes(1);
+    expect(h.submitPrompt.mock.calls[0]![0]).toBe('s2');
+  });
+
   it('protects an admission-in-flight identity pin from the pin cap while reservation claiming is pending', async () => {
     const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
     const h = await bootClient({
