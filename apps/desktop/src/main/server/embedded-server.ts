@@ -1,7 +1,6 @@
-import { fileURLToPath } from 'node:url';
+import { IEnvironmentService } from '@moonshot-ai/agent-core-v2/app/environment/environment';
 import { IHostEnvironment } from '@moonshot-ai/agent-core-v2/os/interface/hostEnvironment';
 import { windowsBashRuntimeSeed } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostServices';
-import { configureSearchWorkerRuntime } from '@moonshot-ai/kap-server/search-worker-runtime';
 import {
   startServer,
   createServerLogger,
@@ -12,6 +11,7 @@ import {
 } from '@moonshot-ai/kimi-code-sdk';
 
 import {
+  DESKTOP_CLIENT_KIND,
   DESKTOP_DISPLAY_NAME,
   DESKTOP_REPLY_STYLE_GUIDE,
 } from '../../shared/identity';
@@ -35,6 +35,7 @@ export interface DesktopServerHandle {
   readonly port: number;
   readonly recoverHosts: () => void;
   readonly shutdownTelemetry: () => Promise<void>;
+  readonly killChildProcessesSync: () => void;
   readonly close: () => Promise<void>;
 }
 
@@ -49,7 +50,6 @@ export async function startDesktopServer(
   opts: StartDesktopServerOptions,
 ): Promise<DesktopServerHandle> {
   const bashEnv = await resolveWindowsBashEnv();
-  configureSearchWorkerRuntime(fileURLToPath(new URL('./search-worker.cjs', import.meta.url)));
   const envProxyInstalled = installGlobalProxyDispatcher();
   const feedbackProxy = envProxyInstalled ? undefined : createDesktopFeedbackProxyResolver();
   const homeDir = resolveKimiHome();
@@ -69,6 +69,7 @@ export async function startDesktopServer(
       webAssetsDir: opts.webAssetsDir,
       env: { ...process.env },
       serverVersion: __KIMI_CORE_VERSION__,
+      clientKind: DESKTOP_CLIENT_KIND,
       hostIdentity: {
         ...host.identity,
         displayName: DESKTOP_DISPLAY_NAME,
@@ -86,6 +87,11 @@ export async function startDesktopServer(
     throw error;
   }
 
+  const environments = handle.core.accessor.get(IEnvironmentService);
+  const killChildProcessesSync = (): void => {
+    handle.core.dispose();
+    environments.killTrackedProcessesSync();
+  };
   let dialogCleanup: ReturnType<typeof registerBrowserDialogCleanup> | undefined;
   let telemetry: Awaited<ReturnType<typeof wireDesktopTelemetry>>;
   const close = async (): Promise<void> => {
@@ -96,6 +102,7 @@ export async function startDesktopServer(
       Promise.resolve().then(() => handle.close()),
       Promise.resolve().then(() => browserHost.dispose()),
     ]);
+    killChildProcessesSync();
     const failures = results.filter(result => result.status === 'rejected');
     if (failures.length > 0) throw new AggregateError(failures.map(result => result.reason), 'Server cleanup failed');
   };
@@ -122,6 +129,7 @@ export async function startDesktopServer(
         handle.hostBridges.recover();
       },
       shutdownTelemetry: () => telemetry?.shutdown() ?? Promise.resolve(),
+      killChildProcessesSync,
       close,
     };
   } catch (error) {

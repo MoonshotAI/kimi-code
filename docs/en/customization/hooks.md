@@ -35,7 +35,7 @@ matcher = "task\\.completed"     # Only care about "completed" notifications
 command = "terminal-notifier -title Kimi -message 'Task done'"
 ```
 
-Save the config, start a new session, and a notification will appear the next time a background task completes.
+Save the config and running sessions pick up the new rule automatically (as long as file watching is enabled); a notification will appear the next time a background task completes.
 
 ## Configuration
 
@@ -53,6 +53,8 @@ All hook rules are written in the `[[hooks]]` array in `~/.kimi-code/config.toml
 **When multiple rules match the same event**, all matching hooks run in parallel; multiple rules with identical `command` values run only once.
 
 Hook rules live only in your user-level `config.toml` and in local plugins — there is no project-level hook file, so content checked out on a remote target can never inject hook definitions into your session.
+
+When file watching is enabled (the default), changes to `[[hooks]]` in `config.toml` apply automatically to running sessions as soon as you save, without running `/reload` or `/plugins reload`. If you disable file watching with `[watch] enabled = false` or `KIMI_CODE_WATCH=false`, run `/reload` to reload external edits to `config.toml`.
 
 Hook commands always execute on the machine running Kimi Code, with the current session's **local** project directory as their working directory. When the session is bound to a [remote environment](../guides/remote-environment.md), hooks that reference project paths operate on that local directory (the carrier of the binding), never on the target; running hooks on the target itself is not supported and remains a future, undesigned concept.
 

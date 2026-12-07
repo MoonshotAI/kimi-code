@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { isError2 } from '#/errors';
 import type {
@@ -161,11 +161,6 @@ function mockGithubFetch(options: MockGithubFetchOptions): void {
 }
 
 describe('PluginManager consumption plane', () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-    vi.unstubAllEnvs();
-  });
-
   it('pluginSkillRoots() returns only enabled plugins skills paths', async () => {
     const home = await makeKimiHome();
     const a = await makePlugin('a', { skills: true });

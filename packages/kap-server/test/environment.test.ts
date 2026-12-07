@@ -11,11 +11,12 @@ import {
 import { fakeMcpServer } from '@moonshot-ai/testkit/fixtures';
 import { say } from '@moonshot-ai/testkit/model';
 import { kapFixtures, type KapFixtures } from '@moonshot-ai/testkit/vitest';
-import { afterAll, beforeAll, describe, expect, it, test as base } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, test as base, vi } from 'vitest';
 
 import { type RunningServer, startServer } from '../src/start';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 import { authHeaders } from './helpers/auth';
+import { PRODUCT_DEFAULT_READ_MODEL } from './helpers/readModel';
 
 const require = createRequire(import.meta.url);
 
@@ -86,7 +87,7 @@ describe('server-v2 /api/v1 environment routes', () => {
     beforeAll(async () => {
       home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-environment-on-'));
       await writeFile(join(home, 'config.toml'), configToml(), 'utf-8');
-      process.env['KIMI_CODE_WATCH'] = '1';
+      vi.stubEnv('KIMI_CODE_WATCH', '1');
       server = await startServer({
         hostIdentity: TEST_HOST_IDENTITY,
         host: '127.0.0.1',
@@ -97,12 +98,15 @@ describe('server-v2 /api/v1 environment routes', () => {
       base = `http://127.0.0.1:${server.port}`;
     });
 
+    beforeEach(() => {
+      vi.stubEnv('KIMI_CODE_WATCH', '1');
+    });
+
     afterAll(async () => {
       if (server !== undefined) {
         await server.close();
         server = undefined;
       }
-      delete process.env['KIMI_CODE_WATCH'];
       if (home !== undefined) {
         await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
         home = undefined;
@@ -204,6 +208,7 @@ describe('server-v2 /api/v1 environment routes', () => {
 
 const kapTest = base.extend<KapFixtures<RunningServer>>(kapFixtures({
   startServer,
+  env: PRODUCT_DEFAULT_READ_MODEL,
   config: {
     extra: {
       environments: {

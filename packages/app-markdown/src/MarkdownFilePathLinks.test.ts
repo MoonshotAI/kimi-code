@@ -26,7 +26,6 @@ afterEach(() => {
   app?.unmount();
   app = null;
   host.remove();
-  vi.unstubAllGlobals();
 });
 
 type Target = { path: string; line?: number; assumed?: boolean };

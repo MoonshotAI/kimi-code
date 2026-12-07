@@ -9,7 +9,6 @@ import { call, finishWith, httpError, reply, say, streamError, think, thinkSigne
 const models: FakeModel[] = [];
 
 afterEach(async () => {
-  vi.unstubAllGlobals();
   await Promise.all(models.splice(0).map((model) => model.close()));
 });
 
@@ -445,6 +444,32 @@ describe('google genai', () => {
     expect(model.request(0).texts('user')).toEqual(userTexts);
   });
 
+  it.each([
+    { shape: 'parallel results', opening: [], roles: ['user', 'assistant', 'tool', 'tool'] },
+    { shape: 'parallel results under an opening text', opening: [{ text: 'summarize' }], roles: ['user', 'assistant', 'tool', 'tool', 'user'] },
+  ])('reads Google media right after a function response as part of that tool result ($shape)', async ({ opening, roles }) => {
+    const model = fakeModel();
+    model.script(say('ok'));
+    const image = { inlineData: { mimeType: 'image/png', data: 'AAAA' } };
+    const response = await model.fetch('http://testkit.invalid/v1beta/models/testkit-model:generateContent', {
+      method: 'POST',
+      body: JSON.stringify({
+        tools: GOOGLE_TOOLS,
+        contents: [
+          { role: 'user', parts: [{ text: 'run' }] },
+          { role: 'model', parts: [{ functionCall: { id: 'f1', name: 'Bash', args: {} } }, { functionCall: { id: 'f2', name: 'Bash', args: {} } }] },
+          { role: 'user', parts: [...opening, functionResponse('f1'), image, functionResponse('f2')] },
+        ],
+      }),
+    });
+    expect(response.status).toBe(200);
+    const view = model.request(0).view;
+    expect(view.messages.map((message) => message.role)).toEqual(roles);
+    expect(view.messages[2]).toMatchObject({ callId: 'f1', parts: [{ type: 'text' }, { type: 'image', url: 'data:image/png;base64,AAAA', mediaType: 'image/png' }] });
+    expect(model.problems()).toEqual([]);
+    model.verify();
+  });
+
   it('checks Google user parts outside the opening position against the pending tool results', async () => {
     const model = fakeModel();
     model.script(say('ok'));
@@ -566,7 +591,6 @@ describe('google genai', () => {
     expect(JSON.parse((rejected as Error).message.replace(/^[^{]*/, ''))).toMatchObject({
       error: { code: 429, status: 'RESOURCE_EXHAUSTED', details: [{ retryDelay: '2s' }] },
     });
-    vi.unstubAllGlobals();
     model.verify();
   });
 

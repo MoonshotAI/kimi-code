@@ -1,5 +1,5 @@
 import { ref, type Ref } from 'vue';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { overlayScrollbarThumb, useOverlayScrollbar } from '../src/composables/useOverlayScrollbar';
 
@@ -48,9 +48,6 @@ function fakeScroller(metrics: {
 describe('useOverlayScrollbar', () => {
   beforeEach(() => {
     vi.stubGlobal('getComputedStyle', () => ({ getPropertyValue: () => '' }));
-  });
-  afterEach(() => {
-    vi.unstubAllGlobals();
   });
 
   it('keeps the thumb ref identity stable while the geometry is unchanged', () => {

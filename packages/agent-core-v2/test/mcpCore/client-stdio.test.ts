@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 
-import { describe, expect, it } from 'vitest';
+import { readMcpLeftChildren, readMcpStarts } from '@moonshot-ai/testkit/fixtures';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import type { EnvironmentLease, EnvironmentStatus } from '#/environment/environment';
 import { EnvironmentError, environmentIsReady } from '#/environment/environmentRegistry';
@@ -138,6 +139,19 @@ function createEnvironmentClient(
     defaultCwd: options.defaultCwd ?? process.cwd(),
   });
   return { client, calls, spawnEnvs, spawnCwds };
+}
+
+function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function killStillRunning(pids: readonly number[]): void {
+  for (const pid of pids.filter(isRunning)) process.kill(pid, 'SIGKILL');
 }
 
 function isPostCloseTransportError(error: unknown): boolean {
@@ -366,8 +380,8 @@ describe('StdioMcpClient', () => {
   it('inherits parent process env so PATH/HOME survive; config.env overrides on conflict', async () => {
     const parentOnly = `KIMI_TEST_PARENT_${Date.now()}_${Math.random().toString(36).slice(2)}`;
     const shared = `KIMI_TEST_SHARED_${Date.now()}_${Math.random().toString(36).slice(2)}`;
-    process.env[parentOnly] = 'from-parent';
-    process.env[shared] = 'from-parent';
+    vi.stubEnv(parentOnly, 'from-parent');
+    vi.stubEnv(shared, 'from-parent');
     const client = createClient({
       transport: 'stdio',
       ...mockStdioServer(),
@@ -380,8 +394,6 @@ describe('StdioMcpClient', () => {
       const overridden = await client.callTool('read_env', { name: shared });
       expect(overridden.content).toEqual([{ type: 'text', text: 'from-config' }]);
     } finally {
-      delete process.env[parentOnly];
-      delete process.env[shared];
       await client.close();
     }
   }, 15000);
@@ -446,6 +458,60 @@ describe('StdioMcpClient', () => {
       await rm(signalDir, { recursive: true, force: true });
     }
   }, 15000);
+
+  it.skipIf(process.platform === 'win32')('terminates a server that closes its stdout but keeps running', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kimi-mcp-closed-stdout-'));
+    const startLog = join(dir, 'starts.jsonl');
+    const closeSignal = join(dir, 'close');
+    const client = createClient({
+      transport: 'stdio',
+      ...mockStdioServer({ startLog, closeStdoutAfterConnect: { whenFile: closeSignal } }),
+    });
+    const evidence: string[] = [];
+    client.onSessionEvidence((reported) => {
+      evidence.push(reported.kind);
+    });
+    let servers: readonly number[] = [];
+    try {
+      await client.connect();
+      servers = (await readMcpStarts(startLog)).map((start) => start.pid);
+      expect(servers).toHaveLength(1);
+      writeFileSync(closeSignal, '');
+      await vi.waitFor(() => expect(evidence).toEqual(['hard']), { timeout: 5_000 });
+      await vi.waitFor(() => expect(servers.filter(isRunning)).toEqual([]), { timeout: 8_000 });
+    } finally {
+      await client.close();
+      killStillRunning(servers);
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 20000);
+
+  it.skipIf(process.platform === 'win32')('terminates the processes a server leaves in its group when it exits', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kimi-mcp-left-child-'));
+    const exitSignal = join(dir, 'exit');
+    const childLog = join(dir, 'children.jsonl');
+    const client = createClient({
+      transport: 'stdio',
+      ...crashAfterConnectServer({ whenFile: exitSignal, leaveChildLog: childLog }),
+    });
+    const evidence: string[] = [];
+    client.onSessionEvidence((reported) => {
+      evidence.push(reported.kind);
+    });
+    let children: readonly number[] = [];
+    try {
+      await client.connect();
+      writeFileSync(exitSignal, '');
+      await vi.waitFor(() => expect(evidence).toEqual(['hard']), { timeout: 5_000 });
+      children = await readMcpLeftChildren(childLog);
+      expect(children).toHaveLength(1);
+      await vi.waitFor(() => expect(children.filter(isRunning)).toEqual([]), { timeout: 8_000 });
+    } finally {
+      await client.close();
+      killStillRunning(children);
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 20000);
 
   it('buffers an early close and replays it on listener registration', async () => {
     const banner = `kimi-test-early-${Date.now()}`;
@@ -607,6 +673,10 @@ describe('StdioMcpClient', () => {
   });
 
   it('does not hang when the process outlives its closed stdout', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     const stdout = new PassThrough();
     stdout.end();
     const fakeProc: IHostProcess = {
@@ -644,7 +714,20 @@ describe('StdioMcpClient', () => {
         defaultCwd: process.cwd(),
       },
     );
-    await expect(client.connect()).rejects.toThrow(/Connection closed/);
+    try {
+      let settled = false;
+      const connecting = client.connect().finally(() => {
+        settled = true;
+      });
+      const rejected = expect(connecting).rejects.toThrow(/Connection closed/);
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(999);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await rejected;
+    } finally {
+      await vi.runAllTimersAsync();
+    }
   }, 10000);
 
   function stubServerProcess(): { readonly process: IHostProcess; readonly signals: (NodeJS.Signals | undefined)[] } {

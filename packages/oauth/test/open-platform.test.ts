@@ -9,7 +9,6 @@ import {
   isOpenPlatformId,
   OPEN_PLATFORMS,
   OpenPlatformApiError,
-  removeOpenPlatformConfig,
   type ManagedKimiConfigShape,
 } from '../src/open-platform';
 
@@ -521,45 +520,5 @@ describe('applyOpenPlatformConfig', () => {
       apiKeyEnv: 'KIMI_TEST_OPEN_PLATFORM_KEY',
       customHeaders: { 'X-Team': 'infra' },
     });
-  });
-});
-
-describe('removeOpenPlatformConfig', () => {
-  it('removes provider, its models, and defaultModel when matched', () => {
-    const config: ManagedKimiConfigShape = {
-      providers: {
-        'moonshot-cn': { type: 'kimi', baseUrl: 'https://api.moonshot.cn/v1', apiKey: 'sk-test' },
-        'other': { type: 'kimi', baseUrl: 'https://other.test/v1', apiKey: 'sk-other' },
-      },
-      models: {
-        'moonshot-cn/kimi-k2': { provider: 'moonshot-cn', model: 'kimi-k2', maxContextSize: 256000 },
-        'other/model': { provider: 'other', model: 'other-model', maxContextSize: 1000 },
-      },
-      defaultModel: 'moonshot-cn/kimi-k2',
-    };
-
-    removeOpenPlatformConfig(config, 'moonshot-cn');
-
-    expect(config.providers['moonshot-cn']).toBeUndefined();
-    expect(config.providers['other']).toBeDefined();
-    expect(config.models?.['moonshot-cn/kimi-k2']).toBeUndefined();
-    expect(config.models?.['other/model']).toBeDefined();
-    expect(config.defaultModel).toBeUndefined();
-  });
-
-  it('leaves defaultModel intact when it belongs to another provider', () => {
-    const config: ManagedKimiConfigShape = {
-      providers: {
-        'moonshot-cn': { type: 'kimi', baseUrl: 'https://api.moonshot.cn/v1', apiKey: 'sk-test' },
-      },
-      models: {
-        'moonshot-cn/kimi-k2': { provider: 'moonshot-cn', model: 'kimi-k2', maxContextSize: 256000 },
-      },
-      defaultModel: 'other/model',
-    };
-
-    removeOpenPlatformConfig(config, 'moonshot-cn');
-
-    expect(config.defaultModel).toBe('other/model');
   });
 });

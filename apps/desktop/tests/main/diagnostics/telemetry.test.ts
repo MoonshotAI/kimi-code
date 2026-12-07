@@ -117,6 +117,7 @@ describe('isTelemetryConsentEnabled', () => {
 
 describe('wireDesktopTelemetry', () => {
   beforeEach(() => {
+    vi.stubEnv('KIMI_DISABLE_TELEMETRY', undefined);
     createCloudAppenderMock.mockReset();
     logMock.info.mockClear();
     logMock.error.mockClear();
@@ -124,10 +125,6 @@ describe('wireDesktopTelemetry', () => {
     systemMetricsMock.stop.mockClear();
     shouldReportFirstLaunchMock.mockReset().mockReturnValue(false);
     markFirstLaunchReportedMock.mockClear();
-  });
-
-  afterEach(() => {
-    vi.unstubAllEnvs();
   });
 
   it('returns null without touching the telemetry service when config opts out', async () => {
@@ -283,6 +280,7 @@ describe('super properties injection', () => {
   let homeDir: string;
 
   beforeEach(async () => {
+    vi.stubEnv('KIMI_DISABLE_TELEMETRY', undefined);
     createCloudAppenderMock.mockReset();
     nativeThemeMock.shouldUseDarkColors = false;
     setRuntimeLocale(undefined);
@@ -294,7 +292,6 @@ describe('super properties injection', () => {
   afterEach(() => {
     setDesktopTrackImpl(null);
     setRuntimeLocale(undefined);
-    vi.unstubAllEnvs();
   });
 
   function wiredTrack(): ReturnType<typeof makeAppender> {

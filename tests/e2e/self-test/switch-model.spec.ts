@@ -53,6 +53,24 @@ selfTest('switchModel', {
         expect(model.requests('main').at(-1)?.view.model).toBe('testkit-model');
       },
     },
+    'switches to a model of another provider, so the next request goes there with that provider\'s key': {
+      run: async ({ product, model, configure }) => {
+        await configure((config) => ({
+          ...config,
+          providers: { ...config.providers, other: { type: 'kimi', baseUrl: model.baseUrl, apiKey: 'sk-other' } },
+          models: { ...config.models, other: { provider: 'other', model: 'other-model', maxContextSize: 262_144, displayName: 'Other Model' } },
+        }));
+        await product.restart();
+        model.script(say('Answered by the other provider.'));
+        await product.switchModel('Other Model');
+        await product.send('Who answers now?');
+        await product.waitIdle();
+        await product.expectReply('Answered by the other provider.');
+        const [request] = model.requests('main');
+        expect(request?.view.model).toBe('other-model');
+        expect(request?.authorization).toMatch(/ sk-other$/);
+      },
+    },
   },
   negative: {
     'fails when the session already uses that model': {

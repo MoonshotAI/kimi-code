@@ -13,7 +13,7 @@ import {
   type PluginInfo,
   type PluginMcpServerInfo,
   type PluginSummary,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 import chalk from 'chalk';
 
 import { SELECT_POINTER } from '#/tui/constant/symbols';

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -24,9 +24,6 @@ const PLATFORM = process.platform;
 let root: string;
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'postinstall-'));
-});
-afterEach(async () => {
-  await rm(root, { recursive: true, force: true });
   for (const key of [
     'npm_config_global',
     'pnpm_config_global',
@@ -34,8 +31,11 @@ afterEach(async () => {
     'npm_config_user_agent',
     'npm_config_argv',
   ]) {
-    delete process.env[key];
+    vi.stubEnv(key, undefined);
   }
+});
+afterEach(async () => {
+  await rm(root, { recursive: true, force: true });
 });
 
 interface TestEnv {
@@ -257,23 +257,23 @@ describe.runIf(POSIX)('shim takeover (POSIX fixtures)', () => {
 
 describe('package-manager and own-root detection', () => {
   it('detects the package manager from npm_config_user_agent', () => {
-    process.env['npm_config_user_agent'] = 'pnpm/9.1.0 npm/? node/v22.0.0 darwin arm64';
+    vi.stubEnv('npm_config_user_agent', 'pnpm/9.1.0 npm/? node/v22.0.0 darwin arm64');
     expect(detectPackageManager()).toBe('pnpm');
-    process.env['npm_config_user_agent'] = 'yarn/1.22.22 npm/? node/v22.0.0 darwin arm64';
+    vi.stubEnv('npm_config_user_agent', 'yarn/1.22.22 npm/? node/v22.0.0 darwin arm64');
     expect(detectPackageManager()).toBe('yarn');
-    process.env['npm_config_user_agent'] = 'npm/11.0.0 node/v22.0.0 darwin arm64';
+    vi.stubEnv('npm_config_user_agent', 'npm/11.0.0 node/v22.0.0 darwin arm64');
     expect(detectPackageManager()).toBe('npm');
   });
 
   it('gates on the documented global-install signals', () => {
     expect(isGlobalInstall()).toBe(false);
-    process.env['npm_config_global'] = 'true';
+    vi.stubEnv('npm_config_global', 'true');
     expect(isGlobalInstall()).toBe(true);
-    delete process.env['npm_config_global'];
-    process.env['npm_config_location'] = 'global';
+    vi.stubEnv('npm_config_global', undefined);
+    vi.stubEnv('npm_config_location', 'global');
     expect(isGlobalInstall()).toBe(true);
-    delete process.env['npm_config_location'];
-    process.env['pnpm_config_global'] = 'true';
+    vi.stubEnv('npm_config_location', undefined);
+    vi.stubEnv('pnpm_config_global', 'true');
     expect(isGlobalInstall()).toBe(true);
   });
 

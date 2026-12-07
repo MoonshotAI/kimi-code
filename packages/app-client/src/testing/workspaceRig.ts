@@ -18,6 +18,7 @@ import type {
 } from '../client/useModelProviderState';
 import type { UseSideChat } from '../client/useSideChat';
 import { useGoalActions } from '../composables/useGoalActions';
+import { useWarningActions } from '../composables/useWarningActions';
 import { authStore } from '../stores/auth';
 import { modeStore } from '../stores/mode';
 import { permissionsStore } from '../stores/permissions';
@@ -114,6 +115,7 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
   });
   configureWorkspaceHooks(deps.persistSessionProfile);
   const { createGoalObjective, createGoal, controlGoal, editGoalObjective } = useGoalActions({ t, promptPipeline });
+  const { refreshSessionWarnings } = useWarningActions();
 
   async function sendTowerPrompt(text: string, editText?: string): Promise<void> {
     const sid = sessionsStore().activeSessionId;
@@ -173,7 +175,7 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
     flushQueueHead: promptPipeline.flushQueueHead,
     syncWorktreeHold: promptPipeline.syncWorktreeHold,
     runSessionWorktreeAction: promptPipeline.runSessionWorktreeAction,
-    refreshSessionWarnings: warningsStore().refreshSessionWarnings,
+    refreshSessionWarnings,
     markSessionWarningShown: warningsStore().markSessionWarningShown,
     ...workspaceModeActions(sendTowerPrompt),
     createGoalObjective,

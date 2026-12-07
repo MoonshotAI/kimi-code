@@ -12,6 +12,7 @@ import type { ISessionIndex } from '#/app/sessionIndex/sessionIndex';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { reloadOnStale } from '#/app/sessionManager/sessionLookup';
 import { SessionManager } from '#/app/sessionManager/sessionManagerService';
+import { type ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import { EnvironmentRegistry } from '#/environment/environmentRegistry';
 import { ErrorCodes } from '#/errors';
@@ -51,6 +52,7 @@ function makeSessionManager(
     readonly config?: IConfigService;
     readonly hostFs?: IHostFileSystem;
     readonly locks?: InMemorySessionLockService;
+    readonly telemetry?: ITelemetryService;
   } = {},
 ): SessionManager {
   const log = { _serviceBrand: undefined, warn: () => {}, info: () => {}, error: () => {} } as unknown as ILogService;
@@ -84,6 +86,7 @@ function makeSessionManager(
         realpath: async (path: string) => path,
       } as unknown as IHostFileSystem),
     overrides.locks ?? new InMemorySessionLockService(),
+    overrides.telemetry ?? noopTelemetryService,
   );
 }
 
@@ -1031,6 +1034,112 @@ describe('SessionManager creation environment', () => {
     return { options };
   }
 
+  it('moves a session to the real path of the directory in forward-slash form', async () => {
+    registry = new EnvironmentRegistry();
+    registry.register(Object.assign(new FakeEnvironment(
+      { environmentId: 'local', generation: 'local-one' },
+      { capabilities: ['fs', 'process'] },
+    ), { fs: {}, process: {} }));
+    const moves: unknown[] = [];
+    const handle = { id: 'session-1' } as unknown as ISessionScopeHandle;
+    const service = {
+      onWillCreateSession: Event.None,
+      onDidCreateSession: Event.None,
+      onWillCloseSession: Event.None,
+      onDidCloseSession: Event.None,
+      onDidArchiveSession: Event.None,
+      onDidForkSession: Event.None,
+      move: async (opts: unknown) => {
+        moves.push(opts);
+        return handle;
+      },
+      dispose: () => {},
+    } as unknown as SessionLifecycleService;
+    const program = { sessionControllerGeneration: 'generation', createSessionController: () => service } as unknown as Program;
+    const workspace = { id: 'workspace-1', root: 'C:/repo', environments: registry, program } as unknown as ProjectInstance;
+    manager = makeSessionManager(
+      workspaceManager(workspace),
+      { get: async () => ({ id: 'session-1', workspaceId: 'workspace-1', cwd: 'C:/repo', createdAt: 1, updatedAt: 1, archived: false }) } as unknown as ISessionIndex,
+      {
+        config: configWith(undefined),
+        hostFs: {
+          _serviceBrand: undefined,
+          stat: async () => ({ isFile: false, isDirectory: true, size: 0 }),
+          realpath: async () => 'C:\\repo\\wt',
+        } as unknown as IHostFileSystem,
+      },
+    );
+
+    await manager.move({ sessionId: 'session-1', workDir: 'C:\\repo\\wt\\' });
+
+    expect(moves).toEqual([{ sessionId: 'session-1', workDir: 'C:/repo/wt', environmentCwd: 'C:/repo/wt' }]);
+  });
+
+  it('records rejected_cross_project without leaking paths when moving a session into another project', async () => {
+    const tracked: { event: string; context: Record<string, unknown>; properties: Record<string, unknown> }[] = [];
+    const scoped = {
+      ...noopTelemetryService,
+      track2: (event: string, properties?: Record<string, unknown>) => {
+        tracked.push({ event, context: { session_id: 'session-1' }, properties: { ...properties } });
+      },
+    } as ITelemetryService;
+    const telemetry: ITelemetryService = {
+      ...noopTelemetryService,
+      withContext: () => scoped,
+    };
+    const own = {
+      id: 'workspace-own',
+      root: '/secret/own-repo',
+      environments: registry,
+      program: { sessionControllerGeneration: 'gen', createSessionController: () => controller('session-1').service },
+    } as unknown as ProjectInstance;
+    const other = { id: 'workspace-other', root: '/secret/other-repo' } as unknown as ProjectInstance;
+    const projects = {
+      acquire: async (query: { cwd?: string }) => ({
+        instance: query.cwd === undefined ? own : other,
+        dispose: () => {},
+      }),
+      get: () => own,
+    } as unknown as IProjectInstanceManager;
+    manager = makeSessionManager(
+      projects,
+      {
+        get: async () => ({
+          id: 'session-1',
+          workspaceId: 'workspace-own',
+          cwd: '/secret/own-repo',
+          createdAt: 1,
+          updatedAt: 1,
+          archived: false,
+        }),
+      } as unknown as ISessionIndex,
+      {
+        telemetry,
+        hostFs: {
+          _serviceBrand: undefined,
+          stat: async () => ({ isFile: false, isDirectory: true, size: 0 }),
+          lstat: async () => {
+            throw new Error('ENOENT');
+          },
+          realpath: async (path: string) => path,
+        } as unknown as IHostFileSystem,
+      },
+    );
+
+    await expect(
+      manager.move({ sessionId: 'session-1', workDir: '/secret/other-repo/wt' }),
+    ).rejects.toMatchObject({ code: ErrorCodes.REQUEST_INVALID });
+
+    expect(tracked).toEqual([
+      {
+        event: 'worktree_resume_relocated',
+        context: { session_id: 'session-1' },
+        properties: { outcome: 'rejected_cross_project' },
+      },
+    ]);
+    expect(JSON.stringify(tracked)).not.toContain('/secret/');
+  });
+
   it('binds a new session to the configured default environment and cwd', async () => {
     const { options } = setup(configWith({
       default: 'sandbox',
@@ -1073,7 +1182,7 @@ describe('SessionManager creation environment', () => {
     expect(options).toMatchObject([
       { workDir: '/workspace', environmentCwd: undefined, ensureMainAgent: false },
       { workDir: '/workspace', environmentId: 'local', environmentCwd: undefined, ensureMainAgent: false },
-      { workDir: '/workspace/', environmentCwd: undefined, ensureMainAgent: false },
+      { workDir: '/workspace', environmentCwd: undefined, ensureMainAgent: false },
     ]);
     await expect(manager.resolveCreationEnvironment({ workDir: '/workspace' })).resolves.toEqual({
       workspaceId: 'workspace-1',

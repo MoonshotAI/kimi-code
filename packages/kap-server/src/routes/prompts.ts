@@ -3,6 +3,7 @@ import { join } from 'node:path';
 
 import {
   IBootstrapService,
+  visibilityClientKind,
   getOrRestoreAgent,
   IAgentLoopService,
   IAgentPermissionModeService,
@@ -22,7 +23,6 @@ import {
   promptMetadataTextFromContentParts,
   ProfileError,
   type ContextMessage,
-  type PromptHandle,
   type PromptOrigin,
   type PromptState,
   type PromptWithSkillsResult,
@@ -36,6 +36,7 @@ import {
   ErrorCodes,
   sessionMediaOriginalsDir,
   type ISessionScopeHandle,
+  type ClientKind,
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
 import { ErrorCode } from '../protocol/error-codes';
@@ -67,6 +68,7 @@ import {
   environmentMediaTargets,
   type PromptMediaPreparation,
 } from '../lib/promptMedia';
+import { callerClientKind } from '../lib/requestClientKind';
 import { requestLog } from '../lib/requestLog';
 import { defineRoute, type RouteDefinition } from '../middleware/defineRoute';
 import { ensureMainAgent, MAIN_AGENT_ID } from '../transport/mainAgent';
@@ -205,14 +207,15 @@ export function registerPromptsRoutes(app: PromptRouteHost, core: Scope): void {
         sendMappedError(reply, req, error);
         return;
       }
+      const clientKind = callerClientKind(core, req.headers);
       try {
-        const held = directSteer ? undefined : await holdSubmissionForWorktree(core, session_id, attempt.id, req.body);
+        const held = directSteer ? undefined : await holdSubmissionForWorktree(core, session_id, attempt.id, req.body, clientKind);
         if (held !== undefined) attempt.enqueued();
         const response =
           held ??
           (await runPromptSubmission(core, session_id, req.body, attempt.id, directSteer, () => {
             attempt.enqueued();
-          }));
+          }, clientKind));
         attempt.succeed(response);
         reply.send(okEnvelope(response, req.id));
       } catch (error) {
@@ -361,7 +364,7 @@ function projectPromptList(loop: IAgentLoopService) {
   const active =
     snapshot.activePromptId === undefined
       ? undefined
-      : loop.promptHandle(snapshot.activePromptId);
+      : loop.promptSnapshot(snapshot.activePromptId);
   return {
     active: active === undefined ? null : projectPromptSnapshot(active),
     queued: snapshot.queue
@@ -376,10 +379,6 @@ function projectPromptList(loop: IAgentLoopService) {
         });
       }),
   };
-}
-
-function projectPromptHandle(handle: PromptHandle) {
-  return projectPromptSnapshot(handle);
 }
 
 export function projectPromptSnapshot(prompt: {
@@ -410,6 +409,7 @@ export async function runPromptSubmission(
   promptId: string,
   directSteer: boolean,
   onEnqueued: () => void = () => {},
+  clientKind?: ClientKind,
 ): Promise<unknown> {
   const skills = await skillsForCheckout(core, session_id, submission.skills);
   const body: PromptSubmission = skills === undefined ? submission : { ...submission, skills };
@@ -539,6 +539,10 @@ export async function runPromptSubmission(
         metadata: session.accessor.get(ISessionMetadata),
         eventService: core.accessor.get(IEventService),
         sessionId: session_id,
+        clientKind:
+          body.agent_id === undefined || body.agent_id === MAIN_AGENT_ID
+            ? visibilityClientKind(clientKind ?? core.accessor.get(IBootstrapService).clientKind)
+            : undefined,
       }, promptMetadataTextFromContentParts(parts, clientMetadata));
       const status = resolved.prompt.snapshot();
       const entry = {
@@ -554,19 +558,18 @@ export async function runPromptSubmission(
         : resolved.prompt.submit(entry);
       onEnqueued();
       enqueued = true;
-      const handle = resolved.prompt.promptHandle(id)!;
       if (
         (directSteer && status.state === 'running') ||
         (status.state === 'idle' && !status.paused && status.queue.length === 0)
       ) {
-        await Promise.race([handle.launched, handle.completion]);
+        await resolved.prompt.waitPrompt(id, 'launched-or-completed');
       }
       const staging = preparedMedia;
-      void Promise.race([handle.launched, handle.completion]).then(
+      void resolved.prompt.waitPrompt(id, 'launched-or-completed').then(
         () => staging?.discard(),
         () => staging?.discard(),
       );
-      return projectPromptHandle(handle);
+      return projectPromptSnapshot(resolved.prompt.promptSnapshot(id)!);
     } catch (error) {
       if (!enqueued) await preparedMedia?.discardStaged();
       throw error;

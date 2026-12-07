@@ -1,10 +1,11 @@
+import type { CollectionView } from '#/_base/di/collection';
 import { Disposable } from '#/_base/di/lifecycle';
 import { IInstantiationService } from '#/_base/di/instantiation';
 import { LifecycleScope } from '#/app/scopes';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { defineState } from '#/state/state';
 import type { LlmSampling, ThinkingEffort } from '@moonshot-ai/core/llm/request';
-import { fromLlmModelSpec, UNKNOWN_CAPABILITY, type ModelCapability } from '#/provider-catalog/capability';
+import { fromLlmModelSpec, UNKNOWN_CAPABILITY, type ModelCapability } from '#/features/providerCatalog/catalog/capability';
 import type { InitializedLlmRequestPart } from '@moonshot-ai/core/llm/requester';
 import {
   modelSupportsThinkingEffort,
@@ -13,19 +14,19 @@ import {
   resolveThinkingEffortForModel,
   resolveThinkingKeep,
 } from '@moonshot-ai/core/llm/thinking';
-import { type Model } from '#/provider-catalog/model/catalog';
-import { type ModelOverrides } from '#/provider-catalog/model/model.types';
+import { type Model } from '#/features/providerCatalog/catalog/model/catalog';
+import { type ModelOverrides } from '#/features/providerCatalog/catalog/model/model.types';
 import {
   drivesThinkingThroughTraits,
   requiresStrictThinkingValidation,
   type ThinkingConfig,
-} from '#/provider-catalog/model/thinking';
-import type { ModelsSection } from '#/provider-catalog/model/model';
+} from '#/features/providerCatalog/catalog/model/thinking';
+import type { ModelsSection } from '#/features/providerCatalog/catalog/model/model';
 import {
   DEFAULT_MODEL_SECTION,
   MODELS_SECTION,
   THINKING_SECTION,
-} from '#/app/kosongConfig/configSection';
+} from '#/features/providerCatalog/config/configSection';
 import { ManagedPolicyErrors } from '#/app/managedPolicy/errors';
 import {
   blockedErrorMessage,
@@ -33,13 +34,13 @@ import {
   modelPolicyViolation,
   type ManagedModelsPolicy,
 } from '#/app/managedPolicy/managedPolicy';
-import { IProviderDiscoveryService } from '#/app/kosongConfig/discovery';
+import { IProviderDiscoveryService } from '#/features/providerCatalog/config/discovery';
 import { IBuiltinAgentProfileLoader } from '#/app/agentProfileCatalog/builtinAgentProfileLoader';
 import { ErrorCodes, Error2 } from "#/errors";
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
-import type { LoopControl } from '#/agent/loop/configSection';
+import type { LoopControl } from '#/agent/loop/loopControlConfig';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
@@ -48,6 +49,7 @@ import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceCo
 import { ISessionInstructionsProvider } from '#/session/sessionInstructions/instructionsProvider';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
+import { ISessionSnapshotService } from '#/session/sessionSnapshot/sessionSnapshot';
 import { ISessionToolPolicy } from '#/session/sessionToolPolicy/sessionToolPolicy';
 import { ISessionToolPolicyGate } from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
 import { IPluginService } from '#/app/plugin/plugin';
@@ -90,7 +92,7 @@ import {
   withoutDelegatingTargets,
 } from '#/app/agentProfileCatalog/profile-shared';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
-import { getAgentToolContributions } from '#/agent/toolRegistry/toolContribution';
+import { AgentToolContribution } from '#/agent/toolRegistry/toolContribution';
 import {
   ToolsResetActiveTools,
   ToolsSetActiveTools,
@@ -99,8 +101,8 @@ import {
   type ConfigUpdatePayload,
 } from './profileOps';
 
-import { AgentStatusUpdated } from '#/agent/usage/usageEvents';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 export type { WarningEvent } from '#/errors';
 
@@ -166,6 +168,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     @ISessionToolPolicy private readonly sessionToolPolicy: ISessionToolPolicy,
     @ISessionToolPolicyGate private readonly toolPolicyGate: ISessionToolPolicyGate,
     @IAgentToolRegistryService private readonly toolRegistry: IAgentToolRegistryService,
+    @AgentToolContribution private readonly toolContributions: CollectionView<AgentToolContribution>,
     @IBuiltinAgentProfileLoader private readonly builtinProfiles: IBuiltinAgentProfileLoader,
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
     @IAgentStateService private readonly states: IAgentStateService,
@@ -175,6 +178,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     @IProviderDiscoveryService private readonly discovery: IProviderDiscoveryService,
     @IInstantiationService private readonly instantiation: IInstantiationService,
     @IManagedPolicyService private readonly managedPolicy: IManagedPolicyService,
+    @ISessionSnapshotService private readonly sessionSnapshots: ISessionSnapshotService,
   ) {
     super();
     this.states.contributeState(profileAgentsMdWarningKey);
@@ -869,7 +873,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
 
   private publishToolPatternWarnings(profile?: ResolvedAgentProfile): void {
     const known = new Set<string>();
-    for (const contribution of getAgentToolContributions()) known.add(contribution.options.name);
+    for (const contribution of this.toolContributions.items) known.add(contribution.options.name);
     for (const ref of this.toolRegistry.listReferences()) known.add(ref.name);
     for (const builtin of this.builtinProfiles.list()) {
       for (const name of literalToolNames([
@@ -921,6 +925,8 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     options?: ApplyProfileOptions,
   ): Promise<SystemPromptContext> {
     await this.notify.ready;
+    const organizationInstructions =
+      (await this.sessionSnapshots.get('organizationInstructions')) ?? undefined;
     const preloadedAgentsMd = await this.workspaceInstructionsSnapshot();
     const fsAvailable = this.environment.isAvailable(['fs']);
     const lease = this.environment.acquire(fsAvailable ? ['fs'] : []);
@@ -955,6 +961,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       shellPath: env.shellPath,
       skills,
       pluginSections,
+      organizationInstructions,
       skillActive: this.isToolActiveForProfile(profile, 'Skill'),
       productName: (await this.identity.resolved()).displayName,
       replyStyleGuide: this.bootstrap.args.replyStyleGuide,

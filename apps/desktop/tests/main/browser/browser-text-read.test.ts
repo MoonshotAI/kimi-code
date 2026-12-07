@@ -29,7 +29,7 @@ class ElementNode {
 }
 const mocks = vi.hoisted(() => ({ generation: 1, localFile: false, execute: vi.fn() }));
 vi.mock('../../../src/main/browser/browser-view', () => { const webContents = { id: 1, executeJavaScriptInIsolatedWorld: mocks.execute }; return { getBrowserPage: () => ({ generation: mocks.generation, localFile: mocks.localFile, webContents }) }; });
-afterEach(() => { vi.unstubAllGlobals(); mocks.execute.mockReset(); mocks.localFile = false; });
+afterEach(() => { mocks.execute.mockReset(); mocks.localFile = false; });
 
 it('never reads text from a local file page', async () => {
   mocks.localFile = true;

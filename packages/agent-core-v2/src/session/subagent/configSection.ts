@@ -10,14 +10,14 @@ import {
   type IConfigService,
 } from '#/app/config/config';
 import { registerConfigSection } from '#/app/config/configSectionContributions';
-import type { Model } from '#/provider-catalog/model/catalog';
+import type { Model } from '#/features/providerCatalog/catalog/model/catalog';
 import {
   defaultThinkingEffortForModel,
   modelSupportsThinking,
   modelSupportsThinkingEffort,
   normalizeRequestedThinkingEffort,
 } from '@moonshot-ai/core/llm/thinking';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import type { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 export const SUBAGENT_SECTION = 'subagent';
 export const SECONDARY_MODEL_SECTION = 'secondaryModel';

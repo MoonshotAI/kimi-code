@@ -13,10 +13,15 @@ export { isolateProcessEnv, TEST_ENV_DEFAULTS, testEnv, UNIT_TEST_SWITCHES, type
 export {
   bashPathOf,
   createGitRepository,
+  createGitRepositoryTemplate,
   createGitWorktree,
+  gitOutput,
   runGit,
+  startHangingGitRemote,
   type GitRepositoryOptions,
+  type GitRepositoryTemplate,
   type GitWorktreeLayout,
+  type HangingGitRemote,
 } from '#/fixtures/git';
 export {
   describeDifferences,
@@ -28,12 +33,13 @@ export {
   type GoldenOptions,
   type JsonDifference,
 } from '#/fixtures/golden';
-export { createTestHome, osHomeEnv, removeDirectory, type TestHome } from '#/fixtures/home';
+export { createTestHome, osHomeEnv, PRODUCT_RECORD_MAX_BYTES, productRecords, removeDirectory, UNUSUAL_PATH_PART, type ProductRecord, type TestHome } from '#/fixtures/home';
 export {
   FAKE_MCP_SERVER,
   fakeMcpServer,
   fakeMcpServerName,
   readMcpCalls,
+  readMcpLeftChildren,
   readMcpStarts,
   writeMcpConfig,
   type FakeMcpCatalog,
@@ -90,3 +96,4 @@ export {
   type Subscribe,
   type UntilOptions,
 } from '#/fixtures/wait';
+export { zipArchive, type ZipEntries } from '#/fixtures/zip';

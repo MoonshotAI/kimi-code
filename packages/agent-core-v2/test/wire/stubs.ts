@@ -20,6 +20,7 @@ import { IEventDispatcher } from '#/state/eventDispatcher';
 import { EventDispatcherService } from '#/state/eventDispatcherService';
 import { AgentTodoService, IAgentTodoService } from '#/features/todo/todoService';
 import { AgentGoalService, IAgentGoalService } from '#/features/goal/goalService';
+import '#/agent/loop/turnOps';
 import {
   IWireService,
   type IWireService as AgentWire,
