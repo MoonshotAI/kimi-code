@@ -33,6 +33,7 @@ const port =
 const devUrl = `http://127.0.0.1:${port}/`;
 process.stdout.write(`[dev] renderer dev server: ${devUrl}\n`);
 
+let stopping = false;
 let shuttingDown = false;
 let activeElectronChild = null;
 
@@ -68,7 +69,7 @@ function launchElectron() {
   });
   activeElectronChild = child;
   child.on('exit', (code) => {
-    if (!shuttingDown && code === DEV_RELAUNCH_EXIT_CODE) {
+    if (!stopping && code === DEV_RELAUNCH_EXIT_CODE) {
       process.stdout.write('[dev] relaunching Electron...\n');
       launchElectron();
       return;
@@ -81,7 +82,11 @@ launchElectron();
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => {
-    shuttingDown = true;
-    activeElectronChild?.kill(signal);
+    stopping = true;
+    if (activeElectronChild === null || activeElectronChild.exitCode !== null) {
+      void shutdown(0);
+      return;
+    }
+    activeElectronChild.kill(signal);
   });
 }
