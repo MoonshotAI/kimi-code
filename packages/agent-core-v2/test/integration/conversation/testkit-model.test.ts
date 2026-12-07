@@ -5,8 +5,11 @@ import { call, createFakeModel, held, reply, say, withUsage } from '@moonshot-ai
 import { verifyModelOnce } from '@moonshot-ai/testkit/vitest';
 import { expect, test as base } from 'vitest';
 
+import { IAgentUserToolService } from '#/agent/userTool/userTool';
 import type { IHostProcess } from '#/os/interface/hostProcess';
+
 import {
+  configServices,
   createCommandRunner,
   createTestAgent,
   execEnvServices,
@@ -203,6 +206,56 @@ base('fails an engine test whose agent sends a request without a model', async (
     await agent.dispose();
   }
   expect(takeRequestsWithoutModel()).toEqual([expect.stringContaining('api.example.test')]);
+});
+
+test('sends an object parameter schema for empty-schema user tools on the kimi protocol', async ({ agent, model }) => {
+  agent.get(IAgentUserToolService).register({
+    name: 'EmptyUserTool',
+    description: 'Tool with an empty parameter schema',
+    parameters: {},
+  });
+  model.script(say('done'));
+
+  await agent.rpc.prompt({ input: [{ type: 'text', text: 'hi' }] });
+  expect(await agent.untilTurnEnd()).toContainEqual(completed);
+
+  const sent = model.requests('main')[0]!.view.tools.find((tool) => tool.name === 'EmptyUserTool');
+  expect(sent?.parameters).toEqual({ type: 'object', properties: {} });
+});
+
+const openaiTest = base.extend<TestkitAgentFixtures>(
+  testkitAgentFixtures(
+    configServices(() => ({
+      providers: {
+        openai: { type: 'openai', apiKey: 'test-key', baseUrl: 'https://api.example.test/v1' },
+      },
+      models: {
+        'mock-model': { provider: 'openai', model: 'mock-model', maxContextSize: 1_000_000 },
+      },
+      defaultProvider: 'openai',
+      defaultModel: 'mock-model',
+    })),
+  ),
+);
+
+openaiTest('sends an object parameter schema for untyped user tools on the openai protocol', async ({ agent, model }) => {
+  agent.get(IAgentUserToolService).register({
+    name: 'UnionUserTool',
+    description: 'Tool with a top-level union parameter schema',
+    parameters: {
+      anyOf: [
+        { type: 'object', properties: { host: { type: 'string' } }, required: ['host'] },
+        { type: 'object', properties: { container: { type: 'string' } }, required: ['container'] },
+      ],
+    },
+  });
+  model.script(say('done'));
+
+  await agent.rpc.prompt({ input: [{ type: 'text', text: 'hi' }] });
+  expect(await agent.untilTurnEnd()).toContainEqual(completed);
+
+  const sent = model.requests('main')[0]!.view.tools.find((tool) => tool.name === 'UnionUserTool');
+  expect(sent?.parameters).toMatchObject({ type: 'object' });
 });
 
 base('fails an engine test that leaves a scripted reply unused', async (context) => {
