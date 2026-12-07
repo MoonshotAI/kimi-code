@@ -994,6 +994,21 @@ describe('zipArchive', () => {
       'skills/demo/SKILL.md': 'hi',
     })));
   });
+
+  it('keeps every file of a directory in name order, also numeric names and names an object key would swallow', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'zip-directory-names-'));
+    for (const name of ['2', '10', '__proto__']) await writeFile(join(root, name), name);
+
+    const archive = Buffer.from(await zipDirectory(root));
+    const names: string[] = [];
+    for (let offset = 0; archive.readUInt32LE(offset) === 0x04034b50;) {
+      const nameLength = archive.readUInt16LE(offset + 26);
+      names.push(archive.toString('utf8', offset + 30, offset + 30 + nameLength));
+      offset += 30 + nameLength + archive.readUInt32LE(offset + 18);
+    }
+
+    expect(names).toEqual(['10', '2', '__proto__']);
+  });
 });
 
 describe('normalize', () => {
