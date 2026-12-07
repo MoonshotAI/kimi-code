@@ -2655,7 +2655,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   font-weight: var(--weight-regular);
 }
 .a-msg .msg :deep(p) { margin: 0; }
-.a-msg .msg :deep(p + p) { margin-top: 8px; }
+.a-msg .msg :deep(p + p) { margin-top: var(--markdown-paragraph-gap); }
 .a-msg > :deep(.think),
 .a-msg > :deep(.block-list > .history-row > .think),
 .a-msg > :deep(.tool-group),
