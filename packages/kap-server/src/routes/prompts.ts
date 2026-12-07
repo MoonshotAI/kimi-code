@@ -210,11 +210,10 @@ export function registerPromptsRoutes(app: PromptRouteHost, core: Scope): void {
       }
       const clientKind = callerClientKind(core, req.headers);
       try {
-        const held = directSteer ? undefined : await holdSubmissionForWorktree(core, session_id, attempt.id, req.body, clientKind);
-        if (held !== undefined) {
-          attempt.enqueued();
-          if (attempt.handOff()) await withdrawHeldPrompt(core, session_id, attempt.id);
-        }
+        const held = directSteer
+          ? undefined
+          : await holdSubmissionForWorktree(core, session_id, attempt.id, req.body, clientKind, () => attempt.handOff());
+        if (held !== undefined) attempt.enqueued();
         const response =
           held ??
           (await runPromptSubmission(core, session_id, req.body, attempt.id, directSteer, attempt, clientKind));

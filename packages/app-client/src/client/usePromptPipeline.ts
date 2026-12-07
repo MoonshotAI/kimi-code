@@ -598,6 +598,11 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     const unsent = { stopped: false };
     unsentPrompts.set(promptId, unsent);
     let outcome: 'ok' | 'rejected' | null = null;
+    const withdraw = (): 'ok' | 'rejected' => {
+      rollBackSubmit(sid, tempId);
+      outcome = unsent.stopped ? 'ok' : 'rejected';
+      return outcome;
+    };
     try {
       const api = getClientApi();
       if (hasUnresolvedSessionReferences(text)) await resolveSessionReferences(text);
@@ -609,10 +614,10 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
         ...(prompt.snapshot === undefined ? {} : { 'kimiWeb.composerSnapshot': prompt.snapshot }),
       }));
 
-      if (!(await commitArmedPlanMode(sid))) return rollBackSubmit(sid, tempId);
+      if (!(await commitArmedPlanMode(sid))) return withdraw();
 
       if ((modeStore().goalModeBySession[sid] ?? false) && text) {
-        if (!(await persistSessionProfile({ goalObjective: text.trim(), planMode: false, towerMode: false }, sid))) return rollBackSubmit(sid, tempId);
+        if (!(await persistSessionProfile({ goalObjective: text.trim(), planMode: false, towerMode: false }, sid))) return withdraw();
         modeStore().planModeBySession = { ...modeStore().planModeBySession, [sid]: false };
         if (modeStore().towerModeBySession[sid]) {
           modeStore().towerModeBySession = { ...modeStore().towerModeBySession, [sid]: false };
@@ -622,7 +627,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
         modeStore().saveGoalModeToStorage();
       }
 
-      if (!(await settleSessionSettings(sid))) return rollBackSubmit(sid, tempId);
+      if (!(await settleSessionSettings(sid))) return withdraw();
 
       const request = {
         promptId,
@@ -639,22 +644,18 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
       const result = opts?.recoverConflicts === true
         ? await retryWhileOccupied(sid, attempt)
         : await attempt();
-      if (result === null) {
-        rollBackSubmit(sid, tempId);
-        if (!unsent.stopped) return 'rejected';
-        outcome = 'ok';
-        return outcome;
-      }
+      if (result === null) return withdraw();
       if (result.status === 'failed') throw new PromptFailedError(promptId);
       if (opts?.throughWorktreeHold === true) sentToWorktreeHold.set(sid, { promptId, prompt });
 
       outcome = 'ok';
       return outcome;
     } catch (err) {
-      outcome = rollBackSubmit(sid, tempId);
+      const withdrawn = withdraw();
+      if (withdrawn === 'ok') return withdrawn;
       const dismissedOccupied = opts?.recoverConflicts === true && isSessionOccupiedError(err);
       if (!dismissedOccupied) pushSendFailure('sendPrompt', err, sid);
-      return outcome;
+      return withdrawn;
     } finally {
       unsentPrompts.delete(promptId);
       endFlight();
