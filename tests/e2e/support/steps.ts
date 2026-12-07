@@ -48,6 +48,8 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   send: (text) => `用户发送${quote(text)}`,
   pasteImage: (path, text) => `用户从剪贴板粘贴图片${quote(path)}，发送${quote(text)}`,
   attach: (path, text) => `用户在输入框里用「Add → Files」附上${quote(path)}，接着写${quote(text)}发送`,
+  addAttachment: (path) => `用户在输入框里用「Add → Files」附上图片${quote(path)}，先不发送`,
+  removeAttachment: (path) => `用户把输入框上方的附件${quote(path)}删掉`,
   mention: (path, text) => `用户在输入框里用 @ 提到${quote(path)}，接着写${quote(text)}发送`,
   queue: (text) => `用户趁回合还在进行，把${quote(text)}排进队列`,
   steer: (text) => `用户趁回合还在进行，插话${quote(text)}`,

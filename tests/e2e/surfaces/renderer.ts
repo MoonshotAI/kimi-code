@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { isAbsolute, join } from 'node:path';
+import { basename, isAbsolute, join } from 'node:path';
 
 import { TIMEOUTS, until, WaitTimeoutError } from '@moonshot-ai/testkit/fixtures';
 import type { Locator, Page } from '@playwright/test';
@@ -173,6 +173,7 @@ const PLAN_PLACEHOLDER = 'What should the agent plan for?';
 const ADD_MENU = 'Add';
 const PLAN_ITEM = /^Plan/;
 const ADD_FILES = /^Files\b/;
+const ATTACHMENT_REMOVE = /^Remove /;
 const PLAN_PILL = 'Plan';
 const GOAL_ITEM = /^Goal\b/;
 const GOAL_PLACEHOLDER = 'What should the agent achieve?';
@@ -1204,27 +1205,66 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       throw new Error(`attach() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
     }
     await this.assertEmptyInput('attach()');
-    const file = join(this.workspace, path);
-    if (!existsSync(file)) throw new Error(`attach() found no file ${JSON.stringify(path)} in the workspace to pick.\n${await this.describe()}`);
     const before = await this.conversationSize();
-    const name = path.slice(path.lastIndexOf('/') + 1);
-    const add = this.page.getByRole('button', { name: ADD_MENU, exact: true });
-    const composerArea = this.composer().locator('xpath=ancestor::*').filter({ has: add }).last();
-    await this.press('attach()', ADD_MENU, composerArea.getByRole('button', { name: ADD_MENU, exact: true }));
-    const chooser = this.page.waitForEvent('filechooser', { timeout: TIMEOUTS.wait });
-    await this.press('attach()', 'Files in the Add menu', composerArea.getByRole('menuitem', { name: ADD_FILES }));
-    await (await chooser).setFiles(file);
-    const railed = composerArea.getByRole('list', { name: MEDIA_RAIL, exact: true }).getByRole('button', { name, exact: true });
-    const inline = this.composer().locator(`[data-attachment-name=${quoted(name)}]`);
-    const shown = await this.wait(`the message input to show the attachment ${JSON.stringify(name)}`, async () => {
-      if ((await railed.count()) > 0) return 'rail';
-      if ((await inline.count()) > 0 && (await this.composerText()) === name) return 'inline';
-      return undefined;
-    });
+    const shown = await this.pickAttachment('attach()', path);
     await this.focusComposer('attach()');
     await this.page.keyboard.type(text);
-    await this.enter(shown === 'inline' ? `${name} ${text}` : text, before);
+    await this.enter(shown === 'inline' ? `${basename(path)} ${text}` : text, before);
     this.steered = [];
+  }
+
+  async addAttachment(path: string): Promise<void> {
+    if (!(await this.idle())) {
+      throw new Error(`addAttachment() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    }
+    const name = basename(path);
+    if ((await this.railedAttachment(name).count()) > 0) {
+      throw new Error(`addAttachment() found ${JSON.stringify(name)} in the message input already; add each image once.\n${await this.describe()}`);
+    }
+    const shown = await this.pickAttachment('addAttachment()', path);
+    if (shown === 'inline') throw new Error(`addAttachment() picked ${JSON.stringify(path)}, but the product put it into the message text instead of the ${MEDIA_RAIL}.\n${await this.describe()}`);
+  }
+
+  async removeAttachment(path: string): Promise<void> {
+    const name = basename(path);
+    const item = this.railedAttachment(name);
+    const found = await item.count();
+    if (found !== 1) {
+      const shown = await this.composerArea().getByRole('list', { name: MEDIA_RAIL, exact: true }).getByRole('listitem').allTextContents();
+      throw new Error(`removeAttachment() needs ${JSON.stringify(name)} in the message input once, but found it ${String(found)} times. The ${MEDIA_RAIL} shows ${JSON.stringify(shown)}.\n${await this.describe()}`);
+    }
+    try {
+      await item.hover({ timeout: TIMEOUTS.wait });
+    } catch (cause) {
+      throw new Error(`removeAttachment() could not point at ${JSON.stringify(name)} in the ${MEDIA_RAIL}: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
+    }
+    await this.press('removeAttachment()', `the remove button of ${JSON.stringify(name)}`, item.getByRole('button', { name: ATTACHMENT_REMOVE }));
+    await this.wait(`${JSON.stringify(name)} to leave the ${MEDIA_RAIL}`, async () => ((await item.count()) === 0 ? true : undefined));
+  }
+
+  private async pickAttachment(verb: string, path: string): Promise<'rail' | 'inline'> {
+    const file = join(this.workspace, path);
+    if (!existsSync(file)) throw new Error(`${verb} found no file ${JSON.stringify(path)} in the workspace to pick.\n${await this.describe()}`);
+    const name = basename(path);
+    const composerArea = this.composerArea();
+    await this.press(verb, ADD_MENU, composerArea.getByRole('button', { name: ADD_MENU, exact: true }));
+    const chooser = this.page.waitForEvent('filechooser', { timeout: TIMEOUTS.wait });
+    await this.press(verb, 'Files in the Add menu', composerArea.getByRole('menuitem', { name: ADD_FILES }));
+    await (await chooser).setFiles(file);
+    const railed = this.railedAttachment(name);
+    const inline = this.composer().locator(`[data-attachment-name=${quoted(name)}]`);
+    return this.wait(`the message input to show the attachment ${JSON.stringify(name)}`, async () => {
+      if ((await railed.count()) > 0) return 'rail' as const;
+      if ((await inline.count()) > 0 && (await this.composerText()) === name) return 'inline' as const;
+      return undefined;
+    });
+  }
+
+  private railedAttachment(name: string): Locator {
+    return this.composerArea()
+      .getByRole('list', { name: MEDIA_RAIL, exact: true })
+      .getByRole('listitem')
+      .filter({ has: this.page.getByRole('button', { name, exact: true }) });
   }
 
   async startGoal(objective: string): Promise<void> {

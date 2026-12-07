@@ -74,6 +74,10 @@ const ONLY_THE_TERMINAL_UI_PASTES_FROM_THE_CLIPBOARD = {
   acp: 'An editor reads its own clipboard and sends the image as a content block, which attach() covers.',
 };
 const NO_FILE_PICKER_IN_THE_TERMINAL = 'The terminal UI has no file picker: it attaches only an image pasted from the clipboard, which pasteImage() covers.';
+const NO_ATTACHMENT_LIST = {
+  tui: 'The terminal UI has no file picker and no list of attachments: a pasted image is a placeholder in the input text, and only the placeholders the text still holds go with the message.',
+  acp: 'An editor builds the prompt itself and sends its attachments in the same session/prompt; the agent never sees an attachment the user adds and takes away before sending.',
+};
 const NO_GOAL_OVER_ACP = 'kimi acp does not publish /goal among its commands, and ACP has no request that starts, pauses, resumes or cancels a goal.';
 const NO_SESSION_LIST = 'The terminal UI and an ACP editor show one conversation and have no session list to pin it in.';
 const ONLY_THE_WEB_UI_HAS_AN_ADDRESS = {
@@ -120,6 +124,8 @@ export const VERBS = {
   },
   mention: { on: SURFACES, checksInterface: false },
   attach: { on: ['acp', 'desktop', 'web'], absentBecause: { tui: NO_FILE_PICKER_IN_THE_TERMINAL }, checksInterface: false },
+  addAttachment: { on: ['desktop', 'web'], absentBecause: NO_ATTACHMENT_LIST, checksInterface: false },
+  removeAttachment: { on: ['desktop', 'web'], absentBecause: NO_ATTACHMENT_LIST, checksInterface: false },
   queue: { on: ['tui', 'desktop', 'web'], absentBecause: ONE_PROMPT_AT_A_TIME_OVER_ACP, checksInterface: false },
   steer: { on: ['tui', 'desktop', 'web'], absentBecause: ONE_PROMPT_AT_A_TIME_OVER_ACP, checksInterface: false },
   steerQueued: { on: ['tui', 'desktop', 'web'], absentBecause: ONE_PROMPT_AT_A_TIME_OVER_ACP, checksInterface: false },
@@ -433,6 +439,8 @@ interface VerbSignatures {
   pasteImage(path: string, text: string): Promise<void>;
   mention(path: string, text: string): Promise<void>;
   attach(path: string, text: string): Promise<void>;
+  addAttachment(path: string): Promise<void>;
+  removeAttachment(path: string): Promise<void>;
   queue(text: string): Promise<void>;
   steer(text: string): Promise<void>;
   steerQueued(): Promise<void>;

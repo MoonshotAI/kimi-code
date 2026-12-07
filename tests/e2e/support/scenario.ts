@@ -339,7 +339,7 @@ function assertObjective(objective: string): void {
   }
 }
 
-function workspaceFileCheck(verb: 'mention' | 'attach' | 'pasteImage'): (path: string) => void {
+function workspaceFileCheck(verb: 'mention' | 'attach' | 'pasteImage' | 'addAttachment' | 'removeAttachment'): (path: string) => void {
   return (path) => {
     if (!/^[!-~]+$/.test(path) || workspaceKey(path) !== path || path.endsWith('/')) {
       throw new Error(`${verb}() takes a file as a normalized path relative to the workspace, without spaces, like "src/app.ts", got ${JSON.stringify(path)}`);
@@ -347,12 +347,18 @@ function workspaceFileCheck(verb: 'mention' | 'attach' | 'pasteImage'): (path: s
   };
 }
 
+function imageFileCheck(verb: 'pasteImage' | 'addAttachment' | 'removeAttachment', action: string): (path: string) => void {
+  return (path) => {
+    workspaceFileCheck(verb)(path);
+    if (!/\.(?:png|jpe?g|gif|webp)$/i.test(path)) {
+      throw new Error(`${verb}() ${action} an image file (.png, .jpg, .jpeg, .gif or .webp), got ${JSON.stringify(path)}`);
+    }
+  };
+}
+
 function assertPastedImage(path: string, text: string): void {
-  workspaceFileCheck('pasteImage')(path);
+  imageFileCheck('pasteImage', 'pastes')(path);
   promptCheck('pasteImage')(text);
-  if (!/\.(?:png|jpe?g|gif|webp)$/i.test(path)) {
-    throw new Error(`pasteImage() pastes an image file (.png, .jpg, .jpeg, .gif or .webp), got ${JSON.stringify(path)}`);
-  }
 }
 
 function assertWorkspaceDirectory(path: string): void {
@@ -375,6 +381,8 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
     workspaceFileCheck('attach')(path);
     promptCheck('attach')(text);
   },
+  addAttachment: imageFileCheck('addAttachment', 'adds'),
+  removeAttachment: imageFileCheck('removeAttachment', 'takes away'),
   queue: promptCheck('queue'),
   steer: promptCheck('steer'),
   expectTool: assertToolExpectation,
