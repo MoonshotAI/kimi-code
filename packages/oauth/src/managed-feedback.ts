@@ -42,6 +42,10 @@ export interface FeedbackRequestOptions {
   readonly redirect?: 'error';
   readonly signal?: AbortSignal;
   readonly dispatcher?: unknown;
+  readonly fetch?: (
+    input: Parameters<typeof fetch>[0],
+    init?: Parameters<typeof fetch>[1],
+  ) => Promise<Response>;
 }
 
 export async function fetchSubmitFeedback(
@@ -96,7 +100,8 @@ export async function postFeedbackJson(
     opts.timeoutMs ?? (operation === 'upload' ? FEEDBACK_PRESIGN_TIMEOUT_MS : FEEDBACK_REQUEST_TIMEOUT_MS),
   );
   try {
-    const res = await fetch(url, {
+    const requestFetch = opts.fetch ?? fetch;
+    const res = await requestFetch(url, {
       method: 'POST',
       headers: {
         ...opts.headers,

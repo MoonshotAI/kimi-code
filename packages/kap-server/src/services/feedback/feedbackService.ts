@@ -16,6 +16,7 @@ import {
 } from '@moonshot-ai/agent-core-v2';
 import {
   createProxyDispatcher,
+  fetchWithDispatcher,
   isProxyConfigured,
   onDispatcherProxyUsed,
   onGlobalProxyUsed,
@@ -314,6 +315,7 @@ export class FeedbackGateway {
       track(dispatcher);
       const result = await fetchSubmitFeedback(this.url.href, this.token, body, {
         redirect: 'error',
+        fetch: fetchWithDispatcher,
         ...(dispatcher === undefined ? {} : { dispatcher }),
       });
       if (result.kind === 'error') throw gatewayError(result);
@@ -329,7 +331,10 @@ export class FeedbackGateway {
         feedback_id: feedbackId,
         content: input.kind === 'details' ? input.content : undefined,
         info: input.kind === 'details' ? { reasons: input.reasons, upload_session: input.upload_session } : { cancel: true },
-      }, dispatcher === undefined ? {} : { dispatcher });
+      }, {
+        fetch: fetchWithDispatcher,
+        ...(dispatcher === undefined ? {} : { dispatcher }),
+      });
       if (result.kind === 'error') throw gatewayError(result);
     });
   }
@@ -355,6 +360,7 @@ export class FeedbackGateway {
             feedbackUrl: this.url.href,
             redirect: 'error',
             signal,
+            fetch: fetchWithDispatcher,
             ...(dispatcher === undefined ? {} : { dispatcher }),
           });
           if (result.kind === 'error') throw gatewayError(result);
@@ -383,6 +389,7 @@ export class FeedbackGateway {
                 feedbackUrl: this.url.href,
                 redirect: 'error',
                 signal,
+                fetch: fetchWithDispatcher,
                 ...(dispatcher === undefined ? {} : { dispatcher }),
               });
             } catch (error) {

@@ -2,6 +2,7 @@ import { createReadStream } from 'node:fs';
 import { Readable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
 
+import { fetchWithDispatcher } from '#/_base/utils/proxy';
 import type { FeedbackArchive } from './archive';
 
 export const MAX_ARCHIVE_SIZE = 524_288_000;
@@ -190,7 +191,7 @@ async function uploadOnePart(
     signal.throwIfAborted();
     const partStream = createReadStream(filePath, { start, end: start + part.size - 1 });
     stream = partStream;
-    const res = await fetch(part.url, {
+    const res = await fetchWithDispatcher(part.url, {
       method: part.method,
       body: Readable.toWeb(partStream),
       redirect: options.redirect,

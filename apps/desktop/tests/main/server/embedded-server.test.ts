@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   startDesktopBackendProcess: vi.fn(),
   startDesktopSystemMetrics: vi.fn(),
   stopDesktopSystemMetrics: vi.fn(),
+  createDesktopFeedbackProxyResolver: vi.fn<() => unknown>(),
 }));
 
 vi.mock('electron', () => ({ nativeTheme: { shouldUseDarkColors: false } }));
@@ -30,11 +31,15 @@ vi.mock('../../../src/main/diagnostics/system-metrics', () => ({
 vi.mock('../../../src/main/server/backend-process', () => ({
   startDesktopBackendProcess: mocks.startDesktopBackendProcess,
 }));
+vi.mock('../../../src/main/server/feedback-proxy', () => ({
+  createDesktopFeedbackProxyResolver: mocks.createDesktopFeedbackProxyResolver,
+}));
 
 import { startDesktopServer } from '../../../src/main/server/embedded-server';
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.createDesktopFeedbackProxyResolver.mockReturnValue(undefined);
   mocks.startBrowserHostBridge.mockResolvedValue({
     url: 'http://127.0.0.1:1',
     token: 'host-token',
@@ -62,5 +67,45 @@ describe('startDesktopServer', () => {
 
     await expect(startDesktopServer({})).rejects.toThrow('bridge failed');
     expect(mocks.startDesktopBackendProcess).not.toHaveBeenCalled();
+  });
+
+  it('passes the resolved feedbackProxy resolver to startDesktopBackendProcess', async () => {
+    const close = vi.fn<() => Promise<void>>(() => Promise.resolve());
+    const feedbackProxy = vi.fn<() => Promise<undefined>>(() => Promise.resolve(undefined));
+    mocks.createDesktopFeedbackProxyResolver.mockReturnValue(feedbackProxy);
+    mocks.startDesktopBackendProcess.mockResolvedValue({
+      origin: 'http://127.0.0.1:54321',
+      port: 54321,
+      shutdownTelemetry: vi.fn<() => Promise<void>>(() => Promise.resolve()),
+      close,
+    });
+
+    const handle = await startDesktopServer({});
+    try {
+      expect(mocks.startDesktopBackendProcess).toHaveBeenCalledWith(
+        expect.objectContaining({ feedbackProxy }),
+      );
+    } finally {
+      await handle.close();
+    }
+  });
+
+  it('omits feedbackProxy when createDesktopFeedbackProxyResolver returns undefined', async () => {
+    const close = vi.fn<() => Promise<void>>(() => Promise.resolve());
+    mocks.createDesktopFeedbackProxyResolver.mockReturnValue(undefined);
+    mocks.startDesktopBackendProcess.mockResolvedValue({
+      origin: 'http://127.0.0.1:54321',
+      port: 54321,
+      shutdownTelemetry: vi.fn<() => Promise<void>>(() => Promise.resolve()),
+      close,
+    });
+
+    const handle = await startDesktopServer({});
+    try {
+      const options = mocks.startDesktopBackendProcess.mock.calls[0]![0] as Record<string, unknown>;
+      expect('feedbackProxy' in options).toBe(false);
+    } finally {
+      await handle.close();
+    }
   });
 });

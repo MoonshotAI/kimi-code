@@ -10,6 +10,7 @@ import {
   type BuildConnectorOptions,
   type Dispatcher,
   EnvHttpProxyAgent,
+  fetch as undiciFetch,
   getGlobalDispatcher,
   setGlobalDispatcher as undiciSetGlobalDispatcher,
 } from '#/_base/utils/undici-npm';
@@ -477,4 +478,19 @@ export function reconcileChildNoProxy(
   const noProxy = resolveNoProxy({ no_proxy: override, NO_PROXY: override });
   childEnv['NO_PROXY'] = noProxy;
   childEnv['no_proxy'] = noProxy;
+}
+
+const NATIVE_FETCH = globalThis.fetch;
+
+export function fetchWithDispatcher(
+  input: Parameters<typeof fetch>[0],
+  init?: RequestInit & { readonly dispatcher?: unknown },
+): Promise<Response> {
+  if (globalThis.fetch === NATIVE_FETCH && init?.dispatcher !== undefined) {
+    return undiciFetch(
+      input as Parameters<typeof undiciFetch>[0],
+      init as Parameters<typeof undiciFetch>[1],
+    ) as unknown as Promise<Response>;
+  }
+  return fetch(input, init);
 }

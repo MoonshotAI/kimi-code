@@ -602,6 +602,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     transcriptService,
     hosts: hostBridges,
     sessionRating,
+    feedbackProxy: opts.feedbackProxy,
     dangerousBypassAuth: opts.disableAuth === true,
     managedHost: opts.managedBy === 'ensure-daemon',
     webTitle: opts.webTitle,

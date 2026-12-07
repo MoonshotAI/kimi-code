@@ -1,21 +1,35 @@
 import { createHash } from 'node:crypto';
-import { once } from 'node:events';
+import { getEventListeners, once } from 'node:events';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { connect, createServer as createNetServer, type AddressInfo, type Socket } from 'node:net';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { closeSessionById, IOAuthService, ISessionExportService, MAIN_AGENT_ID, sessionDirOf } from '@moonshot-ai/agent-core-v2';
-import { FileTokenStorage, OAuthUnauthorizedError, resolveKimiCodeOAuthRef, resolveKimiTokenStorageName } from '@moonshot-ai/kimi-code-oauth';
+import { closeSessionById, IOAuthService, ISessionExportService, ITelemetryService, MAIN_AGENT_ID, sessionDirOf } from '@moonshot-ai/agent-core-v2';
+import { createPacProxyDispatcher } from '@moonshot-ai/agent-core-v2/_base/utils/proxy';
+import {
+  FEEDBACK_COMPLETE_TIMEOUT_MS,
+  FEEDBACK_PRESIGN_TIMEOUT_MS,
+  FEEDBACK_REQUEST_TIMEOUT_MS,
+  fetchSubmitFeedback,
+  FileTokenStorage,
+  OAuthUnauthorizedError,
+  resolveKimiCodeOAuthRef,
+  resolveKimiTokenStorageName,
+} from '@moonshot-ai/kimi-code-oauth';
 import { deferred, until } from '@moonshot-ai/testkit/fixtures';
 import { agent, createFakeModel, held, say, type ReplyStep } from '@moonshot-ai/testkit/model';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'bun:test';
+import { createKimiServices, startKimiServices } from '@moonshot-ai/testkit/services';
+import { afterAll, afterEach, beforeAll, describe, expect, it, jest, mock, spyOn } from 'bun:test';
 
 import { ErrorCode } from '../src/protocol/error-codes';
-import { FeedbackGateway, readFeedbackFile } from '../src/services/feedback/feedbackService';
+import type { ConversationService } from '../src/services/conversation/conversationService';
+import { classifyFeedbackUploadError, FEEDBACK_PART_TIMEOUT_MS, FeedbackGateway, readFeedbackFile } from '../src/services/feedback/feedbackService';
 import type { HostSession } from '../src/services/hosts/hostSession';
 import { type RunningServer, startServer } from '../src/start';
 import { authHeaders } from './helpers/auth';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
+import { advanceTimersByTimeAsync } from './helpers/waitFor';
 
 const token = 'test-feedback-access-token';
 
@@ -84,6 +98,517 @@ oauth = { storage = "file", key = "${ref.key}", oauth_host = "${oauthHost}" }
     for (const cleanup of cleanups.reverse()) await cleanup();
   }
 });
+
+function createTestOAuthService(accessToken: string): IOAuthService {
+  return {
+    _serviceBrand: undefined,
+    startLogin: () => Promise.reject(new Error('Unexpected OAuth login.')),
+    getFlow: () => undefined,
+    cancelLogin: () => Promise.reject(new Error('Unexpected OAuth cancellation.')),
+    logout: () => Promise.reject(new Error('Unexpected OAuth logout.')),
+    status: () => Promise.resolve({ loggedIn: true }),
+    refreshOAuthProviderModels: () => Promise.resolve({ changed: [], unchanged: [], failed: [] }),
+    getManagedUsage: () => Promise.resolve({ kind: 'error', message: 'Unavailable in this test.' }),
+    getManagedUserInfo: () => Promise.resolve({ kind: 'error', message: 'Unavailable in this test.' }),
+    listManagedWorkspaces: () => Promise.resolve({ kind: 'ok', workspaces: [] }),
+    switchManagedWorkspace: () => Promise.resolve({ kind: 'error', message: 'Unavailable in this test.' }),
+    resolveTokenProvider: () => ({ getAccessToken: () => Promise.resolve(accessToken) }),
+    getCachedAccessToken: () => Promise.resolve(accessToken),
+    getRegion: () => 'mainland-cn',
+    getRegionAsync: () => Promise.resolve('mainland-cn'),
+  };
+}
+
+function trackFeedbackUploadEvents(server: RunningServer): Array<Record<string, unknown>> {
+  const events: Array<Record<string, unknown>> = [];
+  server.core.accessor.get(ITelemetryService).addAppender({
+    track: (record) => {
+      if (record.event === 'feedback_attachment_upload') events.push({ ...record.properties });
+    },
+  });
+  return events;
+}
+
+function assertSubmittedFeedbackId(
+  submitted: Awaited<ReturnType<typeof fetchSubmitFeedback>>,
+): number {
+  if (submitted.kind !== 'ok') throw new Error(`Expected submitted feedback, got ${submitted.kind}`);
+  return submitted.feedbackId;
+}
+
+function requestUrlOf(input: Parameters<typeof fetch>[0]): string {
+  return String(input instanceof Request ? input.url : input);
+}
+
+function dispatcherOf(init?: RequestInit): unknown {
+  return (init as (RequestInit & { dispatcher?: unknown }) | undefined)?.dispatcher;
+}
+
+function stripDispatcher(init?: RequestInit): { dispatcher: unknown; rest: RequestInit } {
+  const { dispatcher, ...rest } = (init ?? {}) as RequestInit & { dispatcher?: unknown };
+  return { dispatcher, rest };
+}
+
+async function advanceFakeTimers(ms: number): Promise<void> {
+  await advanceTimersByTimeAsync((step) => {
+    jest.advanceTimersByTime(step);
+  }, ms);
+}
+
+async function driveFakeTimersUntil<T>(
+  promise: Promise<T>,
+  stepMs = 1_000,
+  maxSteps = 120,
+): Promise<T> {
+  let settled = false;
+  void promise.then(
+    () => {
+      settled = true;
+      return null;
+    },
+    () => {
+      settled = true;
+      return null;
+    },
+  );
+  for (let step = 0; step < maxSteps; step += 1) {
+    if (settled) break;
+    await new Promise<void>((resolve) => {
+      setImmediate(resolve);
+    });
+    if (settled) break;
+    await advanceFakeTimers(stepMs);
+  }
+  return promise;
+}
+
+async function captureRejection(promise: Promise<unknown>): Promise<unknown> {
+  try {
+    await promise;
+  } catch (error) {
+    return error;
+  }
+  throw new Error('Expected promise to reject.');
+}
+
+function createStageTransientProxy(hangOnFirstComplete: boolean) {
+  let stage = 'presign';
+  let attempts = 0;
+  let notify!: () => void;
+  const reached = new Promise<void>((resolve) => { notify = resolve; });
+  const resolver = mock(() => {
+    if (stage !== 'complete') return Promise.resolve(undefined);
+    attempts += 1;
+    if (attempts > 1) return Promise.resolve(undefined);
+    notify();
+    if (hangOnFirstComplete) return new Promise<undefined>(() => {});
+    return Promise.reject(Object.assign(new Error('transient PAC failure'), { code: 'ERR_FEEDBACK_PROXY_RESOLUTION' }));
+  });
+  return {
+    resolver,
+    reached,
+    attempts: () => attempts,
+    onStage: (nextStage: string) => { stage = nextStage; },
+  };
+}
+
+function createPersistentRejectStageProxy(error: Error, trackAbort = false) {
+  let stage = 'presign';
+  let attempts = 0;
+  const reaches = [0, 1].map(() => deferred());
+  let notifyAbort!: () => void;
+  const firstReached = new Promise<void>((resolve) => { notifyAbort = resolve; });
+  const resolver = mock(() => {
+    if (stage !== 'complete') return Promise.resolve(undefined);
+    reaches[attempts]?.resolve();
+    attempts += 1;
+    if (trackAbort) notifyAbort();
+    return Promise.reject(error);
+  });
+  return {
+    resolver,
+    reaches,
+    firstReached,
+    attempts: () => attempts,
+    onStage: (nextStage: string) => { stage = nextStage; },
+  };
+}
+
+function createExactStageProxy(endpointHref: string, stageDispatcher: unknown) {
+  return mock((url: string) =>
+    Promise.resolve(url === endpointHref ? undefined : (stageDispatcher as never)),
+  );
+}
+
+function createStorageOnlyProxy(proxyValue: string) {
+  return mock((url: string) =>
+    Promise.resolve(url.includes('/storage/') ? proxyValue : undefined),
+  );
+}
+
+function createHangingCompleteSequenceProxy(
+  notifiers: ReadonlyArray<() => void>,
+  never: () => Promise<undefined>,
+) {
+  let stage = 'presign';
+  let resolutions = 0;
+  const resolver = () => {
+    if (stage !== 'complete') return Promise.resolve(undefined);
+    const notify = notifiers[resolutions];
+    resolutions += 1;
+    notify?.();
+    return never();
+  };
+  return {
+    resolver,
+    resolutions: () => resolutions,
+    onStage: (nextStage: string) => { stage = nextStage; },
+  };
+}
+
+function createHangingStorageProxy(notifyPartResolving: () => void) {
+  return mock((url: string) => {
+    if (!url.includes('/storage/')) return Promise.resolve(undefined);
+    notifyPartResolving();
+    return new Promise<undefined>(() => {});
+  });
+}
+
+function createHangingStorageResolver(notifyPartResolving: () => void) {
+  return (url: string) =>
+    url.includes('/storage/')
+      ? new Promise<undefined>(() => { notifyPartResolving(); })
+      : Promise.resolve(undefined);
+}
+
+async function bindUnusedPort(): Promise<number> {
+  const probe = createNetServer();
+  await new Promise<void>((resolve) => {
+    probe.listen(0, '127.0.0.1', () => { resolve(); });
+  });
+  const port = (probe.address() as AddressInfo).port;
+  await new Promise<void>((resolve) => {
+    probe.close(() => { resolve(); });
+  });
+  return port;
+}
+
+async function startConnectProxy() {
+  const sockets = new Set<Socket>();
+  const track = (socket: Socket) => {
+    sockets.add(socket);
+    socket.once('close', () => {
+      sockets.delete(socket);
+    });
+  };
+  const authorities: string[] = [];
+  const proxy = createServer();
+  proxy.on('connection', track);
+  proxy.on('connect', (req, clientSocket, head) => {
+    const authority = req.url ?? '';
+    authorities.push(authority);
+    const split = authority.lastIndexOf(':');
+    const upstream = connect(Number(authority.slice(split + 1)), '127.0.0.1', () => {
+      track(upstream);
+      clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+      if (head.length > 0) upstream.write(head);
+      clientSocket.pipe(upstream);
+      upstream.pipe(clientSocket);
+    });
+    upstream.on('error', () => {
+      clientSocket.destroy();
+    });
+    clientSocket.on('error', () => {
+      upstream.destroy();
+    });
+  });
+  await new Promise<void>((resolve) => {
+    proxy.listen(0, '127.0.0.1', () => { resolve(); });
+  });
+  const proxyUrl = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`;
+  let closed = false;
+  return {
+    proxyUrl,
+    authorities,
+    closeConnections: async () => {
+      for (const socket of sockets) socket.end();
+      if (!closed) {
+        closed = true;
+        await new Promise<void>((resolve) => {
+          proxy.close(() => { resolve(); });
+        });
+      }
+    },
+    dispose: async () => {
+      for (const socket of sockets) socket.destroy();
+      if (!closed) {
+        closed = true;
+        await new Promise<void>((resolve) => {
+          proxy.close(() => { resolve(); });
+        });
+      }
+    },
+  };
+}
+
+function createRetryStorageFetch(realFetch: typeof fetch, seenDispatchers: unknown[]): typeof fetch {
+  let storageAttempts = 0;
+  return ((input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const url = requestUrlOf(input);
+    const { dispatcher, rest } = stripDispatcher(init);
+    seenDispatchers.push(dispatcher);
+    if (url.includes('/storage/')) {
+      storageAttempts += 1;
+      if (storageAttempts === 1) return Promise.resolve(new Response('busy', { status: 503 }));
+    }
+    return realFetch(input, rest);
+  }) as typeof fetch;
+}
+
+function createUnreadableArchiveProxy(pacScriptPath: string, asDirectory: boolean) {
+  let exportedPath: string | undefined;
+  const spy = mock(async (url: string) => {
+    if (!url.includes('/storage/')) {
+      if (exportedPath !== undefined) {
+        const target = exportedPath;
+        exportedPath = undefined;
+        await rm(target, { force: true });
+        if (asDirectory) await mkdir(target);
+      }
+      return undefined;
+    }
+    await readFile(pacScriptPath, 'utf8');
+    return undefined;
+  });
+  return {
+    proxy: spy,
+    setExportedPath: (path: string | undefined) => {
+      exportedPath = path;
+    },
+  };
+}
+
+function clampAbortTimeoutSpy(targetMs: number, replacementMs: number) {
+  const realTimeout = AbortSignal.timeout.bind(AbortSignal);
+  return spyOn(AbortSignal, 'timeout').mockImplementation((ms) =>
+    realTimeout(ms === targetMs ? replacementMs : ms),
+  );
+}
+
+const UNREADABLE_ARCHIVE_CASES = [
+  { unreadable: 'deleted archive', code: 'ENOENT', asDirectory: false },
+  { unreadable: 'archive replaced by a directory', code: 'EISDIR', asDirectory: true },
+] as const;
+
+it('wires feedbackProxy and export lock counters through upload telemetry, keeps loopback bypass unproxied, and classifies presign timeouts', async () => {
+  const kimi = await startKimiServices({ accessToken: token });
+  const home = await mkdtemp(join(tmpdir(), 'kimi-feedback-proxy-'));
+  const server = await startServer({
+    hostIdentity: TEST_HOST_IDENTITY,
+    host: '127.0.0.1',
+    port: 0,
+    homeDir: home,
+    logLevel: 'silent',
+    skipInstanceRegistry: true,
+    env: {
+      ...process.env,
+      KIMI_CODE_FEEDBACK_BASE_URL: `${kimi.baseUrl}/`,
+      KIMI_CODE_MODEL_CATALOG_REFRESH_ON_START: '0',
+      KIMI_CODE_MODEL_CATALOG_REFRESH_INTERVAL_MS: '0',
+    },
+    seeds: [[IOAuthService, createTestOAuthService(token)]],
+    feedbackProxy: () => Promise.resolve('http://127.0.0.1:3128'),
+  });
+  const events = trackFeedbackUploadEvents(server);
+  const exportService = server.core.accessor.get(ISessionExportService);
+  const realExport = exportService.export.bind(exportService);
+  const exportSpy = spyOn(exportService, 'export').mockImplementationOnce(async (input, options) => ({
+    ...(await realExport(input, options)),
+    skippedFiles: 2,
+    lockRetries: 3,
+  }));
+  const realFetch = globalThis.fetch;
+  let timeoutSpy: ReturnType<typeof spyOn> | undefined;
+  const seenDispatchers: unknown[] = [];
+
+  try {
+    const createdSession = await server.app.inject({
+      method: 'POST', url: '/api/v1/sessions', headers: authHeaders(server), payload: { metadata: { cwd: home } },
+    });
+    const { id: sessionId } = createdSession.json<{ data: { id: string } }>().data;
+    const createdFeedback = await server.app.inject({
+      method: 'POST', url: '/api/v1/feedback', headers: authHeaders(server),
+      payload: { kind: 'global', source: 'sidebar', category: 'bug', content: 'Proxy telemetry', upload_session: true },
+    });
+    const { feedback_id: feedbackId } = createdFeedback.json<{ data: { feedback_id: number } }>().data;
+
+    globalThis.fetch = createRetryStorageFetch(realFetch, seenDispatchers);
+    const attached = server.app.inject({
+      method: 'POST', url: `/api/v1/feedback/${feedbackId}/attachments/session`, headers: authHeaders(server),
+      payload: { session_id: sessionId },
+    });
+    const succeeded = await attached;
+
+    expect(succeeded.json()).toMatchObject({ code: 0, data: { upload_id: 1 } });
+    expect(seenDispatchers.length).toBeGreaterThanOrEqual(4);
+    for (const dispatcher of seenDispatchers) expect(dispatcher).toBeDefined();
+    expect(events.at(-1)).toMatchObject({
+      emitter: 'server', attachment_kind: 'session', stage: 'complete', outcome: 'succeeded',
+      proxy_used: false, part_retries: 1, skipped_files: 2, lock_retries: 3,
+    });
+
+    seenDispatchers.length = 0;
+    timeoutSpy = clampAbortTimeoutSpy(30_000, 10);
+    const presignHold = kimi.holdNext('upload-url');
+    const failed = await server.app.inject({
+      method: 'POST', url: `/api/v1/feedback/${feedbackId}/attachments/session`, headers: authHeaders(server),
+      payload: { session_id: sessionId },
+    });
+    expect(presignHold.isReached).toBe(true);
+    expect(timeoutSpy).toHaveBeenCalledWith(30_000);
+    expect(failed.json()).toMatchObject({ code: ErrorCode.INTERNAL_ERROR });
+    expect(seenDispatchers[0]).toBeDefined();
+    expect(events.at(-1)).toMatchObject({
+      emitter: 'server', attachment_kind: 'session', stage: 'presign', outcome: 'failed',
+      proxy_used: false, error_class: 'timeout', error_code: String(ErrorCode.INTERNAL_ERROR),
+    });
+    expect(JSON.stringify(events)).not.toContain('3128');
+    kimi.verify();
+  } finally {
+    timeoutSpy?.mockRestore();
+    exportSpy.mockRestore();
+    globalThis.fetch = realFetch;
+    await server.close();
+    await kimi.close();
+    await rm(home, { recursive: true, force: true });
+  }
+}, 15_000);
+
+it('fails closed without direct requests when system proxy resolution rejects', async () => {
+  const kimi = await startKimiServices({ accessToken: token });
+  const home = await mkdtemp(join(tmpdir(), 'kimi-feedback-proxy-fail-closed-'));
+  const proxyError = Object.assign(new Error('PAC script failed'), { code: 'ERR_FEEDBACK_PROXY_RESOLUTION' });
+  const server = await startServer({
+    hostIdentity: TEST_HOST_IDENTITY,
+    host: '127.0.0.1',
+    port: 0,
+    homeDir: home,
+    logLevel: 'silent',
+    skipInstanceRegistry: true,
+    env: {
+      ...process.env,
+      KIMI_CODE_FEEDBACK_BASE_URL: `${kimi.baseUrl}/`,
+      KIMI_CODE_MODEL_CATALOG_REFRESH_ON_START: '0',
+      KIMI_CODE_MODEL_CATALOG_REFRESH_INTERVAL_MS: '0',
+    },
+    seeds: [[IOAuthService, createTestOAuthService(token)]],
+    feedbackProxy: () => Promise.reject(proxyError),
+  });
+  const events = trackFeedbackUploadEvents(server);
+  const realFetch = globalThis.fetch;
+  const fetchSpy = mock((input: Parameters<typeof fetch>[0], init?: RequestInit) => realFetch(input, init));
+  globalThis.fetch = fetchSpy as unknown as typeof fetch;
+
+  try {
+    const createdSession = await server.app.inject({
+      method: 'POST', url: '/api/v1/sessions', headers: authHeaders(server), payload: { metadata: { cwd: home } },
+    });
+    const { id: sessionId } = createdSession.json<{ data: { id: string } }>().data;
+    fetchSpy.mockClear();
+
+    const submitted = await server.app.inject({
+      method: 'POST', url: '/api/v1/feedback', headers: authHeaders(server),
+      payload: { kind: 'global', source: 'sidebar', category: 'bug', content: 'Must not bypass PAC' },
+    });
+    expect(submitted.json()).toMatchObject({ code: ErrorCode.INTERNAL_ERROR });
+
+    const attached = await server.app.inject({
+      method: 'POST', url: '/api/v1/feedback/1/attachments/session', headers: authHeaders(server),
+      payload: { session_id: sessionId },
+    });
+    expect(attached.json()).toMatchObject({ code: ErrorCode.INTERNAL_ERROR });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(kimi.requests()).toEqual([]);
+    expect(events.at(-1)).toMatchObject({
+      emitter: 'server', attachment_kind: 'session', stage: 'presign', outcome: 'failed',
+      proxy_used: false, error_class: 'network', error_code: 'ERR_FEEDBACK_PROXY_RESOLUTION',
+    });
+    kimi.verify();
+  } finally {
+    globalThis.fetch = realFetch;
+    await server.close();
+    await kimi.close();
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+for (const { unreadable, code, asDirectory } of UNREADABLE_ARCHIVE_CASES) {
+  it(`keeps a ${unreadable} failure during delayed storage proxy resolution inside part retries and fs telemetry`, async () => {
+    const kimi = await startKimiServices({ accessToken: token });
+    const home = await mkdtemp(join(tmpdir(), 'kimi-feedback-unreadable-'));
+    const pacScriptPath = join(home, 'proxy.pac');
+    await writeFile(pacScriptPath, 'function FindProxyForURL() { return "DIRECT"; }');
+    const unreadableProxy = createUnreadableArchiveProxy(pacScriptPath, asDirectory);
+    let server: RunningServer | undefined;
+    let exportSpy: ReturnType<typeof spyOn> | undefined;
+
+    try {
+      server = await startServer({
+        hostIdentity: TEST_HOST_IDENTITY,
+        host: '127.0.0.1',
+        port: 0,
+        homeDir: home,
+        logLevel: 'silent',
+        skipInstanceRegistry: true,
+        env: {
+          ...process.env,
+          KIMI_CODE_FEEDBACK_BASE_URL: `${kimi.baseUrl}/`,
+          KIMI_CODE_MODEL_CATALOG_REFRESH_ON_START: '0',
+          KIMI_CODE_MODEL_CATALOG_REFRESH_INTERVAL_MS: '0',
+        },
+        seeds: [[IOAuthService, createTestOAuthService(token)]],
+        feedbackProxy: unreadableProxy.proxy,
+      });
+      const events = trackFeedbackUploadEvents(server);
+      const exportService = server.core.accessor.get(ISessionExportService);
+      const realExport = exportService.export.bind(exportService);
+      exportSpy = spyOn(exportService, 'export').mockImplementation((input, options) => {
+        unreadableProxy.setExportedPath(input.outputPath);
+        return realExport(input, options);
+      });
+
+      const createdSession = await server.app.inject({
+        method: 'POST', url: '/api/v1/sessions', headers: authHeaders(server), payload: { metadata: { cwd: home } },
+      });
+      const { id: sessionId } = createdSession.json<{ data: { id: string } }>().data;
+      const createdFeedback = await server.app.inject({
+        method: 'POST', url: '/api/v1/feedback', headers: authHeaders(server),
+        payload: { kind: 'global', source: 'sidebar', category: 'bug', content: 'Unreadable archive', upload_session: true },
+      });
+      const { feedback_id: feedbackId } = createdFeedback.json<{ data: { feedback_id: number } }>().data;
+
+      const failed = await server.app.inject({
+        method: 'POST', url: `/api/v1/feedback/${feedbackId}/attachments/session`, headers: authHeaders(server),
+        payload: { session_id: sessionId },
+      });
+      expect(failed.json()).toMatchObject({ code: ErrorCode.INTERNAL_ERROR });
+      expect(unreadableProxy.proxy.mock.calls.filter(([target]) => target.includes('/storage/'))).toHaveLength(4);
+      expect(events.at(-1)).toMatchObject({
+        emitter: 'server', attachment_kind: 'session', host_kind: 'local', stage: 'upload', outcome: 'failed',
+        feedback_id: feedbackId, error_class: 'fs', error_code: code, part_count: 1, part_retries: 3, size_bucket: '<1mb',
+      });
+      expect(JSON.stringify(events)).not.toContain('session.zip');
+      expect(JSON.stringify(events)).not.toContain('kimi-feedback-');
+      expect(kimi.requests().map((request) => request.endpoint)).toEqual(['feedback', 'upload-url']);
+      kimi.verify();
+    } finally {
+      exportSpy?.mockRestore();
+      await server?.close();
+      await kimi.close();
+      await rm(home, { recursive: true, force: true });
+    }
+  }, 15_000);
+}
 
 
 
@@ -409,6 +934,538 @@ default_model = "alternate"
       globalThis.setTimeout = realSetTimeout;
     }
     expect(calls).toBe(3);
+  });
+
+  it('times out a half-dead storage part after five minutes and recovers on retry', async () => {
+    const path = join(home, 'half-dead-attachment.zip');
+    await writeFile(path, 'session');
+    const file = await readFeedbackFile('session.zip', path);
+    const slow = createKimiServices({ accessToken: token });
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = slow.fetch;
+    const caller = new AbortController();
+    const stalled = slow.holdNext('storage');
+    jest.useFakeTimers();
+
+    try {
+      const feedbackId = assertSubmittedFeedbackId(await fetchSubmitFeedback(`${slow.baseUrl}/feedback`, token, {
+        content: 'stalled upload', version: '1.0.0', os: 'win32', model: null,
+      }));
+      const feedback = new FeedbackGateway(new URL(`${slow.baseUrl}/feedback`), token);
+      const upload = feedback.upload(feedbackId, file, caller.signal);
+      try {
+        await stalled.reached();
+        await advanceFakeTimers(FEEDBACK_PART_TIMEOUT_MS - 1_000);
+        expect(feedback.partRetries).toBe(0);
+        await advanceFakeTimers(1_001);
+        expect(feedback.partRetries).toBe(1);
+        await advanceFakeTimers(1_000);
+        expect(await upload).toBe(1);
+      } finally {
+        caller.abort();
+        stalled.release();
+        await upload.catch(() => {});
+      }
+      expect(slow.requests('storage')).toHaveLength(2);
+      expect(slow.feedback()[0]?.uploads[0]?.completion).toEqual({
+        upload_id: 1, parts: [{ part_number: 1, etag: '"testkit-etag-1"' }],
+      });
+      slow.verify();
+    } finally {
+      jest.useRealTimers();
+      globalThis.fetch = realFetch;
+      await slow.close();
+    }
+  });
+
+  it('retries a timed-out upload completion and finishes without re-uploading storage parts', async () => {
+    const path = join(home, 'complete-retry-attachment.zip');
+    await writeFile(path, 'session');
+    const file = await readFeedbackFile('session.zip', path);
+    const slow = createKimiServices({ accessToken: token });
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = slow.fetch;
+    const timeoutSpy = clampAbortTimeoutSpy(60_000, 10);
+
+    try {
+      const feedbackId = assertSubmittedFeedbackId(await fetchSubmitFeedback(`${slow.baseUrl}/feedback`, token, {
+        content: 'complete retry', version: '1.0.0', os: 'win32', model: null,
+      }));
+      const feedback = new FeedbackGateway(new URL(`${slow.baseUrl}/feedback`), token);
+      const firstComplete = slow.holdNext('upload-complete');
+      const upload = feedback.upload(feedbackId, file);
+      await firstComplete.reached();
+      expect(await upload).toBe(1);
+
+      expect(timeoutSpy).toHaveBeenCalledWith(60_000);
+      expect(slow.requests('upload-complete')).toHaveLength(2);
+      expect(slow.requests('storage')).toHaveLength(1);
+      expect(slow.feedback()[0]?.uploads[0]?.completion).toEqual({
+        upload_id: 1, parts: [{ part_number: 1, etag: '"testkit-etag-1"' }],
+      });
+      slow.verify();
+    } finally {
+      timeoutSpy.mockRestore();
+      globalThis.fetch = realFetch;
+      await slow.close();
+    }
+  });
+
+  it('retries transient proxy resolution failures during upload completion without re-uploading parts', async () => {
+    const path = join(home, 'complete-proxy-retry-attachment.zip');
+    await writeFile(path, 'session');
+    const file = await readFeedbackFile('session.zip', path);
+    const backend = createKimiServices({ accessToken: token });
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = backend.fetch;
+
+    try {
+      const feedbackId = assertSubmittedFeedbackId(await fetchSubmitFeedback(`${backend.baseUrl}/feedback`, token, {
+        content: 'complete proxy retry', version: '1.0.0', os: 'darwin', model: null,
+      }));
+      jest.useFakeTimers();
+      const endpoint = new URL(`${backend.baseUrl}/feedback`);
+
+      const rejectCase = createStageTransientProxy(false);
+      const rejectBeforeCompletes = backend.requests('upload-complete').length;
+      const rejectBeforeParts = backend.requests('storage').length;
+      const rejectUpload = new FeedbackGateway(endpoint, token, rejectCase.resolver).upload(
+        feedbackId,
+        file,
+        undefined,
+        rejectCase.onStage,
+      );
+      await rejectCase.reached;
+      expect(rejectCase.attempts()).toBe(1);
+      expect(await driveFakeTimersUntil(rejectUpload, 1_000, 5)).toBeGreaterThan(0);
+      expect(rejectCase.attempts()).toBe(2);
+      expect(backend.requests('upload-complete')).toHaveLength(rejectBeforeCompletes + 1);
+      expect(backend.requests('storage')).toHaveLength(rejectBeforeParts + 1);
+
+      const timeoutCase = createStageTransientProxy(true);
+      const timeoutBeforeCompletes = backend.requests('upload-complete').length;
+      const timeoutBeforeParts = backend.requests('storage').length;
+      const timeoutUpload = new FeedbackGateway(endpoint, token, timeoutCase.resolver).upload(
+        feedbackId,
+        file,
+        undefined,
+        timeoutCase.onStage,
+      );
+      await timeoutCase.reached;
+      expect(timeoutCase.attempts()).toBe(1);
+      await advanceFakeTimers(FEEDBACK_COMPLETE_TIMEOUT_MS);
+      expect(await driveFakeTimersUntil(timeoutUpload, 1_000, 5)).toBeGreaterThan(0);
+      expect(timeoutCase.attempts()).toBe(2);
+      expect(backend.requests('upload-complete')).toHaveLength(timeoutBeforeCompletes + 1);
+      expect(backend.requests('storage')).toHaveLength(timeoutBeforeParts + 1);
+
+      const persistentError = Object.assign(new Error('mandatory PAC unavailable'), { code: 'ERR_FEEDBACK_PROXY_RESOLUTION' });
+      const persistentCase = createPersistentRejectStageProxy(persistentError);
+      const persistentBeforeCompletes = backend.requests('upload-complete').length;
+      const persistentBeforeParts = backend.requests('storage').length;
+      const failed = new FeedbackGateway(endpoint, token, persistentCase.resolver).upload(
+        feedbackId,
+        file,
+        undefined,
+        persistentCase.onStage,
+      );
+      void failed.catch(() => {});
+      await persistentCase.reaches[0]?.promise;
+      await new Promise<void>((resolve) => {
+        setImmediate(resolve);
+      });
+      await advanceFakeTimers(1_000);
+      await persistentCase.reaches[1]?.promise;
+      await new Promise<void>((resolve) => {
+        setImmediate(resolve);
+      });
+      await advanceFakeTimers(2_000);
+      expect(await captureRejection(failed)).toBe(persistentError);
+      expect(classifyFeedbackUploadError(persistentError)).toEqual({
+        error_class: 'network', error_code: 'ERR_FEEDBACK_PROXY_RESOLUTION',
+      });
+      expect(persistentCase.attempts()).toBe(3);
+      expect(backend.requests('upload-complete')).toHaveLength(persistentBeforeCompletes);
+      expect(backend.requests('storage')).toHaveLength(persistentBeforeParts + 1);
+
+      const caller = new AbortController();
+      const abortCase = createPersistentRejectStageProxy(persistentError, true);
+      const aborted = new FeedbackGateway(endpoint, token, abortCase.resolver).upload(
+        feedbackId,
+        file,
+        caller.signal,
+        abortCase.onStage,
+      );
+      void aborted.catch(() => {});
+      await abortCase.firstReached;
+      expect(abortCase.attempts()).toBe(1);
+      caller.abort();
+      expect(await captureRejection(aborted)).toMatchObject({ name: 'AbortError' });
+      await advanceFakeTimers(5_000);
+      expect(abortCase.attempts()).toBe(1);
+      backend.verify();
+    } finally {
+      jest.useRealTimers();
+      globalThis.fetch = realFetch;
+      await backend.close();
+    }
+  });
+
+  it('resolves the proxy with the exact stage URL requested for submit, update, presign, storage, and completion', async () => {
+    const path = join(home, 'stage-url-attachment.zip');
+    await writeFile(path, 'session');
+    const file = await readFeedbackFile('session.zip', path);
+    const backend = await startKimiServices({ accessToken: token });
+    const seen: Array<{ url: string; dispatcher?: unknown }> = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = ((input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const url = requestUrlOf(input);
+      const { dispatcher, rest } = stripDispatcher(init);
+      seen.push({ url, dispatcher });
+      return realFetch(input, rest);
+    }) as typeof fetch;
+
+    try {
+      const endpoint = new URL(`${backend.baseUrl}/feedback`);
+      const stageDispatcher = { dispatch: mock(() => {}), close: () => Promise.resolve() };
+      const resolveProxy = createExactStageProxy(endpoint.href, stageDispatcher);
+      const gateway = new FeedbackGateway(endpoint, token, resolveProxy);
+      const conversations = {
+        feed: () => { throw new Error('Global feedback does not read conversations.'); },
+      } as unknown as ConversationService;
+
+      const feedbackId = await gateway.create(
+        { kind: 'global', source: 'sidebar', category: 'bug', content: 'stage URLs' },
+        { kind: 'desktop', version: '1.0.0', os: 'darwin' },
+        conversations,
+      );
+      await gateway.update(feedbackId, { kind: 'details', content: 'more detail', reasons: ['other'] });
+      expect(await gateway.upload(feedbackId, file)).toBe(1);
+
+      expect(resolveProxy.mock.calls.map(([url]) => url)).toEqual(seen.map((entry) => entry.url));
+      expect(seen[0]?.dispatcher).toBeUndefined();
+      for (const entry of seen.slice(1)) expect(entry.dispatcher).toBe(stageDispatcher);
+      const presignSuffix = ['upload', 'url'].join('_');
+      const completeSuffix = ['upload', 'complete'].join('_');
+      const basePath = endpoint.pathname;
+      expect(seen.map((entry) => new URL(entry.url).pathname)).toEqual([
+        basePath,
+        `${basePath}/update`,
+        `${basePath}/${presignSuffix}`,
+        '/storage/1',
+        `${basePath}/${completeSuffix}`,
+      ]);
+      backend.verify();
+    } finally {
+      globalThis.fetch = realFetch;
+      await backend.close();
+    }
+  });
+
+  it('resolves a per-url proxy dispatcher for storage parts and caches it across uploads', async () => {
+    const path = join(home, 'proxied-attachment.zip');
+    await writeFile(path, 'session');
+    const file = await readFeedbackFile('session.zip', path);
+    const backend = createKimiServices({ accessToken: token });
+    const seen: Array<{ url: string; dispatcher?: unknown }> = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = ((input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      seen.push({ url: requestUrlOf(input), dispatcher: dispatcherOf(init) });
+      return backend.fetch(input, init);
+    }) as typeof fetch;
+
+    try {
+      const feedbackId = assertSubmittedFeedbackId(await fetchSubmitFeedback(`${backend.baseUrl}/feedback`, token, {
+        content: 'proxied upload', version: '1.0.0', os: 'win32', model: null,
+      }));
+      const resolveProxy = createStorageOnlyProxy('http://127.0.0.1:3128');
+      const feedback = new FeedbackGateway(new URL(`${backend.baseUrl}/feedback`), token, resolveProxy);
+      expect(feedback.proxyUsed).toBe(false);
+
+      await feedback.upload(feedbackId, file);
+      await feedback.upload(feedbackId, file);
+
+      expect(feedback.proxyUsed).toBe(false);
+      const storageDispatchers = seen.filter((entry) => entry.url.includes('/storage/')).map((entry) => entry.dispatcher);
+      expect(storageDispatchers).toHaveLength(2);
+      expect(storageDispatchers[0]).toBeDefined();
+      expect(storageDispatchers[1]).toBe(storageDispatchers[0]);
+      for (const entry of seen.filter((item) => !item.url.includes('/storage/'))) {
+        expect(entry.dispatcher).toBeUndefined();
+      }
+      backend.verify();
+    } finally {
+      globalThis.fetch = realFetch;
+      await backend.close();
+    }
+  });
+
+  it('passes through a dispatcher returned directly by the feedback proxy resolver', async () => {
+    const path = join(home, 'pac-failover-attachment.zip');
+    await writeFile(path, 'session');
+    const file = await readFeedbackFile('session.zip', path);
+    const backend = createKimiServices({ accessToken: token });
+    const seenDispatchers: unknown[] = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = ((input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      seenDispatchers.push(dispatcherOf(init));
+      return backend.fetch(input, init);
+    }) as typeof fetch;
+
+    try {
+      const feedbackId = assertSubmittedFeedbackId(await fetchSubmitFeedback(`${backend.baseUrl}/feedback`, token, {
+        content: 'pac failover upload', version: '1.0.0', os: 'win32', model: null,
+      }));
+      const pacDispatcher = { dispatch: mock(() => {}), close: () => Promise.resolve() };
+      const feedback = new FeedbackGateway(
+        new URL(`${backend.baseUrl}/feedback`),
+        token,
+        () => Promise.resolve(pacDispatcher as never),
+      );
+      expect(feedback.proxyUsed).toBe(false);
+      seenDispatchers.length = 0;
+
+      await feedback.upload(feedbackId, file);
+
+      expect(feedback.proxyUsed).toBe(false);
+      expect(seenDispatchers.length).toBeGreaterThanOrEqual(3);
+      for (const dispatcher of seenDispatchers) {
+        expect(dispatcher).toBe(pacDispatcher);
+      }
+      backend.verify();
+    } finally {
+      globalThis.fetch = realFetch;
+      await backend.close();
+    }
+  });
+
+  it('bounds hanging proxy resolution by submit, presign, and completion timeouts', async () => {
+    const path = join(home, 'hanging-proxy-timeouts-attachment.zip');
+    await writeFile(path, 'session');
+    const file = await readFeedbackFile('session.zip', path);
+    const backend = await startKimiServices({ accessToken: token });
+
+    try {
+      const feedbackId = assertSubmittedFeedbackId(await fetchSubmitFeedback(`${backend.baseUrl}/feedback`, token, {
+        content: 'proxy timeouts', version: '1.0.0', os: 'darwin', model: null,
+      }));
+      jest.useFakeTimers();
+      const endpoint = new URL(`${backend.baseUrl}/feedback`);
+      const never = () => new Promise<undefined>(() => {});
+
+      const submitGateway = new FeedbackGateway(endpoint, token, never);
+      const submit = submitGateway.update(feedbackId, { kind: 'cancel' });
+      void submit.catch(() => {});
+      await advanceFakeTimers(FEEDBACK_REQUEST_TIMEOUT_MS - 1);
+      await advanceFakeTimers(1);
+      expect(await captureRejection(submit)).toMatchObject({ name: 'TimeoutError' });
+      expect(backend.requests().map((request) => request.endpoint)).toEqual(['feedback']);
+
+      const presignStages: string[] = [];
+      const presignGateway = new FeedbackGateway(endpoint, token, never);
+      const presign = presignGateway.upload(feedbackId, file, undefined, (stage) => { presignStages.push(stage); });
+      void presign.catch(() => {});
+      expect(presignStages).toEqual(['presign']);
+      await advanceFakeTimers(FEEDBACK_PRESIGN_TIMEOUT_MS - 1);
+      await advanceFakeTimers(1);
+      expect(await captureRejection(presign)).toMatchObject({ name: 'TimeoutError' });
+      const presignError = await presign.catch((error: unknown) => error);
+      expect(classifyFeedbackUploadError(presignError)).toEqual({ error_class: 'timeout' });
+      expect(backend.requests().map((request) => request.endpoint)).toEqual(['feedback']);
+
+      const notifiers: Array<() => void> = [];
+      const completePromises = [0, 1, 2].map(() => new Promise<void>((resolve) => {
+        notifiers.push(resolve);
+      }));
+      const completeCase = createHangingCompleteSequenceProxy(notifiers, never);
+      const completeGateway = new FeedbackGateway(endpoint, token, completeCase.resolver);
+      const complete = completeGateway.upload(feedbackId, file, undefined, completeCase.onStage);
+      void complete.catch(() => {});
+      await completePromises[0];
+      await advanceFakeTimers(FEEDBACK_COMPLETE_TIMEOUT_MS);
+      expect(completeCase.resolutions()).toBe(1);
+      await advanceFakeTimers(1_000);
+      await completePromises[1];
+      await advanceFakeTimers(FEEDBACK_COMPLETE_TIMEOUT_MS);
+      expect(completeCase.resolutions()).toBe(2);
+      await advanceFakeTimers(2_000);
+      await completePromises[2];
+      await advanceFakeTimers(FEEDBACK_COMPLETE_TIMEOUT_MS);
+      expect(await captureRejection(complete)).toMatchObject({ name: 'TimeoutError' });
+      const completeError = await complete.catch((error: unknown) => error);
+      expect(classifyFeedbackUploadError(completeError)).toEqual({ error_class: 'timeout' });
+      expect(backend.requests().map((request) => request.endpoint)).toEqual(['feedback', 'upload-url', 'storage']);
+      backend.verify();
+    } finally {
+      jest.useRealTimers();
+      await backend.close();
+    }
+  });
+
+  it('times out hanging storage-part proxy resolution with the part budget', async () => {
+    const path = join(home, 'hanging-part-proxy-attachment.zip');
+    await writeFile(path, 'session');
+    const file = await readFeedbackFile('session.zip', path);
+    const backend = await startKimiServices({ accessToken: token });
+
+    try {
+      const feedbackId = assertSubmittedFeedbackId(await fetchSubmitFeedback(`${backend.baseUrl}/feedback`, token, {
+        content: 'part proxy timeout', version: '1.0.0', os: 'darwin', model: null,
+      }));
+      jest.useFakeTimers();
+      let notifyPartResolving!: () => void;
+      const partResolving = new Promise<void>((resolve) => { notifyPartResolving = resolve; });
+      const resolveProxy = createHangingStorageProxy(notifyPartResolving);
+      const feedback = new FeedbackGateway(new URL(`${backend.baseUrl}/feedback`), token, resolveProxy);
+
+      const caller = new AbortController();
+      const upload = feedback.upload(feedbackId, file, caller.signal);
+      void upload.catch(() => {});
+      await partResolving;
+      await advanceFakeTimers(FEEDBACK_PART_TIMEOUT_MS - 1);
+      expect(feedback.partRetries).toBe(0);
+      await advanceFakeTimers(1);
+      expect(feedback.partRetries).toBe(1);
+      expect(resolveProxy).toHaveBeenCalledTimes(2);
+      caller.abort();
+      expect(await captureRejection(upload)).toMatchObject({ name: 'AbortError' });
+      expect(backend.requests().map((request) => request.endpoint)).toEqual(['feedback', 'upload-url']);
+      backend.verify();
+    } finally {
+      jest.useRealTimers();
+      await backend.close();
+    }
+  });
+
+  it('releases hanging proxy resolution immediately on abort and cleans up signal listeners', async () => {
+    const path = join(home, 'abort-hanging-proxy-attachment.zip');
+    await writeFile(path, 'session');
+    const file = await readFeedbackFile('session.zip', path);
+    const backend = await startKimiServices({ accessToken: token });
+
+    try {
+      const feedbackId = assertSubmittedFeedbackId(await fetchSubmitFeedback(`${backend.baseUrl}/feedback`, token, {
+        content: 'abort proxy resolution', version: '1.0.0', os: 'darwin', model: null,
+      }));
+      const endpoint = new URL(`${backend.baseUrl}/feedback`);
+
+      const presignCaller = new AbortController();
+      const presignBaseline = getEventListeners(presignCaller.signal, 'abort').length;
+      const presignGateway = new FeedbackGateway(endpoint, token, () => new Promise<undefined>(() => {}));
+      const presign = presignGateway.upload(feedbackId, file, presignCaller.signal);
+      expect(getEventListeners(presignCaller.signal, 'abort').length).toBe(presignBaseline + 1);
+      presignCaller.abort();
+      expect(await captureRejection(presign)).toMatchObject({ name: 'AbortError' });
+      const presignError = await presign.catch((error: unknown) => error);
+      expect(classifyFeedbackUploadError(presignError)).toEqual({ error_class: 'aborted' });
+      expect(getEventListeners(presignCaller.signal, 'abort').length).toBe(presignBaseline);
+      expect(backend.requests().map((request) => request.endpoint)).toEqual(['feedback']);
+
+      let notifyPartResolving!: () => void;
+      const partResolving = new Promise<void>((resolve) => { notifyPartResolving = resolve; });
+      const partGateway = new FeedbackGateway(endpoint, token, createHangingStorageResolver(notifyPartResolving));
+      const partCaller = new AbortController();
+      const partBaseline = getEventListeners(partCaller.signal, 'abort').length;
+      const part = partGateway.upload(feedbackId, file, partCaller.signal);
+      await partResolving;
+      partCaller.abort();
+      expect(await captureRejection(part)).toMatchObject({ name: 'AbortError' });
+      const partError = await part.catch((error: unknown) => error);
+      expect(classifyFeedbackUploadError(partError)).toEqual({ error_class: 'aborted' });
+      expect(getEventListeners(partCaller.signal, 'abort').length).toBe(partBaseline);
+      expect(backend.requests().map((request) => request.endpoint)).toEqual(['feedback', 'upload-url']);
+      backend.verify();
+    } finally {
+      await backend.close();
+    }
+  });
+
+  it('reports proxy_used only when a proxy hop is actually selected over HTTP or the global env dispatcher', async () => {
+    const path = join(home, 'proxy-usage-attachment.zip');
+    await writeFile(path, 'session');
+    const file = await readFeedbackFile('session.zip', path);
+    const backend = await startKimiServices({ accessToken: token });
+    const proxy = await startConnectProxy();
+    const deadPort = await bindUnusedPort();
+    const directFallback = createPacProxyDispatcher([`http://127.0.0.1:${deadPort}`, undefined], { noProxy: '' });
+    const loopbackBypass = createPacProxyDispatcher([proxy.proxyUrl]);
+    const proxied = createPacProxyDispatcher([proxy.proxyUrl, undefined], { noProxy: '' });
+
+    try {
+      const backendPort = Number(new URL(backend.baseUrl).port);
+      const feedbackEndpoint = new URL(`${backend.baseUrl}/feedback`);
+      const submitBody = { content: 'proxy usage', version: '1.0.0', os: 'darwin', model: null };
+
+      const directGateway = new FeedbackGateway(feedbackEndpoint, token, () => Promise.resolve(directFallback));
+      const directId = assertSubmittedFeedbackId(await fetchSubmitFeedback(`${backend.baseUrl}/feedback`, token, submitBody));
+      await directGateway.update(directId, { kind: 'cancel' });
+      expect(directGateway.proxyUsed).toBe(false);
+      expect(proxy.authorities).toEqual([]);
+
+      const bypassGateway = new FeedbackGateway(feedbackEndpoint, token, () => Promise.resolve(loopbackBypass));
+      const bypassId = assertSubmittedFeedbackId(await fetchSubmitFeedback(`${backend.baseUrl}/feedback`, token, submitBody));
+      await bypassGateway.update(bypassId, { kind: 'cancel' });
+      expect(bypassGateway.proxyUsed).toBe(false);
+      expect(proxy.authorities).toEqual([]);
+
+      const envGateway = new FeedbackGateway(feedbackEndpoint, token, undefined, true);
+      const envId = assertSubmittedFeedbackId(await fetchSubmitFeedback(`${backend.baseUrl}/feedback`, token, submitBody));
+      await envGateway.update(envId, { kind: 'cancel' });
+      expect(envGateway.proxyUsed).toBe(false);
+      expect(proxy.authorities).toEqual([]);
+
+      const proxiedGateway = new FeedbackGateway(feedbackEndpoint, token, () => Promise.resolve(proxied));
+      expect(proxiedGateway.proxyUsed).toBe(false);
+      const feedbackId = assertSubmittedFeedbackId(await fetchSubmitFeedback(`${backend.baseUrl}/feedback`, token, submitBody));
+      expect(await proxiedGateway.upload(feedbackId, file)).toBe(1);
+      expect(proxiedGateway.proxyUsed).toBe(true);
+      expect(proxy.authorities.length).toBeGreaterThanOrEqual(1);
+      expect(proxy.authorities.every((authority) => authority === `127.0.0.1:${backendPort}`)).toBe(true);
+      backend.verify();
+    } finally {
+      await directFallback?.close();
+      await loopbackBypass?.close();
+      await proxied?.close();
+      await proxy.dispose();
+      await backend.close();
+    }
+  });
+
+  it('scopes proxy_used to each upload across cached PAC dispatchers and repeated gateway uploads', async () => {
+    const path = join(home, 'scoped-proxy-usage-attachment.zip');
+    await writeFile(path, 'session');
+    const file = await readFeedbackFile('session.zip', path);
+    const backend = await startKimiServices({ accessToken: token });
+    const proxy = await startConnectProxy();
+    const cached = createPacProxyDispatcher([proxy.proxyUrl, undefined], { noProxy: '' });
+
+    try {
+      const feedbackEndpoint = new URL(`${backend.baseUrl}/feedback`);
+      const resolveProxy = () => Promise.resolve(cached);
+      const submitBody = { content: 'scoped proxy usage', version: '1.0.0', os: 'win32', model: null };
+
+      const firstId = assertSubmittedFeedbackId(await fetchSubmitFeedback(`${backend.baseUrl}/feedback`, token, submitBody));
+      const firstGateway = new FeedbackGateway(feedbackEndpoint, token, resolveProxy);
+      expect(await firstGateway.upload(firstId, file)).toBe(1);
+      expect(firstGateway.proxyUsed).toBe(true);
+
+      await proxy.closeConnections();
+
+      const secondId = assertSubmittedFeedbackId(await fetchSubmitFeedback(`${backend.baseUrl}/feedback`, token, submitBody));
+      const secondGateway = new FeedbackGateway(feedbackEndpoint, token, resolveProxy);
+      expect(await secondGateway.upload(secondId, file)).toBe(2);
+      expect(secondGateway.proxyUsed).toBe(false);
+
+      const thirdId = assertSubmittedFeedbackId(await fetchSubmitFeedback(`${backend.baseUrl}/feedback`, token, submitBody));
+      expect(await firstGateway.upload(thirdId, file)).toBe(3);
+      expect(firstGateway.proxyUsed).toBe(false);
+
+      backend.verify();
+    } finally {
+      await cached?.close();
+      await proxy.dispose();
+      await backend.close();
+    }
   });
 
   async function connectRemoteFeedbackHost() {
