@@ -628,10 +628,11 @@ describe('model picker default persistence', () => {
   }
 
   it.each([
-    ['the model default for the top effort of a Kimi subscription model', SUBSCRIPTION_MODEL, 'max', { enabled: true, effort: 'high' }],
-    ['a lower effort of a Kimi subscription model as picked', SUBSCRIPTION_MODEL, 'low', { enabled: true, effort: 'low' }],
+    ['the model default for an effort above the default of a Kimi subscription model', SUBSCRIPTION_MODEL, 'max', { enabled: true, effort: 'high' }],
+    ['the model default when the default effort of a Kimi subscription model is picked', SUBSCRIPTION_MODEL, 'high', { enabled: true, effort: 'high' }],
+    ['an effort below the default of a Kimi subscription model as picked', SUBSCRIPTION_MODEL, 'low', { enabled: true, effort: 'low' }],
     ['thinking off for a Kimi subscription model as picked', SUBSCRIPTION_MODEL, 'off', { enabled: false }],
-    ['the top effort of another provider model as picked', OTHER_MODEL, 'max', { enabled: true, effort: 'max' }],
+    ['an effort above the default of another provider model as picked', OTHER_MODEL, 'max', { enabled: true, effort: 'max' }],
   ])('saves %s together with the model', async (_label, model, level, thinking) => {
     const { client } = await localFacade();
     const { id } = model as { id: string };

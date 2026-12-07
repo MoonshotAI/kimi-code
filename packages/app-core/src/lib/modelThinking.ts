@@ -93,8 +93,11 @@ export function thinkingLevelToPersist(
 ): ThinkingLevel {
   if (model?.provider !== MANAGED_KIMI_CODE_PROVIDER_ID) return level;
   const efforts = effortsOf(model);
-  if (efforts.length === 0 || level !== efforts[efforts.length - 1]) return level;
-  return defaultThinkingLevelFor(model);
+  const picked = efforts.indexOf(level);
+  if (picked < 0) return level;
+  const declared = model.defaultEffort === undefined ? -1 : efforts.indexOf(model.defaultEffort);
+  const ceiling = declared < 0 ? Math.floor(efforts.length / 2) : declared;
+  return picked >= ceiling ? efforts[ceiling]! : level;
 }
 
 export function thinkingLevelFromConfig(
