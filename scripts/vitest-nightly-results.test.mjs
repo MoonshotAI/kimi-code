@@ -53,6 +53,7 @@ function vitestRun(args) {
 await test('writes the failed cases, hook and import errors and unhandled errors of a real Vitest run in the shape the Feishu card reads', () => {
   const { written, read } = vitestRun([]);
   assert.deepEqual(written, {
+    suite: 'unit',
     platform: process.platform,
     shard: null,
     status: 'failed',
@@ -61,6 +62,7 @@ await test('writes the failed cases, hook and import errors and unhandled errors
   });
   assert.deepEqual(read, [written]);
   const card = JSON.stringify(failureCard({ run, jobs: [], results: read }));
+  assert.match(card, /【Windows 单元测试】/);
   assert.match(card, /cases\.test\.mjs > group > fails：AssertionError: expected 1 to be 2/);
   assert.match(card, /用例以外的未处理错误：Error: stray rejection/);
 });
@@ -71,5 +73,5 @@ await test('records the shard of a split run', () => {
 
 await test('records a run of one shard as not split, and an interrupted run as an error', () => {
   const results = nightlyResults({ modules: [], unhandledErrors: [], reason: 'interrupted', shard: { index: 1, count: 1 }, platform: 'win32' });
-  assert.deepEqual(results, { platform: 'win32', shard: null, status: 'failed', errors: ['运行被中断，有些用例可能没跑'], failures: [] });
+  assert.deepEqual(results, { suite: 'unit', platform: 'win32', shard: null, status: 'failed', errors: ['运行被中断，有些用例可能没跑'], failures: [] });
 });

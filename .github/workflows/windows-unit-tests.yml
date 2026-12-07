@@ -1,0 +1,67 @@
+name: Windows unit tests
+
+# 在 Windows 上跑 Vitest 单测：不填 tests 时按 shards 把全量分到几台 runner 上，填了就只跑这些文件。
+# desktop-ci 的手动触发和 E2E 的每晚运行都调用它。
+# 每片上传两份结果：Vitest 的 JSON 报告（vitest-windows-n），方便逐条比对；
+# scripts/vitest-nightly-results.mjs 写的失败用例（e2e-results-unit-windows-n），E2E 夜跑的飞书通知从 e2e-results-* 里读它。
+on:
+  workflow_call:
+    inputs:
+      tests:
+        type: string
+        default: ''
+      shards:
+        type: string
+        default: '6'
+
+permissions:
+  contents: read
+
+jobs:
+  suite:
+    name: shard ${{ matrix.shard }}/${{ strategy.job-total }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(inputs.tests == '' && fromJSON('{"1":"[1]","2":"[1,2]","4":"[1,2,3,4]","6":"[1,2,3,4,5,6]","8":"[1,2,3,4,5,6,7,8]"}')[inputs.shards] || '[1]') }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter kimi-code-app run build:native:screenshot
+      - run: pnpm --filter kimi-code-app exec electron tests/main/fixtures/screenshot-windows-native.cjs
+      # 用默认的 pwsh 跑，不用 Git Bash：Git Bash 会把 GNU tar 等工具排到 PATH 最前面，和用户的 Windows 环境不一样。
+      - name: Run tests
+        env:
+          TESTS: ${{ inputs.tests }}
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ strategy.job-total }}
+          RESULT: .tmp/vitest-windows-${{ matrix.shard }}.json
+          NIGHTLY_RESULTS_FILE: .tmp/windows-unit-results-${{ matrix.shard }}.json
+        run: |
+          $targets = @(if ($env:TESTS) { -split $env:TESTS } else { "--shard=$env:SHARD/$env:SHARDS" })
+          pnpm test @targets --testTimeout=30000 --reporter=default --reporter=json --reporter=./scripts/vitest-nightly-results.mjs "--outputFile.json=$env:RESULT"
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: vitest-windows-${{ matrix.shard }}
+          path: .tmp/vitest-windows-${{ matrix.shard }}.json
+          if-no-files-found: warn
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: e2e-results-unit-windows-${{ matrix.shard }}
+          path: .tmp/windows-unit-results-${{ matrix.shard }}.json
+          if-no-files-found: warn
+          retention-days: 7

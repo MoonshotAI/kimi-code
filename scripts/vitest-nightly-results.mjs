@@ -25,6 +25,7 @@ export function nightlyResults({ modules, unhandledErrors, reason, shard, platfo
   for (const error of unhandledErrors) errors.push(`用例以外的未处理错误：${headline(error)}`);
   if (reason === 'interrupted') errors.push('运行被中断，有些用例可能没跑');
   return {
+    suite: 'unit',
     platform,
     shard: shard === undefined || shard.count <= 1 ? null : { current: shard.index, total: shard.count },
     status: errors.length + failures.length === 0 ? 'passed' : 'failed',

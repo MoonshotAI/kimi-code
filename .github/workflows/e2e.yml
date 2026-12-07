@@ -22,17 +22,18 @@ name: E2E
 # Every night at 04:07 Beijing time the whole suite runs on main. The few
 # minutes past the hour keep it off the top of the hour, when GitHub delays
 # and sometimes drops scheduled runs. If any job does not pass, the notify
-# job posts the failed jobs and cases to the team's Feishu group, with the
-# commits since the last run on main that passed (the last nightly run when
-# a Windows or macOS job failed, as pushes run neither), and asks the person on
-# triage to find the pull request behind them; a passing night posts
-# nothing. On those nights a job whose suite failed reruns its first three
-# failed cases five times each on the same commit and machine, within ten
-# minutes, so the card can say whether a case fails every time or only now
-# and then. The reruns only sort the failures: the job stays failed whatever
-# they show, and retries stay at 0. Those runs give each surface job twenty
-# more minutes for the reruns. A manual run with the notify input does the
-# same. A manual run given notify_run_id skips the suite and posts a card
+# job posts the failed jobs and cases to the team's Feishu group, with, for
+# each job that did not pass, the commits since the last run on main in which
+# that job passed: the last fully passing push run or one of the last fourteen
+# nightly runs, whichever is newer, since pushes run no Windows or macOS jobs.
+# It asks the person on triage to find the pull request behind them; a passing
+# night posts nothing. On those nights a job whose suite failed reruns its
+# first three failed cases five times each on the same commit and machine,
+# within ten minutes, so the card can say whether a case fails every time or
+# only now and then. The reruns only sort the failures: the job stays failed
+# whatever they show, and retries stay at 0. Those runs give each surface job
+# twenty more minutes for the reruns. A manual run with the notify input does
+# the same. A manual run given notify_run_id skips the suite and posts a card
 # marked as a test about that earlier run, which checks the webhook, the
 # signature and the card in a minute.
 # The engine-random job runs only every night and on manual runs, never on
@@ -40,6 +41,12 @@ name: E2E
 # operation sequences on each protocol for twenty minutes, from seeds the run
 # number picks, shrinks the first failure it finds and replays it three times.
 # Its failures reach the same Feishu card as the surface jobs.
+# The windows-unit job runs every night and on manual runs with the notify
+# input. It calls windows-unit-tests.yml, which runs the whole Vitest unit
+# suite on six Windows runners. Other manual runs leave it out and do not take
+# those runners: a manual desktop-ci run starts the same suite on any branch.
+# Each shard writes its failed cases where the notify job reads them, and the
+# card lists them in a part of their own, after the E2E part.
 on:
   workflow_dispatch:
     inputs:
@@ -567,9 +574,15 @@ jobs:
           path: ${{ runner.temp }}/e2e-results/
           retention-days: 7
 
+  windows-unit:
+    name: Windows unit tests
+    needs: gate
+    if: ${{ needs.gate.outputs.run == 'true' && (github.event_name == 'schedule' || inputs.notify) }}
+    uses: ./.github/workflows/windows-unit-tests.yml
+
   notify:
     name: Notify Feishu about nightly failures
-    needs: [gate, build, tui, acp, desktop, web, windows, macos, engine-random]
+    needs: [gate, build, tui, acp, desktop, web, windows, macos, engine-random, windows-unit]
     if: ${{ always() && (github.event_name == 'schedule' || inputs.notify || inputs.notify_run_id != '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
