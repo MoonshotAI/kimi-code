@@ -4663,6 +4663,47 @@
         },
         "type": "array"
       },
+      "GetSessionsRuntimeResponseOk": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              0
+            ],
+            "type": "number"
+          },
+          "data": {
+            "additionalProperties": false,
+            "properties": {
+              "runtime_id": {
+                "type": "string"
+              },
+              "workspace_id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "workspace_id",
+              "runtime_id"
+            ],
+            "type": "object"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
       "GetSessionsSkillsResponseOk": {
         "additionalProperties": false,
         "properties": {
@@ -23447,6 +23488,115 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorValidationFailedWithDetails"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWireVersionTooLow"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "sessions"
+        ]
+      }
+    },
+    "/api/v1/sessions/{session_id}/runtime": {
+      "get": {
+        "description": "Read the main agent's runtime binding",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/GetSessionsRuntimeResponseOk"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWireVersionTooLow"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "sessions"
+        ]
+      },
+      "post": {
+        "description": "Switch the main agent's runtime binding",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "runtime_id": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "runtime_id"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/GetSessionsRuntimeResponseOk"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorEnvironmentNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionBusy"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorEnvironmentUnavailable"
                     },
                     {
                       "$ref": "#/components/schemas/ErrorWireVersionTooLow"

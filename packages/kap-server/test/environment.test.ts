@@ -5,8 +5,12 @@ import { dirname, join } from 'node:path';
 
 import {
   closeSessionById,
+  getLiveSessionById,
+  IAgentFullCompactionService,
+  IAgentLifecycleService,
   ISessionIndex,
   IProjectInstanceManager,
+  MAIN_AGENT_ID,
 } from '@moonshot-ai/agent-core-v2';
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 
@@ -41,6 +45,11 @@ interface EnvironmentsWire {
   environments: EnvironmentEntryWire[];
 }
 
+interface RuntimeBindingWire {
+  workspace_id: string;
+  runtime_id: string;
+}
+
 interface SessionWire {
   id: string;
   workspace_id: string;
@@ -65,6 +74,21 @@ function configToml(defaultCwd: string): string {
     `defaultCwd = ${JSON.stringify(defaultCwd)}`,
     '',
   ].join('\n');
+}
+
+function stubCompacting(service: IAgentFullCompactionService): () => void {
+  const originalDescriptor = Object.getOwnPropertyDescriptor(service, 'compacting');
+  Object.defineProperty(service, 'compacting', {
+    configurable: true,
+    get: () => ({}) as never,
+  });
+  return () => {
+    if (originalDescriptor === undefined) {
+      delete (service as unknown as Record<string, unknown>)['compacting'];
+      return;
+    }
+    Object.defineProperty(service, 'compacting', originalDescriptor);
+  };
 }
 
 describe('server-v2 /api/v1 environment routes', () => {
@@ -174,8 +198,7 @@ describe('server-v2 /api/v1 environment routes', () => {
       expect(withCwdBinding.body.data).toMatchObject({ environment_id: 'loop', environment_cwd: home, cwd: home });
     }, 90_000);
 
-    it('rejects session creation with an undeclared environment or a lone environment_cwd', async () => {
-      const ghost = await call<null>('POST', '/api/v1/sessions', {
+    it('rejects session creation with an undeclared environment or a lone environment_cwd', async () => {      const ghost = await call<null>('POST', '/api/v1/sessions', {
         metadata: { cwd: home as string },
         environment_id: 'ghost',
       });
@@ -189,5 +212,67 @@ describe('server-v2 /api/v1 environment routes', () => {
       expect(cwdOnly.body.code).toBe(40001);
       expect(cwdOnly.body.msg).toContain('environment_cwd');
     });
+
+    it('reads and switches the main agent runtime binding', async () => {
+      const id = await createSession();
+
+      const initial = await call<RuntimeBindingWire>('GET', `/api/v1/sessions/${id}/runtime`);
+      expect(initial.body.code).toBe(0);
+      expect(initial.body.data.runtime_id).toBe('local');
+      expect(initial.body.data.workspace_id.length).toBeGreaterThan(0);
+
+      const switched = await call<RuntimeBindingWire>('POST', `/api/v1/sessions/${id}/runtime`, {
+        runtime_id: 'loop',
+      });
+      expect(switched.body.code).toBe(0);
+      expect(switched.body.data.runtime_id).toBe('loop');
+      expect(switched.body.data.workspace_id).toBe(initial.body.data.workspace_id);
+
+      const after = await call<RuntimeBindingWire>('GET', `/api/v1/sessions/${id}/runtime`);
+      expect(after.body.data.runtime_id).toBe('loop');
+
+      const binding = await call<EnvironmentBindingWire>('GET', `/api/v1/sessions/${id}/environment`);
+      expect(binding.body.data.environment_id).toBe('loop');
+    }, 90_000);
+
+    it('reports an unknown runtime id and an unknown session', async () => {
+      const id = await createSession();
+
+      const ghost = await call<null>('POST', `/api/v1/sessions/${id}/runtime`, {
+        runtime_id: 'ghost',
+      });
+      expect(ghost.body.code).toBe(40420);
+
+      const unknownBody = await call<null>('POST', `/api/v1/sessions/${id}/runtime`, {
+        runtime_id: 'loop',
+        extra: true,
+      });
+      expect(unknownBody.body.code).toBe(40001);
+
+      const missing = await call<null>('GET', '/api/v1/sessions/does-not-exist/runtime');
+      expect(missing.body.code).toBe(40401);
+    }, 90_000);
+
+    it('refuses to switch the runtime while the session is busy', async () => {
+      const id = await createSession();
+      const initial = await call<RuntimeBindingWire>('GET', `/api/v1/sessions/${id}/runtime`);
+      expect(initial.body.data.runtime_id).toBe('local');
+
+      const session = getLiveSessionById(server!.core.accessor, id)!;
+      const agent = session.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
+      const restore = stubCompacting(agent.accessor.get(IAgentFullCompactionService));
+
+      try {
+        const busy = await call<null>('POST', `/api/v1/sessions/${id}/runtime`, {
+          runtime_id: 'loop',
+        });
+        expect(busy.body.code).toBe(40901);
+
+        const unchanged = await call<RuntimeBindingWire>('GET', `/api/v1/sessions/${id}/runtime`);
+        expect(unchanged.body.data.runtime_id).toBe('local');
+      } finally {
+        restore();
+      }
+    }, 90_000);
   });
 });

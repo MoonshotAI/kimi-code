@@ -1676,6 +1676,19 @@ GET /api/v1/sessions/{session_id}/prompts response 200<code=0>.request_id: strin
 GET /api/v1/sessions/{session_id}/prompts response 200<code=0>: object closed
 GET /api/v1/sessions/{session_id}/prompts response 200<code=40401>: shape 2bda561c
 GET /api/v1/sessions/{session_id}/prompts: operation
+GET /api/v1/sessions/{session_id}/runtime param path:session_id: string minLength=1
+GET /api/v1/sessions/{session_id}/runtime response 200: oneOf
+GET /api/v1/sessions/{session_id}/runtime response 200<code=0>.code: enum 0
+GET /api/v1/sessions/{session_id}/runtime response 200<code=0>.data.runtime_id: string
+GET /api/v1/sessions/{session_id}/runtime response 200<code=0>.data.workspace_id: string
+GET /api/v1/sessions/{session_id}/runtime response 200<code=0>.data: object closed
+GET /api/v1/sessions/{session_id}/runtime response 200<code=0>.details: any optional
+GET /api/v1/sessions/{session_id}/runtime response 200<code=0>.msg: string
+GET /api/v1/sessions/{session_id}/runtime response 200<code=0>.request_id: string
+GET /api/v1/sessions/{session_id}/runtime response 200<code=0>: object closed
+GET /api/v1/sessions/{session_id}/runtime response 200<code=40401>: shape 2bda561c
+GET /api/v1/sessions/{session_id}/runtime response 200<code=40940>: shape b0ef3a47
+GET /api/v1/sessions/{session_id}/runtime: operation
 GET /api/v1/sessions/{session_id}/skills param path:session_id: string minLength=1
 GET /api/v1/sessions/{session_id}/skills response 200: oneOf
 GET /api/v1/sessions/{session_id}/skills response 200<code=0>.code: enum 0
@@ -4244,6 +4257,24 @@ POST /api/v1/sessions/{session_id}/rating response 200<code=0>: object closed
 POST /api/v1/sessions/{session_id}/rating response 200<code=40001>: shape d4845858
 POST /api/v1/sessions/{session_id}/rating response 200<code=40940>: shape b0ef3a47
 POST /api/v1/sessions/{session_id}/rating: operation
+POST /api/v1/sessions/{session_id}/runtime param path:session_id: string minLength=1
+POST /api/v1/sessions/{session_id}/runtime request.runtime_id: string minLength=1
+POST /api/v1/sessions/{session_id}/runtime request: object closed
+POST /api/v1/sessions/{session_id}/runtime response 200: oneOf
+POST /api/v1/sessions/{session_id}/runtime response 200<code=0>.code: enum 0
+POST /api/v1/sessions/{session_id}/runtime response 200<code=0>.data.runtime_id: string
+POST /api/v1/sessions/{session_id}/runtime response 200<code=0>.data.workspace_id: string
+POST /api/v1/sessions/{session_id}/runtime response 200<code=0>.data: object closed
+POST /api/v1/sessions/{session_id}/runtime response 200<code=0>.details: any optional
+POST /api/v1/sessions/{session_id}/runtime response 200<code=0>.msg: string
+POST /api/v1/sessions/{session_id}/runtime response 200<code=0>.request_id: string
+POST /api/v1/sessions/{session_id}/runtime response 200<code=0>: object closed
+POST /api/v1/sessions/{session_id}/runtime response 200<code=40401>: shape 2bda561c
+POST /api/v1/sessions/{session_id}/runtime response 200<code=40420>: shape b64f394d
+POST /api/v1/sessions/{session_id}/runtime response 200<code=40901>: shape e90ff74c
+POST /api/v1/sessions/{session_id}/runtime response 200<code=40926>: shape 6367494b
+POST /api/v1/sessions/{session_id}/runtime response 200<code=40940>: shape b0ef3a47
+POST /api/v1/sessions/{session_id}/runtime: operation
 POST /api/v1/sessions/{session_id}/skills/{tail} param path:session_id: string minLength=1
 POST /api/v1/sessions/{session_id}/skills/{tail} param path:tail: string minLength=1
 POST /api/v1/sessions/{session_id}/skills/{tail} request.args: string optional

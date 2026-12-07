@@ -340,7 +340,9 @@ Switches the main agent's runtime binding.
 
 On success, `data` is the new binding `{ workspace_id, runtime_id }`.
 
+- `40401`: session not found
 - `40420`: no runtime with that `runtime_id`
+- `40901`: the session is busy (a turn is running, prompts are pending, or a compaction is in progress)
 - `40926`: the runtime exists but is unavailable
 
 ### `POST /api/v1/sessions/{session_id}/export`

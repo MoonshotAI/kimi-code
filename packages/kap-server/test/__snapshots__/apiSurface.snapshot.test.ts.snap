@@ -214,6 +214,10 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     ],
     [
       "GET",
+      "/api/v1/oauth/workspaces",
+    ],
+    [
+      "GET",
       "/api/v1/plugins",
     ],
     [
@@ -350,6 +354,10 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     ],
     [
       "GET",
+      "/api/v1/sessions/{session_id}/runtime",
+    ],
+    [
+      "GET",
       "/api/v1/sessions/{session_id}/skills",
     ],
     [
@@ -418,6 +426,10 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     ],
     [
       "GET",
+      "/api/v1/ui-preferences",
+    ],
+    [
+      "GET",
       "/api/v1/workspaces",
     ],
     [
@@ -478,11 +490,19 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     ],
     [
       "PATCH",
+      "/api/v1/ui-preferences",
+    ],
+    [
+      "PATCH",
       "/api/v1/workspaces/{workspace_id}",
     ],
     [
       "POST",
-      "/api/v1/capabilities/{tail}",
+      "/api/v1/capabilities/{capability_id}:install",
+    ],
+    [
+      "POST",
+      "/api/v1/capabilities/{capability_id}:request-permissions",
     ],
     [
       "POST",
@@ -603,6 +623,10 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     [
       "POST",
       "/api/v1/oauth/logout",
+    ],
+    [
+      "POST",
+      "/api/v1/oauth/workspaces/switch",
     ],
     [
       "POST",
@@ -802,6 +826,10 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     ],
     [
       "POST",
+      "/api/v1/sessions/{session_id}/runtime",
+    ],
+    [
+      "POST",
       "/api/v1/sessions/{session_id}/skills/{tail}",
     ],
     [
@@ -835,6 +863,10 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     [
       "POST",
       "/api/v1/superagent/tickets/{tail}",
+    ],
+    [
+      "POST",
+      "/api/v1/ui-preferences{action}",
     ],
     [
       "POST",

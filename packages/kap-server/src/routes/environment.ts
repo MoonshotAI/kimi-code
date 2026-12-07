@@ -2,6 +2,8 @@ import {
   Error2,
   ErrorCodes,
   IAgentEnvironmentBindingService,
+  IAgentFullCompactionService,
+  IAgentLoopService,
   IEnvironmentDeclarationService,
   ISessionContext,
   IEnvironmentService,
@@ -22,9 +24,13 @@ import { defineRoute } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import {
   environmentBindingResponseSchema,
+  runtimeBindingResponseSchema,
   sessionEnvironmentParamsSchema,
   sessionEnvironmentsResponseSchema,
+  sessionRuntimeParamsSchema,
+  switchRuntimeRequestSchema,
   type EnvironmentBindingResponse,
+  type RuntimeBindingResponse,
   type SessionEnvironmentEntry,
   type SessionEnvironmentsResponse,
 } from '../protocol/rest-environment';
@@ -36,6 +42,14 @@ interface EnvironmentRouteHost {
     options: { schema?: Record<string, unknown> },
     handler: (
       req: { id: string; params: unknown },
+      reply: { send(payload: unknown): void },
+    ) => Promise<void> | void,
+  ): unknown;
+  post(
+    path: string,
+    options: { schema?: Record<string, unknown> },
+    handler: (
+      req: { id: string; body: unknown; params: unknown },
       reply: { send(payload: unknown): void },
     ) => Promise<void> | void,
   ): unknown;
@@ -99,6 +113,73 @@ export function registerEnvironmentRoutes(app: EnvironmentRouteHost, core: Scope
     },
   );
   app.get(listRoute.path, listRoute.options, listRoute.handler as Parameters<EnvironmentRouteHost['get']>[2]);
+
+  const readRuntimeRoute = defineRoute(
+    {
+      method: 'GET',
+      path: '/sessions/{session_id}/runtime',
+      params: sessionRuntimeParamsSchema,
+      success: { data: runtimeBindingResponseSchema },
+      errors: {
+        [ErrorCode.SESSION_NOT_FOUND]: {},
+        [ErrorCode.WIRE_VERSION_TOO_LOW]: {},
+      },
+      description: "Read the main agent's runtime binding",
+      tags: ['sessions'],
+    },
+    async (req, reply) => {
+      try {
+        const agent = await resolveEnvironmentAgent(core, req.params.session_id);
+        reply.send(
+          okEnvelope(
+            toRuntimeResponse(
+              agent.accessor.get(IAgentEnvironmentBindingService).current,
+              agent.accessor.get(ISessionContext).workspaceId,
+            ),
+            req.id,
+          ),
+        );
+      } catch (error) {
+        sendEnvironmentRouteError(reply, req.id, error);
+      }
+    },
+  );
+  app.get(readRuntimeRoute.path, readRuntimeRoute.options, readRuntimeRoute.handler as Parameters<EnvironmentRouteHost['get']>[2]);
+
+  const switchRuntimeRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/sessions/{session_id}/runtime',
+      params: sessionRuntimeParamsSchema,
+      body: switchRuntimeRequestSchema,
+      success: { data: runtimeBindingResponseSchema },
+      errors: {
+        [ErrorCode.SESSION_NOT_FOUND]: {},
+        [ErrorCode.SESSION_BUSY]: {},
+        [ErrorCode.ENVIRONMENT_NOT_FOUND]: {},
+        [ErrorCode.ENVIRONMENT_UNAVAILABLE]: {},
+        [ErrorCode.WIRE_VERSION_TOO_LOW]: {},
+      },
+      description: "Switch the main agent's runtime binding",
+      tags: ['sessions'],
+    },
+    async (req, reply) => {
+      try {
+        const agent = await resolveEnvironmentAgent(core, req.params.session_id);
+        assertRuntimeSwitchIdle(agent, req.params.session_id);
+        const binding = agent.accessor.get(IAgentEnvironmentBindingService).bind(req.body.runtime_id);
+        reply.send(
+          okEnvelope(
+            toRuntimeResponse(binding, agent.accessor.get(ISessionContext).workspaceId),
+            req.id,
+          ),
+        );
+      } catch (error) {
+        sendEnvironmentRouteError(reply, req.id, error);
+      }
+    },
+  );
+  app.post(switchRuntimeRoute.path, switchRuntimeRoute.options, switchRuntimeRoute.handler as Parameters<EnvironmentRouteHost['post']>[2]);
 }
 
 async function resolveEnvironmentAgent(core: Scope, sessionId: string): Promise<IAgentScopeHandle> {
@@ -107,6 +188,14 @@ async function resolveEnvironmentAgent(core: Scope, sessionId: string): Promise<
     throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${sessionId} does not exist`);
   }
   return ensureMainAgent(session);
+}
+
+function assertRuntimeSwitchIdle(agent: IAgentScopeHandle, sessionId: string): void {
+  const snapshot = agent.accessor.get(IAgentLoopService).snapshot();
+  const compacting = agent.accessor.get(IAgentFullCompactionService).compacting !== null;
+  if (snapshot.state === 'running' || snapshot.paused || snapshot.hasPendingRequests || compacting) {
+    throw new Error2(ErrorCodes.SESSION_BUSY, `session ${sessionId} is currently busy`);
+  }
 }
 
 async function resolveDeclarations(core: Scope): Promise<ReadonlyMap<string, RemoteEnvironmentEntry>> {
@@ -133,6 +222,13 @@ function toResponse(binding: EnvironmentBinding, workspaceId: string): Environme
   };
 }
 
+function toRuntimeResponse(binding: EnvironmentBinding, workspaceId: string): RuntimeBindingResponse {
+  return {
+    workspace_id: workspaceId,
+    runtime_id: binding.environmentId,
+  };
+}
+
 function sendEnvironmentRouteError(
   reply: { send(payload: unknown): void },
   requestId: string,
@@ -143,6 +239,9 @@ function sendEnvironmentRouteError(
     switch (error.code) {
       case ErrorCodes.SESSION_NOT_FOUND:
         reply.send(errEnvelope(ErrorCode.SESSION_NOT_FOUND, error.message, requestId));
+        return;
+      case ErrorCodes.SESSION_BUSY:
+        reply.send(errEnvelope(ErrorCode.SESSION_BUSY, error.message, requestId));
         return;
       case ErrorCodes.WORKSPACE_NOT_FOUND:
         reply.send(errEnvelope(ErrorCode.WORKSPACE_NOT_FOUND, error.message, requestId));

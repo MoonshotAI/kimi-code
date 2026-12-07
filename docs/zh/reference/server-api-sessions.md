@@ -340,7 +340,9 @@ schema 还接受顶层 `permission_rules` 数组，但更新路由当前不会�
 
 成功时，`data` 为新的绑定 `{ workspace_id, runtime_id }`。
 
+- `40401`：会话不存在
 - `40420`：不存在该 `runtime_id` 的运行时
+- `40901`：会话正忙（有轮次在运行、有待处理的提示词，或正在压缩上下文）
 - `40926`：运行时存在但不可用
 
 ### `POST /api/v1/sessions/{session_id}/export`
