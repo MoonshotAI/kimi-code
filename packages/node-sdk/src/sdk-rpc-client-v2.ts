@@ -142,7 +142,7 @@ import { historyEntryFromContext } from '@moonshot-ai/agent-core-v2/agent/loop/h
 import { agentTaskInfo } from '@moonshot-ai/agent-core-v2/agent/task/handler';
 import type { PromptPredictionCancelReason } from '@moonshot-ai/agent-core-v2/features/promptPrediction/promptPrediction';
 import { ITowerRateLimitService } from '@moonshot-ai/agent-core-v2/features/tower/towerRateLimit';
-import { readTowerStatusSummary } from '@moonshot-ai/agent-core-v2/features/tower/tools/status/statusReader';
+import { readTowerStatusSummary } from '@moonshot-ai/agent-core-v2/features/tower/sandbox/ops/statusReader';
 import { loadMcpServers } from '@moonshot-ai/agent-core-v2/app/mcpConfig/configLoader';
 import { IGitService } from '@moonshot-ai/agent-core-v2/app/git/git';
 import { IWorktreeService } from '@moonshot-ai/agent-core-v2/features/worktree/app/worktree';
@@ -184,7 +184,6 @@ import {
   type HostUiCapability,
   IAgentTowerService,
   IBootstrapService,
-  isVisibleToClient,
   visibilityClientKind,
   type Page,
   IConfigService,
@@ -273,7 +272,7 @@ import { createKlient } from '@moonshot-ai/klient/memory';
 import { assertKimiHostIdentity, createKimiDefaultHeaders } from '@moonshot-ai/kimi-code-oauth';
 import { RemoteEnvironmentProviderFactory } from '@moonshot-ai/agent-core-v2/remote';
 
-import type { FeedbackSubmitInput } from '@moonshot-ai/agent-core-v2/app/auth/feedback';
+import type { FeedbackSubmitInput } from '@moonshot-ai/agent-core-v2/features/feedback/feedback';
 import { KimiAuthFacade, type KimiAuthIdentityChange } from '#/auth';
 import { engineAuthConfigStore } from '#/v2/auth-config-store';
 import { ensureConfigFile, HookDefSchema } from '#/config/index';
@@ -405,7 +404,7 @@ import type {
   WorktreeListing,
   WorktreeRemovalCheck,
 } from '#/worktree';
-import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 
 export interface SDKRpcClientV2Options {
   readonly homeDir?: string;
@@ -1630,18 +1629,14 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       }),
     );
     const viewKind = visibilityClientKind(this.engineAccessor.get(IBootstrapService).clientKind);
-    const filterHidden = viewKind !== undefined && input.sessionId === undefined;
+    const visibility = input.sessionId === undefined ? viewKind : undefined;
     const toSummaries = (items: readonly V2SessionSummary[]): SessionSummary[] =>
-      items.flatMap((item) =>
-        filterHidden && !isVisibleToClient(item.visibility, viewKind)
-          ? []
-          : (this.mapIndexSummary(item, workspacesById) ?? []),
-      );
+      items.flatMap((item) => this.mapIndexSummary(item, workspacesById) ?? []);
     const fetchPage = (
       limit: number | undefined,
       before: string | undefined,
     ): Promise<Page<V2SessionSummary>> => {
-      const query = { includeArchived: input.includeArchived, limit, before };
+      const query = { includeArchived: input.includeArchived, limit, before, visibility };
       if (workDir !== undefined && input.sessionId === undefined) {
         const projectSessions = this.engineAccessor.get(IProjectSessions);
         return input.scope === 'project'
@@ -1664,7 +1659,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       before = page.nextCursor;
       if (before === undefined) return { items: collected, nextCursor: undefined };
       if (input.limit === undefined) return { items: collected, nextCursor: before };
-      if (filterHidden && collected.length >= input.limit) {
+      if (collected.length >= input.limit) {
         return { items: collected, nextCursor: collected.at(-1)!.id };
       }
     }

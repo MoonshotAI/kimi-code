@@ -117,6 +117,10 @@ import { useTaskActions } from '../composables/useTaskActions';
 import { useWarningActions } from '../composables/useWarningActions';
 import { useWorkspaceFiles } from '../composables/useWorkspaceFiles';
 import { useFileDiffs } from '../composables/useFileDiffs';
+import { useWorkspaceTrustActions, type WorkspaceTrustReadOptions } from '../composables/useWorkspaceTrustActions';
+import { useWorkspaceLoader } from '../composables/useWorkspaceLoader';
+import { useDeviceFs } from '../composables/useDeviceFs';
+import { useWorkspaceActions } from '../composables/useWorkspaceActions';
 import { toastWithManage, useWorktreeManageDialogs } from '../composables/useWorktreeManageDialogs';
 import { persistComposerDraftSnapshot } from '../lib/composerDraftLifecycle';
 import { configureWorkspaceHooks } from '../lib/workspaceHooks';
@@ -129,7 +133,7 @@ import { useBrowserTabTitle } from '../composables/useBrowserTabTitle';
 import { useDocumentTitle } from '../composables/useDocumentTitle';
 import { sessionsStore } from '../stores/sessions';
 import { sessionListStore, setSessionListHooks, FLAT_SESSIONS_PAGE_SIZE } from '../stores/sessionList';
-import { workspacesStore, setWorkspacesHooks, type WorkspaceTrustReadOptions } from '../stores/workspaces';
+import { workspacesStore, setWorkspacesHooks } from '../stores/workspaces';
 import { approvalsStore } from '../stores/approvals';
 import { filesStore } from '../stores/files';
 import { modelsStore } from '../stores/models';
@@ -540,7 +544,18 @@ const {
   resolveImageUrl,
 } = useWorkspaceFiles();
 const { readFileContent, loadFileDiff } = useFileDiffs();
+const {
+  ensureWorkspaceTrust: requestWorkspaceTrust,
+  trustWorkspace: grantWorkspaceTrust,
+} = useWorkspaceTrustActions(t);
+const { loadWorkspaces, observeUnseenWorkspaces } = useWorkspaceLoader();
+const { browseFs, getFsHome, mkdirFs } = useDeviceFs();
+const { addWorkspaceByPath, createWorkspace, saveWorkspace, setWorkspacePrimary, renameWorkspace } = useWorkspaceActions({
+  t,
+  refreshWorkspaceSkills: refreshSkillsForRoots,
+});
 observeSessionMoves();
+observeUnseenWorkspaces();
 const {
   pinSession,
   unpinSession,
@@ -1200,7 +1215,7 @@ async function readQuotaResumeRemoteSnapshot(
   const [pinnedResult, currentResult, trustResult, profileResult, turnsResult] = await Promise.allSettled([
     pin,
     fetchQuotaResumeIdentity(hostId),
-    workspacesStore().ensureWorkspaceTrust(workspacesStore().workspaceIdForSession(listed), {
+    requestWorkspaceTrust(workspacesStore().workspaceIdForSession(listed), {
       background: true,
       refresh: true,
     }),
@@ -2165,7 +2180,7 @@ function createOnEventHandler(): KimiEventHandlers['onEvent'] {
     if (appEvent.type === 'hostsChanged') {
       const { becameReady: ready } = hostsStore().applySnapshot(appEvent.hosts);
       if (ready.length > 0) {
-        void workspacesStore().loadWorkspaces().then(() => {
+        void loadWorkspaces().then(() => {
           for (const hostId of ready) loadHostSessions(hostId);
         });
       }
@@ -2292,7 +2307,7 @@ function createOnConnectionChangeHandler(): KimiEventHandlers['onConnectionChang
       void uiPreferencesStore().refresh();
       sideChat.flushPendingCloses();
       if (connectionStore().connectionGeneration > 1) {
-        void workspacesStore().loadWorkspaces();
+        void loadWorkspaces();
         void reconcileSessionWorkAfterReconnect();
       }
     } else {
@@ -3711,7 +3726,7 @@ watch(
 );
 
 async function ensureWorkspaceTrust(id: string, options?: WorkspaceTrustReadOptions) {
-  const result = await workspacesStore().ensureWorkspaceTrust(id, options);
+  const result = await requestWorkspaceTrust(id, options);
   if (
     result.status === 'success' &&
     result.trusted &&
@@ -4098,8 +4113,6 @@ setWorkspacesHooks({
     rawState.sessionLoading = loading;
   },
   setActiveSessionId,
-  refreshWorkspaceSkills: refreshSkillsForRoots,
-  pushOperationFailure,
 });
 
 setSessionListHooks({
@@ -4685,7 +4698,7 @@ export function useKimiWebClient() {
       if (entry !== undefined) await mainConversations.loadOlder(entry);
     },
 
-    loadWorkspaces: () => workspacesStore().loadWorkspaces(),
+    loadWorkspaces: () => loadWorkspaces(),
     loadMoreSessions: sessionListStore().loadMoreSessions,
     loadAllSessions: sessionListStore().loadAllSessions,
     ensureFlatSessions: sessionListStore().ensureFlatSessions,
@@ -4697,7 +4710,7 @@ export function useKimiWebClient() {
     selectWorkspace: (id: string) => workspacesStore().selectWorkspace(id),
     ensureWorkspaceTrust,
     trustWorkspace: async (id: string) => {
-      const result = await workspacesStore().trustWorkspace(id);
+      const result = await grantWorkspaceTrust(id);
       if (result.status === 'success' && result.trusted) {
         void modelProvider.loadSkillsForWorkspace(id);
         const sid = rawState.activeSessionId;
@@ -4720,10 +4733,11 @@ export function useKimiWebClient() {
     startSessionAndActivateSkill: promptPipeline.startSessionAndActivateSkill,
     startSessionAndOpenSideChat: promptPipeline.startSessionAndOpenSideChat,
     getDraftPromotion,
-    addWorkspaceByPath: workspacesStore().addWorkspaceByPath,
-    browseFs: workspacesStore().browseFs,
-    getFsHome: workspacesStore().getFsHome,
-    mkdirFs: workspacesStore().mkdirFs,
+    addWorkspaceByPath,
+    createWorkspace,
+    browseFs,
+    getFsHome,
+    mkdirFs,
 
     sendPrompt: promptPipeline.sendPrompt,
     wouldEnqueuePrompt: promptPipeline.wouldEnqueuePrompt,
@@ -4790,7 +4804,9 @@ export function useKimiWebClient() {
     enqueue: promptPipeline.enqueue,
     renameSession: sessionListStore().renameSession,
     regenerateSessionTitle: sessionListStore().regenerateSessionTitle,
-    renameWorkspace: workspacesStore().renameWorkspace,
+    renameWorkspace,
+    saveWorkspace,
+    setWorkspacePrimary,
     deleteWorkspace,
     reorderWorkspaces,
     setWorkspaceSortMode,

@@ -4,7 +4,7 @@ import type {
   FeedbackAvailability,
   FeedbackSubmitInput,
   FeedbackSubmitResult,
-} from '@moonshot-ai/agent-core-v2/app/auth/feedback';
+} from '@moonshot-ai/agent-core-v2/features/feedback/feedback';
 import type { PromptPredictionCancelReason } from '@moonshot-ai/agent-core-v2/features/promptPrediction/promptPrediction';
 import type { SwarmModeTrigger } from '@moonshot-ai/agent-core-v2/features/swarm/agent/swarm';
 

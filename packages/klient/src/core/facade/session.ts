@@ -1,7 +1,7 @@
 import type {
   ApprovalRequest,
   ApprovalResponse,
-} from '@moonshot-ai/agent-core-v2/agent/interaction/approval';
+} from '@moonshot-ai/agent-core-v2/features/interaction/approval';
 import type {
   Interaction,
   InteractionKind,
@@ -9,7 +9,7 @@ import type {
 import type {
   QuestionRequest,
   QuestionResult,
-} from '@moonshot-ai/agent-core-v2/agent/interaction/question';
+} from '@moonshot-ai/agent-core-v2/features/interaction/question';
 import type {
   AgentMeta,
   SessionMeta,

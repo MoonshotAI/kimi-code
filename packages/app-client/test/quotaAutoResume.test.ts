@@ -3662,11 +3662,13 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     h.failLiveTurn('s1', 't1');
     await flushAsync();
 
-    const trustSpy = vi.spyOn(h.workspacesStore, 'ensureWorkspaceTrust')
-      .mockResolvedValueOnce({ status: 'aborted' });
+    const trustRead = vi.mocked(h.api.getWorkspaceTrust!).mockImplementationOnce(async () => {
+      h.workspacesStore.dropTrustRequest('ws1');
+      return { trusted: true };
+    });
     await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
     await flushAsync();
-    expect(trustSpy).toHaveBeenCalled();
+    expect(trustRead).toHaveBeenCalled();
     expect(h.submitPrompt).not.toHaveBeenCalled();
     expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).not.toBeNull();
     expect(
@@ -3677,7 +3679,7 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     await flushAsync();
     expect(h.submitPrompt).toHaveBeenCalledTimes(1);
     expect(h.submitPrompt.mock.calls[0]![0]).toBe('s1');
-    trustSpy.mockRestore();
+    trustRead.mockRestore();
   });
 
   it('does not bypass the worktree send gate when the worktree is recreating, invalid, or holding a prompt', async () => {

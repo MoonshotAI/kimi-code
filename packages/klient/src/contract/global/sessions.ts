@@ -27,11 +27,13 @@ export const sessionListQuerySchema = z.object({
   childOf: z.string().optional(),
   before: z.string().optional(),
   after: z.string().optional(),
+  visibility: visibilityClientKindSchema.optional(),
 });
 
 export const sessionCountQuerySchema = z.object({
   workspaceIds: z.array(z.string()).optional(),
   includeArchived: z.boolean().optional(),
+  visibility: visibilityClientKindSchema.optional(),
 });
 
 export const sessionsContract = {

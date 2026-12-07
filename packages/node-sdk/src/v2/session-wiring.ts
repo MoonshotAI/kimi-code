@@ -47,7 +47,7 @@ import {
   type Interaction,
   type ISessionScopeHandle,
 } from '@moonshot-ai/agent-core-v2';
-import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 
 import type {
   ApprovalRequest,
@@ -75,7 +75,7 @@ export interface SessionEventSink {
 }
 
 /**
- * The v2 approval payload (`agent-core-v2/src/agent/interaction/approval.ts` —
+ * The v2 approval payload (`agent-core-v2/src/features/interaction/approval.ts` —
  * the package index exports only the service identifier, not the model). A
  * superset of v1's `ApprovalRequest`: the extra id/sessionId fields are
  * stripped when the handler is fed, while agentId remains available.
@@ -91,7 +91,7 @@ interface ApprovalInteractionPayload {
   readonly display: ToolInputDisplay;
 }
 
-/** The v2 question payload (`agent-core-v2/src/agent/interaction/question.ts`). */
+/** The v2 question payload (`agent-core-v2/src/features/interaction/question.ts`). */
 interface QuestionInteractionPayload {
   readonly id?: string;
   readonly turnId?: number;

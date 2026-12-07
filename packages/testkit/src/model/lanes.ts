@@ -108,17 +108,19 @@ export function subagentStepOf(request: RequestFacts): { readonly agent: string;
   };
 }
 
-export function promptCacheRoleOf(request: RequestFacts): BuiltInLaneName {
+export type RoleOf = (request: RequestFacts) => BuiltInLaneName | undefined;
+
+export function promptCacheRoleOf(request: RequestFacts, roleOf?: RoleOf): BuiltInLaneName {
   const agentRole = request.metadata?.agentRole;
-  return agentRole !== undefined && agentRole !== 'main' ? 'subagent' : builtInLaneOf(request);
+  return agentRole !== undefined && agentRole !== 'main' ? 'subagent' : builtInLaneOf(request, roleOf);
 }
 
-export function builtInLaneOf(request: RequestFacts): BuiltInLaneName {
+export function builtInLaneOf(request: RequestFacts, roleOf?: RoleOf): BuiltInLaneName {
   const metadata = request.metadata;
   if (metadata !== undefined) {
     if (metadata.stepReason === 'compact') return 'compaction';
     if (metadata.agentRole !== undefined && metadata.agentRole !== 'main') return 'subagent';
     return 'main';
   }
-  return request.view.tools.length === 0 ? 'side' : 'main';
+  return roleOf?.(request) ?? (request.view.tools.length === 0 ? 'side' : 'main');
 }

@@ -8,7 +8,7 @@ import type { Event2 } from '#/app/event/event2';
 import { LifecycleScope } from '#/app/scopes';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { createHooks } from '#/hooks';
-import { APIProviderRateLimitError } from '#/provider-catalog/errors';
+import { APIProviderRateLimitError } from '#/features/providerCatalog/catalog/errors';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
 import {

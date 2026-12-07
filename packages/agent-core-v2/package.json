@@ -71,7 +71,6 @@
     "@modelcontextprotocol/sdk": "^1.29.0",
     "@moonshot-ai/core": "workspace:^",
     "@moonshot-ai/kimi-code-oauth": "workspace:^",
-    "@moonshot-ai/minidb": "workspace:^",
     "@moonshot-ai/tree-sitter-bash": "workspace:^",
     "@mozilla/readability": "^0.6.0",
     "@noble/hashes": "^2.0.0",
@@ -114,6 +113,7 @@
     "@types/tar": "^7.0.87",
     "@types/yauzl": "^2.10.3",
     "@types/yazl": "^2.4.6",
+    "fast-check": "4.11.0",
     "sinon": "^22.0.0",
     "ts-morph": "^28.0.0",
     "tsx": "^4.21.0"
