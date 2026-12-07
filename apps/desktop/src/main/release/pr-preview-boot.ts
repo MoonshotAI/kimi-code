@@ -143,6 +143,8 @@ export interface BootPrPreviewDeps {
   hostAppPath?: string;
   hostResourcesPath?: string;
   hostCompat?: HostCompatFingerprint;
+  platform?: NodeJS.Platform;
+  arch?: string;
   loadBundleMain?: (bundleMainPath: string) => void;
   installHooks?: (userDataDir: string, active: PrPreviewActiveInfo) => void;
 }
@@ -212,7 +214,7 @@ export function bootActivePrPreview(deps: BootPrPreviewDeps = {}): boolean {
   }
 
   const hostCompat = deps.hostCompat ?? __KIMI_HOST_COMPAT__;
-  const compat = checkBundleCompatibility(bundleDir, manifest, hostCompat);
+  const compat = checkBundleCompatibility(bundleDir, manifest, hostCompat, deps.platform, deps.arch);
   if (!compat.ok) {
     writePersistedPrPreviewState(userDataDir, {
       schemaVersion: 1,

@@ -598,6 +598,8 @@ describe('startPrPreview, exitPrPreview, and cache GC', () => {
       hostVersion: '1.6.0-canary.42',
       isPackaged: true,
       hostCompat: BASE_COMPAT,
+      platform: 'darwin',
+      arch: 'arm64',
       installHooks: () => undefined,
       loadBundleMain: () => undefined,
     });
