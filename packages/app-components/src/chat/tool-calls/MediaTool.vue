@@ -17,14 +17,20 @@ function formatBytes(bytes: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
-const mediaTitle = computed(() => {
+const mediaDetails = computed(() => {
   const m = media.value;
   if (!m) return '';
-  const parts = [m.path ? basename(m.path) : props.tool.name];
+  const parts: string[] = [];
   if (m.mimeType) parts.push(m.mimeType);
   if (m.bytes !== undefined) parts.push(formatBytes(m.bytes));
   if (m.dimensions) parts.push(m.dimensions);
   return parts.join(' · ');
+});
+const mediaTitle = computed(() => {
+  const m = media.value;
+  if (!m) return '';
+  const name = m.path ? basename(m.path) : props.tool.name;
+  return mediaDetails.value ? `${name} · ${mediaDetails.value}` : name;
 });
 
 const isLocalUrl = computed(() => media.value?.url.startsWith('blob:') ?? false);
@@ -83,6 +89,7 @@ function openMediaPreview(e: MouseEvent): void {
       </button>
     </Tooltip>
     <audio v-else class="media-audio" :src="media.url" controls />
+    <span v-if="mediaDetails" class="media-details">{{ mediaDetails }}</span>
   </div>
 </template>
 
@@ -92,6 +99,13 @@ function openMediaPreview(e: MouseEvent): void {
   flex-direction: column;
   gap: 6px;
   max-width: 320px;
+}
+.media-details {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .media-image-button {
   padding: 0;

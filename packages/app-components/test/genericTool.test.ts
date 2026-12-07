@@ -288,6 +288,31 @@ describe('GenericTool computer use row', () => {
   });
 });
 
+describe('GenericTool ReadMediaFile row', () => {
+  it('shows the type, size and dimensions under the expanded image without repeating the file name', async () => {
+    mount(
+      {
+        name: 'ReadMediaFile',
+        arg: '{"path":"assets/poster.png"}',
+        media: {
+          kind: 'image',
+          url: 'data:image/png;base64,AAAA',
+          path: 'assets/poster.png',
+          mimeType: 'image/png',
+          bytes: 1_258_291,
+          dimensions: '1024x1024',
+        },
+      },
+      'en',
+    );
+    expect(host.querySelector('.media-details')).toBeNull();
+    host.querySelector<HTMLElement>('[aria-expanded="false"]')?.click();
+    await nextTick();
+    expect(host.querySelector('.gt-media img')).not.toBeNull();
+    expect(host.querySelector('.media-details')?.textContent).toBe('image/png · 1.2 MB · 1024x1024');
+  });
+});
+
 describe('Write and Edit streaming rows', () => {
   it.each([
     ['Write', 'content'],
