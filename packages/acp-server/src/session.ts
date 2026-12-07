@@ -288,7 +288,8 @@ export class AcpSession {
       }),
     );
     const unsubscribeTerminal = this.acpConnection.onTerminalCreated((event) => {
-      this.onTerminalCreated(event);
+      const dispatch = () => this.onTerminalCreated(event);
+      if (!this.enqueueBehindEarlyTurnEvents(dispatch)) dispatch();
     });
     this.subscriptions.push({ dispose: unsubscribeTerminal });
     try {
@@ -563,19 +564,23 @@ export class AcpSession {
     });
   }
 
+  private enqueueBehindEarlyTurnEvents(dispatch: () => void): boolean {
+    const driver = this.driver;
+    if (
+      driver === undefined ||
+      driver.settled ||
+      driver.turnId !== undefined ||
+      !driver.early.some((early) => early.kind === 'turnEvent')
+    ) {
+      return false;
+    }
+    driver.early.push({ kind: 'turnEvent', turnId: undefined, dispatch });
+    return true;
+  }
+
   private dispatchTurnEvent(turnId: number, dispatch: () => void): void {
     if (this.agentStartedTurnIds.has(turnId)) {
-      const driver = this.driver;
-      if (
-        driver !== undefined &&
-        !driver.settled &&
-        driver.turnId === undefined &&
-        driver.early.some((early) => early.kind === 'turnEvent')
-      ) {
-        driver.early.push({ kind: 'turnEvent', turnId: undefined, dispatch });
-        return;
-      }
-      dispatch();
+      if (!this.enqueueBehindEarlyTurnEvents(dispatch)) dispatch();
       return;
     }
     const driver = this.driver;
