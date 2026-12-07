@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -67,10 +67,10 @@ describe.skipIf(!enabled)('Windows installer protocol lifecycle', () => {
 
 describe('installer channel isolation', () => {
   it.each([
-    ['stable', 'false', 'false'],
-    ['canary', 'true', 'false'],
-    ['preview', 'false', 'true'],
-  ])('only includes stable protocol hooks for %s', (channel, canary, preview) => {
+    ['stable', 'false', 'false', 'build/installer-stable.nsh', ['kimi-code']],
+    ['canary', 'true', 'false', 'build/installer-canary.nsh', ['kimi-code-canary']],
+    ['preview', 'false', 'true', 'build/installer.nsh', []],
+  ] as const)('assigns isolated protocol hooks and schemes for %s', (_channel, canary, preview, expectedInclude, expectedSchemes) => {
     const output = execFileSync(process.execPath, ['-e',
       'const c=require(process.argv[1]); console.log(JSON.stringify({include:c.nsis.include,protocols:c.protocols}));',
       join(desktopRoot, 'electron-builder.config.cjs'),
@@ -79,12 +79,13 @@ describe('installer channel isolation', () => {
       encoding: 'utf8', windowsHide: true,
     });
     const config = JSON.parse(output) as { include?: string; protocols: Array<{ schemes: string[] }> };
-    if (channel === 'stable') {
-      expect(config.include).toBe('build/installer-stable.nsh');
-      expect(config.protocols[0]?.schemes).toEqual(['kimi-code']);
-    } else {
-      expect(config.include).toBe('build/installer.nsh');
-      expect(config.protocols).toEqual([]);
-    }
+    expect(config.include).toBe(expectedInclude);
+    expect(config.protocols.flatMap((entry) => entry.schemes)).toEqual(expectedSchemes);
+  });
+
+  it('defines an isolated Windows registry key for Canary without touching stable', () => {
+    const canaryInclude = readFileSync(join(desktopRoot, 'build/installer-canary.nsh'), 'utf8');
+    expect(canaryInclude).toContain('Software\\Classes\\kimi-code-canary');
+    expect(canaryInclude).not.toContain('Software\\Classes\\kimi-code"');
   });
 });

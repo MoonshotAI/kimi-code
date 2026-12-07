@@ -29,11 +29,16 @@ for (const canary of [false, true]) {
         assert.equal(config.deb.packageName, executable);
         assert.equal(config.rpm.packageName, executable);
         assert.equal(config.linux.icon, 'build/icon-canary.png');
-        assert.deepEqual(config.protocols, []);
+        assert.deepEqual(config.protocols, [
+          { name: 'Kimi Code Canary', role: 'Viewer', schemes: ['kimi-code-canary'] },
+        ]);
         assert.equal(config.publish[0].channel, 'canary');
       } else {
         assert.equal(config.deb.packageName, undefined);
         assert.equal(config.rpm.packageName, undefined);
+        assert.deepEqual(config.protocols, [
+          { name: 'Kimi Code', role: 'Viewer', schemes: ['kimi-code'] },
+        ]);
         assert.equal(config.publish[0].channel, 'latest');
       }
       mkdirSync(join(directory, 'resources'));
@@ -73,6 +78,7 @@ for (const canary of [false, true]) {
       const desktopEntry = await targetHelper.computeDesktopEntry(config.linux);
       assert.match(desktopEntry, new RegExp(`^Name=${config.productName}$`, 'm'));
       assert.match(desktopEntry, new RegExp(`^StartupWMClass=${executable}$`, 'm'));
+      assert.match(desktopEntry, new RegExp(`^MimeType=x-scheme-handler/${executable};$`, 'm'));
       const updater = readFileSync(join(directory, 'resources/app-update.yml'), 'utf8');
       assert.equal(updater, `updaterCacheDirName: ${canary ? 'kimi-code-canary' : 'kimi-code-app'}-updater\n`);
     } finally {

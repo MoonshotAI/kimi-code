@@ -226,6 +226,26 @@ describe('LLMRequester service migration coverage', () => {
       expect(model().requests()).toHaveLength(2);
     });
 
+    it('keeps the prompt cache prefix when the model service rejects the message structure and the strict retry resends a well-formed history', async () => {
+      model().script(
+        say('turn one'),
+        httpError(400, { message: 'roles must alternate between user and assistant' }),
+        say('turn two'),
+        say('turn three'),
+      );
+
+      for (const text of ['first', 'second', 'third']) {
+        await ctx.rpc.prompt({ input: [{ type: 'text', text }] });
+        await ctx.untilTurnEnd();
+      }
+
+      const requests = model().requests();
+      expect(requests).toHaveLength(4);
+      const [, rejected, retried, next] = requests;
+      expect(retried!.view).toEqual(rejected!.view);
+      expect(next!.view.messages.slice(0, retried!.view.messages.length)).toEqual(retried!.view.messages);
+    });
+
     it('emits cache break with loop-assigned identifiers and per-agent baselines', async () => {
       shouldVerifyResume = false;
       await ctx.dispose();

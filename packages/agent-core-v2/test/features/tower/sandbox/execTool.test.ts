@@ -4,11 +4,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
+import { say, type FakeModel } from '@moonshot-ai/testkit/model';
 import { describe, expect, it, vi, type TestContext } from 'vitest';
 
 import { IInstantiationService } from '#/_base/di/instantiation';
 import { ServiceCollection } from '#/_base/di/serviceCollection';
 import { toDisposable } from '#/_base/di/lifecycle';
+import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -70,7 +72,7 @@ async function initGitRepo(repo: string): Promise<void> {
 
 async function withTowerAgent(
   context: TestContext,
-  body: (agent: TestAgentContext, repo: string) => Promise<void>,
+  body: (agent: TestAgentContext, repo: string, model: FakeModel) => Promise<void>,
   opts: {
     readonly permission?: 'auto' | 'manual';
     readonly approval?: IAgentToolApprovalService;
@@ -100,7 +102,7 @@ async function withTowerAgent(
         if (opts.initialize !== false) {
           await new TowerStore(repo).init(agent.get(ISessionContext).sessionId);
         }
-        await body(agent, repo);
+        await body(agent, repo, model);
       });
     });
   } finally {
@@ -394,7 +396,7 @@ describe('TowerExecTool', () => {
   });
 
   it('lets a tower worker complete its mission through TowerExec while hiding main-only ops', async (context) => {
-    await withTowerAgent(context, async (agent, repo) => {
+    await withTowerAgent(context, async (agent, repo, model) => {
       const store = new TowerStore(repo);
       const [mission] = await store.plan([{ title: 'M1 worker flow', scope: ['src/**'], kind: 'survey' }]);
       await store.addWorktree(mission!.worktree, mission!.branch, 'main');
@@ -461,6 +463,14 @@ describe('TowerExecTool', () => {
         'gate:denied',
       ]);
 
+      model.lane('main').script(say('Noted the M1 completion.'));
+      const wakeTurnEnded = new Promise<void>((resolve) => {
+        const subscription = agent.get(IEventBus).subscribe(CoreLoopEvent, (envelope) => {
+          if (envelope.event.type !== 'turn.ended') return;
+          subscription.dispose();
+          resolve();
+        });
+      });
       const result = await executeTool(workerExec, {
         args: {
           code: `
@@ -476,6 +486,9 @@ describe('TowerExecTool', () => {
       expect(JSON.parse(outputText(result))).toEqual({ active: true, note: true, done: true });
       const state = await store.load();
       expect(state.missions.find((m) => m.id === mission!.id)?.status).toBe('completed');
+      await wakeTurnEnded;
+      expect(model.requests('main')).toHaveLength(1);
+      expect(model.requests('main')[0]!.userTextsSinceReply.join('\n')).toContain(`- ${mission!.id}: gate=READY reasons=none`);
     });
   });
 

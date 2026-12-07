@@ -34,6 +34,7 @@
 
 | 目录 | 保障什么 |
 |---|---|
+| [`account/`](scenarios/account/README.md) | 用 Kimi 账号登录后用账号的模型聊天，重启、令牌过期、退出再登录之后对话接得上 |
 | [`agents/`](scenarios/agents/README.md) | 后台子 agent 并行、等审批、各自交回结果 |
 | [`approval/`](scenarios/approval/README.md) | 审批前看得到要做什么，批准、拒绝、停止的结果和用户选的一样，权限模式生效且保留 |
 | [`cache/`](scenarios/cache/README.md) | 用户操作之后，请求仍然延续 prompt 缓存前缀 |
@@ -41,10 +42,12 @@
 | [`conversation/`](scenarios/conversation/README.md) | 重启、压缩、撤销之后对话接得上，模型收到的上下文对 |
 | [`errors/`](scenarios/errors/README.md) | 模型服务出错时重试或明确失败，失败后能接着用 |
 | [`feedback/`](scenarios/feedback/README.md) | 反馈只在用户勾选时才带上这段对话 |
-| [`files/`](scenarios/files/README.md) | 读写文件的内容进了请求、落到了磁盘，卡片重启后还在 |
+| [`files/`](scenarios/files/README.md) | 读写文件的内容进了请求、落到了磁盘，卡片重启后还在；提到、附上、粘贴进提示的文件和图片，模型收到的就是用户选的那个 |
+| [`flags/`](scenarios/flags/README.md) | 用户启动 TUI 时给的参数在会话里真的生效 |
 | [`goal/`](scenarios/goal/README.md) | 目标一轮接一轮续跑到完成，暂停、恢复、取消的结果和界面一致 |
 | [`layout/`](scenarios/layout/README.md) | 窄窗口里内容不丢、不重复 |
 | [`model/`](scenarios/model/README.md) | 切换的模型和思考强度进了请求 |
+| [`plan/`](scenarios/plan/README.md) | 批准、修改、拒绝计划和选方案的结果跟用户的选择一致，计划模式该关就关、该留就留 |
 | [`question/`](scenarios/question/README.md) | 模型提问时用户的回答原样交给模型 |
 | [`sessions/`](scenarios/sessions/README.md) | 对一个会话的操作不影响其他会话 |
 | [`shell/`](scenarios/shell/README.md) | 命令只跑一次、输出和退出码交给模型，后台命令跑完会报告 |

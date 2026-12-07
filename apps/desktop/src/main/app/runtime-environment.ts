@@ -1,20 +1,42 @@
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 
 import { app } from 'electron';
+import { writeAtomicJsonSync } from './atomic-json';
 import { releaseChannelName } from '../release/release-channel';
 import {
-  asRuntimeEnvironmentOverrides,
+  isRuntimeEnvironmentKey,
+  normalizePortableHomeSyntax,
   RUNTIME_ENVIRONMENT_KEYS,
   type RuntimeEnvironmentKey,
   type RuntimeEnvironmentOverrides,
+  type RuntimeEnvironmentState,
+  type RuntimeEnvironmentValidationCode,
 } from '../../shared/runtime-environment';
 
-export class RuntimeEnvironmentFieldError extends Error {
-  constructor(readonly field: RuntimeEnvironmentKey) {
-    super(`Invalid value for ${field}`);
-    this.name = 'RuntimeEnvironmentFieldError';
+const ORIGINAL_ENV_KEY = 'KIMI_DESKTOP_ORIGINAL_ENV';
+
+type OriginalEnvSnapshot = Record<RuntimeEnvironmentKey, string | null>;
+
+export interface PersistedRuntimeEnvironment {
+  enabled: boolean;
+  overrides: RuntimeEnvironmentOverrides;
+}
+
+export class RuntimeEnvironmentValidationError extends Error {
+  readonly code: RuntimeEnvironmentValidationCode;
+  readonly field?: string;
+
+  constructor(options: {
+    code: RuntimeEnvironmentValidationCode;
+    message: string;
+    field?: string;
+  }) {
+    super(options.message);
+    this.name = 'RuntimeEnvironmentValidationError';
+    this.code = options.code;
+    if (options.field !== undefined) this.field = options.field;
   }
 }
 
@@ -22,99 +44,363 @@ export function runtimeEnvironmentCustomizationEnabled(version: string, isPackag
   return releaseChannelName(version, isPackaged) !== 'stable';
 }
 
-function defaultRuntimeEnvironmentFile(): string {
-  return join(app.getPath('userData'), 'runtime-environment.json');
+export function runtimeEnvironmentFilePath(userDataDir: string = app.getPath('userData')): string {
+  return join(userDataDir, 'runtime-environment.json');
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function normalizeEndpoint(value: string, field: RuntimeEnvironmentKey): string {
+  let parsed: URL;
   try {
-    const url = new URL(value);
-    if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.username !== '' || url.password !== '') {
-      throw new RuntimeEnvironmentFieldError(field);
-    }
-    return value;
-  } catch (error) {
-    if (error instanceof RuntimeEnvironmentFieldError) throw error;
-    throw new RuntimeEnvironmentFieldError(field);
+    parsed = new URL(value);
+  } catch {
+    throw new RuntimeEnvironmentValidationError({
+      code: 'invalid-url',
+      message: `Invalid URL for ${field}`,
+      field,
+    });
   }
+  if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || parsed.username !== '' || parsed.password !== '') {
+    throw new RuntimeEnvironmentValidationError({
+      code: 'invalid-url',
+      message: `Invalid URL for ${field}`,
+      field,
+    });
+  }
+  return value;
 }
 
-function normalizeHome(value: string): string {
-  const expanded = value === '~'
-    ? homedir()
-    : /^~[\\/]/.test(value)
-      ? join(homedir(), value.slice(2))
-      : value;
-  if (!isAbsolute(expanded) || expanded.includes('\0')) {
-    throw new RuntimeEnvironmentFieldError('KIMI_CODE_HOME');
+function normalizePortableHome(value: string): string {
+  if (value.includes('\0')) {
+    throw new RuntimeEnvironmentValidationError({
+      code: 'invalid-home',
+      message: 'Invalid path for KIMI_CODE_HOME',
+      field: 'KIMI_CODE_HOME',
+    });
   }
-  return resolve(expanded);
+  const portable = normalizePortableHomeSyntax(value);
+  if (portable !== null) {
+    return portable;
+  }
+  if (!isAbsolute(value)) {
+    throw new RuntimeEnvironmentValidationError({
+      code: 'invalid-home',
+      message: 'Invalid path for KIMI_CODE_HOME',
+      field: 'KIMI_CODE_HOME',
+    });
+  }
+  return value;
 }
 
-function normalizeRuntimeEnvironmentOverrides(value: unknown, requireEndpoints: boolean): RuntimeEnvironmentOverrides {
-  const input = asRuntimeEnvironmentOverrides(value);
-  if (input === null) throw new Error('Invalid runtime environment configuration');
-  const overrides: RuntimeEnvironmentOverrides = {};
-  for (const key of RUNTIME_ENVIRONMENT_KEYS) {
-    const raw = input[key]?.trim();
-    if (raw === undefined || raw === '') {
-      if (requireEndpoints && key !== 'KIMI_CODE_HOME') throw new RuntimeEnvironmentFieldError(key);
-      continue;
-    }
-    overrides[key] = key === 'KIMI_CODE_HOME' ? normalizeHome(raw) : normalizeEndpoint(raw, key);
+export function expandRuntimeHome(stored: string, homeDir: string = homedir()): string {
+  if (stored === '~') return resolve(homeDir);
+  if (stored.startsWith('~/') || stored.startsWith('~\\')) {
+    return resolve(homeDir, stored.slice(2));
   }
-  return overrides;
+  return resolve(stored);
 }
 
-export function readRuntimeEnvironmentOverrides(file: string = defaultRuntimeEnvironmentFile()): RuntimeEnvironmentOverrides {
-  let raw: string;
-  try {
-    raw = readFileSync(file, 'utf8');
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
-    throw error;
-  }
-  return normalizeRuntimeEnvironmentOverrides(JSON.parse(raw), false);
-}
-
-export function writeRuntimeEnvironmentOverrides(
-  value: unknown,
-  file: string = defaultRuntimeEnvironmentFile(),
-  requireEndpoints = true,
+export function resolveRuntimeEnvironmentOverrides(
+  overrides: RuntimeEnvironmentOverrides,
+  homeDir: string = homedir(),
 ): RuntimeEnvironmentOverrides {
-  const overrides = normalizeRuntimeEnvironmentOverrides(value, requireEndpoints);
-  mkdirSync(dirname(file), { recursive: true });
-  const temporary = `${file}.${process.pid}.tmp`;
-  try {
-    writeFileSync(temporary, `${JSON.stringify(overrides, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
-    renameSync(temporary, file);
-  } finally {
-    rmSync(temporary, { force: true });
-  }
-  return overrides;
-}
-
-const inheritedEnvironment = new Map<RuntimeEnvironmentKey, string | undefined>();
-
-export function restoreRuntimeEnvironmentForRelaunch(): void {
-  for (const [key, value] of inheritedEnvironment) {
-    if (value === undefined) {
-      delete process.env[key];
-    } else {
-      process.env[key] = value;
-    }
-  }
-  inheritedEnvironment.clear();
-}
-
-export function applyRuntimeEnvironmentOverrides(): void {
-  if (!runtimeEnvironmentCustomizationEnabled(app.getVersion(), app.isPackaged)) return;
-  for (const key of RUNTIME_ENVIRONMENT_KEYS) {
-    if (!inheritedEnvironment.has(key)) inheritedEnvironment.set(key, process.env[key]);
-  }
-  const overrides = readRuntimeEnvironmentOverrides();
+  const resolved: RuntimeEnvironmentOverrides = {};
   for (const key of RUNTIME_ENVIRONMENT_KEYS) {
     const value = overrides[key];
+    if (value === undefined) continue;
+    resolved[key] = key === 'KIMI_CODE_HOME' ? expandRuntimeHome(value, homeDir) : value;
+  }
+  return resolved;
+}
+
+export function normalizeOverridesObject(
+  value: unknown,
+  requireNonEmpty: boolean,
+): RuntimeEnvironmentOverrides {
+  if (!isPlainObject(value)) {
+    throw new RuntimeEnvironmentValidationError({
+      code: 'invalid-shape',
+      message: 'Runtime environment configuration must be a JSON object',
+    });
+  }
+  const overrides: RuntimeEnvironmentOverrides = {};
+  for (const [key, rawItem] of Object.entries(value)) {
+    if (!isRuntimeEnvironmentKey(key)) {
+      throw new RuntimeEnvironmentValidationError({
+        code: 'unknown-key',
+        message: `Unknown key "${key}"`,
+        field: key,
+      });
+    }
+    if (rawItem === undefined || rawItem === null) continue;
+    if (typeof rawItem !== 'string') {
+      throw new RuntimeEnvironmentValidationError({
+        code: key === 'KIMI_CODE_HOME' ? 'invalid-home' : 'invalid-url',
+        message: `Expected string value for ${key}`,
+        field: key,
+      });
+    }
+    const trimmed = rawItem.trim();
+    if (trimmed === '') continue;
+    overrides[key] =
+      key === 'KIMI_CODE_HOME' ? normalizePortableHome(trimmed) : normalizeEndpoint(trimmed, key);
+  }
+  if (requireNonEmpty && Object.keys(overrides).length === 0) {
+    throw new RuntimeEnvironmentValidationError({
+      code: 'empty-overrides',
+      message: 'Configure at least one environment variable',
+    });
+  }
+  return overrides;
+}
+
+export function parsePersistedRuntimeEnvironment(value: unknown): PersistedRuntimeEnvironment {
+  if (!isPlainObject(value)) {
+    throw new RuntimeEnvironmentValidationError({
+      code: 'invalid-shape',
+      message: 'Runtime environment configuration must be a JSON object',
+    });
+  }
+  const entries = Object.entries(value);
+  if (entries.length === 0) {
+    return { enabled: false, overrides: {} };
+  }
+  if ('enabled' in value || 'overrides' in value) {
+    for (const [key] of entries) {
+      if (key !== 'enabled' && key !== 'overrides') {
+        throw new RuntimeEnvironmentValidationError({
+          code: 'unknown-key',
+          message: `Unknown key "${key}"`,
+          field: key,
+        });
+      }
+    }
+    const enabled = value['enabled'] === undefined ? true : value['enabled'];
+    if (typeof enabled !== 'boolean') {
+      throw new RuntimeEnvironmentValidationError({
+        code: 'invalid-shape',
+        message: '"enabled" must be a boolean',
+      });
+    }
+    const overrides =
+      value['overrides'] === undefined ? {} : normalizeOverridesObject(value['overrides'], enabled);
+    if (enabled && Object.keys(overrides).length === 0) {
+      throw new RuntimeEnvironmentValidationError({
+        code: 'empty-overrides',
+        message: 'Configure at least one environment variable',
+      });
+    }
+    return { enabled, overrides };
+  }
+  const overrides = normalizeOverridesObject(value, false);
+  return {
+    enabled: Object.keys(overrides).length > 0,
+    overrides,
+  };
+}
+
+export function parseRuntimeEnvironmentInput(enabled: boolean, rawJson: string): PersistedRuntimeEnvironment {
+  const cleaned = rawJson.replace(/^\uFEFF/, '').trim();
+  if (cleaned === '') {
+    if (enabled) {
+      throw new RuntimeEnvironmentValidationError({
+        code: 'empty-overrides',
+        message: 'Configure at least one environment variable',
+      });
+    }
+    return { enabled: false, overrides: {} };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(cleaned);
+  } catch (error) {
+    throw new RuntimeEnvironmentValidationError({
+      code: 'invalid-json',
+      message: error instanceof Error ? error.message : 'Invalid JSON',
+    });
+  }
+  if (
+    isPlainObject(parsed) &&
+    'overrides' in parsed &&
+    Object.keys(parsed).every((key) => key === 'enabled' || key === 'overrides')
+  ) {
+    return {
+      enabled,
+      overrides: normalizeOverridesObject(parsed['overrides'], enabled),
+    };
+  }
+  return {
+    enabled,
+    overrides: normalizeOverridesObject(parsed, enabled),
+  };
+}
+
+export function areRuntimeEnvironmentOverridesEqual(
+  left: RuntimeEnvironmentOverrides,
+  right: RuntimeEnvironmentOverrides,
+): boolean {
+  return RUNTIME_ENVIRONMENT_KEYS.every((key) => left[key] === right[key]);
+}
+
+export function readRuntimeEnvironment(userDataDir: string = app.getPath('userData')): PersistedRuntimeEnvironment {
+  let raw: string;
+  try {
+    raw = readFileSync(runtimeEnvironmentFilePath(userDataDir), 'utf8').replace(/^\uFEFF/, '');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return { enabled: false, overrides: {} };
+    }
+    throw error;
+  }
+  try {
+    return parsePersistedRuntimeEnvironment(JSON.parse(raw));
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      throw new RuntimeEnvironmentValidationError({
+        code: 'invalid-json',
+        message: error.message,
+      });
+    }
+    throw error;
+  }
+}
+
+let appliedEnabled = false;
+let appliedOverrides: RuntimeEnvironmentOverrides = {};
+let bootLoadError: string | undefined;
+
+export function writeRuntimeEnvironment(
+  input: PersistedRuntimeEnvironment,
+  userDataDir: string = app.getPath('userData'),
+): PersistedRuntimeEnvironment {
+  const normalized = parsePersistedRuntimeEnvironment(input);
+  writeAtomicJsonSync(runtimeEnvironmentFilePath(userDataDir), normalized);
+  bootLoadError = undefined;
+  return normalized;
+}
+
+function readStoredOriginalEnv(): OriginalEnvSnapshot | null {
+  const raw = process.env[ORIGINAL_ENV_KEY];
+  if (raw === undefined || raw === '') return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!isPlainObject(parsed)) return null;
+    const snapshot = {} as OriginalEnvSnapshot;
+    for (const key of RUNTIME_ENVIRONMENT_KEYS) {
+      const item = parsed[key];
+      if (item !== null && typeof item !== 'string') return null;
+      snapshot[key] = item;
+    }
+    return snapshot;
+  } catch {
+    return null;
+  }
+}
+
+function ensureOriginalEnvSnapshot(): OriginalEnvSnapshot {
+  const existing = readStoredOriginalEnv();
+  if (existing !== null) return existing;
+  const snapshot = {} as OriginalEnvSnapshot;
+  for (const key of RUNTIME_ENVIRONMENT_KEYS) {
+    snapshot[key] = process.env[key] ?? null;
+  }
+  process.env[ORIGINAL_ENV_KEY] = JSON.stringify(snapshot);
+  return snapshot;
+}
+
+function restoreEnvFromSnapshot(snapshot: OriginalEnvSnapshot): void {
+  for (const key of RUNTIME_ENVIRONMENT_KEYS) {
+    const original = snapshot[key];
+    if (original === null) {
+      delete process.env[key];
+    } else {
+      process.env[key] = original;
+    }
+  }
+}
+
+export function restoreRuntimeEnvironmentForRelaunch(): void {
+  const snapshot = readStoredOriginalEnv();
+  if (snapshot !== null) {
+    restoreEnvFromSnapshot(snapshot);
+  }
+}
+
+export function applyRuntimeEnvironmentOverrides(
+  userDataDir: string = app.getPath('userData'),
+  homeDir: string = homedir(),
+): void {
+  if (!runtimeEnvironmentCustomizationEnabled(app.getVersion(), app.isPackaged)) {
+    appliedEnabled = false;
+    appliedOverrides = {};
+    bootLoadError = undefined;
+    return;
+  }
+  const original = ensureOriginalEnvSnapshot();
+  restoreEnvFromSnapshot(original);
+  let persisted: PersistedRuntimeEnvironment;
+  try {
+    persisted = readRuntimeEnvironment(userDataDir);
+  } catch (error) {
+    appliedEnabled = false;
+    appliedOverrides = {};
+    bootLoadError = error instanceof Error ? error.message : String(error);
+    return;
+  }
+  bootLoadError = undefined;
+  const resolved = persisted.enabled ? resolveRuntimeEnvironmentOverrides(persisted.overrides, homeDir) : {};
+  appliedEnabled = persisted.enabled;
+  appliedOverrides = resolved;
+  for (const key of RUNTIME_ENVIRONMENT_KEYS) {
+    const value = resolved[key];
     if (value !== undefined) process.env[key] = value;
+  }
+}
+
+export function logRuntimeEnvironmentBootIssue(logger: { error: (message: string) => void }): void {
+  if (bootLoadError !== undefined) {
+    logger.error(`[kimi-desktop] failed to load runtime environment config: ${bootLoadError}`);
+  }
+}
+
+export function getRuntimeEnvironmentState(userDataDir: string = app.getPath('userData')): RuntimeEnvironmentState {
+  const available = runtimeEnvironmentCustomizationEnabled(app.getVersion(), app.isPackaged);
+  if (!available) {
+    return {
+      available: false,
+      enabled: false,
+      overrides: {},
+      appliedEnabled: false,
+      appliedOverrides: {},
+    };
+  }
+  try {
+    const persisted = readRuntimeEnvironment(userDataDir);
+    return {
+      available: true,
+      enabled: persisted.enabled,
+      overrides: persisted.overrides,
+      appliedEnabled,
+      appliedOverrides: { ...appliedOverrides },
+      ...(bootLoadError !== undefined ? { loadError: bootLoadError } : {}),
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    let rawJson: string | undefined;
+    try {
+      rawJson = readFileSync(runtimeEnvironmentFilePath(userDataDir), 'utf8');
+    } catch {}
+    return {
+      available: true,
+      enabled: appliedEnabled,
+      overrides: {},
+      appliedEnabled,
+      appliedOverrides: { ...appliedOverrides },
+      loadError: bootLoadError ?? message,
+      ...(rawJson !== undefined ? { rawJson } : {}),
+    };
   }
 }
