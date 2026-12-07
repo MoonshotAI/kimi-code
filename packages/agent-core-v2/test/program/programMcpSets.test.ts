@@ -104,7 +104,6 @@ describe('ProgramMcpSets', () => {
     await Promise.all(created.map((sets) => sets.dispose()));
     await oauth.dispose();
     vi.restoreAllMocks();
-    vi.unstubAllEnvs();
     disposables.dispose();
     await Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true })));
   });

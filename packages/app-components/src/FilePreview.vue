@@ -282,7 +282,7 @@ const fileTitle = computed(() => stripLeadingSlash(props.displayPath || props.fi
 
 const openTargetPath = computed(() => props.displayPath || props.file?.path || '');
 
-const openInService = inject(OpenInServiceKey);
+const openInService = inject(OpenInServiceKey, undefined);
 const localFiles = computed(() => workspacesStore().isLocalWorkspace);
 const hostActions = computed(() => Boolean(props.externalActions) && localFiles.value);
 const openWithDefaultApp = inject(OpenWithDefaultAppKey, undefined);

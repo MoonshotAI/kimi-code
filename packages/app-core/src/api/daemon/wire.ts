@@ -1,3 +1,4 @@
+import type { AppClientKind, AppVisibilityClientKind } from '../types';
 
 export interface WireEnvelope<T> {
   code: number;
@@ -84,6 +85,8 @@ export interface WireSession {
   metadata?: Record<string, unknown>;
   git?: WireSessionGit;
   worktree?: WireSessionWorktree;
+  client_kind?: AppClientKind;
+  visibility?: readonly AppVisibilityClientKind[];
 }
 
 export interface WireWorktreeBase {
@@ -330,6 +333,8 @@ export interface WireWorkspace {
   last_opened_at?: string;
   session_count: number;
   host_id?: string;
+  client_kind?: AppClientKind;
+  visibility?: readonly AppVisibilityClientKind[];
 }
 
 export interface WireFsBrowseEntry {
@@ -502,8 +507,7 @@ interface WireAgentFrameBase {
   event_created_at: string;
 }
 
-export interface WireAgentStateFrame extends WireAgentFrameBase {
-  type: 'agent';
+export interface WireAgentState {
   status: 'idle' | 'running' | 'ended';
   compacting: boolean;
   model?: string;
@@ -512,6 +516,11 @@ export interface WireAgentStateFrame extends WireAgentFrameBase {
   plan_mode: boolean;
   swarm_mode: boolean;
   tower_mode: boolean;
+  profile_revision?: number;
+}
+
+export interface WireAgentStateFrame extends WireAgentFrameBase, WireAgentState {
+  type: 'agent';
 }
 
 export interface WireContextFrame extends WireAgentFrameBase {

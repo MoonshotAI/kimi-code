@@ -9,7 +9,7 @@ import {
   buildImageCompressionCaption,
   buildMediaPathTag,
   sessionMediaOriginalsDir,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 
 import { getCacheDir } from '#/utils/paths';
 
@@ -602,5 +602,5 @@ function originalImageTempDir(): string {
 }
 
 function formatMediaReference(kind: 'image' | 'video', path: string): string {
-  return `Attached ${kind} file: ${path} (open it with ReadMediaFile)`;
+  return `Attached ${kind} file: ${path}`;
 }

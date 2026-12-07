@@ -2,6 +2,7 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
+import { getFeatureRecipes } from '@moonshot-ai/agent-core-v2/features/featureRegistry';
 import { Command } from 'commander';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -19,7 +20,6 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  vi.unstubAllEnvs();
   await rm(dir, { recursive: true, force: true });
 });
 
@@ -321,11 +321,6 @@ max_context_size = "large"
 });
 
 describe('kimi doctor (default v2 config validation)', () => {
-  afterEach(() => {
-    delete process.env['KIMI_LOOP_MAX_RETRIES_PER_STEP'];
-    delete process.env['KIMI_LOOP_MAX_ATTEMPTS_PER_STEP'];
-  });
-
   it('accepts a config valid for the v2 engine, including schema-less keys', async () => {
     await writeFile(
       join(dir, 'config.toml'),
@@ -351,6 +346,16 @@ max_context_size = 262144
     expect(code).toBe(0);
     expect(stderr.join('')).toBe('');
     expect(stdout.join('')).toContain(`OK config.toml  ${join(dir, 'config.toml')}`);
+  });
+
+  it('validates config.toml without loading the agent engine', async () => {
+    await writeValidConfig();
+    const { deps } = makeDeps();
+
+    const code = await handleDoctor(deps, { target: 'config' });
+
+    expect(code).toBe(0);
+    expect(getFeatureRecipes()).toEqual([]);
   });
 
   it('reports schema-invalid sections with TOML-style field paths', async () => {
@@ -429,7 +434,7 @@ max_retries_per_step = 3
 
   it('warns about a deprecated env var that supplies a value', async () => {
     await writeFile(join(dir, 'config.toml'), '[loop_control]\n', 'utf-8');
-    process.env['KIMI_LOOP_MAX_RETRIES_PER_STEP'] = '5';
+    vi.stubEnv('KIMI_LOOP_MAX_RETRIES_PER_STEP', '5');
     const { deps, stdout, stderr } = makeDeps();
 
     const code = await handleDoctor(deps, { target: 'config' });
@@ -443,8 +448,8 @@ max_retries_per_step = 3
 
   it('does not warn about the deprecated env var when the primary one is set', async () => {
     await writeFile(join(dir, 'config.toml'), '[loop_control]\n', 'utf-8');
-    process.env['KIMI_LOOP_MAX_RETRIES_PER_STEP'] = '5';
-    process.env['KIMI_LOOP_MAX_ATTEMPTS_PER_STEP'] = '5';
+    vi.stubEnv('KIMI_LOOP_MAX_RETRIES_PER_STEP', '5');
+    vi.stubEnv('KIMI_LOOP_MAX_ATTEMPTS_PER_STEP', '5');
     const { deps, stdout } = makeDeps();
 
     const code = await handleDoctor(deps, { target: 'config' });

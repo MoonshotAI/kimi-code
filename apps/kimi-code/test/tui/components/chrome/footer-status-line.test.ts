@@ -181,7 +181,7 @@ describe('FooterComponent status_line command', () => {
     const captured = join(dir, 'payload.json');
     const footer = new FooterComponent({
       ...baseState,
-      statusLine: { items: null, command: `tee ${captured} >/dev/null; printf remote-cwd` },
+      statusLine: { items: null, command: `tee '${captured}' >/dev/null; printf remote-cwd` },
       environment: {
         environmentId: 'dev-box',
         type: 'ssh',
@@ -253,7 +253,7 @@ describe('StatusLineCommandRunner', () => {
         scriptFile,
         '#!/bin/sh\nn=$(cat "$1")\necho $((n+1)) > "$1"\nprintf "run-%s" "$n"\n',
       );
-      const runner = new StatusLineCommandRunner(`sh ${scriptFile} ${counterFile}`, () => {});
+      const runner = new StatusLineCommandRunner(`sh '${scriptFile}' '${counterFile}'`, () => {});
 
       runner.maybeRefresh(payload);
       await new Promise((resolve) => setTimeout(resolve, 250));

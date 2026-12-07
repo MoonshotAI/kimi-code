@@ -400,7 +400,7 @@ export const useAuthStore = defineStore('kimi.auth', () => {
       const api = getClientApi();
       if (typeof api.logout === 'function') {
         try {
-          await api.logout();
+          await api.logout({ reason: 'revoked' });
           revocationLogoutPending = false;
         } catch (err) {
           authHooks?.pushOperationFailure?.('logout', err);
@@ -534,7 +534,6 @@ export const useAuthStore = defineStore('kimi.auth', () => {
     try {
       const api = getClientApi();
       await api.logout();
-      track('logout', {});
       resetAuth();
       await checkAuth();
       await authHooks?.reload?.();

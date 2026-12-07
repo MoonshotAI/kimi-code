@@ -18,7 +18,8 @@ import { usableOutputOf } from '@moonshot-ai/core/llm/policy/settle';
 import { contextFromHistoryEntry } from '#/agent/loop/history';
 import { createAssistantMessage, createUserMessage, type ToolCall, type UserMessage } from '@moonshot-ai/core/llm/message';
 import type { LoopRecordedEvent } from '#/agent/contextMemory/loopEventFold';
-import { TurnCancel, TurnEnded } from '#/agent/loop/turnOps';
+import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
+import { TurnCancel } from '#/agent/loop/turnOps';
 import { PromptCompleted } from '#/agent/prompt/promptEvents';
 import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 import { AgentEventBusView, EventBusService } from '#/app/event/eventBusService';
@@ -178,12 +179,16 @@ describe('loop journal restore', () => {
     expect(historical.at(-1)).toMatchObject({ turnId: 2 });
   });
 
-  it('reuses step.started stepId for the first attempt and allocates a fresh wire uuid on retry', () => {
+  it('persists a single step.begin/end pair with the step.started id across retries', () => {
     const records: WireRecord[] = [];
     const journal = new LoopJournal(memoryWire(records), 'main');
     journal.append({ type: 'turn.started', turnId: 0, trigger: 'normal', message: prompt('p1') });
     journal.append({ type: 'step.started', turnId: 0, step: 1, stepId: 'logical-step-1' });
     journal.append({ type: 'llm.started', turnId: 0, step: 1, provider: 'test', model: 'm', messageCount: 1 });
+    expect(records.at(-1)).toMatchObject({
+      type: 'context.append_loop_event',
+      event: { type: 'step.begin', uuid: 'logical-step-1', turnId: '0', step: 1 },
+    });
     journal.append({
       type: 'llm.requested',
       turnId: 0,
@@ -235,15 +240,112 @@ describe('loop journal restore', () => {
     const ends = loopEvents.filter((event) => event.type === 'step.end');
     const parts = loopEvents.filter((event) => event.type === 'content.part');
 
-    expect(begins).toHaveLength(2);
-    expect(begins[0]).toMatchObject({ uuid: 'logical-step-1', turnId: '0', step: 1 });
-    expect(begins[1]?.uuid).toEqual(expect.any(String));
-    expect(begins[1]?.uuid).not.toBe('logical-step-1');
-    expect(ends).toMatchObject([
-      { uuid: 'logical-step-1', finishReason: 'error' },
-      { uuid: begins[1]!.uuid, finishReason: 'end_turn' },
+    expect(begins).toMatchObject([{ uuid: 'logical-step-1', turnId: '0', step: 1 }]);
+    expect(ends).toMatchObject([{ uuid: 'logical-step-1', finishReason: 'end_turn' }]);
+    expect(parts).toMatchObject([{ stepUuid: 'logical-step-1' }]);
+  });
+
+  it('writes step-setup reminders before step.begin so wire 1.5 readers keep reminder order', () => {
+    const records: WireRecord[] = [];
+    const journal = new LoopJournal(memoryWire(records), 'main');
+    journal.append({ type: 'turn.started', turnId: 0, trigger: 'normal', message: prompt('p1') });
+    journal.append({ type: 'message.appended', turnId: 0, step: 0, source: 'normal', message: prompt('p1') });
+    journal.append({ type: 'step.started', turnId: 0, step: 1, stepId: 'logical-step-1' });
+    journal.append({
+      type: 'message.appended',
+      turnId: 0,
+      step: 1,
+      source: 'remind',
+      message: createUserMessage('<setup-reminder>'),
+    });
+    expect(records.at(-1)).toMatchObject({
+      type: 'context.append_message',
+      message: { role: 'user', content: [{ type: 'text', text: '<setup-reminder>' }] },
+    });
+    journal.append({ type: 'llm.started', turnId: 0, step: 1, provider: 'test', model: 'm', messageCount: 2 });
+    expect(records.at(-1)).toMatchObject({
+      type: 'context.append_loop_event',
+      event: { type: 'step.begin', uuid: 'logical-step-1', turnId: '0', step: 1 },
+    });
+    journal.append({ type: 'message.appended', turnId: 0, step: 1, source: 'llm', message: assistant('answer') });
+    journal.append({ type: 'step.ended', turnId: 0, step: 1, outcome: { type: 'done' } });
+    journal.append({ type: 'turn.ended', turnId: 0, outcome: { type: 'done' }, continuation: 'none' });
+
+    const summary = records.map((record) => {
+      if (record.type === 'context.append_message') {
+        return `message:${(record['message'] as { content: Array<{ text: string }> }).content[0]!.text}`;
+      }
+      if (record.type === 'context.append_loop_event') {
+        return `loop:${(record['event'] as LoopRecordedEvent).type}`;
+      }
+      return record.type;
+    });
+    expect(summary).toEqual([
+      'turn.prompt',
+      'message:p1',
+      'message:<setup-reminder>',
+      'loop:step.begin',
+      'loop:content.part',
+      'loop:step.end',
+      'turn.ended',
     ]);
-    expect(parts).toMatchObject([{ stepUuid: begins[1]!.uuid }]);
+  });
+
+  it('closes a step that never reached llm.started with a paired step.begin/end after reminders', () => {
+    const records: WireRecord[] = [];
+    const journal = new LoopJournal(memoryWire(records), 'main');
+    journal.append({ type: 'turn.started', turnId: 0, trigger: 'normal', message: prompt('p1') });
+    journal.append({ type: 'message.appended', turnId: 0, step: 0, source: 'normal', message: prompt('p1') });
+    journal.append({ type: 'step.started', turnId: 0, step: 1, stepId: 'blocked-step' });
+    journal.append({
+      type: 'message.appended',
+      turnId: 0,
+      step: 1,
+      source: 'remind',
+      message: createUserMessage('<setup-reminder>'),
+    });
+    journal.append({
+      type: 'step.ended',
+      turnId: 0,
+      step: 1,
+      outcome: {
+        type: 'blocked',
+        at: 'step.starting',
+        cause: { by: 'step', reason: 'step_hook_failed', message: 'blocked by hook' },
+      },
+    });
+
+    const reminderIndex = records.findIndex(
+      (record) => record.type === 'context.append_message' && JSON.stringify(record['message']).includes('<setup-reminder>'),
+    );
+    const loopEvents = records
+      .filter((record) => record.type === 'context.append_loop_event')
+      .map((record) => record['event'] as LoopRecordedEvent);
+    expect(reminderIndex).toBeGreaterThan(-1);
+    expect(reminderIndex).toBeLessThan(records.findIndex((record) => record.type === 'context.append_loop_event'));
+    expect(loopEvents).toMatchObject([
+      { type: 'step.begin', uuid: 'blocked-step' },
+      { type: 'step.end', uuid: 'blocked-step' },
+    ]);
+  });
+
+  it('restores legacy wire logs that contain empty per-attempt step.end(error) pairs', () => {
+    const snapshot = restoreLoopJournal([
+      { type: 'turn.prompt', input: [], trigger: 'normal', origin: { kind: 'user' }, turnId: 0 },
+      { type: 'context.append_message', message: contextFromHistoryEntry(prompt('retry legacy')) },
+      { type: 'context.append_loop_event', event: { type: 'step.begin', uuid: 'attempt-1', turnId: '0', step: 1 } },
+      { type: 'context.append_loop_event', event: { type: 'step.end', uuid: 'attempt-1', turnId: '0', step: 1, finishReason: 'error' } },
+      { type: 'context.append_loop_event', event: { type: 'step.begin', uuid: 'attempt-2', turnId: '0', step: 1 } },
+      { type: 'context.append_loop_event', event: { type: 'content.part', uuid: 'c1', stepUuid: 'attempt-2', turnId: '0', step: 1, block: 0, part: { type: 'text', text: 'recovered' } } },
+      { type: 'context.append_loop_event', event: { type: 'step.end', uuid: 'attempt-2', turnId: '0', step: 1, finishReason: 'end_turn' } },
+      { type: 'turn.ended', turnId: 0, reason: 'completed' },
+    ]);
+
+    expect(snapshot.input.messages!.map((entry) => entry.role)).toEqual(['user', 'assistant']);
+    expect(snapshot.input.messages![1]).toMatchObject({
+      role: 'assistant',
+      content: [{ type: 'text', text: 'recovered' }],
+    });
   });
 
   it('round-trips public message media and rich metadata through persistent Wire encoding', () => {
@@ -647,12 +749,18 @@ describe('loop journal terminal records', () => {
         corePublications += 1;
         expect(enqueued).toEqual(['turn.prompt', 'turn.ended']);
         expect(flushes).toBe(0);
-        order.push('core:turn.ended');
+        expect(envelope.committed).toMatchObject({
+          turnId: 0,
+          reason: 'completed',
+          durationMs: 42,
+          stopReason: 'guard_stop',
+          requestId: 'req-1',
+          replyModel: { provider: 'test', model: 'test-model' },
+          modelSteps,
+          continuation: 'none',
+        });
+        order.push(`core:turn.ended:${envelope.committed?.reason ?? 'missing'}`);
         void dispatcher.dispatch(new TurnCancel({ agentId: 'main', turnId: 0, target: 'active', reason: 'aborted' }));
-      });
-      bus.subscribe(TurnEnded, (event) => {
-        order.push(`v2:TurnEnded:${event.reason}`);
-        void dispatcher.dispatch(new TurnCancel({ agentId: 'main', turnId: 1, target: 'active', reason: 'aborted' }));
       });
       bus.subscribe(PromptCompleted, () => order.push('v2:PromptCompleted'));
 
@@ -686,9 +794,7 @@ describe('loop journal terminal records', () => {
       expect(order).toEqual([
         'wire:turn.prompt',
         'wire:turn.ended',
-        'core:turn.ended',
-        'v2:TurnEnded:completed',
-        'wire:turn.cancel',
+        'core:turn.ended:completed',
         'wire:turn.cancel',
         'wire:prompt.completed',
         'v2:PromptCompleted',
@@ -713,5 +819,182 @@ describe('loop journal terminal records', () => {
       ix.dispose();
       sessionBus.dispose();
     }
+  });
+});
+
+describe('restored context undo boundaries', () => {
+  function userMessage(text: string, origin?: PromptOrigin): ContextMessage {
+    return {
+      role: 'user',
+      content: [{ type: 'text', text }],
+      ...(origin === undefined ? {} : { origin }),
+    };
+  }
+
+  function assistantMessage(text: string): ContextMessage {
+    return { role: 'assistant', content: [{ type: 'text', text }], toolCalls: [] };
+  }
+
+  function appendMessage(message: ContextMessage): WireRecord {
+    return { type: 'context.append_message', message };
+  }
+
+  function loopEvent(event: LoopRecordedEvent): WireRecord {
+    return { type: 'context.append_loop_event', event };
+  }
+
+  function assistantStep(uuid: string, text: string): WireRecord[] {
+    return [
+      loopEvent({ type: 'step.begin', uuid }),
+      loopEvent({ type: 'content.part', stepUuid: uuid, part: { type: 'text', text } }),
+      loopEvent({ type: 'step.end', uuid }),
+    ];
+  }
+
+  function turnPrompt(text: string, promptId = text): WireRecord {
+    return {
+      type: 'turn.prompt',
+      input: [{ type: 'text', text }],
+      origin: { kind: 'user' },
+      promptId,
+      trigger: 'normal',
+    };
+  }
+
+  function undo(count: number): WireRecord {
+    return { type: 'context.undo', count };
+  }
+
+  function texts(messages: readonly ContextMessage[]): string[] {
+    return messages.map((message) =>
+      message.content.map((part) => (part.type === 'text' ? part.text : `[${part.type}]`)).join(''),
+    );
+  }
+
+  it('undo without compaction keeps the earlier exchange intact', () => {
+    const messages = restoreLoopJournal([
+      appendMessage(userMessage('message A')),
+      appendMessage(assistantMessage('reply A')),
+      turnPrompt('message B'),
+      appendMessage(userMessage('message B')),
+      appendMessage(assistantMessage('reply B')),
+      undo(1),
+    ]).input.messages!.map((entry) => contextFromHistoryEntry(entry));
+    expect(texts(messages)).toEqual(['message A', 'reply A']);
+  });
+
+  it('removes a pre-anchor image compression reminder owned by the undone prompt', () => {
+    const messages = restoreLoopJournal([
+      appendMessage(
+        userMessage('compressed image', {
+          kind: 'injection',
+          variant: 'image_compression',
+          ownerPromptId: 'prompt-1',
+        }),
+      ),
+      turnPrompt('undo me', 'prompt-1'),
+      appendMessage({ ...userMessage('undo me', { kind: 'user' }), id: 'prompt-1' }),
+      appendMessage(assistantMessage('undone answer')),
+      undo(1),
+      appendMessage(userMessage('keep me', { kind: 'user' })),
+      appendMessage(assistantMessage('kept answer')),
+    ]).input.messages!.map((entry) => contextFromHistoryEntry(entry));
+
+    expect(texts(messages)).toEqual(['keep me', 'kept answer']);
+  });
+
+  it('removes injections owned by every removed prompt on multi-turn undo', () => {
+    const records: WireRecord[] = [
+      appendMessage(
+        userMessage('injA', {
+          kind: 'injection',
+          variant: 'image_compression',
+          ownerPromptId: 'p1',
+        }),
+      ),
+      turnPrompt('u1', 'p1'),
+      appendMessage({ ...userMessage('u1', { kind: 'user' }), id: 'p1' }),
+      ...assistantStep('s1', 'a1'),
+      appendMessage(
+        userMessage('injB', {
+          kind: 'injection',
+          variant: 'image_compression',
+          ownerPromptId: 'p2',
+        }),
+      ),
+      turnPrompt('u2', 'p2'),
+      appendMessage({ ...userMessage('u2', { kind: 'user' }), id: 'p2' }),
+      ...assistantStep('s2', 'a2'),
+      undo(2),
+    ];
+    const messages = restoreLoopJournal(records).input.messages!.map((entry) => contextFromHistoryEntry(entry));
+    expect(messages).toEqual([]);
+  });
+
+  it('keeps the older prompt injection when the removed prompt reuses its id', () => {
+    const records: WireRecord[] = [
+      appendMessage(
+        userMessage('injA', {
+          kind: 'injection',
+          variant: 'image_compression',
+          ownerPromptId: 'shared',
+        }),
+      ),
+      appendMessage({ ...userMessage('u1', { kind: 'user' }), id: 'shared' }),
+      ...assistantStep('s1', 'a1'),
+      appendMessage(
+        userMessage('injB', {
+          kind: 'injection',
+          variant: 'image_compression',
+          ownerPromptId: 'shared',
+        }),
+      ),
+      turnPrompt('u2', 'shared'),
+      appendMessage({ ...userMessage('u2', { kind: 'user' }), id: 'shared' }),
+      ...assistantStep('s2', 'a2'),
+      undo(1),
+    ];
+    const messages = restoreLoopJournal(records).input.messages!.map((entry) => contextFromHistoryEntry(entry));
+    expect(texts(messages)).toEqual(['injA', 'u1', 'a1']);
+    expect(messages.map((message) => ({
+      role: message.role,
+      content: message.content,
+      toolCalls: message.role === 'assistant' ? message.toolCalls : undefined,
+      toolCallId: message.role === 'tool' ? message.toolCallId : undefined,
+      isError: message.isError,
+      note: message.note,
+    }))).toEqual([
+      { role: 'user', content: [{ type: 'text', text: 'injA' }] },
+      { role: 'user', content: [{ type: 'text', text: 'u1' }] },
+      { role: 'assistant', content: [{ type: 'text', text: 'a1' }], toolCalls: [] },
+    ]);
+  });
+
+  it('keeps injections not owned by any removed prompt across undo', () => {
+    const messages = restoreLoopJournal([
+      appendMessage(userMessage('note', { kind: 'injection', variant: 'test' })),
+      turnPrompt('u1'),
+      appendMessage(userMessage('u1')),
+      appendMessage(assistantMessage('a1')),
+      undo(1),
+    ]).input.messages!.map((entry) => contextFromHistoryEntry(entry));
+    expect(texts(messages)).toEqual(['note']);
+  });
+
+  it('restores only the surviving exchange after clear and undo', () => {
+    const records: WireRecord[] = [
+      appendMessage(userMessage('u1')),
+      ...assistantStep('s1', 'a1'),
+      { type: 'context.clear' },
+      appendMessage(userMessage('u2')),
+      ...assistantStep('s2', 'a2'),
+      turnPrompt('u3'),
+      appendMessage(userMessage('u3')),
+      ...assistantStep('s3', 'a3'),
+      undo(1),
+    ];
+    const messages = restoreLoopJournal(records).input.messages!;
+    expect(messages.map((message) => message.role)).toEqual(['user', 'assistant']);
+    expect(texts(messages.map((entry) => contextFromHistoryEntry(entry)))).toEqual(['u2', 'a2']);
   });
 });

@@ -6,8 +6,6 @@ import {
 } from '#/llm/message';
 import type { LlmNoticeSink } from '#/llm/response';
 
-import { SyntaxRequestFormatError } from '../errors';
-
 function sameMessages(left: readonly Message[], right: readonly Message[]): boolean {
   return left.length === right.length && left.every((message, index) => message === right[index]);
 }
@@ -16,38 +14,6 @@ function isBlankText(part: ContentPart, preserveSignedBlankText = true): boolean
   return part.type === 'text' &&
     (!preserveSignedBlankText || part.meta?.['thought_signature_b64'] === undefined) &&
     part.text.trim().length === 0;
-}
-
-export function verifyToolExchanges(messages: readonly Message[]): readonly Message[] {
-  const calls = new Set<string>();
-  const answered = new Set<string>();
-  for (const message of messages) {
-    if (message.role === 'assistant') {
-      for (const call of message.toolCalls) {
-        if (calls.has(call.id)) {
-          throw new SyntaxRequestFormatError(`Tool call id '${call.id}' is used by more than one tool call.`);
-        }
-        calls.add(call.id);
-      }
-    }
-    if (message.role !== 'tool') continue;
-    const id = message.toolCallId;
-    if (!calls.has(id)) {
-      throw new SyntaxRequestFormatError(`Tool result '${id}' has no preceding tool call.`);
-    }
-    if (answered.has(id)) {
-      throw new SyntaxRequestFormatError(`Tool call '${id}' has more than one result.`);
-    }
-    if (message.content.every((part) => isBlankText(part))) {
-      throw new SyntaxRequestFormatError(`Tool result for '${id}' is empty.`);
-    }
-    answered.add(id);
-  }
-  const unanswered = [...calls].filter((id) => !answered.has(id));
-  if (unanswered.length > 0) {
-    throw new SyntaxRequestFormatError(`Tool calls without a result: ${unanswered.join(', ')}.`);
-  }
-  return messages;
 }
 
 function dropBlankText(

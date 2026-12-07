@@ -1,4 +1,5 @@
 import { Service } from '#/_base/di/service';
+import { toErrorMessage } from '#/_base/errors/errorMessage';
 import { toDisposable } from '#/_base/di/lifecycle';
 import { LifecycleScope } from '#/app/scopes';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
@@ -12,10 +13,11 @@ import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolRegistryService, type ToolRegistryChange } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
 import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
-import { ToolAccesses, type ExecutableTool } from '#/tool/toolContract';
+import { isConcurrencySafe, type ExecutableTool } from '#/tool/toolContract';
 import { BeforeToolExecuteEmitter } from './beforeToolExecuteEvent';
 import { legacyExecutionContext, legacyStartingDecision } from './legacyHooks';
 import { createToolExecutorHookRegistry } from '@moonshot-ai/core/hook/tool-executor/registry';
+import { createControlledPromise } from '@antfu/utils';
 import {
   LegacyExecutableToolAdapter,
   legacyToolDurationMs,
@@ -49,8 +51,20 @@ interface AdapterEntry {
   readonly adapter: LegacyExecutableToolAdapter;
 }
 
+interface LeaseTicket {
+  readonly taskId: string;
+  readonly batch: SchedulerBatch;
+  readonly leased: ReturnType<typeof createControlledPromise<() => void>>;
+  concurrencySafe: boolean;
+  signal?: AbortSignal;
+  abortListener?: () => void;
+  ready: boolean;
+  done: boolean;
+}
+
 interface SchedulerBatch {
   readonly scheduler: ToolScheduler<void>;
+  readonly tickets: LeaseTicket[];
   handlers: number;
 }
 
@@ -64,6 +78,7 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
   private readonly batches = new Map<string, SchedulerBatch>();
   private readonly batchByTask = new Map<string, string>();
   private readonly leases = new Map<string, () => void>();
+  private readonly tickets = new Map<string, LeaseTicket>();
   private readonly liveHandlers = new Map<string, AgentToolExecutionHandler>();
   private readonly taskIdsByCall = new Map<string, string[]>();
   private readonly announced = new WeakSet<object>();
@@ -98,11 +113,20 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
     const internalHook: AgentToolHook = {
       beforeExecute: async (context) => {
         if (context.prepared.kind !== 'execute') return;
-        const { batch } = this.batch(context.context.turnId, context.context.step, context.taskId);
-        const release = await batch.scheduler.lease(
-          context.prepared.accesses ?? ToolAccesses.all(),
-          context.signal,
-        );
+        const ticket = this.tickets.get(context.taskId);
+        if (ticket === undefined) return;
+        ticket.concurrencySafe = isConcurrencySafe(context.prepared.execution);
+        ticket.signal = context.signal;
+        ticket.ready = true;
+        if (context.signal.aborted) {
+          this.settleTicket(context.taskId, context.signal.reason);
+        } else {
+          ticket.abortListener = () => this.settleTicket(context.taskId, context.signal.reason);
+          context.signal.addEventListener('abort', ticket.abortListener, { once: true });
+          this.drainBatch(ticket.batch);
+        }
+        const release = await ticket.leased;
+        this.tickets.delete(context.taskId);
         this.leases.set(context.taskId, release);
         context.prepared.onExecuted = () => {
           this.leases.get(context.taskId)?.();
@@ -190,6 +214,7 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
     }
     this.leases.get(taskId)?.();
     this.leases.delete(taskId);
+    this.settleTicket(taskId);
     const key = this.batchByTask.get(taskId);
     this.batchByTask.delete(taskId);
     if (key === undefined) return;
@@ -203,10 +228,44 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
     const key = `${turnId}:${step ?? taskId}`;
     let batch = this.batches.get(key);
     if (batch === undefined) {
-      batch = { scheduler: new ToolScheduler<void>(), handlers: 0 };
+      batch = { scheduler: new ToolScheduler<void>(), tickets: [], handlers: 0 };
       this.batches.set(key, batch);
     }
     return { key, batch };
+  }
+
+  private drainBatch(batch: SchedulerBatch): void {
+    while (batch.tickets.length > 0) {
+      const ticket = batch.tickets[0]!;
+      if (!ticket.done && !ticket.ready) return;
+      batch.tickets.shift();
+      if (ticket.done) continue;
+      if (ticket.signal !== undefined && ticket.abortListener !== undefined) {
+        ticket.signal.removeEventListener('abort', ticket.abortListener);
+        ticket.abortListener = undefined;
+      }
+      void batch.scheduler.lease(ticket.concurrencySafe, ticket.signal).then(
+        (release) => ticket.leased.resolve(release),
+        (error: unknown) => ticket.leased.reject(error instanceof Error ? error : new Error(toErrorMessage(error))),
+      );
+    }
+  }
+
+  private settleTicket(taskId: string, reason?: unknown): void {
+    const ticket = this.tickets.get(taskId);
+    if (ticket === undefined) return;
+    this.tickets.delete(taskId);
+    if (ticket.signal !== undefined && ticket.abortListener !== undefined) {
+      ticket.signal.removeEventListener('abort', ticket.abortListener);
+      ticket.abortListener = undefined;
+    }
+    if (ticket.done) return;
+    ticket.done = true;
+    const error = reason instanceof Error
+      ? reason
+      : new Error(reason === undefined ? `Tool "${taskId}" ended before execution` : toErrorMessage(reason));
+    ticket.leased.reject(error);
+    this.drainBatch(ticket.batch);
   }
 
   recordDupType(toolCallId: string, dupType: ToolCallDupType): void {
@@ -243,6 +302,11 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
       const { key, batch } = this.batch(event.context.turnId, event.context.step, handler.taskId);
       batch.handlers += 1;
       this.batchByTask.set(handler.taskId, key);
+      const leased = createControlledPromise<() => void>();
+      void leased.catch(() => undefined);
+      const ticket: LeaseTicket = { taskId: handler.taskId, batch, leased, concurrencySafe: false, ready: false, done: false };
+      batch.tickets.push(ticket);
+      this.tickets.set(handler.taskId, ticket);
       void handler.wait().catch(() => this.release(handler.taskId));
       return;
     }
@@ -271,6 +335,7 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
     this.completed.add(handler);
     this.leases.get(handler.taskId)?.();
     this.leases.delete(handler.taskId);
+    this.settleTicket(handler.taskId);
     const result = this.resultOf(event);
     const outcome = snapshot.error?.outcome ?? 'success';
     void this.dispatcher.dispatch(new ToolResultEvent({
@@ -313,9 +378,13 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
     return prepared?.kind === 'synthetic' ? prepared.result : undefined;
   }
 
-  private finalContent(event: ToolExecutionEvent<any, any, any>) {
+  private finalContent(event: ToolExecutionEvent<any, any, any>): string {
     const snapshot = event.handler.snapshot();
-    return snapshot.error === undefined ? [] : [{ type: 'text' as const, text: snapshot.error.reason }];
+    const content = snapshot.result?.content;
+    if (content !== undefined && content.every((part) => part.type === 'text')) {
+      return content.map((part) => part.type === 'text' ? part.text : '').join('');
+    }
+    return snapshot.error?.reason ?? '';
   }
 
   private track(event: ToolExecutionEvent<any, any, any>, outcome: 'success' | 'failed' | 'aborted'): void {

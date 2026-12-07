@@ -1,0 +1,499 @@
+import type { AssistantMessage, UserMessage } from '@moonshot-ai/core/llm/message';
+import type { FinishReason, LlmTiming } from '@moonshot-ai/core/llm/response';
+import { emptyUsage, mergeUsagePatch, type TokenUsage } from '@moonshot-ai/core/llm/usage';
+import type { LoopEmitted, StepOutcome, TurnOutcome, TurnTrigger } from '@moonshot-ai/core/loop/index';
+
+import type { IDisposable } from '#/_base/di/lifecycle';
+import { abortError, isUserCancellation } from '#/_base/utils/abort';
+import { toErrorMessage } from '#/_base/errors/errorMessage';
+import { retryErrorFields } from '#/_base/utils/retry';
+import { USER_PROMPT_ORIGIN, type PromptOrigin } from '#/agent/contextMemory/types';
+import type { IEventBus } from '#/app/event/eventBus';
+import { ErrorCodes, Error2, fromErrorPayload, isCodedError, isError2, toKimiErrorPayload } from '#/errors';
+
+import { CoreLoopEvent, coreTurnStart, turnOutcomeResult } from './coreLoopEvent';
+import { isMaxStepsExceededError, type LoopSnapshot } from './loop';
+import {
+  turnPromptAttachments,
+  type AssistantDeltaPayload,
+  type ThinkingDeltaPayload,
+  type ToolCallDeltaPayload,
+  type TurnInterruptReason,
+  type TurnStartedPayload,
+  type TurnStepCompletedPayload,
+  type TurnStepInterruptedPayload,
+  type TurnStepRetryingPayload,
+  type TurnStepStartedPayload,
+  type TurnStepStreamResetPayload,
+} from './turnEvents';
+import { turnInterruptReason, type TurnEndedPayload, type TurnPrompt } from './turnOps';
+
+type Stamped<P, T extends string> = P & { readonly type: T; readonly time: number };
+
+export type ProjectedTurnEvent =
+  | Stamped<Omit<TurnPrompt, 'serialize'>, 'turn.prompt'>
+  | Stamped<TurnStartedPayload, 'turn.started'>
+  | Stamped<TurnEndedPayload, 'turn.ended'>
+  | Stamped<TurnStepStartedPayload, 'turn.step.started'>
+  | Stamped<TurnStepCompletedPayload, 'turn.step.completed'>
+  | Stamped<TurnStepRetryingPayload, 'turn.step.retrying'>
+  | Stamped<TurnStepInterruptedPayload, 'turn.step.interrupted'>
+  | Stamped<TurnStepStreamResetPayload, 'turn.step.stream_reset'>
+  | Stamped<AssistantDeltaPayload, 'assistant.delta'>
+  | Stamped<ThinkingDeltaPayload, 'thinking.delta'>
+  | Stamped<ToolCallDeltaPayload, 'tool.call.delta'>;
+
+export interface LegacyTurnEventProjectorOptions {
+  readonly agentId: string;
+  readonly fallbackMessage?: () => UserMessage | undefined;
+  readonly isTurnEnding?: () => boolean;
+  readonly snapshot?: () => LoopSnapshot | undefined;
+  readonly onEvent: (event: ProjectedTurnEvent) => void;
+}
+
+interface StepStreamState {
+  readonly number: number;
+  readonly uuid?: string;
+  entry?: AssistantMessage;
+  usage?: TokenUsage;
+  timing?: LlmTiming;
+  providerFinishReason?: FinishReason;
+  rawFinishReason?: string;
+  pendingToolIds: Set<string>;
+}
+
+export function subscribeLegacyTurnEvents(
+  bus: IEventBus,
+  options: LegacyTurnEventProjectorOptions,
+): IDisposable {
+  const { agentId } = options;
+  let activeTurnId: number | undefined;
+  let turnMessage: UserMessage | undefined;
+  let turnTrigger: TurnTrigger | undefined;
+  const stepIds = new Map<number, string>();
+  let current: StepStreamState | undefined;
+  let retryPending = false;
+  let lastStep: { readonly number: number; readonly outcome: StepOutcome } | undefined;
+  const streamToolIds = new Map<number | string | undefined, string>();
+
+  const initialTurn = options.snapshot?.()?.turn;
+  if (initialTurn !== undefined) {
+    activeTurnId = initialTurn.turnId;
+    if (initialTurn.stepId !== undefined) stepIds.set(initialTurn.step, initialTurn.stepId);
+    if (initialTurn.phase === 'retrying' || initialTurn.retry !== undefined) {
+      retryPending = true;
+    } else if (initialTurn.step > 0) {
+      current = {
+        number: initialTurn.step,
+        uuid: initialTurn.stepId,
+        usage: initialTurn.usage,
+        timing: initialTurn.timing,
+        providerFinishReason: initialTurn.providerFinishReason,
+        rawFinishReason: initialTurn.rawFinishReason,
+        pendingToolIds: new Set(initialTurn.activeToolCalls.map((call) => call.toolCallId)),
+      };
+    }
+  }
+
+  const emitPrompt = (
+    envelope: CoreLoopEvent,
+    turnId: number,
+    trigger: TurnTrigger,
+    message?: UserMessage,
+  ): void => {
+    const origin = (message?.attributes?.origin as PromptOrigin | undefined) ?? USER_PROMPT_ORIGIN;
+    const promptId = message?.attributes?.promptId;
+    options.onEvent({
+      type: 'turn.prompt',
+      time: envelope.time,
+      agentId,
+      input: message?.content ?? [],
+      origin,
+      ...(promptId === undefined ? {} : { promptId }),
+      turnId,
+      trigger: trigger === 'notify' || trigger === 'continue' ? trigger : 'normal',
+    });
+  };
+
+  const emitStart = (envelope: CoreLoopEvent, turnId: number, message?: UserMessage): void => {
+    activeTurnId = turnId;
+    lastStep = undefined;
+    const started = coreTurnStart(turnId, message);
+    const promptAttachments = message === undefined
+      ? undefined
+      : turnPromptAttachments(message.content, started.origin);
+    options.onEvent({
+      type: 'turn.started',
+      time: envelope.time,
+      agentId,
+      ...started,
+      ...(promptAttachments === undefined ? {} : { promptAttachments }),
+    });
+  };
+
+  const completeStep = (envelope: CoreLoopEvent, step: StepStreamState, finishReason: FinishReason): void => {
+    if (activeTurnId === undefined || options.isTurnEnding?.() === true) return;
+    const normalized = finishReason === 'tool_calls' && step.entry?.toolCalls.length === 0
+      ? 'other'
+      : normalizeStepFinishReason(finishReason);
+    options.onEvent({
+      type: 'turn.step.completed',
+      time: envelope.time,
+      agentId,
+      turnId: activeTurnId,
+      step: step.number,
+      stepId: step.uuid,
+      usage: step.usage ?? emptyUsage(),
+      finishReason: normalized,
+      llmFirstTokenLatencyMs: step.timing?.firstTokenLatencyMs,
+      llmStreamDurationMs: step.timing?.streamDurationMs,
+      llmRequestBuildMs: step.timing?.requestBuildMs,
+      llmServerFirstTokenMs: step.timing?.serverFirstTokenMs,
+      llmServerDecodeMs: step.timing?.serverDecodeMs,
+      llmClientConsumeMs: step.timing?.clientConsumeMs,
+      llmClientBlockedMs: step.timing?.clientBlockedMs,
+      providerFinishReason: step.providerFinishReason,
+      rawFinishReason: step.rawFinishReason,
+    });
+  };
+
+  return bus.subscribe(CoreLoopEvent, (envelope) => {
+    if (envelope.agentId !== agentId) return;
+    const { event } = envelope;
+    switch (event.type) {
+      case 'turn.started': {
+        turnMessage = event.message;
+        turnTrigger = event.trigger;
+        if (event.promptOnly !== true || activeTurnId === event.turnId) return;
+        emitPrompt(envelope, event.turnId, event.trigger, event.message);
+        emitStart(envelope, event.turnId, event.message);
+        return;
+      }
+      case 'turn.resumed': {
+        if (activeTurnId === event.turnId) return;
+        emitStart(envelope, event.turnId, options.fallbackMessage?.());
+        return;
+      }
+      case 'message.appended': {
+        if (
+          (event.source === 'normal' || event.source === 'notify') &&
+          event.message.role === 'user'
+        ) {
+          turnMessage = event.message;
+          return;
+        }
+        if (event.source !== 'llm' || activeTurnId !== event.turnId || current === undefined) return;
+        const entry = event.message as AssistantMessage;
+        current.entry = entry;
+        const attributes = entry.attributes;
+        current.usage = attributes?.usage ?? current.usage;
+        current.providerFinishReason = attributes?.finish?.finishReason ?? current.providerFinishReason;
+        current.rawFinishReason = attributes?.finish?.rawFinishReason ?? current.rawFinishReason;
+        const toolCalls = entry.toolCalls;
+        if (toolCalls.length > 0) {
+          current.pendingToolIds = new Set(toolCalls.map((call) => call.id));
+          return;
+        }
+        if (attributes?.partial === true) return;
+        completeStep(envelope, current, current.providerFinishReason ?? 'completed');
+        return;
+      }
+      case 'step.started': {
+        if (activeTurnId === undefined) {
+          const trigger = turnTrigger ?? 'continue';
+          emitPrompt(envelope, event.turnId, trigger, trigger === 'continue' ? undefined : turnMessage);
+          const message = trigger === 'continue' ? options.fallbackMessage?.() : turnMessage;
+          emitStart(envelope, event.turnId, message);
+        }
+        if (activeTurnId !== event.turnId) return;
+        stepIds.set(event.step, event.stepId);
+        current = { number: event.step, uuid: event.stepId, pendingToolIds: new Set() };
+        retryPending = false;
+        options.onEvent({
+          type: 'turn.step.started',
+          time: envelope.time,
+          agentId,
+          turnId: event.turnId,
+          step: event.step,
+          stepId: event.stepId,
+        });
+        return;
+      }
+      case 'llm.requested': {
+        if (activeTurnId !== event.turnId) return;
+        if (!retryPending && current !== undefined) return;
+        retryPending = false;
+        const stepId = stepIds.get(event.step);
+        current = { number: event.step, uuid: stepId, pendingToolIds: new Set() };
+        options.onEvent({
+          type: 'turn.step.started',
+          time: envelope.time,
+          agentId,
+          turnId: event.turnId,
+          step: event.step,
+          stepId,
+        });
+        return;
+      }
+      case 'llm.delta.part': {
+        if (activeTurnId !== event.turnId) return;
+        const part = event.part;
+        switch (part.type) {
+          case 'text':
+            options.onEvent({
+              type: 'assistant.delta',
+              time: envelope.time,
+              agentId,
+              turnId: event.turnId,
+              delta: part.text,
+              block: event.block,
+            });
+            return;
+          case 'think':
+            if (part.hidden === true) return;
+            options.onEvent({
+              type: 'thinking.delta',
+              time: envelope.time,
+              agentId,
+              turnId: event.turnId,
+              delta: part.think,
+              block: event.block,
+            });
+            return;
+          case 'function':
+            streamToolIds.set(part._streamIndex, part.id);
+            options.onEvent({
+              type: 'tool.call.delta',
+              time: envelope.time,
+              agentId,
+              turnId: event.turnId,
+              toolCallId: part.id,
+              name: part.name,
+              argumentsPart: part.arguments ?? undefined,
+            });
+            return;
+          case 'tool_call_part': {
+            const toolCallId = streamToolIds.get(part.index);
+            if (toolCallId === undefined) return;
+            options.onEvent({
+              type: 'tool.call.delta',
+              time: envelope.time,
+              agentId,
+              turnId: event.turnId,
+              toolCallId,
+              argumentsPart: part.argumentsPart ?? undefined,
+            });
+            return;
+          }
+          case 'audio_url':
+          case 'image_url':
+          case 'video_url':
+            return;
+        }
+        return;
+      }
+      case 'llm.delta.usage': {
+        if (activeTurnId !== event.turnId || current === undefined) return;
+        current.usage = mergeUsagePatch(current.usage, event.usage);
+        return;
+      }
+      case 'llm.delta.finish': {
+        if (activeTurnId !== event.turnId || current === undefined) return;
+        current.providerFinishReason = event.finish.finishReason ?? undefined;
+        current.rawFinishReason = event.finish.rawFinishReason ?? undefined;
+        return;
+      }
+      case 'llm.ended': {
+        if (activeTurnId !== event.turnId || current === undefined) return;
+        if (event.outcome.type === 'done') current.timing = event.outcome.timing;
+        return;
+      }
+      case 'llm.retry': {
+        streamToolIds.clear();
+        if (activeTurnId !== event.turnId) return;
+        if (current?.uuid !== undefined) {
+          options.onEvent({
+            type: 'turn.step.stream_reset',
+            time: envelope.time,
+            agentId,
+            turnId: event.turnId,
+            step: current.number,
+            stepId: current.uuid,
+          });
+        }
+        current = undefined;
+        retryPending = true;
+        if (event.reason === 'recovery') return;
+        const fields = retryErrorFields(event.error);
+        options.onEvent({
+          type: 'turn.step.retrying',
+          time: envelope.time,
+          agentId,
+          turnId: event.turnId,
+          step: event.step,
+          stepId: stepIds.get(event.step),
+          failedAttempt: event.failedAttempt,
+          nextAttempt: event.nextAttempt,
+          maxAttempts: event.maxAttempts,
+          delayMs: event.delayMs,
+          errorName: fields.errorName,
+          errorMessage: fields.errorMessage,
+          statusCode: fields.statusCode,
+        });
+        return;
+      }
+      case 'tool.ended': {
+        if (activeTurnId !== event.turnId || current === undefined || current.number !== event.step) return;
+        current.pendingToolIds.delete(event.toolCallId);
+        if (current.pendingToolIds.size > 0) return;
+        completeStep(envelope, current, 'tool_calls');
+        return;
+      }
+      case 'step.ended': {
+        streamToolIds.clear();
+        retryPending = false;
+        if (activeTurnId !== event.turnId) return;
+        current = undefined;
+        lastStep = { number: event.step, outcome: event.outcome };
+        if (event.outcome.type !== 'done' || event.outcome.cause?.reason !== 'steered') return;
+        lastStep = undefined;
+        options.onEvent({
+          type: 'turn.step.interrupted',
+          time: envelope.time,
+          agentId,
+          turnId: event.turnId,
+          step: event.step,
+          stepId: stepIds.get(event.step),
+          reason: 'steered',
+        });
+        return;
+      }
+      case 'turn.ended': {
+        turnMessage = undefined;
+        turnTrigger = undefined;
+        streamToolIds.clear();
+        retryPending = false;
+        current = undefined;
+        stepIds.clear();
+        if (activeTurnId !== event.turnId) return;
+        activeTurnId = undefined;
+        const step = lastStep;
+        lastStep = undefined;
+        const committed = envelope.committed;
+        if (step !== undefined && isInterruptedStepOutcome(step.outcome)) {
+          options.onEvent({
+            type: 'turn.step.interrupted',
+            time: envelope.time,
+            agentId,
+            turnId: event.turnId,
+            step: step.number,
+            ...stepInterruptionDetail(event.outcome, committed?.interruptReason),
+          });
+        }
+        options.onEvent({
+          type: 'turn.ended',
+          time: envelope.time,
+          ...(committed ?? fallbackTurnEnded(agentId, event)),
+        });
+        return;
+      }
+      case 'context.rejected':
+      case 'context.settled':
+      case 'hook.failed':
+      case 'llm.delta.message_id':
+      case 'llm.delta.request_id':
+      case 'llm.delta.response_header':
+      case 'llm.delta.timing':
+      case 'llm.delta.tool_call_end':
+      case 'llm.notice':
+      case 'llm.queued':
+      case 'llm.started':
+      case 'prompt.canceled':
+      case 'prompt.notified':
+      case 'prompt.reminded':
+      case 'prompt.steered':
+      case 'prompt.submitted':
+      case 'system_prompt.settled':
+      case 'tool.async_ended':
+      case 'tool.delta':
+      case 'tool.started':
+      case 'tools.settled':
+        return;
+    }
+  });
+}
+
+function isInterruptedStepOutcome(outcome: StepOutcome): boolean {
+  if (outcome.type === 'aborted' || outcome.type === 'failed') return true;
+  return outcome.type === 'blocked' && outcome.at === 'step.starting';
+}
+
+function stepInterruptionDetail(
+  outcome: TurnOutcome,
+  interruptReason?: TurnInterruptReason,
+): { readonly reason: string; readonly message?: string } {
+  if (outcome.type === 'aborted' || interruptReason === 'user_cancelled' || interruptReason === 'aborted') {
+    const reason = (outcome.type === 'aborted' ? outcome.reason : undefined) ?? abortError('Turn aborted');
+    if (isUserCancellation(reason) || interruptReason === 'user_cancelled') return { reason: 'aborted' };
+    return { reason: 'aborted', message: toErrorMessage(reason) };
+  }
+  const failure = outcome.type === 'failed' ? outcome.error : undefined;
+  const error = (isError2(failure) ? failure : undefined)
+    ?? (isCodedError(failure) ? fromErrorPayload(toKimiErrorPayload(failure)) : undefined)
+    ?? failure
+    ?? (outcome.type === 'blocked'
+      ? new Error2(ErrorCodes.INTERNAL, outcome.cause.message ?? outcome.cause.reason)
+      : new Error('Turn failed'));
+  const interruptedError = isError2(error) && error.code === ErrorCodes.INTERNAL && error.cause !== undefined
+    ? error.cause
+    : error;
+  return {
+    reason: isMaxStepsExceededError(error) || interruptReason === 'max_steps' ? 'max_steps' : 'error',
+    message: toErrorMessage(interruptedError),
+  };
+}
+
+function fallbackTurnEnded(
+  agentId: string,
+  event: Extract<LoopEmitted, { type: 'turn.ended' }>,
+): TurnEndedPayload {
+  const { outcome } = event;
+  if (outcome.type === 'done') {
+    return {
+      agentId,
+      turnId: event.turnId,
+      reason: 'completed',
+      durationMs: event.durationMs,
+      stopReason: event.stopReason,
+      requestId: event.requestId,
+      continuation: event.continuation,
+    };
+  }
+  const { reason, error } = turnOutcomeResult(outcome);
+  const interruptReason = outcome.type === 'aborted'
+    ? turnInterruptReason({ type: 'cancelled', steps: 0, reason: outcome.reason })
+    : reason === 'failed'
+      ? turnInterruptReason({
+          type: 'failed',
+          steps: 0,
+          error: fromErrorPayload(error ?? toKimiErrorPayload(new Error('Turn failed'))),
+        })
+      : 'blocked';
+  return {
+    agentId,
+    turnId: event.turnId,
+    reason,
+    ...(error === undefined ? {} : { error }),
+    durationMs: event.durationMs,
+    interruptReason,
+    requestId: event.requestId,
+    continuation: event.continuation,
+  };
+}
+
+function normalizeStepFinishReason(reason: FinishReason): string {
+  if (reason === 'tool_calls') return 'tool_use';
+  if (reason === 'completed') return 'end_turn';
+  if (reason === 'truncated') return 'max_tokens';
+  return reason;
+}

@@ -1,7 +1,7 @@
-import { held, say } from '@moonshot-ai/testkit/model';
+import { held, say, withUsage } from '@moonshot-ai/testkit/model';
 import { expect, test as base } from 'vitest';
 
-import { testkitAgentFixtures, type TestkitAgentFixtures } from '../../harness';
+import { createTestAgent, takeRequestsWithoutModel, testkitAgentFixtures, type TestkitAgentFixtures } from '../../harness';
 
 const test = base.extend<TestkitAgentFixtures>(testkitAgentFixtures());
 
@@ -34,12 +34,41 @@ test('holds the provider stream at a named point until the test releases it', as
   expect(model.requests('main')[1]!.texts('assistant')).toEqual(['Hello']);
 });
 
-test('refuses the built-in mock API on an agent driven by the testkit model', ({ agent }) => {
-  const refused = /belongs to the built-in harness model, but this agent uses the testkit model/;
-  expect(() => agent.mockNextResponse({ type: 'text', text: 'ignored' })).toThrow(refused);
-  expect(() => agent.llmCalls).toThrow(refused);
-  expect(() => agent.lastLlmInput()).toThrow(refused);
-  expect(() => agent.llmInputs()).toThrow(refused);
+test('keeps room for a complete compaction summary when measured usage is below the text estimate', async ({ agent, model }) => {
+  agent.configure({ modelCapabilities: { maxContextSize: 131_072, tool_use: true } });
+  model.script(withUsage({ input: 89_999, output: 1 }, say('context '.repeat(80_000))));
+  await agent.rpc.prompt({ input: [{ type: 'text', text: 'Remember this context.' }] });
+  expect(await agent.untilTurnEnd()).toContainEqual(completed);
+
+  model.lane('compaction').script(say('Summary retaining the important context.'));
+  const compacted = agent.once('compaction.completed');
+  await agent.rpc.beginCompaction({});
+  await compacted;
+  const requests = model.requests('compaction');
+  expect(requests).toHaveLength(1);
+  const body = requests[0]!.body as { max_tokens?: number; max_completion_tokens?: number };
+  const budget = body.max_completion_tokens ?? body.max_tokens;
+  expect(budget).toBeGreaterThan(10_000);
+  expect(budget).toBeLessThanOrEqual(131_072 - 90_000);
+
+  model.script(say('Continued from the summary.'));
+  await agent.rpc.prompt({ input: [{ type: 'text', text: 'Continue.' }] });
+  expect(await agent.untilTurnEnd()).toContainEqual(completed);
+  expect(model.requests('main').at(-1)!.texts('user')).toEqual(
+    expect.arrayContaining([expect.stringContaining('Summary retaining the important context.')]),
+  );
+});
+
+base('fails an engine test whose agent sends a request without a model', async () => {
+  const agent = createTestAgent();
+  try {
+    await agent.restorePersisted();
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Hello' }] });
+    expect(JSON.stringify(await agent.untilTurnEnd())).toContain('This test agent has no model');
+  } finally {
+    await agent.dispose();
+  }
+  expect(takeRequestsWithoutModel()).toEqual([expect.stringContaining('api.example.test')]);
 });
 
 base('fails an engine test that leaves a scripted reply unused', async (context) => {

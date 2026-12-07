@@ -19,13 +19,14 @@ import {
   createToolMessage,
   createUserMessage,
   extractText,
+  type ContentPart,
   type Message,
   type ToolCall,
 } from '#/llm/message';
 import { createLlmRequesterExecution, type LlmRunControl } from '#/llm/policy/policy';
 import type { LlmRecoveryRecord } from '#/llm/policy/recovery';
+import { SyntaxRequestFormatError } from '#/llm/protocol/errors';
 import type { Protocol } from '#/llm/protocol/protocol';
-import { verifyToolExchanges } from '#/llm/protocol/rules/structure';
 import type { LlmRequest } from '#/llm/request';
 import {
   contentsOf,
@@ -39,6 +40,7 @@ import {
 import type { LlmOutcome, LlmRemoteErrorMessage } from '#/llm/response';
 import { ToolExecutor } from '#/tool/tool-executor';
 import type { FullLoopLlmRequester } from '#/loop/request';
+import { loopProjection, toLoopRecord, type LoopRecord } from '#/loop/record';
 
 type Fields = Readonly<Record<string, unknown>>;
 type Generate = (request: LlmRequest, control: LlmRunControl) => LlmOutcome | Promise<LlmOutcome>;
@@ -517,6 +519,44 @@ describe('loop event envelope', () => {
     await loop.close();
   });
 });
+
+function isBlankText(part: ContentPart): boolean {
+  return part.type === 'text' &&
+    part.meta?.['thought_signature_b64'] === undefined &&
+    part.text.trim().length === 0;
+}
+
+function verifyToolExchanges(messages: readonly Message[]): readonly Message[] {
+  const calls = new Set<string>();
+  const answered = new Set<string>();
+  for (const message of messages) {
+    if (message.role === 'assistant') {
+      for (const call of message.toolCalls) {
+        if (calls.has(call.id)) {
+          throw new SyntaxRequestFormatError(`Tool call id '${call.id}' is used by more than one tool call.`);
+        }
+        calls.add(call.id);
+      }
+    }
+    if (message.role !== 'tool') continue;
+    const id = message.toolCallId;
+    if (!calls.has(id)) {
+      throw new SyntaxRequestFormatError(`Tool result '${id}' has no preceding tool call.`);
+    }
+    if (answered.has(id)) {
+      throw new SyntaxRequestFormatError(`Tool call '${id}' has more than one result.`);
+    }
+    if (message.content.every((part) => isBlankText(part))) {
+      throw new SyntaxRequestFormatError(`Tool result for '${id}' is empty.`);
+    }
+    answered.add(id);
+  }
+  const unanswered = [...calls].filter((id) => !answered.has(id));
+  if (unanswered.length > 0) {
+    throw new SyntaxRequestFormatError(`Tool calls without a result: ${unanswered.join(', ')}.`);
+  }
+  return messages;
+}
 
 describe('loop request history pairing', () => {
   const workCall = (id: string, name = 'work'): ToolCall => ({ type: 'function', id, name, arguments: '{}' });
@@ -1004,5 +1044,224 @@ describe('loop terminal outcome convergence', () => {
       outcome: { type: 'failed', error: createMaxStepsExceededError(1) },
     });
     await loop.close();
+  });
+});
+
+describe('loop starting-window retraction', () => {
+  function deferred<T = void>() {
+    let resolve!: (value: T | PromiseLike<T>) => void;
+    const promise = new Promise<T>((yes) => {
+      resolve = yes;
+    });
+    return { promise, resolve };
+  }
+
+  it('retracts an unannounced cancelled turn, reuses its turnId, and carries reminders into the surviving turn', async () => {
+    const seen: string[][] = [];
+    const entered = deferred<number>();
+    const release = deferred();
+    const base = fullRequester((request) => {
+      seen.push(request.content.messages.map((message) => extractText(message)));
+      return done('survivor reply');
+    });
+    const loop = createLoop({
+      requester: base,
+      executor,
+      hook: {
+        'turn.starting': async (event) => {
+          const isFirst = event.pending.some((item) => item.kind !== 'remind' && item.message.attributes?.promptId === 'p_first');
+          if (!isFirst) return undefined;
+          entered.resolve(event.turnId);
+          await release.promise;
+          return undefined;
+        },
+      },
+    });
+    const events: LoopEmitted[] = [];
+    loop.subscribe((event) => events.push(event));
+    try {
+      loop.remind(createUserMessage('early reminder'));
+      loop.submit(createUserMessage('retracted prompt', { promptId: 'p_first' }));
+      loop.submit(createUserMessage('surviving prompt', { promptId: 'p_second' }));
+      expect(await entered.promise).toBe(0);
+
+      loop.remind(createUserMessage('late reminder'));
+      expect(loop.cancel('p_first', { includeStarting: true })).toEqual({
+        type: 'prompt.canceled',
+        promptId: 'p_first',
+        canceled: true,
+        startingTurnId: 0,
+      });
+      release.resolve();
+      await loop.waitForIdle();
+
+      expect(seen).toEqual([['surviving prompt', 'early reminder', 'late reminder']]);
+      expect(events.filter((event) => event.type === 'turn.started')).toMatchObject([
+        { turnId: 0, trigger: 'normal', message: { attributes: { promptId: 'p_second' } } },
+      ]);
+      expect(events.filter((event) => event.type === 'turn.ended')).toMatchObject([
+        { turnId: 0, outcome: { type: 'done' } },
+      ]);
+      expect(events.some((event) => event.type === 'message.appended' && extractText(event.message) === 'retracted prompt')).toBe(false);
+      expect(loop.state.nextTurnId).toBe(1);
+
+      const projection = loopProjection();
+      const folded = events.reduce((state, event, seq) => {
+        const record = toLoopRecord(event);
+        return record === undefined ? state : projection.reduce(state, { seq, time: 0, event: record as LoopRecord });
+      }, projection.initial());
+      expect(folded.nextTurnId).toBe(1);
+      expect(folded.messages).toEqual(loop.state.messages);
+
+      const restored = createLoop({
+        requester: base,
+        executor,
+        input: { messages: folded.messages, nextTurnId: folded.nextTurnId },
+      });
+      const restoredStarts: number[] = [];
+      restored.subscribe((event) => {
+        if (event.type === 'turn.started') restoredStarts.push(event.turnId);
+      });
+      restored.submit(createUserMessage('after cold restore', { promptId: 'p_third' }));
+      await restored.waitForIdle();
+      expect(restoredStarts).toEqual([1]);
+      await restored.close();
+    } finally {
+      release.resolve();
+      await loop.close();
+    }
+  });
+
+  it('resets completionHandoff when a detached completion arrives during a retracted starting turn', async () => {
+    const seen: string[][] = [];
+    let requestIndex = 0;
+    const bgStarted = deferred();
+    const bgDone = deferred();
+    const startingEntered = deferred();
+    const startingRelease = deferred();
+    const asyncEnded = deferred();
+    const call: ToolCall = { type: 'function', id: 'call_bg', name: 'bg', arguments: '{}' };
+    const base = fullRequester((request) => {
+      requestIndex += 1;
+      seen.push(request.content.messages.map((message) => extractText(message)));
+      if (requestIndex === 1) return { type: 'done', message: createAssistantMessage([], [call]) };
+      if (requestIndex === 2) return done('seed reply');
+      return done('notify reply');
+    });
+    const tools = new ToolExecutor<LoopToolContext>([{
+      name: 'bg',
+      description: 'background work',
+      parameters: { type: 'object' },
+      execute: async () => {
+        bgStarted.resolve();
+        await bgDone.promise;
+        return { content: [{ type: 'text', text: 'bg finished' }] };
+      },
+    }]);
+    const loop = createLoop({
+      requester: base,
+      executor: tools,
+      hook: {
+        'turn.starting': async (event) => {
+          const isRetracted = event.pending.some((item) => item.kind !== 'remind' && item.message.attributes?.promptId === 'p_retract');
+          if (!isRetracted) return undefined;
+          startingEntered.resolve();
+          await startingRelease.promise;
+          return undefined;
+        },
+      },
+    });
+    const events: LoopEmitted[] = [];
+    loop.subscribe((event) => {
+      events.push(event);
+      if (event.type === 'tool.async_ended') asyncEnded.resolve();
+    });
+    try {
+      const seed = loop.runTurn(createUserMessage('seed'));
+      await bgStarted.promise;
+      loop.detachTool('call_bg');
+      await expect(seed).resolves.toMatchObject({ type: 'done' });
+
+      loop.submit(createUserMessage('retract me', { promptId: 'p_retract' }));
+      await startingEntered.promise;
+      bgDone.resolve();
+      await asyncEnded.promise;
+
+      expect(loop.cancel('p_retract', { includeStarting: true })).toMatchObject({
+        canceled: true,
+        startingTurnId: 1,
+      });
+      startingRelease.resolve();
+      await loop.waitForIdle();
+
+      expect(events.filter((event) => event.type === 'turn.started')).toMatchObject([
+        { turnId: 0, trigger: 'normal' },
+        { turnId: 1, trigger: 'notify' },
+      ]);
+      expect(events.filter((event) => event.type === 'turn.ended')).toMatchObject([
+        { turnId: 0, outcome: { type: 'done' } },
+        { turnId: 1, outcome: { type: 'done' } },
+      ]);
+      expect(seen).toHaveLength(3);
+      expect(seen[2]?.some((text) => text.includes('bg finished'))).toBe(true);
+      expect(seen[2]?.some((text) => text.includes('retract me'))).toBe(false);
+      expect(loop.state.nextTurnId).toBe(2);
+    } finally {
+      bgDone.resolve();
+      startingRelease.resolve();
+      await loop.close();
+    }
+  });
+
+  it('keeps an announced turn cancel non-retracted and advances nextTurnId', async () => {
+    const announced = deferred();
+    const appendGate = deferred();
+    const appendEntered = deferred();
+    const base = fullRequester(() => done('next reply'));
+    const loop = createLoop({
+      requester: base,
+      executor,
+      hook: {
+        'message.appending': async (event) => {
+          if (event.turnId !== 0) return undefined;
+          appendEntered.resolve();
+          await appendGate.promise;
+          return undefined;
+        },
+      },
+    });
+    const events: LoopEmitted[] = [];
+    loop.subscribe((event) => {
+      events.push(event);
+      if (event.type === 'turn.started') announced.resolve();
+    });
+    try {
+      loop.submit(createUserMessage('cancel active', { promptId: 'p_active' }));
+      await announced.promise;
+      await appendEntered.promise;
+
+      expect(loop.cancel('p_active', { includeStarting: true })).toEqual({
+        type: 'prompt.canceled',
+        promptId: 'p_active',
+        canceled: true,
+      });
+      appendGate.resolve();
+      await loop.waitForIdle();
+
+      expect(events.filter((event) => event.type === 'turn.ended')).toMatchObject([
+        { turnId: 0, outcome: { type: 'aborted' } },
+      ]);
+      expect(loop.state.nextTurnId).toBe(1);
+
+      loop.submit(createUserMessage('after cancel', { promptId: 'p_next' }));
+      await loop.waitForIdle();
+      expect(events.filter((event) => event.type === 'turn.started')).toMatchObject([
+        { turnId: 0 },
+        { turnId: 1 },
+      ]);
+    } finally {
+      appendGate.resolve();
+      await loop.close();
+    }
   });
 });

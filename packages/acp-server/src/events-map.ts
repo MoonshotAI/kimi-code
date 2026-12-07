@@ -382,10 +382,9 @@ export function toolResultToSessionUpdate(
 
 export function todoListToSessionUpdate(
   sessionId: string,
-  turnId: number,
+  _turnId: number,
   items: ReadonlyArray<{ title: string; status: string }>,
 ): SessionNotification | null {
-  void turnId;
   if (items.length === 0) return null;
   const entries: PlanEntry[] = items.map((item) => ({
     content: item.title,

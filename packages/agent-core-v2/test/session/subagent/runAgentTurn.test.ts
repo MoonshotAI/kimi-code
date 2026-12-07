@@ -1,26 +1,46 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { createControlledPromise } from '@antfu/utils';
-import { describe, expect, it } from 'vitest';
+import type { UserMessage } from '@moonshot-ai/core/llm/message';
+import { until } from '@moonshot-ai/testkit/fixtures';
+import { bash, held, say, type FakeModel } from '@moonshot-ai/testkit/model';
+import { describe, expect, it, vi, type TestContext } from 'vitest';
 
 import type { IAgentScopeHandle } from '#/_base/di/scope';
+import { Emitter } from '#/_base/event';
 import { userCancellationReason } from '#/_base/utils/abort';
-import { IEventBus } from '#/app/event/eventBus';
+import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 import type { Event2 } from '#/app/event/event2';
+import { IFlagService } from '#/app/flag/flag';
 import { LifecycleScope } from '#/app/scopes';
 import type { ContextMessage } from '#/agent/contextMemory/types';
+import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentTaskService, type AgentTaskInfo } from '#/agent/task/task';
+import { TaskTerminatedNotice } from '#/agent/task/taskOps';
 import {
   createMaxStepsExceededError,
   IAgentLoopService,
+  type LoopSnapshot,
   type Turn,
   type TurnResult,
 } from '#/agent/loop/loop';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { Error2, ErrorCodes, isError2 } from '#/errors';
+import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
+import { mirrorAgentRun, SubagentCancelled } from '#/session/subagent/mirrorAgentRun';
 import { runAgentTurn } from '#/session/subagent/runAgentTurn';
+import { ISessionSubagentService } from '#/session/subagent/subagent';
+import { stubFlag } from '../../app/flag/stubs';
+import { appService, testkitAgentFixtures, type TestAgentContext } from '../../harness';
+
+const turnResults = new WeakMap<Turn, TurnResult>();
 
 function makeTurn(result: TurnResult): Turn {
   const controller = new AbortController();
-  return {
+  const turn: Turn = {
     id: 1,
     signal: controller.signal,
     ready: Promise.resolve(),
@@ -30,23 +50,38 @@ function makeTurn(result: TurnResult): Turn {
       return true;
     },
   };
+  turnResults.set(turn, result);
+  return turn;
 }
 
-function pendingTurn(id: number): { readonly turn: Turn; finish(result: TurnResult): void } {
+function pendingTurn(
+  id: number,
+  events?: EventBusStub,
+): { readonly turn: Turn; finish(result: TurnResult): void } {
   const controller = new AbortController();
   const result = createControlledPromise<TurnResult>();
-  return {
-    turn: {
-      id,
-      signal: controller.signal,
-      ready: Promise.resolve(),
-      result,
-      cancel: () => {
-        controller.abort();
-        return true;
-      },
+  const turn: Turn = {
+    id,
+    signal: controller.signal,
+    ready: Promise.resolve(),
+    result,
+    cancel: () => {
+      controller.abort();
+      return true;
     },
+  };
+  return {
+    turn,
     finish: (value) => {
+      turnResults.set(turn, value);
+      if (events !== undefined) {
+        const outcome = value.type === 'completed'
+          ? { type: 'done' as const }
+          : value.type === 'failed'
+            ? { type: 'failed' as const, error: value.error }
+            : { type: 'aborted' as const, reason: value.reason };
+        events.emit(turnEnded(id, 'none', outcome));
+      }
       result.resolve(value);
     },
   };
@@ -58,6 +93,8 @@ function assistant(text: string): ContextMessage {
 
 class EventBusStub {
   private readonly handlers = new Map<string, Set<(event: Event2<any>) => void>>();
+  activeTurnId: number | undefined;
+  readonly queue: UserMessage[] = [];
 
   readonly bus = {
     subscribe: (cls: { readonly type: string }, handler: (event: Event2<any>) => void) => {
@@ -73,13 +110,53 @@ class EventBusStub {
   } as unknown as IEventBus;
 
   emit(event: Event2<any>): void {
-    for (const handler of this.handlers.get(event.type) ?? []) handler(event);
+    if (event instanceof CoreLoopEvent) this.trackLoopEvent(event.event);
+    for (const handler of [...(this.handlers.get(event.type) ?? [])]) handler(event);
   }
 
   listenerCount(): number {
     let count = 0;
     for (const handlers of this.handlers.values()) count += handlers.size;
     return count;
+  }
+
+  snapshot(): LoopSnapshot {
+    return {
+      state: this.activeTurnId !== undefined ? 'running' : 'idle',
+      activeTurnId: this.activeTurnId,
+      queue: this.queue,
+      notificationCount: 0,
+      paused: false,
+      hasPendingRequests: this.activeTurnId !== undefined || this.queue.length > 0,
+    };
+  }
+
+  private trackLoopEvent(event: CoreLoopEvent['event']): void {
+    if (event.type === 'turn.started') {
+      this.activeTurnId = event.turnId;
+      this.queue.shift();
+      return;
+    }
+    if (event.type === 'step.started') {
+      this.activeTurnId = event.turnId;
+      return;
+    }
+    if (event.type === 'prompt.submitted' || event.type === 'prompt.notified') {
+      this.queue.push(event.message);
+      return;
+    }
+    if (event.type === 'prompt.canceled') {
+      const index = this.queue.findIndex((entry) => entry.attributes?.promptId === event.promptId);
+      if (index >= 0) this.queue.splice(index, 1);
+      if (event.startingTurnId !== undefined && event.startingTurnId === this.activeTurnId) this.activeTurnId = undefined;
+      return;
+    }
+    if (event.type !== 'turn.ended') return;
+    if (event.continuation === 'turn') {
+      this.activeTurnId = event.turnId + 1;
+      return;
+    }
+    this.activeTurnId = undefined;
   }
 }
 
@@ -106,7 +183,7 @@ function thinking(turnId: number, think: string, hidden?: boolean): CoreLoopEven
 
 function retrying(
   turnId: number,
-  reason: 'backoff' | 'invalid_tool_arguments' | 'recovery' = 'backoff',
+  reason: 'backoff' | 'recovery' = 'backoff',
 ): CoreLoopEvent {
   const error = { kind: 'connection', message: 'connection reset', retryable: true } as const;
   const event: Extract<CoreLoopEvent['event'], { type: 'llm.retry' }> = reason === 'recovery'
@@ -131,11 +208,46 @@ interface TaskFixture {
   readonly stop?: Promise<AgentTaskInfo | undefined>;
 }
 
+function turnStarted(turnId: number): CoreLoopEvent {
+  return new CoreLoopEvent({
+    agentId: 'agent-child',
+    event: { type: 'turn.started', turnId, trigger: 'notify' },
+  });
+}
+
+function turnEnded(
+  turnId: number,
+  continuation: 'turn' | 'background' | 'none' = 'none',
+  outcome: Extract<CoreLoopEvent['event'], { type: 'turn.ended' }>['outcome'] = { type: 'done' },
+): CoreLoopEvent {
+  return new CoreLoopEvent({
+    agentId: 'agent-child',
+    event: { type: 'turn.ended', turnId, outcome, continuation },
+  });
+}
+
+function promptNotified(promptId: string): CoreLoopEvent {
+  return new CoreLoopEvent({
+    agentId: 'agent-child',
+    event: {
+      type: 'prompt.notified',
+      message: {
+        role: 'user',
+        content: [{ type: 'text', text: 'background task completed' }],
+        attributes: { promptId, origin: { kind: 'task' } },
+      },
+    },
+  });
+}
+
 class TaskServiceStub {
   private readonly fixtures = new Map<string, TaskFixture>();
+  private readonly changeEmitter = new Emitter<AgentTaskInfo>();
+  private events: EventBusStub | undefined;
   readonly waits: string[] = [];
   readonly stops: Array<{ readonly taskId: string; readonly reason: string | undefined }> = [];
   readonly service = {
+    onDidChangeTask: this.changeEmitter.event,
     list: (activeOnly = false) => activeOnly ? [...this.fixtures.values()].map((fixture) => fixture.info) : [],
     wait: (taskId: string) => {
       this.waits.push(taskId);
@@ -146,10 +258,14 @@ class TaskServiceStub {
       this.stops.push({ taskId, reason });
       const fixture = this.fixtures.get(taskId);
       if (fixture?.stop !== undefined) await fixture.stop;
-      this.fixtures.delete(taskId);
+      this.finish(taskId);
       return fixture?.info;
     },
   } as unknown as IAgentTaskService;
+
+  bind(events: EventBusStub): void {
+    this.events = events;
+  }
 
   add(taskId: string, fixture: Partial<Omit<TaskFixture, 'info'>> = {}): void {
     this.fixtures.set(taskId, {
@@ -159,7 +275,12 @@ class TaskServiceStub {
   }
 
   finish(taskId: string): void {
+    const fixture = this.fixtures.get(taskId);
+    if (fixture === undefined) return;
     this.fixtures.delete(taskId);
+    const info = { ...fixture.info, status: 'completed' } as AgentTaskInfo;
+    this.changeEmitter.fire(info);
+    this.events?.emit(new TaskTerminatedNotice({ agentId: 'agent-child', info }));
   }
 }
 
@@ -169,16 +290,18 @@ function handleWith(
   events = new EventBusStub(),
   retry?: () => Promise<TurnResult>,
   settled?: () => Promise<TurnResult | undefined>,
-  tasks = new TaskServiceStub(),
+  taskStub = new TaskServiceStub(),
 ): {
   readonly handle: IAgentScopeHandle;
   readonly prompts: unknown[];
-  readonly cancellations: Array<{ readonly target: unknown; readonly reason: unknown }>;
+  readonly cancellations: Array<{ readonly target: unknown; readonly reason: unknown; readonly options: unknown }>;
   readonly suppressions: readonly string[][];
 } {
+  taskStub.bind(events);
   const prompts: unknown[] = [];
-  const cancellations: Array<{ readonly target: unknown; readonly reason: unknown }> = [];
+  const cancellations: Array<{ readonly target: unknown; readonly reason: unknown; readonly options: unknown }> = [];
   const suppressions: string[][] = [];
+  let launchedTurn: Turn | undefined;
   const services = new Map<unknown, unknown>([
     [
       IAgentLoopService,
@@ -187,11 +310,19 @@ function handleWith(
           prompts.push(input);
           return { id: 'p' };
         },
-        promptHandle: () => ({ launched: Promise.resolve(turn) }),
+        waitPrompt: async () => {
+          launchedTurn = await turn;
+          return launchedTurn;
+        },
+        promptSnapshot: (id: string) => {
+          if (launchedTurn === undefined) return undefined;
+          return { id, state: 'running', result: turnResults.get(launchedTurn) };
+        },
         retry,
         settled: settled ?? (async () => (await turn).result),
-        cancel: (target?: unknown, reason?: unknown) => {
-          cancellations.push({ target, reason });
+        snapshot: () => events.snapshot(),
+        cancel: (target?: unknown, reason?: unknown, options?: unknown) => {
+          cancellations.push({ target, reason, options });
           return true;
         },
         suppressTaskNotifications: (taskIds: readonly string[]) => {
@@ -201,7 +332,7 @@ function handleWith(
         history: () => messages,
       },
     ],
-    [IAgentTaskService, tasks.service],
+    [IAgentTaskService, taskStub.service],
     [IEventBus, events.bus],
   ]);
   const handle: IAgentScopeHandle = {
@@ -255,7 +386,7 @@ describe('runAgentTurn', () => {
     continuation.resolve({ type: 'completed', steps: 1, truncated: false });
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(didSettle).toBe(false);
-    expect(tasks.waits).toEqual(['bash-background']);
+    expect(tasks.waits).toEqual([]);
 
     tasks.finish('bash-background');
     taskWait.resolve(undefined);
@@ -353,6 +484,7 @@ describe('runAgentTurn', () => {
     });
     events.emit(stepStarted(1, 'step-retry'));
     events.emit(delta(1, 'partial work'));
+    events.emit(turnEnded(1, 'none', { type: 'failed', error: failure }));
     const error = await rejection(run.completion);
 
     expect(error).toBe(failure);
@@ -362,6 +494,244 @@ describe('runAgentTurn', () => {
     expect(ready).toBe(true);
     expect(run.partialOutput()).toBe('partial work');
   });
+
+  it('follows a continuation turn boundary into the follow-up turn before resolving', async () => {
+    const events = new EventBusStub();
+    const messages = [assistant('prompt-only ack')];
+    const first = pendingTurn(1);
+    const followUpSettled = createControlledPromise<TurnResult | undefined>();
+    const { handle } = handleWith(first.turn, messages, events, undefined, () => followUpSettled);
+    const run = await runAgentTurn(handle, { kind: 'prompt', prompt: 'find it' }, { signal });
+    let didSettle = false;
+    void run.completion.then(
+      () => { didSettle = true; },
+      () => { didSettle = true; },
+    );
+
+    events.emit(stepStarted(1, 'step-1'));
+    events.emit(turnEnded(1, 'turn'));
+    events.emit(promptNotified('p-follow-up'));
+    first.finish({ type: 'completed', steps: 1, truncated: false, stopReason: 'prompt_only' });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(didSettle).toBe(false);
+
+    events.emit(turnStarted(2));
+    events.emit(stepStarted(2, 'step-2-1'));
+    await Promise.resolve();
+    expect(didSettle).toBe(false);
+
+    messages.push(assistant('follow-up summary'));
+    events.emit(turnEnded(2, 'none'));
+    followUpSettled.resolve({ type: 'completed', steps: 1, truncated: false });
+    await expect(run.completion).resolves.toMatchObject({ summary: 'follow-up summary' });
+    expect(didSettle).toBe(true);
+    expect(events.listenerCount()).toBe(0);
+  });
+
+  it('waits for a background task outliving the final turn and resolves with the task-notification turn summary', async () => {
+    const events = new EventBusStub();
+    const messages = [assistant('started background work')];
+    const first = pendingTurn(1);
+    const tasks = new TaskServiceStub();
+    tasks.add('bg-task');
+    const followUpSettled = createControlledPromise<TurnResult | undefined>();
+    const { handle, prompts } = handleWith(first.turn, messages, events, undefined, () => followUpSettled, tasks);
+    const run = await runAgentTurn(handle, { kind: 'prompt', prompt: 'find it' }, { signal });
+    let didSettle = false;
+    void run.completion.then(
+      () => { didSettle = true; },
+      () => { didSettle = true; },
+    );
+
+    events.emit(stepStarted(1, 'step-1'));
+    events.emit(turnEnded(1, 'background'));
+    first.finish({ type: 'completed', steps: 1, truncated: false });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(didSettle).toBe(false);
+
+    tasks.finish('bg-task');
+    events.emit(promptNotified('task-bg-task'));
+    events.emit(turnStarted(2));
+    events.emit(stepStarted(2, 'step-2-1'));
+    await Promise.resolve();
+    expect(didSettle).toBe(false);
+
+    messages.push(assistant('background result incorporated'));
+    events.emit(turnEnded(2, 'none'));
+    followUpSettled.resolve({ type: 'completed', steps: 1, truncated: false });
+    await expect(run.completion).resolves.toMatchObject({ summary: 'background result incorporated' });
+    expect(prompts).toHaveLength(1);
+    expect(tasks.waits).toEqual([]);
+  });
+
+  it('aborts an active model turn and waits for child task termination before rejecting', async () => {
+    const events = new EventBusStub();
+    const controller = new AbortController();
+    const reason = userCancellationReason();
+    const first = pendingTurn(1);
+    const taskStop = createControlledPromise<AgentTaskInfo | undefined>();
+    const tasks = new TaskServiceStub();
+    tasks.add('bg-task', { stop: taskStop });
+    const { handle, cancellations, suppressions, prompts } = handleWith(
+      first.turn,
+      [assistant('partial')],
+      events,
+      undefined,
+      undefined,
+      tasks,
+    );
+    const run = await runAgentTurn(handle, { kind: 'prompt', prompt: 'find it' }, { signal: controller.signal });
+    events.emit(stepStarted(1, 'step-1'));
+    let didSettle = false;
+    void run.completion.then(
+      () => { didSettle = true; },
+      () => { didSettle = true; },
+    );
+
+    controller.abort(reason);
+    events.emit(turnEnded(1, 'background', { type: 'aborted', reason }));
+    first.finish({ type: 'cancelled', steps: 1, reason });
+    await vi.waitFor(() => {
+      expect(tasks.stops).toEqual([{ taskId: 'bg-task', reason: reason.message }]);
+    });
+    expect(cancellations).toEqual([{ target: undefined, reason, options: { continue: false } }]);
+    expect(suppressions).toEqual([['bg-task']]);
+    expect(didSettle).toBe(false);
+
+    taskStop.resolve(undefined);
+    await expect(rejection(run.completion)).resolves.toBe(reason);
+    expect(didSettle).toBe(true);
+    expect(prompts).toHaveLength(1);
+    expect(events.listenerCount()).toBe(0);
+  });
+
+  it('aborts while waiting for background child tasks without starting a stray notification turn', async () => {
+    const events = new EventBusStub();
+    const controller = new AbortController();
+    const reason = userCancellationReason();
+    const first = pendingTurn(1);
+    const taskStop = createControlledPromise<AgentTaskInfo | undefined>();
+    const tasks = new TaskServiceStub();
+    tasks.add('bg-task', { stop: taskStop });
+    const { handle, suppressions, prompts } = handleWith(
+      first.turn,
+      [assistant('waiting on background work')],
+      events,
+      undefined,
+      undefined,
+      tasks,
+    );
+    const run = await runAgentTurn(handle, { kind: 'prompt', prompt: 'find it' }, { signal: controller.signal });
+    events.emit(stepStarted(1, 'step-1'));
+    events.emit(turnEnded(1, 'background'));
+    first.finish({ type: 'completed', steps: 1, truncated: false });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    controller.abort(reason);
+    await vi.waitFor(() => {
+      expect(suppressions).toEqual([['bg-task']]);
+    });
+    expect(tasks.stops).toEqual([{ taskId: 'bg-task', reason: reason.message }]);
+
+    taskStop.resolve(undefined);
+    await expect(rejection(run.completion)).resolves.toBe(reason);
+    expect(prompts).toHaveLength(1);
+    expect(events.activeTurnId).toBeUndefined();
+  });
+
+  it('does not miss turn or task terminal events that occurred before subscription', async () => {
+    const events = new EventBusStub();
+    const tasks = new TaskServiceStub();
+    tasks.bind(events);
+    tasks.add('bg-task');
+    events.emit(turnStarted(1));
+    events.emit(stepStarted(1, 'step-1'));
+    events.emit(turnEnded(1, 'background'));
+    tasks.finish('bg-task');
+    const { handle } = handleWith(
+      makeTurn({ type: 'completed', steps: 1, truncated: false }),
+      [assistant('already finished')],
+      events,
+      undefined,
+      undefined,
+      tasks,
+    );
+    const run = await runAgentTurn(handle, { kind: 'prompt', prompt: 'find it' }, { signal });
+    await expect(run.completion).resolves.toMatchObject({ summary: 'already finished' });
+    expect(events.listenerCount()).toBe(0);
+  });
+
+  it('disposes output listeners when prompt submission throws synchronously', async () => {
+    const events = new EventBusStub();
+    const { handle } = handleWith(
+      makeTurn({ type: 'completed', steps: 1, truncated: false }),
+      [assistant('done')],
+      events,
+    );
+    handle.accessor.get(IAgentLoopService).submit = (() => {
+      throw new Error('Agent loop disposed');
+    }) as IAgentLoopService['submit'];
+
+    await expect(runAgentTurn(handle, { kind: 'prompt', prompt: 'find it' }, { signal })).rejects.toThrow(
+      'Agent loop disposed',
+    );
+    expect(events.listenerCount()).toBe(0);
+  });
+
+  it('stops child tasks that appear while the aborted loop is settling', async () => {
+    const events = new EventBusStub();
+    const controller = new AbortController();
+    const reason = 'Timed out';
+    const first = pendingTurn(1);
+    const tasks = new TaskServiceStub();
+    tasks.add('initial-task');
+    let spawnOnSettle = false;
+    const { handle } = handleWith(
+      first.turn,
+      [assistant('partial')],
+      events,
+      undefined,
+      async () => {
+        if (spawnOnSettle) {
+          spawnOnSettle = false;
+          tasks.add('late-detached-task');
+        }
+        return { type: 'cancelled', steps: 1, reason };
+      },
+      tasks,
+    );
+    const run = await runAgentTurn(handle, { kind: 'prompt', prompt: 'find it' }, { signal: controller.signal });
+    events.emit(stepStarted(1, 'step-1'));
+
+    spawnOnSettle = true;
+    controller.abort(reason);
+
+    await expect(run.completion).rejects.toThrow('Timed out');
+    expect(tasks.stops).toEqual([
+      { taskId: 'initial-task', reason },
+      { taskId: 'late-detached-task', reason },
+    ]);
+  });
+
+  it('settles when a starting continuation turn is retracted without turn.ended', async () => {
+    const events = new EventBusStub();
+    const first = pendingTurn(1);
+    const { handle } = handleWith(first.turn, [assistant('done')], events);
+    const run = await runAgentTurn(handle, { kind: 'prompt', prompt: 'find it' }, { signal });
+    events.emit(stepStarted(1, 'step-1'));
+    events.emit(promptNotified('p-retracted'));
+    events.emit(turnEnded(1, 'turn'));
+    first.finish({ type: 'completed', steps: 1, truncated: false });
+    await Promise.resolve();
+    events.emit(new CoreLoopEvent({
+      agentId: 'agent-child',
+      event: { type: 'prompt.canceled', promptId: 'p-retracted', canceled: true, startingTurnId: 2 },
+    }));
+    await expect(run.completion).resolves.toMatchObject({ summary: 'done' });
+  });
 });
 
 describe('runAgentTurn partial output', () => {
@@ -370,7 +740,7 @@ describe('runAgentTurn partial output', () => {
 
   it('collects only the public text its own turn streamed, without reading the compactable context', async () => {
     const events = new EventBusStub();
-    const { turn, finish } = pendingTurn(7);
+    const { turn, finish } = pendingTurn(7, events);
     const launched = createControlledPromise<Turn>();
     const runPromise = runAgentTurn(
       handleWith(launched, [], events).handle,
@@ -397,7 +767,7 @@ describe('runAgentTurn partial output', () => {
 
   it('drops the text of a step attempt that is retried', async () => {
     const events = new EventBusStub();
-    const { turn, finish } = pendingTurn(1);
+    const { turn, finish } = pendingTurn(1, events);
     const run = await runAgentTurn(
       handleWith(turn, [], events).handle,
       { kind: 'prompt', prompt: 'find it' },
@@ -417,9 +787,9 @@ describe('runAgentTurn partial output', () => {
     expect(run.partialOutput()).toBe('Checked the parser.\n\nThe report, retried');
   });
 
-  it('discards partial text on backoff and invalid-argument retries but keeps it on recovery retries', async () => {
+  it('discards partial text on backoff retries but keeps it on recovery retries', async () => {
     const events = new EventBusStub();
-    const { turn, finish } = pendingTurn(1);
+    const { turn, finish } = pendingTurn(1, events);
     const run = await runAgentTurn(
       handleWith(turn, [], events).handle,
       { kind: 'prompt', prompt: 'find it' },
@@ -429,10 +799,6 @@ describe('runAgentTurn partial output', () => {
     events.emit(stepStarted(1, 'step-1'));
     events.emit(delta(1, 'Dropped on backoff.'));
     events.emit(retrying(1, 'backoff'));
-    expect(run.partialOutput()).toBe('');
-
-    events.emit(delta(1, 'Dropped on invalid arguments.'));
-    events.emit(retrying(1, 'invalid_tool_arguments'));
     expect(run.partialOutput()).toBe('');
 
     events.emit(delta(1, 'Kept before recovery.'));
@@ -464,6 +830,7 @@ describe('runAgentTurn partial output', () => {
 
     events.emit(delta(1, 'Kept on recovery.'));
     events.emit(retrying(1, 'recovery'));
+    events.emit(turnEnded(1, 'none', { type: 'failed', error: failure }));
     await rejection(run.completion);
 
     expect(run.partialOutput()).toBe('Kept on recovery.');
@@ -471,7 +838,7 @@ describe('runAgentTurn partial output', () => {
 
   it('does not hand back text from an earlier run of the same agent', async () => {
     const events = new EventBusStub();
-    const first = pendingTurn(1);
+    const first = pendingTurn(1, events);
     const firstRun = await runAgentTurn(
       handleWith(first.turn, [assistant('Earlier answer.')], events).handle,
       { kind: 'prompt', prompt: 'find it' },
@@ -482,7 +849,7 @@ describe('runAgentTurn partial output', () => {
     first.finish({ type: 'completed', steps: 1, truncated: false });
     await expect(firstRun.completion).resolves.toMatchObject({ summary: 'Earlier answer.' });
 
-    const second = pendingTurn(2);
+    const second = pendingTurn(2, events);
     const secondRun = await runAgentTurn(
       handleWith(second.turn, [assistant('Earlier answer.')], events).handle,
       { kind: 'prompt', prompt: 'continue' },
@@ -498,7 +865,7 @@ describe('runAgentTurn partial output', () => {
 
   it('keeps only the most recent text and never splits a code point', async () => {
     const events = new EventBusStub();
-    const { turn, finish } = pendingTurn(1);
+    const { turn, finish } = pendingTurn(1, events);
     const run = await runAgentTurn(
       handleWith(turn, [], events).handle,
       { kind: 'prompt', prompt: 'find it' },
@@ -550,7 +917,7 @@ describe('runAgentTurn partial output', () => {
     controller.abort(reason);
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(didSettle).toBe(false);
-    expect(cancellations).toContainEqual({ target: undefined, reason });
+    expect(cancellations).toContainEqual({ target: undefined, reason, options: { continue: false } });
     expect(suppressions).toContainEqual(['bash-background']);
     expect(tasks.stops).toEqual([{ taskId: 'bash-background', reason: reason.message }]);
 
@@ -559,5 +926,199 @@ describe('runAgentTurn partial output', () => {
     continuation.resolve({ type: 'cancelled', steps: 1, reason });
     const error = await rejection(run.completion);
     expect(error).toBe(reason);
+  });
+});
+
+describe('runAgentTurn engine lifecycle', () => {
+  async function withEngine(
+    context: TestContext,
+    body: (env: { readonly agent: TestAgentContext; readonly model: FakeModel; readonly main: IAgentScopeHandle }) => Promise<void>,
+  ): Promise<void> {
+    const fixtures = testkitAgentFixtures(appService(IFlagService, stubFlag(true)));
+    await fixtures.model(context, async (model) => {
+      await fixtures.agent({ model }, async (agent) => {
+        agent.configure({ tools: ['Bash', 'TaskList', 'TaskOutput', 'TaskStop'] });
+        await agent.restorePersisted();
+        await agent.rpc.setPermission({ mode: 'yolo' });
+        const main = agent.get(IAgentLifecycleService).handleOf('main')!;
+        await body({ agent, model, main });
+      });
+    });
+  }
+
+  async function createChild(main: IAgentScopeHandle): Promise<IAgentScopeHandle> {
+    const lifecycle = main.accessor.get(IAgentLifecycleService);
+    const model = main.accessor.get(IAgentLoopService).getModel();
+    const created = await lifecycle.create({ binding: { profile: 'coder', model } });
+    const child = lifecycle.handleOf(created.agentId)!;
+    child.accessor.get(IAgentPermissionModeService).setMode('yolo');
+    child.accessor.get(IAgentLoopService).update({ activeToolNames: ['Bash', 'TaskList', 'TaskOutput', 'TaskStop'] });
+    await child.accessor.get(IAgentLoopService).start();
+    return child;
+  }
+
+  it('waits for a child background task to notify and resolves with the follow-up turn summary', async (context) => {
+    await withEngine(context, async ({ model, main }) => {
+      const child = await createChild(main);
+      const turnOrigins: string[] = [];
+      const subscription = child.accessor.get(IEventBus).subscribe(CoreLoopEvent, (envelope) => {
+        if (envelope.event.type !== 'turn.started') return;
+        const origin = envelope.event.message?.attributes?.origin;
+        turnOrigins.push(origin?.kind ?? 'unknown');
+      });
+      try {
+        model.lane('subagent').script(
+          bash({
+            command: `${JSON.stringify(process.execPath)} -e ${JSON.stringify('setTimeout(() => console.log("bg-done"), 30)')}`,
+            run_in_background: true,
+            description: 'short background probe',
+          }),
+          say('Background probe launched.'),
+          say('Background probe finished and folded into summary.'),
+        );
+        const run = await runAgentTurn(child, { kind: 'prompt', prompt: 'run the background probe' }, {
+          signal: new AbortController().signal,
+        });
+        await expect(run.completion).resolves.toMatchObject({
+          summary: 'Background probe finished and folded into summary.',
+        });
+        expect(turnOrigins).toEqual(['system_trigger', 'task']);
+        expect(model.requests('subagent')).toHaveLength(3);
+      } finally {
+        subscription.dispose();
+      }
+    });
+  });
+
+  it('follows a same-turn background completion handoff into the task-notification turn', async (context) => {
+    const dir = await mkdtemp(join(tmpdir(), 'subagent-handoff-'));
+    const releasePath = join(dir, 'release');
+    try {
+      await withEngine(context, async ({ model, main }) => {
+        const child = await createChild(main);
+        const taskFinished = new Promise<void>((resolve) => {
+          const sub = child.accessor.get(IEventBus).subscribe(TaskTerminatedNotice, () => {
+            sub.dispose();
+            resolve();
+          });
+        });
+        const gateScript = [
+          `const fs = require('node:fs');`,
+          `const timer = setInterval(() => {`,
+          `  if (!fs.existsSync(${JSON.stringify(releasePath)})) return;`,
+          `  clearInterval(timer);`,
+          `  console.log('gated-done');`,
+          `}, 10);`,
+        ].join('\n');
+        model.lane('subagent').script(
+          bash({
+            command: `${JSON.stringify(process.execPath)} -e ${JSON.stringify(gateScript)}`,
+            run_in_background: true,
+            description: 'gated background probe',
+          }),
+          held('child-step2', say('Initial reply before handoff.'), 1),
+          say('Reply after same-turn background handoff.'),
+        );
+        const run = await runAgentTurn(child, { kind: 'prompt', prompt: 'run a gated background probe' }, {
+          signal: new AbortController().signal,
+        });
+        await model.hold('child-step2').reached();
+        await writeFile(releasePath, '1', 'utf8');
+        await taskFinished;
+        model.hold('child-step2').release();
+        await expect(run.completion).resolves.toMatchObject({
+          summary: 'Reply after same-turn background handoff.',
+        });
+        expect(model.requests('subagent')).toHaveLength(3);
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('does not start a continuation turn when aborted with a string reason and a pending notification', async (context) => {
+    await withEngine(context, async ({ model, main }) => {
+      const child = await createChild(main);
+      const childLoop = child.accessor.get(IAgentLoopService);
+      const controller = new AbortController();
+      const startedTurnIds: number[] = [];
+      const subscription = child.accessor.get(IEventBus).subscribe(CoreLoopEvent, (envelope) => {
+        if (envelope.event.type === 'turn.started') startedTurnIds.push(envelope.event.turnId);
+      });
+      try {
+        model.lane('subagent').script(held('child-turn', say('working')));
+        const run = await runAgentTurn(child, { kind: 'prompt', prompt: 'do work' }, {
+          signal: controller.signal,
+        });
+        await model.hold('child-turn').reached();
+        childLoop.notify({
+          message: {
+            role: 'user',
+            content: [{ type: 'text', text: 'late task note' }],
+            origin: { kind: 'system_trigger', name: 'stop_hook' },
+          },
+        });
+
+        controller.abort('Timed out');
+        model.hold('child-turn').release();
+        await expect(run.completion).rejects.toThrow('Timed out');
+
+        expect(startedTurnIds).toEqual([0]);
+        expect(model.requests('subagent')).toHaveLength(1);
+        expect(childLoop.snapshot().state).toBe('idle');
+      } finally {
+        subscription.dispose();
+      }
+    });
+  });
+
+  it('cancels a child waiting on background tasks through mirrorAgentRun with a single SubagentCancelled', async (context) => {
+    await withEngine(context, async ({ model, main }) => {
+      const child = await createChild(main);
+      const controller = new AbortController();
+      const terminalTypes: string[] = [];
+      const subscription = main.accessor.get(ISessionEventBus).subscribe(SubagentCancelled, (event) => {
+        terminalTypes.push(event.type);
+      });
+      const waitingBackground = new Promise<void>((resolve) => {
+        const sub = child.accessor.get(IEventBus).subscribe(CoreLoopEvent, (envelope) => {
+          if (envelope.event.type !== 'turn.ended' || envelope.event.continuation !== 'background') return;
+          sub.dispose();
+          resolve();
+        });
+      });
+      try {
+        model.lane('subagent').script(
+          bash({
+            command: `${JSON.stringify(process.execPath)} -e ${JSON.stringify('setInterval(() => {}, 1000)')}`,
+            run_in_background: true,
+            description: 'long background probe',
+          }),
+          say('Waiting on the background probe.'),
+        );
+        const run = await main.accessor.get(ISessionSubagentService).run(
+          child.accessor.get(IAgentScopeContext).agentContext,
+          { kind: 'prompt', prompt: 'start a long background probe' },
+          { signal: controller.signal },
+        );
+        const mirrored = mirrorAgentRun(main, run, {
+          profileName: 'coder',
+          prompt: 'start a long background probe',
+          signal: controller.signal,
+          cancel: (reason) => controller.abort(reason),
+        });
+        void mirrored.catch(() => {});
+        await waitingBackground;
+        await until('child background task is running', async () => child.accessor.get(IAgentTaskService).list(true).length === 1);
+
+        controller.abort(userCancellationReason());
+        await expect(mirrored).rejects.toThrow('Aborted by the user');
+        expect(terminalTypes).toEqual(['subagent.cancelled']);
+        expect(child.accessor.get(IAgentTaskService).list(true)).toHaveLength(0);
+        expect(model.requests('subagent')).toHaveLength(2);
+      } finally {
+        subscription.dispose();
+      }
+    });
   });
 });

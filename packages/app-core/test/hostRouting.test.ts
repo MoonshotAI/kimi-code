@@ -436,6 +436,22 @@ describe('HostRouter', () => {
     expect(handlers.onConnectionChange).not.toHaveBeenCalledWith(false);
   });
 
+  it('names the host whose stream connected and leaves the local stream unnamed', async () => {
+    const { api, local, remote } = await setup();
+    await api.listWorkspaces();
+    const handlers = { onEvent: vi.fn(), onError: vi.fn(), onConnectionChange: vi.fn() } as unknown as KimiEventHandlers;
+
+    api.connectEvents(handlers);
+    const hostHandlers = (remote.api.connectEvents.mock.calls as unknown as [KimiEventHandlers][])[0]![0];
+    hostHandlers.onConnectionChange(false);
+    hostHandlers.onConnectionChange(true);
+    expect(handlers.onConnectionChange).toHaveBeenLastCalledWith(true, 'dev');
+
+    const localHandlers = (local.api.connectEvents.mock.calls as unknown as [KimiEventHandlers][])[0]![0];
+    localHandlers.onConnectionChange(true);
+    expect(handlers.onConnectionChange).toHaveBeenLastCalledWith(true, undefined);
+  });
+
   it('dispatches conversation subscriptions to the stream of the session host', async () => {
     const { api, local, remote } = await setup();
     await api.listWorkspaces();

@@ -4,12 +4,13 @@ import {
 } from "@moonshot-ai/kimi-code-oauth";
 import {
   createKimiHarness,
+  type ClientKind,
   type KimiHarness,
   type Session,
   type SessionSummary,
   type ThinkingEffort,
 } from "@moonshot-ai/kimi-code-sdk";
-import { setTelemetryContext, track, withTelemetryContext } from "@moonshot-ai/kimi-telemetry";
+import { flushTelemetry, setTelemetryContext, track, withTelemetryContext } from "@moonshot-ai/kimi-telemetry";
 
 import { Events } from "../../shared/bridge";
 import { formatBusinessMembershipRevokedMessage } from "../../shared/errors";
@@ -26,6 +27,8 @@ import {
 } from "./legacy-approval";
 import { SessionRuntime } from "./session-runtime";
 import { areSameFsPath } from "../utils/fs-path";
+
+const VSCODE_CLIENT_KIND = "vscode" satisfies ClientKind;
 
 export interface KimiRuntimeOptions {
   readonly version: string;
@@ -93,10 +96,12 @@ export class KimiRuntime {
           platform: "kimi_code_vscode",
         },
         uiMode: "vscode",
+        clientKind: VSCODE_CLIENT_KIND,
         telemetry: {
           track,
           withContext: withTelemetryContext,
           setContext: setTelemetryContext,
+          flush: () => flushTelemetry(),
         },
       });
     this.disposeModelCatalogRefresh = startModelCatalogRefresh({
@@ -473,7 +478,7 @@ export class KimiRuntime {
       this.activeBusinessWorkspaceName = undefined;
       this.knownBusinessWorkspaceNames.clear();
       this.lastRevokedWorkspaceName = workspaceName;
-      await this.harness.auth?.logout?.();
+      await this.harness.auth?.logout?.(undefined, { reason: "revoked" });
     } catch (error) {
       this.log("Failed to clear credentials after business membership revocation", error);
     }

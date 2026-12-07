@@ -21,7 +21,7 @@ import {
   type TelemetryAppenderRecord,
 } from '@moonshot-ai/agent-core-v2';
 import { ContextAppendMessage } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextEvents';
-import { TurnStarted } from '@moonshot-ai/agent-core-v2/agent/loop/turnEvents';
+import { CoreLoopEvent } from '@moonshot-ai/agent-core-v2/agent/loop/coreLoopEvent';
 import { TurnEnded, TurnPrompt } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import {
   ToolCallStarted,
@@ -95,10 +95,28 @@ class RatingClient {
         message: { role: 'user', content: [{ type: 'text', text: 'Please rate.' }], origin },
       }),
     );
-    bus.publish(new TurnStarted({ agentId: MAIN_AGENT_ID, turnId, origin }));
+    const message = {
+      role: 'user' as const,
+      content: [{ type: 'text' as const, text: 'Please rate.' }],
+      attributes: { origin },
+    };
+    bus.publish(new CoreLoopEvent({
+      agentId: MAIN_AGENT_ID,
+      event: { type: 'turn.started', turnId, trigger: 'normal', message },
+    }));
+    bus.publish(new CoreLoopEvent({
+      agentId: MAIN_AGENT_ID,
+      event: { type: 'step.started', turnId, step: 1, stepId: `step-${turnId}` },
+    }));
     during?.(bus);
-    await dispatcher.dispatch(new TurnEnded({
+    const ended = new TurnEnded({
       agentId: MAIN_AGENT_ID, turnId, reason: 'completed', requestId: 'trace-1',
+    });
+    await dispatcher.dispatch(ended);
+    bus.publish(new CoreLoopEvent({
+      agentId: MAIN_AGENT_ID,
+      event: { type: 'turn.ended', turnId, outcome: { type: 'done' }, requestId: 'trace-1' },
+      committed: ended,
     }));
   }
 

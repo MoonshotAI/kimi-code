@@ -4,7 +4,7 @@ import {
   resetKimiClientDeps,
   setKimiClientDeps, initClientApi, resetClientApi,
 } from '@moonshot-ai/app-client/client';
-import { createWorkspaceRig } from '@moonshot-ai/app-client/testing';
+import { createFakeKimiWebApi, createWorkspaceRig } from '@moonshot-ai/app-client/testing';
 import type { AppSession, SessionsPage } from '@moonshot-ai/app-core/api';
 import { sessionListStore, sessionsStore, setSessionListHooks } from '@moonshot-ai/app-client/stores';
 
@@ -73,7 +73,7 @@ function createState({ pages = [], pooled = [] }: SetupOptions = {}) {
   const restoreSessionMock = vi.fn().mockImplementation((id: string) =>
     Promise.resolve({ ...pooledSession(id), title: `title-${id}` }),
   );
-  initClientApi({
+  initClientApi(createFakeKimiWebApi({
     listSessions,
     archiveSession: archiveSessionMock,
     restoreSession: restoreSessionMock,
@@ -83,7 +83,7 @@ function createState({ pages = [], pooled = [] }: SetupOptions = {}) {
       health: () => ({ connected: false, open: false, stale: false }),
       close: vi.fn(),
     })),
-  } as never);
+  } as never));
 
   sessionsStore().setSessions([...pooled] as never);
   const rawState = {

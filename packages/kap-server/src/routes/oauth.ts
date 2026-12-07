@@ -9,7 +9,7 @@ import {
   oauthManagedWorkspacesResultSchema,
   oauthRegionResultSchema,
   oauthWorkspaceSwitchResponseSchema,
-} from '@moonshot-ai/agent-core-v2/app/auth/oauthProtocol';
+} from '@moonshot-ai/agent-core-v2/features/auth/oauthProtocol';
 import {
   isBusinessMembershipRevokedCode,
   KIMI_CODE_PROVIDER_NAME,
@@ -166,8 +166,10 @@ export function registerOAuthRoutes(
       tags: ['auth'],
     },    async (req, reply) => {
       const provider = req.body.provider ?? KIMI_CODE_PROVIDER_NAME;
+      const logoutOptions =
+        req.body.reason === 'revoked' ? { reason: 'revoked' as const } : undefined;
       if (provider !== KIMI_CODE_PROVIDER_NAME) {
-        const result = await core.accessor.get(IOAuthService).logout(req.body.provider);
+        const result = await core.accessor.get(IOAuthService).logout(req.body.provider, logoutOptions);
         requestLog(req)?.info({ provider: req.body.provider, action: 'logout' }, 'oauth logout');
         reply.send(okEnvelope(result, req.id));
         return;
@@ -177,7 +179,7 @@ export function registerOAuthRoutes(
           const status = remoteControl.status();
           if (status.state === 'on') {
             remoteControlDevices.clear();
-            const result = await core.accessor.get(IOAuthService).logout(req.body.provider);
+            const result = await core.accessor.get(IOAuthService).logout(req.body.provider, logoutOptions);
             remoteControlDevices.clear();
             requestLog(req)?.info({ provider, action: 'logout' }, 'oauth logout');
             reply.send(okEnvelope(result, req.id));
@@ -242,7 +244,7 @@ export function registerOAuthRoutes(
           };
           try {
             remoteControlDevices.clear();
-            const result = await core.accessor.get(IOAuthService).logout(req.body.provider);
+            const result = await core.accessor.get(IOAuthService).logout(req.body.provider, logoutOptions);
             remoteControlDevices.clear();
             await releaseGate();
             requestLog(req)?.info({ provider, action: 'logout' }, 'oauth logout');
