@@ -226,7 +226,7 @@ function writePreference<T>(pref: UiPreferenceBinding<T>, value: T): void {
 }
 
 uiPreferences.onChange((keys) => {
-  if (uiPreferences.mode !== 'server') return;
+  if (uiPreferences.mode !== 'server' || !uiPreferences.imported) return;
   const changed = new Set(keys);
   for (const pref of Object.values(PREF) as readonly UiPreferenceBinding<unknown>[]) {
     if (changed.has(pref.key)) writeLegacyPreference(pref, readPreference(pref));

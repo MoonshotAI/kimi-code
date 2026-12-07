@@ -1,7 +1,7 @@
 import { ref } from 'vue';
 import { defineStore } from 'pinia';
 import { v4 as randomUUID } from 'uuid';
-import { isDaemonApiError, isDaemonNetworkError, type AppUiPreferences } from '@moonshot-ai/app-core/api';
+import { isDaemonApiError, isDaemonNetworkError } from '@moonshot-ai/app-core/api';
 import { legacyUiPreferenceValues, uiPreferences, type UiPreferencesMode } from '@moonshot-ai/app-core/lib';
 import { getClientApi } from '../client/api';
 import type { OperationFailureReporter } from '../contracts';
@@ -44,24 +44,28 @@ export const useUiPreferencesStore = defineStore('kimi.uiPreferences', () => {
   });
   uiPreferences.onQueued(() => scheduleFlush());
 
-  async function fetchSnapshot(): Promise<AppUiPreferences> {
+  async function loadSnapshot(): Promise<void> {
     const api = getClientApi();
     const snapshot = await api.getUiPreferences();
-    if (uiPreferences.imported && snapshot.revision > 0) return snapshot;
+    if (uiPreferences.imported && snapshot.revision > 0) {
+      uiPreferences.applySnapshot(snapshot);
+      return;
+    }
     const legacy = legacyUiPreferenceValues();
     if (Object.keys(legacy).length === 0) {
       uiPreferences.markImported();
-      return snapshot;
+      uiPreferences.applySnapshot(snapshot);
+      return;
     }
+    if (snapshot.revision > 0) uiPreferences.applySnapshot(snapshot);
     await api.importUiPreferences(legacy, clientId);
     uiPreferences.markImported();
-    return api.getUiPreferences();
+    uiPreferences.applySnapshot(await api.getUiPreferences());
   }
 
   async function load(): Promise<void> {
     try {
-      const snapshot = await fetchSnapshot();
-      uiPreferences.applySnapshot(snapshot);
+      await loadSnapshot();
       for (const event of buffered) uiPreferences.applyEvent(event.revision, event.changed);
     } catch (error) {
       if (isNotFound(error)) uiPreferences.fallBackToLocal();

@@ -31,6 +31,7 @@ const PINNED = UI_PREFERENCE_KEYS.sidebarPinnedSessions;
 
 function serverMode(values: Record<string, unknown> = {}, revision = 1): void {
   uiPreferences.bind(SERVER);
+  uiPreferences.markImported();
   uiPreferences.applySnapshot({ revision, values });
 }
 

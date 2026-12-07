@@ -48,6 +48,23 @@ function fakeServer(initial: Record<string, unknown> = {}) {
   return { api, state };
 }
 
+const heldImports: (() => void)[] = [];
+
+function holdImport(api: ReturnType<typeof fakeServer>['api']): { finishImport: () => void } {
+  let finishImport: () => void = () => {};
+  const held = new Promise<void>((resolve) => {
+    finishImport = resolve;
+  });
+  heldImports.push(finishImport);
+  const importNow = api.importUiPreferences.getMockImplementation();
+  if (importNow === undefined) throw new Error('the fake server has no import to hold');
+  api.importUiPreferences.mockImplementationOnce(async (incoming) => {
+    await held;
+    return importNow(incoming);
+  });
+  return { finishImport };
+}
+
 const unreachable = (): DaemonNetworkError =>
   new DaemonNetworkError({
     message: 'offline',
@@ -65,7 +82,9 @@ beforeEach(() => {
   uiPreferences.bind(SERVER);
 });
 
-afterEach(() => {
+afterEach(async () => {
+  for (const finishImport of heldImports.splice(0)) finishImport();
+  await uiPreferencesStore().refresh();
   vi.useRealTimers();
   resetClientApi();
 });
@@ -85,6 +104,54 @@ describe('UI preferences store', () => {
     expect(uiPreferencesStore().mode).toBe('server');
     expect(sessions.pinnedSessionIds).toEqual(['from-desktop']);
     expect(loadSidebarViewMode()).toBe('flat');
+  });
+
+  it('shows the server values while it imports what this browser kept locally', async () => {
+    localStorage.setItem(STORAGE_KEYS.workspaceOrder, JSON.stringify(['w1']));
+    const { api, state } = fakeServer({ [PINNED]: ['from-another-port'] });
+    state.revision = 6;
+    const { finishImport } = holdImport(api);
+    const sessions = sessionsStore();
+
+    const loading = uiPreferencesStore().refresh();
+    await vi.waitFor(() => expect(api.importUiPreferences).toHaveBeenCalledTimes(1));
+
+    expect(sessions.pinnedSessionIds).toEqual(['from-another-port']);
+    finishImport();
+    await loading;
+    expect(sessions.pinnedSessionIds).toEqual(['from-another-port']);
+  });
+
+  it('keeps a session pinned while what this browser kept locally is still being imported', async () => {
+    localStorage.setItem(STORAGE_KEYS.workspaceOrder, JSON.stringify(['w1']));
+    const { api, state } = fakeServer({ [PINNED]: ['from-another-port'] });
+    state.revision = 6;
+    const { finishImport } = holdImport(api);
+    const sessions = sessionsStore();
+
+    const loading = uiPreferencesStore().refresh();
+    await vi.waitFor(() => expect(api.importUiPreferences).toHaveBeenCalledTimes(1));
+    sessions.setPinnedSessionIds([...sessions.pinnedSessionIds, 'pinned-meanwhile']);
+    finishImport();
+    await loading;
+
+    await vi.waitFor(() => expect(state.values[PINNED]).toEqual(['from-another-port', 'pinned-meanwhile']));
+    expect(sessions.pinnedSessionIds).toEqual(['from-another-port', 'pinned-meanwhile']);
+  });
+
+  it('imports what this browser kept locally again after a failed import', async () => {
+    localStorage.setItem(STORAGE_KEYS.pinnedSessions, JSON.stringify(['kept-locally']));
+    const { api, state } = fakeServer({ [UI_PREFERENCE_KEYS.sidebarWorkspaceOrder]: ['w1'] });
+    state.revision = 6;
+    api.importUiPreferences.mockRejectedValueOnce(unreachable());
+
+    await uiPreferencesStore().refresh();
+    await uiPreferencesStore().refresh();
+
+    expect(api.importUiPreferences).toHaveBeenCalledTimes(2);
+    expect(api.importUiPreferences.mock.calls[1]?.[0]).toEqual({ [PINNED]: ['kept-locally'] });
+    expect(state.values[PINNED]).toEqual(['kept-locally']);
+    expect(sessionsStore().pinnedSessionIds).toEqual(['kept-locally']);
   });
 
   it('updates pinned sessions when another client pins one', async () => {
