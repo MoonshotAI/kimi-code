@@ -1,7 +1,7 @@
 import { resolveEndpoint } from '#/llm/endpoint';
 import { isAbortError, toLlmErrorMessage, toLlmSyntaxErrorMessage } from '#/llm/protocol/errors';
 import type { DecodeSink, LlmModule, ProtocolReply } from '#/llm/protocol/protocol';
-import type { LlmRequest } from '#/llm/request';
+import { passthroughKey, type LlmRequest } from '#/llm/request';
 import type {
   LlmDeltaEvent,
   LlmErrorMessage,
@@ -34,6 +34,7 @@ function moduleOf(request: LlmRequest): LlmModule {
     profile: request.profile ?? {},
     content: request.content,
     options: request.protocol.options,
+    passthroughKey: passthroughKey(request.model.spec, request.endpoint),
   };
 }
 
