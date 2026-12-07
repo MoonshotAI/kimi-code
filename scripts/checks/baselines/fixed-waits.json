@@ -152,7 +152,7 @@
     "packages/core/test/store/append-log.test.ts": 1,
     "packages/kap-server/test/boot.test.ts": 1,
     "packages/kap-server/test/config.test.ts": 2,
-    "packages/kap-server/test/hosts.test.ts": 2,
+    "packages/kap-server/test/hosts.test.ts": 1,
     "packages/kap-server/test/instanceRegistry.test.ts": 1,
     "packages/kap-server/test/mcp.test.ts": 1,
     "packages/kap-server/test/prompts.test.ts": 1,
