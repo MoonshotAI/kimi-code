@@ -24,6 +24,7 @@ import {
   until,
 } from '@moonshot-ai/testkit/fixtures';
 import { fakeModelConfig, historyFeatures, startFakeModel, type FakeModel, type FakeProviderOptions } from '@moonshot-ai/testkit/model';
+import { startKimiServices, type KimiServices } from '@moonshot-ai/testkit/services';
 import { expect, test as base, type TestInfo } from '@playwright/test';
 
 import { startAcp } from '../surfaces/acp';
@@ -88,13 +89,14 @@ export interface ScenarioGit {
 }
 
 export interface ScenarioOptions {
-  readonly workspace?: Readonly<Record<string, string>>;
+  readonly workspace?: Readonly<Record<string, string | Uint8Array>>;
   readonly homeFiles?: Readonly<Record<string, string>>;
   readonly git?: ScenarioGit;
   readonly clock?: string;
   readonly provider?: ScenarioProvider;
   readonly config?: KimiConfig;
   readonly mcp?: Readonly<Record<string, ScenarioMcpServer>>;
+  readonly kimiAccount?: true;
   readonly workspaceTrust?: SurfaceLaunch['workspaceTrust'];
   readonly except?: Readonly<Partial<Record<Surface, string>>>;
   readonly onlyOn?: readonly Surface[];
@@ -115,6 +117,7 @@ export interface Workspace {
 export interface ScenarioContext<S extends Surface> {
   readonly product: ProductOn<S>;
   readonly model: FakeModel;
+  readonly kimi: KimiServices;
   readonly workspace: Workspace;
   readonly mcp: (name: string) => McpServerHandle;
   readonly clock: (time: string) => Promise<void>;
@@ -126,6 +129,7 @@ export type ScenarioBody<S extends Surface> = (context: ScenarioContext<S>) => P
 interface RunningContext {
   readonly product: Actions;
   readonly model: FakeModel;
+  readonly kimi: KimiServices;
   readonly workspace: Workspace;
   readonly mcp: (name: string) => McpServerHandle;
   readonly clock: (time: string) => Promise<void>;
@@ -155,9 +159,11 @@ type FramePolicy = 'every-step' | 'on-failure';
 
 type CaseKind = 'scenario' | 'self-test';
 
-const REBUILDS: ReadonlySet<Verb> = new Set<Verb>(['restart', 'restartDuringTurn', 'reopenOnAnotherPort', 'reload', 'reloadPage', 'openSession', 'fork']);
+const REBUILDS: ReadonlySet<Verb> = new Set<Verb>(['restart', 'restartDuringTurn', 'reopenOnAnotherPort', 'reload', 'reloadPage', 'startServer', 'openSession', 'fork']);
 
 const SELF_TEST_KINDS = ['positive', 'negative'] as const;
+const SIGNED_IN_TOKEN = 'e2e-signed-in-token';
+const GOAL_SUBCOMMANDS: ReadonlySet<string> = new Set(['status', 'next', 'replace', 'pause', 'resume', 'cancel', '--']);
 const SELF_TEST_DIRECTORY = fileURLToPath(new URL('../self-test/', import.meta.url));
 
 function startSurface(surface: Surface, launch: SurfaceLaunch): Promise<SurfaceDriver<Surface>> {
@@ -194,7 +200,7 @@ function workspaceKey(path: string): string {
   return normalized.split(sep).join('/');
 }
 
-async function seedFiles(root: string, files: Readonly<Record<string, string>>): Promise<void> {
+async function seedFiles(root: string, files: Readonly<Record<string, string | Uint8Array>>): Promise<void> {
   for (const [path, content] of Object.entries(files)) {
     const target = join(root, workspaceKey(path));
     await mkdir(dirname(target), { recursive: true });
@@ -211,9 +217,16 @@ async function readIfPresent(path: string): Promise<string | undefined> {
   }
 }
 
-function promptCheck(verb: 'send' | 'queue' | 'steer' | 'openSession' | 'btw'): (text: string) => void {
+function promptCheck(verb: 'send' | 'mention' | 'attach' | 'queue' | 'steer' | 'openSession' | 'btw' | 'startGoal'): (text: string) => void {
   return (text) => {
-    if (!/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u.test(text) || text !== text.trim()) {
+    const lines = text.split('\n');
+    if (verb === 'send' && lines.length > 1) {
+      if (text !== text.trim() || lines.some((line) => !/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]*$/u.test(line) || line !== line.trimEnd())) {
+        throw new Error(
+          `send() takes printable text without surrounding spaces; its lines are joined by "\\n", may be blank or indented, and end without spaces. Got ${JSON.stringify(text)}`,
+        );
+      }
+    } else if (!/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u.test(text) || text !== text.trim()) {
       throw new Error(`${verb}() takes one line of printable text without surrounding spaces, got ${JSON.stringify(text)}`);
     }
     if (text.endsWith('\\')) {
@@ -289,6 +302,22 @@ function assertApprovalExpectation(expectation: ApprovalExpectation): void {
   }
 }
 
+function assertObjective(objective: string): void {
+  promptCheck('startGoal')(objective);
+  const first = objective.split(/\s+/)[0] ?? '';
+  if (GOAL_SUBCOMMANDS.has(first)) {
+    throw new Error(`startGoal() cannot take an objective that starts with ${JSON.stringify(first)}: the terminal UI reads /goal ${first} as a subcommand. Got ${JSON.stringify(objective)}`);
+  }
+}
+
+function workspaceFileCheck(verb: 'mention' | 'attach'): (path: string) => void {
+  return (path) => {
+    if (!/^[!-~]+$/.test(path) || workspaceKey(path) !== path || path.endsWith('/')) {
+      throw new Error(`${verb}() takes a file as a normalized path relative to the workspace, without spaces, like "src/app.ts", got ${JSON.stringify(path)}`);
+    }
+  };
+}
+
 function assertWorkspaceDirectory(path: string): void {
   if (!/^[!-~]+$/.test(path) || workspaceKey(path) !== path) {
     throw new Error(`addDir() takes a directory as a normalized path relative to the workspace, without spaces, like "docs", got ${JSON.stringify(path)}`);
@@ -300,6 +329,14 @@ function assertWorkspaceDirectory(path: string): void {
 
 const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => void } = {
   send: promptCheck('send'),
+  mention: (path, text) => {
+    workspaceFileCheck('mention')(path);
+    promptCheck('mention')(text);
+  },
+  attach: (path, text) => {
+    workspaceFileCheck('attach')(path);
+    promptCheck('attach')(text);
+  },
   queue: promptCheck('queue'),
   steer: promptCheck('steer'),
   expectTool: assertToolExpectation,
@@ -318,6 +355,7 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
     promptCheck('btw')(question);
     lineCheck('btw')(reply);
   },
+  startGoal: assertObjective,
 };
 
 
@@ -347,6 +385,7 @@ class ScenarioSession {
   private readonly declared = new Map<string, string | undefined>();
   private home: TestHome | undefined;
   private model: FakeModel | undefined;
+  private kimi: KimiServices | undefined;
   private readonly mcpServers = new Map<string, FakeMcpHttpServer>();
   private readonly editorMcpServers: EditorMcpServer[] = [];
   private driver: SurfaceDriver<Surface> | undefined;
@@ -391,6 +430,8 @@ class ScenarioSession {
     this.gitWorkspace = options.git !== undefined;
     const model = await startFakeModel({ requirePromptCacheKey: true });
     this.model = model;
+    const kimi = options.kimiAccount === true ? await startKimiServices({ accessToken: SIGNED_IN_TOKEN }) : undefined;
+    this.kimi = kimi;
     let config = mergeKimiConfig(fakeModelConfig(model, options.provider), options.config ?? {});
     await writeKimiConfig(home.dataDir, config);
     await this.startMcpServers(home, options.mcp);
@@ -404,6 +445,10 @@ class ScenarioSession {
     return {
       product: this.userActions(),
       model,
+      get kimi(): KimiServices {
+        if (kimi === undefined) throw new Error('kimi is the fake Kimi account the product signs in to; give the scenario the kimiAccount option to start it.');
+        return kimi;
+      },
       workspace: this.workspace(home.workspace),
       mcp: (name) => this.mcpServer(name),
       clock: (time) =>
@@ -479,6 +524,7 @@ class ScenarioSession {
     } finally {
       await this.driver?.kill();
       await model?.close();
+      await this.kimi?.close();
       for (const server of this.mcpServers.values()) await server.close();
       if (clean) await home.remove();
       else testInfo.annotations.push({ type: 'test home', description: home.root });
@@ -540,7 +586,7 @@ class ScenarioSession {
     const method: unknown = Reflect.get(driver, verb);
     if (typeof method !== 'function') throw new Error(`The ${this.surface} driver does not implement ${verb}().`);
     await Reflect.apply(method, driver, args);
-    if (verb === 'send' || verb === 'queue' || verb === 'steer' || verb === 'submit') {
+    if (verb === 'send' || verb === 'queue' || verb === 'steer' || verb === 'submit' || verb === 'startGoal') {
       const prompt = String(args[0]);
       this.conversation.title ??= prompt;
       this.conversation.lastPrompt = prompt;
@@ -573,9 +619,10 @@ class ScenarioSession {
     }
   }
 
-  private launchOptions(): Pick<SurfaceLaunch, 'variant' | 'editorMcpServers'> {
+  private launchOptions(): Pick<SurfaceLaunch, 'variant' | 'editorMcpServers' | 'kimiAccount'> {
     return {
       ...(this.variant === undefined ? {} : { variant: this.variant }),
+      ...(this.kimi === undefined ? {} : { kimiAccount: { baseUrl: this.kimi.baseUrl, oauthHost: this.kimi.origin } }),
       ...(this.editorMcpServers.length === 0 ? {} : { editorMcpServers: this.editorMcpServers }),
     };
   }
@@ -723,6 +770,11 @@ class ScenarioSession {
       model.verify();
     } catch (error) {
       problems.push(`The fake model reported problems:\n${problemOf(error)}`);
+    }
+    try {
+      this.kimi?.verify();
+    } catch (error) {
+      problems.push(`The fake Kimi services reported problems:\n${problemOf(error)}`);
     }
     const keys = [...new Set(model.promptCache().filter((entry) => entry.role === 'main' && !entry.rejected).map((entry) => entry.cacheKey))];
     if (keys.length > this.conversations.length) {

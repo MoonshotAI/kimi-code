@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Event } from '#/_base/event';
 import { InstantiationService } from '#/_base/di/instantiationService';
@@ -44,7 +44,6 @@ import type { IProjectAgentProfileLoader } from '#/project/projectAgentProfileLo
 import type { IProjectSkillCatalog } from '#/features/skill/project/projectSkillCatalog';
 
 beforeEach(() => { vi.stubEnv('KIMI_CODE_WATCH', 'false'); });
-afterEach(() => { vi.unstubAllEnvs(); });
 
 function deferred(): { readonly promise: Promise<void>; resolve(): void; reject(error: Error): void } {
   let resolve!: () => void;

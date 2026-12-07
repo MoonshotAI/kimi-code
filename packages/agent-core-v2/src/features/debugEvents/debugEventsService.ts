@@ -3,7 +3,7 @@ import type { InstantiationService } from '#/_base/di/instantiationService';
 import type { LedgerEntryInfo } from '#/_base/lifecycle/ledger';
 import { IEventService } from '#/app/event/event';
 import { IEventBus } from '#/app/event/eventBus';
-import { walkScopeContainers } from '#/debug/scopeTree';
+import { walkScopeContainers } from '#/features/debug/scopeTree';
 
 import {
   IDebugEventsService,

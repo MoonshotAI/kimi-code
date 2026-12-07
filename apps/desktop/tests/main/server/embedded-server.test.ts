@@ -117,7 +117,6 @@ describe('startDesktopServer', () => {
     createDesktopBrowserHostMock.mockReset().mockReturnValue(browserHost);
     testEndpointCloseMock.mockReset().mockResolvedValue(undefined);
     startBrowserTestEndpointMock.mockReset().mockResolvedValue({ url: 'http://127.0.0.1:60001/run', close: testEndpointCloseMock });
-    vi.unstubAllEnvs();
     startServerMock.mockReset();
     resolveWindowsBashEnvMock.mockReset().mockResolvedValue(undefined);
     installProxyMock.mockReset();

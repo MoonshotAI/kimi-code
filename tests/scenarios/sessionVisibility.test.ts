@@ -217,6 +217,7 @@ async function readHiddenCliStatus(
   return data.has_hidden_cli_sessions;
 }
 
+
 function idsOf(seeded: readonly SeededSession[], kinds: readonly SeedKind[]): string[] {
   return seeded.filter((s) => kinds.includes(s.kind)).map((s) => s.id).toSorted();
 }

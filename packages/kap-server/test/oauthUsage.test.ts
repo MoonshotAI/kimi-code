@@ -16,7 +16,7 @@ import {
   type ManagedUserInfoResult,
   type OAuthManagedWorkspacesResult,
   type OAuthWorkspaceSwitchResponse,
-} from '@moonshot-ai/agent-core-v2/app/auth/oauthProtocol';
+} from '@moonshot-ai/agent-core-v2/features/auth/oauthProtocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { type RunningServer, startServer } from '../src/start';

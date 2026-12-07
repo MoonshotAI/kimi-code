@@ -7,7 +7,7 @@ import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices, type TestInstantiationService } from '#/_base/di/test';
 import { Emitter } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
-import { IOAuthService, type OAuthIdentityChange } from '#/app/auth/auth';
+import { IOAuthService, type OAuthIdentityChange } from '#/features/auth/auth';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import {
   BUSINESS_SYSTEM_PROMPT_CONFIG_NAME,
@@ -16,8 +16,8 @@ import {
 } from '#/app/businessSystemPrompt/businessSystemPrompt';
 import { BusinessSystemPromptService } from '#/app/businessSystemPrompt/businessSystemPromptService';
 import { IConfigService } from '#/app/config/config';
-import type { ProviderConfig } from '#/provider-catalog/provider/provider';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import type { ProviderConfig } from '#/features/providerCatalog/catalog/provider/provider';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 const BASE_URL = 'https://coding.example.test/coding/v1';
 const OAUTH_HOST = 'https://oauth.example.test';
@@ -193,7 +193,6 @@ describe('BusinessSystemPromptService', () => {
 
   afterEach(() => {
     disposables.dispose();
-    vi.unstubAllGlobals();
   });
 
   function createService(): BusinessSystemPromptService {

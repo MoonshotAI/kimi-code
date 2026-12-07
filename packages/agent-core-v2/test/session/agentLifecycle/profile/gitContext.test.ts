@@ -282,7 +282,6 @@ describe('collectGitContext', () => {
     vi.stubEnv('GIT_OPTIONAL_LOCKS', undefined);
     const repo = mkdtempSync(join(tmpdir(), 'git-context-'));
     onTestFinished(() => {
-      vi.unstubAllEnvs();
       rmSync(repo, { recursive: true, force: true });
     });
     const git = (...args: string[]): void => {

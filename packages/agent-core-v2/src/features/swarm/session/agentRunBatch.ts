@@ -1,4 +1,4 @@
-import { isProviderRateLimitError } from '#/provider-catalog/errors';
+import { isProviderRateLimitError } from '#/features/providerCatalog/catalog/errors';
 import { type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import * as retry from 'retry';
 

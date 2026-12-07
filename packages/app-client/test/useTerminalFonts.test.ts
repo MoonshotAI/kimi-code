@@ -12,7 +12,6 @@ afterEach(() => {
   lifecycle.unmounted.forEach((fn) => fn());
   lifecycle.mounted.length = 0;
   lifecycle.unmounted.length = 0;
-  vi.unstubAllGlobals();
 });
 
 describe('useTerminalFonts', () => {

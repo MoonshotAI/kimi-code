@@ -2,7 +2,7 @@ import { stripVTControlCharacters } from 'node:util';
 
 import { visibleWidth } from '@moonshot-ai/pi-tui';
 import chalk from 'chalk';
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { WelcomeComponent } from '#/tui/components/chrome/welcome';
 import { setRainbowDance, type RainbowDanceController } from '#/tui/easter-eggs/dance';
@@ -116,9 +116,6 @@ describe('WelcomeComponent', () => {
 
   it('adds a Worktree line under Directory only inside a worktree', () => {
     vi.stubEnv('HOME', '/Users/me');
-    onTestFinished(() => {
-      vi.unstubAllEnvs();
-    });
     const text = (state: AppState) =>
       new WelcomeComponent(state)
         .render(120)

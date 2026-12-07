@@ -170,7 +170,6 @@ exec "$TEST_NODE" "$TEST_TSX" "$TEST_SERVER"
       expect(args).not.toContain('BatchMode=yes');
     } finally {
       await session?.dispose();
-      vi.unstubAllEnvs();
       await rm(binDir, { recursive: true, force: true });
     }
   });
@@ -213,7 +212,6 @@ if (mode === 'timeout') {
   });
 
   afterEach(async () => {
-    vi.unstubAllEnvs();
     await rm(binDir, { recursive: true, force: true });
   });
 

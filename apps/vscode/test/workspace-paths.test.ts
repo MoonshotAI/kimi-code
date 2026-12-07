@@ -307,7 +307,7 @@ describe("Webview workspace paths (selected-directory containment)", () => {
       emptySelection(),
     );
 
-    expect(mention).toBe(`@${sibling}`);
+    expect(mention).toBe(`@"${sibling}"`);
   });
 
   it("builds an absolute editor mention when the file is outside the workspace root", async () => {
@@ -323,7 +323,7 @@ describe("Webview workspace paths (selected-directory containment)", () => {
       emptySelection(),
     );
 
-    expect(mention).toBe(`@${outside}`);
+    expect(mention).toBe(`@"${outside}"`);
   });
 
   it("quotes an absolute editor mention whose path contains spaces", async () => {

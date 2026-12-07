@@ -37,7 +37,6 @@ function session(overrides: Partial<AppSession> = {}): AppSession {
 
 afterEach(() => {
   resetKimiClientDeps();
-  vi.unstubAllGlobals();
 });
 
 describe('useKimiWebClient worktree session', () => {

@@ -10,7 +10,7 @@ import { HOST_API_LEVEL, startServer, type RunningServer } from '../src';
 import { authHeaders } from './helpers/auth';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 
-const HOST_CONTRACT = { apiLevel: 1, digest: '84fea6fb1b5ae38c0ad6ccb30e0a0e12b47ba99be987f864789c9eb25bbe2c6b' };
+const HOST_CONTRACT = { apiLevel: 1, digest: '6ea480bd2653006c037d62c72fff8ef6797350f94cf762a18591b01954542ed8' };
 
 const DEBUG_ROUTES = [
   'GET /api/v1/debug/channels',
@@ -64,7 +64,6 @@ describe('KAP API surface', () => {
   });
 
   afterAll(async () => {
-    vi.unstubAllEnvs();
     try {
       await server?.close();
     } finally {

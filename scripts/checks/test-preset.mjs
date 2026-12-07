@@ -11,7 +11,9 @@ const ROOT = resolve(import.meta.dirname, '../..');
 const ROOT_CONFIG = 'vitest.config.ts';
 const EXCEPTIONS_FILE = 'scripts/checks/test-preset.json';
 const CONFIG_FILE = /(?:^|\/)vitest(?:\.[\w-]+)?\.config\.[cm]?[jt]s$/;
-const PRESET_IMPORT = /import\s*\{[^}]*\buseIsolatedTestProcess\b[^}]*\}\s*from\s*['"](?:@moonshot-ai\/testkit\/vitest|#\/vitest\/index)['"]/;
+const PRESET_ENTRY = '@moonshot-ai/testkit/vitest/preset';
+const PRESET_IMPORT = /import\s*\{[^}]*\buseIsolatedTestProcess\b[^}]*\}\s*from\s*['"](?:@moonshot-ai\/testkit\/vitest\/preset|#\/vitest\/preset)['"]/;
+const FULL_ENTRY_IMPORT = /^\s*import\s+(?!type\s)[^'";]*?['"](?:@moonshot-ai\/testkit\/vitest|#\/vitest\/index)['"]/m;
 const PRESET_CALL = /^useIsolatedTestProcess\(/m;
 
 export function loadsPreset(text) {
@@ -27,13 +29,19 @@ export function presetProblems(projects, exceptions, readText) {
       const text = readText(file);
       return text !== undefined && loadsPreset(text);
     });
+    const fullEntry = project.setupFiles.filter((file) => FULL_ENTRY_IMPORT.test(readText(file) ?? ''));
+    if (fullEntry.length > 0) {
+      problems.add(
+        `${project.name} (${project.root}) imports the full @moonshot-ai/testkit/vitest entry in ${fullEntry.join(', ')}; a setup file runs before every test file, so import useIsolatedTestProcess from ${PRESET_ENTRY} (#/vitest/preset inside testkit) and leave the full entry, which also loads the KAP harness, the fake model and their dependencies, to the test files that use them`,
+      );
+    }
     if (loads && excepted) {
       problems.add(`${project.name} loads the preset now; remove its entry from ${EXCEPTIONS_FILE}`);
-    } else if (!loads && !excepted) {
+    } else if (!loads && !excepted && fullEntry.length === 0) {
       problems.add(
         project.setupFiles.length === 0
           ? `${project.name} (${project.root}) has no setupFiles, so nothing calls useIsolatedTestProcess()`
-          : `${project.name} (${project.root}) has setupFiles ${project.setupFiles.join(', ')}, but none of them imports useIsolatedTestProcess from @moonshot-ai/testkit/vitest and calls it`,
+          : `${project.name} (${project.root}) has setupFiles ${project.setupFiles.join(', ')}, but none of them imports useIsolatedTestProcess from ${PRESET_ENTRY} and calls it`,
       );
     }
   }

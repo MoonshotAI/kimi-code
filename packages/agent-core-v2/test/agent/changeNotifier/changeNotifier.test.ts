@@ -643,7 +643,7 @@ describe('notifyAgentsMdChanges in a real turn', () => {
           .map((request) => request.remindersSinceReply.filter((reminder) => reminder.includes('AGENTS.md')));
         expect(first).toEqual([]);
         expect(second).toEqual([
-          expect.stringMatching(/^The AGENTS\.md instruction file\(s\) below changed on disk after they were injected into the system prompt:\n- \S*\/AGENTS\.md\n/),
+          expect.stringMatching(/^The AGENTS\.md instruction file\(s\) below changed on disk after they were injected into the system prompt:\n- [^\n]*\/AGENTS\.md\n/),
         ]);
       });
     });

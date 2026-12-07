@@ -35,14 +35,14 @@ import {
 } from '#/app/telemetry/telemetry';
 import { TelemetryService } from '#/app/telemetry/telemetryService';
 import { ISkillDiscovery } from '#/features/skill/catalog/skillDiscovery';
-import { type ProviderConfig } from '#/provider-catalog/provider/provider';
+import { type ProviderConfig } from '#/features/providerCatalog/catalog/provider/provider';
 import type { McpOAuthService } from '#/mcpCore/oauth/service';
 
 import { stubLog } from '../../_base/log/stubs';
 import { stubBootstrap } from '../bootstrap/stubs';
 import { stubManagedPolicyService } from '../managedPolicy/stubs';
 import { stubProviderService } from '../provider/stubs';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 vi.mock('#/app/plugin/store', async (importOriginal) => {
   const actual = await importOriginal<typeof import('#/app/plugin/store')>();
@@ -188,7 +188,6 @@ describe('PluginService (plugin boundary)', () => {
   });
 
   afterEach(async () => {
-    vi.unstubAllGlobals();
     vi.restoreAllMocks();
     while (createdDirs.length > 0) {
       const dir = createdDirs.pop();

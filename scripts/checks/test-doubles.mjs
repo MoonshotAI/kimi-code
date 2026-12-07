@@ -55,24 +55,12 @@ export const PROXY_CLIENT_PROTOCOL_TESTS = new Map([
 ]);
 
 export const MODEL_CATALOG_CLIENT_PROTOCOL_TESTS = new Map([
-  ['packages/agent-core-v2/test/app/kosongConfig/', 'the models.dev upstream and registry import clients test their own fetching, caching and parsing'],
+  ['packages/agent-core-v2/test/features/providerCatalog/config/', 'the models.dev upstream and registry import clients test their own fetching, caching and parsing'],
 ]);
 
 const isListed = (listed, file) => [...listed.keys()].some((prefix) => file.startsWith(prefix));
 
 export const LEGACY_DOUBLES = [
-  {
-    id: 'engine-mock-response',
-    instead: 'build the agent with testkitAgentFixtures() from the agent-core-v2 harness and script replies with model.script(...)',
-    applies: () => true,
-    count: (text) => occurrences(text, /\bmockNext(?:Provider)?Response\(/g),
-  },
-  {
-    id: 'engine-mock-provider',
-    instead: 'build the agent with testkitAgentFixtures() and script replies with model.script(...); a reply chosen from the request becomes a testkit step function. A unit test of the loop core that only needs a requester may keep createMockProviderRequester',
-    applies: () => true,
-    count: (text) => occurrences(text, /(?<![\w.$])(?:createMockProvider|withMockProvider|fetchBackedProvider|createScriptedGenerate)\(/g),
-  },
   {
     id: 'desktop-stub-model',
     instead: 'write the journey in tests/e2e (see tests/e2e/AGENTS.md); apps/desktop/e2e only changes to migrate or delete journeys',

@@ -199,14 +199,10 @@ describe('command launcher environment', () => {
 
   it('drops host secrets from the resolved command launcher env', () => {
     vi.stubEnv('REMOTE_EXEC_TEST_LLM_KEY', 'secret');
-    try {
-      const resolved = resolveLauncher({ type: 'command', program: process.execPath });
-      expect(resolved.env?.['REMOTE_EXEC_TEST_LLM_KEY']).toBeUndefined();
-      expect(resolved.env?.['PATH']).toBe(process.env['PATH']);
-      expect(resolved.env?.['HOME']).toBe(process.env['HOME']);
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    const resolved = resolveLauncher({ type: 'command', program: process.execPath });
+    expect(resolved.env?.['REMOTE_EXEC_TEST_LLM_KEY']).toBeUndefined();
+    expect(resolved.env?.['PATH']).toBe(process.env['PATH']);
+    expect(resolved.env?.['HOME']).toBe(process.env['HOME']);
   });
 });
 
@@ -291,7 +287,6 @@ describe('command program PATH resolution', () => {
       expect(() => resolveProgramPath(program, { cwd: sandbox.toUpperCase(), pathEnv: pathDir })).toThrow(/refusing cwd match/);
     } finally {
       Object.defineProperty(process, 'platform', descriptor);
-      vi.unstubAllEnvs();
     }
   });
 

@@ -21,6 +21,8 @@ export function makeHookRunner(
     pluginHooks?: readonly HookDef[];
     managedPluginHooks?: readonly HookDef[];
     managedPolicy?: IManagedPolicyService;
+    config?: Partial<IConfigService>;
+    plugins?: Partial<IPluginService>;
     onTriggered?: (event: string, target: string, count: number) => void;
     onResolved?: (
       event: string,
@@ -35,13 +37,16 @@ export function makeHookRunner(
     {
       _serviceBrand: undefined,
       ready: Promise.resolve(),
+      onDidSectionChange: Event.None,
       get: (section: string) => (section === HOOKS_SECTION ? hooks : undefined),
+      ...options.config,
     } as unknown as IConfigService,
     {
       _serviceBrand: undefined,
       enabledHooks: async () => options.pluginHooks ?? [],
       enabledManagedHooks: async () => options.managedPluginHooks ?? [],
       onDidReload: Event.None as IPluginService['onDidReload'],
+      ...options.plugins,
     } as unknown as IPluginService,
     {
       _serviceBrand: undefined,

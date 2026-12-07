@@ -95,7 +95,6 @@ afterEach(() => {
   app?.unmount();
   app = undefined;
   host.remove();
-  vi.unstubAllGlobals();
   resetClientApi();
 });
 

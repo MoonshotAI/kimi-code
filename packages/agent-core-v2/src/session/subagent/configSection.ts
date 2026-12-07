@@ -10,16 +10,16 @@ import {
   type IConfigService,
 } from '#/app/config/config';
 import { registerConfigSection } from '#/app/config/configSectionContributions';
-import { THINKING_SECTION } from '#/app/kosongConfig/configSection';
-import type { Model } from '#/provider-catalog/model/catalog';
+import { THINKING_SECTION } from '#/features/providerCatalog/config/configSection';
+import type { Model } from '#/features/providerCatalog/catalog/model/catalog';
 import {
   declaredDefaultEffortForModel,
   modelSupportsThinking,
   modelSupportsThinkingEffort,
   normalizeRequestedThinkingEffort,
 } from '@moonshot-ai/core/llm/thinking';
-import type { ThinkingConfig } from '#/provider-catalog/model/thinking';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import type { ThinkingConfig } from '#/features/providerCatalog/catalog/model/thinking';
+import type { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 export const SUBAGENT_SECTION = 'subagent';
 export const SECONDARY_MODEL_SECTION = 'secondaryModel';

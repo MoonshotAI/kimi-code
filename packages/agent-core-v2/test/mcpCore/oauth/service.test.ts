@@ -149,6 +149,7 @@ async function startHangingServer(): Promise<{ readonly url: string; readonly co
           }
           resolve();
         });
+        httpServer.closeAllConnections();
       }),
   );
   const port = (httpServer.address() as HttpAddress).port;

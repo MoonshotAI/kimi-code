@@ -1,4 +1,4 @@
-import { PERMISSION_MODE_NAMES, waitOutcome, wantedChanges, wantedOutput, type Actions, type ApprovalExpectation, type SessionBadge, type WaitOutcome, type TaskStatus, type ToolExpectation, type ToolStatus, type Verb } from './verbs';
+import { PERMISSION_MODE_NAMES, waitOutcome, wantedChanges, wantedOutput, type Actions, type ApprovalExpectation, type GoalAction, type GoalState, type SessionBadge, type WaitOutcome, type TaskStatus, type ToolExpectation, type ToolStatus, type Verb } from './verbs';
 
 const LONGEST_QUOTE = 60;
 
@@ -12,6 +12,15 @@ export const TOOL_STATUS_WORDS: Readonly<Record<ToolStatus, string>> = {
 const WAIT_OUTCOME_WORDS: { readonly [O in WaitOutcome]: string } = { finished: '等到了一个任务结束', interrupted: '被新输入打断', 'timed out': '超时' };
 
 const SESSION_BADGE_WORDS: { readonly [B in SessionBadge]: string } = { unread: '标着未读', approval: '标着待审批', question: '标着待回答', none: '没有任何标记' };
+
+const GOAL_ACTION_STEPS: { readonly [A in GoalAction]: string } = { pause: '用户暂停目标', resume: '用户恢复目标', cancel: '用户取消目标并确认' };
+
+const GOAL_STATE_STEPS: { readonly [S in GoalState]: string } = {
+  active: '检查目标在进行中',
+  paused: '检查目标已暂停',
+  blocked: '检查目标被卡住',
+  none: '检查没有目标',
+};
 
 const TASK_STATUS_WORDS: { readonly [S in TaskStatus]: string } = { running: '正在跑', done: '已完成', failed: '失败了', stopped: '已停止' };
 
@@ -37,6 +46,8 @@ function toolCheck(expectation: ToolExpectation): string {
 
 export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Actions[Name]>) => string } = {
   send: (text) => `用户发送${quote(text)}`,
+  attach: (path, text) => `用户在输入框里用「Add → Files」附上${quote(path)}，接着写${quote(text)}发送`,
+  mention: (path, text) => `用户在输入框里用 @ 提到${quote(path)}，接着写${quote(text)}发送`,
   queue: (text) => `用户趁回合还在进行，把${quote(text)}排进队列`,
   steer: (text) => `用户趁回合还在进行，插话${quote(text)}`,
   steerQueued: () => '用户把排队的那条消息改成插进当前回合（Ctrl+S）',
@@ -95,6 +106,17 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   setBrowserControl: (state) => (state === 'off' ? '用户在设置里关掉「让 agent 控制内置浏览器」' : '用户在设置里打开「让 agent 控制内置浏览器」'),
   setPlanMode: (state) => (state === 'on' ? '用户打开计划模式' : '用户关掉计划模式'),
   btw: (question, reply) => `用户用 /btw 问旁路问题${quote(question)}，看到旁路回答${quote(reply)}后回到主对话`,
+  startGoal: (objective) => `用户开始一个目标${quote(objective)}`,
+  controlGoal: (action) => GOAL_ACTION_STEPS[action],
+  expectGoal: (state) => GOAL_STATE_STEPS[state],
+  addProvider: (provider) => `用户在设置里添加 OpenAI 兼容的自定义服务商${quote(provider.name)}`,
+  deleteProvider: (name) => `用户在设置里删除服务商${quote(name)}`,
+  sendWithoutModel: (text) => `用户发送${quote(text)}，产品先要求选择模型、什么也没发`,
+  stopServer: () => '用户在终端里按 Ctrl+C 停掉 kimi web，页面开着不关',
+  startServer: () => '用户在终端里用同一个端口重新启动 kimi web，页面不刷新，自己连回来',
+  sendWithoutServer: (text) => `用户发送${quote(text)}，提示连不上服务，消息没有发出、文字回到输入框`,
+  signIn: () => '用户从账号菜单登录 Kimi 账号，在产品打开的授权页里同意',
+  sendFeedback: (text, options) => `用户用 /feedback 提交反馈${quote(text)}，${options?.conversation === true ? '勾选附上这段对话' : '不附对话'}`,
 };
 
 export const DISK_TITLES = {

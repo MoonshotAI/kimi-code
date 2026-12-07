@@ -150,7 +150,6 @@ afterEach(() => {
   app = null;
   host.remove();
   vi.restoreAllMocks();
-  vi.unstubAllGlobals();
 });
 
 async function mountMarkdown(text: string): Promise<HTMLElement> {

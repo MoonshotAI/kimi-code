@@ -100,6 +100,9 @@ entries:
       - kind: engine
         test: packages/agent-core-v2/test/wire/resume.test.ts
         case: carries every kind of tool result exactly as the live session sent it
+      - kind: engine
+        test: packages/agent-core-v2/test/integration/conversation/randomSequences/grammar.ts
+        case: RestartCommand
 
   - id: A10
     operation: Fork the session with /fork, then go back to the source session and continue it
@@ -261,12 +264,24 @@ entries:
   - id: C8
     operation: Send an image or a video with a prompt, or let the model read a media file, then continue the conversation
     promise: keeps
-    gap: No scenario sends media yet. Needs an attachment action and a fake model that takes image parts; check the history across a restart, a failed upload the product retries, and a switch to a model without image input and back.
+    coverage:
+      - kind: engine
+        test: packages/agent-core-v2/test/integration/conversation/randomSequences/grammar.ts
+        case: prompt with an image
+    gap: No scenario sends media yet; it needs an attachment action. The engine's random sequences send images with prompts, across restarts too, but no test sends a video, lets the model read a media file, retries a failed upload or switches to a model without image input and back.
 
   - id: C9
     operation: An SDK client registers or removes its own tool in the middle of a session
     promise: unknown
     gap: Find out whether a tool registered in the middle of a session joins the tool list, which breaks the prefix, or is announced the way C1 announces new MCP tools. No test registers a tool after the first request.
+
+  - id: C10
+    operation: External hooks block a tool call, change what it returns or add context to a prompt, then the conversation goes on across a restart
+    promise: keeps
+    coverage:
+      - kind: engine
+        test: packages/agent-core-v2/test/integration/conversation/randomSequences/runner.ts
+        case: hookResults
 
   - id: D1
     operation: Approve, approve for the session, reject or reject with feedback, then continue
@@ -416,7 +431,7 @@ entries:
     promise: keeps
     coverage:
       - kind: engine
-        test: packages/agent-core-v2/test/agent/workdirMove/workdirMove.test.ts
+        test: packages/agent-core-v2/test/features/worktree/agent/workdirMove.test.ts
       - kind: engine
         test: packages/node-sdk/test/worktree-session-move.test.ts
     gap: Needs a workspace.git setup and a worktree action on TUI.
@@ -833,7 +848,7 @@ sources:
   - kind: record
     name: tools.update_store
     affects: request
-    gap: The todo list decides when the product reminds the model of it. No test restores a session that has a todo list and compares the request with the reminder.
+    entries: [A9]
 
   - kind: record
     name: tower_mode.enter
@@ -1184,7 +1199,7 @@ sources:
   - kind: config
     name: hooks
     affects: request
-    gap: External hooks can add context to the history. No cache test runs a hook that adds context and then restarts.
+    entries: [C10]
 
   - kind: config
     name: hosts
