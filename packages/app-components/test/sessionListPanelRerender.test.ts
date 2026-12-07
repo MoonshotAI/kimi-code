@@ -24,6 +24,12 @@ const fakes = vi.hoisted(() => ({
     workspaces: Array<{ id: string }>;
   },
   client: null as unknown as Record<string, unknown>,
+  cliImport: {
+    desktopApp: false,
+    hasHiddenCliSessions: false,
+    candidateCount: 0,
+    openDialog: vi.fn(async () => {}),
+  },
 }));
 
 vi.mock('@moonshot-ai/app-client/stores', () => ({
@@ -31,6 +37,7 @@ vi.mock('@moonshot-ai/app-client/stores', () => ({
   sessionsStore: () => fakes.sessions,
   workspacesStore: () => fakes.workspaces,
   hostsStore: () => ({ displayState: () => 'local', unavailable: () => false, blocked: () => false }),
+  cliSessionImportStore: () => fakes.cliImport,
 }));
 
 vi.mock('@moonshot-ai/app-client/client', () => ({

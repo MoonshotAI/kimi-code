@@ -10,7 +10,7 @@ it('drives the product only through the KAP server entry and the testkit', async
   const offending: string[] = [];
   for (const file of await sourceFiles(ROOT)) {
     const source = await readFile(file, 'utf8');
-    for (const match of source.matchAll(/\b(?:from|import)\s*\(?\s*['"]([^'"]+)['"]/g)) {
+    for (const match of source.matchAll(/(?<![:.$\w])(?:from|import)\s*\(?\s*['"]([^'"]+)['"]/g)) {
       const specifier = match[1] ?? '';
       if (!ALLOWED.some((pattern) => pattern.test(specifier))) offending.push(`${relative(ROOT, file)} imports ${specifier}`);
     }
