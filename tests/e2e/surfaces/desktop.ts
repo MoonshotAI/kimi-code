@@ -236,6 +236,10 @@ export async function startDesktop({ home, reopen, workspaceTrust, kimiAccount }
   for (const built of [join(desktop, 'out', 'main.cjs'), join(desktop, 'desktop-dist', 'index.html')]) {
     if (!existsSync(built)) throw new Error(`${built} does not exist; build the Desktop app first with "pnpm --filter kimi-code-app run build".`);
   }
+  const windowsBash = join(desktop, 'resources-stage', 'windows-bash', 'usr', 'bin', 'bash.exe');
+  if (process.platform === 'win32' && !existsSync(windowsBash)) {
+    throw new Error(`${windowsBash} does not exist; prepare the bundled Windows Bash runtime first with "pnpm --filter kimi-code-app run prepare:windows-bash".`);
+  }
   const launch = reopen?.launch ?? 1;
   await mkdir(join(home.home, 'Downloads'), { recursive: true });
   const networkLog = join(home.root, `desktop-network-${launch}.log`);

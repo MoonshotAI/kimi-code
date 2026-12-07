@@ -429,6 +429,14 @@ jobs:
       - name: Install the browser the Web scenarios run in
         if: ${{ matrix.surface == 'web' }}
         run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium
+      # With TEMP moved off its default location by the next step, Desktop
+      # runs Bash from its bundled runtime instead of the system Git Bash, as
+      # it does for users whose TEMP is redirected. The build job runs on
+      # Linux, where the Desktop build skips that Windows-only runtime, so it
+      # is prepared here.
+      - name: Prepare the bundled Windows Bash runtime Desktop runs Bash from
+        if: ${{ matrix.surface == 'desktop' }}
+        run: pnpm --filter kimi-code-app run prepare:windows-bash
       # TEMP sits on C:, a managed cloud disk whose writes stall for seconds
       # under the suite's load. Each case keeps its home, workspace and
       # Chromium profile under TEMP. On C: a fresh profile has taken up to
