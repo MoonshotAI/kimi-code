@@ -455,7 +455,10 @@ function makeHost({
   readonly runningMode?: TuiMode;
   readonly switchResult?: TuiModeSwitchResult;
 } = {}) {
-  const ui: { mode: TuiMode } = { mode: runningMode };
+  const ui: { mode: TuiMode; setShowHardwareCursor: (enabled: boolean) => void } = {
+    mode: runningMode,
+    setShowHardwareCursor: vi.fn(),
+  };
   const state = {
     appState: {
       theme: 'dark',

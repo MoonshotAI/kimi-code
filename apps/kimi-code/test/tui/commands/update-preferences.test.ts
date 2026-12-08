@@ -44,6 +44,7 @@ describe('update preference commands', () => {
       theme: 'auto',
       editorCommand: null,
       disablePasteBurst: false,
+      showHardwareCursor: false,
       selectionCopyMode: 'immediate',
       renderLatex: true,
       cacheExpiryHint: true,

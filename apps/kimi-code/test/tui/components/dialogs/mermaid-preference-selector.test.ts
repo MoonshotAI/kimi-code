@@ -55,9 +55,12 @@ describe('transcript display selectors', () => {
         onSelect: () => {},
         onCancel: () => {},
       });
-      const firstPage = strip(picker.render(100).join('\n'));
-      picker.handleInput('\u001B[C');
-      return `${firstPage}\n${strip(picker.render(100).join('\n'))}`;
+      const pages: string[] = [];
+      for (let page = 0; page < 3; page++) {
+        pages.push(strip(picker.render(100).join('\n')));
+        picker.handleInput('\u001B[C');
+      }
+      return pages.join('\n');
     };
 
     const regular = settingsText(false);

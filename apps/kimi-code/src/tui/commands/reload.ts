@@ -74,6 +74,7 @@ export async function applyReloadedTuiConfig(
     editorCommand: config.editorCommand,
     tuiMode: config.tuiMode,
     disablePasteBurst: config.disablePasteBurst,
+    showHardwareCursor: config.showHardwareCursor,
     selectionCopyMode: config.selectionCopyMode,
     wheelScrollLines: config.wheelScrollLines,
     renderLatex: config.renderLatex,
@@ -87,6 +88,7 @@ export async function applyReloadedTuiConfig(
     transcript: config.transcript,
   });
   host.state.editor.setDisablePasteBurst(config.disablePasteBurst);
+  host.state.ui.setShowHardwareCursor(config.showHardwareCursor === true);
   const applyNonSwitchedUpdates = (): void => {
     applyTranscriptPresentation(host);
     if (host.state.ui instanceof TuiAltScreen) {

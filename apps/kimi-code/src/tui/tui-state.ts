@@ -239,6 +239,9 @@ export function createTUIState(options: KimiTUIOptions): TUIState {
     animationFrameRate: options.animationFrameRate,
   });
   const ui = rendererSession.ui;
+  ui.setShowHardwareCursor(
+    initialAppState.showHardwareCursor ?? DEFAULT_TUI_CONFIG.showHardwareCursor ?? false,
+  );
 
   setMarkdownRenderRequester(() => {
     ui.requestRender(true);

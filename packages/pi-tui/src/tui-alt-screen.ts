@@ -94,6 +94,8 @@ const MAX_CACHED_OFFSCREEN_KITTY_DECODED_BYTES = 64 * 1024 * 1024;
 const DOUBLE_CLICK_INTERVAL_MS = 500;
 const MAX_LAYOUT_EFFECT_PASSES = 10;
 const COPY_ERROR_FLASH_DURATION_MS = 5000;
+const RIGHT_CLICK_TERMINAL_PASTE_SUPPRESS_MS = 300;
+const BRACKETED_PASTE_START = "\x1b[200~";
 // Regular mode delegates double-click selection to the terminal emulator. Fullscreen owns mouse selection,
 // so it uses iTerm2's default "characters considered part of a word" set:
 // https://github.com/gnachman/iTerm2/blob/7f4ff739721f95d0b93003d8701c4523a7edf261/sources/Settings/iTermPreferences.m#L743
@@ -546,6 +548,7 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
 	};
 	private nextRightClickPasteRequestId = 0;
 	private currentRightClickPasteRequest?: { id: number; selectionGeneration: number };
+	private rightClickTerminalPasteSuppressUntil?: number;
 	private clipboardWriteTail?: Promise<void>;
 	private readonly copySelection?: (text: string) => Promise<boolean | string | TuiSelectionCopyResult>;
 
@@ -1106,6 +1109,15 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
 			return undefined;
 		}
 
+		if (this.rightClickTerminalPasteSuppressUntil !== undefined) {
+			if (Date.now() >= this.rightClickTerminalPasteSuppressUntil) {
+				this.rightClickTerminalPasteSuppressUntil = undefined;
+			} else if (data.startsWith(BRACKETED_PASTE_START)) {
+				this.rightClickTerminalPasteSuppressUntil = undefined;
+				return { consume: true };
+			}
+		}
+
 		const wheelEvent = this.parseWheelEvent(data);
 		if (wheelEvent) {
 			const lines = this.wheelScroll.next(wheelEvent.direction, performance.now());
@@ -1579,15 +1591,22 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
 
 	private handleRightClick(event: SgrMouseEvent): boolean {
 		if (event.release || event.button !== 2) return false;
+		// A newer right-click owns the following terminal paste, so it must not be
+		// swallowed by an earlier click's suppression window.
+		this.rightClickTerminalPasteSuppressUntil = undefined;
+		const terminalPastes = terminalPastesOnRightClick();
 		if (this.copyOnRightClick) {
 			const hasActiveSelection = this.hasActiveSelection();
 			const selectionGeneration = this.selectionGeneration;
 			const pending = this.pendingRightClickCopy;
 			if (pending && (!hasActiveSelection || pending.selectionGeneration === selectionGeneration)) {
-				pending.pasteRequested = true;
+				if (!terminalPastes) pending.pasteRequested = true;
 				return true;
 			}
 			if (hasActiveSelection) {
+				// VS Code cannot see the app-owned selection and pastes on the same
+				// right-click, so drop that paste while the copy consumes the gesture.
+				if (terminalPastes) this.suppressTerminalRightClickPaste();
 				const operation = {
 					selectionGeneration,
 					copy: this.copySelectionToClipboard(),
@@ -1615,14 +1634,15 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
 				return true;
 			}
 		}
-		if (
-			!this.onRightClickPaste ||
-			(!this.copyOnRightClick && (process.platform !== "win32" || terminalPastesOnRightClick()))
-		) {
+		if (!this.onRightClickPaste || terminalPastes || (!this.copyOnRightClick && process.platform !== "win32")) {
 			return false;
 		}
 		this.pasteOnRightClick();
 		return true;
+	}
+
+	private suppressTerminalRightClickPaste(): void {
+		this.rightClickTerminalPasteSuppressUntil = Date.now() + RIGHT_CLICK_TERMINAL_PASTE_SUPPRESS_MS;
 	}
 
 	private pasteOnRightClick(): void {
@@ -3115,7 +3135,9 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
 				? this.prepareKittyScreen(screen)
 				: { lines: screen, evictedImageDeletion: "" };
 
-		let buffer = BEGIN_SYNCHRONIZED_OUTPUT;
+		const hideHardwareCursor =
+			cursorPos !== null && this.getShowHardwareCursor() && (fullRedraw || changedRows.some(Boolean));
+		let buffer = `${hideHardwareCursor ? "\x1b[?25l" : ""}${BEGIN_SYNCHRONIZED_OUTPUT}`;
 		if (fullRedraw) {
 			this.fullRedrawCount += 1;
 			if (this.imageProtocol === "kitty" && hadUploadedKittyImages) {

@@ -133,7 +133,22 @@ describe('createTUIState', () => {
 
     expect(state.ui).toBeInstanceOf(TuiMainScreen);
     expect(state.ui.mode).toBe('regular');
+    expect(state.ui.getShowHardwareCursor()).toBe(false);
     expect(state.dockContainer).toBeUndefined();
+  });
+
+  it('starts with the configured hardware cursor preference', () => {
+    const startWith = (showHardwareCursor: boolean | undefined) => {
+      const state = createTUIState({
+        initialAppState: { ...fakeInitialAppState(), showHardwareCursor },
+        startup: { continueLast: false, yolo: false, auto: false, plan: false },
+      });
+      return state.ui.getShowHardwareCursor();
+    };
+
+    expect(startWith(undefined)).toBe(false);
+    expect(startWith(false)).toBe(false);
+    expect(startWith(true)).toBe(true);
   });
 
   it('uses resolvedTuiMode without mutating appState.tuiMode when tui.toml left tui_mode unset', () => {
@@ -150,6 +165,7 @@ describe('createTUIState', () => {
 
     expect(state.ui).toBeInstanceOf(TuiAltScreen);
     expect(state.ui.mode).toBe('fullscreen');
+    expect(state.ui.getShowHardwareCursor()).toBe(false);
     expect(state.appState.tuiMode).toBeUndefined();
   });
 

@@ -79,6 +79,7 @@ auto_install = false
       selectionCopyMode: 'immediate',
       renderLatex: true,
       disablePasteBurst: false,
+      showHardwareCursor: false,
       cacheExpiryHint: true,
       autoSessionTitle: true,
       editorCommand: 'code --wait',
@@ -97,6 +98,17 @@ disable_paste_burst = true
 `);
 
     expect(config.disablePasteBurst).toBe(true);
+  });
+
+  it('defaults show_hardware_cursor to false and parses true', () => {
+    expect(parseTuiConfig('').showHardwareCursor).toBe(false);
+
+    const config = parseTuiConfig(`
+show_hardware_cursor = true
+`);
+
+    expect(config.showHardwareCursor).toBe(true);
+    expect(renderTuiConfig(config)).toContain('show_hardware_cursor = true');
   });
 
   it('defaults render_latex to true and parses false', () => {
@@ -288,6 +300,7 @@ command = "   "
       selectionCopyMode: 'immediate',
       renderLatex: true,
       disablePasteBurst: false,
+      showHardwareCursor: false,
       cacheExpiryHint: true,
       autoSessionTitle: true,
       editorCommand: null,
@@ -325,6 +338,7 @@ command = "   "
       {
         theme: 'light',
         disablePasteBurst: false,
+        showHardwareCursor: false,
         cacheExpiryHint: true,
         editorCommand: 'vim',
         notifications: { enabled: false, condition: 'always' },
@@ -340,6 +354,7 @@ command = "   "
       selectionCopyMode: 'immediate',
       renderLatex: true,
       disablePasteBurst: false,
+      showHardwareCursor: false,
       cacheExpiryHint: true,
       autoSessionTitle: true,
       editorCommand: 'vim',

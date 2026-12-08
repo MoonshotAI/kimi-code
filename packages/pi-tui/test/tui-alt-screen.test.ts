@@ -54,7 +54,9 @@ class InputOverlay {
 }
 
 class RecordingTerminal extends VirtualTerminal {
-	readonly events: Array<{ type: "write"; data: string } | { type: "start" } | { type: "stop" }> = [];
+	readonly events: Array<
+		{ type: "write"; data: string } | { type: "start" } | { type: "stop" } | { type: "hide" } | { type: "show" }
+	> = [];
 
 	override start(onInput: (data: string) => void, onResize: () => void): void {
 		this.events.push({ type: "start" });
@@ -69,6 +71,16 @@ class RecordingTerminal extends VirtualTerminal {
 	override stop(): void {
 		this.events.push({ type: "stop" });
 		super.stop();
+	}
+
+	override hideCursor(): void {
+		this.events.push({ type: "hide" });
+		super.hideCursor();
+	}
+
+	override showCursor(): void {
+		this.events.push({ type: "show" });
+		super.showCursor();
 	}
 }
 
@@ -117,6 +129,31 @@ function regionLine(
 }
 
 describe("TuiAltScreen", () => {
+	it("hides a visible hardware cursor only when redrawing content", async () => {
+		const terminal = new RecordingTerminal(20, 4);
+		const tui = new TuiAltScreen(terminal, true);
+		let text = `ab${CURSOR_MARKER}cd`;
+		tui.setLayoutRoot({ render: () => [text], invalidate() {} });
+		tui.start();
+		await terminal.waitForRender();
+		terminal.events.length = 0;
+
+		text = `abx${CURSOR_MARKER}cd`;
+		tui.renderNow();
+		const redraw = terminal.events.find((event) => event.type === "write");
+		assert.ok(redraw?.type === "write");
+		assert.ok(redraw.data.startsWith("\x1b[?25l\x1b[?2026h"));
+		assert.ok(redraw.data.includes("\x1b[1;4H\x1b[?25h"));
+
+		terminal.events.length = 0;
+		tui.renderNow();
+		const unchanged = terminal.events.find((event) => event.type === "write");
+		assert.ok(unchanged?.type === "write");
+		assert.ok(unchanged.data.startsWith("\x1b[?2026h"));
+		assert.ok(unchanged.data.includes("\x1b[1;4H\x1b[?25h"));
+		tui.stop();
+	});
+
 	it("does not leak cursor markers while selecting after the caret", async () => {
 		const terminal = new RecordingTerminal(20, 4);
 		const tui = new TuiAltScreen(terminal, undefined, undefined, { copyOnSelect: false });
@@ -788,7 +825,7 @@ describe("TuiAltScreen", () => {
 		}
 	});
 
-	it("preserves default right-click paste guards unless right-click copy mode is enabled", () => {
+	it("preserves default right-click paste guards in terminals that paste on right-click", () => {
 		const platformDescriptor = Object.getOwnPropertyDescriptor(process, "platform");
 		const termProgram = process.env.TERM_PROGRAM;
 		assert.ok(platformDescriptor);
@@ -812,17 +849,17 @@ describe("TuiAltScreen", () => {
 			assert.strictEqual(pasteCount, 1);
 			tui.setCopyOnRightClick(true);
 			terminal.sendInput("\x1b[<2;1;1M");
-			assert.strictEqual(pasteCount, 2);
+			assert.strictEqual(pasteCount, 1);
 			tui.setCopyOnRightClick(false);
 
 			process.env.TERM_PROGRAM = "Tabby";
 			terminal.sendInput("\x1b[<2;1;1M");
-			assert.strictEqual(pasteCount, 2);
+			assert.strictEqual(pasteCount, 1);
 
 			Object.defineProperty(process, "platform", { configurable: true, value: "linux" });
 			delete process.env.TERM_PROGRAM;
 			terminal.sendInput("\x1b[<2;1;1M");
-			assert.strictEqual(pasteCount, 2);
+			assert.strictEqual(pasteCount, 1);
 		} finally {
 			tui.stop();
 			Object.defineProperty(process, "platform", platformDescriptor);
@@ -3423,6 +3460,57 @@ describe("TuiAltScreen", () => {
 		} finally {
 			tui.stop();
 			Object.defineProperty(process, "platform", platformDescriptor);
+			if (termProgram === undefined) delete process.env.TERM_PROGRAM;
+			else process.env.TERM_PROGRAM = termProgram;
+		}
+	});
+
+	it("drops the terminal's own right-click paste while VS Code copies the selection", async () => {
+		const termProgram = process.env.TERM_PROGRAM;
+		const terminal = new RecordingTerminal(20, 6);
+		const copy = createDeferred<boolean>();
+		const copied: string[] = [];
+		const overlay = new InputOverlay();
+		let pasteCount = 0;
+		const tui = new TuiAltScreen(terminal, undefined, undefined, {
+			copyOnSelect: false,
+			copyOnRightClick: true,
+			onRightClickPaste: () => {
+				pasteCount += 1;
+			},
+			copySelection: (text) => {
+				copied.push(text);
+				return copy.promise;
+			},
+		});
+		const scrollView = new ScrollView(new Text("alpha\nbeta\ngamma", 0, 0), { primary: true });
+		tui.setLayoutRoot(new VStack([{ component: scrollView, basis: 0, grow: 1 }, overlay]));
+		tui.setFocus(overlay);
+		try {
+			process.env.TERM_PROGRAM = "vscode";
+			tui.start();
+			await terminal.waitForRender();
+			await selectRows(terminal, 0, 1, 0, 5);
+			assert.strictEqual(tui.hasActiveSelection(), true);
+
+			terminal.sendInput("\x1b[<2;3;1M");
+			terminal.sendInput("\x1b[200~stale clipboard\x1b[201~");
+			await terminal.waitForRender();
+			assert.deepStrictEqual(copied, ["alpha\nbeta"]);
+			assert.deepStrictEqual(overlay.inputs, []);
+
+			copy.resolve(true);
+			await terminal.waitForRender();
+			assert.strictEqual(tui.hasActiveSelection(), false);
+			assert.strictEqual(pasteCount, 0);
+
+			terminal.sendInput("\x1b[<2;3;1M");
+			terminal.sendInput("\x1b[200~fresh paste\x1b[201~");
+			await terminal.waitForRender();
+			assert.deepStrictEqual(overlay.inputs, ["\x1b[200~fresh paste\x1b[201~"]);
+			assert.strictEqual(pasteCount, 0);
+		} finally {
+			tui.stop();
 			if (termProgram === undefined) delete process.env.TERM_PROGRAM;
 			else process.env.TERM_PROGRAM = termProgram;
 		}

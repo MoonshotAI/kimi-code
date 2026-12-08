@@ -17,6 +17,7 @@ import {
   ExperimentsSelectorComponent,
   type ExperimentalFeatureDraftChange,
 } from '../components/dialogs/experiments-selector';
+import { HardwareCursorPreferenceSelectorComponent } from '../components/dialogs/hardware-cursor-preference-selector';
 import { MermaidPreferenceSelectorComponent } from '../components/dialogs/mermaid-preference-selector';
 import { modelDisplayName, segmentsFor } from '../components/dialogs/model-selector';
 import { FollowUpBehaviorSelectorComponent } from '../components/dialogs/follow-up-behavior-selector';
@@ -107,6 +108,7 @@ export function currentTuiConfig(host: Pick<SlashCommandHost, 'state'>): TuiConf
     tuiMode: host.state.appState.tuiMode,
     editorCommand: host.state.appState.editorCommand,
     disablePasteBurst: host.state.appState.disablePasteBurst ?? DEFAULT_TUI_CONFIG.disablePasteBurst,
+    showHardwareCursor: host.state.appState.showHardwareCursor ?? DEFAULT_TUI_CONFIG.showHardwareCursor,
     selectionCopyMode:
       host.state.appState.selectionCopyMode ?? DEFAULT_TUI_CONFIG.selectionCopyMode,
     wheelScrollLines: host.state.appState.wheelScrollLines,
@@ -1128,6 +1130,59 @@ export async function applyMermaidPreferenceChoice(
   host.showStatus(`Mermaid diagrams ${enabled ? 'enabled' : 'disabled'}.`);
 }
 
+export function showHardwareCursorPicker(host: SlashCommandHost): void {
+  host.mountEditorReplacement(
+    new HardwareCursorPreferenceSelectorComponent({
+      currentValue: host.state.appState.showHardwareCursor === true,
+      onSelect: (value) => {
+        host.restoreEditor();
+        void applyHardwareCursorChoice(host, value);
+      },
+      onCancel: () => {
+        host.restoreEditor();
+      },
+    }),
+  );
+}
+
+export async function applyHardwareCursorChoice(
+  host: HardwareCursorHost,
+  enabled: boolean,
+): Promise<void> {
+  if (enabled === (host.state.appState.showHardwareCursor === true)) {
+    host.showStatus(`Hardware cursor already ${enabled ? 'on' : 'off'}.`);
+    return;
+  }
+
+  try {
+    await saveTuiConfig({
+      ...currentTuiConfig(host as unknown as SlashCommandHost),
+      showHardwareCursor: enabled,
+    });
+  } catch (error) {
+    host.showStatus(
+      `Failed to save hardware cursor setting: ${formatErrorMessage(error)}`,
+      'error',
+    );
+    return;
+  }
+
+  host.setAppState({ showHardwareCursor: enabled });
+  host.state.ui.setShowHardwareCursor(enabled);
+  host.showStatus(`Hardware cursor ${enabled ? 'on' : 'off'}.`);
+}
+
+type HardwareCursorHost = {
+  readonly state: {
+    readonly appState: Pick<SlashCommandHost['state']['appState'], 'showHardwareCursor'>;
+    readonly ui: Pick<SlashCommandHost['state']['ui'], 'setShowHardwareCursor'>;
+  };
+  setAppState(
+    patch: Pick<SlashCommandHost['state']['appState'], 'showHardwareCursor'>,
+  ): void;
+  showStatus(msg: string, color?: string): void;
+};
+
 function showSelectionCopyModePicker(host: SlashCommandHost): void {
   host.mountEditorReplacement(
     new SelectionCopyModeSelectorComponent({
@@ -1439,6 +1494,7 @@ function handleSettingsSelection(host: SlashCommandHost, value: SettingsSelectio
     case 'permission': showPermissionPicker(host); return;
     case 'theme': showThemePicker(host); return;
     case 'tuiMode': showTuiModePicker(host); return;
+    case 'hardwareCursor': showHardwareCursorPicker(host); return;
     case 'toolCallDensity': showToolCallDensityPicker(host); return;
     case 'thinking': showThinkingDisplayPicker(host); return;
     case 'copyOnSelect': showSelectionCopyModePicker(host); return;

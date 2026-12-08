@@ -31,6 +31,11 @@ const SETTINGS_OPTIONS = [
     description: 'Choose the regular or fullscreen layout.',
   },
   {
+    value: 'hardwareCursor',
+    label: 'Hardware cursor',
+    description: 'Show the terminal hardware cursor or keep the simulated cursor.',
+  },
+  {
     value: 'toolCallDensity',
     label: 'Tool call density',
     description: 'Choose how much of each tool call the transcript shows.',

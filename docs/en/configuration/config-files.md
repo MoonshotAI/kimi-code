@@ -677,6 +677,7 @@ Alongside `config.toml`, the CLI keeps terminal-UI and client preferences in a c
 | `wheel_scroll_lines` | `"auto" \| integer` | `"auto"` | Fullscreen mode only: `"auto"` starts at one line per event and accelerates fast scrolling up to six lines; a positive integer sets a fixed line count. Local macOS terminals leave acceleration to the operating system |
 | `render_latex` | `boolean` | `true` | Render LaTeX math expressions in Markdown messages as Unicode text; `false` keeps the raw source |
 | `disable_paste_burst` | `boolean` | `false` | Disable the non-bracketed paste-burst fallback that keeps rapid multi-line pastes from submitting line by line |
+| `show_hardware_cursor` | `boolean` | `false` | Use the terminal hardware cursor instead of the simulated cursor; on Windows terminals this improves IME candidate positioning. Also configurable under `/settings` → Hardware cursor |
 | `cache_expiry_hint` | `boolean` | `true` | On resume or when submitting after a long idle stretch, warn that the context cache may have expired and offer to compact or start a new session (v2 engine only) |
 | `auto_session_title` | `boolean` | `true` | Let the TUI automatically generate a session title after the first completed turn; `false` opts out the TUI only, without affecting the global `auto_session_title` gate in `config.toml` |
 | `follow_up_behavior` | `string` | `queue` | Whether `Enter` queues follow-ups (`queue`) or steers them into the running turn (`steer`) while the agent is working |
@@ -712,6 +713,7 @@ cursor_copy_mode = "immediate" # "off" (Ctrl-C only), "immediate", or "right-cli
 # wheel_scroll_lines = "auto" # fullscreen only: "auto" or lines per wheel event (e.g. 1, 2, 3, 5, 10)
 render_latex = true # false keeps LaTeX math in messages as raw source
 disable_paste_burst = false # true disables non-bracketed paste-burst fallback
+show_hardware_cursor = false # true uses the terminal hardware cursor instead of the simulated cursor (improves IME placement in Windows terminals)
 cache_expiry_hint = true # false disables the "cache expired" dialog on resume / idle submit
 auto_session_title = true # false stops the TUI from auto-generating a session title after the first turn
 # follow_up_behavior = "queue" # "queue" | "steer"

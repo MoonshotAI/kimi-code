@@ -89,6 +89,7 @@ export interface AppState {
   version: string;
   editorCommand: string | null;
   disablePasteBurst?: boolean;
+  showHardwareCursor?: boolean;
   selectionCopyMode?: SelectionCopyMode;
   wheelScrollLines?: WheelScrollLines;
   renderLatex?: boolean;
