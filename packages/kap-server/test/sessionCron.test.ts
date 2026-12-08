@@ -11,12 +11,15 @@ import {
   IAgentLifecycleService,
   IAppendLogStore,
   IEventDispatcher,
+  IFileSystemStorageService,
   ISessionIndex,
   ISessionLockService,
   ISessionManager,
   ITelemetryService,
   IWireService,
   MAIN_AGENT_ID,
+  StorageError,
+  StorageErrors,
   type IAgentScopeHandle,
   type IDisposable,
   type ITelemetryAppender,
@@ -353,6 +356,45 @@ describe('session cron routes', () => {
     expect((stale.json() as Envelope)).toMatchObject({ code: ErrorCode.SESSION_STALE });
     expect(cron.getTask(oneShot.id)).toBeDefined();
     expect(await readFile(wirePath, 'utf8')).toBe(before);
+  });
+
+  it('flushes pending live deletions before reporting a missing job on retry', async () => {
+    const r = server as RunningServer;
+    const { sessionId, recurring, oneShot } = await createSessionWithLiveTasks();
+    const session = getLiveSessionById(r.core.accessor, sessionId)!;
+    const main = session.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
+    const wirePath = main.accessor.get(IWireService).journalPath()!;
+    const before = await readFile(wirePath, 'utf8');
+    const telemetry = captureCronDeletedTelemetry();
+
+    const storage = r.core.accessor.get(IFileSystemStorageService);
+    const originalAppend = storage.append.bind(storage);
+    let failWrites = true;
+    vi.spyOn(storage, 'append').mockImplementation(async (scope, key, data, options) => {
+      if (failWrites && key === AGENT_WIRE_RECORD_KEY) {
+        throw new StorageError(StorageErrors.codes.STORAGE_IO_FAILED, 'simulated disk full');
+      }
+      await originalAppend(scope, key, data, options);
+    });
+
+    const first = await inject({ method: 'DELETE', url: `/api/v1/sessions/${sessionId}/cron/${oneShot.id}` });
+    expect((first.json() as Envelope).code).toBe(ErrorCode.PERSISTENCE_FAILURE);
+    expect(telemetry).toEqual([]);
+    expect(await readFile(wirePath, 'utf8')).toBe(before);
+
+    const retry = await inject({ method: 'DELETE', url: `/api/v1/sessions/${sessionId}/cron/${oneShot.id}` });
+    expect((retry.json() as Envelope).code).toBe(ErrorCode.PERSISTENCE_FAILURE);
+    expect(telemetry).toEqual([]);
+
+    failWrites = false;
+    const recovered = await inject({ method: 'DELETE', url: `/api/v1/sessions/${sessionId}/cron/${oneShot.id}` });
+    expect((recovered.json() as Envelope).code).toBe(ErrorCode.CRON_JOB_NOT_FOUND);
+
+    const manager = r.core.accessor.get(ISessionManager);
+    await manager.close(sessionId);
+    const resumed = await resumeSessionById(r.core.accessor, sessionId);
+    const resumedMain = resumed!.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
+    expect(resumedMain.accessor.get(IAgentCronService).list().map((task) => task.id)).toEqual([recurring.id]);
   });
 
   it('serializes a cold journal delete that starts before main-agent creation on a live session', async () => {

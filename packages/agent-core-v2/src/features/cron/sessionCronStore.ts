@@ -248,10 +248,14 @@ export async function deleteSessionCronTask(
         if (writeLease === undefined) throw sessionOccupiedError(sessionId);
         try {
           const cron = agent.accessor.get(IAgentCronService);
+          const dispatcher = agent.accessor.get(IEventDispatcher);
           const removed = cron.removeTasks([jobId]);
-          if (removed.length === 0) return 'job_not_found';
+          if (removed.length === 0) {
+            await dispatcher.flush();
+            return 'job_not_found';
+          }
+          await dispatcher.flush();
           emitPanelDeleteTelemetry(accessor, sessionId, jobId);
-          await agent.accessor.get(IEventDispatcher).flush();
           return 'deleted';
         } finally {
           writeLease.release();
