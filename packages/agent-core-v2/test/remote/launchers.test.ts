@@ -318,13 +318,21 @@ describe('command program PATH resolution', () => {
     });
   });
 
-  it.each([
-    { pathext: '.CMD;.EXE', found: 'tool.cmd', reading: 'tries the PATHEXT extensions in their order' },
-    { pathext: '.EXE;', found: 'tool.exe', reading: 'still appends an extension when PATHEXT has an empty entry' },
-    { pathext: undefined, found: 'tool.exe', reading: 'falls back to the default extensions when PATHEXT is unset' },
-  ])('on Windows $reading', ({ pathext, found }) => {
+  function resolveToolOnWindows(pathext: string | undefined): string {
     vi.stubEnv('PATHEXT', pathext);
-    expect(onWindows(() => resolveProgramPath('tool', { cwd: cwdDir, pathEnv: pathextDir }))).toBe(join(pathextDir, found));
+    return onWindows(() => resolveProgramPath('tool', { cwd: cwdDir, pathEnv: pathextDir }));
+  }
+
+  it('tries the PATHEXT extensions in their order on Windows', () => {
+    expect(resolveToolOnWindows('.CMD;.EXE')).toBe(join(pathextDir, 'tool.cmd'));
+  });
+
+  it('still appends an extension on Windows when PATHEXT has an empty entry', () => {
+    expect(resolveToolOnWindows('.EXE;')).toBe(join(pathextDir, 'tool.exe'));
+  });
+
+  it('falls back to the default extensions on Windows when PATHEXT is unset', () => {
+    expect(resolveToolOnWindows(undefined)).toBe(join(pathextDir, 'tool.exe'));
   });
 
   it('skips relative PATH entries', () => {
