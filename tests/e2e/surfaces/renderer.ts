@@ -250,6 +250,7 @@ const SESSION_OPTIONS = 'Options';
 const PIN = 'Pin';
 const UNPIN = 'Unpin';
 const PINNED_SECTION = /^(?:Collapse|Expand) pinned$/;
+const UI_PREFERENCES_SYNCED = '[data-ui-preferences="synced"]';
 const OUTSIDE_SIDEBARS = ':not(aside *, [role="complementary"] *)';
 const PROVIDERS_SETTINGS = 'Model Providers';
 const CUSTOM_PROVIDERS = 'Custom providers';
@@ -2744,6 +2745,8 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   }
 
   private async openPinChoice(verb: string): Promise<typeof PIN | typeof UNPIN> {
+    const synced = this.page.locator(UI_PREFERENCES_SYNCED);
+    await this.wait('the page to finish loading its UI preferences', async () => ((await synced.count()) > 0 ? true : undefined));
     const options = this.page.getByRole('button', { name: SESSION_OPTIONS, exact: true }).and(this.page.locator(OUTSIDE_SIDEBARS));
     await this.press(verb, `the ${SESSION_OPTIONS} button of the conversation`, options);
     const menus = await this.menus();
