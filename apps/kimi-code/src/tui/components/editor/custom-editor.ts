@@ -2,6 +2,7 @@ import {
   Editor,
   FAKE_CURSOR_END,
   FAKE_CURSOR_START,
+  getKeybindings,
   isKeyRelease,
   matchesKey,
   Key,
@@ -45,6 +46,7 @@ interface AutocompleteListFactoryInternals {
 interface AutocompleteTriggerInternals {
   tryTriggerAutocomplete: (explicitTab?: boolean) => void;
   requestAutocomplete: (options: { force: boolean; explicitTab: boolean }) => void;
+  isInSlashCommandNameContext: (textBeforeCursor: string) => boolean;
 }
 
 const SLASH_COMMAND_SELECT_LIST_LAYOUT = {
@@ -134,6 +136,7 @@ export class CustomEditor extends Editor {
   private promptPrediction: string | undefined;
   private promptPredictionPlaceholder: (() => string | undefined) | undefined;
   private currentSubmitKey: SubmitKey = 'enter';
+  private bashCompletionEngaged = false;
 
   get submitKey(): SubmitKey {
     return this.currentSubmitKey;
@@ -194,6 +197,9 @@ export class CustomEditor extends Editor {
     triggerInternals.tryTriggerAutocomplete = (explicitTab = false) => {
       triggerInternals.requestAutocomplete({ force: this.inputMode === 'bash', explicitTab });
     };
+    const isInSlashCommandNameContext = triggerInternals.isInSlashCommandNameContext.bind(this);
+    triggerInternals.isInSlashCommandNameContext = (textBeforeCursor: string) =>
+      this.inputMode !== 'bash' && isInSlashCommandNameContext(textBeforeCursor);
   }
 
   override setDisablePasteBurst(disabled: boolean): void {
@@ -203,6 +209,7 @@ export class CustomEditor extends Editor {
   public setInputMode(mode: 'prompt' | 'bash'): void {
     if (this.inputMode === mode) return;
     this.inputMode = mode;
+    this.bashCompletionEngaged = false;
     this.onInputModeChange?.(mode);
   }
 
@@ -486,7 +493,44 @@ export class CustomEditor extends Editor {
       return;
     }
 
+    const keybindings = getKeybindings();
+    const submitKey = alternateSubmitKey(normalized);
+    const isSubmit =
+      submitKey !== undefined ||
+      (normalized !== '\n' && keybindings.matches(normalized, 'tui.input.submit'));
+    const isTab = keybindings.matches(normalized, 'tui.input.tab');
+    const isCompletionNavigation =
+      keybindings.matches(normalized, 'tui.select.up') ||
+      keybindings.matches(normalized, 'tui.select.down') ||
+      keybindings.matches(normalized, 'tui.select.pageUp') ||
+      keybindings.matches(normalized, 'tui.select.pageDown');
+    const acceptBashCompletion =
+      this.inputMode === 'bash' &&
+      isSubmit &&
+      this.bashCompletionEngaged &&
+      this.isShowingAutocomplete();
+
+    this.bashCompletionEngaged =
+      this.inputMode === 'bash' &&
+      ((isCompletionNavigation && this.isShowingAutocomplete()) ||
+        (isTab && !this.isShowingAutocomplete() && this.getText().length > 0));
+
+    if (
+      this.inputMode === 'bash' &&
+      isSubmit &&
+      !acceptBashCompletion &&
+      this.hasAutocompleteActivity()
+    ) {
+      this.cancelAutocompleteActivity();
+    }
+
     if (matchesKey(normalized, Key.tab) && !this.isShowingAutocomplete()) {
+      if (this.inputMode === 'bash' && this.getText().length > 0) {
+        (this as unknown as AutocompleteTriggerInternals).requestAutocomplete({
+          force: true,
+          explicitTab: true,
+        });
+      }
       return;
     }
 
@@ -501,7 +545,6 @@ export class CustomEditor extends Editor {
     }
 
     const emptyPromptBeforeInput = this.inputMode === 'prompt' && this.getText().length === 0;
-    const submitKey = alternateSubmitKey(normalized);
     if (submitKey === undefined) {
       super.handleInput(normalized);
     } else {
@@ -519,7 +562,9 @@ export class CustomEditor extends Editor {
       this.setText(this.getText().slice(1));
     }
 
-    this.reopenAutocompleteAfterInput();
+    if (!acceptBashCompletion) {
+      this.reopenAutocompleteAfterInput();
+    }
   }
 
   private flushPasteInputQueue(): void {
