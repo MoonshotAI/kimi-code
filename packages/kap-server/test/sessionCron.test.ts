@@ -12,6 +12,7 @@ import {
   IAppendLogStore,
   IEventDispatcher,
   ISessionIndex,
+  ISessionLockService,
   ISessionManager,
   ITelemetryService,
   IWireService,
@@ -316,6 +317,44 @@ describe('session cron routes', () => {
     expect((listed.json() as Envelope)).toMatchObject({ code: ErrorCode.SESSION_BUSY });
   });
 
+  it('rejects live cron deletion with 40931 when the session lock is owned by another process', async () => {
+    const r = server as RunningServer;
+    const { sessionId, oneShot } = await createSessionWithLiveTasks();
+    const session = getLiveSessionById(r.core.accessor, sessionId)!;
+    const main = session.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
+    const cron = main.accessor.get(IAgentCronService);
+    const wirePath = main.accessor.get(IWireService).journalPath()!;
+    const before = await readFile(wirePath, 'utf8');
+
+    const locks = r.core.accessor.get(ISessionLockService);
+    const originalTryHold = locks.tryHold.bind(locks);
+    vi.spyOn(locks, 'tryHold').mockImplementation((sid) =>
+      sid === sessionId ? false : originalTryHold(sid),
+    );
+
+    const occupied = await inject({ method: 'DELETE', url: `/api/v1/sessions/${sessionId}/cron/${oneShot.id}` });
+    expect((occupied.json() as Envelope)).toMatchObject({ code: ErrorCode.SESSION_OCCUPIED });
+    expect(cron.getTask(oneShot.id)).toBeDefined();
+    expect(await readFile(wirePath, 'utf8')).toBe(before);
+  });
+
+  it('rejects live cron deletion with 40932 when the live session wire is externally modified', async () => {
+    const r = server as RunningServer;
+    const { sessionId, oneShot } = await createSessionWithLiveTasks();
+    const session = getLiveSessionById(r.core.accessor, sessionId)!;
+    const main = session.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
+    const cron = main.accessor.get(IAgentCronService);
+    const wire = main.accessor.get(IWireService);
+    const wirePath = wire.journalPath()!;
+    const before = await readFile(wirePath, 'utf8');
+
+    vi.spyOn(wire, 'externallyModified').mockReturnValue(true);
+    const stale = await inject({ method: 'DELETE', url: `/api/v1/sessions/${sessionId}/cron/${oneShot.id}` });
+    expect((stale.json() as Envelope)).toMatchObject({ code: ErrorCode.SESSION_STALE });
+    expect(cron.getTask(oneShot.id)).toBeDefined();
+    expect(await readFile(wirePath, 'utf8')).toBe(before);
+  });
+
   it('serializes a cold journal delete that starts before main-agent creation on a live session', async () => {
     const r = server as RunningServer;
     const { sessionId, recurring, oneShot } = await createSessionWithLiveTasks();
@@ -466,6 +505,32 @@ describe('session cron routes', () => {
     expect(resumeSpy).not.toHaveBeenCalled();
     expect(createAgentSpy).not.toHaveBeenCalled();
     await expect(readFile(`${wirePath}.bak`, 'utf8')).resolves.toContain('{"type":"cron.add","task":');
+
+    const resumed = await resumeSessionById(r.core.accessor, sessionId);
+    const resumedMain = resumed!.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
+    expect(resumedMain.accessor.get(IAgentCronService).list().map((task) => task.id)).toEqual([recurring.id]);
+  });
+
+  it('rewrites a cold journal whose final complete record lacks a trailing newline before deleting', async () => {
+    const r = server as RunningServer;
+    const { sessionId, recurring, oneShot } = await createSessionWithLiveTasks();
+    const summary = await r.core.accessor.get(ISessionIndex).get(sessionId);
+    const manager = r.core.accessor.get(ISessionManager);
+    await manager.close(sessionId);
+
+    const wirePath = join(home, 'sessions', summary!.workspaceId, sessionId, 'agents', MAIN_AGENT_ID, 'wire.jsonl');
+    const original = await readFile(wirePath, 'utf8');
+    expect(original.endsWith('\n')).toBe(true);
+    await writeFile(wirePath, original.slice(0, -1), 'utf8');
+
+    const deleted = await inject({ method: 'DELETE', url: `/api/v1/sessions/${sessionId}/cron/${oneShot.id}` });
+    expect((deleted.json() as Envelope)).toMatchObject({ code: 0, data: { deleted: true } });
+    expect(getLiveSessionById(r.core.accessor, sessionId)).toBeUndefined();
+
+    const rewritten = await readFile(wirePath, 'utf8');
+    expect(rewritten.endsWith('\n')).toBe(true);
+    const records = rewritten.trimEnd().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(records.at(-1)).toMatchObject({ type: 'cron.delete', ids: [oneShot.id] });
 
     const resumed = await resumeSessionById(r.core.accessor, sessionId);
     const resumedMain = resumed!.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;

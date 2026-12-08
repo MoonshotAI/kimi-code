@@ -17,7 +17,10 @@ import {
   type AppendLogTruncation,
   IAppendLogStore,
 } from '#/persistence/interface/appendLogStore';
-import { ISessionLockService } from '#/persistence/interface/sessionLock';
+import {
+  ISessionLockService,
+  sessionOccupiedError,
+} from '#/persistence/interface/sessionLock';
 import {
   IFileSystemStorageService,
   StorageError,
@@ -33,6 +36,7 @@ import {
   MAIN_AGENT_ID,
 } from '#/session/agentLifecycle/agentLifecycle';
 import { Forked } from '#/session/agentLifecycle/forked';
+import { ISessionRunGate } from '#/session/sessionActivity/sessionRunGate';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import {
   isNewerWireVersion,
@@ -187,6 +191,21 @@ async function foldColdCronWireLog(
   return { first, tasks, truncation };
 }
 
+async function hasTrailingNewline(
+  storage: IFileSystemStorageService,
+  scope: string,
+): Promise<boolean> {
+  const size = await storage.size(scope, AGENT_WIRE_RECORD_KEY);
+  if (size === undefined || size === 0) return false;
+  for await (const chunk of storage.readStream(scope, AGENT_WIRE_RECORD_KEY, {
+    start: size - 1,
+    end: size - 1,
+  })) {
+    if (chunk.byteLength > 0) return chunk[chunk.byteLength - 1] === 0x0a;
+  }
+  return false;
+}
+
 async function readColdCronTasks(
   appendLog: IAppendLogStore,
   scope: string,
@@ -224,12 +243,19 @@ export async function deleteSessionCronTask(
     withMainAgentSerialization(accessor, sessionId, async () => {
       const agent = await settledLiveMainCronAgentOf(accessor, sessionId);
       if (agent !== undefined) {
-        const cron = agent.accessor.get(IAgentCronService);
-        const removed = cron.removeTasks([jobId]);
-        if (removed.length === 0) return 'job_not_found';
-        emitPanelDeleteTelemetry(accessor, sessionId, jobId);
-        await agent.accessor.get(IEventDispatcher).flush();
-        return 'deleted';
+        const session = getLiveSessionById(accessor, sessionId)!;
+        const writeLease = session.accessor.get(ISessionRunGate).tryAcquire();
+        if (writeLease === undefined) throw sessionOccupiedError(sessionId);
+        try {
+          const cron = agent.accessor.get(IAgentCronService);
+          const removed = cron.removeTasks([jobId]);
+          if (removed.length === 0) return 'job_not_found';
+          emitPanelDeleteTelemetry(accessor, sessionId, jobId);
+          await agent.accessor.get(IEventDispatcher).flush();
+          return 'deleted';
+        } finally {
+          writeLease.release();
+        }
       }
 
       const summary = await accessor.get(ISessionIndex).get(sessionId);
@@ -238,12 +264,17 @@ export async function deleteSessionCronTask(
       }
       const scope = mainCronWireScopeOf(accessor, summary.workspaceId, sessionId);
       const appendLog = accessor.get(IAppendLogStore);
+      const storage = accessor.get(IFileSystemStorageService);
       const lease = accessor.get(ISessionLockService).lease(sessionId);
       try {
         const { first, tasks, truncation } = await foldColdCronWireLog(appendLog, scope);
         if (first === undefined || !tasks.has(jobId)) return 'job_not_found';
         const deletion = new CronDelete({ ids: [jobId] }).serialize();
-        if (first.type === 'metadata' && truncation === undefined) {
+        if (
+          first.type === 'metadata' &&
+          truncation === undefined &&
+          (await hasTrailingNewline(storage, scope))
+        ) {
           appendLog.append(scope, AGENT_WIRE_RECORD_KEY, deletion);
           await appendLog.flushLog(scope, AGENT_WIRE_RECORD_KEY);
         } else {
@@ -270,7 +301,7 @@ export async function deleteSessionCronTask(
             const outcome = await repairWireJournal(
               {
                 appendLog,
-                storage: accessor.get(IFileSystemStorageService),
+                storage,
                 log: accessor.get(ILogService),
                 telemetry: accessor.get(ITelemetryService),
               },
