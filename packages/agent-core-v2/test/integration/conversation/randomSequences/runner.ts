@@ -852,7 +852,7 @@ export class Conversation {
     if (this.settledToolsUndone && this.excludes(UNDO_DROPS_SETTLED_TOOLS)) this.expectSettledToolsLost(live.get(IAgentLoopService).baselineTools());
     await this.closeComparingResume(live, 'restart');
     await this.settle();
-    const made = this.model.requests().slice(sent).filter((request) => request.lane !== 'compaction');
+    const made = this.model.requests().slice(sent);
     if (made.length > 0) {
       this.reopenProblems.push(`reopening the session made ${String(made.length)} model request(s) by itself (#${made.map((request) => String(request.index)).join(', #')}); restored work must wait for the next prompt`);
     }
@@ -902,7 +902,7 @@ export class Conversation {
   private async forkProblems(fork: TestAgentContext, model: FakeModel, ledger: TurnLedger, later: readonly string[], keeps: readonly string[]): Promise<string[]> {
     const loop = fork.get(IAgentLoopService);
     await loop.settled();
-    const made = model.requests().filter((request) => request.lane !== 'compaction');
+    const made = model.requests();
     if (made.length > 0) return [`opening the fork made ${String(made.length)} model request(s) by itself (#${made.map((request) => String(request.index)).join(', #')}); restored work must wait for the next prompt`];
     const problems: string[] = [];
     const history = loop.history().filter((message) => message.role !== 'assistant').map((message) => message.content.map((part) => (part.type === 'text' ? part.text : '')).join(''));

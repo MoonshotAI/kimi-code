@@ -2,15 +2,16 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { say } from '@moonshot-ai/testkit/model';
+import { createFakeModel, say } from '@moonshot-ai/testkit/model';
 import { expect, test, vi, type TestContext } from 'vitest';
 
+import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IConfigService } from '#/app/config/config';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 import type { WireRecord } from '#/wire/record';
 
-import { InMemoryWireRecordPersistence, type AgentTestContext } from './agent';
+import { InMemoryWireRecordPersistence, wireRecordPersistenceServices, type AgentTestContext } from './agent';
 import { testkitAgentFixtures } from './testkit';
 import { shapeTool, toolResultCombinations } from './toolResultShapes';
 
@@ -135,5 +136,33 @@ test('keeps the tools a test registered when the agent resumes from the wire a s
     } finally {
       await first.dispose();
     }
+  });
+});
+
+test('forks at the requested turn from its own copy of the wire when the test supplies the wire store', async (context) => {
+  const persistence = new InMemoryWireRecordPersistence();
+  const fixtures = testkitAgentFixtures(wireRecordPersistenceServices(persistence));
+  await fixtures.model(context, async (model) => {
+    await fixtures.agent({ model }, async (agent) => {
+      model.script(say('First.'), say('Second.'));
+      for (const text of ['first question', 'second question']) {
+        await agent.rpc.prompt({ input: [{ type: 'text', text }] });
+        await agent.untilTurnEnd();
+      }
+      const sourceRecords = persistence.records.length;
+      const forkModel = createFakeModel();
+      forkModel.script(say('Third.'));
+      const fork = await agent.forkFromWire({ model: forkModel, turnIndex: 0 });
+      try {
+        expect(JSON.stringify(fork.get(IAgentLoopService).history())).not.toContain('second question');
+        await fork.rpc.prompt({ input: [{ type: 'text', text: 'third question' }] });
+        await fork.untilTurnEnd();
+        expect(fork.snapshots.entries.some((entry) => entry.type === '[wire]' && entry.event === 'turn.ended')).toBe(true);
+        expect(persistence.records).toHaveLength(sourceRecords);
+      } finally {
+        await fork.dispose();
+        await forkModel.close();
+      }
+    });
   });
 });

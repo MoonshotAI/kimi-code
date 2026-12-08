@@ -2253,20 +2253,19 @@ export class AgentTestContext {
     await this.drainWirePersistence();
     const configSnapshot = structuredClone(this.get(IConfigService).getAll() as KimiConfig);
     const records = recordsOf((await this.persistedRecords()).filter((record) => record['agentId'] === undefined || record['agentId'] === 'main'));
+    const recorder: { agent?: AgentTestContext } = {};
     const resumed = createTestAgent(
-      {
-        autoConfigure: false,
-        cwd: this.cwd,
-        providerCatalog: this.options.providerCatalog,
-        hookEngine: this.options.hookEngine,
-        storage: this.storage,
-        persistence: new InMemoryWireRecordPersistence(withMetadata(records)),
-        ...model,
-      },
+      { autoConfigure: false, cwd: this.cwd, providerCatalog: this.options.providerCatalog, hookEngine: this.options.hookEngine, storage: this.storage, ...model },
       ...this.serviceOverrides,
       configServices(() => configSnapshot),
+      appService(IAppendLogStore, new PersistenceAppendLogStore(
+        new InMemoryWireRecordPersistence(withMetadata(records)),
+        (event) => recorder.agent?.captureRecord(event),
+        () => { },
+      )),
       ...(internal ? [telemetryServices(noopTelemetryService)] : []),
     );
+    recorder.agent = resumed;
     if (internal) internalAgents.add(resumed);
     try {
       beforeRestore?.(resumed);
