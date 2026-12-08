@@ -12,7 +12,10 @@ export const UNUSUAL_PATH_PART = ' 测';
 
 export function shortPathOf(longPath: string): string {
   if (process.platform !== 'win32') throw new TestkitError(`8.3 short names exist only on Windows, so ${longPath} has none here`);
-  const result = spawnSync('cmd.exe', ['/d', '/u', '/s', '/c', `"for %I in ("${longPath}") do @echo %~sI"`], { windowsVerbatimArguments: true });
+  const result = spawnSync('cmd.exe', ['/d', '/u', '/v:off', '/s', '/c', '"for %I in ("%TESTKIT_LONG_PATH%") do @echo %~sI"'], {
+    env: { ...process.env, TESTKIT_LONG_PATH: longPath },
+    windowsVerbatimArguments: true,
+  });
   const stderr = result.stderr.toString('utf16le').trim();
   if (result.status !== 0 || stderr !== '') {
     throw new TestkitError(`cmd.exe could not give the 8.3 short name of ${longPath} (exit ${result.status}): ${stderr}`, { cause: result.error });

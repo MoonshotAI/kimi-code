@@ -3,8 +3,7 @@ import { Error2, ErrorCodes, IEnvironmentService, ISessionManager, IProjectInsta
 import { encodeWorkDirKey } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 import { IProjectPermissionRulesService } from '@moonshot-ai/agent-core-v2/agent/permissionRules/projectPermissionRules';
 import { IProjectPersistence } from '@moonshot-ai/agent-core-v2/app/project/projectPersistence';
-import { existsSync } from 'node:fs';
-import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, join, sep } from 'node:path';
 import { HostFileSystem } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostFsService';
@@ -1015,8 +1014,10 @@ describe('server-v2 /api/v1 fs routes', () => {
       const absolute = await postFs<{ content: string }>(id, 'read', { path: join(root, 'a.txt') });
       expect(absolute.code).toBe(0);
       expect(absolute.data.content).toBe('hello');
-      expect((await postFs<FsEntryWire>(id, 'mkdir', { path: 'made' })).code).toBe(0);
-      expect(existsSync(join(work!, 'made'))).toBe(true);
+      const made = await postFs<FsEntryWire>(id, 'mkdir', { path: 'made' });
+      expect(made.code).toBe(0);
+      expect(made.data.kind).toBe('directory');
+      expect((await stat(join(work!, 'made'))).isDirectory()).toBe(true);
       const listed = await postFs<{ items: FsEntryWire[] }>(id, 'list', {});
       expect(listed.code).toBe(0);
       expect(listed.data.items.map((item) => item.name).toSorted()).toEqual(['a.txt', 'docs', 'made']);
