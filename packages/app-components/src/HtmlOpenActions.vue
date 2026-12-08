@@ -3,7 +3,8 @@ import { computed, inject } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, IconButton } from '@moonshot-ai/app-ui';
 import { OpenWithDefaultAppKey } from '@moonshot-ai/app-client/contracts';
-import { useWarningsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { useWorkspaceViews } from '@moonshot-ai/app-client/composables';
+import { useWarningsStore } from '@moonshot-ai/app-client/stores';
 import { OpenHtmlFileInPanelKey } from '@moonshot-ai/app-core/contracts';
 
 const props = defineProps<{ path: string }>();
@@ -15,7 +16,7 @@ const HTML_EXTENSION = /\.html?$/i;
 const openWithDefaultApp = inject(OpenWithDefaultAppKey, undefined);
 const resolveOpenInPanel = inject(OpenHtmlFileInPanelKey, undefined);
 const warningsStore = useWarningsStore();
-const localWorkspace = computed(() => workspacesStore().isLocalWorkspace);
+const { isLocalWorkspace: localWorkspace } = useWorkspaceViews();
 
 const isHtmlPath = computed(() => HTML_EXTENSION.test(props.path));
 const panelOpener = computed(() => (isHtmlPath.value && localWorkspace.value ? resolveOpenInPanel?.() : undefined));

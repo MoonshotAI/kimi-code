@@ -7,7 +7,8 @@ import { copyTextToClipboard, pathDirname, resolveRelativePath } from '@moonshot
 import { MAX_HIGHLIGHT_CHARS, FILE_PREVIEW_MAX_BYTES } from '@moonshot-ai/app-core/client';
 import { OpenFileLinkKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
 import { OpenInServiceKey, OpenWithDefaultAppKey } from '@moonshot-ai/app-client/contracts';
-import { useWarningsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { useWorkspaceViews } from '@moonshot-ai/app-client/composables';
+import { useWarningsStore } from '@moonshot-ai/app-client/stores';
 import { isOfficeDocumentPath } from '@moonshot-ai/app-core/preview';
 import { Button, Icon, IconButton, Menu, MenuItem, PanelHeader, SegmentedControl, Spinner } from '@moonshot-ai/app-ui';
 import { stripLeadingSlash } from './lib/displayPath';
@@ -283,7 +284,7 @@ const fileTitle = computed(() => stripLeadingSlash(props.displayPath || props.fi
 const openTargetPath = computed(() => props.displayPath || props.file?.path || '');
 
 const openInService = inject(OpenInServiceKey, undefined);
-const localFiles = computed(() => workspacesStore().isLocalWorkspace);
+const { isLocalWorkspace: localFiles } = useWorkspaceViews();
 const hostActions = computed(() => Boolean(props.externalActions) && localFiles.value);
 const openWithDefaultApp = inject(OpenWithDefaultAppKey, undefined);
 const warningsStore = useWarningsStore();

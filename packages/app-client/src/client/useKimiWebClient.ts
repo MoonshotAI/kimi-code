@@ -121,6 +121,7 @@ import { useDeviceFs } from '../composables/useDeviceFs';
 import { useWorkspaceActions } from '../composables/useWorkspaceActions';
 import { useWorkspaceNavigation, type WorkspaceNavigation } from '../composables/useWorkspaceNavigation';
 import { useWorkspaceLifecycle } from '../composables/useWorkspaceLifecycle';
+import { useWorkspaceViews } from '../composables/useWorkspaceViews';
 import { toastWithManage, useWorktreeManageDialogs } from '../composables/useWorktreeManageDialogs';
 import { persistComposerDraftSnapshot } from '../lib/composerDraftLifecycle';
 import { configureWorkspaceHooks } from '../lib/workspaceHooks';
@@ -550,6 +551,7 @@ const {
 } = useWorkspaceTrustActions(t);
 const { loadWorkspaces, observeUnseenWorkspaces } = useWorkspaceLoader();
 const { browseFs, getFsHome, mkdirFs } = useDeviceFs();
+const { visibleWorkspace } = useWorkspaceViews();
 observeSessionMoves();
 observeUnseenWorkspaces();
 const {
@@ -1318,14 +1320,14 @@ function loadHostSessions(hostId: string): void {
 }
 
 function loadActiveHostModels(hostId: string): void {
-  if (hostId !== workspacesStore().visibleWorkspace?.hostId) return;
+  if (hostId !== visibleWorkspace.value?.hostId) return;
   void modelsStore().loadHostCatalog(hostId).catch((err: unknown) => {
     logWarn('[kimi-code] loading models from SSH host failed', hostId, err);
   });
 }
 
 watch(
-  () => workspacesStore().visibleWorkspace?.hostId,
+  () => visibleWorkspace.value?.hostId,
   (hostId) => {
     modelsStore().setActiveHost(hostId);
     if (hostId !== undefined && hostsStore().hostFor(hostId)?.status === 'ready') loadActiveHostModels(hostId);
@@ -2772,7 +2774,6 @@ const changesByPath = computed<Record<string, string>>(() => {
 const workspacesView = computed<WorkspaceView[]>(() => workspacesStore().workspacesView);
 
 const activeWorkspaceId = computed<string | null>(() => workspacesStore().activeWorkspaceId);
-const visibleWorkspace = computed<WorkspaceView | null>(() => workspacesStore().visibleWorkspace);
 
 const SESSION_MENTION_SEARCH_PAGE_SIZE = 50;
 

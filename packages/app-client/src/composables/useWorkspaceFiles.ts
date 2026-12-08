@@ -5,6 +5,7 @@ import { getClientApi, getDeviceApi } from '../client/api';
 import { filesStore, type FileTreeWorkspaceScope } from '../stores/files';
 import { sessionsStore } from '../stores/sessions';
 import { workspacesStore } from '../stores/workspaces';
+import { useWorkspaceViews } from './useWorkspaceViews';
 import { useWarningActions } from './useWarningActions';
 import type { FileSearch } from './useMentionMenu';
 
@@ -69,6 +70,7 @@ function workspaceMachineApi(workspaceId: string | null | undefined) {
 export function useWorkspaceFiles() {
   const store = filesStore();
   const { pushOperationFailure } = useWarningActions();
+  const { visibleWorkspace } = useWorkspaceViews();
 
   async function loadGitStatus(sessionId: string, options?: ReadRequestOptions & { root?: string }): Promise<void> {
     if (options?.signal?.aborted) return;
@@ -178,7 +180,7 @@ export function useWorkspaceFiles() {
         allowExternalSymlinks: true,
       });
     }
-    const workspace = workspacesStore().visibleWorkspace;
+    const workspace = visibleWorkspace.value;
     if (!workspace?.root) return null;
     const absolutePath = isAbsoluteLocalPath(path) ? path : `${workspace.root.replace(/[\\/]+$/, '')}/${path}`;
     return getDeviceApi(workspace.hostId).downloadHostFile(absolutePath, opts);

@@ -47,6 +47,7 @@ import { sessionsStore } from '../stores/sessions';
 import { warningsStore } from '../stores/warnings';
 import { workspacesStore } from '../stores/workspaces';
 import { useWarningActions } from '../composables/useWarningActions';
+import { useWorkspaceViews } from '../composables/useWorkspaceViews';
 import type { UseModelProviderState, PersistSessionProfilePatch } from './useModelProviderState';
 import type { UseSideChat, SideChatTarget } from './useSideChat';
 import type { ActivityState } from '@moonshot-ai/app-core/client/types';
@@ -115,6 +116,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     watchDraftEntry,
   } = deps;
   const { pushOperationFailure } = useWarningActions();
+  const { visibleWorkspace } = useWorkspaceViews();
   const pushSendFailure = createSendFailureNotifier({
     pushOperationFailure,
     mapSendAuthFailure,
@@ -956,7 +958,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
   async function uploadImage(file: Blob, name?: string, onProgress?: (loaded: number, total: number) => void, signal?: AbortSignal): Promise<{ fileId: string; name: string; mediaType: string } | null> {
     try {
       const api = getClientApi();
-      const hostId = workspacesStore().visibleWorkspace?.hostId;
+      const hostId = visibleWorkspace.value?.hostId;
       const result = await api.uploadFile({ file, name, hostId, onProgress, signal });
       return { fileId: result.id, name: result.name, mediaType: result.mediaType };
     } catch (err) {

@@ -35,6 +35,7 @@ import { useDeviceFs } from '../src/composables/useDeviceFs';
 import { useWorkspaceActions } from '../src/composables/useWorkspaceActions';
 import { useWorkspaceLifecycle } from '../src/composables/useWorkspaceLifecycle';
 import { useWorkspaceNavigation } from '../src/composables/useWorkspaceNavigation';
+import { useWorkspaceViews } from '../src/composables/useWorkspaceViews';
 import { createWorkspaceNavigationStub } from '../src/testing/workspaceNavigation';
 import { hostsStore } from '../src/stores/hosts';
 import { sessionsStore } from '../src/stores/sessions';
@@ -307,12 +308,14 @@ describe('workspace pinnedWorkspaceIds', () => {
 });
 
 describe('active workspace resolution', () => {
+  const { visibleWorkspace, isLocalWorkspace, activePanelRoots, activePanelRoot, defaultCreateHostId } = useWorkspaceViews();
+
   it('keeps a valid stored selection', () => {
     const store = workspacesStore();
     store.workspaces = [makeWorkspace('a', '/a'), makeWorkspace('b', '/b')];
     store.storedActiveWorkspaceId = 'b';
     expect(store.activeWorkspaceId).toBe('b');
-    expect(store.visibleWorkspace?.root).toBe('/b');
+    expect(visibleWorkspace.value?.root).toBe('/b');
   });
 
   it('falls back to the first visible workspace for a stale selection', () => {
@@ -325,7 +328,7 @@ describe('active workspace resolution', () => {
 
   it('resolves to null when no workspace exists', () => {
     expect(workspacesStore().activeWorkspaceId).toBeNull();
-    expect(workspacesStore().visibleWorkspace).toBeNull();
+    expect(visibleWorkspace.value).toBeNull();
   });
 
   it('roots the active panels at the selected session working directory and at the project root on the draft page', () => {
@@ -337,16 +340,16 @@ describe('active workspace resolution', () => {
       makeSession('main', '2026-01-01T00:00:00.000Z', { workspaceId: 'wd_repo', cwd: '/repo' }),
     ]);
     sessionsStore().setActiveSessionId(undefined);
-    expect(store.activePanelRoot).toBe('/repo');
-    expect(store.activePanelRoots).toEqual({ root: '/repo', roots: ['/repo', '/shared'] });
+    expect(activePanelRoot.value).toBe('/repo');
+    expect(activePanelRoots.value).toEqual({ root: '/repo', roots: ['/repo', '/shared'] });
 
     sessionsStore().setActiveSessionId('wt');
-    expect(store.activePanelRoot).toBe('/repo-wt');
-    expect(store.activePanelRoots).toEqual({ root: '/repo-wt', roots: ['/repo-wt', '/shared'] });
+    expect(activePanelRoot.value).toBe('/repo-wt');
+    expect(activePanelRoots.value).toEqual({ root: '/repo-wt', roots: ['/repo-wt', '/shared'] });
 
     sessionsStore().setActiveSessionId('main');
-    expect(store.activePanelRoot).toBe('/repo');
-    expect(store.activePanelRoots).toEqual({ root: '/repo', roots: ['/repo', '/shared'] });
+    expect(activePanelRoot.value).toBe('/repo');
+    expect(activePanelRoots.value).toEqual({ root: '/repo', roots: ['/repo', '/shared'] });
     sessionsStore().setActiveSessionId(undefined);
   });
 
@@ -354,12 +357,12 @@ describe('active workspace resolution', () => {
     const store = workspacesStore();
     store.hiddenWorkspaceIds = ['wd_gone'];
     sessionsStore().setSessions([makeSession('loose', '2026-01-01T00:00:00.000Z', { workspaceId: 'wd_gone', cwd: '/loose' })]);
-    expect(store.visibleWorkspace).toBeNull();
-    expect(store.activePanelRoots).toEqual({ root: '', roots: [] });
+    expect(visibleWorkspace.value).toBeNull();
+    expect(activePanelRoots.value).toEqual({ root: '', roots: [] });
 
     sessionsStore().setActiveSessionId('loose');
-    expect(store.activePanelRoots).toEqual({ root: '/loose', roots: ['/loose'] });
-    expect(store.activePanelRoot).toBe('/loose');
+    expect(activePanelRoots.value).toEqual({ root: '/loose', roots: ['/loose'] });
+    expect(activePanelRoot.value).toBe('/loose');
     sessionsStore().setActiveSessionId(undefined);
   });
 
@@ -372,22 +375,42 @@ describe('active workspace resolution', () => {
     store.hiddenWorkspaceIds = ['wd_hidden'];
     sessionsStore().setSessions([makeSession('s1', '2026-01-01T00:00:00.000Z', { workspaceId: 'wd_hidden', cwd: '/hidden-wt' })]);
     sessionsStore().setActiveSessionId('s1');
-    expect(store.visibleWorkspace?.id).toBe('wd_other');
-    expect(store.activePanelRoots).toEqual({ root: '/hidden-wt', roots: ['/hidden-wt', '/hidden-lib'] });
+    expect(visibleWorkspace.value?.id).toBe('wd_other');
+    expect(activePanelRoots.value).toEqual({ root: '/hidden-wt', roots: ['/hidden-wt', '/hidden-lib'] });
     sessionsStore().setActiveSessionId(undefined);
   });
 
   it('treats only a workspace on an SSH host as non-local', () => {
     const store = workspacesStore();
-    expect(store.isLocalWorkspace).toBe(true);
+    expect(isLocalWorkspace.value).toBe(true);
     store.workspaces = [
       makeWorkspace('a', '/a'),
       makeWorkspace('b', '/b', { hostId: 'devbox' }),
     ];
     store.storedActiveWorkspaceId = 'a';
-    expect(store.isLocalWorkspace).toBe(true);
+    expect(isLocalWorkspace.value).toBe(true);
     store.storedActiveWorkspaceId = 'b';
-    expect(store.isLocalWorkspace).toBe(false);
+    expect(isLocalWorkspace.value).toBe(false);
+  });
+
+  it('creates new projects on the current host, or on the only ready host before any project exists', () => {
+    const store = workspacesStore();
+    try {
+      hostsStore().applySnapshot([{ id: 'devbox', host: 'dev.test', status: 'ready' }]);
+      expect(defaultCreateHostId()).toBe('devbox');
+
+      store.workspaces = [makeWorkspace('a', '/a'), makeWorkspace('b', '/srv/b', { hostId: 'devbox' })];
+      store.storedActiveWorkspaceId = 'a';
+      expect(defaultCreateHostId()).toBeUndefined();
+      store.storedActiveWorkspaceId = 'b';
+      expect(defaultCreateHostId()).toBe('devbox');
+
+      hostsStore().applySnapshot([{ id: 'devbox', host: 'dev.test', status: 'disconnected', enabled: false }]);
+      expect(defaultCreateHostId()).toBeUndefined();
+    } finally {
+      hostsStore().byId = {};
+      hostsStore().loaded = false;
+    }
   });
 
   it('selectWorkspace writes the selection and persists it', () => {

@@ -20,8 +20,8 @@ import type {
 import type { PromptAttachment, SideChatTurnError } from '@moonshot-ai/app-client/client';
 import type { OpenMediaRequest } from '../../types';
 import { isWindowsPath, normalizeRelativePath, pathRelativeTo, resolveLocalPath } from '@moonshot-ai/app-core/lib';
-import { useWorkspaceTrust } from '@moonshot-ai/app-client/composables';
-import { filesStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { useWorkspaceTrust, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
+import { filesStore } from '@moonshot-ai/app-client/stores';
 import { focusAfterTabClose } from './tabCloseFocus';
 
 export interface PanelAdapterClient {
@@ -61,6 +61,7 @@ export interface PanelAdapterCtx {
 
 export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<string, unknown> | null {
   const { panel, client, filePreview } = ctx;
+  const { activePanelRoots } = useWorkspaceViews();
   const closeThis = () => {
     panel.closeTab(tab.id);
     focusAfterTabClose();
@@ -82,7 +83,7 @@ export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<strin
       const payload = tab.payload as FileTabPayload;
       const sessionId = client.activeSessionId.value;
       const workspaceId = client.activeWorkspaceId.value;
-      const { root: panelRoot, roots } = workspacesStore().activePanelRoots;
+      const { root: panelRoot, roots } = activePanelRoots.value;
       const root = filesStore().resolveFileTreeRoot(workspaceId, roots, panelRoot);
       return {
         preview: {
@@ -135,7 +136,7 @@ export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<strin
     case 'diff': {
       const root = (tab.payload as DiffTabPayload | undefined)?.root;
       const sessionId = client.activeSessionId.value;
-      const { root: panelRoot, roots } = workspacesStore().activePanelRoots;
+      const { root: panelRoot, roots } = activePanelRoots.value;
       const status = root === undefined || sessionId === null ? undefined : filesStore().gitStatusForRoot(sessionId, root);
       const changes = root === undefined
         ? client.changes.value
