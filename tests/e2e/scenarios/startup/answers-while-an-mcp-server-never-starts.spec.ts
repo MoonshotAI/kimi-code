@@ -13,6 +13,7 @@ scenario(
     await product.send('Are you there?');
     await product.waitIdle();
     await product.expectReply('Answered without the docs server.');
+    expect(model.requests('main').map((request) => request.userTextsSinceReply)).toEqual([['Are you there?']]);
     await expect.poll(() => mcp('docs').unansweredInitializes()).toBeGreaterThan(0);
   },
 );
