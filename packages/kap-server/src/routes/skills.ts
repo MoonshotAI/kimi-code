@@ -25,6 +25,8 @@ import {
   resumeSessionById,
   MERGE_ALL_AVAILABLE_SKILLS_SECTION,
   SKILL_SOURCE_PRIORITY,
+  SKILLS_SECTION,
+  SkillDisablePolicy,
   configuredRoots,
   projectRootsForDirs,
   sessionMediaOriginalsDir,
@@ -34,6 +36,7 @@ import {
   type SkillDefinition,
   type ExtraSkillDirsConfig,
   type MergeAllAvailableSkillsConfig,
+  type SkillsConfig,
   IAgentLoopService,
 } from '@moonshot-ai/agent-core-v2';
 import { join } from 'node:path';
@@ -307,6 +310,9 @@ export async function runSkillActivation(
         await catalog.ready;
         const skill = catalog.catalog.getSkill(skillId, body.path);
         if (skill === undefined) {
+          if (catalog.catalog.isDisabled(skillId, body.path)) {
+            throw new Error2(ErrorCodes.SKILL_NOT_FOUND, `Skill "${skillId}" is disabled`);
+          }
           throw new Error2(ErrorCodes.SKILL_NOT_FOUND, `Skill "${skillId}" was not found`);
         }
         if (!isUserActivatableSkillType(skill.metadata.type)) {
@@ -415,7 +421,9 @@ async function listWorkspaceSkillsForRoots(
     discovery.discover(pluginRootList),
   ]);
 
-  const catalog = new InMemorySkillCatalog();
+  const catalog = new InMemorySkillCatalog(
+    new SkillDisablePolicy(config.get<SkillsConfig>(SKILLS_SECTION)),
+  );
   const builtinSkills = visibleBuiltinSkills(builtinProductSkillsEnabled(config), flags);
   const ordered = [
     {

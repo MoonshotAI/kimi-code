@@ -1322,6 +1322,11 @@ sources:
     reason: Endpoints and credentials of the sign-in services; they decide where to sign in and go in request headers.
 
   - kind: config
+    name: skills
+    affects: request
+    entries: [C4]
+
+  - kind: config
     name: subagent
     affects: nothing
     reason: How long a subagent may run; it limits the run, not what the subagent sends.

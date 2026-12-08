@@ -146,6 +146,9 @@ async function assertActivatableSkills(
   for (const skill of skills) {
     const definition = catalog.catalog.getSkill(skill.name, skill.path);
     if (definition === undefined) {
+      if (catalog.catalog.isDisabled(skill.name, skill.path)) {
+        throw new Error2(ErrorCodes.SKILL_NOT_FOUND, `Skill "${skill.name}" is disabled`);
+      }
       throw new Error2(ErrorCodes.SKILL_NOT_FOUND, `Skill "${skill.name}" was not found`);
     }
     if (!isUserActivatableSkillType(definition.metadata.type)) {

@@ -35,6 +35,8 @@ import { IFlagService } from '#/app/flag/flag';
 import {
   EXTRA_SKILL_DIRS_SECTION,
   MERGE_ALL_AVAILABLE_SKILLS_SECTION,
+  SKILLS_SECTION,
+  type SkillsConfig,
 } from '#/features/skill/catalog/configSection';
 import { BuiltinSkillSource, IBuiltinSkillSource } from '#/features/skill/catalog/builtinSkillSource';
 import { IUserFileSkillSource, UserFileSkillSource } from '#/features/skill/catalog/userFileSkillSource';
@@ -99,10 +101,12 @@ const bootstrapStub = stubBootstrap('/home');
 function configStub(): IConfigService & {
   setExtraSkillDirs(dirs: readonly string[]): void;
   setMergeAllAvailableSkills(value: boolean): void;
+  setSkillsConfig(config: SkillsConfig): void;
   fireSectionChange(domain: string): void;
 } {
   let extraSkillDirs: readonly string[] = [];
   let mergeAllAvailableSkills = true;
+  let skillsConfig: SkillsConfig;
   const sectionChangeListeners: Array<(event: unknown) => void> = [];
   return {
     _serviceBrand: undefined,
@@ -115,6 +119,7 @@ function configStub(): IConfigService & {
     get: (domain: string) => {
       if (domain === EXTRA_SKILL_DIRS_SECTION) return [...extraSkillDirs];
       if (domain === MERGE_ALL_AVAILABLE_SKILLS_SECTION) return mergeAllAvailableSkills;
+      if (domain === SKILLS_SECTION) return skillsConfig;
       return undefined;
     },
     inspect: () => ({ value: undefined, defaultValue: undefined, userValue: undefined, memoryValue: undefined }),
@@ -129,6 +134,9 @@ function configStub(): IConfigService & {
     setMergeAllAvailableSkills: (value: boolean) => {
       mergeAllAvailableSkills = value;
     },
+    setSkillsConfig: (config: SkillsConfig) => {
+      skillsConfig = config;
+    },
     fireSectionChange: (domain: string) => {
       for (const listener of sectionChangeListeners) {
         listener({ domain, source: 'set', value: undefined, previousValue: undefined });
@@ -137,6 +145,7 @@ function configStub(): IConfigService & {
   } as unknown as IConfigService & {
     setExtraSkillDirs(dirs: readonly string[]): void;
     setMergeAllAvailableSkills(value: boolean): void;
+    setSkillsConfig(config: SkillsConfig): void;
     fireSectionChange(domain: string): void;
   };
 }
@@ -1535,6 +1544,45 @@ describe('WorkspaceSkillCatalogService', () => {
     }
   });
 
+  it('applies skills.config overrides and re-merges when the skills section changes', async () => {
+    const store = new InMemorySkillDiscovery();
+    store.setUserSkills([
+      stubSkill('user-skill', { path: '/home/.agents/skills/user-skill/SKILL.md' }),
+    ]);
+    store.setProjectSkills([
+      stubSkill('project-skill', { path: '/work/.agents/skills/project-skill/SKILL.md' }),
+    ]);
+    const ws = workspaceContextStub('/work');
+    const { host, workspace, config } = makeHost(store, ws);
+    config.setSkillsConfig({ config: [{ name: 'user-skill', enabled: false }] });
+
+    try {
+      const catalog = workspace.accessor.get(IProjectSkillCatalog);
+      await catalog.load();
+      expect(catalog.catalog.getSkill('user-skill')).toBeUndefined();
+      expect(catalog.catalog.isDisabled('user-skill')).toBe(true);
+      expect(catalog.catalog.getSkill('project-skill')).toBeDefined();
+
+      config.setSkillsConfig({
+        config: [{ path: '/work/.agents/skills/project-skill/SKILL.md', enabled: false }],
+      });
+      const changed = new Promise<string>((resolve) => {
+        const listener = catalog.onDidChange((id) => {
+          listener.dispose();
+          resolve(id);
+        });
+      });
+      config.fireSectionChange(SKILLS_SECTION);
+
+      expect(await changed).toBe(SKILLS_SECTION);
+      expect(catalog.catalog.getSkill('user-skill')).toBeDefined();
+      expect(catalog.catalog.getSkill('project-skill')).toBeUndefined();
+      expect(catalog.catalog.isDisabled('project-skill')).toBe(true);
+    } finally {
+      host.dispose();
+    }
+  });
+
   it('reloadSources re-pulls named sources and fires only their ids', async () => {
     const store = new InMemorySkillDiscovery();
     store.setUserSkills([stubSkill('user-skill', { description: 'v1' })]);
@@ -1766,6 +1814,7 @@ describe('WorkspaceSkillCatalogService', () => {
       staticSource('workspace', 30, 'from project'),
       new PluginSkillSource(discovery, plugins),
       new ProjectStateService(new AppStateService()),
+      configStub(),
       stubLog(),
       new PluginSkillSource(discovery, plugins, true),
     );

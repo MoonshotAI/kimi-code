@@ -121,6 +121,13 @@ extra_skill_dirs = ["~/team-skills", ".agents/team-skills"]
 
 模型也可以根据 `description` 和 `whenToUse` 自动调用 Skill。`disableModelInvocation` 设为 true 或 `type` 设为 flow 时不自动调用。
 
+## 禁用 Skill
+
+根据是否要保留手动调用，有两种方式：
+
+- **只禁止模型自动调用**：在 `SKILL.md` 的 frontmatter 中设置 `disableModelInvocation: true`。模型不会再自动触发该 Skill，但你仍可通过 `/skill:<name>` 手动调用。
+- **彻底禁用**：在 `~/.kimi-code/config.toml` 的 [`[[skills.config]]`](../configuration/config-files.md#skills) 中按名称或绝对路径将 `enabled` 设为 `false`。被禁用的 Skill 会从模型上下文、斜杠补全和客户端 Skill 列表中隐藏，手动调用和 API 调用也会返回 `Skill "<name>" is disabled`。无需修改 `SKILL.md` 文件本身，适合关闭内置 Skill 或共享仓库中的某个 Skill；把同一条目改为 `enabled = true` 或删除该条目即可恢复。
+
 ## 完整示例
 
 ```markdown

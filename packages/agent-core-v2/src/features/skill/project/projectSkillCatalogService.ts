@@ -2,8 +2,14 @@ import { Disposable } from '#/_base/di/lifecycle';
 import { Emitter, type Event } from '#/_base/event';
 import type { ILogService } from '#/_base/log/log';
 import { defineState } from '#/state/state';
+import { IConfigService } from '#/app/config/config';
 import { IBuiltinSkillSource } from '#/features/skill/catalog/builtinSkillSource';
+import {
+  SKILLS_SECTION,
+  type SkillsConfig,
+} from '#/features/skill/catalog/configSection';
 import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
+import { SkillDisablePolicy } from '#/features/skill/catalog/skillDisablePolicy';
 import type { ISkillSource, SkillContribution } from '#/features/skill/catalog/skillSource';
 import type { SkillCatalog } from '#/features/skill/catalog/types';
 import { IUserFileSkillSource } from '#/features/skill/catalog/userFileSkillSource';
@@ -42,12 +48,20 @@ export class ProjectSkillCatalogService extends Disposable implements IProjectSk
     @IProjectRootSkillSource project: IProjectRootSkillSource,
     @IPluginSkillSource plugin: IPluginSkillSource,
     @IProjectStateService private readonly states: IProjectStateService,
+    @IConfigService private readonly config: IConfigService,
     private readonly log?: ILogService,
     managedPlugin?: ISkillSource,
   ) {
     super();
     this.states.contributeState(projectSkillCatalogContributionsKey);
     this.states.contributeState(projectSkillCatalogMergedKey);
+    this._register(
+      this.config.onDidSectionChange((event) => {
+        if (event.domain !== SKILLS_SECTION) return;
+        this.remerge();
+        this.onDidChangeEmitter.fire(SKILLS_SECTION);
+      }),
+    );
     this.sources = [
       builtin,
       user,
@@ -165,14 +179,11 @@ export class ProjectSkillCatalogService extends Disposable implements IProjectSk
   }
 
   private remerge(): void {
-    const m = new InMemorySkillCatalog();
+    const m = new InMemorySkillCatalog(
+      new SkillDisablePolicy(this.config.get<SkillsConfig>(SKILLS_SECTION)),
+    );
     const ordered = [...this.contributions.values()].toSorted((a, b) => a.priority - b.priority);
-    for (const { c } of ordered) {
-      for (const skill of c.skills) m.register(skill, { replace: true });
-      m.registerVariants(c.variants ?? c.skills, { replace: true });
-      m.addRoots(c.scannedRoots ?? []);
-      m.recordSkipped(c.skipped ?? []);
-    }
+    for (const { c } of ordered) m.applyContribution(c);
     this.merged = m;
   }
 }

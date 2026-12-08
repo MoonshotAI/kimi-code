@@ -287,6 +287,7 @@ export * from '#/features/skill/skillService';
 import '#/features/skill/skillFeature';
 export * from '#/features/skill/catalog/types';
 export * from '#/features/skill/catalog/configSection';
+export * from '#/features/skill/catalog/skillDisablePolicy';
 export * from '#/features/skill/catalog/parser';
 export * from '#/features/skill/catalog/registry';
 export * from '#/features/skill/catalog/errors';
