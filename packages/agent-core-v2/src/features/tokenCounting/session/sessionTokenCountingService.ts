@@ -10,13 +10,10 @@ import {
   estimateMessageTokens,
   estimateTextTokens,
   estimateToolsTokens,
-  resolveEstimatorProfile,
   BASE_REQUEST_SCAFFOLD_TOKENS,
   SYSTEM_MESSAGE_ENVELOPE_TOKENS,
-  type EstimatorProfile,
 } from '@moonshot-ai/core/llm/context-usage';
 import type { Message, ToolDescription as Tool } from '@moonshot-ai/core/llm/message';
-import { contentsOf } from '@moonshot-ai/core/llm/requester';
 import { grandTotal, usageSourceOf, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 
 import {
@@ -52,7 +49,6 @@ export class SessionTokenCountingService extends Disposable implements ISessionT
     const from = normalizeSliceIndex(start ?? 0, history.length);
     const to = normalizeSliceIndex(end ?? history.length, history.length);
     if (to <= from) return { size: 0, measured: 0, estimated: 0 };
-    const profile = this.profileOf(agent);
     const anchorIndex = findLatestUsageIndex(history, history.length);
     const boundary = anchorIndex >= 0 ? anchorIndex + 1 : 0;
     const measuredEnd = Math.min(to, boundary);
@@ -60,8 +56,8 @@ export class SessionTokenCountingService extends Disposable implements ISessionT
     const measured =
       from === 0 && measuredEnd === boundary
         ? (anchorIndex >= 0 ? messageUsageTotal(history[anchorIndex]!) : 0)
-        : estimateMessagesTokens(history.slice(from, measuredEnd), profile);
-    const estimated = estimateMessagesTokens(history.slice(estimatedStart, to), profile);
+        : estimateMessagesTokens(history.slice(from, measuredEnd));
+    const estimated = estimateMessagesTokens(history.slice(estimatedStart, to));
     return { size: measured + estimated, measured, estimated };
   }
 
@@ -79,20 +75,19 @@ export class SessionTokenCountingService extends Disposable implements ISessionT
   statusSize(agent: AgentContext): number {
     if (this.strategy === 'measured') return this.latestMeasured(agent);
     const history = this.historyOf(agent);
-    const profile = this.profileOf(agent);
-    if (this.strategy === 'estimated') return estimateMessagesTokens(history, profile);
+    if (this.strategy === 'estimated') return estimateMessagesTokens(history);
     if (history.length === 0) return 0;
     const projected = this.get(agent);
     if (projected.measured > 0) return projected.size;
     const loop = this.agentLifecycle.handleOf(agent.agentId)?.accessor.get(IAgentLoopService);
-    if (loop === undefined) return estimateMessagesTokens(history, profile);
+    if (loop === undefined) return estimateMessagesTokens(history);
     const systemPrompt = loop.getSystemPrompt();
     const tools = loop.previewRequestContent().tools.filter((tool) => tool.deferred !== true);
     return (
       BASE_REQUEST_SCAFFOLD_TOKENS +
-      (systemPrompt.length > 0 ? SYSTEM_MESSAGE_ENVELOPE_TOKENS + estimateTextTokens(systemPrompt, profile) : 0) +
-      estimateToolsTokens(tools, profile) +
-      estimateMessagesTokens(history, profile)
+      (systemPrompt.length > 0 ? SYSTEM_MESSAGE_ENVELOPE_TOKENS + estimateTextTokens(systemPrompt) : 0) +
+      estimateToolsTokens(tools) +
+      estimateMessagesTokens(history)
     );
   }
 
@@ -127,18 +122,6 @@ export class SessionTokenCountingService extends Disposable implements ISessionT
     const loop = this.agentLifecycle.handleOf(agent.agentId)?.accessor.get(IAgentLoopService);
     if (loop !== undefined) return loop.history();
     return (agent.space as AgentSpaceImpl).readHistory?.() ?? [];
-  }
-
-  private profileOf(agent: AgentContext): EstimatorProfile {
-    const loop = this.agentLifecycle.handleOf(agent.agentId)?.accessor.get(IAgentLoopService);
-    if (loop === undefined) return resolveEstimatorProfile();
-    try {
-      const resolved = loop.resolveModelContext();
-      const protocolName = contentsOf(loop.requester).protocol?.name;
-      return resolveEstimatorProfile(resolved.model.name, protocolName);
-    } catch {
-      return resolveEstimatorProfile(loop.data().modelAlias);
-    }
   }
 }
 

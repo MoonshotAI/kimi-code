@@ -4,7 +4,6 @@ import {
   estimateMessagesTokens,
   estimateMessageTokens,
   estimateTextTokens,
-  resolveEstimatorProfile,
 } from '@moonshot-ai/core/llm/context-usage';
 import type { Message } from '@moonshot-ai/core/llm/message';
 import {
@@ -53,10 +52,9 @@ describe('TokenUsage aggregation', () => {
 
 describe('calibrated text and message estimates', () => {
   it('weights English words, code symbols, and CJK separately', () => {
-    const kimi = resolveEstimatorProfile('kimi-k3.1-pro');
-    expect(estimateTextTokens('abcd')).toBe(1);
-    expect(estimateTextTokens('你好')).toBe(2);
-    expect(estimateTextTokens('{"a":1,"b":2}', kimi)).toBeGreaterThan(estimateTextTokens('abcdefghij', kimi));
+    expect(estimateTextTokens('abcd')).toBe(2);
+    expect(estimateTextTokens('你好')).toBe(3);
+    expect(estimateTextTokens('{"a":1,"b":2}')).toBeGreaterThan(estimateTextTokens('abcdefghij'));
   });
 
   it('counts assistant and tool-call envelopes with raw argument strings and memoizes per message', () => {

@@ -1,4 +1,4 @@
-import { estimateMessageTokens, resolveEstimatorProfile } from '#/llm/context-usage';
+import { estimateMessageTokens } from '#/llm/context-usage';
 import type { AssistantMessage, Message, SettledAssistantMessage } from '#/llm/message';
 import type { LlmPolicy } from '#/llm/policy/policy';
 import type { LlmRecoveryRecord } from '#/llm/policy/recovery';
@@ -106,7 +106,7 @@ function completeOutcomeUsage(
     request.content?.messages !== undefined &&
     request.protocol?.base !== undefined;
   if (canEstimateRequest) return completeTokenUsage(request, message, streamed);
-  const estimatedOutput = estimateMessageTokens(message, resolveEstimatorProfile(), { keepThinking: true });
+  const estimatedOutput = estimateMessageTokens(message, { keepThinking: true });
   return {
     ...(streamed ?? emptyUsage()),
     inputOther: streamed?.inputOther ?? 0,

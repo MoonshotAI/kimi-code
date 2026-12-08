@@ -25,7 +25,6 @@ import {
   addCharCounts,
   countTokenChars,
   EMPTY_CHAR_WEIGHTS,
-  GENERIC_CHAR_WEIGHTS,
   tokensForCharCounts,
   type CharWeights,
 } from '@moonshot-ai/core/llm/context-usage';
@@ -121,6 +120,7 @@ function cutForTokens(text: string, end: number, overflow: number): number {
 
 const RANGE_STATUS_TOKENS = 256;
 const NEWLINE_CHAR_WEIGHTS: CharWeights = { ...EMPTY_CHAR_WEIGHTS, asciiWord: 1 };
+const PAGE_TOKEN_WEIGHTS: CharWeights = { asciiWord: 0.25, asciiPunct: 0.25, cjkIdeo: 1, fullPunct: 1, other: 1 };
 
 function subtractCharCounts(a: CharWeights, b: CharWeights): CharWeights {
   return {
@@ -134,11 +134,11 @@ function subtractCharCounts(a: CharWeights, b: CharWeights): CharWeights {
 
 function approximateTokenCount(counts: CharWeights): number {
   return (
-    counts.asciiWord * GENERIC_CHAR_WEIGHTS.asciiWord +
-    counts.asciiPunct * GENERIC_CHAR_WEIGHTS.asciiPunct +
-    counts.cjkIdeo * GENERIC_CHAR_WEIGHTS.cjkIdeo +
-    counts.fullPunct * GENERIC_CHAR_WEIGHTS.fullPunct +
-    counts.other * GENERIC_CHAR_WEIGHTS.other
+    counts.asciiWord * PAGE_TOKEN_WEIGHTS.asciiWord +
+    counts.asciiPunct * PAGE_TOKEN_WEIGHTS.asciiPunct +
+    counts.cjkIdeo * PAGE_TOKEN_WEIGHTS.cjkIdeo +
+    counts.fullPunct * PAGE_TOKEN_WEIGHTS.fullPunct +
+    counts.other * PAGE_TOKEN_WEIGHTS.other
   );
 }
 
@@ -151,7 +151,7 @@ function rangeTooLarge(page: ReadPage, lineCounts: readonly CharWeights[], token
     const counts = lineCounts[index]!;
     total = addCharCounts(total, counts);
     if (fit > 0) total = addCharCounts(total, NEWLINE_CHAR_WEIGHTS);
-    if (tokensForCharCounts(total) > tokenLimit - RANGE_STATUS_TOKENS) break;
+    if (tokensForCharCounts(total, PAGE_TOKEN_WEIGHTS) > tokenLimit - RANGE_STATUS_TOKENS) break;
     fit += 1;
   }
   const lines = Math.max(1, fit);
@@ -649,6 +649,7 @@ export class ReadTool implements IReadTool {
       const newlineCounts: CharWeights = { ...EMPTY_CHAR_WEIGHTS, asciiWord: Math.max(0, count - 1) };
       const overTokens = count === 0 ? 0 : tokensForCharCounts(
         addCharCounts(addCharCounts(contentCounts, newlineCounts), noteCounts ?? EMPTY_CHAR_WEIGHTS),
+        PAGE_TOKEN_WEIGHTS,
       ) - tokenLimit;
       if (
         renderedChars <= maxChars && overTokens > 0 && count > 1 &&

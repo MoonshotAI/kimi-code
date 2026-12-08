@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import {
   ASSISTANT_MESSAGE_ENVELOPE_TOKENS,
   BASE_REQUEST_SCAFFOLD_TOKENS,
+  CHAR_WEIGHTS,
+  TOOL_CALL_ENVELOPE_TOKENS,
   USER_TOOL_MESSAGE_ENVELOPE_TOKENS,
   estimateImageTokens,
   estimateMessageTokens,
@@ -10,7 +12,6 @@ import {
   estimateTextTokens,
   estimateUsedContextTokens,
   estimateVideoTokens,
-  resolveEstimatorProfile,
   truncateTextToTokens,
 } from '#/llm/context-usage';
 import {
@@ -85,94 +86,80 @@ function buildMp4(width: number, height: number, frames: number, fps: number, fa
 }
 
 describe('calibrated token estimation', () => {
-  it('resolves estimator profiles by model family and protocol', () => {
-    expect(resolveEstimatorProfile('kimi-k3.1-pro').id).toBe('kimi-k3');
-    expect(resolveEstimatorProfile('coding-model-pro-1124').grid).toBe(28);
-    expect(resolveEstimatorProfile('coding-model-1120').grid).toBe(42);
-    expect(resolveEstimatorProfile('kimi-k2.8-highspeed').id).toBe('kimi-1120');
-    expect(resolveEstimatorProfile('claude-opus-5-5').id).toBe('anthropic');
-    expect(resolveEstimatorProfile('custom-model', 'anthropic').id).toBe('anthropic');
-    expect(resolveEstimatorProfile('some-other-model').id).toBe('generic');
+  it('applies one conservative weight table regardless of model family or protocol', () => {
+    expect(estimateTextTokens('abcd')).toBe(Math.ceil(4 * CHAR_WEIGHTS.asciiWord));
+    expect(estimateTextTokens('你好')).toBe(Math.ceil(2 * CHAR_WEIGHTS.cjkIdeo));
+    expect(estimateTextTokens('{"a":1}')).toBe(Math.ceil(CHAR_WEIGHTS.asciiWord + 6 * CHAR_WEIGHTS.asciiPunct));
+    expect(estimateTextTokens('，')).toBe(Math.ceil(CHAR_WEIGHTS.fullPunct));
+    expect(estimateTextTokens('🙂')).toBe(Math.ceil(CHAR_WEIGHTS.other));
+
+    const messages = [createUserMessage('Read config.json and 返回结果')];
+    const estimates = ['kimi-k3.1-pro', 'coding-model-1120', 'claude-opus-5-5', 'custom-model'].map((name) =>
+      estimateRequestInputTokens({
+        model: { spec: { provider: 'test', name } },
+        protocol: { base: { name: 'openai' } },
+        content: { messages },
+      } as unknown as LlmRequest),
+    );
+    expect(new Set(estimates).size).toBe(1);
   });
 
-  it('matches controlled text and envelope probes on Kimi coding models', () => {
-    const kimi = resolveEstimatorProfile('kimi-k3.1-pro');
-    const cases = [
-      { name: 'minimal-hi', messages: [createUserMessage('Hi')], actual: 19 },
-      { name: 'msgs-2', messages: [createUserMessage('Hello there'), { role: 'assistant', content: [{ type: 'text', text: 'Hi! How can I help?' }], toolCalls: [] } satisfies Message], actual: 44 },
-      {
-        name: 'tool-call-pair',
-        messages: [
-          createUserMessage('Hi'),
-          { role: 'assistant', content: [], toolCalls: [{ type: 'function', id: 'call_1', name: 'f', arguments: '{"a":1}' }] } satisfies Message,
-          { role: 'tool', toolCallId: 'call_1', content: [{ type: 'text', text: 'ok' }] } satisfies Message,
-        ],
-        actual: 91,
-      },
-      {
-        name: 'mixed-code-zh',
-        messages: [createUserMessage('// 读取配置文件并返回解析结果\nconst config = JSON.parse(fs.readFileSync(path, "utf8"));\n'.repeat(15).slice(0, 1000))],
-        actual: 341,
-      },
+  it('counts request scaffold, message envelopes, and tool-call envelopes', () => {
+    const messages = [
+      createUserMessage('Hi'),
+      { role: 'assistant', content: [], toolCalls: [{ type: 'function', id: 'call_1', name: 'f', arguments: '{"a":1}' }] } satisfies Message,
+      { role: 'tool', toolCallId: 'call_1', content: [{ type: 'text', text: 'ok' }] } satisfies Message,
     ];
-    for (const c of cases) {
-      const request = {
-        model: { spec: { provider: 'kimi', name: 'kimi-k3.1-pro' } },
-        protocol: { base: { name: 'openai' } },
-        content: { messages: c.messages },
-      } as unknown as LlmRequest;
-      const estimated = estimateRequestInputTokens(request, kimi);
-      expect(Math.abs(estimated - c.actual) / c.actual, c.name).toBeLessThanOrEqual(0.12);
-    }
+    const request = {
+      model: { spec: { provider: 'kimi', name: 'kimi-k3.1-pro' } },
+      protocol: { base: { name: 'openai' } },
+      content: { messages },
+    } as unknown as LlmRequest;
+    const expected =
+      BASE_REQUEST_SCAFFOLD_TOKENS +
+      (USER_TOOL_MESSAGE_ENVELOPE_TOKENS + estimateTextTokens('Hi')) +
+      (ASSISTANT_MESSAGE_ENVELOPE_TOKENS + TOOL_CALL_ENVELOPE_TOKENS + estimateTextTokens('f') + estimateTextTokens('{"a":1}')) +
+      (USER_TOOL_MESSAGE_ENVELOPE_TOKENS + estimateTextTokens('ok'));
+    expect(estimateRequestInputTokens(request)).toBe(expected);
   });
 
   it('treats empty messages as zero overhead and skips stripped thinking history', () => {
-    const kimi = resolveEstimatorProfile('kimi-k3.1-pro');
-    expect(estimateMessageTokens(createUserMessage(''), kimi)).toBe(0);
-    expect(estimateMessageTokens({ role: 'assistant', content: [], toolCalls: [] }, kimi)).toBe(0);
+    expect(estimateMessageTokens(createUserMessage(''))).toBe(0);
+    expect(estimateMessageTokens({ role: 'assistant', content: [], toolCalls: [] })).toBe(0);
     const thinkMsg: Message = {
       role: 'assistant',
       content: [{ type: 'think', think: 'Let me think about this carefully.' }],
       toolCalls: [],
     };
-    expect(estimateMessageTokens(thinkMsg, kimi, { keepThinking: false })).toBe(0);
-    expect(estimateMessageTokens(thinkMsg, kimi, { keepThinking: true })).toBeGreaterThan(ASSISTANT_MESSAGE_ENVELOPE_TOKENS);
-    const base = BASE_REQUEST_SCAFFOLD_TOKENS + USER_TOOL_MESSAGE_ENVELOPE_TOKENS + estimateTextTokens('Hi', kimi);
-    expect(estimateRequestInputTokens({ model: { spec: { provider: 'kimi', name: 'kimi-k3' } }, protocol: { base: {} }, content: { messages: [createUserMessage('Hi')] } } as unknown as LlmRequest, kimi)).toBe(base);
+    expect(estimateMessageTokens(thinkMsg, { keepThinking: false })).toBe(0);
+    expect(estimateMessageTokens(thinkMsg, { keepThinking: true })).toBeGreaterThan(ASSISTANT_MESSAGE_ENVELOPE_TOKENS);
+    const base = BASE_REQUEST_SCAFFOLD_TOKENS + USER_TOOL_MESSAGE_ENVELOPE_TOKENS + estimateTextTokens('Hi');
+    expect(estimateRequestInputTokens({ model: { spec: { provider: 'kimi', name: 'kimi-k3' } }, protocol: { base: {} }, content: { messages: [createUserMessage('Hi')] } } as unknown as LlmRequest)).toBe(base);
   });
 
-  it('computes exact patch-grid image tokens for K3 and 1120 and area tokens for Claude', () => {
-    const k3 = resolveEstimatorProfile('kimi-k3.1-pro');
-    const m1120 = resolveEstimatorProfile('coding-model-1120');
-    const claude = resolveEstimatorProfile('claude-opus-5-5');
+  it('computes image tokens with the 28px patch grid', () => {
     const sizes = [
-      { w: 256, h: 256, k3: 102, m1120: 51 },
-      { w: 512, h: 512, k3: 363, m1120: 171 },
-      { w: 1000, h: 528, k3: 686, m1120: 314 },
-      { w: 1920, h: 1080, k3: 2693, m1120: 1198 },
-      { w: 2048, h: 2048, k3: 5478, m1120: 2403 },
-      { w: 3072, h: 3072, k3: 12102, m1120: 5478 },
+      { w: 256, h: 256, expected: 102 },
+      { w: 512, h: 512, expected: 363 },
+      { w: 1000, h: 528, expected: 686 },
+      { w: 1920, h: 1080, expected: 2693 },
+      { w: 2048, h: 2048, expected: 5478 },
+      { w: 3072, h: 3072, expected: 12102 },
     ];
     for (const s of sizes) {
-      expect(estimateImageTokens({ width: s.w, height: s.h }, k3)).toBe(s.k3);
-      expect(estimateImageTokens({ width: s.w, height: s.h }, m1120)).toBe(s.m1120);
+      expect(estimateImageTokens({ width: s.w, height: s.h })).toBe(s.expected);
     }
-    expect(estimateImageTokens({ width: 1000, height: 750 }, claude)).toBe(1000);
-    expect(estimateImageTokens({ width: 2000, height: 1500 }, claude)).toBe(Math.ceil((Math.floor(2000 * Math.sqrt(1_150_000 / 3_000_000)) * Math.floor(1500 * Math.sqrt(1_150_000 / 3_000_000))) / 750));
   });
 
   it('computes exact sampled-frame and 4-frame-group video tokens including 8fps cap', () => {
-    const k3 = resolveEstimatorProfile('kimi-k3.1-pro');
-    const m1120 = resolveEstimatorProfile('coding-model-1120');
-    expect(estimateVideoTokens({ width: 256, height: 256, durationSeconds: 4, fps: 2 }, k3)).toBe(2 * 107 + 2);
-    expect(estimateVideoTokens({ width: 448, height: 448, durationSeconds: 4, fps: 2, byteLength: 2180 }, k3)).toBe(2 * 263 + 2);
-    expect(estimateVideoTokens({ width: 448, height: 448, durationSeconds: 4, fps: 2, byteLength: 1_570_174 }, k3)).toBe(2 * 263 + 2);
-    expect(estimateVideoTokens({ width: 256, height: 256, durationSeconds: 4, fps: 24 }, k3)).toBe(8 * 107 + 2);
-    expect(estimateVideoTokens({ width: 256, height: 256, durationSeconds: 60, fps: 2 }, k3)).toBe(30 * 107 + 2);
-    expect(estimateVideoTokens({ width: 1280, height: 720, durationSeconds: 6, fps: 30 }, k3)).toBe(12 * (46 * 26 + 7) + 2);
-    expect(estimateVideoTokens({ width: 640, height: 360, durationSeconds: 4, fps: 30 }, k3)).toBe(8 * (23 * 13 + 7) + 2);
-    expect(estimateVideoTokens({ width: 448, height: 448, durationSeconds: 4, fps: 2 }, m1120)).toBe(2 * 128 + 2);
-    expect(estimateVideoTokens({ width: 256, height: 256, durationSeconds: 0.5, fps: 2 }, k3)).toBe(107 + 2);
+    expect(estimateVideoTokens({ width: 256, height: 256, durationSeconds: 4, fps: 2 })).toBe(2 * 107 + 2);
+    expect(estimateVideoTokens({ width: 448, height: 448, durationSeconds: 4, fps: 2, byteLength: 2180 })).toBe(2 * 263 + 2);
+    expect(estimateVideoTokens({ width: 448, height: 448, durationSeconds: 4, fps: 2, byteLength: 1_570_174 })).toBe(2 * 263 + 2);
+    expect(estimateVideoTokens({ width: 256, height: 256, durationSeconds: 4, fps: 24 })).toBe(8 * 107 + 2);
+    expect(estimateVideoTokens({ width: 256, height: 256, durationSeconds: 60, fps: 2 })).toBe(30 * 107 + 2);
+    expect(estimateVideoTokens({ width: 1280, height: 720, durationSeconds: 6, fps: 30 })).toBe(12 * (46 * 26 + 7) + 2);
+    expect(estimateVideoTokens({ width: 640, height: 360, durationSeconds: 4, fps: 30 })).toBe(8 * (23 * 13 + 7) + 2);
+    expect(estimateVideoTokens({ width: 256, height: 256, durationSeconds: 0.5, fps: 2 })).toBe(107 + 2);
   });
 
   it('parses MP4 metadata with moov at head or tail, including base64 tail sniffing', () => {

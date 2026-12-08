@@ -17,8 +17,7 @@ export const USER_TOOL_MESSAGE_ENVELOPE_TOKENS = 11;
 export const ASSISTANT_MESSAGE_ENVELOPE_TOKENS = 17;
 export const TOOL_CALL_ENVELOPE_TOKENS = 30;
 export const TOOLS_PREAMBLE_TOKENS = 16;
-
-export type EstimatorProfileId = 'kimi-k3' | 'kimi-1120' | 'anthropic' | 'generic';
+const MEDIA_PATCH_GRID = 28;
 
 export interface CharWeights {
   readonly asciiWord: number;
@@ -28,33 +27,11 @@ export interface CharWeights {
   readonly other: number;
 }
 
-export interface EstimatorProfile {
-  readonly id: EstimatorProfileId;
-  readonly grid: number;
-  readonly weights: CharWeights;
-}
-
-export const KIMI_CHAR_WEIGHTS: CharWeights = Object.freeze({
-  asciiWord: 0.17,
-  asciiPunct: 0.63,
-  cjkIdeo: 0.65,
-  fullPunct: 1.75,
-  other: 0.97,
-});
-
-export const CLAUDE_CHAR_WEIGHTS: CharWeights = Object.freeze({
+export const CHAR_WEIGHTS: CharWeights = Object.freeze({
   asciiWord: 0.35,
   asciiPunct: 0.83,
   cjkIdeo: 1.05,
   fullPunct: 2.7,
-  other: 0.43,
-});
-
-export const GENERIC_CHAR_WEIGHTS: CharWeights = Object.freeze({
-  asciiWord: 0.25,
-  asciiPunct: 0.25,
-  cjkIdeo: 1,
-  fullPunct: 1,
   other: 1,
 });
 
@@ -76,13 +53,6 @@ export function addCharCounts(a: CharWeights, b: CharWeights): CharWeights {
   };
 }
 
-const PROFILES: Readonly<Record<EstimatorProfileId, EstimatorProfile>> = Object.freeze({
-  'kimi-k3': Object.freeze({ id: 'kimi-k3', grid: 28, weights: KIMI_CHAR_WEIGHTS }),
-  'kimi-1120': Object.freeze({ id: 'kimi-1120', grid: 42, weights: KIMI_CHAR_WEIGHTS }),
-  anthropic: Object.freeze({ id: 'anthropic', grid: 28, weights: CLAUDE_CHAR_WEIGHTS }),
-  generic: Object.freeze({ id: 'generic', grid: 28, weights: GENERIC_CHAR_WEIGHTS }),
-});
-
 export interface ContextUsagePrefix {
   systemPrompt?: string;
   tools?: readonly ToolDescription[];
@@ -96,27 +66,6 @@ const textTokenEstimateCache = new Map<string, number>();
 const TEXT_CACHE_MAX_ENTRIES = 2048;
 const TEXT_CACHE_MAX_CHARS = 4096;
 const messageTokenEstimateCache = new WeakMap<Message, number>();
-
-export function resolveEstimatorProfile(
-  modelName?: string,
-  protocolName?: string,
-): EstimatorProfile {
-  const name = (modelName ?? '').toLowerCase();
-  if (protocolName === 'anthropic' || name.includes('claude')) return PROFILES.anthropic;
-  if (/1120|k2[.-]/.test(name)) return PROFILES['kimi-1120'];
-  if (
-    name.includes('k3') ||
-    name.includes('kimi') ||
-    /coding-model|1124|1127|1201/.test(name)
-  ) {
-    return PROFILES['kimi-k3'];
-  }
-  return PROFILES.generic;
-}
-
-export function resolveRequestEstimatorProfile(request: LlmRequest): EstimatorProfile {
-  return resolveEstimatorProfile(request.model.spec.name, request.protocol.name);
-}
 
 export function calculateContextTokens(usage: TokenUsage): number {
   return grandTotal(usage);
@@ -154,7 +103,7 @@ export function countTokenChars(text: string): CharWeights {
 
 export function tokensForCharCounts(
   counts: CharWeights,
-  weights: CharWeights = GENERIC_CHAR_WEIGHTS,
+  weights: CharWeights = CHAR_WEIGHTS,
 ): number {
   return Math.ceil(
     counts.asciiWord * weights.asciiWord +
@@ -165,17 +114,14 @@ export function tokensForCharCounts(
   );
 }
 
-export function estimateTextTokens(
-  text: string,
-  profile: EstimatorProfile = PROFILES.generic,
-): number {
+export function estimateTextTokens(text: string): number {
   if (text.length === 0) return 0;
-  const cacheable = profile.id === 'generic' && text.length <= TEXT_CACHE_MAX_CHARS;
+  const cacheable = text.length <= TEXT_CACHE_MAX_CHARS;
   if (cacheable) {
     const cached = textTokenEstimateCache.get(text);
     if (cached !== undefined) return cached;
   }
-  const tokens = tokensForCharCounts(countTokenChars(text), profile.weights);
+  const tokens = tokensForCharCounts(countTokenChars(text));
   if (cacheable) {
     if (textTokenEstimateCache.size >= TEXT_CACHE_MAX_ENTRIES) {
       const oldest = textTokenEstimateCache.keys().next().value;
@@ -186,59 +132,41 @@ export function estimateTextTokens(
   return tokens;
 }
 
-export function estimateToolsTokens(
-  tools: readonly ToolDescription[],
-  profile: EstimatorProfile = PROFILES.generic,
-): number {
+export function estimateToolsTokens(tools: readonly ToolDescription[]): number {
   if (tools.length === 0) return 0;
   let total = TOOLS_PREAMBLE_TOKENS;
   for (const tool of tools) {
     total += 4;
-    total += estimateTextTokens(tool.name, profile);
-    total += estimateTextTokens(tool.description, profile);
-    total += estimateTextTokens(JSON.stringify(tool.parameters), profile);
+    total += estimateTextTokens(tool.name);
+    total += estimateTextTokens(tool.description);
+    total += estimateTextTokens(JSON.stringify(tool.parameters));
   }
   return total;
 }
 
-export function estimateMediaPartTokens(
-  part: MediaPart,
-  profile: EstimatorProfile = PROFILES.generic,
-): number {
+export function estimateMediaPartTokens(part: MediaPart): number {
   if (part.omitted !== undefined) {
-    return estimateTextTokens(mediaPlaceholderText(mediaKindOfPart(part), part.omitted), profile);
+    return estimateTextTokens(mediaPlaceholderText(mediaKindOfPart(part), part.omitted));
   }
   const kind = mediaKindOfPart(part);
   const meta = part.media ?? sniffMediaMetadataFromDataUrl(mediaUrlOf(part), kind);
-  if (kind === 'image') return estimateImageTokens(meta, profile);
-  if (kind === 'video') return estimateVideoTokens(meta, profile);
+  if (kind === 'image') return estimateImageTokens(meta);
+  if (kind === 'video') return estimateVideoTokens(meta);
   return estimateAudioTokens(meta);
 }
 
-export function estimateImageTokens(
-  meta: MediaMetadata | undefined,
-  profile: EstimatorProfile = PROFILES.generic,
-): number {
+export function estimateImageTokens(meta: MediaMetadata | undefined): number {
   const width = meta?.width ?? 0;
   const height = meta?.height ?? 0;
   if (width > 0 && height > 0) {
-    if (profile.id === 'anthropic') {
-      const scale = Math.min(1, 1568 / Math.max(width, height), Math.sqrt(1_150_000 / (width * height)));
-      const scaledWidth = Math.max(1, Math.floor(width * scale));
-      const scaledHeight = Math.max(1, Math.floor(height * scale));
-      return Math.ceil((scaledWidth * scaledHeight) / 750);
-    }
-    return Math.ceil(width / profile.grid) * Math.ceil(height / profile.grid) + 2;
+    return Math.ceil(width / MEDIA_PATCH_GRID) * Math.ceil(height / MEDIA_PATCH_GRID) + 2;
   }
   const bytes = meta?.byteLength ?? 0;
   if (bytes <= 0) return 1024;
   return Math.min(4096, Math.max(64, Math.round(bytes / 200)));
 }
 
-export function estimateVideoTokens(
-  meta: MediaMetadata | undefined,
-  profile: EstimatorProfile = PROFILES.generic,
-): number {
+export function estimateVideoTokens(meta: MediaMetadata | undefined): number {
   const width = meta?.width ?? 0;
   const height = meta?.height ?? 0;
   const duration = meta?.durationSeconds ?? 0;
@@ -246,7 +174,7 @@ export function estimateVideoTokens(
     const fps = meta?.fps !== undefined && meta.fps > 0 ? Math.min(meta.fps, 8) : 2;
     const sampledFrames = Math.max(1, Math.round(duration * fps));
     const temporalGroups = Math.max(1, Math.ceil(sampledFrames / 4));
-    const spatialPerGroup = Math.ceil(width / profile.grid) * Math.ceil(height / profile.grid) + 7;
+    const spatialPerGroup = Math.ceil(width / MEDIA_PATCH_GRID) * Math.ceil(height / MEDIA_PATCH_GRID) + 7;
     return temporalGroups * spatialPerGroup + 2;
   }
   const bytes = meta?.byteLength ?? 0;
@@ -274,45 +202,40 @@ export function isEmptyMessageForTokens(message: Message, keepThinking: boolean)
 
 export function estimateMessageTokens(
   message: Message,
-  profile: EstimatorProfile = PROFILES.generic,
   options: MessageTokenEstimateOptions = {},
 ): number {
   const keepThinking = options.keepThinking ?? false;
-  const cacheable = profile.id === 'generic' && !keepThinking && !messageHasInlineDataMedia(message);
+  const cacheable = !keepThinking && !messageHasInlineDataMedia(message);
   if (cacheable) {
     const cached = messageTokenEstimateCache.get(message);
     if (cached !== undefined) return cached;
   }
-  const tokens = computeMessageTokens(message, profile, keepThinking);
+  const tokens = computeMessageTokens(message, keepThinking);
   if (cacheable) messageTokenEstimateCache.set(message, tokens);
   return tokens;
 }
 
 export function estimateMessagesTokens(
   messages: readonly Message[],
-  profile: EstimatorProfile = PROFILES.generic,
   options: MessageTokenEstimateOptions = {},
 ): number {
   let total = 0;
-  for (const message of messages) total += estimateMessageTokens(message, profile, options);
+  for (const message of messages) total += estimateMessageTokens(message, options);
   return total;
 }
 
-export function estimateRequestInputTokens(
-  request: LlmRequest,
-  profile: EstimatorProfile = resolveRequestEstimatorProfile(request),
-): number {
+export function estimateRequestInputTokens(request: LlmRequest): number {
   const keepThinking =
     request.model.thinking?.keep === 'all' && request.model.thinking.effort !== 'off';
   let total = BASE_REQUEST_SCAFFOLD_TOKENS;
   if (request.profile?.systemPrompt !== undefined && request.profile.systemPrompt.length > 0) {
-    total += SYSTEM_MESSAGE_ENVELOPE_TOKENS + estimateTextTokens(request.profile.systemPrompt, profile);
+    total += SYSTEM_MESSAGE_ENVELOPE_TOKENS + estimateTextTokens(request.profile.systemPrompt);
   }
   if (request.profile?.tools !== undefined) {
-    total += estimateToolsTokens(request.profile.tools, profile);
+    total += estimateToolsTokens(request.profile.tools);
   }
   for (const message of request.content.messages) {
-    total += estimateMessageTokens(message, profile, { keepThinking });
+    total += estimateMessageTokens(message, { keepThinking });
   }
   return total;
 }
@@ -320,7 +243,6 @@ export function estimateRequestInputTokens(
 export function estimateUsedContextTokens(
   history: readonly Message[],
   prefix?: ContextUsagePrefix,
-  profile: EstimatorProfile = PROFILES.generic,
 ): number {
   let lastUsageIndex = -1;
   let usageTokens = 0;
@@ -336,15 +258,15 @@ export function estimateUsedContextTokens(
   }
   let tokens = usageTokens;
   for (let i = lastUsageIndex + 1; i < history.length; i++) {
-    tokens += estimateMessageTokens(history[i]!, profile);
+    tokens += estimateMessageTokens(history[i]!);
   }
   if (lastUsageIndex === -1 && prefix !== undefined) {
     tokens += BASE_REQUEST_SCAFFOLD_TOKENS;
     if (prefix.systemPrompt !== undefined && prefix.systemPrompt.length > 0) {
-      tokens += SYSTEM_MESSAGE_ENVELOPE_TOKENS + estimateTextTokens(prefix.systemPrompt, profile);
+      tokens += SYSTEM_MESSAGE_ENVELOPE_TOKENS + estimateTextTokens(prefix.systemPrompt);
     }
     if (prefix.tools !== undefined) {
-      tokens += estimateToolsTokens(prefix.tools, profile);
+      tokens += estimateToolsTokens(prefix.tools);
     }
   }
   return tokens;
@@ -354,10 +276,9 @@ export function truncateTextToTokens(
   text: string,
   maxTokens: number,
   fromEnd = false,
-  profile: EstimatorProfile = PROFILES.generic,
 ): string {
   if (maxTokens <= 0) return '';
-  if (estimateTextTokens(text, profile) <= maxTokens) return text;
+  if (estimateTextTokens(text) <= maxTokens) return text;
   const chars = Array.from(text);
   const total = chars.length;
   let counts: CharWeights = { asciiWord: 0, asciiPunct: 0, cjkIdeo: 0, fullPunct: 0, other: 0 };
@@ -372,7 +293,7 @@ export function truncateTextToTokens(
       fullPunct: counts.fullPunct + next.fullPunct,
       other: counts.other + next.other,
     };
-    if (tokensForCharCounts(candidate, profile.weights) > maxTokens) break;
+    if (tokensForCharCounts(candidate) > maxTokens) break;
     counts = candidate;
     kept++;
   }
@@ -382,7 +303,6 @@ export function truncateTextToTokens(
 
 function computeMessageTokens(
   message: Message,
-  profile: EstimatorProfile,
   keepThinking: boolean,
 ): number {
   if (isEmptyMessageForTokens(message, keepThinking)) return 0;
@@ -395,23 +315,23 @@ function computeMessageTokens(
   let total = envelope;
   for (const part of message.content) {
     if (part.type === 'text') {
-      total += estimateTextTokens(part.text, profile);
+      total += estimateTextTokens(part.text);
     } else if (part.type === 'think') {
       if (keepThinking || part.encrypted !== undefined) {
-        total += estimateTextTokens(part.think, profile);
+        total += estimateTextTokens(part.think);
       }
     } else if (isMediaPart(part)) {
-      total += estimateMediaPartTokens(part, profile);
+      total += estimateMediaPartTokens(part);
     }
   }
   if (message.role === 'system' && message.tools !== undefined) {
-    total += estimateToolsTokens(message.tools, profile);
+    total += estimateToolsTokens(message.tools);
   }
   if (message.role === 'assistant') {
     for (const call of message.toolCalls) {
       total += TOOL_CALL_ENVELOPE_TOKENS;
-      total += estimateTextTokens(call.name, profile);
-      total += estimateTextTokens(call.arguments ?? '', profile);
+      total += estimateTextTokens(call.name);
+      total += estimateTextTokens(call.arguments ?? '');
     }
   }
   return total;

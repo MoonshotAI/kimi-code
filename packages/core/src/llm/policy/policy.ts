@@ -1,4 +1,4 @@
-import { estimateUsedContextTokens, resolveRequestEstimatorProfile } from '#/llm/context-usage';
+import { estimateUsedContextTokens } from '#/llm/context-usage';
 import type { ToolDescription } from '#/llm/message';
 import { isAbortError, toLlmErrorMessage } from '#/llm/protocol/errors';
 import type { LlmRequest } from '#/llm/request';
@@ -282,7 +282,6 @@ async function runAttempts(
           usedTokens: estimateUsedContextTokens(
             resolvedRequest.content.messages,
             resolvedRequest.profile,
-            resolveRequestEstimatorProfile(resolvedRequest),
           ),
         },
       };

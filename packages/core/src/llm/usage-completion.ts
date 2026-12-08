@@ -1,8 +1,6 @@
 import {
   estimateMessageTokens,
   estimateRequestInputTokens,
-  resolveRequestEstimatorProfile,
-  type EstimatorProfile,
 } from '#/llm/context-usage';
 import type { AssistantMessage } from '#/llm/message';
 import type { LlmRequest } from '#/llm/request';
@@ -20,16 +18,6 @@ export function completeTokenUsage(
   output: AssistantMessage,
   streamed: TokenUsage | undefined,
 ): TokenUsage {
-  const profile = resolveRequestEstimatorProfile(request);
-  return completeTokenUsageWithProfile(request, output, streamed, profile);
-}
-
-export function completeTokenUsageWithProfile(
-  request: LlmRequest,
-  output: AssistantMessage,
-  streamed: TokenUsage | undefined,
-  profile: EstimatorProfile,
-): TokenUsage {
   if (streamed !== undefined && hasCompleteRemoteUsage(streamed)) {
     return {
       inputOther: streamed.inputOther,
@@ -39,8 +27,8 @@ export function completeTokenUsageWithProfile(
     };
   }
 
-  const estimatedInput = estimateRequestInputTokens(request, profile);
-  const estimatedOutput = estimateMessageTokens(output, profile, { keepThinking: true });
+  const estimatedInput = estimateRequestInputTokens(request);
+  const estimatedOutput = estimateMessageTokens(output, { keepThinking: true });
   const source = resolvePartialSource(streamed);
   if (streamed === undefined || source === 'estimated') {
     return {
