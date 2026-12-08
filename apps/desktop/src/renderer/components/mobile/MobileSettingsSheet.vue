@@ -15,6 +15,7 @@ import {
   effortLabel,
   hasDesktopBridge,
   isRcLocation,
+  managedWorkspaceDisplayName,
   modelThinkingAvailability,
   segmentsFor,
 } from '@moonshot-ai/app-core/lib';
@@ -230,7 +231,7 @@ const filteredMobileWorkspaces = computed<readonly ManagedWorkspace[]>(() => {
   if (!showMobileWorkspaceSearch.value) return all;
   const query = mobileWorkspaceQuery.value.trim().toLowerCase();
   if (!query) return all;
-  return all.filter((item) => item.name.toLowerCase().includes(query));
+  return all.filter((item) => managedWorkspaceDisplayName(item, t).toLowerCase().includes(query));
 });
 
 function mobileWorkspaceInitial(label: string): string {
@@ -256,7 +257,7 @@ async function onMobileSelectWorkspace(item: ManagedWorkspace): Promise<void> {
     toast({
       variant: 'success',
       position: 'bottom-right',
-      title: t('account.switchSuccessToast', { name: item.name }),
+      title: t('account.switchSuccessToast', { name: managedWorkspaceDisplayName(item, t) }),
     });
     if (res.warning) {
       client.notify({ severity: 'warning', title: res.warning });
@@ -573,11 +574,11 @@ function toggleAutoSessionTitle(): void {
               aria-hidden="true"
             >
               <template v-if="ws.kind !== 'personal' || !managedUserInfo?.avatar">
-                {{ mobileWorkspaceInitial(ws.name) }}
+                {{ mobileWorkspaceInitial(managedWorkspaceDisplayName(ws, t)) }}
               </template>
             </Avatar>
             <span class="srow-main">
-              <span class="srow-label">{{ ws.name }}</span>
+              <span class="srow-label">{{ managedWorkspaceDisplayName(ws, t) }}</span>
               <span class="srow-sub">{{ mobileWorkspaceSublabel(ws) }}</span>
             </span>
             <Spinner v-if="client.switchingWorkspaceKey.value === ws.key" size="sm" />

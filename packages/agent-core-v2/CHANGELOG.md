@@ -1,5 +1,18 @@
 # @moonshot-ai/agent-core-v2
 
+## 0.7.1
+
+### Patch Changes
+
+- [#5871](https://github.com/MoonshotAI/kimi-code/pull/5871) [`b2f47b8`](https://github.com/MoonshotAI/kimi-code/commit/b2f47b810f34881ba036776bfe984ee42565dc5d) Thanks [@sailist](https://github.com/sailist)! - Preserve unknown OpenAI Chat Completions extension fields on assistant content parts and tool calls under a normalized base-URL-and-model passthrough key, replaying them only to the matching endpoint and model across streaming deltas, journal persistence, and session restore while keeping structured tool-call extras unchanged.
+
+- [#6070](https://github.com/MoonshotAI/kimi-code/pull/6070) [`4de5b72`](https://github.com/MoonshotAI/kimi-code/commit/4de5b7224b233e3a7419fabfbbc336c3bed30d39) Thanks [@github-actions](https://github.com/apps/github-actions)! - Return invalid tool call arguments as a failed tool result instead of retrying the model request with a temporary system reminder. Tool call arguments that are not a JSON object (including whitespace-only text) are normalized to an empty object with an `argumentsError` detail that persists across session restore and replay without leaking into outbound provider payloads, and are rejected before any tool hooks run. Schema validation runs after `validating` gates and before tool preparation and execution, includes the received arguments in the error text, and emits the post-`afterExecute` result in `ToolResultEvent.output` so live events match persisted history.
+
+- [#6078](https://github.com/MoonshotAI/kimi-code/pull/6078) [`2d03874`](https://github.com/MoonshotAI/kimi-code/commit/2d03874886918d11d2e08533485e2428a80b8b26) Thanks [@sailist](https://github.com/sailist)! - Normalize tool parameter schemas at registration by adding a missing top-level `type: 'object'` and empty `properties` when absent, so external tools with empty or untyped parameter schemas no longer fail strict provider validation.
+
+- Updated dependencies [[`b2f47b8`](https://github.com/MoonshotAI/kimi-code/commit/b2f47b810f34881ba036776bfe984ee42565dc5d), [`4de5b72`](https://github.com/MoonshotAI/kimi-code/commit/4de5b7224b233e3a7419fabfbbc336c3bed30d39)]:
+  - @moonshot-ai/core@0.3.1
+
 ## 0.7.0
 
 ### Minor Changes

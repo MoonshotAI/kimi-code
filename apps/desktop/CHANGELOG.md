@@ -1,5 +1,15 @@
 # kimi-code-app
 
+## 1.6.1
+
+### Patch Changes
+
+- [#5871](https://github.com/MoonshotAI/kimi-code/pull/5871) [`b2f47b8`](https://github.com/MoonshotAI/kimi-code/commit/b2f47b810f34881ba036776bfe984ee42565dc5d) Thanks [@sailist](https://github.com/sailist)! - Fix follow-up requests failing with HTTP 400 after tool calls when OpenAI-compatible third-party providers return custom extension fields.
+
+- [#6070](https://github.com/MoonshotAI/kimi-code/pull/6070) [`4de5b72`](https://github.com/MoonshotAI/kimi-code/commit/4de5b7224b233e3a7419fabfbbc336c3bed30d39) Thanks [@github-actions](https://github.com/apps/github-actions)! - Show invalid tool call arguments as a failed tool result so the agent can correct the call instead of ending the turn with a provider error. Invalid calls are no longer retried transparently in the background: the failed tool call, the assistant text before it, and its token usage are now kept visible in the conversation.
+
+- [#6078](https://github.com/MoonshotAI/kimi-code/pull/6078) [`2d03874`](https://github.com/MoonshotAI/kimi-code/commit/2d03874886918d11d2e08533485e2428a80b8b26) Thanks [@sailist](https://github.com/sailist)! - Fix model requests failing with HTTP 400 when an MCP server or user-registered tool provides an empty or untyped parameter schema.
+
 ## 1.6.0
 
 ### Minor Changes

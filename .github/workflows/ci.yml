@@ -133,27 +133,6 @@ jobs:
       - name: pi-tui (node:test)
         run: pnpm --filter @moonshot-ai/pi-tui test
 
-  test-windows:
-    runs-on: windows-latest
-    # Temporarily disabled while Windows tests are being stabilized.
-    if: false
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: pnpm/action-setup@v6
-
-      - uses: actions/setup-node@v6
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-
-      - run: pnpm install --frozen-lockfile
-      # Windows runners are slower and run the whole suite (including
-      # in-process e2e tests) under more contention, so the default 5s test
-      # timeout causes flaky failures. Give it more headroom.
-      - run: pnpm run test -- --testTimeout=30000
-
   lint:
     runs-on: ubuntu-latest
 
@@ -176,7 +155,7 @@ jobs:
       - name: Release workflow tests
         if: ${{ !cancelled() }}
         run: node --test scripts/release.test.mjs scripts/release-trigger.test.mjs scripts/canary-release.test.mjs scripts/desktop-nightly-guard.test.mjs
-      - run: node --test scripts/select-vitest-targets.test.mjs scripts/vitest-shards.test.mjs scripts/vitest-timings.test.mjs scripts/desktop-artifact-prefix.test.mjs scripts/canary-version.test.mjs scripts/desktop-canary-publish.test.mjs scripts/canary-linux.test.mjs scripts/mac-update-minimum-system-version.test.mjs scripts/mutation-diff.test.mjs apps/desktop/scripts/ci/select-e2e-specs.test.mjs apps/desktop/scripts/ci/report-main-journeys.test.mjs scripts/main-history.test.mjs scripts/e2e-nightly-notify.test.mjs scripts/e2e-rerun-failures.test.mjs
+      - run: node --test scripts/select-vitest-targets.test.mjs scripts/vitest-shards.test.mjs scripts/vitest-timings.test.mjs scripts/desktop-artifact-prefix.test.mjs scripts/canary-version.test.mjs scripts/desktop-canary-publish.test.mjs scripts/canary-linux.test.mjs scripts/mac-update-minimum-system-version.test.mjs scripts/mutation-diff.test.mjs apps/desktop/scripts/ci/select-e2e-specs.test.mjs apps/desktop/scripts/ci/report-main-journeys.test.mjs scripts/main-history.test.mjs scripts/e2e-nightly-notify.test.mjs scripts/e2e-rerun-failures.test.mjs scripts/vitest-nightly-results.test.mjs
       - run: pnpm run sherif
       - name: Check new code duplication
         id: duplication

@@ -14,6 +14,7 @@ import {
   ISessionIndexMirror,
   ISessionManager,
   IProjectService,
+  SESSION_INDEX_STORE_FILE,
 } from '@moonshot-ai/agent-core-v2';
 
 import { createKimiHarness, SDKRpcClientV2 } from '#/index';
@@ -524,6 +525,7 @@ describe('SDKRpcClientV2 session index read model', () => {
       expect(existsSync(join(homeDir, 'search-index'))).toBe(false);
       expect(existsSync(join(homeDir, 'cache', 'query-store'))).toBe(false);
       expect(existsSync(join(homeDir, 'cache', 'session-index-v1.sqlite'))).toBe(false);
+      expect(existsSync(join(homeDir, 'database', SESSION_INDEX_STORE_FILE))).toBe(false);
     } finally {
       await client.close();
     }
@@ -549,7 +551,8 @@ describe('SDKRpcClientV2 session index read model', () => {
 
       const status = await client.engineAccessor.get(ISessionIndex).prepare();
       expect(status.state).toBe('ready');
-      expect(existsSync(join(homeDir, 'cache', 'session-index-v1.sqlite'))).toBe(true);
+      expect(existsSync(join(homeDir, 'database', SESSION_INDEX_STORE_FILE))).toBe(true);
+      expect(existsSync(join(homeDir, 'cache', 'session-index-v1.sqlite'))).toBe(false);
       expect(existsSync(join(homeDir, 'cache', 'query-store'))).toBe(false);
       expect(existsSync(join(homeDir, 'cache', 'query-store.sqlite'))).toBe(false);
       expect(existsSync(join(homeDir, 'search-index'))).toBe(false);

@@ -2,15 +2,17 @@
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { isMacosDesktop } from '@moonshot-ai/app-core/lib';
-import { Icon, Menu, MenuItem, Spinner, Tooltip } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, Menu, MenuItem, Spinner, Tooltip } from '@moonshot-ai/app-ui';
 import {
   useCanaryChannel,
   useConfirmDialog,
   useUpdateStatus,
 } from '@moonshot-ai/app-client/composables';
+import {
+  formatRuntimeEnvironmentOverrides,
+  useRuntimeEnvironment,
+} from '../composables/useRuntimeEnvironment';
 import { usePrPreview, type PrPreviewRollbackNotice } from '../composables/usePrPreview';
-import { useRuntimeEnvironment } from '../composables/useRuntimeEnvironment';
-import PrPreviewModal from './PrPreviewModal.vue';
 import RuntimeEnvironmentDialog from './settings/RuntimeEnvironmentDialog.vue';
 
 const { t } = useI18n();
@@ -18,7 +20,6 @@ const { confirm } = useConfirmDialog();
 const canary = useCanaryChannel();
 const prPreview = usePrPreview();
 const runtimeEnv = useRuntimeEnvironment();
-const prModalOpen = ref(false);
 const envModalOpen = ref(false);
 
 const buildInfo = (() => {
@@ -153,18 +154,44 @@ onUnmounted(() => {
 const branchLabel =
   typeof __KIMI_BRANCH__ === 'string' && __KIMI_BRANCH__.trim() !== '' ? __KIMI_BRANCH__.trim() : 'debug';
 
+function stripUrlProtocol(raw: string): string {
+  return raw.replace(/^https?:\/\//i, '').replace(/\/$/, '');
+}
+
+const configuredTestTarget = computed(() => {
+  const source = runtimeEnv.appliedEnabled.value
+    ? runtimeEnv.appliedOverrides.value
+    : runtimeEnv.overrides.value;
+  const raw =
+    source.KIMI_CODE_BASE_URL ??
+    source.KIMI_CODE_OAUTH_HOST ??
+    source.KIMI_CODE_REMOTE_CONTROL_RELAY_URL ??
+    source.KIMI_CODE_HOME ??
+    '';
+  return stripUrlProtocol(raw);
+});
+
+const hasSavedTestOverrides = computed(
+  () => Object.keys(runtimeEnv.overrides.value).length > 0 && runtimeEnv.loadError.value === null,
+);
+
 const pillLabel = computed(() => {
   const activePr = prPreview.active.value;
-  const base = activePr !== null ? `PR #${activePr.pr}` : branchLabel;
-  return runtimeEnv.appliedEnabled.value ? `${base} · ${t('settings.runtimeEnvironmentCustomShort')}` : base;
+  if (activePr !== null) {
+    return runtimeEnv.appliedEnabled.value
+      ? `PR #${activePr.pr} · ${t('settings.runtimeEnvironmentPillLabel')}`
+      : `PR #${activePr.pr}`;
+  }
+  return runtimeEnv.appliedEnabled.value ? t('settings.runtimeEnvironmentPillLabel') : branchLabel;
 });
 
 const pillTooltip = computed(() => {
   const activePr = prPreview.active.value;
   const baseLabel = activePr !== null ? `PR #${activePr.pr} (${activePr.branch})` : branchLabel;
   if (!runtimeEnv.appliedEnabled.value) return baseLabel;
-  const baseUrl = runtimeEnv.appliedOverrides.value.KIMI_CODE_BASE_URL;
-  return baseUrl ? `${baseLabel} · ${baseUrl}` : `${baseLabel} · ${t('settings.runtimeEnvironmentCustomLabel')}`;
+  const target = configuredTestTarget.value;
+  const envLabel = t('settings.runtimeEnvironmentPillLabel');
+  return target !== '' ? `${baseLabel} · ${envLabel} (${target})` : `${baseLabel} · ${envLabel}`;
 });
 
 function openActivePr(): void {
@@ -176,12 +203,51 @@ function openActivePr(): void {
 
 function openPrPreviewModal(): void {
   closeMenu();
-  prModalOpen.value = true;
+  prPreview.openModal();
 }
 
 function openEnvModal(): void {
   closeMenu();
   envModalOpen.value = true;
+}
+
+async function onSelectProductionEnv(): Promise<void> {
+  if (!runtimeEnv.appliedEnabled.value) {
+    closeMenu();
+    return;
+  }
+  if (runtimeEnv.busy.value) return;
+  closeMenu();
+  const result = await runtimeEnv.switchToProduction();
+  if (result.status === 'error') {
+    await showResult(
+      t('settings.runtimeEnvironmentTitle'),
+      t('settings.runtimeEnvironmentSaveFailed', { error: result.error }),
+    );
+  }
+}
+
+async function onSelectTestEnv(): Promise<void> {
+  if (runtimeEnv.appliedEnabled.value || !hasSavedTestOverrides.value) {
+    openEnvModal();
+    return;
+  }
+  if (runtimeEnv.busy.value) return;
+  closeMenu();
+  const result = await runtimeEnv.save(
+    true,
+    formatRuntimeEnvironmentOverrides(runtimeEnv.overrides.value),
+  );
+  if (result.status === 'invalid') {
+    envModalOpen.value = true;
+    return;
+  }
+  if (result.status === 'error') {
+    await showResult(
+      t('settings.runtimeEnvironmentTitle'),
+      t('settings.runtimeEnvironmentSaveFailed', { error: result.error }),
+    );
+  }
 }
 
 async function onExitPrPreview(): Promise<void> {
@@ -250,20 +316,29 @@ watch(
   <span
     v-if="canary.enabled.value"
     class="dbg"
-    :class="{ 'dbg--macos': isMacosDesktop, 'dbg--pr': prPreview.active.value !== null }"
+    :class="{
+      'dbg--macos': isMacosDesktop,
+      'dbg--pr': prPreview.active.value !== null,
+      'dbg--test': runtimeEnv.appliedEnabled.value,
+    }"
   >
     <Tooltip :text="pillTooltip">
       <button class="dbg-pill" type="button" :aria-label="pillLabel" @click="toggleMenu">
         <Spinner v-if="checking" size="xs" />
         <Icon v-else-if="prPreview.active.value !== null" class="dbg-pill-icon" name="git-pull-request" size="sm" />
         <Icon v-else class="dbg-pill-icon" name="flask" size="sm" />
-        <span v-if="prPreview.active.value !== null" class="dbg-pill-text"><span class="dbg-pill-pr-prefix">PR </span>#{{ prPreview.active.value.pr }}<template v-if="runtimeEnv.appliedEnabled.value"> · {{ t('settings.runtimeEnvironmentCustomShort') }}</template></span>
+        <span v-if="prPreview.active.value !== null" class="dbg-pill-text"><span class="dbg-pill-pr-prefix">PR </span>#{{ prPreview.active.value.pr }}<template v-if="runtimeEnv.appliedEnabled.value"> · {{ t('settings.runtimeEnvironmentPillLabel') }}</template></span>
         <span v-else class="dbg-pill-text">{{ pillLabel }}</span>
       </button>
     </Tooltip>
 
     <Teleport to="body">
-      <Menu v-if="menuOpen" ref="menuRef" class="ui-menu-floating dbg-menu" :style="menuStyle">
+      <Menu
+        v-if="menuOpen"
+        ref="menuRef"
+        class="ui-menu-floating dbg-menu"
+        :style="menuStyle"
+      >
         <button
           v-if="prPreview.active.value !== null"
           class="dbg-build"
@@ -281,6 +356,44 @@ watch(
           <span class="dbg-build-line">v{{ buildInfo.version }}<template v-if="buildInfo.short !== ''"> · {{ buildInfo.short }}</template></span>
           <span v-if="buildInfo.built !== ''" class="dbg-build-line dbg-build-time">{{ buildInfo.built }}</span>
         </button>
+
+        <template v-if="runtimeEnv.available.value">
+          <MenuItem separator />
+          <MenuItem
+            role="menuitemradio"
+            :selected="!runtimeEnv.appliedEnabled.value"
+            :disabled="runtimeEnv.busy.value"
+            @click="onSelectProductionEnv"
+          >
+            <Icon name="globe" size="sm" />
+            <span>{{ t('settings.runtimeEnvironmentProdLabel') }}</span>
+          </MenuItem>
+          <MenuItem
+            role="menuitemradio"
+            :selected="runtimeEnv.appliedEnabled.value"
+            :disabled="runtimeEnv.busy.value"
+            @click="onSelectTestEnv"
+          >
+            <Icon class="dbg-test-icon" name="flask" size="sm" />
+            <span class="dbg-env-item-body">
+              <span class="dbg-env-item-label">{{ t('settings.runtimeEnvironmentTitle') }}</span>
+              <span v-if="configuredTestTarget !== ''" class="dbg-env-item-sub">{{ configuredTestTarget }}</span>
+            </span>
+            <Icon v-if="runtimeEnv.appliedEnabled.value" class="dbg-env-check" name="check" size="sm" />
+            <template #action>
+              <IconButton
+                size="xs"
+                :label="t('settings.runtimeEnvironmentConfigure')"
+                :tooltip="t('settings.runtimeEnvironmentConfigure')"
+                :disabled="runtimeEnv.busy.value"
+                @click.stop="openEnvModal"
+              >
+                <Icon name="settings" size="sm" />
+              </IconButton>
+            </template>
+          </MenuItem>
+        </template>
+
         <MenuItem separator />
         <MenuItem v-if="prPreview.available.value" role="menuitem" @click="openPrPreviewModal">
           <Icon name="git-pull-request" size="sm" />
@@ -289,10 +402,6 @@ watch(
         <MenuItem v-if="prPreview.active.value !== null" role="menuitem" @click="onExitPrPreview">
           <Icon name="undo" size="sm" />
           <span>{{ t('settings.prPreviewExitBtn') }}</span>
-        </MenuItem>
-        <MenuItem v-if="runtimeEnv.available.value" role="menuitem" @click="openEnvModal">
-          <Icon name="server" size="sm" />
-          <span>{{ t('settings.runtimeEnvironmentTitle') }}</span>
         </MenuItem>
         <MenuItem v-if="prPreview.active.value === null" role="menuitem" :disabled="checking" @click="onCheck">
           <Icon name="download" size="sm" />
@@ -305,7 +414,6 @@ watch(
       </Menu>
     </Teleport>
 
-    <PrPreviewModal v-model:open="prModalOpen" />
     <RuntimeEnvironmentDialog v-model:open="envModalOpen" />
   </span>
 </template>
@@ -326,6 +434,7 @@ watch(
 }
 
 .dbg-pill {
+  --dbg-pill-bg: var(--color-accent);
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
@@ -334,18 +443,18 @@ watch(
   padding: 0 var(--space-2);
   border: none;
   border-radius: var(--radius-full);
-  background: var(--color-accent);
+  background: var(--dbg-pill-bg);
   color: var(--color-text-on-accent);
-  font-family: var(--font-ui);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
-  line-height: var(--leading-normal);
+  font: var(--weight-medium) var(--text-xs) / var(--leading-normal) var(--font-ui);
   white-space: nowrap;
   cursor: pointer;
-  transition: filter var(--duration-fast) var(--ease-out);
+  transition: filter var(--duration-fast) var(--ease-out), background var(--duration-fast) var(--ease-out);
+}
+.dbg--test .dbg-pill {
+  --dbg-pill-bg: #ea580c;
 }
 .dbg-pill:hover {
-  filter: brightness(1.1);
+  filter: brightness(1.08);
 }
 .dbg-pill:focus-visible {
   outline: none;
@@ -369,16 +478,49 @@ watch(
 }
 
 @container sidebar-header (max-width: 220px) {
-  .dbg:not(.dbg--macos):not(.dbg--pr) .dbg-pill {
+  .dbg:not(.dbg--macos):not(.dbg--pr):not(.dbg--test) .dbg-pill {
     padding: var(--space-1);
   }
-  .dbg:not(.dbg--macos):not(.dbg--pr) .dbg-pill-text {
+  .dbg:not(.dbg--macos):not(.dbg--pr):not(.dbg--test) .dbg-pill-text {
     display: none;
   }
 }
 
 .dbg-menu {
+  min-width: 248px;
   z-index: var(--z-modal-dropdown);
+}
+
+.dbg--test ~ .dbg-menu .dbg-test-icon,
+:global(.dbg-menu) .ui-menu-item.is-selected .dbg-test-icon {
+  color: #ea580c;
+}
+
+.dbg-env-item-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.dbg-env-item-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dbg-env-item-sub {
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 11px / var(--leading-tight) var(--font-mono);
+  color: var(--color-text-muted);
+}
+
+.dbg-env-check {
+  margin-left: auto;
+  color: var(--color-text);
 }
 
 .dbg-build {

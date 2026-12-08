@@ -34,6 +34,7 @@ import {
   applyPromptMetadataUpdate,
   Error2,
   ErrorCodes,
+  isError2,
   sessionMediaOriginalsDir,
   type ISessionScopeHandle,
   type ClientKind,
@@ -198,7 +199,7 @@ export function registerPromptsRoutes(app: PromptRouteHost, core: Scope): void {
         attempt = beginPromptAttempt(session_id, req.body.prompt_id, {
           route: directSteer ? 'steer' : 'prompts',
           body: req.body,
-        });
+        }, { stoppableBeforeHandOff: !directSteer });
         if (attempt.earlier !== undefined) {
           reply.send(okEnvelope(await attempt.earlier, req.id));
           return;
@@ -209,13 +210,13 @@ export function registerPromptsRoutes(app: PromptRouteHost, core: Scope): void {
       }
       const clientKind = callerClientKind(core, req.headers);
       try {
-        const held = directSteer ? undefined : await holdSubmissionForWorktree(core, session_id, attempt.id, req.body, clientKind);
+        const held = directSteer
+          ? undefined
+          : await holdSubmissionForWorktree(core, session_id, attempt.id, req.body, clientKind, () => attempt.handOff());
         if (held !== undefined) attempt.enqueued();
         const response =
           held ??
-          (await runPromptSubmission(core, session_id, req.body, attempt.id, directSteer, () => {
-            attempt.enqueued();
-          }, clientKind));
+          (await runPromptSubmission(core, session_id, req.body, attempt.id, directSteer, attempt, clientKind));
         attempt.succeed(response);
         reply.send(okEnvelope(response, req.id));
       } catch (error) {
@@ -354,7 +355,13 @@ const promptActions: ActionTable<'abort', PromptActionExtra> = {
 
 async function abortPromptAction(ctx: PromptActionCtx): Promise<void> {
   const { core, resolved, session_id, req, reply, id } = ctx;
-  if (!(await withdrawHeldPrompt(core, session_id, id))) resolved.prompt.cancel({ promptId: id });
+  if (!(await withdrawHeldPrompt(core, session_id, id))) {
+    try {
+      resolved.prompt.cancel({ promptId: id });
+    } catch (error) {
+      if (!isError2(error) || error.code !== ErrorCodes.PROMPT_NOT_FOUND || !stopBeforeHandOff(session_id, id)) throw error;
+    }
+  }
   requestLog(req)?.info({ session_id, prompt_id: id }, 'prompt aborted');
   reply.send(okEnvelope({ aborted: true }, req.id));
 }
@@ -408,7 +415,7 @@ export async function runPromptSubmission(
   submission: PromptSubmission,
   promptId: string,
   directSteer: boolean,
-  onEnqueued: () => void = () => {},
+  attempt: PromptHandOff = UNSTOPPABLE_HAND_OFF,
   clientKind?: ClientKind,
 ): Promise<unknown> {
   const skills = await skillsForCheckout(core, session_id, submission.skills);
@@ -511,7 +518,7 @@ export async function runPromptSubmission(
         const settlement = watchPromptSettlements(resolved.events);
         let result: PromptWithSkillsResult;
         try {
-          result = await resolved.skill.promptWithSkills({
+          const launching = resolved.skill.promptWithSkills({
             input: parts,
             promptId: promptId,
             clientMetadata,
@@ -519,11 +526,13 @@ export async function runPromptSubmission(
             attachments: promptAttachments,
             steerIfActive: directSteer || undefined,
           });
+          if (attempt.handOff()) cancelHandedOffPrompt(resolved.prompt, promptId);
+          result = await launching;
         } catch (error) {
           settlement.dispose();
           throw error;
         }
-        onEnqueued();
+        attempt.enqueued();
         enqueued = true;
         settlement.settle(result.prompt_id, () => preparedMedia?.discard());
         return {
@@ -556,7 +565,8 @@ export async function runPromptSubmission(
       const { id } = directSteer && status.state === 'running'
         ? resolved.prompt.sendNow(entry)
         : resolved.prompt.submit(entry);
-      onEnqueued();
+      if (attempt.handOff()) cancelHandedOffPrompt(resolved.prompt, id);
+      attempt.enqueued();
       enqueued = true;
       if (
         (directSteer && status.state === 'running') ||
@@ -571,17 +581,35 @@ export async function runPromptSubmission(
       );
       return projectPromptSnapshot(resolved.prompt.promptSnapshot(id)!);
     } catch (error) {
-      if (!enqueued) await preparedMedia?.discardStaged();
+      if (!enqueued) {
+        attempt.reopenHandOff();
+        await preparedMedia?.discardStaged();
+      }
       throw error;
     }
   };
   return reloadOnStale(core.accessor, session_id, submitOnce);
 }
 
-export interface PromptAttempt {
+function cancelHandedOffPrompt(prompt: IAgentLoopService, promptId: string): void {
+  try {
+    prompt.cancel({ promptId });
+  } catch (error) {
+    if (!isError2(error) || error.code !== ErrorCodes.PROMPT_NOT_FOUND) throw error;
+  }
+}
+
+export interface PromptHandOff {
+  handOff(): boolean;
+  reopenHandOff(): void;
+  enqueued(): void;
+}
+
+const UNSTOPPABLE_HAND_OFF: PromptHandOff = { handOff: () => false, reopenHandOff: () => {}, enqueued: () => {} };
+
+export interface PromptAttempt extends PromptHandOff {
   readonly id: string;
   readonly earlier?: Promise<unknown>;
-  enqueued(): void;
   succeed(response: unknown): void;
   fail(error: unknown): void;
 }
@@ -590,13 +618,19 @@ interface PromptAttemptRecord {
   readonly fingerprint: string;
   readonly response: Promise<unknown>;
   settled: boolean;
+  beforeHandOff?: { stopped: boolean };
 }
 
 const PROMPT_ATTEMPTS_PER_SESSION = 256;
 const promptAttempts = new Map<string, Map<string, PromptAttemptRecord>>();
 
-export function beginPromptAttempt(sessionId: string, promptId: string | undefined, request: unknown): PromptAttempt {
-  if (promptId === undefined) return { id: newMessageId(), enqueued: () => {}, succeed: () => {}, fail: () => {} };
+export function beginPromptAttempt(
+  sessionId: string,
+  promptId: string | undefined,
+  request: unknown,
+  options: { readonly stoppableBeforeHandOff?: boolean } = {},
+): PromptAttempt {
+  if (promptId === undefined) return { id: newMessageId(), ...UNSTOPPABLE_HAND_OFF, succeed: () => {}, fail: () => {} };
   if (promptId.length === 0) throw new Error2(ErrorCodes.REQUEST_INVALID, 'prompt_id must not be empty');
   let attempts = promptAttempts.get(sessionId);
   if (attempts === undefined) {
@@ -609,7 +643,7 @@ export function beginPromptAttempt(sessionId: string, promptId: string | undefin
     if (earlier.fingerprint !== fingerprint) {
       throw new Error2(ErrorCodes.PROMPT_ID_CONFLICT, `prompt_id '${promptId}' is already used by a different request`);
     }
-    return { id: promptId, earlier: earlier.response, enqueued: () => {}, succeed: () => {}, fail: () => {} };
+    return { id: promptId, earlier: earlier.response, ...UNSTOPPABLE_HAND_OFF, succeed: () => {}, fail: () => {} };
   }
   let resolve!: (response: unknown) => void;
   let reject!: (error: unknown) => void;
@@ -617,7 +651,8 @@ export function beginPromptAttempt(sessionId: string, promptId: string | undefin
     resolve = settleOk;
     reject = settleError;
   });
-  const record: PromptAttemptRecord = { fingerprint, response, settled: false };
+  const beforeHandOff = options.stoppableBeforeHandOff === true ? { stopped: false } : undefined;
+  const record: PromptAttemptRecord = { fingerprint, response, settled: false, beforeHandOff };
   const settle = (): void => {
     record.settled = true;
   };
@@ -630,6 +665,13 @@ export function beginPromptAttempt(sessionId: string, promptId: string | undefin
   let enqueued = false;
   return {
     id: promptId,
+    handOff: () => {
+      record.beforeHandOff = undefined;
+      return beforeHandOff?.stopped === true;
+    },
+    reopenHandOff: () => {
+      record.beforeHandOff = beforeHandOff;
+    },
     enqueued: () => {
       enqueued = true;
     },
@@ -642,6 +684,13 @@ export function beginPromptAttempt(sessionId: string, promptId: string | undefin
       reject(error);
     },
   };
+}
+
+function stopBeforeHandOff(sessionId: string, promptId: string): boolean {
+  const record = promptAttempts.get(sessionId)?.get(promptId);
+  if (record?.beforeHandOff === undefined || record.settled) return false;
+  record.beforeHandOff.stopped = true;
+  return true;
 }
 
 function canonicalJson(value: unknown): string {

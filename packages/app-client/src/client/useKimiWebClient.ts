@@ -35,7 +35,7 @@ import {
   type SessionEnvironmentKind,
 } from '@moonshot-ai/app-core/lib';
 import { buildApprovalBlock } from '@moonshot-ai/app-core/client';
-import { ackThinkingPending, foldDaemonThinkingLevel } from '@moonshot-ai/app-core/lib';
+import { ackThinkingPending, foldDaemonThinkingLevel, thinkingLevelToConfig, thinkingLevelToPersist } from '@moonshot-ai/app-core/lib';
 import { permissionModeFromConfig } from '@moonshot-ai/app-core/lib';
 import { clearTurnFileHistorySession } from './turnFileHistory';
 import { ackSwarmPending, foldDaemonSwarmMode } from '@moonshot-ai/app-core/lib';
@@ -2377,7 +2377,6 @@ const sessionCost = computed<number>(() => {
 });
 
 const modelsReady = computed<boolean>(() => modelsStore().modelsReady);
-const defaultModel = computed<string | null>(() => modelsStore().defaultModel);
 const presetCatalogProviders = computed<AppCatalogProvider[]>(() => modelsStore().catalogProviders);
 const presetCatalogState = computed(() => modelsStore().catalogState);
 const managedProviderStatus = computed<string | null>(() => authStore().managedProviderStatus);
@@ -2456,12 +2455,23 @@ function beginModelSelect(sessionId: string | null | undefined): number {
   return modelSelectSequence;
 }
 
-async function applySelectModel(modelId: string): Promise<void> {
-  const hostId = chatHostId();
-  const switched = await modelProvider.setModel(modelId);
-  if (switched && hostId === undefined && modelId !== defaultModel.value) {
-    void configStore().updateConfig({ defaultModel: modelId });
+function saveModelSelection(modelId: string): Promise<boolean> {
+  if (chatHostId() !== undefined) return Promise.resolve(false);
+  const model = modelsStore().activeModels.find((m) => m.id === modelId);
+  const level = rawState.thinking;
+  const thinking =
+    model === undefined || level === undefined
+      ? undefined
+      : thinkingLevelToConfig(thinkingLevelToPersist(model, level));
+  const current = configStore().config;
+  if (
+    current?.defaultModel === modelId &&
+    (thinking === undefined ||
+      (current.thinking?.enabled === thinking.enabled && current.thinking?.effort === thinking.effort))
+  ) {
+    return Promise.resolve(false);
   }
+  return configStore().updateConfig(thinking === undefined ? { defaultModel: modelId } : { defaultModel: modelId, thinking });
 }
 
 function matchedModelSwitchRuleForActiveSession(
@@ -2499,24 +2509,22 @@ async function runModelSwitchAction(
   modelId: string,
   triggerSid: string | null | undefined,
   generation: number,
-): Promise<void> {
+): Promise<boolean> {
   const isSuperseded = () =>
     modelSelectGenerationBySession.get(triggerSid) !== generation || rawState.activeSessionId !== triggerSid;
   switch (action) {
     case 'cancel':
-      return;
+      return false;
     case 'continue':
-      if (isSuperseded()) return;
-      await applySelectModel(modelId);
-      return;
+      if (isSuperseded()) return false;
+      return modelProvider.setModel(modelId);
     case 'compact': {
       if (triggerSid === null || triggerSid === undefined) {
-        if (isSuperseded()) return;
-        await applySelectModel(modelId);
-        return;
+        if (isSuperseded()) return false;
+        return modelProvider.setModel(modelId);
       }
       const sid = triggerSid;
-      if (isSuperseded()) return;
+      if (isSuperseded()) return false;
       const fromModel = rawState.sessions.find((s) => s.id === sid)?.model;
       const request = sessionActions.compact(
         undefined,
@@ -2531,27 +2539,25 @@ async function runModelSwitchAction(
         pushOperationFailure('compact', new Error('compact request was not sent'), {
           sessionId: sid,
         });
-        return;
+        return false;
       }
       const outcome = await modelSwitchConfirmStore().waitCompactionSettled(sid, MODEL_SWITCH_COMPACT_TIMEOUT_MS);
       try {
-        if (outcome === 'request-failed') return;
-        if (modelSelectGenerationBySession.get(sid) !== generation) return;
+        if (outcome === 'request-failed') return false;
+        if (modelSelectGenerationBySession.get(sid) !== generation) return false;
         if (outcome === 'completed') {
           const session = rawState.sessions.find((s) => s.id === sid);
-          if (session === undefined || session.model !== fromModel) return;
-          if (rawState.activeSessionId === sid) {
-            await applySelectModel(modelId);
-          } else {
-            await modelProvider.setSessionModel(sid, modelId);
-          }
-          return;
+          if (session === undefined || session.model !== fromModel) return false;
+          if (rawState.activeSessionId === sid) return await modelProvider.setModel(modelId);
+          await modelProvider.setSessionModel(sid, modelId);
+          return false;
         }
         pushOperationFailure(
           'modelSwitch',
           new Error(`compaction ${outcome}`),
           { sessionId: sid, message: t('model.switchCompactAborted') },
         );
+        return false;
       } finally {
         promptPipeline.resumeAfterCompaction(sid);
       }
@@ -2559,7 +2565,7 @@ async function runModelSwitchAction(
   }
 }
 
-async function selectModel(modelId: string): Promise<void> {
+async function selectModel(modelId: string): Promise<boolean> {
   const triggerSid = rawState.activeSessionId;
   const generation = beginModelSelect(triggerSid);
   const readiness: Promise<unknown>[] = [];
@@ -2567,13 +2573,10 @@ async function selectModel(modelId: string): Promise<void> {
   if (configStore().config === null) readiness.push(configStore().loadConfig());
   if (readiness.length > 0) {
     await Promise.all(readiness);
-    if (modelSelectGenerationBySession.get(triggerSid) !== generation || rawState.activeSessionId !== triggerSid) return;
+    if (modelSelectGenerationBySession.get(triggerSid) !== generation || rawState.activeSessionId !== triggerSid) return false;
   }
   const matched = matchedModelSwitchRuleForActiveSession(modelId);
-  if (matched === undefined) {
-    await applySelectModel(modelId);
-    return;
-  }
+  if (matched === undefined) return modelProvider.setModel(modelId);
   const action = await modelSwitchConfirmStore().requestConfirm({
     fromModel: matched.fromDisplay,
     toModel: matched.toDisplay,
@@ -2581,7 +2584,7 @@ async function selectModel(modelId: string): Promise<void> {
     hint: resolveModelSwitchHint(matched.rule, detectKimiLocale()),
     warning: resolveModelSwitchWarning(matched.rule, detectKimiLocale()),
   });
-  await runModelSwitchAction(action, modelId, triggerSid, generation);
+  return runModelSwitchAction(action, modelId, triggerSid, generation);
 }
 
 function effortModelIdForSession(sessionId: string | null | undefined): string | undefined {
@@ -2603,7 +2606,7 @@ function effortModelIdForSession(sessionId: string | null | undefined): string |
 
 let effortSelectGeneration = 0;
 
-async function setThinking(level: ThinkingLevel): Promise<void> {
+async function setThinking(level: ThinkingLevel): Promise<boolean> {
   effortSelectGeneration += 1;
   const generation = effortSelectGeneration;
   const triggerSid = rawState.activeSessionId;
@@ -2613,12 +2616,12 @@ async function setThinking(level: ThinkingLevel): Promise<void> {
   const modelEntry = store.activeModels.find((model) => model.id === triggerModelId);
   if (modelEntry?.provider !== MANAGED_KIMI_CODE_PROVIDER_ID) {
     modelProvider.setThinking(level);
-    return;
+    return true;
   }
   const fromEffort = effectiveThinkingLevel(modelEntry, fromThinking);
   if (fromEffort === level) {
     modelProvider.setThinking(level);
-    return;
+    return true;
   }
   const isStale = () =>
     generation !== effortSelectGeneration ||
@@ -2626,12 +2629,12 @@ async function setThinking(level: ThinkingLevel): Promise<void> {
     effortModelIdForSession(triggerSid) !== triggerModelId ||
     rawState.thinking !== fromThinking;
   if (effortSwitchStore().needsLoad()) await effortSwitchStore().refresh();
-  if (isStale()) return;
+  if (isStale()) return false;
   const activeSession = rawState.sessions.find((session) => session.id === triggerSid);
   const currentModel = store.activeModels.find((model) => model.id === triggerModelId);
   if (currentModel?.provider !== MANAGED_KIMI_CODE_PROVIDER_ID) {
     modelProvider.setThinking(level);
-    return;
+    return true;
   }
   const hasConversationHistory =
     activeSession !== undefined &&
@@ -2640,7 +2643,7 @@ async function setThinking(level: ThinkingLevel): Promise<void> {
   const rule = matchEffortSwitchRule(effortSwitchStore().peek(), fromEffort, level, sessionType);
   if (rule === undefined) {
     modelProvider.setThinking(level);
-    return;
+    return true;
   }
   const action = await effortSwitchStore().requestConfirm({
     fromEffort,
@@ -2649,7 +2652,9 @@ async function setThinking(level: ThinkingLevel): Promise<void> {
     hint: resolveModelSwitchHint(rule, detectKimiLocale()),
     warning: resolveModelSwitchWarning(rule, detectKimiLocale()),
   });
-  if (action === 'continue' && !isStale()) modelProvider.setThinking(level);
+  if (action !== 'continue' || isStale()) return false;
+  modelProvider.setThinking(level);
+  return true;
 }
 
 let ensureChatReadyFlight: { sid: string | undefined; promise: Promise<EnsureChatReadyResult> } | null = null;
@@ -3119,26 +3124,17 @@ const sessionRoute = createSessionRoute(rawState, {
   selectSession: sessionSelection.selectSession,
   fetchSessionIntoList: sessionSelection.fetchSessionIntoList,
   setActiveSessionId,
+  beginNavigation: sessionSelection.beginNavigation,
+  isCurrentNavigation: sessionSelection.isCurrentNavigation,
 });
 
 const workspaceNavigation: WorkspaceNavigation = {
   selectSession: (sid, opts) => sessionSelection.selectSession(sid, opts),
-  writeSessionUrl: (sid, mode) => sessionRoute.writeSessionUrl(sid, mode),
-  setMainView: (view) => {
-    rawState.mainView = view;
-  },
-  setSessionLoading: (loading) => {
-    rawState.sessionLoading = loading;
-  },
-  setActiveSessionId,
+  openDraft: sessionRoute.openDraft,
+  leaveToDraft: sessionRoute.leaveToDraft,
 };
-const {
-  openWorkspace,
-  openWorkspaceDraft,
-  openNewSessionDraft,
-  openMostRecentWorkspaceByRoot,
-  clearActiveSession,
-} = useWorkspaceNavigation(workspaceNavigation);
+const { openWorkspace, openWorkspaceDraft, openNewSessionDraft, openMostRecentWorkspaceByRoot } =
+  useWorkspaceNavigation(workspaceNavigation);
 const {
   applyWorkspaceEvent,
   deleteWorkspace: removeWorkspace,
@@ -3167,6 +3163,7 @@ const promptPipeline = usePromptPipeline(rawState, {
   lastAgentTurnId: (sessionId) => mainTurnsOf(sessionId).findLast((turn) => turn.kind === 'agent')?.turn_id,
   selectSession: sessionSelection.selectSession,
   upsertSessionSorted,
+  watchDraftEntry: sessionRoute.watchDraftEntry,
 });
 
 watch(
@@ -3241,9 +3238,8 @@ const workspaceBoot = createWorkspaceBoot(rawState, {
   connectEventsIfNeeded,
   modelProvider,
   bindSessionRoute: sessionRoute.bindSessionRoute,
-  writeSessionUrl: sessionRoute.writeSessionUrl,
+  leaveToDraft: sessionRoute.leaveToDraft,
   unpinSessions,
-  setActiveSessionId,
   sessionSelection,
   resumeObservationReads: () => {
     const sid = rawState.activeSessionId;
@@ -3290,13 +3286,7 @@ setSessionListHooks({
     const idSet = new Set(ids);
     for (const id of ids) forgetSession(id);
     if (rawState.activeSessionId !== undefined && idSet.has(rawState.activeSessionId)) {
-      const next = rawState.sessions[0];
-      if (next) {
-        await sessionSelection.selectSession(next.id, { urlMode: 'replace', skipTrack: true });
-      } else {
-        setActiveSessionId(undefined);
-        sessionRoute.writeSessionUrl(undefined, 'replace');
-      }
+      await sessionRoute.leaveSession();
     }
   },
   onSessionDeletedLocally: async (id) => {
@@ -3305,16 +3295,7 @@ setSessionListHooks({
     sessionAdmin.dropSession(id);
     notifySessionDestroyed(id);
     notifySessionDeleted(id);
-    const wasActive = rawState.activeSessionId === id;
-    if (!wasActive) return;
-    const next = rawState.sessions[0];
-    if (next) {
-      await sessionSelection.selectSession(next.id, { urlMode: 'replace', skipTrack: true });
-    } else {
-      setActiveSessionId(undefined);
-      sessionRoute.writeSessionUrl(undefined, 'replace');
-      rawState.sessionLoading = false;
-    }
+    if (rawState.activeSessionId === id) await sessionRoute.leaveSession();
   },
   notify: warningsStore().pushWarning,
 });
@@ -3816,7 +3797,6 @@ export function useKimiWebClient() {
     load: workspaceBoot.load,
     selectSession: sessionSelection.selectSession,
     openSessionLink: sessionSelection.openSessionLink,
-    clearActiveSession,
     openSessionAdmin: (workspaceId?: string) => {
       if (workspaceId !== undefined) {
         sessionAdmin.applyFilters({
@@ -4016,6 +3996,7 @@ export function useKimiWebClient() {
     skillsLoaded,
     activateSkill: promptPipeline.activateSkill,
     selectModel,
+    saveModelSelection,
     setSessionModel: (sessionId: string, modelId: string, thinking?: ThinkingLevel) => {
       beginModelSelect(sessionId);
       return modelProvider.setSessionModel(sessionId, modelId, thinking);

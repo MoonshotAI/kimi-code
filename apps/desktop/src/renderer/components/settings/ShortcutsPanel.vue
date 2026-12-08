@@ -2,13 +2,14 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Icon, IconButton, Kbd } from '@moonshot-ai/app-ui';
-import { bindingKeyNames, formatShortcutText, isApplePlatform } from '@moonshot-ai/app-core/lib';
+import { bindingKeyNames, formatShortcutText, hasDesktopBridge, isApplePlatform } from '@moonshot-ai/app-core/lib';
 import {
   bindingFromEvent,
   findConflict,
   isAcceleratorExpressible,
   isHardcodedBinding,
   isHardcodedFindBinding,
+  isHistoryNavigationAction,
   isReservedBinding,
   isValidBinding,
   isValidMenuBinding,
@@ -37,6 +38,7 @@ const overrides = useShortcutOverrides();
 const screenshotSupported = (
   window as { kimiDesktop?: { isScreenshotSupported?: () => boolean } }
 ).kimiDesktop?.isScreenshotSupported?.() === true;
+const desktopBridge = hasDesktopBridge();
 
 const initialAction = props.initialAction ? shortcutActionById(props.initialAction) : undefined;
 const query = ref(initialAction ? t(initialAction.labelKey) : '');
@@ -66,7 +68,10 @@ function matchesQuery(action: ShortcutAction, q: string): boolean {
 
 const filteredActions = computed(() => {
   const q = query.value.trim().toLowerCase();
-  return SHORTCUT_ACTIONS.filter((action) => (action.id !== 'captureScreenshot' || screenshotSupported) && matchesQuery(action, q));
+  return SHORTCUT_ACTIONS.filter((action) =>
+    (action.id !== 'captureScreenshot' || screenshotSupported) &&
+    (!isHistoryNavigationAction(action.id) || desktopBridge) &&
+    matchesQuery(action, q));
 });
 
 function bindingKeys(id: string): string[] {

@@ -1045,11 +1045,10 @@ describe('workspace navigation and lifecycle', () => {
   const apiMock: Record<string, unknown> = {};
   const navigation = {
     selectSession: vi.fn(async () => {}),
-    writeSessionUrl: vi.fn(),
-    setMainView: vi.fn(),
-    setSessionLoading: vi.fn(),
+    openDraft: vi.fn(() => sessionsStore().setActiveSessionId(undefined)),
+    leaveToDraft: vi.fn(() => sessionsStore().setActiveSessionId(undefined)),
   };
-  const { openWorkspace, openWorkspaceDraft, clearActiveSession, openMostRecentWorkspaceByRoot } =
+  const { openWorkspace, openWorkspaceDraft, openMostRecentWorkspaceByRoot } =
     useWorkspaceNavigation(createWorkspaceNavigationStub(navigation));
   const { applyWorkspaceEvent, deleteWorkspace, handleUnavailableHosts, removeHostWorkspaces } =
     useWorkspaceLifecycle(createWorkspaceNavigationStub(navigation));
@@ -1078,20 +1077,29 @@ describe('workspace navigation and lifecycle', () => {
     openWorkspace('wd_1');
 
     expect(store.storedActiveWorkspaceId).toBe('wd_1');
-    expect(navigation.setMainView).toHaveBeenCalledWith('chat');
     expect(navigation.selectSession).toHaveBeenCalledWith('s1', { skipTrack: true });
   });
 
-  it('openWorkspace clears the active session when the workspace has none', () => {
+  it('openWorkspace opens a draft when the workspace has no sessions', () => {
     const store = workspacesStore();
     store.workspaces = [makeWorkspace('wd_1', '/ws')];
     sessionsStore().setSessions([]);
 
     openWorkspace('wd_1');
 
-    expect(sessionsStore().activeSessionId).toBeUndefined();
-    expect(navigation.writeSessionUrl).toHaveBeenCalledWith(undefined, 'push');
+    expect(navigation.openDraft).toHaveBeenCalledWith();
     expect(navigation.selectSession).not.toHaveBeenCalled();
+  });
+
+  it('openWorkspace selects its most recent session again even when it is already open', () => {
+    const store = workspacesStore();
+    store.workspaces = [makeWorkspace('wd_1', '/ws')];
+    sessionsStore().setSessions([makeSession('s1', '2026-01-02T00:00:00.000Z')]);
+    sessionsStore().setActiveSessionId('s1');
+
+    openWorkspace('wd_1');
+
+    expect(navigation.selectSession).toHaveBeenCalledWith('s1', { skipTrack: true });
   });
 
   it('applyWorkspaceEvent upserts created and updated workspaces', () => {
@@ -1141,9 +1149,7 @@ describe('workspace navigation and lifecycle', () => {
     expect(store.workspaces.map((w) => w.id)).toEqual(['wd_2']);
     expect(store.hiddenWorkspaceIds).toContain('wd_1');
     expect(store.storedActiveWorkspaceId).toBe('wd_2');
-    expect(sessionsStore().activeSessionId).toBeUndefined();
-    expect(navigation.setSessionLoading).toHaveBeenCalledWith(false);
-    expect(navigation.writeSessionUrl).toHaveBeenCalledWith(undefined, 'replace');
+    expect(navigation.leaveToDraft).toHaveBeenCalled();
   });
 
   it('applyWorkspaceEvent deleted keeps the active workspace when another one is removed', () => {
@@ -1157,17 +1163,7 @@ describe('workspace navigation and lifecycle', () => {
 
     expect(store.storedActiveWorkspaceId).toBe('wd_1');
     expect(sessionsStore().activeSessionId).toBe('s1');
-    expect(navigation.writeSessionUrl).not.toHaveBeenCalled();
-  });
-
-  it('clearActiveSession clears and writes the URL', () => {
-    sessionsStore().setActiveSessionId('s1');
-
-    clearActiveSession();
-
-    expect(sessionsStore().activeSessionId).toBeUndefined();
-    expect(navigation.setMainView).toHaveBeenCalledWith('chat');
-    expect(navigation.writeSessionUrl).toHaveBeenCalledWith(undefined, 'push');
+    expect(navigation.leaveToDraft).not.toHaveBeenCalled();
   });
 
   it('openWorkspaceDraft sets the entry, selects the workspace, and clears the session', () => {
@@ -1180,9 +1176,8 @@ describe('workspace navigation and lifecycle', () => {
     openWorkspaceDraft('wd_1', { entry: 'newChat' });
 
     expect(store.storedActiveWorkspaceId).toBe('wd_1');
-    expect(sessionsStore().activeSessionId).toBeUndefined();
     expect(navigation.selectSession).not.toHaveBeenCalled();
-    expect(navigation.writeSessionUrl).toHaveBeenCalledWith(undefined, 'push');
+    expect(navigation.openDraft).toHaveBeenCalledWith('newChat');
   });
 
   it('openWorkspaceDraft refuses projects on a host that is disabled or failed to connect', () => {
@@ -1205,6 +1200,24 @@ describe('workspace navigation and lifecycle', () => {
     expect(openWorkspaceDraft('wd_local')).toBe(true);
     hostsStore().byId = {};
     hostsStore().loaded = false;
+  });
+
+  it('records the remaining project in the draft entry when the host of the draft goes away', () => {
+    const store = workspacesStore();
+    store.workspaces = [
+      makeWorkspace('wd_remote', '/srv/a', { hostId: 'devbox' }),
+      makeWorkspace('wd_local', '/ws'),
+    ];
+    store.storedActiveWorkspaceId = 'wd_remote';
+    sessionsStore().setSessions([]);
+    sessionsStore().setActiveSessionId(undefined);
+    hostsStore().applySnapshot([{ id: 'devbox', host: 'dev.test', status: 'disconnected', enabled: false }]);
+
+    handleUnavailableHosts(['devbox']);
+
+    expect(store.storedActiveWorkspaceId).toBe('wd_local');
+    expect(navigation.leaveToDraft).toHaveBeenCalled();
+    hostsStore().applySnapshot([]);
   });
 
   it('exits the active session and clears host state when a host is disabled or removed, but stays on connection failure', async () => {
@@ -1230,8 +1243,7 @@ describe('workspace navigation and lifecycle', () => {
     expect(store.storedActiveWorkspaceId).toBe('wd_local');
     expect(store.workspaces.map((w) => w.id)).toEqual(['wd_remote', 'wd_local']);
     await expect(ensureWorkspaceTrust('wd_remote')).resolves.toEqual({ status: 'aborted' });
-    expect(navigation.setSessionLoading).toHaveBeenCalledWith(false);
-    expect(navigation.writeSessionUrl).toHaveBeenCalledWith(undefined, 'replace');
+    expect(navigation.leaveToDraft).toHaveBeenCalled();
 
     sessionsStore().setSessions([]);
     store.workspaces = [makeWorkspace('wd_remote', '/srv/a', { hostId: 'devbox' })];
@@ -1324,9 +1336,8 @@ describe('createWorkspace', () => {
   const apiMock: Record<string, unknown> = {};
   const navigation = {
     selectSession: vi.fn(async () => {}),
-    writeSessionUrl: vi.fn(),
-    setMainView: vi.fn(),
-    setSessionLoading: vi.fn(),
+    openDraft: vi.fn(() => sessionsStore().setActiveSessionId(undefined)),
+    leaveToDraft: vi.fn(() => sessionsStore().setActiveSessionId(undefined)),
   };
   const { createWorkspace } = useWorkspaceActions({
     t: (key) => key,
@@ -1368,7 +1379,7 @@ describe('createWorkspace', () => {
     });
     expect(store.workspaces.map((w) => w.id)).toEqual(['wm_1']);
     expect(store.storedActiveWorkspaceId).toBe('wm_1');
-    expect(navigation.writeSessionUrl).toHaveBeenCalledWith(undefined, 'push');
+    expect(navigation.openDraft).toHaveBeenCalledWith('workspace');
   });
 
   it('reuses the idempotency key only for the same unfinished create attempt', async () => {

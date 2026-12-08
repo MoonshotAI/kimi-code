@@ -30,6 +30,20 @@ watch(
     errorMessage.value = null;
     void prPreview.refreshState();
   },
+  { immediate: true },
+);
+
+watch(
+  [() => props.open, () => prPreview.requestedPrInput.value],
+  ([isOpen, requested]) => {
+    if (!isOpen || requested === null) return;
+    if (!prPreview.busy.value) {
+      prInput.value = requested;
+      errorMessage.value = null;
+    }
+    prPreview.clearRequestedPrInput();
+  },
+  { immediate: true },
 );
 
 watch(prInput, () => {
