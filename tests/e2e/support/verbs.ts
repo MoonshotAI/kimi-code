@@ -707,6 +707,8 @@ export interface EditorMcpServer {
 
 export interface FeedbackOptions {
   readonly conversation?: boolean;
+  readonly media?: readonly string[];
+  readonly diagnostics?: boolean;
 }
 
 export type ReplyRating = 'up' | 'down' | 'none';

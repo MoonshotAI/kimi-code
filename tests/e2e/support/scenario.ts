@@ -37,6 +37,7 @@ import { startWeb } from '../surfaces/web';
 import { REBUILD_COVERAGE, rebuildCoverage, uncomparedRebuilds, type Rebuild } from './rebuilds';
 import { CLOCK_TITLE, CONFIG_TITLE, DISK_TITLES, GIT_TITLE, MCP_TITLES, STEP_TITLES } from './steps';
 import {
+  type FeedbackOptions,
   absenceReason,
   changedLinesOf,
   StartupFailure,
@@ -348,7 +349,7 @@ function assertObjective(objective: string): void {
   }
 }
 
-function workspaceFileCheck(verb: 'mention' | 'attach' | 'pasteImage' | 'addAttachment' | 'removeAttachment' | 'expectTurnChanges' | 'expectGitChanges'): (path: string) => void {
+function workspaceFileCheck(verb: 'mention' | 'attach' | 'pasteImage' | 'addAttachment' | 'removeAttachment' | 'sendFeedback' | 'expectTurnChanges' | 'expectGitChanges'): (path: string) => void {
   return (path) => {
     if (!/^[!-~]+$/.test(path) || workspaceKey(path) !== path || path.endsWith('/')) {
       throw new Error(`${verb}() takes a file as a normalized path relative to the workspace, without spaces, like "src/app.ts", got ${JSON.stringify(path)}`);
@@ -424,13 +425,20 @@ function assertTodos(todos: readonly TodoItem[]): void {
   }
 }
 
-function imageFileCheck(verb: 'pasteImage' | 'addAttachment' | 'removeAttachment', action: string): (path: string) => void {
+function imageFileCheck(verb: 'pasteImage' | 'addAttachment' | 'removeAttachment' | 'sendFeedback', action: string): (path: string) => void {
   return (path) => {
     workspaceFileCheck(verb)(path);
     if (!/\.(?:png|jpe?g|gif|webp)$/i.test(path)) {
       throw new Error(`${verb}() ${action} an image file (.png, .jpg, .jpeg, .gif or .webp), got ${JSON.stringify(path)}`);
     }
   };
+}
+
+function assertFeedbackOptions(_text: string, options?: FeedbackOptions): void {
+  const media = options?.media ?? [];
+  for (const path of media) imageFileCheck('sendFeedback', 'attaches')(path);
+  const names = media.map((path) => path.slice(path.lastIndexOf('/') + 1));
+  if (new Set(names).size !== names.length) throw new Error(`sendFeedback() needs media with distinct file names, so each one names a single picked file. Got ${JSON.stringify(media)}`);
 }
 
 function assertPastedImage(path: string, text: string): void {
@@ -485,6 +493,7 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
   expectGitChanges: assertGitChanges,
   expectTodos: assertTodos,
   openTask: lineCheck('openTask'),
+  sendFeedback: assertFeedbackOptions,
   expectTaskPanel: assertTaskPanel,
   expectSubagents: assertSubagents,
   expectSubagentConversation: assertSubagentConversation,

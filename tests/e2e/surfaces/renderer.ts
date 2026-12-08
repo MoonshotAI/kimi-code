@@ -297,6 +297,8 @@ const FEEDBACK_LABEL = 'feedback';
 const FEEDBACK_DIALOG = 'Send feedback';
 const FEEDBACK_DESCRIPTION = 'Description';
 const FEEDBACK_CONVERSATION = 'Submit this conversation';
+const FEEDBACK_DIAGNOSTICS = 'Submit diagnostic logs';
+const ADD_FEEDBACK_MEDIA = 'Add media';
 const SUBMIT_FEEDBACK = 'Submit';
 const FEEDBACK_RECEIPT = /Feedback submitted · ID \d+/;
 const RATE_UP = 'Good response';
@@ -2712,6 +2714,17 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       await this.press('sendFeedback()', `the ${JSON.stringify(FEEDBACK_CONVERSATION)} option`, dialog.getByText(FEEDBACK_CONVERSATION, { exact: true }));
       await this.wait(`${JSON.stringify(FEEDBACK_CONVERSATION)} to be ticked`, async () => ((await conversation.isChecked()) ? true : undefined));
     }
+    for (const path of options.media ?? []) await this.addFeedbackMedia(dialog, path);
+    const diagnostics = dialog.getByRole('checkbox', { name: FEEDBACK_DIAGNOSTICS, exact: true });
+    const logsOffered = (await diagnostics.count()) > 0;
+    if (logsOffered && (await diagnostics.isChecked())) {
+      throw new Error(`sendFeedback() found ${JSON.stringify(FEEDBACK_DIAGNOSTICS)} ticked before the user chose it; diagnostic logs must only go out when the user opts in.\n${await this.describe()}`);
+    }
+    if (options.diagnostics === true) {
+      if (!logsOffered) throw new Error(`sendFeedback() was asked to submit diagnostic logs, but the dialog offers no ${JSON.stringify(FEEDBACK_DIAGNOSTICS)} option.\n${await this.describe()}`);
+      await this.press('sendFeedback()', `the ${JSON.stringify(FEEDBACK_DIAGNOSTICS)} option`, dialog.getByText(FEEDBACK_DIAGNOSTICS, { exact: true }));
+      await this.wait(`${JSON.stringify(FEEDBACK_DIAGNOSTICS)} to be ticked`, async () => ((await diagnostics.isChecked()) ? true : undefined));
+    }
     await this.press('sendFeedback()', `the ${JSON.stringify(SUBMIT_FEEDBACK)} button`, dialog.getByRole('button', { name: SUBMIT_FEEDBACK, exact: true }));
     const failure = dialog.getByRole('alert');
     const outcome = await this.wait('the feedback dialog to close and a receipt with the feedback ID to show', async () => {
@@ -2720,6 +2733,24 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     });
     if (outcome === 'failed') {
       throw new Error(`sendFeedback() submitted the feedback, but the dialog says it failed: ${JSON.stringify((await failure.allTextContents()).join(' '))}\n${await this.describe()}`);
+    }
+  }
+
+  private async addFeedbackMedia(dialog: Locator, path: string): Promise<void> {
+    const file = join(this.workspace, path);
+    if (!existsSync(file)) throw new Error(`sendFeedback() found no file ${JSON.stringify(path)} in the workspace to pick.\n${await this.describe()}`);
+    const name = basename(path);
+    const chooser = this.page.waitForEvent('filechooser', { timeout: TIMEOUTS.wait });
+    await this.press('sendFeedback()', `the ${JSON.stringify(ADD_FEEDBACK_MEDIA)} button`, dialog.getByRole('button', { name: ADD_FEEDBACK_MEDIA, exact: true }));
+    await (await chooser).setFiles(file);
+    const remove = dialog.getByRole('button', { name: `Remove ${name}`, exact: true });
+    const errors = dialog.getByRole('alert');
+    const outcome = await this.wait(`the feedback dialog to show ${JSON.stringify(name)}`, async () => {
+      if ((await errors.count()) > 0) return 'rejected' as const;
+      return (await remove.count()) === 1 ? ('added' as const) : undefined;
+    });
+    if (outcome === 'rejected') {
+      throw new Error(`sendFeedback() picked ${JSON.stringify(path)}, but the dialog says: ${JSON.stringify((await errors.allTextContents()).join(' '))}\n${await this.describe()}`);
     }
   }
 
