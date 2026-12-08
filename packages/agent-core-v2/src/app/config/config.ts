@@ -7,7 +7,7 @@ export interface ConfigSchema<T> {
   parse(value: unknown): T;
 }
 
-export type ConfigMerge<T> = (base: T | undefined, patch: unknown) => T;
+export type ConfigMerge<T> = (base: T | undefined, patch: unknown) => T | undefined;
 
 export type EnvBinding =
   | string
@@ -99,7 +99,6 @@ export interface ConfigSection<T = unknown> {
   readonly toToml?: ConfigToToml;
   readonly deprecations?: readonly ConfigKeyDeprecation[];
   readonly collectDiagnostics?: ConfigCollectDiagnostics;
-  readonly inlineEntryTables?: readonly string[];
 }
 
 export interface RegisterSectionOptions<T> {
@@ -112,7 +111,6 @@ export interface RegisterSectionOptions<T> {
   readonly toToml?: ConfigToToml;
   readonly deprecations?: readonly ConfigKeyDeprecation[];
   readonly collectDiagnostics?: ConfigCollectDiagnostics;
-  readonly inlineEntryTables?: readonly string[];
 }
 
 export interface ConfigEffectiveOverlay {
@@ -141,7 +139,7 @@ export interface IConfigRegistry {
   registerEffectiveOverlay(overlay: ConfigEffectiveOverlay): void;
   listEffectiveOverlays(): readonly ConfigEffectiveOverlay[];
   validate<T>(domain: string, value: unknown): T;
-  merge<T>(domain: string, base: T | undefined, patch: unknown): T;
+  merge<T>(domain: string, base: T | undefined, patch: unknown): T | undefined;
   defaultValue<T>(domain: string): T | undefined;
 }
 

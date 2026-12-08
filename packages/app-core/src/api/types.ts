@@ -1060,6 +1060,13 @@ export interface SecondaryModelEntryObject {
 
 export type SecondaryModelEntry = string | SecondaryModelEntryObject;
 
+export interface SecondaryModelConfigPatch {
+  models?: Record<string, SecondaryModelEntry | null> | null;
+  followMain?: boolean | null;
+  providers?: string[] | null;
+  rule?: string | null;
+}
+
 export type ExperimentalProfile = 'cli' | 'desktop';
 
 export interface AppExperimentalConfig {
@@ -1072,10 +1079,11 @@ export interface AppConfig {
   defaultProvider?: string;
   defaultModel?: string;
   secondaryModel?: {
-    model?: string;
-    defaultModel?: string;
     models?: Record<string, SecondaryModelEntry>;
     force?: boolean;
+    followMain?: boolean;
+    providers?: string[];
+    rule?: string;
   } | null;
   models?: Record<string, unknown>;
   thinking?: { enabled?: boolean; effort?: string };
@@ -1098,6 +1106,10 @@ export interface AppConfig {
   raw?: Record<string, unknown>;
   warnings?: readonly { domain?: string; message: string }[];
 }
+
+export type AppConfigPatch = Omit<Partial<AppConfig>, 'secondaryModel'> & {
+  secondaryModel?: SecondaryModelConfigPatch | null;
+};
 
 export interface EditableTextFile {
   path: string;
@@ -1521,7 +1533,7 @@ export interface KimiWebApi {
   downloadHostFile(path: string, opts?: { prefixBytes?: number }): Promise<Blob>;
 
   getConfig(): Promise<AppConfig>;
-  setConfig(patch: Partial<AppConfig>): Promise<AppConfig>;
+  setConfig(patch: AppConfigPatch): Promise<AppConfig>;
   readHostTextFile(path: string): Promise<EditableTextFile>;
   writeHostTextFile(path: string, content: string, revision: string | null): Promise<{ revision: string }>;
 

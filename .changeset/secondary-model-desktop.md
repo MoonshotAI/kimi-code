@@ -1,5 +1,5 @@
 ---
-"kimi-code-app": patch
+"kimi-code-app": minor
 ---
 
-Save the thinking effort picked for the subagent model in Settings on that model; an effort chosen in an earlier version is ignored with a warning until you pick it again.
+Replace the single subagent model dropdown in Settings with an Available models multi-select (including Follow current session and per-provider All models), per-model descriptions and thinking effort, and a Model selection rule card. When multiple models are selected, the agent must choose one explicitly for each new subagent. Removing one model of an All models provider keeps the provider's other models as individual picks, and removing models no longer asks for confirmation. Thinking effort set in the old dropdown is now ignored with a warning — set it on each model's row instead. Selected providers that have no models or have been deleted stay visible in the picker so they can be unchecked, and an empty selection without Follow current session reports a configuration error instead of silently using the main model.

@@ -37,7 +37,7 @@ Run a JavaScript orchestration script in the Tower sandbox (main agent, Tower mo
 - `tower.spawn(input: { name: string, kind: "worker" | "reviewer", model?: string, mission_id?: string, review_target?: string, instructions?: string })`
   - Workers require `mission_id`; reviewers require `review_target` (a branch). Names are unique, no surrounding whitespace.
   - Resolves immediately on detach with `{ detached: true, fields: { task: { agentId } } }`; the worker keeps running in the background and its completion wakes you.
-  - Pass `model` only when the user explicitly requests one.
+  - Follow the latest subagent model notice in `<system-reminder>`: when it lists several models, every worker spawn must pass `model` chosen from that list (not arbitrary `[models]` aliases); when there is no such notice or the notice says to omit `model`, omit it. A reviewer may always omit `model` to inherit the tower model.
 - `tower.review(input: { target: string, status: "clean" | "p1-Nitems" | "p2-Nitems", merge: "merge" | "fix-then-merge" | "hold", findings: string, checks?: string[], decision: string, acceptance_tip?: string })`
   - `target`: the branch being reviewed.
   - `status`: `"clean"`, or `"p1-Nitems"` / `"p2-Nitems"` with N replaced by the finding count at that priority.

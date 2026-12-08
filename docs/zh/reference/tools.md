@@ -106,7 +106,7 @@ Plan 模式是一种受约束的工作状态，只能由用户打开（`Shift-Ta
 | `run_in_background` | 可选 | 默认 false |
 | `model` | 可选 | 通过系统提醒告知的 [subagent 模型池](../configuration/config-files.md#subagent-模型池) 别名；未配置模型池或 `resume` 时传入会报错 |
 
-未传入 `model` 时，subagent 绑定池的 `default_model`。未配置模型池时，subagent 一律继承调用方模型。
+未传入 `model` 时，subagent 自动绑定池中唯一的候选；候选有 2 个及以上时必须传入 `model`。未配置模型池时，subagent 一律继承调用方模型。
 
 Agent 任务默认 2 小时超时，可通过 `config.toml` 的 `[subagent] timeout_ms` 或 `KIMI_SUBAGENT_TIMEOUT_MS` 环境变量配置。设为 `0` 表示不限制时间。使用 `kimi -p` 启动的 print 模式默认不限制时间。
 
@@ -124,7 +124,7 @@ Agent 任务默认 2 小时超时，可通过 `config.toml` 的 `[subagent] time
 | `subagent_type` | 可选 | 所有新启动 subagent 使用的类型，默认 `coder` |
 | `model` | 可选 | 新启动 subagent 使用的 [subagent 模型池](../configuration/config-files.md#subagent-模型池) 别名；未配置模型池时传入会报错 |
 
-未传入 `model` 时，新启动的 subagent 绑定池的 `default_model`。未配置模型池时则继承调用方模型。恢复的 subagent 保持其原有模型。未传 `items` 时传入 `model` 会报错。
+未传入 `model` 时，新启动的 subagent 自动绑定池中唯一的候选；候选有 2 个及以上时必须传入 `model`。未配置模型池时则继承调用方模型。恢复的 subagent 保持其原有模型。未传 `items` 时传入 `model` 会报错。
 
 不传 `resume_agent_ids` 时，本工具要求至少 2 个 item；传入时可以恢复 1 个或多个已有 subagent。本工具最多支持 128 个 subagent，会等待全部 subagent 完成并返回聚合报告。
 

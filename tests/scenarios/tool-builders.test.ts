@@ -49,7 +49,6 @@ const test = base.extend<ScenarioFixtures>(
           },
         },
         secondary_model: {
-          default_model: FAKE_PROVIDER_DEFAULTS.alias,
           models: { [FAKE_PROVIDER_DEFAULTS.alias]: 'the default model', [SECOND_MODEL]: 'a second model' },
         },
       },

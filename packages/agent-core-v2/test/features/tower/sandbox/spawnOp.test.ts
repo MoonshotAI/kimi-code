@@ -217,6 +217,7 @@ describe('TowerSpawnOp', () => {
               : undefined) as IConfigService['get'],
     });
     ix.stub(IProviderCatalogService, {
+      aliases: () => [],
       get: (alias: string) =>
         ({ id: alias, spec: { provider: 'test', name: alias }, ...modelMeta[alias] }) as Model,
     } as unknown as IProviderCatalogService);
@@ -290,7 +291,6 @@ describe('TowerSpawnOp', () => {
     expect(tool.description).not.toContain('Available models');
 
     secondaryModel = {
-      defaultModel: 'cheap/fast',
       models: { 'cheap/fast': 'fast and cheap', 'smart/slow': 'careful and thorough' },
     };
 
@@ -298,7 +298,7 @@ describe('TowerSpawnOp', () => {
     expect(properties()['model']?.enum).toBeUndefined();
     expect(tool.description).not.toContain('Available models');
 
-    secondaryModel = { model: 'cheap/fast' };
+    secondaryModel = { models: { 'cheap/fast': '' } };
     expect(properties()['model']?.type).toBe('string');
     expect(properties()['model']?.enum).toBeUndefined();
     expect(tool.description).not.toContain('Available models');
@@ -668,7 +668,6 @@ describe('TowerSpawnOp', () => {
     'binds a %s to an explicitly selected pool alias and reports the actual model',
     async (kind) => {
       secondaryModel = {
-        defaultModel: 'cheap/fast',
         models: {
           'cheap/fast': 'fast and cheap',
           'smart/slow': { description: 'careful and thorough', effort: 'low' },
@@ -717,7 +716,7 @@ describe('TowerSpawnOp', () => {
   );
 
   it('carries the configured secondary model into the registered task info', async () => {
-    secondaryModel = { model: 'cheap/fast' };
+    secondaryModel = { models: { 'cheap/fast': '' } };
 
     const result = await execute(WORKER_ARGS);
 
@@ -727,7 +726,7 @@ describe('TowerSpawnOp', () => {
   });
 
   it('binds the configured secondary model and reports it in the output and activity log', async () => {
-    secondaryModel = { model: 'cheap/fast' };
+    secondaryModel = { models: { 'cheap/fast': '' } };
 
     const result = await execute(WORKER_ARGS);
 
@@ -742,7 +741,7 @@ describe('TowerSpawnOp', () => {
   });
 
   it('passes the pool entry effort to the spawned worker', async () => {
-    secondaryModel = { defaultModel: 'cheap/fast', models: { 'cheap/fast': { effort: 'low' } } };
+    secondaryModel = { models: { 'cheap/fast': { effort: 'low' } } };
     modelMeta['cheap/fast'] = {
       spec: {
         provider: 'test',
@@ -752,7 +751,7 @@ describe('TowerSpawnOp', () => {
       },
     };
 
-    const result = await execute(WORKER_ARGS);
+    const result = await execute(argsFor('worker', 'cheap/fast'));
 
     expect(result.isError).toBeUndefined();
     expect(createAgent).toHaveBeenCalledWith({
@@ -762,7 +761,7 @@ describe('TowerSpawnOp', () => {
   });
 
   it('falls back to the bound model default_effort when the section declares none', async () => {
-    secondaryModel = { model: 'cheap/fast' };
+    secondaryModel = { models: { 'cheap/fast': '' } };
     modelMeta['cheap/fast'] = {
       spec: {
         provider: 'test',
@@ -772,7 +771,7 @@ describe('TowerSpawnOp', () => {
       },
     };
 
-    const result = await execute(WORKER_ARGS);
+    const result = await execute(argsFor('worker', 'cheap/fast'));
 
     expect(result.isError).toBeUndefined();
     expect(createAgent).toHaveBeenCalledWith({
@@ -782,7 +781,7 @@ describe('TowerSpawnOp', () => {
   });
 
   it('keeps a pool worker on its model default when thinking is disabled globally', async () => {
-    secondaryModel = { model: 'cheap/fast' };
+    secondaryModel = { models: { 'cheap/fast': '' } };
     thinkingEnabled = false;
     modelMeta['cheap/fast'] = {
       spec: {
@@ -793,7 +792,7 @@ describe('TowerSpawnOp', () => {
       },
     };
 
-    const result = await execute(WORKER_ARGS);
+    const result = await execute(argsFor('worker', 'cheap/fast'));
 
     expect(result.isError).toBeUndefined();
     expect(createAgent).toHaveBeenCalledWith({
@@ -813,7 +812,6 @@ describe('TowerSpawnOp', () => {
 
   it('binds reviewers to the tower model when a pool is configured', async () => {
     secondaryModel = {
-      defaultModel: 'cheap/fast',
       models: { 'cheap/fast': 'fast and cheap', 'smart/slow': 'careful and thorough' },
     };
 
@@ -834,7 +832,7 @@ describe('TowerSpawnOp', () => {
   });
 
   it('binds reviewers to the tower model by default with a single-model pool', async () => {
-    secondaryModel = { model: 'cheap/fast' };
+    secondaryModel = { models: { 'cheap/fast': '' } };
 
     const result = await execute({
       name: 'reviewer-a',
@@ -851,7 +849,7 @@ describe('TowerSpawnOp', () => {
   });
 
   it('lets a reviewer keep a single-model pool via an explicit alias', async () => {
-    secondaryModel = { model: 'cheap/fast' };
+    secondaryModel = { models: { 'cheap/fast': '' } };
 
     const result = await execute({
       name: 'reviewer-a',
@@ -868,9 +866,22 @@ describe('TowerSpawnOp', () => {
     });
   });
 
+  it('requires a worker to pass model when multiple pool candidates are configured, before any spawn side effect', async () => {
+    secondaryModel = {
+      models: { 'cheap/fast': 'fast and cheap', 'smart/slow': 'careful and thorough' },
+    };
+
+    const result = await execute(WORKER_ARGS);
+
+    expect(result.isError).toBe(true);
+    expect(result.output).toContain(
+      'The model parameter is required because multiple subagent models are configured. Available models: cheap/fast, smart/slow.',
+    );
+    await expectNoWorkerSpawnSideEffects();
+  });
+
   it('rejects a catalog-resolvable alias outside the secondary pool before any spawn side effect', async () => {
     secondaryModel = {
-      defaultModel: 'cheap/fast',
       models: { 'cheap/fast': 'fast and cheap', 'smart/slow': 'careful and thorough' },
     };
     modelMeta['other/valid'] = { displayName: 'Other valid model' };
@@ -885,7 +896,7 @@ describe('TowerSpawnOp', () => {
   });
 
   it('rejects an unsupported pool entry effort before any spawn side effect', async () => {
-    secondaryModel = { defaultModel: 'cheap/fast', models: { 'cheap/fast': { effort: 'max' } } };
+    secondaryModel = { models: { 'cheap/fast': { effort: 'max' } } };
     modelMeta['cheap/fast'] = {
       spec: {
         provider: 'test',
@@ -919,7 +930,6 @@ describe('TowerSpawnOp', () => {
 
   it('rejects an alias outside the pool before any spawn side effect', async () => {
     secondaryModel = {
-      defaultModel: 'cheap/fast',
       models: { 'cheap/fast': 'fast and cheap', 'smart/slow': 'careful and thorough' },
     };
 
@@ -935,7 +945,6 @@ describe('TowerSpawnOp', () => {
   it('rejects an explicit model when the caller has no model alias instead of ignoring it', async () => {
     callerModelAlias = undefined;
     secondaryModel = {
-      defaultModel: 'cheap/fast',
       models: { 'cheap/fast': 'fast and cheap', 'smart/slow': 'careful and thorough' },
     };
 

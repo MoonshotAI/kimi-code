@@ -32,3 +32,29 @@ export function providerDisplayName(
   if (displayName !== undefined && displayName !== '') return displayName;
   return providerId === MANAGED_KIMI_CODE_PROVIDER_ID ? t('providers.kimiSubscription') : providerId;
 }
+
+export function groupModelsByProvider<T extends { id: string; label: string; provider: string }>(
+  options: readonly T[],
+  t: (key: string) => string,
+  providers?: readonly Pick<AppProvider, 'id' | 'displayName'>[],
+): Array<{ provider: string; options: T[] }> {
+  const map = new Map<string, T[]>();
+  for (const provider of providers ?? []) {
+    if (provider.id.length > 0 && !map.has(provider.id)) map.set(provider.id, []);
+  }
+  for (const option of options) {
+    const list = map.get(option.provider) ?? [];
+    list.push(option);
+    map.set(option.provider, list);
+  }
+  for (const list of map.values()) {
+    list.sort((a, b) => a.label.localeCompare(b.label));
+  }
+  return Array.from(map.entries())
+    .toSorted(([a], [b]) => {
+      if (a === MANAGED_KIMI_CODE_PROVIDER_ID) return b === MANAGED_KIMI_CODE_PROVIDER_ID ? 0 : -1;
+      if (b === MANAGED_KIMI_CODE_PROVIDER_ID) return 1;
+      return providerDisplayName(a, t, providers).localeCompare(providerDisplayName(b, t, providers));
+    })
+    .map(([provider, groupOptions]) => ({ provider, options: groupOptions }));
+}

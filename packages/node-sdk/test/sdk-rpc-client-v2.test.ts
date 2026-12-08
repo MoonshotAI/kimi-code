@@ -2755,30 +2755,44 @@ key = "${titleOAuthRef.key}"
           'b/m1': { provider: 'b', model: 'm1', maxContextSize: 100 },
         },
         secondaryModel: {
-          defaultModel: 'a/m1',
           models: { 'a/m1': 'fast', 'b/m1': 'smart' },
         },
       });
 
       const kept = await harness.removeProvider('b');
       expect(kept.secondaryModel).toEqual({
-        defaultModel: 'a/m1',
         models: { 'a/m1': 'fast', 'b/m1': 'smart' },
       });
 
-      await harness.setConfig({
-        secondaryModel: { defaultModel: 'a/m1' },
-      });
       const cleared = await harness.removeProvider('a');
       expect(cleared.secondaryModel).toEqual({
-        defaultModel: 'a/m1',
         models: { 'a/m1': 'fast', 'b/m1': 'smart' },
       });
       const reread = await harness.getConfig({ reload: true });
       expect(reread.secondaryModel).toEqual({
-        defaultModel: 'a/m1',
         models: { 'a/m1': 'fast', 'b/m1': 'smart' },
       });
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it('merges secondaryModel patches on setConfig and deletes keys, entries, or the section set to null', async () => {
+    const { harness } = await makeHarness();
+    try {
+      await harness.setConfig({
+        secondaryModel: {
+          rule: 'Cost first.',
+          models: { 'a/m1': { description: 'fast', effort: 'low' }, 'b/m1': 'smart' },
+        },
+      });
+      await harness.setConfig({
+        secondaryModel: { rule: null, models: { 'b/m1': null } },
+      });
+      const expected = { models: { 'a/m1': { description: 'fast', effort: 'low' } } };
+      expect((await harness.getConfig({ reload: true })).secondaryModel).toEqual(expected);
+
+      expect((await harness.setConfig({ secondaryModel: null })).secondaryModel).toBeUndefined();
     } finally {
       await harness.close();
     }
@@ -2887,20 +2901,20 @@ key = "${titleOAuthRef.key}"
     try {
       await harness.setConfig({
         secondaryModel: {
-          defaultModel: 'provider/fast',
+          rule: 'Cost first.',
           models: { 'provider/fast': 'fast and cheap' },
         },
       });
 
       const toml = await readFile(join(homeDir, 'config.toml'), 'utf-8');
       expect(toml).toContain('[secondary_model]');
-      expect(toml).toContain('default_model');
+      expect(toml).toContain('rule = "Cost first."');
       expect(toml).toContain('[secondary_model.models]');
       expect(toml).not.toContain('[subagent.models]');
 
       const reread = await harness.getConfig({ reload: true });
       expect(reread.secondaryModel).toEqual({
-        defaultModel: 'provider/fast',
+        rule: 'Cost first.',
         models: { 'provider/fast': 'fast and cheap' },
       });
     } finally {

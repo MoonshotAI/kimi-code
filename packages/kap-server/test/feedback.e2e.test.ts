@@ -455,8 +455,8 @@ type = "openai"
 base_url = "${managedBaseUrl}"
 api_key = "test-model-key"
 
-[secondary_model]
-default_model = "alternate"
+[secondary_model.models]
+alternate = ""
 `);
     const oauth: IOAuthService = {
       _serviceBrand: undefined,
@@ -1547,7 +1547,7 @@ default_model = "alternate"
 
   function delegate(background = false): ReplyStep {
     return agent(
-      { description: 'Review example', prompt: 'Review the example.', run_in_background: background },
+      { description: 'Review example', prompt: 'Review the example.', model: 'alternate', run_in_background: background },
       { id: 'delegate', text: 'I will consult a helper.' },
     );
   }

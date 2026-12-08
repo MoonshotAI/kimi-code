@@ -201,8 +201,7 @@ function isSameSection(
     existing.toToml === options.toToml &&
     deepEqual(existing.defaultValue, options.defaultValue) &&
     deepEqual(existing.deprecations, options.deprecations) &&
-    existing.collectDiagnostics === options.collectDiagnostics &&
-    deepEqual(existing.inlineEntryTables, options.inlineEntryTables)
+    existing.collectDiagnostics === options.collectDiagnostics
   );
 }
 
@@ -301,7 +300,6 @@ export class ConfigRegistry extends Disposable implements IConfigRegistry {
       toToml: options.toToml,
       deprecations: options.deprecations,
       collectDiagnostics: options.collectDiagnostics,
-      inlineEntryTables: options.inlineEntryTables,
     });
     this._onDidRegisterSection.fire({ domain });
   }
@@ -333,9 +331,9 @@ export class ConfigRegistry extends Disposable implements IConfigRegistry {
     return (schema === undefined ? value : schema.parse(value)) as T;
   }
 
-  merge<T>(domain: string, base: T | undefined, patch: unknown): T {
+  merge<T>(domain: string, base: T | undefined, patch: unknown): T | undefined {
     const merge = this.sections.get(domain)?.merge ?? deepMerge;
-    return merge(base, patch) as T;
+    return merge(base, patch) as T | undefined;
   }
 
   defaultValue<T>(domain: string): T | undefined {
@@ -410,7 +408,7 @@ export class ConfigService extends Disposable implements IConfigService {
     const hasMemory = Object.prototype.hasOwnProperty.call(this.memory, domain);
     if (managed !== undefined && Object.prototype.hasOwnProperty.call(managed, domain)) {
       const base = hasMemory ? this.memory[domain] : this.freshEffective()[domain];
-      return this.registry.merge<T>(domain, base as T, managed[domain]);
+      return this.registry.merge<T>(domain, base as T, managed[domain]) as T;
     }
     if (hasMemory) {
       return this.memory[domain] as T;
@@ -530,7 +528,7 @@ export class ConfigService extends Disposable implements IConfigService {
     await this.ready;
     if (target === ConfigTarget.Memory) {
       const next = this.registry.merge(domain, this.memory[domain], patch);
-      const validated = this.registry.validate(domain, next);
+      const validated = next === undefined ? undefined : this.registry.validate(domain, next);
       if (validated === undefined) {
         delete this.memory[domain];
       } else {
@@ -543,7 +541,7 @@ export class ConfigService extends Disposable implements IConfigService {
       this.assertPersistable();
       await this.persist(domain, (stagedRaw, stagedRawSnake) => {
         const next = this.registry.merge(domain, stagedRaw[domain], patch);
-        const validated = this.registry.validate(domain, next);
+        const validated = next === undefined ? undefined : this.registry.validate(domain, next);
         const stripped = this.stripEnv(domain, validated, stagedRaw, stagedRawSnake);
         if (stripped === undefined) {
           delete stagedRaw[domain];
@@ -1071,7 +1069,6 @@ export class ConfigService extends Disposable implements IConfigService {
                 snakeKey,
                 previousValue: previousSnake[snakeKey],
                 nextValue: stagedRawSnake[snakeKey],
-                inlineEntryTables: this.registry.getSection(domain)?.inlineEntryTables,
               };
             }),
             stagedRawSnake,

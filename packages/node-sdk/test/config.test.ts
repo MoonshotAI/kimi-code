@@ -1,6 +1,6 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -354,27 +354,54 @@ base_url = "https://api.example.test/v1"
     ).toBe(true);
   });
 
-  it('writes new secondary model entries inline so the pool order survives a reload', async () => {
+  it('adds table-valued and plain secondary model entries after the existing lines', async () => {
     const dir = await makeTempDir();
     const filePath = join(dir, 'config.toml');
-    const seed = '[secondary_model]\ndefault_model = "acme/a"\n\n[secondary_model.models]\n"acme/a" = "first"\n';
+    const seed =
+      '# mine\n[secondary_model]\ndefault_model = "acme/a"\n\n[secondary_model.models]\n"acme/a" = "first" # keep\n';
     await writeFile(filePath, seed, 'utf-8');
     const config = parseConfigString(seed);
-    config.secondaryModel = {
-      defaultModel: 'acme/a',
-      models: { 'acme/a': 'first', 'acme/b': { effort: 'low' }, 'acme/c': 'third' },
-    };
+    const models = { 'acme/a': 'first', 'acme/b': { effort: 'low' }, 'acme/c': 'third' };
+    config.secondaryModel = { models };
 
     await writeConfigFile(filePath, config);
 
     const written = await readFile(filePath, 'utf-8');
     expect(written).toBe(
-      '[secondary_model]\ndefault_model = "acme/a"\n\n[secondary_model.models]\n"acme/a" = "first"\n"acme/b" = { effort = "low" }\n"acme/c" = "third"\n',
+      `${seed}"acme/c" = "third"\n[secondary_model.models."acme/b"]\neffort = "low"\n`,
     );
-    expect(Object.keys(parseConfigString(written).secondaryModel?.models ?? {})).toEqual([
-      'acme/a',
-      'acme/b',
-      'acme/c',
+    expect(parseConfigString(written).secondaryModel?.models).toEqual(models);
+  });
+
+  it('serializes secondaryModel through the side-effect-free schema module without importing configSection', async () => {
+    const srcConfigDir = resolve(import.meta.dirname, '..', 'src', 'config');
+    const [schemaSource, tomlSource] = await Promise.all([
+      readFile(join(srcConfigDir, 'schema.ts'), 'utf-8'),
+      readFile(join(srcConfigDir, 'toml.ts'), 'utf-8'),
     ]);
+    expect(schemaSource).not.toContain('session/subagent/configSection');
+    expect(tomlSource).not.toContain('session/subagent/configSection');
+
+    expect(
+      configToTomlData({
+        providers: {},
+        secondaryModel: {
+          followMain: true,
+          providers: ['acme', 'acme'],
+          rule: '   ',
+          models: {
+            'acme/fast': 'quick',
+            'acme/deep': { description: 'hard', effort: 'high' },
+          },
+        },
+      })['secondary_model'],
+    ).toEqual({
+      follow_main: true,
+      providers: ['acme'],
+      models: {
+        'acme/fast': 'quick',
+        'acme/deep': { description: 'hard', effort: 'high' },
+      },
+    });
   });
 });

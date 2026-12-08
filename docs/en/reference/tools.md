@@ -106,7 +106,7 @@ Collaboration tools handle inter-Agent coordination, user interaction, and Skill
 | `run_in_background` | Optional | Defaults to false |
 | `model` | Optional | A [subagent model pool](../configuration/config-files.md#subagent-model-pool) alias announced via system reminder; rejected without a configured pool or when resuming |
 
-Without `model`, the subagent binds the pool's `default_model`. Without a configured pool, subagents always inherit the caller's model.
+Without `model`, the subagent binds the pool's only candidate; when the pool has two or more candidates, `model` is required. Without a configured pool, subagents always inherit the caller's model.
 
 Agent tasks time out after 2 hours by default. Configure the limit with `[subagent] timeout_ms` in `config.toml` or the `KIMI_SUBAGENT_TIMEOUT_MS` environment variable. A value of `0` means no timeout. Print mode started with `kimi -p` defaults to no timeout.
 
@@ -124,7 +124,7 @@ When several foreground `Agent` calls run in the same step, the TUI groups them 
 | `subagent_type` | Optional | Profile used by every spawned subagent; defaults to `coder` |
 | `model` | Optional | A [subagent model pool](../configuration/config-files.md#subagent-model-pool) alias for item-spawned subagents; rejected without a configured pool |
 
-Without `model`, item-spawned subagents bind the pool's `default_model`. Without a configured pool, they inherit the caller's model. Resumed subagents keep their own model. Passing `model` without `items` is rejected.
+Without `model`, item-spawned subagents bind the pool's only candidate; when the pool has two or more candidates, `model` is required. Without a configured pool, they inherit the caller's model. Resumed subagents keep their own model. Passing `model` without `items` is rejected.
 
 Without `resume_agent_ids`, the tool requires at least 2 items. With `resume_agent_ids`, it can resume one or more existing subagents. The tool supports up to 128 total subagents, waits for all of them to finish, and returns an aggregated report.
 

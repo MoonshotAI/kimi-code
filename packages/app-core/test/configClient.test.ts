@@ -27,8 +27,9 @@ describe('DaemonKimiWebApi.getConfig secondary_model', () => {
         envelope({
           providers: {},
           secondary_model: {
-            defaultModel: 'kimi/k2',
-            models: { 'kimi/k2': { description: 'fast', effort: 'high' } },
+            followMain: true,
+            rule: 'Cost first.',
+            models: { 'kimi/k2': '' },
           },
         }),
       ),
@@ -37,8 +38,9 @@ describe('DaemonKimiWebApi.getConfig secondary_model', () => {
     const config = await makeApi().getConfig();
 
     expect(config.secondaryModel).toEqual({
-      defaultModel: 'kimi/k2',
-      models: { 'kimi/k2': { description: 'fast', effort: 'high' } },
+      followMain: true,
+      rule: 'Cost first.',
+      models: { 'kimi/k2': '' },
     });
   });
 
@@ -54,27 +56,21 @@ describe('DaemonKimiWebApi.getConfig secondary_model', () => {
 describe('DaemonKimiWebApi.setConfig secondaryModel', () => {
   it('POSTs the secondary_model wire key and maps the echoed config', async () => {
     const fetchMock = vi.fn().mockResolvedValue(
-      envelope({
-        providers: {},
-        secondary_model: { defaultModel: 'kimi/k2', models: { 'kimi/k2': { effort: 'high' } } },
-      }),
+      envelope({ providers: {}, secondary_model: { followMain: true, rule: 'Cost first.' } }),
     );
     vi.stubGlobal('fetch', fetchMock);
 
     const config = await makeApi().setConfig({
-      secondaryModel: { defaultModel: 'kimi/k2', models: { 'kimi/k2': { effort: 'high' } } },
+      secondaryModel: { followMain: true, rule: 'Cost first.' },
     });
 
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe('http://test.local/api/v1/config');
     expect(init.method).toBe('POST');
     expect(JSON.parse(init.body as string)).toEqual({
-      secondary_model: { defaultModel: 'kimi/k2', models: { 'kimi/k2': { effort: 'high' } } },
+      secondary_model: { followMain: true, rule: 'Cost first.' },
     });
-    expect(config.secondaryModel).toEqual({
-      defaultModel: 'kimi/k2',
-      models: { 'kimi/k2': { effort: 'high' } },
-    });
+    expect(config.secondaryModel).toEqual({ followMain: true, rule: 'Cost first.' });
   });
 
   it('POSTs null to clear the secondary model configuration', async () => {
