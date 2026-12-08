@@ -23,7 +23,12 @@ import { HostRequestError, type HostHttpRequest, type HostHttpResponse, type Hos
 import { StdioHostSession } from '../src/services/hosts/stdioHostSession';
 import { HOST_BRIDGE_REMOTE_ADDRESS, JsonlRpcStream, RPC_BACKPRESSURE_TIMEOUT_MS } from '../src/transport/jsonlRpcStream';
 import { startServer } from '../src/start';
+import { createAuthHook, mediaPreviewHeaders } from '../src/middleware/auth';
+import { MediaPreviewGrants } from '../src/services/auth/mediaPreviewGrants';
+import { registerMediaPreviewGrantRoutes } from '../src/routes/mediaPreviewGrants';
+import { fixedTokenAuth } from './helpers/fixedAuth';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
+import { HostFileSystem } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostFsService';
 import {
   HostConnectError,
   SshKapBridge,
@@ -1125,6 +1130,53 @@ void serve();
 });
 
 describe('host HTTP proxy', () => {
+  it('serves a scoped media URL through both local and remote host authentication', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'kimi-media-host-'));
+    const remote = await startServer({ hostIdentity: TEST_HOST_IDENTITY, host: '127.0.0.1', port: 0, homeDir: home, logLevel: 'silent' });
+    const app = Fastify();
+    const grants = new MediaPreviewGrants();
+    const auth = fixedTokenAuth();
+    app.addHook('onRequest', createAuthHook(auth, { mediaPreviewGrants: grants }));
+    app.addHook('onSend', mediaPreviewHeaders);
+    registerMediaPreviewGrantRoutes(app, grants);
+    registerHostProxyRoutes(app, {
+      session: () => ({
+        request: async (request: HostHttpRequest): Promise<HostHttpResponse> => {
+          const result = await remote.app.inject({
+            method: request.method as 'GET', url: request.path,
+            headers: { ...Object.fromEntries(Object.entries(request.headers ?? {}).filter(([, value]) => value !== undefined)), authorization: `Bearer ${remote.authTokenService.getToken()}` },
+          });
+          return { status: result.statusCode, headers: result.headers, body: result.rawPayload };
+        },
+      }),
+    } as never);
+    try {
+      const file = join(home, 'clip.mp4');
+      writeFileSync(file, '0123456789');
+      const target = `/api/v1/hosts/example/proxy/api/v1/fs:content?path=${encodeURIComponent(file)}`;
+      expect((await app.inject({ method: 'GET', url: target })).statusCode).toBe(401);
+      const reads = vi.spyOn(HostFileSystem.prototype, 'readBytes');
+      const issued = await app.inject({ method: 'POST', url: '/api/v1/media-preview-grants', headers: { authorization: `Bearer ${auth.getToken()}` }, payload: { target } });
+      try {
+        expect(issued.statusCode).toBe(200);
+        expect(reads.mock.calls.filter(([path]) => path.endsWith('clip.mp4')).map(([, length]) => length)).toEqual([10]);
+      } finally {
+        reads.mockRestore();
+      }
+      const grant = issued.json().data as { target: string; mime: string; size: number };
+      expect(grant).toMatchObject({ mime: 'video/mp4', size: 10 });
+      const response = await app.inject({ method: 'GET', url: `/api/v1${grant.target}`, headers: { range: 'bytes=3-6' } });
+      expect(response.statusCode).toBe(206);
+      expect(response.body).toBe('3456');
+      expect(response.headers['content-security-policy']).toContain('sandbox');
+      expect((await app.inject({ method: 'GET', url: `/api/v1${grant.target.replace('/hosts/example/', '/hosts/another/')}` })).statusCode).toBe(401);
+    } finally {
+      await app.close();
+      await remote.close();
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
   it.each([
     ['POST', '/feedback/42/attachments/session', 360_000, 200],
     ['POST', '/feedback/42/attachments?kind=media', 360_000, 200],

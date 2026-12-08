@@ -84,6 +84,10 @@ vi.mock('../../src/renderer/components/terminal/PanelTermTab.vue', () => ({
   default: defineComponent({ render: () => null }),
 }));
 
+vi.mock('../../src/renderer/components/panel/FilePreviewTab.vue', () => ({
+  default: defineComponent({ render: () => h('div', { class: 'stub-file-panel' }) }),
+}));
+
 vi.mock('../../src/renderer/components/panel/panelComponents', () => ({
   panelComponents: {
     file: defineComponent({ render: () => h('div', { class: 'stub-file-panel' }) }),
@@ -234,12 +238,36 @@ function buttonIn(scope: ParentNode, label: string): HTMLButtonElement {
 }
 
 describe('expanded right panel Escape and restore entry', () => {
+  it('lets the open preview conversation handle Escape before restoring the file panel', async () => {
+    const { panel } = mountExpandedPlanReview(false);
+    await nextTick();
+    const conversation = document.createElement('section');
+    conversation.dataset.previewChatOpen = 'true';
+    const button = document.createElement('button');
+    conversation.append(button);
+    host.querySelector('.pfc-host')!.append(conversation);
+    const onEscape = vi.fn((event: Event) => {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    });
+    conversation.addEventListener('keydown', onEscape);
+
+    const event = pressEscape({}, button);
+    expect(onEscape).toHaveBeenCalledOnce();
+    expect(event.defaultPrevented).toBe(true);
+    expect(panel.panelExpanded.value).toBe(true);
+
+    conversation.remove();
+    pressEscape();
+    expect(panel.panelExpanded.value).toBe(false);
+  });
+
   it('collapses the expanded panel before the pending plan review consumes Escape, then preserves plan rejection on the next Escape', async () => {
     const { panel, decide, activeTabId } = mountExpandedPlanReview();
     await nextTick();
     expect(panel.panelExpanded.value).toBe(true);
-    expect(host.querySelector('.pt-restore')?.textContent).toContain('Restore panel');
-    expect(host.querySelector('.pt-restore kbd')?.textContent).toBe('Esc');
+    expect(host.querySelector('.pt-restore')).toBeNull();
+    expect(host.querySelector('.ptb-tail button[aria-label="Restore panel"]')).not.toBeNull();
 
     const first = pressEscape();
     await nextTick();
@@ -257,10 +285,11 @@ describe('expanded right panel Escape and restore entry', () => {
     expect(decide).toHaveBeenCalledWith({ decision: 'rejected', selectedLabel: 'Reject and Exit' });
   });
 
-  it('restores split view from the in-panel restore button without touching the active tab or pending approval', async () => {
+  it('restores split view from the toolbar button without touching the active tab or pending approval', async () => {
     const { panel, decide, activeTabId } = mountExpandedPlanReview();
     await nextTick();
-    const restore = host.querySelector<HTMLButtonElement>('.pt-restore');
+    expect(host.querySelector('.pt-restore')).toBeNull();
+    const restore = host.querySelector<HTMLButtonElement>('.ptb-tail button[aria-label="Restore panel"]');
     expect(restore).not.toBeNull();
     restore!.click();
     await nextTick();
@@ -270,6 +299,7 @@ describe('expanded right panel Escape and restore entry', () => {
     expect(panel.activeTabId.value).toBe(activeTabId);
     expect(decide).not.toHaveBeenCalled();
     expect(host.querySelector('.appr')).not.toBeNull();
+    expect(host.querySelector('.ptb-tail button[aria-label="Expand panel"]')).not.toBeNull();
   });
 
   it('clears a selected Markdown table on the first Escape without rejecting the pending plan, then collapses on the next', async () => {

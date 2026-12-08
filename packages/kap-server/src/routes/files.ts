@@ -9,6 +9,7 @@ import {
 import { z } from 'zod';
 
 import { requestLog } from '../lib/requestLog';
+import { sendRangeNotSatisfiable } from '../lib/httpRange';
 import { buildContentDisposition } from '../lib/contentDisposition';
 import { defineRoute } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
@@ -147,10 +148,9 @@ export function registerFilesRoutes(app: FilesRouteHost, core: Scope): void {
           .header('accept-ranges', 'bytes')
           .header('etag', `"${meta.id}-${size}"`);
 
-        const range = parseRange(
-          readRangeHeader((req as unknown as FastifyRequestLike).headers['range']),
-          size,
-        );
+        const rangeHeader = readRangeHeader((req as unknown as FastifyRequestLike).headers['range']);
+        const range = parseRange(rangeHeader, size);
+        if (rangeHeader !== undefined && range === undefined) return sendRangeNotSatisfiable(r, size);
         if (range) {
           r.header('content-range', `bytes ${range.start}-${range.end}/${size}`)
             .header('content-length', range.end - range.start + 1)

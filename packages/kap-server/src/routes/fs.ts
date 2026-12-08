@@ -54,7 +54,7 @@ import {
   revealFileCommandFor,
 } from '../lib/fileLaunch';
 import { buildContentDisposition } from '../lib/contentDisposition';
-import { parseRangeHeader, pickHeader } from '../lib/httpRange';
+import { parseRangeHeader, pickHeader, sendRangeNotSatisfiable } from '../lib/httpRange';
 import { sendRawError } from '../lib/rawError';
 import { requestLog } from '../lib/requestLog';
 import { defineRoute } from '../middleware/defineRoute';
@@ -700,9 +700,18 @@ export function registerFsRoutes(app: FsRouteHost, core: Scope): void {
       const base = resolved.relative.split('/').at(-1) ?? resolved.relative;
       r.header('content-disposition', buildContentDisposition(base, resolved.mime, 'attachment'));
       r.type(resolved.mime);
+      if ('method' in req && req.method === 'HEAD') {
+        environmentFs.lease.dispose();
+        r.code(200).header('content-length', String(resolved.size)).send(Readable.from([]));
+        return;
+      }
 
       const rangeHeader = pickHeader(headers, 'range');
       const range = parseRangeHeader(rangeHeader, resolved.size);
+      if (rangeHeader !== undefined && range === null) {
+        environmentFs.lease.dispose();
+        return sendRangeNotSatisfiable(r, resolved.size);
+      }
       if (range !== null) {
         r.code(206)
           .header('content-length', String(range.length))

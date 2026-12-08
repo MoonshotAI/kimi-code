@@ -4,7 +4,7 @@ import { existsSync, lstatSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, extname, join, win32 } from 'node:path';
 
-import { isOfficeDocumentPath } from '@moonshot-ai/app-core/preview';
+import { getDocumentPreviewKind, isOfficeDocumentPath } from '@moonshot-ai/app-core/preview';
 
 import { queryRegValue, type RegQuery } from './win-registry';
 
@@ -695,8 +695,8 @@ export async function openInApp(
     if (!entry.isFile() || entry.isSymbolicLink()) {
       return { ok: false, error: 'system open only supports regular files' };
     }
-    if (!/\.(png|jpe?g|jfif|gif|webp|svg|avif|bmp|ico|tiff?|heic|html?|md|markdown|mdx)$/i.test(targetPath) && !isOfficeDocumentPath(targetPath)) {
-      return { ok: false, error: 'system open only supports image, HTML, Markdown, or Office document files' };
+    if (!/\.(tiff?|heic|html?|md|markdown|mdx)$/i.test(targetPath) && !isOfficeDocumentPath(targetPath) && getDocumentPreviewKind(targetPath) === undefined) {
+      return { ok: false, error: 'system open only supports media, HTML, Markdown, PDF, CSV, or Office document files' };
     }
     const shell = deps.shell ?? (await import('electron')).shell;
     const error = await shell.openPath(targetPath);

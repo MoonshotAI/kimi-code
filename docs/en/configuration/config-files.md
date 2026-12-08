@@ -531,6 +531,8 @@ notify_user = true
 wait_for = true
 ```
 
+Set `document_preview = true` to enable experimental DOCX, XLSX, PPTX, PDF, and CSV previews in the file panel. `kimi web` and `kimi rc` use `[experimental.cli]`; the desktop app and its Remote Control web UI use `[experimental.desktop]`. The setting is off by default. Set it to `false` to restore the previous preview behavior. See [Previewing documents](../guides/web.md#previewing-documents) for usage and file size limits.
+
 ## `services`
 
 `services` configures two built-in services: web search (`moonshot_search`) and web fetch (`moonshot_fetch`). Only these two fixed keys are recognized; other keys are ignored. Both entries share the same fields:

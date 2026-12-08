@@ -78,6 +78,43 @@ How the two sides compare:
 
 </div>
 
+## Previewing documents
+
+An experimental file-panel preview supports Office documents, PDF, CSV, images, audio, and video. It is also available in the desktop app and [Remote Control web UI](./remote-control.md). It is off by default and is not enabled by the Beta master switch.
+
+Add the following settings to [`config.toml`](../configuration/config-files.md#experimental) on the host machine for the interfaces you use. If a sub-table already exists, add the setting to that sub-table:
+
+```toml
+[experimental.cli]
+document_preview = true
+
+[experimental.desktop]
+document_preview = true
+```
+
+`experimental.cli` controls `kimi web` and `kimi rc`; `experimental.desktop` controls the desktop app and Remote Control started from it. Set the relevant value to `false` to restore the previous file preview behavior.
+
+When enabled, clicking a file in the file tree keeps a tab named after the file. Clicking the same file again activates its existing tab and reloads the file content. You can switch, reorder, and close tabs individually, including in projects without a session. Switching tabs preserves the preview position of open files. Hidden audio and video pause; switch back to resume playback from the same position. Closing a tab releases its preview resources.
+
+With `document_preview` enabled, maximize the file panel in the desktop app or Web UI, then click the "Tell Kimi what to do" button at the bottom to show the current conversation's history and message box. Scroll up to read previous messages and load older history as needed. Collapsing the overlay keeps your unsent draft. Approval requests and questions that need your response open the overlay automatically. The overlay is not shown in the mobile layout.
+
+Before a session has started, your first message creates one in the current project. The usual [permission modes](./interaction.md#the-three-permission-modes) and project trust checks still apply.
+
+| Type | Supported formats |
+| --- | --- |
+| Documents and spreadsheets | DOCX, XLSX, PPTX, PDF, CSV |
+| Images | PNG, JPEG, GIF, WebP, SVG, AVIF, BMP, ICO |
+| Audio | MP3, WAV, M4A, AAC, OGG, FLAC, Opus |
+| Video | MP4, WebM, OGV |
+
+Audio and video use the browser's playback capabilities. Playback depends on the file's codecs and browser support; for example, prefer H.264 video and AAC audio in MP4 files. Unsupported codecs show an error, and the original file remains available to download. Media does not autoplay and is read on demand during playback and seeking. If another app changes the file while it is open, click it again in the file tree to reload its content. After more than 24 hours offline or asleep, you may need to close and reopen the tab.
+
+Previews are read-only, leave the original file unchanged, and do not use a third-party document conversion service. The download button saves the complete original file. Desktop environments that support native file opening also show "Open in default app". Full-document search and printing are not available in the preview; download the file and open it in another app for those features.
+
+HTML content embedded in DOCX files is not displayed in the preview. Download the original and open it in another app to view that content.
+
+DOCX, XLSX, PPTX, and image previews have a 10 MiB limit (10,485,760 bytes). Above that limit, download the original or open it in the default app. This new limit does not apply to PDF, audio, or video. CSV files can switch between table and source views; file links with line numbers open the source at the original file line. For CSV files larger than 10 MiB, only the first 10 MiB of source is shown with a truncation notice. Downloads still contain the complete file.
+
 ## Security notes
 
 - **Set a parallel credential**: when binding a LAN address, also set the `KIMI_CODE_PASSWORD` environment variable; the server then rate-limits authentication failures automatically.

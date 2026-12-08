@@ -107,6 +107,64 @@ describe('usePanelTabs open policies', () => {
     expect(panel.activeTabId.value).toBe(a.id);
   });
 
+  it.each([
+    { root: '/repo', relative: 'src/report.pdf', absolute: '/repo/src/report.pdf', other: '/shared/src/report.pdf' },
+    { root: 'C:\\Repo', relative: 'src\\Report.pdf', absolute: 'c:/repo/SRC/report.PDF', other: 'D:\\Shared\\src\\report.pdf' },
+  ])('reuses path aliases under $root and keeps files from other roots separate', ({ root, relative, absolute, other }) => {
+    const panel = usePanelTabs({ client: createClient() as never, fileRoot: ref(root), sideWidth: ref(280), t });
+    panel.openFilePreview({ path: relative });
+    const first = panel.activeTabId.value;
+    panel.openFilePreview({ path: other });
+    panel.openFilePreview({ path: absolute, line: 7 });
+
+    expect(panel.panelTabs.value).toHaveLength(2);
+    expect(panel.activeTabId.value).toBe(first);
+    expect(panel.activeTab.value?.payload).toEqual({ path: relative, line: 7 });
+  });
+
+  it('replaces the requested file tab without changing unrelated tabs', () => {
+    const panel = createPanel(createClient());
+    const file = panel.openTab('file', { path: '/repo/before.txt' });
+    const browser = panel.openTab('browser', { browserId: 'browser-1' });
+
+    panel.openFilePreview({ path: '/repo/after.txt', line: 7 }, { replaceTabId: file.id });
+
+    expect(panel.panelTabs.value).toHaveLength(2);
+    expect(panel.activeTabId.value).toBe(file.id);
+    expect(panel.activeTab.value).toMatchObject({ title: 'after.txt', payload: { path: '/repo/after.txt', line: 7 } });
+    expect(panel.panelTabs.value.find(tab => tab.id === browser.id)).toBe(browser);
+  });
+
+  it.each([
+    { root: '/repo', relative: 'src/report.pdf', absolute: '/repo/src/report.pdf' },
+    { root: 'C:\\Repo', relative: 'src\\Report.pdf', absolute: 'c:/repo/SRC/report.PDF' },
+  ])('activates and refreshes an existing path alias instead of replacing another file under $root', ({ root, relative, absolute }) => {
+    const panel = usePanelTabs({ client: createClient() as never, fileRoot: ref(root), sideWidth: ref(280), t });
+    panel.openFilePreview({ path: relative });
+    const first = panel.activeTab.value!;
+    panel.openFilePreview({ path: 'other.txt' });
+    const other = panel.activeTab.value!;
+
+    panel.openFilePreview({ path: absolute, line: 7 }, { replaceTabId: other.id });
+
+    expect(panel.panelTabs.value).toHaveLength(2);
+    expect(panel.activeTabId.value).toBe(first.id);
+    expect(panel.activeTab.value?.payload).toEqual({ path: relative, line: 7 });
+    expect(panel.activeTab.value?.payload).not.toBe(first.payload);
+    expect(panel.panelTabs.value.find(tab => tab.id === other.id)).toBe(other);
+  });
+
+  it.each(['missing', 'browser'])('opens a new file when the replacement target is %s', (target) => {
+    const panel = createPanel(createClient());
+    const browser = panel.openTab('browser', { browserId: 'browser-1' });
+
+    panel.openFilePreview({ path: '/repo/notes.txt' }, { replaceTabId: target === 'missing' ? 'missing' : browser.id });
+
+    expect(panel.panelTabs.value).toHaveLength(2);
+    expect(panel.activeTab.value).toMatchObject({ type: 'file', payload: { path: '/repo/notes.txt' } });
+    expect(panel.panelTabs.value.find(tab => tab.id === browser.id)).toBe(browser);
+  });
+
   it('keyed: re-opening with fresh data refreshes the payload in place', () => {
     const panel = createPanel(createClient());
     const a = panel.openTab('file', { path: '/repo/a.ts', line: 1 });

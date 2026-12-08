@@ -66,10 +66,11 @@ Remote sessions have essentially the same capabilities as local ones:
 - **Handle approvals**: approve or deny file edits, Shell execution, and other confirmation requests right in the web page
 - **Interrupt or stop tasks**: stop the running task at any time
 - **Check subagent / workflow status**: track subagents or workflows dispatched by the task in the task panel
+- **Preview and download documents**: when the host enables experimental [document previews](./web.md#previewing-documents), view Office, PDF, and CSV files in the file panel or download their complete originals
 
 ## What happens on your machine
 
-Remote Control is only a remote window — all computation and file operations still happen on your machine. The boundaries:
+Remote Control is a remote window into tasks on your machine. Task execution and source file operations still happen on that machine, while document previews render in the browser. The boundaries:
 
 | Content | Happens locally |
 | --- | --- |
@@ -130,7 +131,7 @@ No. Remote Control depends on the Remote Control process on your machine staying
 
 ### Can a phone access local files directly?
 
-No. The phone has no direct channel to your machine's file system: what you see on the phone is the content rendered inside the session interface (such as diffs and file cards after the AI edits files), while all file reads/writes and command execution happen on the machine. The phone cannot browse, open, or download local files outside of a session.
+The phone cannot access your machine's file system directly. After signing in to Remote Control and selecting a workspace, you can use the file panel to preview or download files you are allowed to read, even without an open session. The host service provides the content after authentication. Downloaded copies are saved on the device running the browser, while the originals remain on the host. See [Previewing documents](./web.md#previewing-documents) to enable document previews.
 
 ### How to troubleshoot a failed remote connection
 

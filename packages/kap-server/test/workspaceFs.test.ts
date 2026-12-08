@@ -415,6 +415,15 @@ describe('server-v2 /api/v1 fs:content', () => {
     expect(await res.text()).toBe('2345');
   });
 
+  it.each(['bytes=10-', 'bytes=6-2', 'bytes=oops-', 'bytes=2junk-3', 'bytes=0-1,4-5'])('rejects invalid host file range %s without sending the full file', async (range) => {
+    const file = join(dir as string, 'range-errors.txt');
+    await writeFile(file, '0123456789');
+    const response = await getContent(file, { range });
+    expect(response.status).toBe(416);
+    expect(response.headers.get('content-range')).toBe('bytes */10');
+    expect(await response.text()).toBe('');
+  });
+
   it('rejects a relative path (40001)', async () => {
     const res = await getContent('relative/path.txt');
     const body = (await res.json()) as Envelope<null>;

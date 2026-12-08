@@ -80,7 +80,9 @@ import {
 } from './middleware/hostnames';
 import { createOriginHook, isOriginAllowed, parseCorsOrigins } from './middleware/origin';
 import { createSecurityHeadersHook } from './middleware/securityHeaders';
-import { createAuthHook } from './middleware/auth';
+import { createAuthHook, mediaPreviewHeaders } from './middleware/auth';
+import { MediaPreviewGrants } from './services/auth/mediaPreviewGrants';
+import { registerMediaPreviewGrantRoutes } from './routes/mediaPreviewGrants';
 import {
   initializeServerTelemetry,
   type ServerTelemetry,
@@ -358,6 +360,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     );
   }
 
+  const mediaPreviewGrants = new MediaPreviewGrants();
   const app = Fastify({
     loggerInstance: logger,
     disableRequestLogging: true,
@@ -377,12 +380,15 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   const allowedOrigins = opts.corsOrigins ?? parseCorsOrigins();
   app.addHook('onRequest', hostCheck.onRequest);
   app.addHook('onRequest', createOriginHook({ allowedOrigins }));
-  if (!disableAuth) {
-    app.addHook(
-      'onRequest',
-      createAuthHook(authTokenService, { limiter: authFailureLimiter, validateCredential }),
-    );
-  } else if (opts.disableAuth === true) {
+  app.addHook(
+    'onRequest',
+    createAuthHook(authTokenService, {
+      validateCredential,
+      mediaPreviewGrants,
+      ...(disableAuth ? { isBypassed: () => true } : { limiter: authFailureLimiter }),
+    }),
+  );
+  if (opts.disableAuth === true) {
     logger.warn(
       { host, exposureClass },
       'DANGEROUS: bearer-token auth is DISABLED (--dangerous-bypass-auth) — every REST and WebSocket route accepts unauthenticated requests',
@@ -391,6 +397,8 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   if (exposureClass !== 'loopback') {
     app.addHook('onSend', createSecurityHeadersHook({ tls: false }));
   }
+
+  app.addHook('onSend', mediaPreviewHeaders);
 
   let rpcServer: { close(): Promise<void> } | undefined;
   let remoteEnvironmentProvider: { dispose(): Promise<void> } | undefined;
@@ -667,6 +675,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     );
 
     await registerOpenApi();
+    registerMediaPreviewGrantRoutes(app, mediaPreviewGrants);
 
     await registerApiV1Routes(app, core, {
       serverId: registration.serverId,

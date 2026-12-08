@@ -28,7 +28,7 @@ export function registerRequestLogging(app: FastifyInstance): void {
       {
         req: {
           method: req.method,
-          url: req.url,
+          url: redactMediaPreviewToken(req.url),
           version: req.headers['accept-version'],
           host: req.host,
           remoteAddress: req.ip,
@@ -41,4 +41,13 @@ export function registerRequestLogging(app: FastifyInstance): void {
     );
     done();
   });
+}
+
+export function redactMediaPreviewToken(url: string): string {
+  const queryIndex = url.indexOf('?');
+  if (queryIndex < 0) return url;
+  const query = new URLSearchParams(url.slice(queryIndex + 1));
+  if (!query.has('media_preview_token')) return url;
+  query.set('media_preview_token', '[redacted]');
+  return `${url.slice(0, queryIndex)}?${query.toString()}`;
 }

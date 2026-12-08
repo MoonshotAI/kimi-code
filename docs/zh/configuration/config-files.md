@@ -530,6 +530,8 @@ notify_user = true
 wait_for = true
 ```
 
+`document_preview = true` 可启用文件面板中的实验性 DOCX、XLSX、PPTX、PDF 和 CSV 预览。`kimi web` 和 `kimi rc` 使用 `[experimental.cli]`；桌面端及其 Remote Control 网页端使用 `[experimental.desktop]`。此开关默认关闭，设置为 `false` 可恢复原来的预览方式。文件大小限制和使用方法见 [预览文档](../guides/web.md#预览文档)。
+
 ## `services`
 
 `services` 配置网页搜索（`moonshot_search`）和网页抓取（`moonshot_fetch`）两项内置服务。只识别这两个固定 key，其他 key 会被忽略。两项字段相同：

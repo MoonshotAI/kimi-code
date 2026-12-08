@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
-import { computed, createApp, h, nextTick, ref, type App, type ComponentPublicInstance } from 'vue';
+import { computed, createApp, defineComponent, h, nextTick, ref, type App, type ComponentPublicInstance, type PropType } from 'vue';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { useSidebarTabs } from '@moonshot-ai/app-core/composables';
 import { ModelDisplayKey, noopProductTracker, setProductTracker, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
-import { panelApiKey } from '@moonshot-ai/app-client/panel';
+import { panelApiKey, type PanelApi } from '@moonshot-ai/app-client/panel';
 import { AgentPanel, DiffView, FilePreview } from '@moonshot-ai/app-components';
 import { saveDiffViewMode } from '@moonshot-ai/app-core/lib';
-import type { FileData } from '@moonshot-ai/app-core/client/types';
+import type { ChatTurn, FileData } from '@moonshot-ai/app-core/client/types';
 import ConversationPane from '../../src/renderer/components/chat/ConversationPane.vue';
 import appSource from '../../src/renderer/App.vue?raw';
 import filePreviewSource from '../../../../packages/app-components/src/FilePreview.vue?raw';
@@ -57,9 +57,17 @@ vi.mock('@moonshot-ai/app-markdown', () => ({
 
 vi.mock('@moonshot-ai/app-components', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@moonshot-ai/app-components')>()),
-  ChatPane: {
-    render: () => h('div', { class: 'chat' }, [h('p', { class: 'msg' }, 'CHAT_TRANSCRIPT_SENTINEL')]),
-  },
+  ChatPane: defineComponent({
+    props: {
+      turns: { type: Array as PropType<ChatTurn[]>, required: true },
+      renderAllHistory: Boolean,
+    },
+    setup: (props) => () => h('div', { class: 'chat' },
+      (props.renderAllHistory ? props.turns : props.turns.slice(-1)).map(turn =>
+        h('p', { class: 'msg', 'data-turn-id': turn.id }, turn.text ?? 'CHAT_TRANSCRIPT_SENTINEL'),
+      ),
+    ),
+  }),
   Composer: { render: () => null },
   ConversationToc: { render: () => null },
   KimiMascotPeek: { render: () => null },
@@ -88,6 +96,14 @@ interface ConversationPaneExposed {
 }
 
 const FILE_LINES = ['export const alpha = 1;', 'export const beta = 2;', 'export const gamma = 3;'];
+const PREVIEW_TURNS: ChatTurn[] = [
+  { id: 'earlier-user', role: 'user', no: 1, text: 'EARLIER_QUESTION_SENTINEL' },
+  { id: 'earlier-reply', role: 'assistant', no: 1, text: 'EARLIER_REPLY_SENTINEL' },
+  { id: 'current-user', role: 'user', no: 2, text: 'CURRENT_QUESTION_SENTINEL' },
+  { id: 'current-reply', role: 'assistant', no: 2, text: 'CURRENT_REPLY_SENTINEL' },
+  { id: 'current-steer', role: 'user', no: 2, text: 'CURRENT_STEER_SENTINEL', steered: true, steerPhase: 'injected' },
+  { id: 'continued-reply', role: 'assistant', no: 2, text: 'CONTINUED_REPLY_SENTINEL' },
+];
 
 function codeFile(): FileData {
   return {
@@ -105,12 +121,14 @@ let app: App | null = null;
 let host: HTMLDivElement;
 let pane: ConversationPaneExposed;
 
-function mountWorkspace(renderPanel?: () => ReturnType<typeof h>): void {
+function mountWorkspace(renderPanel?: () => ReturnType<typeof h>, previewChat = false): void {
   const status = computed(() => ({ cwd: '/workspace' }));
+  const previewHost = ref<HTMLElement | null>(null);
   mocks.client = {
     onboarded: ref(true),
     dangerousBypassAuth: ref(false),
-    turns: ref([{ id: 'turn-1' }]),
+    turns: ref(previewChat ? PREVIEW_TURNS : [{ id: 'turn-1' }]),
+    experimentalFlags: ref({ document_preview: previewChat }),
     pendingApprovals: ref([]),
     tasks: ref([]),
     todos: ref([]),
@@ -167,11 +185,26 @@ function mountWorkspace(renderPanel?: () => ReturnType<typeof h>): void {
                 sidebar: () => h('div', { class: 'tree-list' }, 'FILE_TREE_SENTINEL'),
               }),
         ]),
+        previewChat ? h('div', { class: 'pfc-host', ref: previewHost }) : null,
       ]),
     ]),
   });
   app.use(createKimiI18n({ locale: 'en' }));
-  app.provide(panelApiKey, undefined);
+  const panelApi: PanelApi | undefined = previewChat ? {
+    openFile: vi.fn(),
+    openAgent: vi.fn(),
+    openTurnDiff: vi.fn(),
+    openDiff: vi.fn(),
+    openBtw: vi.fn(),
+    openTerm: vi.fn(),
+    isVisible: () => true,
+    isExpanded: () => true,
+    activeTabType: () => 'file',
+    activeTabPurePreview: () => true,
+    pfcHost: () => previewHost.value,
+    togglePanel: vi.fn(),
+  } : undefined;
+  app.provide(panelApiKey, panelApi);
   app.provide(ModelDisplayKey, (alias: string | undefined) => alias);
   app.provide(SubagentEffortKey, () => undefined);
   app.mount(host);
@@ -286,7 +319,91 @@ describe.each([
   });
 });
 
+describe.each([
+  ['Ctrl+A on Windows/Linux', false],
+  ['Cmd+A on macOS', true],
+])('expanded preview conversation select-all (%s)', (_label, isApple) => {
+  beforeEach(async () => {
+    setApplePlatform(isApple);
+    mountWorkspace(undefined, true);
+    await nextTick();
+  });
+
+  it('selects all loaded conversation history including offscreen messages without selecting the file', async () => {
+    host.querySelector<HTMLButtonElement>('button[aria-label="Tell Kimi what to do"]')!.click();
+    await nextTick();
+    const surface = host.querySelector<HTMLElement>('[data-preview-chat-open="true"]')!;
+    const chat = surface.querySelector('.chat')!;
+    expect(chat.textContent).toBe('CONTINUED_REPLY_SENTINEL');
+    pointerDown(chat.querySelector('.msg')!);
+
+    const event = pressSelectAll(document.body);
+    await nextTick();
+
+    expect(event.defaultPrevented).toBe(true);
+    const selection = window.getSelection()!;
+    expect(selection.toString()).toBe(PREVIEW_TURNS.map(turn => turn.text).join(''));
+    expect(chat.contains(selection.getRangeAt(0).commonAncestorContainer)).toBe(true);
+    for (const line of FILE_LINES) expect(selection.toString()).not.toContain(line);
+    expect(selection.toString()).toContain('EARLIER_QUESTION_SENTINEL');
+    expect(selection.toString()).not.toContain('PANEL_TAB_SENTINEL');
+  });
+
+  it('selects the file instead of hidden chat when the collapsed launcher has focus', async () => {
+    const launcher = host.querySelector<HTMLButtonElement>('button[aria-label="Tell Kimi what to do"]')!;
+    launcher.click();
+    await nextTick();
+    host.querySelector<HTMLButtonElement>('button[aria-label="Collapse conversation"]')!.click();
+    await nextTick();
+    expect(document.activeElement).toBe(launcher);
+    expect(host.querySelector<HTMLElement>('.preview-chat-surface')!.style.display).toBe('none');
+    expect(host.querySelector('.preview-chat-surface .chat')).not.toBeNull();
+    pointerDown(launcher);
+
+    const event = pressSelectAll(launcher);
+    await nextTick();
+
+    expect(event.defaultPrevented).toBe(true);
+    const selection = window.getSelection()!;
+    for (const line of FILE_LINES) expect(selection.toString()).toContain(line);
+    for (const turn of PREVIEW_TURNS) expect(selection.toString()).not.toContain(turn.text);
+    expect(host.querySelector('.fp-body')!.contains(selection.getRangeAt(0).commonAncestorContainer)).toBe(true);
+    expect(selection.toString()).not.toContain('PANEL_TAB_SENTINEL');
+    expect(selection.toString()).not.toContain('FILE_TREE_SENTINEL');
+  });
+});
+
 describe('right panel select-all scope across panel states', () => {
+  it.each(['keyboard', 'menu'])('selects the active file instead of retained hidden previews from the %s', async (source) => {
+    mountWorkspace(() => h('div', [
+      h('div', { 'aria-hidden': 'true', inert: true, style: 'display:none' }, [
+        h('div', { 'data-panel-content': '' }, 'HIDDEN_FILE_SENTINEL'),
+      ]),
+      h('div', { 'aria-hidden': 'false' }, [
+        h('div', { 'data-panel-content': '', class: 'active-file' }, 'ACTIVE_FILE_SENTINEL'),
+      ]),
+    ]));
+    await nextTick();
+    const tab = host.querySelector<HTMLButtonElement>('.ptb-tab-main')!;
+    pointerDown(tab);
+
+    if (source === 'menu') await pane.selectAllRegion(tab);
+    else pressSelectAll(document.body);
+
+    expect(window.getSelection()?.toString()).toBe('ACTIVE_FILE_SENTINEL');
+  });
+
+  it('does not select retained files when the active panel has no selectable content', async () => {
+    mountWorkspace(() => h('div', { 'aria-hidden': 'true', inert: true, style: 'display:none' }, [
+      h('div', { 'data-panel-content': '' }, 'HIDDEN_FILE_SENTINEL'),
+    ]));
+    await nextTick();
+
+    await pane.selectAllRegion(host.querySelector('.ptb-tab-main'));
+
+    expect(window.getSelection()?.toString()).toBe('');
+  });
+
   it('scopes select-all to the error message in file preview error state', async () => {
     mountWorkspace(() => h(FilePreview, {
       file: null,

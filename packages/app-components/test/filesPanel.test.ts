@@ -64,12 +64,13 @@ vi.mock('../src/FileTreeRootSelect.vue', () => ({
 vi.mock('../src/FileTreeSidebar.vue', () => ({
   default: {
     props: ['sessionId', 'workspaceId', 'cwd', 'root', 'selectedPath'],
-    render(this: { workspaceId?: string; cwd: string; root?: string }) {
+    render(this: { workspaceId?: string; cwd: string; root?: string; $emit: (event: string, path: string) => void }) {
       return h('div', {
         class: 'tree-sidebar',
         'data-workspace-id': this.workspaceId,
         'data-cwd': this.cwd,
         'data-root': this.root,
+        onClick: () => this.$emit('select', 'report.pdf'),
       });
     },
   },
@@ -105,12 +106,14 @@ beforeEach(() => {
   selectedRoots = reactive({});
   fakes.client = {
     activeSessionId: ref(null),
+    experimentalFlags: ref({ document_preview: false }),
     activeWorkspaceId: ref('w1'),
     status: ref({ cwd: '/repo' }),
     turns: ref([]),
     getFileDownloadUrl: vi.fn(),
     getFsHome: vi.fn(async () => ({ home: '/home/test', recentRoots: [] })),
     readHostFileContent: vi.fn(),
+    readHostFileBlob: vi.fn(),
     readFileContent: vi.fn(),
     readWorkspaceFileBlob: vi.fn(),
     openWorkspaceFile: vi.fn(),
@@ -150,11 +153,14 @@ beforeEach(() => {
     previewLoadedSeq: ref(0),
     previewLoadStartedSeq: ref(0),
     previewMediaUrl: ref(null),
+    previewBlob: ref(null),
+    previewRefreshError: ref(null),
     openFilePreview: vi.fn(),
     closeFilePreview: vi.fn(),
     refreshFilePreview: vi.fn(),
     openPreviewInEditor: vi.fn(),
     revealPreviewFile: vi.fn(),
+    downloadPreviewFile: vi.fn(async () => null),
   };
   fakes.staleness = {
     markers: ref(new Map()),
@@ -169,14 +175,26 @@ afterEach(() => {
   window.localStorage.clear();
 });
 
-async function mountPanel(): Promise<void> {
-  app = createApp({ render: () => h(FilesPanel) });
+async function mountPanel(openFile?: (target: { path: string }) => void): Promise<void> {
+  app = createApp({ render: () => h(FilesPanel, { openFile }) });
   app.use(createKimiI18n({ locale: 'en' }));
   app.mount(host);
   await nextTick();
 }
 
 describe('FilesPanel draft preview scope', () => {
+  it('opens a new file tab from a draft workspace while keeping the file tree as its entry point', async () => {
+    (fakes.client.experimentalFlags as Ref<Record<string, boolean>>).value.document_preview = true;
+    const openFile = vi.fn();
+    await mountPanel(openFile);
+    host.querySelector<HTMLElement>('.tree-sidebar')!.click();
+    await nextTick();
+
+    expect(openFile).toHaveBeenCalledExactlyOnceWith({ path: '/repo/report.pdf' });
+    expect(fakes.preview.openFilePreview).not.toHaveBeenCalled();
+    expect(host.querySelector('.tree-sidebar')?.getAttribute('data-workspace-id')).toBe('w1');
+  });
+
   it('closes and restores previews by workspace ID when switching between same-root projects', async () => {
     await mountPanel();
     expect(fakes.preview.openFilePreview).toHaveBeenCalledWith({ path: '/extra-a/a.txt' });

@@ -1,17 +1,21 @@
 
-import { computed, getCurrentScope, onScopeDispose, ref, type Ref } from 'vue';
-import { isDaemonApiError, isFileTooLargeError } from '@moonshot-ai/app-core/api';
+import { computed, getCurrentScope, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue';
+import { FileTooLargeError, isDaemonApiError, isFileTooLargeError, type FileDownloadOptions, type FileMediaSource } from '@moonshot-ai/app-core/api';
 import type { Translator } from '@moonshot-ai/app-core/contracts';
-import { expandWorkspacePathTilde, isAbsoluteLocalPath, normalizeRelativePath, pathRelativeTo, resolveLocalPath } from '@moonshot-ai/app-core/lib';
+import { expandWorkspacePathTilde, isAbsoluteLocalPath, logWarn, normalizeRelativePath, pathRelativeTo, resolveLocalPath } from '@moonshot-ai/app-core/lib';
 import { FILE_PREVIEW_MAX_BYTES, type FileData, type FilePreviewRequest } from '@moonshot-ai/app-core/client';
+import { getDocumentPreviewKind, type DocumentPreviewKind } from '@moonshot-ai/app-core/preview';
 
 export interface FilePreviewClient {
   status: Ref<{ cwd: string }>;
   getFileDownloadUrl(path: string): string | null;
   getFsHome(): Promise<{ home: string; recentRoots: string[] }>;
+  createHostFileMediaSource(path: string): Promise<FileMediaSource>;
+  createWorkspaceFileMediaSource(path: string): Promise<FileMediaSource | null>;
+  readHostFileBlob(path: string, opts?: FileDownloadOptions): Promise<Blob>;
   readHostFileContent(path: string): Promise<FileData>;
   readFileContent(path: string): Promise<FileData | null>;
-  readWorkspaceFileBlob(path: string, opts?: { prefixBytes?: number }): Promise<Blob | null>;
+  readWorkspaceFileBlob(path: string, opts?: FileDownloadOptions): Promise<Blob | null>;
   openWorkspaceFile(path: string, line?: number): Promise<boolean>;
   revealWorkspaceFile(path: string): Promise<boolean>;
 }
@@ -77,25 +81,38 @@ export interface UseFilePreviewOptions {
   client: FilePreviewClient;
   t: Translator;
   root?: Ref<string | undefined>;
+  documentPreviewEnabled?: Ref<boolean>;
 }
 
-export function useFilePreview({ client, t, root }: UseFilePreviewOptions) {
+export function useFilePreview({ client, t, root, documentPreviewEnabled }: UseFilePreviewOptions) {
 
   const previewTarget = ref<FilePreviewRequest | null>(null);
   const previewFile = ref<FileData | null>(null);
+  const previewBlob = shallowRef<Blob | null>(null);
   const previewLoading = ref(false);
   const previewError = ref<string | null>(null);
+  const previewRefreshError = ref<string | null>(null);
   const previewNormalizedPath = ref<string | null>(null);
   const previewLoadedSeq = ref(0);
   const previewLoadStartedSeq = ref(0);
   const previewRefreshing = ref(false);
   const previewRoot = ref('');
   let previewRequestSeq = 0;
+  let activePreviewRead: AbortController | undefined;
 
   const previewMediaUrl = ref<string | null>(null);
   let previewObjectUrl: string | null = null;
+  let previewMediaSource: FileMediaSource | null = null;
+
+  function releaseMediaSource(source: FileMediaSource): void {
+    void source.release().catch(() => logWarn('[kimi-code] Failed to release a media preview grant'));
+  }
 
   function setMediaBlob(blob: Blob | null): void {
+    if (previewMediaSource !== null) {
+      releaseMediaSource(previewMediaSource);
+      previewMediaSource = null;
+    }
     if (previewObjectUrl !== null) {
       URL.revokeObjectURL(previewObjectUrl);
       previewObjectUrl = null;
@@ -107,10 +124,7 @@ export function useFilePreview({ client, t, root }: UseFilePreviewOptions) {
   }
 
   if (getCurrentScope() !== undefined) {
-    onScopeDispose(() => {
-      previewRequestSeq += 1;
-      setMediaBlob(null);
-    });
+    onScopeDispose(resetFilePreview);
   }
 
   const previewDownloadUrl = computed(() => {
@@ -184,15 +198,21 @@ export function useFilePreview({ client, t, root }: UseFilePreviewOptions) {
 
   async function openFilePreview(
     target: FilePreviewRequest,
-    opts?: { preserveCurrent?: boolean },
+    opts?: { preserveCurrent?: boolean; preserveRoot?: boolean },
   ): Promise<void> {
     const requestSeq = ++previewRequestSeq;
-    const preserve = opts?.preserveCurrent === true && previewFile.value !== null;
-    if (!preserve) previewRoot.value = root?.value ?? client.status.value.cwd;
+    activePreviewRead?.abort();
+    activePreviewRead = new AbortController();
+    const signal = activePreviewRead.signal;
+    const useDocumentViewer = documentPreviewEnabled?.value === true;
+    const preserve = opts?.preserveCurrent === true && previewFile.value !== null && previewTarget.value?.path === target.path;
+    if (!preserve && opts?.preserveRoot !== true) previewRoot.value = root?.value ?? client.status.value.cwd;
+    previewRefreshError.value = null;
     if (preserve) {
       previewRefreshing.value = true;
     } else {
       previewFile.value = null;
+      previewBlob.value = null;
       previewError.value = null;
       previewLoading.value = true;
       previewRefreshing.value = false;
@@ -202,8 +222,7 @@ export function useFilePreview({ client, t, root }: UseFilePreviewOptions) {
     if (!preserve) previewNormalizedPath.value = null;
 
     if (typeof target.content === 'string') {
-      previewLoading.value = false;
-      previewRefreshing.value = false;
+      settleLoadingState(preserve);
       previewFile.value = {
         path: target.path,
         content: target.content,
@@ -218,9 +237,16 @@ export function useFilePreview({ client, t, root }: UseFilePreviewOptions) {
     previewLoadStartedSeq.value += 1;
 
     if (target.path === '~' || target.path.startsWith('~/')) {
-      const { home } = await client.getFsHome();
-      if (requestSeq !== previewRequestSeq) return;
-      if (home) target = { ...target, path: expandWorkspacePathTilde(target.path, home) };
+      try {
+        const { home } = await client.getFsHome();
+        if (requestSeq !== previewRequestSeq) return;
+        if (home) target = { ...target, path: expandWorkspacePathTilde(target.path, home) };
+      } catch (err) {
+        if (requestSeq !== previewRequestSeq) return;
+        setLoadFailure(err instanceof Error ? err.message : t('filePreview.errors.loadFailed'), preserve);
+        settleLoadingState(preserve);
+        return;
+      }
     }
 
     if (!isAbsoluteLocalPath(target.path) && target.path.split(/[\\/]+/).includes('..')) {
@@ -236,29 +262,35 @@ export function useFilePreview({ client, t, root }: UseFilePreviewOptions) {
         target = { ...target, path: relPath };
       } else {
         try {
+          const kind = useDocumentViewer ? getDocumentPreviewKind(target.path) : undefined;
+          if (kind !== undefined) {
+            await openDocumentPreview(target.path, { kind, host: true, requestSeq, preserve, signal });
+            return;
+          }
           const result = await client.readHostFileContent(target.path);
           if (requestSeq !== previewRequestSeq) return;
           previewNormalizedPath.value = null;
-          previewFile.value = {
+          const mimeKind = useDocumentViewer ? getDocumentPreviewKind(target.path, result.mime) : undefined;
+          if (mimeKind !== undefined) {
+            await openDocumentPreview(target.path, { kind: mimeKind, mime: result.mime, host: true, requestSeq, preserve, signal });
+            return;
+          }
+          setLoadedFile({
             path: target.path,
             content: result.content,
             encoding: result.encoding,
             mime: result.mime,
             isBinary: result.isBinary,
             size: result.size,
-          };
-          previewLoadedSeq.value += 1;
+          });
         } catch (err) {
           if (requestSeq !== previewRequestSeq) return;
-          if (!preserve) {
-            previewError.value = isNotFoundError(err)
-              ? t('filePreview.errors.notFound')
-              : isFileTooLargeError(err)
-                ? t('filePreview.errors.tooLarge')
-                : err instanceof Error
-                  ? err.message
-                  : t('filePreview.errors.loadFailed');
-          }
+          setLoadFailure(
+            isNotFoundError(err) ? t('filePreview.errors.notFound')
+              : isFileTooLargeError(err) ? t('filePreview.errors.tooLarge')
+              : err instanceof Error ? err.message : t('filePreview.errors.loadFailed'),
+            preserve,
+          );
         } finally {
           if (requestSeq === previewRequestSeq) settleLoadingState(preserve);
         }
@@ -268,38 +300,47 @@ export function useFilePreview({ client, t, root }: UseFilePreviewOptions) {
 
     const normalized = normalizePreviewPath(target.path);
     if ('error' in normalized) {
-      previewLoading.value = false;
-      previewRefreshing.value = false;
-      previewError.value = normalized.error;
+      settleLoadingState(preserve);
+      setLoadFailure(normalized.error, preserve);
       return;
     }
     previewNormalizedPath.value = normalized.path;
 
-    const mediaMime = mediaMimeForPath(normalized.path);
-    if (mediaMime !== undefined) {
-      await openStreamedMediaPreview(normalized.path, mediaMime, requestSeq, preserve);
-      return;
-    }
-
     try {
+      const kind = useDocumentViewer ? getDocumentPreviewKind(normalized.path) : undefined;
+      if (kind !== undefined) {
+        await openDocumentPreview(normalized.path, { kind, requestSeq, preserve, signal });
+        return;
+      }
+
+      const mediaMime = mediaMimeForPath(normalized.path);
+      if (mediaMime !== undefined) {
+        await openStreamedMediaPreview(normalized.path, mediaMime, requestSeq, preserve);
+        return;
+      }
+
       const result = await client.readFileContent(toClientPath(normalized.path));
       if (requestSeq !== previewRequestSeq) return;
       if (result) {
-        previewFile.value = { ...result, path: result.path || normalized.path };
-        previewLoadedSeq.value += 1;
-      } else if (!preserve) {
-        previewError.value = t('filePreview.errors.loadFailed');
+        const mimeKind = useDocumentViewer ? getDocumentPreviewKind(normalized.path, result.mime) : undefined;
+        if (mimeKind !== undefined) {
+          await openDocumentPreview(normalized.path, { kind: mimeKind, mime: result.mime, requestSeq, preserve, signal });
+          return;
+        }
+        setLoadedFile({ ...result, path: result.path || normalized.path });
+      } else {
+        setLoadFailure(t('filePreview.errors.loadFailed'), preserve);
       }
     } catch (err) {
       if (requestSeq !== previewRequestSeq) return;
       if (isFsTooLargeError(err)) {
         await openTruncatedTextPreview(normalized.path, requestSeq, preserve, fsTooLargeTotalSize(err));
-      } else if (!preserve) {
-        if (isNotFoundError(err)) {
-          previewError.value = workspaceNotFoundMessage(normalized.path);
-        } else {
-          previewError.value = err instanceof Error ? err.message : t('filePreview.errors.loadFailed');
-        }
+      } else {
+        setLoadFailure(
+          isNotFoundError(err) ? workspaceNotFoundMessage(normalized.path)
+            : err instanceof Error ? err.message : t('filePreview.errors.loadFailed'),
+          preserve,
+        );
       }
     } finally {
       if (requestSeq === previewRequestSeq) {
@@ -315,6 +356,92 @@ export function useFilePreview({ client, t, root }: UseFilePreviewOptions) {
       : t('filePreview.errors.notFound');
   }
 
+  async function openDocumentPreview(
+    path: string,
+    { kind, mime, host, requestSeq, preserve, signal }: {
+      kind: DocumentPreviewKind;
+      mime?: string;
+      host?: boolean;
+      requestSeq: number;
+      preserve: boolean;
+      signal: AbortSignal;
+    },
+  ): Promise<void> {
+    const clientPath = host ? path : toClientPath(path);
+    const readBlob = (options: FileDownloadOptions) => host
+      ? client.readHostFileBlob(clientPath, options)
+      : client.readWorkspaceFileBlob(clientPath, options);
+    try {
+      if (kind === 'audio' || kind === 'video') {
+        const source = await (host
+          ? client.createHostFileMediaSource(clientPath)
+          : client.createWorkspaceFileMediaSource(clientPath));
+        if (requestSeq !== previewRequestSeq) {
+          if (source !== null) releaseMediaSource(source);
+          return;
+        }
+        if (source === null) {
+          setLoadFailure(t('filePreview.errors.loadFailed'), preserve);
+          return;
+        }
+        setMediaBlob(null);
+        previewMediaSource = source;
+        previewMediaUrl.value = source.url;
+        setLoadedFile({
+          path,
+          content: '',
+          encoding: 'base64',
+          mime: mime ?? source.mime,
+          isBinary: true,
+          size: source.size,
+        });
+        return;
+      }
+      let blob: Blob | null;
+      let truncated = false;
+      let totalSize: number | undefined;
+      try {
+        blob = await readBlob(kind === 'pdf' ? { signal } : { signal, maxBytes: FILE_PREVIEW_MAX_BYTES });
+        if (kind !== 'pdf' && blob !== null && blob.size > FILE_PREVIEW_MAX_BYTES) {
+          throw new FileTooLargeError({ size: blob.size, limit: FILE_PREVIEW_MAX_BYTES });
+        }
+      } catch (err) {
+        if (requestSeq !== previewRequestSeq) return;
+        if (kind !== 'csv' || !isFsTooLargeError(err)) throw err;
+        truncated = true;
+        totalSize = fsTooLargeTotalSize(err);
+        const prefix = await readBlob({ signal, prefixBytes: FILE_PREVIEW_MAX_BYTES });
+        blob = prefix?.slice(0, FILE_PREVIEW_MAX_BYTES, prefix.type) ?? null;
+      }
+      if (requestSeq !== previewRequestSeq) return;
+      if (blob === null) {
+        setLoadFailure(t(truncated ? 'filePreview.errors.tooLarge' : 'filePreview.errors.loadFailed'), preserve);
+        return;
+      }
+      const content = kind === 'csv'
+        ? new TextDecoder('utf-8', { ignoreBOM: true }).decode(await blob.arrayBuffer())
+        : '';
+      if (requestSeq !== previewRequestSeq) return;
+      setLoadedFile({
+        path,
+        content,
+        encoding: kind === 'csv' ? 'utf-8' : 'base64',
+        mime: kind === 'csv' ? 'text/csv' : mime ?? (blob.type || 'application/octet-stream'),
+        isBinary: kind !== 'csv',
+        size: totalSize ?? blob.size,
+        ...(truncated ? { truncated } : {}),
+      }, truncated ? null : blob);
+    } catch (err) {
+      if (requestSeq !== previewRequestSeq) return;
+      setLoadFailure(
+        isNotFoundError(err) ? (host ? t('filePreview.errors.notFound') : workspaceNotFoundMessage(path))
+          : isFsTooLargeError(err) ? t('filePreview.errors.tooLarge')
+          : err instanceof Error ? err.message : t('filePreview.errors.loadFailed'),
+        preserve,
+      );
+    }
+  }
+
   async function openStreamedMediaPreview(
     path: string,
     mime: string,
@@ -326,29 +453,20 @@ export function useFilePreview({ client, t, root }: UseFilePreviewOptions) {
       if (requestSeq !== previewRequestSeq) return;
       if (blob) {
         setMediaBlob(blob);
-        previewFile.value = {
+        setLoadedFile({
           path,
           content: '',
           encoding: 'base64',
           mime,
           isBinary: true,
           size: blob.size,
-        };
-        previewLoadedSeq.value += 1;
-      } else if (!preserve) {
-        previewError.value = t('filePreview.errors.loadFailed');
+        });
+      } else {
+        setLoadFailure(t('filePreview.errors.loadFailed'), preserve);
       }
     } catch (err) {
       if (requestSeq !== previewRequestSeq) return;
-      if (!preserve) {
-        previewError.value = isNotFoundError(err)
-          ? workspaceNotFoundMessage(path)
-          : t('filePreview.errors.loadFailed');
-      }
-    } finally {
-      if (requestSeq === previewRequestSeq) {
-        settleLoadingState(preserve);
-      }
+      setLoadFailure(isNotFoundError(err) ? workspaceNotFoundMessage(path) : t('filePreview.errors.loadFailed'), preserve);
     }
   }
 
@@ -362,18 +480,18 @@ export function useFilePreview({ client, t, root }: UseFilePreviewOptions) {
       const blob = await client.readWorkspaceFileBlob(toClientPath(path), { prefixBytes: FILE_PREVIEW_MAX_BYTES });
       if (requestSeq !== previewRequestSeq) return;
       if (!blob) {
-        if (!preserve) previewError.value = t('filePreview.errors.tooLarge');
+        setLoadFailure(t('filePreview.errors.tooLarge'), preserve);
         return;
       }
       const sample = new Uint8Array(await blob.slice(0, 4096).arrayBuffer());
       if (requestSeq !== previewRequestSeq) return;
       if (blob.type === 'application/octet-stream' || looksBinary(sample)) {
-        if (!preserve) previewError.value = t('filePreview.errors.tooLarge');
+        setLoadFailure(t('filePreview.errors.tooLarge'), preserve);
         return;
       }
       const head = await blob.slice(0, FILE_PREVIEW_MAX_BYTES).text();
       if (requestSeq !== previewRequestSeq) return;
-      previewFile.value = {
+      setLoadedFile({
         path,
         content: head,
         encoding: 'utf-8',
@@ -381,29 +499,40 @@ export function useFilePreview({ client, t, root }: UseFilePreviewOptions) {
         isBinary: false,
         size: totalSize ?? blob.size,
         truncated: true,
-      };
-      previewLoadedSeq.value += 1;
+      });
     } catch (err) {
       if (requestSeq !== previewRequestSeq) return;
-      if (!preserve) {
-        previewError.value = isNotFoundError(err)
-          ? workspaceNotFoundMessage(path)
-          : t('filePreview.errors.tooLarge');
-      }
+      setLoadFailure(isNotFoundError(err) ? workspaceNotFoundMessage(path) : t('filePreview.errors.tooLarge'), preserve);
     }
   }
 
+  function setLoadedFile(file: FileData, blob: Blob | null = null): void {
+    previewFile.value = file;
+    previewBlob.value = blob;
+    previewLoadedSeq.value += 1;
+  }
+
+  function setLoadFailure(message: string, preserve: boolean): void {
+    if (preserve) previewRefreshError.value = message;
+    else previewError.value = message;
+  }
+
   function settleLoadingState(preserve: boolean): void {
+    activePreviewRead = undefined;
     if (preserve) previewRefreshing.value = false;
     else previewLoading.value = false;
   }
 
   function resetFilePreview(): void {
     previewRequestSeq += 1;
+    activePreviewRead?.abort();
+    activePreviewRead = undefined;
     previewTarget.value = null;
     previewNormalizedPath.value = null;
     previewFile.value = null;
+    previewBlob.value = null;
     previewError.value = null;
+    previewRefreshError.value = null;
     previewLoading.value = false;
     previewRefreshing.value = false;
     setMediaBlob(null);
@@ -419,6 +548,15 @@ export function useFilePreview({ client, t, root }: UseFilePreviewOptions) {
     void openFilePreview(target, { preserveCurrent: true });
   }
 
+  async function downloadPreviewFile(): Promise<Blob | null> {
+    const target = previewTarget.value;
+    if (target === null || typeof target.content === 'string') return null;
+    const path = previewNormalizedPath.value;
+    if (path !== null) return client.readWorkspaceFileBlob(toClientPath(path));
+    if (isAbsoluteLocalPath(target.path)) return client.readHostFileBlob(target.path);
+    return null;
+  }
+
   function openPreviewInEditor(): void {
     const path = previewFile.value?.path ?? previewTarget.value?.path;
     if (!path) return;
@@ -431,11 +569,20 @@ export function useFilePreview({ client, t, root }: UseFilePreviewOptions) {
     void client.revealWorkspaceFile(toClientPath(path));
   }
 
+  if (documentPreviewEnabled !== undefined) {
+    watch(documentPreviewEnabled, () => {
+      const target = previewTarget.value;
+      if (target !== null) void openFilePreview(target, { preserveRoot: true });
+    }, { flush: 'sync' });
+  }
+
   return {
     previewTarget,
     previewFile,
+    previewBlob,
     previewLoading,
     previewError,
+    previewRefreshError,
     previewNormalizedPath,
     previewLoadedSeq,
     previewLoadStartedSeq,
@@ -447,6 +594,7 @@ export function useFilePreview({ client, t, root }: UseFilePreviewOptions) {
     openFilePreview,
     closeFilePreview,
     refreshFilePreview,
+    downloadPreviewFile,
     openPreviewInEditor,
     revealPreviewFile,
   };

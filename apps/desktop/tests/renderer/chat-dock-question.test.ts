@@ -5,6 +5,8 @@ import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
 import type { UIQuestion } from '@moonshot-ai/app-core/client/types';
 
+const dismissQuestion = vi.hoisted(() => vi.fn());
+
 vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@moonshot-ai/app-client/client')>();
   return {
@@ -18,7 +20,7 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
       controlGoal: vi.fn(),
       togglePlanMode: vi.fn(),
       cancelTask: vi.fn(),
-      dismissQuestion: vi.fn(),
+      dismissQuestion,
     }),
   };
 });
@@ -46,6 +48,7 @@ vi.mock('@moonshot-ai/app-markdown', () => ({ Markdown: { render: () => null } }
 
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import ChatDock from '../../src/renderer/components/chat/ChatDock.vue';
+import PreviewChatOverlay from '../../src/renderer/components/chat/PreviewChatOverlay.vue';
 
 const OTHER_TEXT = 'Ship it behind a feature flag';
 const question: UIQuestion = {
@@ -86,6 +89,7 @@ function button(label: string): HTMLButtonElement {
 }
 
 beforeEach(() => {
+  dismissQuestion.mockClear();
   host = document.createElement('div');
   document.body.append(host);
 });
@@ -98,6 +102,58 @@ afterEach(() => {
 });
 
 describe('ChatDock pending questions', () => {
+  it('keeps the preview chat open while Escape reaches the pending question dismiss shortcut', async () => {
+    const previewHost = document.createElement('div');
+    host.append(previewHost);
+    app = createApp({
+      setup: () => () => h(PreviewChatOverlay, {
+        active: true,
+        host: previewHost,
+        attention: true,
+        hasMessages: true,
+        label: 'Continue chat',
+        title: 'Chat with Kimi',
+        collapseLabel: 'Collapse chat',
+        attentionLabel: 'Waiting for you',
+      }, () => h(ChatDock, {
+        dockPanel: null,
+        bashTasks: [],
+        subagentTasks: [],
+        bashRunning: 0,
+        subagentRunning: 0,
+        todoDoneCount: 0,
+        hasDockWork: false,
+        todos: [],
+        pendingQuestion: question,
+        inline: true,
+      })),
+    });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.provide(IconResolverKey, name => ({ render: () => h('svg', { 'data-icon': name }) }));
+    app.provide(panelApiKey, undefined);
+    const mountPoint = document.createElement('div');
+    host.append(mountPoint);
+    app.mount(mountPoint);
+    await nextTick();
+
+    const input = previewHost.querySelector<HTMLInputElement>('.other-input')!;
+    input.focus();
+    input.value = OTHER_TEXT;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await nextTick();
+    const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    input.dispatchEvent(event);
+    await nextTick();
+
+    expect(dismissQuestion).toHaveBeenCalledExactlyOnceWith(question.questionId);
+    expect(event.defaultPrevented).toBe(true);
+    const openRegion = previewHost.querySelector<HTMLElement>('[data-preview-chat-open="true"]');
+    expect(openRegion).not.toBeNull();
+    expect(openRegion!.style.display).not.toBe('none');
+    expect(previewHost.querySelector<HTMLButtonElement>('[aria-label="Collapse chat"]')?.disabled).toBe(true);
+    expect(previewHost.querySelector<HTMLInputElement>('.other-input')?.value).toBe(OTHER_TEXT);
+  });
+
   it('preserves the current step and answers when the same question is replayed after a reset', async () => {
     const current = ref<UIQuestion | undefined>(question);
     const activeKeydownListeners = new Set<unknown>();

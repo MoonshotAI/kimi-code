@@ -118,6 +118,8 @@ function emptyDaemon(): KimiWebApi {
     getPullRequestBatch: () => notScripted('getPullRequestBatch'),
     getFileDiff: () => notScripted('getFileDiff'),
     getFileDownloadUrl: () => notScripted('getFileDownloadUrl'),
+    createSessionFileMediaSource: () => notScripted('createSessionFileMediaSource'),
+    createHostFileMediaSource: () => notScripted('createHostFileMediaSource'),
     downloadSessionFile: () => notScripted('downloadSessionFile'),
     openFile: () => notScripted('openFile'),
     revealFile: () => notScripted('revealFile'),

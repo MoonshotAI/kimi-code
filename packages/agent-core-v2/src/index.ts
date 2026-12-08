@@ -161,6 +161,7 @@ export type { LlmSampling as SamplingOptions } from '@moonshot-ai/core/llm/reque
 export type { LLMRequestTrace } from '#/agent/loop/requestObservation';
 export type { KimiThinkingConfig } from '@moonshot-ai/core/llm/builtin/provider/kimi/protocol';
 
+export * from '#/app/filePreview/flag';
 export * from '#/app/sessionIndex/flag';
 export * from '#/app/sessionIndex/sessionIndex';
 export * from '#/app/sessionIndex/sessionIndexService';

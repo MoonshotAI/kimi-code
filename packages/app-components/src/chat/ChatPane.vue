@@ -135,6 +135,7 @@ const props = withDefaults(
     windowHistory?: boolean;
     renderAllHistory?: boolean;
     historyState?: Map<string, unknown>;
+    historyTurnIds?: readonly string[];
     queued?: QueuedPromptView[];
     interruptedTurnId?: string | null;
     turnFailed?: boolean;
@@ -1152,7 +1153,7 @@ const historyList = computed<{ is: Component; key: string; props: Record<string,
   ? {
       is: TranscriptList,
       key: `v2:${props.sessionId ?? 'empty'}`,
-      props: { scope: props.sessionId ?? 'empty', state: historyState, items: props.turns, itemKey: historyTurnKey, estimate: historyTurnEstimate, kind: historyTurnKind, renderAll: props.renderAllHistory },
+      props: { scope: props.sessionId ?? 'empty', state: historyState, stateKeys: props.historyTurnIds, items: props.turns, itemKey: historyTurnKey, estimate: historyTurnEstimate, kind: historyTurnKind, renderAll: props.renderAllHistory },
     }
   : {
       is: BlockList,
@@ -1262,17 +1263,22 @@ function queueClampId(item: QueuedPromptView): string {
 }
 
 watch(
-  [() => props.turns, () => props.queued],
+  [() => props.turns, () => props.queued, () => props.historyTurnIds?.slice()],
   () => {
     const ids = new Set(props.turns.map((t) => t.id));
-    for (const item of props.queued) ids.add(queueClampId(item));
+    const retainedIds = new Set(props.historyTurnIds ?? ids);
+    for (const item of props.queued) {
+      const id = queueClampId(item);
+      ids.add(id);
+      retainedIds.add(id);
+    }
     for (const [id, el] of userTextEls) {
       if (ids.has(id)) continue;
       userTextObserver.unobserve(el);
       userTextEls.delete(id);
     }
     for (const id of clampableUserTurns) if (!ids.has(id)) clampableUserTurns.delete(id);
-    for (const id of expandedUserTurns) if (!ids.has(id)) expandedUserTurns.delete(id);
+    for (const id of expandedUserTurns) if (!retainedIds.has(id)) expandedUserTurns.delete(id);
   },
 );
 

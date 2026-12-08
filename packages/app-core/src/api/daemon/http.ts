@@ -4,7 +4,7 @@ import { noopTracer } from '../../contracts';
 import type { ClientIdentity, CredentialStore, RestResponseInfo, Tracer } from '../../contracts';
 import { DaemonApiError, DaemonNetworkError, FileTooLargeError } from '../errors';
 import type { WireEnvelope } from './wire';
-import type { MediaBlobOptions, ReadRequestOptions } from '../types';
+import type { FileDownloadOptions, ReadRequestOptions } from '../types';
 import { BackgroundRequestQueue } from './backgroundRequests';
 
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -132,6 +132,16 @@ async function readResponsePreview(response: Response): Promise<string | undefin
 
 async function readJsonWithLimit(response: Response): Promise<unknown> {
   if (response.body === null) return undefined;
+  try {
+    const blob = await readBlobWithLimit(response, ERROR_ENVELOPE_MAX_BYTES);
+    return JSON.parse(await blob.text()) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+async function readBlobWithLimit(response: Response, limit: number): Promise<Blob> {
+  if (response.body === null) return response.blob();
   const reader = response.body.getReader();
   const chunks: Uint8Array<ArrayBuffer>[] = [];
   let size = 0;
@@ -140,18 +150,10 @@ async function readJsonWithLimit(response: Response): Promise<unknown> {
       const { done, value } = await reader.read();
       if (done) break;
       size += value.byteLength;
-      if (size > ERROR_ENVELOPE_MAX_BYTES) return undefined;
+      if (size > limit) throw new FileTooLargeError({ size, limit });
       chunks.push(new Uint8Array(value));
     }
-    const bytes = new Uint8Array(size);
-    let offset = 0;
-    for (const chunk of chunks) {
-      bytes.set(chunk, offset);
-      offset += chunk.byteLength;
-    }
-    return JSON.parse(new TextDecoder().decode(bytes)) as unknown;
-  } catch {
-    return undefined;
+    return new Blob(chunks, { type: response.headers.get('content-type') ?? '' });
   } finally {
     void reader.cancel().catch(() => {});
     reader.releaseLock();
@@ -195,7 +197,7 @@ export class DaemonHttpClient {
   async getBlob(
     path: string,
     query?: RestQuery,
-    opts?: MediaBlobOptions & { maxBytes?: number },
+    opts?: FileDownloadOptions,
   ): Promise<Blob> {
     let url = buildRestUrl(this.opts.origin, path);
     if (query) {
@@ -246,8 +248,8 @@ export class DaemonHttpClient {
       });
     }
     const contentLength = Number(response.headers.get('content-length') ?? 0);
-    const limit = opts?.prefixBytes ?? opts?.maxBytes;
-    if (response.ok && limit !== undefined && contentLength > limit) {
+    const limit = opts?.maxBytes === undefined ? opts?.prefixBytes : Math.min(opts.maxBytes, opts.prefixBytes ?? opts.maxBytes);
+    const traceSuccessfulResponse = () => {
       this.tracer.restResponse?.({
         method: 'GET',
         path,
@@ -259,51 +261,37 @@ export class DaemonHttpClient {
         code: 0,
         msg: '',
       });
-      void response.body?.cancel();
+    };
+    if (response.ok && limit !== undefined && contentLength > limit) {
+      traceSuccessfulResponse();
+      void response.body?.cancel().catch(() => {});
       throw new FileTooLargeError({ size: contentLength, limit });
     }
+    const boundedBlob = response.ok && limit !== undefined && opts?.maxBytes !== undefined
+      ? await readBlobWithLimit(response, limit).catch((error: unknown) => {
+        traceSuccessfulResponse();
+        throw error;
+      })
+      : undefined;
     let envelope: WireEnvelope<unknown> | undefined;
     if (
       response.ok
       && contentLength <= ERROR_ENVELOPE_MAX_BYTES
       && response.headers.get('content-type')?.toLowerCase().includes('application/json')
     ) {
-      const candidate = await readJsonWithLimit(response.clone());
+      let candidate: unknown;
+      if (boundedBlob === undefined) {
+        candidate = await readJsonWithLimit(response.clone());
+      } else if (boundedBlob.size <= ERROR_ENVELOPE_MAX_BYTES) {
+        try {
+          candidate = JSON.parse(await boundedBlob.text()) as unknown;
+        } catch {}
+      }
       if (isErrorEnvelope(candidate, requestId)) envelope = candidate;
     }
     if (response.ok && envelope === undefined) {
-      this.tracer.restResponse?.({
-        method: 'GET',
-        path,
-        requestId,
-        status: response.status,
-        statusText: response.statusText,
-        headers: traceResponseHeaders(response.headers),
-        durationMs: Date.now() - startedAt,
-        code: 0,
-        msg: '',
-      });
-      if (opts?.prefixBytes !== undefined && response.body !== null) {
-        const reader = response.body.getReader();
-        const chunks: Uint8Array<ArrayBuffer>[] = [];
-        let size = 0;
-        try {
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            size += value.byteLength;
-            if (size > opts.prefixBytes) {
-              throw new FileTooLargeError({ size, limit: opts.prefixBytes });
-            }
-            chunks.push(new Uint8Array(value));
-          }
-          return new Blob(chunks, { type: response.headers.get('content-type') ?? '' });
-        } finally {
-          await reader.cancel();
-          reader.releaseLock();
-        }
-      }
-      return response.blob();
+      traceSuccessfulResponse();
+      return boundedBlob ?? (limit === undefined ? response.blob() : readBlobWithLimit(response, limit));
     }
     if (!response.ok) {
       try {

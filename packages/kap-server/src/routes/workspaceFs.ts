@@ -1,5 +1,5 @@
 import { isAbsolute } from 'node:path';
-import type { Readable } from 'node:stream';
+import { Readable } from 'node:stream';
 
 import {
   ErrorCodes,
@@ -28,7 +28,7 @@ import { classifyTextSample } from '@moonshot-ai/agent-core-v2/_base/text/encodi
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
-import { parseRangeHeader, pickHeader } from '../lib/httpRange';
+import { parseRangeHeader, pickHeader, sendRangeNotSatisfiable } from '../lib/httpRange';
 import { sendRawError } from '../lib/rawError';
 import { requestLog } from '../lib/requestLog';
 import { defineRoute, httpErrorSchema } from '../middleware/defineRoute';
@@ -236,6 +236,7 @@ const fsContentQuerySchema = z.object({
 
 interface FsContentRequest {
   id: string;
+  method?: string;
   query: { path: string; environment_id?: string };
   headers: Record<string, unknown>;
 }
@@ -360,6 +361,10 @@ async function handleFsContent(
     reply.header('etag', etag);
     reply.header('last-modified', new Date(st.mtimeMs ?? 0).toUTCString());
     reply.type(guessMime(abs, isBinary));
+    if (req.method === 'HEAD') {
+      reply.code(200).header('content-length', String(st.size)).send(Readable.from([]));
+      return;
+    }
 
     const log = requestLog(req);
     const onStreamError = (stream: Readable) => (error: unknown) => {
@@ -370,7 +375,9 @@ async function handleFsContent(
       }
     };
 
-    const range = parseRangeHeader(pickHeader(req.headers, 'range'), st.size);
+    const rangeHeader = pickHeader(req.headers, 'range');
+    const range = parseRangeHeader(rangeHeader, st.size);
+    if (rangeHeader !== undefined && range === null) return sendRangeNotSatisfiable(reply, st.size);
     if (range !== null) {
       reply
         .code(206)

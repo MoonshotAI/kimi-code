@@ -1681,3 +1681,66 @@ describe('DaemonKimiWebApi.mkdirFs', () => {
     );
   });
 });
+
+
+it('retains the relay prefix and renews and releases a native media source without exposing credentials in tracing', async () => {
+  vi.useFakeTimers();
+  const token = 'a'.repeat(64);
+  const target = `/fs:content?path=%2Fworkspace%2Fclip.mp4&media_preview_token=${token}`;
+  const fetchMock = vi.fn().mockImplementation(async () => envelope({ ok: true }));
+  fetchMock.mockResolvedValueOnce(envelope({ token, target, mime: 'video/mp4', size: 100_000_000 }));
+  vi.stubGlobal('fetch', fetchMock);
+  const firstTrace = tracedRequests.length;
+  try {
+    const api = createApi('https://example.test/rc/devices/example-device');
+    const source = await api.createHostFileMediaSource('/workspace/clip.mp4');
+    expect(source.url).toBe(`https://example.test/rc/devices/example-device/api/v1${target}`);
+    expect(source.size).toBe(100_000_000);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('https://example.test/rc/devices/example-device/api/v1/media-preview-grants');
+    expect(JSON.parse(fetchMock.mock.calls[0]?.[1].body)).toEqual({ target: '/api/v1/fs:content?path=%2Fworkspace%2Fclip.mp4' });
+    await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+    expect(fetchMock.mock.calls[1]?.[0]).toContain('/media-preview-grants/renew');
+    await source.release();
+    await source.release();
+    await vi.advanceTimersByTimeAsync(20 * 60 * 1000);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock.mock.calls[2]?.[0]).toContain('/media-preview-grants/revoke');
+    expect(JSON.stringify(tracedRequests.slice(firstTrace))).not.toContain(token);
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('issues a media source for the same encoded session path and symlink policy as downloads', async () => {
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(envelope({ token: 'b'.repeat(64), target: '/sessions/example/fs/a.mp4:download?media_preview_token=opaque', mime: 'video/mp4', size: 5 }))
+    .mockResolvedValueOnce(envelope({ ok: true }));
+  vi.stubGlobal('fetch', fetchMock);
+  try {
+    const source = await createApi().createSessionFileMediaSource('example', 'folder/clip #1.mp4', { allowExternalSymlinks: true });
+    expect(JSON.parse(fetchMock.mock.calls[0]?.[1].body)).toEqual({ target: '/api/v1/sessions/example/fs/folder/clip%20%231.mp4:download?allow_external_symlinks=true' });
+    await source.release();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+
+it('issues remote-host media grants on the outer authenticated server', async () => {
+  const target = '/hosts/example/proxy/api/v1/fs:content?path=%2Fclip.mp4&media_preview_token=opaque';
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(envelope({ token: 'c'.repeat(64), target, mime: 'video/mp4', size: 5 }))
+    .mockResolvedValueOnce(envelope({ ok: true }));
+  vi.stubGlobal('fetch', fetchMock);
+  try {
+    const source = await createApi('https://example.test/devices/desktop/api/v1/hosts/example/proxy').createHostFileMediaSource('/clip.mp4');
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('https://example.test/devices/desktop/api/v1/media-preview-grants');
+    expect(JSON.parse(fetchMock.mock.calls[0]?.[1].body)).toEqual({ target: '/api/v1/hosts/example/proxy/api/v1/fs:content?path=%2Fclip.mp4' });
+    expect(source.url).toBe(`https://example.test/devices/desktop/api/v1${target}`);
+    await source.release();
+    expect(fetchMock.mock.calls[1]?.[0]).toBe('https://example.test/devices/desktop/api/v1/media-preview-grants/revoke');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

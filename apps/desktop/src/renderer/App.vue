@@ -60,7 +60,6 @@ import type { ColorScheme, FontScale, PromptAttachment, ChatGateVerdict } from '
 import type { OpenMediaRequest, ToolMedia, TurnAttachment, WorkspaceView } from './types';
 import { usePageTitle } from '@moonshot-ai/app-client/composables';
 import { useSidebarLayout } from '@moonshot-ai/app-client/composables';
-import { useFilePreview } from '@moonshot-ai/app-client/composables';
 import { usePanelTabs } from '@moonshot-ai/app-client/composables';
 import { panelApiKey, type PanelApi, type BrowserTabPayload, type BtwTabPayload, type CompactionTabPayload, type FileTabPayload, type PanelLauncherType, type TermTabPayload, type TurnDiffTabPayload, DRAFT_CONTEXT_KEY_PREFIX } from '@moonshot-ai/app-client/panel';
 import { panelLauncherItems } from './lib/panelLauncher';
@@ -740,11 +739,6 @@ function onShortcutKeydown(e: KeyboardEvent): void {
   runShortcutAction(id, 'shortcut');
 }
 
-const filePreview = useFilePreview({
-  client: { ...client, getFsHome: () => client.getFsHome(client.visibleWorkspace.value?.hostId) },
-  t: (key, params) => (params === undefined ? t(key) : t(key, params)),
-});
-
 const {
   SIDEBAR_WIDTH_KEY,
   SIDEBAR_DEFAULT,
@@ -763,6 +757,7 @@ const panelContextSwitching = useContextSwitchFrame(() => client.activeSessionId
 const browserPersistenceBridge = getNativeBrowserBridge();
 const panel = usePanelTabs({
   client,
+  fileRoot: computed(() => workspaces.activePanelRoots.root),
   sideWidth: sidebarOccupiedWidth,
   browserPersistence: browserPersistenceBridge === null ? undefined : {
     load: () => browserPersistenceBridge.browserGetSessions(),
@@ -1231,7 +1226,7 @@ provide(panelApiKey, {
     if (active?.type !== 'file') return false;
     const payload = active.payload as FileTabPayload;
     if (typeof payload.content === 'string') return false;
-    const mime = filePreview.previewFile.value?.mime ?? '';
+    const mime = panelTabsRef.value?.activeFile?.mime ?? '';
     return isPurePreviewFile(payload.path, mime);
   },
   pfcHost: () => panelTabsRef.value?.pfcHostEl ?? null,
@@ -2596,11 +2591,10 @@ function openPr(url: string): void {
     />
 
     <PanelTabs
-      v-if="!isMobile || panel.panelVisible.value || panelHasTermTabs"
+      v-if="!isMobile || panel.panelVisible.value || panelHasTermTabs || panel.panelTabs.value.some(tab => tab.type === 'file')"
       ref="panelTabsRef"
       :panel="panel"
       :sidebar-collapsed="sidebarCollapsed"
-      :file-preview="filePreview"
       :open-file="openFileTarget"
       :on-open-media="onOpenMedia"
       :on-open-btw="openBtwFromPanel"

@@ -32,4 +32,5 @@ overrides:
   "shiki@^4.3.0": "4.3.1"
 
 patchedDependencies:
+  '@open-file-viewer/core@1.0.0': patches/@open-file-viewer__core@1.0.0.patch
   markstream-vue@2.0.19: patches/markstream-vue@2.0.19.patch

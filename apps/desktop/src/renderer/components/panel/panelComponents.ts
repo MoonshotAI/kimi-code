@@ -4,7 +4,6 @@ import {
   AgentPanel,
   CompactionPanel,
   DiffView,
-  FilePreviewPanel,
   FilesPanel,
   InspectorPane,
   SideChatPanel,
@@ -13,7 +12,6 @@ import {
 import ContextPanel from '../../inspector/ContextPanel.vue';
 
 export const panelComponents: Partial<Record<PanelTabType, Component>> = {
-  file: FilePreviewPanel,
   files: FilesPanel,
   diff: DiffView,
   'turn-diff': TurnDiffPanel,
