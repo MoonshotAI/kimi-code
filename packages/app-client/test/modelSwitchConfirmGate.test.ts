@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSession } from '@moonshot-ai/app-core/api';
 
 import { initClientApi, resetClientApi } from '../src/client/api';
@@ -93,6 +93,10 @@ function makeSession(patch: Record<string, unknown> = {}): AppSession {
     ...patch,
   } as unknown as AppSession;
 }
+
+beforeAll(async () => {
+  await import('../src/client/useKimiWebClient');
+});
 
 beforeEach(() => {
   initClientApi(createFakeKimiWebApi(clientApiMock as never));

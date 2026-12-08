@@ -1,11 +1,15 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { initClientApi, resetClientApi } from '../src/client/api';
 import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import type { ToastEvent } from '../src/client/toast';
 
 const clientApiMock: Record<string, unknown> = {};
+
+beforeAll(async () => {
+  await import('../src/client/useKimiWebClient');
+});
 
 beforeEach(() => {
   initClientApi(createFakeKimiWebApi(clientApiMock as never));
