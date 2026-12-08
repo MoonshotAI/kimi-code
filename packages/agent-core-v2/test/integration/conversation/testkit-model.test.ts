@@ -22,6 +22,7 @@ import {
   createTestAgent,
   execEnvServices,
   mcpServices,
+  openTestAgent,
   permissionModeServices,
   takeRequestsWithoutModel,
   testkitAgentFixtures,
@@ -400,7 +401,7 @@ base.for(PROVIDERS)('sends MCP tool names that the $type protocol accepts', asyn
 
 base.for([PROVIDERS[1], PROVIDERS[2]])('sends an object parameter schema for untyped user tools on the $type protocol', async ({ type, baseUrl }) => {
   const model = createFakeModel();
-  const agent = createTestAgent({ model }, providerServices(type, baseUrl));
+  const agent = await openTestAgent({ model }, providerServices(type, baseUrl));
   try {
     agent.get(IAgentUserToolService).register({
       name: 'UnionUserTool',

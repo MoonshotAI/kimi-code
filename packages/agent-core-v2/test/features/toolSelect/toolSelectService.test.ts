@@ -25,7 +25,9 @@ import {
   type PromptSubmitContext,
   type Turn,
 } from '#/agent/loop/loop';
-import { createToolSelectResolver } from '#/agent/loop/toolSelectPolicy';
+import { createToolSelectResolver } from '#/features/toolSelect/toolSelectPolicy';
+import { toActiveToolDescriptions } from '#/agent/toolActivation/toolActivationService';
+import { createPolicyRegistry } from '@moonshot-ai/core/llm/policy/registry';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { StubEffectiveProfileReader, stubToolExecutor, stubWire } from '../../agent/loop/stubs';
 import { IAgentStateService } from '#/agent/state/agentState';
@@ -228,14 +230,17 @@ class RecordingEventBus implements IEventBus {
 class FakeLoopService extends StubEffectiveProfileReader implements IAgentLoopService {
   readonly _serviceBrand = undefined;
   readonly requester = {} as IAgentLoopService['requester'];
-  readonly started = false;
   readonly hasPersistedState = false;
 
   resolveMaxOutputTokens(): undefined {
     return undefined;
   }
 
-  async start(): Promise<void> {}
+  async ready(): Promise<void> {}
+
+  beforeStart(): IDisposable {
+    return toDisposable(() => {});
+  }
 
   baselineTools(): readonly Tool[] {
     return [];
@@ -351,7 +356,10 @@ class FakeLoopService extends StubEffectiveProfileReader implements IAgentLoopSe
 
   flushReminders(): void {}
 
+  readonly policy = createPolicyRegistry();
+
   readonly loop = {
+    policy: this.policy,
     tryAcquireHold: () => toDisposable(() => {}),
   } as unknown as IAgentLoopService['loop'];
 
@@ -512,9 +520,7 @@ function createHarness(): Harness {
   });
   mountAnnouncements(ix);
   const sut = ix.get(IAgentToolSelectService);
-  let baseline: readonly Tool[] | undefined;
-  contextMemory.baselineTools = () => baseline ??= sut.initialTools();
-  return {
+  const h: Harness = {
     ix,
     sut,
     registry: ix.get(IAgentToolRegistryService),
@@ -522,6 +528,14 @@ function createHarness(): Harness {
     loop,
     eventBus,
   };
+  let baseline: readonly Tool[] | undefined;
+  contextMemory.baselineTools = () => baseline ??= activeToolDescriptions(h);
+  return h;
+}
+
+function activeToolDescriptions(h: Harness): readonly Tool[] {
+  const restored = h.ix.get(IAgentStateService).get(toolSelectKey).initial;
+  return toActiveToolDescriptions(restored ?? h.registry.list(), h.ix.get(IAgentToolPolicyService));
 }
 
 function resolveWith(
@@ -738,7 +752,7 @@ describe('AgentToolSelectService S0 baseline (gate closed)', () => {
     const capabilities = makeCapabilities({ tool_use: true, dynamically_loaded_tools: false });
     const resolved = await resolveWith(current, {
       messages: current.contextMemory.history(),
-      tools: current.sut.initialTools(),
+      tools: activeToolDescriptions(current),
       capabilities,
     });
     expect(resolved.profile?.tools?.map((tool) => tool.name)).toEqual(['SchemaTool', 'Unchanged']);
@@ -750,13 +764,13 @@ describe('AgentToolSelectService S0 baseline (gate closed)', () => {
       .toEqual(old.parameters);
     expect(current.ix.get(IAgentStateService).get(toolSelectKey).current.find((tool) => tool.name === old.name)?.parameters)
       .toEqual(old.parameters);
-    const baseline = current.sut.initialTools();
+    const baseline = activeToolDescriptions(current);
     expect(baseline.find((tool) => tool.name === old.name)?.parameters).toEqual(old.parameters);
     expect(baseline.some((tool) => tool.name === 'LateTool')).toBe(false);
     activeToolNames = new Set(['Unchanged']);
     const filtered = await resolveWith(current, {
       messages: current.contextMemory.history(),
-      tools: current.sut.initialTools(),
+      tools: activeToolDescriptions(current),
       capabilities,
     });
     expect(filtered.profile?.tools?.map((tool) => tool.name)).toEqual(['Unchanged']);
@@ -796,7 +810,7 @@ describe('AgentToolSelectService S0 baseline (gate closed)', () => {
     registerMcp(h, new StubMcpTool(MCP_ALPHA));
     const entries = h.registry.list();
     expect(h.sut.shapeTools(entries)).toBe(entries);
-    const baseline = h.sut.initialTools();
+    const baseline = activeToolDescriptions(h);
     expect(baseline.find((tool) => tool.name === MCP_ALPHA)?.deferred).toBe(true);
     expect(baseline.find((tool) => tool.name === 'Echo')?.deferred).toBeUndefined();
   });
@@ -901,7 +915,7 @@ describe('AgentToolSelectService S0 baseline (gate closed)', () => {
     );
     expect(messages).toHaveLength(7);
 
-    const baseline = h.sut.initialTools();
+    const baseline = activeToolDescriptions(h);
     const inline = await resolveWith(h, {
       messages,
       tools: baseline,
@@ -972,7 +986,7 @@ describe('AgentToolSelectService view shaping (gate open)', () => {
     for (const current of [h, restored]) {
       const resolved = await resolveWith(current, {
         messages: current.contextMemory.history(),
-        tools: current.sut.initialTools(),
+        tools: activeToolDescriptions(current),
         capabilities,
       });
       const top = resolved.profile?.tools ?? [];
@@ -1048,7 +1062,7 @@ describe('AgentToolSelectService view shaping (gate open)', () => {
     const encodeHistory = async (harness: Harness) => {
       const resolved = await resolveWith(harness, {
         messages: harness.contextMemory.history(),
-        tools: harness.sut.initialTools(),
+        tools: activeToolDescriptions(harness),
         capabilities,
       });
       return kimiOpenAIProtocol.encode({
@@ -1343,7 +1357,7 @@ describe('AgentToolSelectService view shaping (gate open)', () => {
     disposables.add(h.registry.register(selectTools, { source: 'builtin' }));
     h.contextMemory.messages.push(schemaMessage(MCP_ALPHA));
     const messages = h.contextMemory.history();
-    const baseline = h.sut.initialTools();
+    const baseline = activeToolDescriptions(h);
 
     const resolved = await resolveWith(h, {
       messages,
@@ -1557,7 +1571,7 @@ describe('AgentToolSelectService update classification', () => {
   ] as const)('ignores disclosure-only changes (%s -> %s) without reminders or replacements', async (from, to) => {
     const h = createHarness();
     registerMcp(h, new StubMcpTool(MCP_ALPHA), from);
-    const baseline = [...h.sut.initialTools()];
+    const baseline = [...activeToolDescriptions(h)];
     await h.sut.prepareForRequest();
 
     registerMcp(h, new StubMcpTool(MCP_ALPHA), to);
@@ -1592,7 +1606,7 @@ describe('AgentToolSelectService update classification', () => {
     await restored.sut.prepareForRequest();
     await resolveWith(restored, {
       messages: [],
-      tools: restored.sut.initialTools(),
+      tools: activeToolDescriptions(restored),
       capabilities,
     });
 
@@ -1633,7 +1647,7 @@ describe('AgentToolSelectService update classification', () => {
     const h = createExecutorHarness();
     registerMcp(h, new StubMcpTool(MCP_ALPHA), 'deferred');
     expect(await announce(h)).toContain(`<tools_added>\n${MCP_ALPHA}\n</tools_added>`);
-    const baseline = [...h.sut.initialTools()];
+    const baseline = [...activeToolDescriptions(h)];
 
     const updated = new StubMcpTool(MCP_ALPHA);
     updated.description = 'Static model updated description';
@@ -1660,7 +1674,7 @@ describe('AgentToolSelectService update classification', () => {
     const h = createExecutorHarness();
     registerMcp(h, new StubMcpTool(MCP_ALPHA), 'inline');
     await h.sut.prepareForRequest();
-    const baseline = [...h.sut.initialTools()];
+    const baseline = [...activeToolDescriptions(h)];
 
     const updated = new StubMcpTool(MCP_ALPHA);
     updated.description = 'Inline tool refreshed description';

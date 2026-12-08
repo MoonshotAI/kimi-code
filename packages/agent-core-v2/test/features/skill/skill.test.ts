@@ -17,8 +17,8 @@ import {
 import { executeTool } from '../../tools/fixtures/execute-tool';
 import { stubSkill } from './catalog/stubs';
 import {
-  createTestAgent,
   InMemoryWireRecordPersistence,
+  openTestAgent,
   skillServices,
   useTestkitModel,
   type TestAgentContext,
@@ -48,7 +48,7 @@ describe('AgentSkillService', () => {
   });
 
   it('activate prompts with the rendered skill for a known skill', async () => {
-    ctx = createTestAgent(skillServices(catalogWithCommit()), { model: model() });
+    ctx = await openTestAgent(skillServices(catalogWithCommit()), { model: model() });
     model().script(say('done'));
 
     const launched = await ctx.get(IAgentSkillService).activate({ name: 'commit' });
@@ -64,7 +64,7 @@ describe('AgentSkillService', () => {
   });
 
   it('activate throws for an unknown skill', async () => {
-    ctx = createTestAgent(skillServices(catalogWithCommit()));
+    ctx = await openTestAgent(skillServices(catalogWithCommit()));
 
     await expect(ctx.get(IAgentSkillService).activate({ name: 'missing' })).rejects.toThrow(
       /not found/i,
@@ -77,7 +77,7 @@ describe('AgentSkillService', () => {
       resolveReady = resolve;
     });
     const skills = catalogWithCommit();
-    ctx = createTestAgent(
+    ctx = await openTestAgent(
       skillServices({
         _serviceBrand: undefined,
         catalog: skills,
@@ -115,9 +115,9 @@ describe('SkillTool', () => {
   let ctx: TestAgentContext;
   let skills: InMemorySkillCatalog;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     skills = catalogWithCommit();
-    ctx = createTestAgent(skillServices(skills));
+    ctx = await openTestAgent(skillServices(skills));
   });
 
   afterEach(async () => {
@@ -287,7 +287,7 @@ describe('AgentSkillService busy delivery (harness)', () => {
     model().script(held('first-turn', say('response-1')), say('response-2'), say('response-3'));
 
     const persistence = new InMemoryWireRecordPersistence();
-    ctx = createTestAgent(skillServices(catalog), { model: model(), persistence });
+    ctx = await openTestAgent(skillServices(catalog), { model: model(), persistence });
 
     const promptPromise = ctx.rpc.prompt({ input: [{ type: 'text', text: 'start' }] });
     const firstTurn = model().hold('first-turn');
@@ -325,7 +325,7 @@ describe('AgentSkillService busy delivery (harness)', () => {
     const catalog = new InMemorySkillCatalog();
     catalog.register(stubSkill('tower'));
     model().script(held('first-turn', say('done')), say('done'));
-    ctx = createTestAgent(skillServices(catalog), { model: model() });
+    ctx = await openTestAgent(skillServices(catalog), { model: model() });
     const promptPromise = ctx.rpc.prompt({ input: [{ type: 'text', text: 'start' }] });
     const firstTurn = model().hold('first-turn');
     await firstTurn.reached();

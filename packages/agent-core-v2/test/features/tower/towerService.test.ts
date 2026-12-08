@@ -85,6 +85,7 @@ import { stubLog } from '../../_base/log/stubs';
 import {
   appService,
   createTestAgent,
+  openTestAgent,
   testkitAgentFixtures,
   useTestkitModel,
   type TestAgentContext,
@@ -3863,7 +3864,7 @@ describe('AgentTowerService', () => {
     });
 
     it('does not deliver a pending wake when tower mode exits before rendering completes', async () => {
-      const realCtx = createTestAgent(appService(IFlagService, stubFlag((id) => id === TOWER_FLAG_ID)));
+      const realCtx = await openTestAgent(appService(IFlagService, stubFlag((id) => id === TOWER_FLAG_ID)));
       const realTower = realCtx.get(IAgentTowerService);
       await realTower.enter();
       await realCtx.restorePersisted();
@@ -3896,7 +3897,7 @@ describe('AgentTowerService', () => {
     });
 
     it('keeps a materialized wake when tower mode exits', async () => {
-      const realCtx = createTestAgent({ model: model() }, appService(IFlagService, stubFlag((id) => id === TOWER_FLAG_ID)));
+      const realCtx = await openTestAgent({ model: model() }, appService(IFlagService, stubFlag((id) => id === TOWER_FLAG_ID)));
       const realTower = realCtx.get(IAgentTowerService);
       await realTower.enter();
       await realCtx.restorePersisted();
@@ -4092,7 +4093,7 @@ describe('AgentTowerService', () => {
     });
 
     it('re-arms the inbox wake after the interrupting user turn ends', async () => {
-      const realCtx = createTestAgent({ model: model() }, appService(IFlagService, stubFlag((id) => id === TOWER_FLAG_ID)));
+      const realCtx = await openTestAgent({ model: model() }, appService(IFlagService, stubFlag((id) => id === TOWER_FLAG_ID)));
       const realTower = realCtx.get(IAgentTowerService);
       await realTower.enter();
       await realCtx.restorePersisted();
@@ -4700,6 +4701,7 @@ describe('TowerModeInjection', () => {
       { cwd },
       appService(IFlagService, stubFlag((id) => towerFlagOn && id === TOWER_FLAG_ID)),
     );
+    await ctx.open();
     context = ctx.get(IAgentLoopService);
     tower = ctx.get(IAgentTowerService);
     await tower.enter();

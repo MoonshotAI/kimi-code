@@ -18,6 +18,7 @@ import {
   agentService,
   createTestAgent,
   homeDirServices,
+  openTestAgent,
   taskServices,
   useTestkitModel,
   type TestAgentContext,
@@ -56,7 +57,7 @@ describe('AgentTaskService Wire history', () => {
 
   beforeEach(async () => {
     sessionDir = await mkdtemp(join(tmpdir(), 'kimi-task-wire-history-'));
-    ctx = createTestAgent(homeDirServices(sessionDir), taskServices(), { model: model() });
+    ctx = await openTestAgent(homeDirServices(sessionDir), taskServices(), { model: model() });
   });
 
   afterEach(async () => {

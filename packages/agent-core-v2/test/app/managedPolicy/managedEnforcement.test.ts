@@ -26,9 +26,9 @@ import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IWireService } from '#/wire/wire';
 import {
-  appService,
-  createTestAgent,
   InMemoryWireRecordPersistence,
+  appService,
+  openTestAgent,
   testkitAgentFixtures,
   type TestAgentContext,
 } from '../../harness';
@@ -100,7 +100,7 @@ describe('managed policy enforcement and resume realignment', () => {
       'policy.toml': '[models]\nallowed_models = ["mock-model"]\n',
     });
     const ctx = track(
-      createTestAgent(
+      await openTestAgent(
         { initialConfig: { models: OTHER_MODEL } },
         appService(IManagedPolicyService, managed),
       ),
@@ -129,7 +129,7 @@ describe('managed policy enforcement and resume realignment', () => {
       'config.toml': 'default_model = "org-final"\n',
     });
     const ctx = track(
-      createTestAgent(
+      await openTestAgent(
         {
           initialConfig: {
             models: {
@@ -156,7 +156,7 @@ describe('managed policy enforcement and resume realignment', () => {
       'policy.toml': '[models]\ndenied_models = ["other-*"]\n',
     });
     const ctx = track(
-      createTestAgent(
+      await openTestAgent(
         { initialConfig: { models: OTHER_MODEL } },
         appService(IManagedPolicyService, managed),
       ),
@@ -170,7 +170,7 @@ describe('managed policy enforcement and resume realignment', () => {
     const managed = loadManaged({
       'config.toml': 'default_permission_mode = "manual"\n',
     });
-    const ctx = track(createTestAgent({}, appService(IManagedPolicyService, managed)));
+    const ctx = track(await openTestAgent({}, appService(IManagedPolicyService, managed)));
     const modes = ctx.get(IAgentPermissionModeService);
     expect(modes.mode).toBe('manual');
     expect(() => modes.setMode('yolo')).toThrow(
@@ -185,7 +185,7 @@ describe('managed policy enforcement and resume realignment', () => {
     const managed = loadManaged({
       'policy.toml': '[permission]\nallowed_modes = ["manual", "auto"]\n',
     });
-    const ctx = track(createTestAgent({}, appService(IManagedPolicyService, managed)));
+    const ctx = track(await openTestAgent({}, appService(IManagedPolicyService, managed)));
     const modes = ctx.get(IAgentPermissionModeService);
     expect(() => modes.setMode('yolo')).toThrow(
       'Blocked by managed policy: permission mode "yolo" is not in allowed_modes',
@@ -194,12 +194,12 @@ describe('managed policy enforcement and resume realignment', () => {
     expect(modes.mode).toBe('auto');
   });
 
-  it('falls back to the first allowed mode when the managed pin conflicts with allowed_modes', () => {
+  it('falls back to the first allowed mode when the managed pin conflicts with allowed_modes', async () => {
     const managed = loadManaged({
       'config.toml': 'default_permission_mode = "yolo"\n',
       'policy.toml': '[permission]\nallowed_modes = ["manual", "auto"]\n',
     });
-    const ctx = track(createTestAgent({}, appService(IManagedPolicyService, managed)));
+    const ctx = track(await openTestAgent({}, appService(IManagedPolicyService, managed)));
     const modes = ctx.get(IAgentPermissionModeService);
     modes.alignMode?.('yolo');
     expect(modes.mode).toBe('manual');
@@ -211,7 +211,7 @@ describe('managed policy enforcement and resume realignment', () => {
   base('realigns tampered resume snapshots and blocks forged approvals', async (context) => {
     const persistence = new InMemoryWireRecordPersistence();
     const original = track(
-      createTestAgent(
+      await openTestAgent(
         { persistence, initialConfig: { models: OTHER_MODEL } },
         appService(IManagedPolicyService, stubManagedPolicyService()),
       ),
@@ -321,7 +321,7 @@ describe('managed policy enforcement and resume realignment', () => {
   it('persists the fallback permission mode on resume so subsequent restores stay aligned', async () => {
     const originalPersistence = new InMemoryWireRecordPersistence();
     const original = track(
-      createTestAgent(
+      await openTestAgent(
         { persistence: originalPersistence },
         appService(IManagedPolicyService, stubManagedPolicyService()),
       ),
@@ -335,7 +335,7 @@ describe('managed policy enforcement and resume realignment', () => {
     });
     const resumedPersistence = new InMemoryWireRecordPersistence(originalPersistence.records);
     const resumed = track(
-      createTestAgent(
+      await openTestAgent(
         { persistence: resumedPersistence, autoConfigure: false },
         appService(IManagedPolicyService, managed),
       ),
@@ -352,7 +352,7 @@ describe('managed policy enforcement and resume realignment', () => {
 
     const secondPersistence = new InMemoryWireRecordPersistence(resumedPersistence.records);
     const second = track(
-      createTestAgent(
+      await openTestAgent(
         { persistence: secondPersistence, autoConfigure: false },
         appService(IManagedPolicyService, managed),
       ),
@@ -374,7 +374,7 @@ describe('managed policy enforcement and resume realignment', () => {
   it('realigns a restored session model to the managed pinned model', async () => {
     const persistence = new InMemoryWireRecordPersistence();
     const original = track(
-      createTestAgent(
+      await openTestAgent(
         { persistence, initialConfig: { models: OTHER_MODEL } },
         appService(IManagedPolicyService, stubManagedPolicyService()),
       ),
@@ -387,7 +387,7 @@ describe('managed policy enforcement and resume realignment', () => {
       'config.toml': 'default_model = "mock-model"\n',
     });
     const resumed = track(
-      createTestAgent(
+      await openTestAgent(
         { persistence: new InMemoryWireRecordPersistence(persistence.records), autoConfigure: false, initialConfig: { models: OTHER_MODEL } },
         appService(IManagedPolicyService, managed),
       ),
@@ -403,7 +403,7 @@ describe('managed policy enforcement and resume realignment', () => {
   it('refuses to resume when no configured model is allowed by managed policy', async () => {
     const persistence = new InMemoryWireRecordPersistence();
     const original = track(
-      createTestAgent({ persistence }, appService(IManagedPolicyService, stubManagedPolicyService())),
+      await openTestAgent({ persistence }, appService(IManagedPolicyService, stubManagedPolicyService())),
     );
     await original.get(IWireService).flush();
     await original.dispose();
@@ -412,7 +412,7 @@ describe('managed policy enforcement and resume realignment', () => {
       'policy.toml': '[models]\nallowed_models = ["nonexistent-model"]\n',
     });
     const resumed = track(
-      createTestAgent(
+      await openTestAgent(
         { persistence: new InMemoryWireRecordPersistence(persistence.records), autoConfigure: false },
         appService(IManagedPolicyService, managed),
       ),
@@ -426,7 +426,7 @@ describe('managed policy enforcement and resume realignment', () => {
     const managed = loadManaged({
       'policy.toml': '[tools]\ndisabled = ["Bash"]\n',
     });
-    const ctx = track(createTestAgent({}, appService(IManagedPolicyService, managed)));
+    const ctx = track(await openTestAgent({}, appService(IManagedPolicyService, managed)));
     const toolPolicy = ctx.get(IAgentToolPolicyService);
     expect(toolPolicy.isToolActive('Bash')).toBe(false);
     expect(toolPolicy.isToolDenied('Bash')).toBe(true);
@@ -442,7 +442,7 @@ describe('managed policy enforcement and resume realignment', () => {
       'config.toml': 'default_model = "mock-model"\ndefault_permission_mode = "manual"\n',
     });
     const ctx = track(
-      createTestAgent(
+      await openTestAgent(
         { initialConfig: { models: OTHER_MODEL } },
         appService(IManagedPolicyService, managed),
       ),

@@ -15,8 +15,8 @@ import { ISessionSubagentService } from '#/session/subagent/subagent';
 import type { AgentRunHandle } from '#/session/subagent/subagent';
 import {
   configServices,
-  createTestAgent,
   execEnvServices,
+  openTestAgent,
   type TestAgentContext,
 } from '../../harness';
 import {
@@ -176,22 +176,17 @@ function sigtermIgnoringProcess(): {
   };
   return { proc, killSpy };
 }
-
-function processContext(
+async function processContext(
   proc: IHostProcess,
   task?: { bashTaskTimeoutS?: number; killGracePeriodMs?: number; bashAutoBackgroundOnTimeout?: boolean },
-): TestAgentContext {
-  return createTestAgent(
+): Promise<TestAgentContext> {
+  return openTestAgent(
     execEnvServices({ processRunner: { spawn: async () => proc } }),
     configServices(() => ({ providers: {}, task: task ?? {} })),
   );
 }
-
-function agentContext(
-  completion: Promise<{ readonly summary: string }>,
-  partialOutput = '',
-): TestAgentContext {
-  const ctx = createTestAgent();
+async function agentContext(completion: Promise<{ readonly summary: string }>, partialOutput = ''): Promise<TestAgentContext> {
+  const ctx = await openTestAgent();
   vi.spyOn(ctx.get(ISessionSubagentService), 'run').mockImplementation(async (agent) => ({
     agentId: agent.agentId,
     turn: {} as AgentRunHandle['turn'],
@@ -207,7 +202,7 @@ describe('AgentTaskService', () => {
   });
 
   it('registers process tasks and exposes process metadata', async () => {
-    const ctx = processContext(immediateProcess(0));
+    const ctx = await processContext(immediateProcess(0));
     try {
       const handler = startBashTask(ctx, { command: 'echo hello', description: 'test echo', run_in_background: true });
       await handler.wait();
@@ -220,7 +215,7 @@ describe('AgentTaskService', () => {
   });
 
   it('registers agent tasks and exposes agent metadata', async () => {
-    const ctx = agentContext(Promise.resolve({ summary: 'done' }));
+    const ctx = await agentContext(Promise.resolve({ summary: 'done' }));
     try {
       const handler = startAgentTask(ctx, { description: 'agent work', prompt: 'agent work', run_in_background: true });
       await handler.wait();
@@ -430,7 +425,7 @@ describe('AgentTaskService', () => {
 
   it('disposes process resources after a process task completes', async () => {
     const proc = immediateProcess(0);
-    const ctx = processContext(proc);
+    const ctx = await processContext(proc);
     try {
       const handler = startBashTask(ctx, { command: 'echo', description: 'demo', run_in_background: true });
       await handler.wait();
@@ -442,7 +437,7 @@ describe('AgentTaskService', () => {
 
   it('transitions process status from exit code', async () => {
     for (const [exitCode, status] of [[0, 'completed'], [2, 'failed']] as const) {
-      const ctx = processContext(immediateProcess(exitCode));
+      const ctx = await processContext(immediateProcess(exitCode));
       try {
         const handler = startBashTask(ctx, { command: 'exit', description: 'demo', run_in_background: true });
         expect((await ctx.get(IAgentTaskService).wait(handler.taskId))?.status).toBe(status);
@@ -453,7 +448,7 @@ describe('AgentTaskService', () => {
   });
 
   it('records failed environment when proc.wait rejects', async () => {
-    const ctx = processContext(rejectedProcess(new Error('wait failed')));
+    const ctx = await processContext(rejectedProcess(new Error('wait failed')));
     try {
       const handler = startBashTask(ctx, { command: 'wait', description: 'demo', run_in_background: true });
       expect((await ctx.get(IAgentTaskService).wait(handler.taskId))?.status).toBe('failed');
@@ -464,7 +459,7 @@ describe('AgentTaskService', () => {
 
   it('does not finalize from a visible process exit code before wait settles', async () => {
     const pending = pendingProcess(0);
-    const ctx = processContext(pending.proc);
+    const ctx = await processContext(pending.proc);
     try {
       const handler = startBashTask(ctx, { command: 'wait', description: 'demo', run_in_background: true });
       await handler;
@@ -478,7 +473,7 @@ describe('AgentTaskService', () => {
 
   it('stop kills a running process and records the stop reason', async () => {
     const pending = pendingProcess();
-    const ctx = processContext(pending.proc);
+    const ctx = await processContext(pending.proc);
     try {
       const handler = startBashTask(ctx, { command: 'sleep', description: 'demo', run_in_background: true });
       await handler;
@@ -499,7 +494,7 @@ describe('AgentTaskService', () => {
 
   it('disposes process resources after a stopped process task settles', async () => {
     const pending = pendingProcess();
-    const ctx = processContext(pending.proc);
+    const ctx = await processContext(pending.proc);
     try {
       const handler = startBashTask(ctx, { command: 'sleep', description: 'demo', run_in_background: true });
       await handler;
@@ -519,7 +514,7 @@ describe('AgentTaskService', () => {
 
   it('stop keeps graceful process shutdown classified as killed', async () => {
     const pending = pendingProcess(143);
-    const ctx = processContext(pending.proc);
+    const ctx = await processContext(pending.proc);
     try {
       const handler = startBashTask(ctx, { command: 'sleep', description: 'demo', run_in_background: true });
       await handler;
@@ -532,7 +527,7 @@ describe('AgentTaskService', () => {
   it('escalates a wall-clock timeout to SIGKILL when the process ignores SIGTERM', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const pending = sigtermIgnoringProcess();
-    const ctx = processContext(pending.proc, { killGracePeriodMs: 10 });
+    const ctx = await processContext(pending.proc, { killGracePeriodMs: 10 });
     try {
       const handler = startBashTask(ctx, { command: 'sleep', description: 'demo', run_in_background: true, timeout: 1 });
       await handler;
@@ -549,7 +544,7 @@ describe('AgentTaskService', () => {
   it('reports timed_out when a timed-out process exits to SIGTERM within the grace window', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const pending = pendingProcess(143);
-    const ctx = processContext(pending.proc, { killGracePeriodMs: 100 });
+    const ctx = await processContext(pending.proc, { killGracePeriodMs: 100 });
     try {
       const handler = startBashTask(ctx, { command: 'sleep', description: 'demo', run_in_background: true, timeout: 1 });
       await handler;
@@ -565,7 +560,7 @@ describe('AgentTaskService', () => {
   it('applies the SIGTERM grace + SIGKILL escalation to a detachTimeout deadline', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const pending = sigtermIgnoringProcess();
-    const ctx = processContext(pending.proc, { bashTaskTimeoutS: 1, killGracePeriodMs: 10 });
+    const ctx = await processContext(pending.proc, { bashTaskTimeoutS: 1, killGracePeriodMs: 10 });
     try {
       const handler = startBashTask(ctx, { command: 'sleep', description: 'demo', run_in_background: false });
       await vi.waitFor(() => expect(handler.snapshot().fields['task']).toBeDefined());
@@ -582,7 +577,7 @@ describe('AgentTaskService', () => {
   it('auto-backgrounds a foreground task instead of killing it when its deadline fires', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const pending = pendingProcess();
-    const ctx = processContext(pending.proc);
+    const ctx = await processContext(pending.proc);
     try {
       const handler = startBashTask(ctx, { command: 'sleep', description: 'demo', run_in_background: false, timeout: 1 });
       await pending.started;
@@ -603,7 +598,7 @@ describe('AgentTaskService', () => {
   it('kills a foreground task on timeout when auto-background is not enabled', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const pending = pendingProcess();
-    const ctx = processContext(pending.proc, { bashAutoBackgroundOnTimeout: false });
+    const ctx = await processContext(pending.proc, { bashAutoBackgroundOnTimeout: false });
     try {
       const handler = startBashTask(ctx, { command: 'sleep', description: 'demo', run_in_background: false, timeout: 1 });
       await pending.started;
@@ -651,7 +646,7 @@ describe('AgentTaskService', () => {
 
   it('stop finalizes a never-settling agent task after the grace window', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const ctx = agentContext(new Promise(() => {}), 'partial output');
+    const ctx = await agentContext(new Promise(() => {}), 'partial output');
     try {
       const handler = startAgentTask(ctx, { description: 'hung', prompt: 'hung', run_in_background: true });
       await handler;
@@ -730,7 +725,7 @@ describe('AgentTaskService', () => {
   });
 
   it('launches a real process and waits to completion', async () => {
-    const ctx = processContext(immediateProcess(0, 'real output\n'));
+    const ctx = await processContext(immediateProcess(0, 'real output\n'));
     try {
       const handler = startBashTask(ctx, { command: 'echo real', description: 'real process', run_in_background: true });
       expect((await ctx.get(IAgentTaskService).wait(handler.taskId))?.status).toBe('completed');

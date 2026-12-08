@@ -94,6 +94,7 @@ describe('Plan service', () => {
         processRunner: delegatingRunner(),
       }),
     );
+    await ctx.open();
     context = ctx.get(IAgentLoopService);
     permissionRules = ctx.get(IAgentPermissionRulesService);
     plan = ctx.get(IAgentPlanService);
@@ -272,6 +273,7 @@ describe('Plan service', () => {
           }),
         ),
       ]);
+      await remoteCtx.open();
       remotePlan = remoteCtx.get(IAgentPlanService);
       await remoteCtx.restorePersisted();
     });

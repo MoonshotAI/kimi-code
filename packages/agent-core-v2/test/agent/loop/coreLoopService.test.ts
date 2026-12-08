@@ -20,7 +20,7 @@ import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle'
 import { ISessionRunGate } from '#/session/sessionActivity/sessionRunGate';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
-import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
+import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
 import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
@@ -77,7 +77,7 @@ describe('core LoopService integration', () => {
 
   it('runs text-only turns without rebinding initialized tools through the real RPC path', async () => {
     const loop = ctx.get(IAgentLoopService);
-    const baseline = ctx.get(IAgentToolSelectService).initialTools();
+    const baseline = ctx.get(IAgentToolActivationService).activeToolDescriptions();
     loop.update({ activeToolNames: [] });
     loop.update({ activeToolNames: ['Read'] });
     model().script(reply(think('reasoning'), say('answer')));
@@ -1131,7 +1131,7 @@ testkitTest(
     agent.get(IAgentToolRegistryService).register(beta);
     await agent.restorePersisted();
     const loop = agent.get(IAgentLoopService);
-    await loop.start();
+    await loop.ready();
     const parentBaseline = structuredClone(loop.baselineTools());
 
     const childContext = await agent.get(IAgentLifecycleService).fork(agent.agentContext, { agentId: 'child-baseline' });
@@ -1194,7 +1194,7 @@ testkitTest(
     agent.get(IAgentToolRegistryService).register(lookupV1);
     await agent.restorePersisted();
     const loop = agent.get(IAgentLoopService);
-    await loop.start();
+    await loop.ready();
     const baseline = structuredClone(loop.baselineTools());
 
     const beforeAnyTurn = await agent.persistedWireRecords();
@@ -1233,6 +1233,7 @@ testkitTest(
           execute: async () => ({ output: 'late' }),
         }),
       };
+      await resumed.wire.open();
       resumed.get(IAgentToolRegistryService).register(lookupV2);
       resumed.get(IAgentToolRegistryService).register(lateTool);
       await resumed.get(IConfigService).set('tools', { disabled: ['LateTool'] });
@@ -1279,7 +1280,7 @@ testkitTest(
     agent.get(IAgentToolRegistryService).register(echo, { source: 'mcp' });
     await agent.restorePersisted();
     const loop = agent.get(IAgentLoopService);
-    await loop.start();
+    await loop.ready();
     const baseline = structuredClone(loop.baselineTools());
 
     model.script(say('seed'));
@@ -1295,6 +1296,7 @@ testkitTest(
     const persistence = new InMemoryWireRecordPersistence(records);
     const resumed = createTestAgent(wireRecordPersistenceServices(persistence), { model });
     try {
+      await resumed.wire.open();
       resumed.get(IAgentToolRegistryService).register(alpha);
       resumed.get(IAgentToolRegistryService).register(echo, { source: 'mcp' });
       await resumed.get(IConfigService).set('tools', { disabled: ['Alpha', 'mcp__srv__*'] });
@@ -1922,7 +1924,7 @@ testkitTest(
   'settles prompts and notifications cancelled or dropped before the loop starts',
   async ({ agent, model }) => {
     const loop = agent.get(IAgentLoopService);
-    expect(loop.started).toBe(false);
+    expect(loop.loop.state.gated).toBe(true);
     const aborted: string[] = [];
     agent.get(IEventBus).subscribe(PromptAborted, (event) => aborted.push(event.promptId));
 
@@ -2453,7 +2455,7 @@ testkitTest(
   async ({ agent, model }) => {
     await agent.restorePersisted();
     const loop = agent.get(IAgentLoopService);
-    await loop.start();
+    await loop.ready();
     model.script(say('queued reply'), say('after gated notify'), say('after parked notify'));
 
     const hold = loop.loop.tryAcquireHold('quiescence');
@@ -2733,3 +2735,226 @@ testkitTest(
     expect(records.some((record) => record.type === 'context.append_message')).toBe(true);
   },
 );
+
+
+describe('AgentLoopService beforeStart barrier and single construction', () => {
+  const model = useTestkitModel();
+
+  it('runs beforeStart tasks concurrently without ordering guarantees and releases the gate after all settle', async () => {
+    const ctx = createTestAgent({ model: model(), autoStart: false });
+    await ctx.open();
+    try {
+      const loop = ctx.get(IAgentLoopService);
+      const first = createControlledPromise<void>();
+      const second = createControlledPromise<void>();
+      const order: string[] = [];
+      loop.beforeStart('slow-first', async () => {
+        order.push('first:enter');
+        await first;
+        order.push('first:exit');
+      });
+      loop.beforeStart('fast-second', async () => {
+        order.push('second:enter');
+        await second;
+        order.push('second:exit');
+      });
+
+      model().script(say('ok'));
+      loop.submit({
+        role: 'user',
+        content: [{ type: 'text', text: 'hi' }],
+        attributes: { promptId: 'p1', origin: { kind: 'user' } },
+      });
+      const launched = loop.waitPrompt('p1', 'launched');
+      expect(loop.loop.state.gated).toBe(true);
+
+      const starting = loop.ready();
+      await vi.waitFor(() => expect(order).toEqual(['first:enter', 'second:enter']));
+      second.resolve();
+      await vi.waitFor(() => expect(order).toEqual(['first:enter', 'second:enter', 'second:exit']));
+      expect(loop.loop.state.gated).toBe(true);
+      expect(model().requests()).toHaveLength(0);
+
+      first.resolve();
+      await starting;
+      await expect(launched).resolves.toMatchObject({ id: 0 });
+      await loop.settled();
+      expect(order).toEqual(['first:enter', 'second:enter', 'second:exit', 'first:exit']);
+      expect(model().requests('main').map((request) => request.firstUserText)).toEqual(['hi']);
+      await ctx.expectResumeMatches();
+    } finally {
+      await ctx.dispose();
+    }
+  });
+
+  it('rejects duplicate ids and registrations after start enters the barrier', async () => {
+    const ctx = createTestAgent({ model: model(), autoStart: false });
+    await ctx.open();
+    const gate = createControlledPromise<void>();
+    try {
+      const loop = ctx.get(IAgentLoopService);
+      loop.beforeStart('dup', () => {});
+      expect(() => loop.beforeStart('dup', () => {})).toThrow('duplicate beforeStart registration "dup"');
+      loop.beforeStart('hold', () => gate);
+      const starting = loop.ready();
+      expect(() => loop.beforeStart('late', () => {})).toThrow('beforeStart("late") must be registered before loop start');
+      gate.resolve();
+      await starting;
+      expect(() => loop.beforeStart('after', () => {})).toThrow('beforeStart("after") must be registered before loop start');
+      await ctx.expectResumeMatches();
+    } finally {
+      gate.resolve();
+      await ctx.dispose();
+    }
+  });
+
+  it('disposes a registered beforeStart task before start', async () => {
+    const ctx = createTestAgent({ model: model(), autoStart: false });
+    await ctx.open();
+    try {
+      const loop = ctx.get(IAgentLoopService);
+      const task = vi.fn();
+      loop.beforeStart('disposed', task).dispose();
+      await loop.ready();
+      expect(task).not.toHaveBeenCalled();
+      await ctx.expectResumeMatches();
+    } finally {
+      await ctx.dispose();
+    }
+  });
+
+  it('fails start without releasing the startup gate when a beforeStart task rejects', async () => {
+    const ctx = createTestAgent({ model: model(), autoStart: false });
+    await ctx.open();
+    try {
+      const loop = ctx.get(IAgentLoopService);
+      loop.beforeStart('bad', async () => {
+        throw new Error('barrier boom');
+      });
+      loop.submit({
+        role: 'user',
+        content: [{ type: 'text', text: 'parked' }],
+        attributes: { promptId: 'p_parked', origin: { kind: 'user' } },
+      });
+      await expect(loop.ready()).rejects.toThrow('barrier boom');
+      expect(loop.loop.state.gated).toBe(true);
+      expect(loop.settledTools()).toBeUndefined();
+      expect(model().requests()).toHaveLength(0);
+    } finally {
+      await ctx.dispose();
+    }
+  });
+
+  it('waits for every barrier task to settle on failure and latches the failure across ready and admit', async () => {
+    const ctx = createTestAgent({ model: model(), autoStart: false });
+    await ctx.open();
+    const slow = createControlledPromise<void>();
+    const order: string[] = [];
+    const slowTask = vi.fn(async () => {
+      order.push('slow:enter');
+      await slow;
+      order.push('slow:exit');
+    });
+    const badTask = vi.fn(async () => {
+      order.push('bad:enter');
+      throw new Error('barrier boom');
+    });
+    try {
+      const loop = ctx.get(IAgentLoopService);
+      loop.beforeStart('slow', slowTask);
+      loop.beforeStart('bad', badTask);
+      await ctx.dispatcher.restore();
+      loop.submit({
+        role: 'user',
+        content: [{ type: 'text', text: 'parked' }],
+        attributes: { promptId: 'p_parked', origin: { kind: 'user' } },
+      });
+
+      const first = loop.ready().catch((error: unknown) => {
+        order.push('ready:rejected');
+        throw error;
+      });
+      await vi.waitFor(() => expect(order).toEqual(['slow:enter', 'bad:enter']));
+      expect(loop.loop.state.gated).toBe(true);
+
+      slow.resolve();
+      await expect(first).rejects.toThrow('barrier boom');
+      expect(order).toEqual(['slow:enter', 'bad:enter', 'slow:exit', 'ready:rejected']);
+      expect(loop.loop.state.gated).toBe(true);
+      expect(loop.settledTools()).toBeUndefined();
+      expect(model().requests()).toHaveLength(0);
+
+      await expect(loop.ready()).rejects.toThrow('barrier boom');
+      expect(slowTask).toHaveBeenCalledTimes(1);
+      expect(badTask).toHaveBeenCalledTimes(1);
+
+      expect(() => loop.submit({
+        role: 'user',
+        content: [{ type: 'text', text: 'after failure' }],
+        attributes: { promptId: 'p_after_failure', origin: { kind: 'user' } },
+      })).toThrow(/disposed/i);
+      expect(() => loop.tryAcquireHold('quiescence')).toThrow(/disposed/i);
+      await loop.close();
+      expect(slowTask).toHaveBeenCalledTimes(1);
+      expect(badTask).toHaveBeenCalledTimes(1);
+      expect(loop.loop.state.gated).toBe(true);
+      expect(model().requests()).toHaveLength(0);
+    } finally {
+      slow.resolve();
+      await ctx.dispose();
+    }
+  });
+
+  it('abandons gate release when the loop closes while the beforeStart barrier is pending', async () => {
+    const ctx = createTestAgent({ model: model(), autoStart: false });
+    await ctx.open();
+    const gate = createControlledPromise<void>();
+    try {
+      const loop = ctx.get(IAgentLoopService);
+      loop.beforeStart('pending', () => gate);
+      loop.submit({
+        role: 'user',
+        content: [{ type: 'text', text: 'parked' }],
+        attributes: { promptId: 'p_close', origin: { kind: 'user' } },
+      });
+      const starting = loop.ready();
+      const closing = loop.close();
+      gate.resolve();
+      await starting;
+      await closing;
+      expect(model().requests()).toHaveLength(0);
+    } finally {
+      gate.resolve();
+      await ctx.dispose();
+    }
+  });
+
+  it('seeds pre-start prompt changes silently and records live prompt changes after release', async () => {
+    const ctx = createTestAgent({ model: model(), autoStart: false });
+    await ctx.open();
+    try {
+      const loop = ctx.get(IAgentLoopService);
+      const coreEvents: LoopEmitted[] = [];
+      loop.loop.subscribe((event) => coreEvents.push(event));
+      loop.update({ systemPrompt: 'updated before start' });
+      expect(loop.loop.state.profile.systemPrompt).toBe('updated before start');
+      expect(loop.rawHistory()).toBe(loop.loop.state.messages);
+
+      await ctx.restorePersisted();
+      expect(loop.settledTools()).toBe(loop.loop.state.profile.tools);
+      model().script(say('first'));
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'hello' }] });
+      await ctx.untilTurnEnd();
+      expect(model().request(0).view.system).toBe('updated before start');
+      expect(coreEvents.some((event) => event.type === 'system_prompt.settled')).toBe(false);
+
+      loop.update({ systemPrompt: 'changed live' });
+      expect(coreEvents.filter((event) => event.type === 'system_prompt.settled')).toEqual([
+        expect.objectContaining({ type: 'system_prompt.settled', systemPrompt: 'changed live' }),
+      ]);
+      await ctx.expectResumeMatches();
+    } finally {
+      await ctx.dispose();
+    }
+  });
+});

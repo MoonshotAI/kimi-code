@@ -28,8 +28,9 @@ import { grandTotal, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { IWireService } from '#/wire/wire';
 
 import {
-  createTestAgent,
   InMemoryWireRecordPersistence,
+  createTestAgent,
+  openTestAgent,
   useTestkitModel,
   type TestAgentContext,
 } from '../../../harness';
@@ -156,6 +157,7 @@ describe('Agent token counting', () => {
 
   beforeEach(async () => {
     ctx = createTestAgent({ model: model() });
+    await ctx.open();
     context = ctx.get(IAgentLoopService);
     tokenCounting = ctx.tokenCounting;
     profile = ctx.get(IAgentLoopService);
@@ -328,7 +330,7 @@ describe('Agent token counting', () => {
 
   it('keeps the measured size across a close → resume round trip', async () => {
     const persistence = new InMemoryWireRecordPersistence();
-    const live = createTestAgent({ persistence, autoStart: false });
+    const live = await openTestAgent({ persistence, autoStart: false });
     try {
       live.appendTurnExchange('u1', 'a1', 1_000);
       live.appendTurnExchange('u2', 'a2', 2_000);
@@ -389,7 +391,7 @@ describe('Agent token counting', () => {
 
   it('journals the reported size as a durable record at every turn end', async () => {
     const persistence = new InMemoryWireRecordPersistence();
-    const live = createTestAgent({ persistence, model: model() });
+    const live = await openTestAgent({ persistence, model: model() });
     try {
       live.get(IAgentLoopService).update({ activeToolNames: [] });
 
@@ -595,7 +597,7 @@ describe('Agent token counting', () => {
 
   it('restores a large anchor ledger from the wire byte-for-byte', async () => {
     const persistence = new InMemoryWireRecordPersistence();
-    const live = createTestAgent({ persistence });
+    const live = await openTestAgent({ persistence });
     try {
       for (let i = 1; i <= 150; i += 1) {
         await live.dispatcher.dispatch(

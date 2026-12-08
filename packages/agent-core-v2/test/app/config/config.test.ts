@@ -14,7 +14,7 @@ import {
   toErrorPayload,
 } from '#/errors';
 import { WIRE_PROTOCOL_VERSION } from '#/wire/migration/migration';
-import { appService, createTestAgent, useTestkitModel, type TestAgentContext } from '../../harness';
+import { appService, createTestAgent, openTestAgent, useTestkitModel, type TestAgentContext } from '../../harness';
 import { DEFAULT_TEST_SYSTEM_PROMPT, lastModelInput } from '../../harness/snapshots';
 
 import { SyncDescriptor } from '#/_base/di/descriptors';
@@ -146,8 +146,8 @@ describe('Agent config', () => {
   let profile: IAgentLoopService;
   const model = useTestkitModel();
 
-  beforeEach(() => {
-    ctx = createTestAgent();
+  beforeEach(async () => {
+    ctx = await openTestAgent();
     profile = ctx.get(IAgentLoopService);
   });
 
