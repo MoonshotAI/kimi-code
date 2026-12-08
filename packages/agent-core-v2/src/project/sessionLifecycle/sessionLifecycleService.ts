@@ -56,6 +56,7 @@ import { IFlagService } from '#/app/flag/flag';
 import { sessionIndexLine } from '#/app/project/projectAlias';
 import { IProjectService } from '#/app/project/project';
 import { initialVisibility, type ClientKind, type VisibilityClientKind } from '#/app/clientKind/clientKind';
+import { markSessionImportHint } from '#/app/clientKind/sessionImportHint';
 import { ISessionPresence, SESSION_PRESENCE_DIR } from '#/app/sessionPresence/sessionPresence';
 import { canonicalPath, resolveWorktreeCheckout, worktreesDirFor } from '#/features/worktree/app/worktreeCheckout';
 import {
@@ -319,6 +320,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       }
       await opts.prepare?.(handle);
       await this.appendSessionIndexEntry(sessionId, workDir, clientKind, visibility);
+      await markSessionImportHint(this.docs, this.bootstrap, clientKind, visibility);
     } catch (error) {
       const sessionDir = handle.accessor.get(ISessionContext).sessionDir;
       this.sessions.delete(sessionId);
@@ -1454,6 +1456,9 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         clientKind,
         visibility,
       );
+      if (meta.custom?.[PARENT_SESSION_ID_KEY] === undefined) {
+        await markSessionImportHint(this.docs, this.bootstrap, clientKind, visibility);
+      }
       this._onDidForkSession.fire({ sourceSessionId: sourceId, sessionId: targetId });
       const worktree =
         meta.environmentId !== undefined && meta.environmentId !== LOCAL_ENVIRONMENT_ID

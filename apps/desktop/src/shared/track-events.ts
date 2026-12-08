@@ -129,6 +129,16 @@ export const rendererTrackEventSchema = z.discriminatedUnion('event', [
     }),
   }),
   z.object({
+    event: z.literal('cli_session_import_notice_shown'),
+    properties: z.object({}),
+  }),
+  z.object({
+    event: z.literal('cli_session_import_notice_action'),
+    properties: z.object({
+      action: z.enum(['acknowledge', 'dismiss']),
+    }),
+  }),
+  z.object({
     event: z.literal('forced_upgrade_prompt_shown'),
     properties: z.object(forcedUpgradeProperties),
   }),

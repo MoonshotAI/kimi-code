@@ -74,6 +74,7 @@ export * from '#/app/telemetry/cloudAppender';
 export * from '#/app/bootstrap/bootstrap';
 export * from '#/app/bootstrap/bootstrapService';
 export * from '#/app/clientKind/clientKind';
+export * from '#/app/clientKind/sessionImportHint';
 export * from '#/os/interface/hostClock';
 export * from '#/os/interface/hostEnvironment';
 export * from '#/os/interface/hostFileSystem';

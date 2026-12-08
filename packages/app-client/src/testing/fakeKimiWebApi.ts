@@ -124,6 +124,7 @@ function emptyDaemon(): KimiWebApi {
     openInApp: () => notScripted('openInApp'),
     connectEvents: () => idleEventConnection(),
     listWorkspaces: async () => [],
+    getSessionImportHint: async () => ({ clientKinds: [] }),
     addWorkspace: () => notScripted('addWorkspace'),
     updateWorkspace: () => notScripted('updateWorkspace'),
     setWorkspacePrimary: () => notScripted('setWorkspacePrimary'),
