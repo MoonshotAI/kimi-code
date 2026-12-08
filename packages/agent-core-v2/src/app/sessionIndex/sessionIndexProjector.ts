@@ -1,6 +1,8 @@
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 
 import { ILogService } from '#/_base/log/log';
+import type { SessionIndexReconciledEvent } from '#/app/telemetry/events';
+import type { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { IQueryStore, type WriteOp } from '#/persistence/interface/queryStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
@@ -35,6 +37,7 @@ export interface SessionIndexProjectorDeps {
   readonly docs: IAtomicDocumentStore;
   readonly queryStore: IQueryStore;
   readonly log: ILogService;
+  readonly telemetry: ITelemetryService;
   readonly sessionsScope: string;
   readonly scanCache: SessionScanCache;
   readonly shutdownSignal: AbortSignal;
@@ -216,8 +219,12 @@ export class SessionIndexProjector {
     }
   }
 
-  async reconcile(generation: number): Promise<ReconcileResult> {
-    const { queryStore, docs, storage, log, sessionsScope } = this.deps;
+  async reconcile(
+    generation: number,
+    trigger: SessionIndexReconciledEvent['trigger'],
+  ): Promise<ReconcileResult> {
+    const { queryStore, docs, storage, log, sessionsScope, telemetry } = this.deps;
+    const startedAt = Date.now();
     const epoch = queryStore.storeEpoch();
     const marks = await listDirtyMarks(storage, sessionsScope);
     const changed = dirtyMarkSessionIds(marks);
@@ -304,6 +311,13 @@ export class SessionIndexProjector {
     if (result.upserted > 0 || result.removed > 0) {
       log.info('session index reconciliation repaired drift', { generation, ...result });
     }
+    telemetry.track2('session_index_reconciled', {
+      trigger,
+      duration_ms: Date.now() - startedAt,
+      scanned_sessions: result.sessions,
+      upserted: result.upserted,
+      removed: result.removed,
+    });
     return result;
   }
 }

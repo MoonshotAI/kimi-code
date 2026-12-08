@@ -2805,8 +2805,9 @@ describe('FileSessionIndex (read model)', () => {
       root: '/old',
       name: 'project',
       kind: 'managed',
+      additionalDirs: [],
       createdAt: 1,
-      updatedAt: 1,
+      lastOpenedAt: 1,
     };
     const primary = {
       service: {
@@ -2900,6 +2901,76 @@ describe('FileSessionIndex (read model)', () => {
     } finally {
       otherLocks.release('session-index-projection');
     }
+  });
+
+  it('reports prepare timeout and settle, deduplicates fallback reads per episode, and tracks reconciliation', async () => {
+    await seedSession('a', { title: 'alpha', createdAt: 1, updatedAt: 2 });
+    await seedSession('b', { title: 'beta', createdAt: 2, updatedAt: 3 });
+
+    const events: { event: string; properties: Record<string, unknown> }[] = [];
+    const telemetry = {
+      ...noopTelemetryService,
+      track2: (event: string, properties?: Record<string, unknown>) => {
+        events.push({ event, properties: properties ?? {} });
+      },
+    } as unknown as typeof noopTelemetryService;
+    const fileStorage = new FileStorageService(homeDir);
+    const host = createScopedTestHost([
+      stubPair(ISessionLockService, new SessionLockService(stubBootstrap(homeDir), stubLog())),
+      stubPair(IFileSystemStorageService, fileStorage),
+      stubPair(IAtomicDocumentStore, new JsonAtomicDocumentStore(fileStorage)),
+      stubPair(IBootstrapService, stubBootstrap(homeDir)),
+      stubPair(ILogService, stubLog()),
+      stubPair(IConfigService, stubConfigService({ [DATABASE_SECTION]: { base: true } })),
+      stubPair(ITelemetryService, telemetry),
+    ]);
+    disposeHost = () => {
+      host.dispose();
+    };
+    mirror = host.app.accessor.get(ISessionIndexMirror);
+    const store = host.app.accessor.get(ISessionIndex) as FileSessionIndex;
+
+    const otherLocks = new SessionLockService(stubBootstrap(homeDir), stubLog());
+    otherLocks.hold('session-index-projection', { required: true });
+    try {
+      const preparing = store.prepare();
+      expect(await store.prepare({ deadlineMs: 40 })).toMatchObject({ state: 'preparing' });
+
+      await store.listRecent({ projectIds: [projectId] });
+      await store.count({ projectIds: [projectId] });
+      await store.listRecent({ projectIds: [projectId] });
+
+      otherLocks.release('session-index-projection');
+      await preparing;
+    } finally {
+      otherLocks.release('session-index-projection');
+    }
+
+    await markSessionDirty(fileStorage, 'sessions', 'a');
+    await store.reconcileNow();
+
+    const prepareOutcomes = events
+      .filter((entry) => entry.event === 'session_index_prepare_finished')
+      .map((entry) => entry.properties['outcome']);
+    expect(prepareOutcomes).toEqual(['timeout', 'ready_projected']);
+
+    const fallbacks = events.filter((entry) => entry.event === 'session_index_read_fallback');
+    expect(fallbacks).toHaveLength(1);
+    expect(fallbacks[0]?.properties).toMatchObject({
+      operation: 'list',
+      fallback_reason: 'preparing',
+    });
+
+    const reconciled = events.filter((entry) => entry.event === 'session_index_reconciled');
+    expect(reconciled).toHaveLength(1);
+    expect(reconciled[0]?.properties).toMatchObject({
+      trigger: 'manual',
+      scanned_sessions: 2,
+    });
+
+    const serialized = JSON.stringify(events);
+    expect(serialized).not.toContain(homeDir);
+    expect(serialized).not.toContain(projectId);
   });
 
   it('the resume-startup sequence pays one scan: point lookup, projection, then warm lists', async () => {

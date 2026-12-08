@@ -16,6 +16,7 @@ import {
 import { createScopedTestHost, stubPair } from '#/_base/di/test';
 import { ILogService } from '#/_base/log/log';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import { SESSION_COLLECTION } from '#/app/sessionIndex/sessionIndexModel';
 import {
   drainQueryStoreDisposals,
@@ -71,10 +72,11 @@ describe('SqliteQueryStore', () => {
     await fsp.rm(homeDir, { recursive: true, force: true });
   });
 
-  function build(env: NodeJS.ProcessEnv = {}): IQueryStore {
+  function build(env: NodeJS.ProcessEnv = {}, telemetry: ITelemetryService = noopTelemetryService): IQueryStore {
     const host = createScopedTestHost([
       stubPair(IBootstrapService, stubBootstrap(homeDir, env)),
       stubPair(ILogService, stubLog()),
+      stubPair(ITelemetryService, telemetry),
     ]);
     disposeHost = () => {
       host.dispose();
@@ -378,12 +380,22 @@ setTimeout(() => { db.exec('COMMIT'); db.close(); }, 50);
 
     const file = join(homeDir, 'database', SESSION_INDEX_STORE_FILE);
     await fsp.writeFile(file, 'not a sqlite database');
-    const second = build();
+    const events: { event: string; properties: Record<string, unknown> }[] = [];
+    const telemetry = {
+      ...noopTelemetryService,
+      track2: (event: string, properties?: Record<string, unknown>) => {
+        events.push({ event, properties: properties ?? {} });
+      },
+    } as unknown as ITelemetryService;
+    const second = build({}, telemetry);
     await expect(second.get(SESSION_COLLECTION, 'a')).rejects.toThrow();
     await second.put(SESSION_COLLECTION, 'c', session('c'));
     expect(await second.get(SESSION_COLLECTION, 'c')).toMatchObject({ id: 'c' });
     const artifacts = await fsp.readdir(join(homeDir, 'database'));
     expect(artifacts.some((name) => name.startsWith(`${SESSION_INDEX_STORE_FILE}.corrupt-`))).toBe(true);
+    expect(events).toHaveLength(1);
+    expect(events[0]?.event).toBe('session_index_sqlite_quarantined');
+    expect(events[0]?.properties).toMatchObject({ operation: 'get' });
   });
 
   it('never wipes the database on BUSY, IO, schema or unconfirmed corruption errors', async () => {

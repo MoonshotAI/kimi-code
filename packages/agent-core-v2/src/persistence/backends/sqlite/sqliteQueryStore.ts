@@ -20,6 +20,7 @@ import {
   visibilityMask,
 } from '#/app/clientKind/clientKind';
 import { LifecycleScope } from '#/app/scopes';
+import { ITelemetryService } from '#/app/telemetry/telemetry';
 import {
   SESSION_COLLECTION,
   SESSION_INDEX_SCHEMA_VERSION,
@@ -52,6 +53,7 @@ const SUPPORTED_USER_VERSION = 1;
 const CORRUPTION_CHECK_WORKER_START_TIMEOUT_MS = 10_000;
 const QUICK_CHECK_TIMEOUT_MS = 5_000;
 const BUSY_RETRY_DELAYS_MS = [50, 100, 200, 400, 800, 1_000, 1_000, 1_000] as const;
+const BUSY_RETRY_TELEMETRY_THRESHOLD = 3;
 const SLOW_SYNC_CALL_THRESHOLD_MS = 20;
 const NETWORK_FS_MAGIC = new Set([0x6969, 0x517b, 0xff534d42, 0xfe534d42, 0x564c]);
 
@@ -161,19 +163,6 @@ function loadNodeSqlite(): Promise<typeof import('node:sqlite')> {
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-async function withBusyRetry<T>(operation: () => T): Promise<T> {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      return operation();
-    } catch (error) {
-      if (classifySqliteError(error) !== 'busy' || attempt >= BUSY_RETRY_DELAYS_MS.length) {
-        throw error;
-      }
-      await delay(BUSY_RETRY_DELAYS_MS[attempt]!);
-    }
-  }
 }
 
 async function isNetworkFileSystem(dir: string): Promise<boolean> {
@@ -926,6 +915,7 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
   constructor(
     @IBootstrapService private readonly bootstrap: IBootstrapService,
     @ILogService private readonly log: ILogService,
+    @ITelemetryService private readonly telemetry: ITelemetryService,
   ) {
     super();
     this.file = join(this.bootstrap.homeDir, 'database', SESSION_INDEX_STORE_FILE);
@@ -961,11 +951,11 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
     const walAllowed =
       !this.networkFs && parseBooleanEnv(this.bootstrap.getEnv(SESSION_INDEX_WAL_ENV)) !== false;
     const { DatabaseSync } = await loadNodeSqlite();
-    const db = await withBusyRetry(() =>
+    const db = await this.withBusyRetry('open', () =>
       this.measureSync('open', () => new DatabaseSync(this.file, { timeout: 0 })),
     );
     try {
-      await withBusyRetry(() =>
+      await this.withBusyRetry('open.pragmas', () =>
         this.measureSync('open.pragmas', () => {
           db.exec('PRAGMA foreign_keys = ON');
           const pageCountRow = db.prepare('PRAGMA page_count').get() as { readonly page_count: number };
@@ -980,12 +970,12 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
           }
         }),
       );
-      const version = await withBusyRetry(() =>
+      const version = await this.withBusyRetry('open.user_version', () =>
         this.measureSync('open.user_version', () => readUserVersion(db)),
       );
       if (version > SUPPORTED_USER_VERSION) throw new QueryStoreVersionMismatchError(version);
       if (version < SUPPORTED_USER_VERSION) {
-        await withBusyRetry(() =>
+        await this.withBusyRetry('open.migrate', () =>
           this.measureSync('open.migrate', () =>
             inImmediateTransaction(db, () => {
               const current = readUserVersion(db);
@@ -1023,6 +1013,43 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
     }
   }
 
+  private async withBusyRetry<T>(operation: string, run: () => T): Promise<T> {
+    const startedAt = performance.now();
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const result = run();
+        if (attempt >= BUSY_RETRY_TELEMETRY_THRESHOLD) {
+          this.telemetry.track2('session_index_sqlite_busy', {
+            operation,
+            retries: attempt,
+            duration_ms: Math.round(performance.now() - startedAt),
+            exhausted: false,
+          });
+        }
+        return result;
+      } catch (error) {
+        if (classifySqliteError(error) !== 'busy') throw error;
+        if (attempt >= BUSY_RETRY_DELAYS_MS.length) {
+          const durationMs = Math.round(performance.now() - startedAt);
+          this.log.warn('sqlite busy retries exhausted', {
+            file: this.file,
+            operation,
+            retries: attempt,
+            durationMs,
+          });
+          this.telemetry.track2('session_index_sqlite_busy', {
+            operation,
+            retries: attempt,
+            duration_ms: durationMs,
+            exhausted: true,
+          });
+          throw error;
+        }
+        await delay(BUSY_RETRY_DELAYS_MS[attempt]!);
+      }
+    }
+  }
+
   private async quarantineCorruptStore(): Promise<void> {
     const quarantineDir = `${this.file}.corrupt-${randomUUID()}`;
     await fsp.mkdir(quarantineDir, { recursive: true });
@@ -1050,8 +1077,9 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
     }
   }
 
-  private quarantineAndReopen(cause: unknown): Promise<void> {
+  private quarantineAndReopen(cause: unknown, operation: string): Promise<void> {
     this.rebuildPromise ??= (async () => {
+      const startedAt = performance.now();
       const previous = this.dbPromise;
       this.dbPromise = undefined;
       const db = await previous?.catch(() => undefined);
@@ -1074,6 +1102,10 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
         });
         if (this.closed) throw new Error('sqlite query-store is closed');
         this.dbPromise = Promise.resolve(fresh);
+        this.telemetry.track2('session_index_sqlite_quarantined', {
+          operation,
+          duration_ms: Math.round(performance.now() - startedAt),
+        });
       } catch (error) {
         if (fresh.isOpen) fresh.close();
         throw error;
@@ -1098,7 +1130,7 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
   ): Promise<T> {
     try {
       const db = await this.openDb();
-      return await withBusyRetry(() => this.measureSync(operation, () => op(db)));
+      return await this.withBusyRetry(operation, () => this.measureSync(operation, () => op(db)));
     } catch (error) {
       if (
         error instanceof QueryStoreRebuiltError ||
@@ -1110,7 +1142,7 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
       }
       if (classifySqliteError(error) !== 'corrupt') throw error;
       try {
-        await this.quarantineAndReopen(error);
+        await this.quarantineAndReopen(error, operation);
       } catch {
         throw error;
       }
