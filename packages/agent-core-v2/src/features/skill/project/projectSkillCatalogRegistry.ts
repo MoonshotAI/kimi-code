@@ -42,7 +42,7 @@ export interface IProjectSkillCatalogRegistry {
 }
 
 export const IProjectSkillCatalogRegistry: ServiceIdentifier<IProjectSkillCatalogRegistry> =
-  createDecorator<IProjectSkillCatalogRegistry>('workspaceSkillCatalogRegistry');
+  createDecorator<IProjectSkillCatalogRegistry>('projectSkillCatalogRegistry');
 
 const SKILLS_CHANGED_FLUSH_DELAY_MS = 10;
 
