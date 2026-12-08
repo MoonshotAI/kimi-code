@@ -211,10 +211,6 @@ function expandSectionModels(
   return models;
 }
 
-function emptySecondaryPoolMessage(providers: readonly string[] | undefined): string {
-  return `[secondary_model].providers (${(providers ?? []).join(', ')}) currently expand to no models in [models], and follow_main is not enabled; add a model under the provider, enable follow_main, or remove it from [secondary_model].`;
-}
-
 function poolFromSection(
   section: SecondaryModelConfig | null | undefined,
   modelCatalog: IProviderCatalogService,
@@ -267,13 +263,25 @@ function assertCoherentSection(section: SecondaryModelConfig | null | undefined)
   }
 }
 
-function assertPoolAvoidsReservedAlias(
-  models: Record<string, NormalizedSubagentModelEntry>,
-): void {
-  if (!Object.hasOwn(models, INHERIT_SUBAGENT_MODEL)) return;
-  throw new Error2(ErrorCodes.CONFIG_INVALID, SECONDARY_MODEL_RESERVED_INHERIT_MESSAGE, {
-    details: { section: SECONDARY_MODEL_SECTION, model: INHERIT_SUBAGENT_MODEL },
-  });
+function usablePoolFromSection(
+  section: SecondaryModelConfig | null | undefined,
+  modelCatalog: IProviderCatalogService,
+): SubagentModelPool | undefined {
+  const pool = poolFromSection(section, modelCatalog);
+  if (pool === undefined) return undefined;
+  if (Object.hasOwn(pool.models, INHERIT_SUBAGENT_MODEL)) {
+    throw new Error2(ErrorCodes.CONFIG_INVALID, SECONDARY_MODEL_RESERVED_INHERIT_MESSAGE, {
+      details: { section: SECONDARY_MODEL_SECTION, model: INHERIT_SUBAGENT_MODEL },
+    });
+  }
+  if (subagentModelCandidates(pool).length === 0) {
+    throw new Error2(
+      ErrorCodes.CONFIG_INVALID,
+      `[secondary_model].providers (${(section?.providers ?? []).join(', ')}) currently expand to no models in [models], and follow_main is not enabled; add a model under the provider, enable follow_main, or remove it from [secondary_model].`,
+      { details: { section: SECONDARY_MODEL_SECTION, field: 'providers' } },
+    );
+  }
+  return pool;
 }
 
 export function assertValidSubagentModelConfig(
@@ -299,21 +307,11 @@ export function assertValidSubagentModelConfig(
       }
     }
   }
+  const pool = usablePoolFromSection(section, modelCatalog);
+  if (pool === undefined) return;
   const defaultModel = sectionDefaultModel(section);
-  const models = expandSectionModels(section, modelCatalog);
-  assertPoolAvoidsReservedAlias(models);
-  if (
-    Object.keys(models).length === 0 &&
-    section.providers !== undefined &&
-    section.providers.length > 0 &&
-    section.followMain !== true
-  ) {
-    throw new Error2(ErrorCodes.CONFIG_INVALID, emptySecondaryPoolMessage(section.providers), {
-      details: { section: SECONDARY_MODEL_SECTION, field: 'providers' },
-    });
-  }
   const resolved = new Map<string, Model>();
-  for (const alias of Object.keys(models)) {
+  for (const alias of Object.keys(pool.models)) {
     try {
       resolved.set(alias, modelCatalog.get(alias));
     } catch (error) {
@@ -329,7 +327,7 @@ export function assertValidSubagentModelConfig(
     }
   }
   for (const [alias, model] of resolved) {
-    const entryEffort = models[alias]?.effort;
+    const entryEffort = pool.models[alias]?.effort;
     if (entryEffort !== undefined) assertModelSupportsEntryEffort(entryEffort, alias, model);
   }
 }
@@ -390,7 +388,7 @@ export function resolveSubagentBinding(
 ): SubagentBinding {
   const section = config.get<SecondaryModelConfig | null | undefined>(SECONDARY_MODEL_SECTION);
   assertCoherentSection(section);
-  const pool = poolFromSection(section, modelCatalog);
+  const pool = usablePoolFromSection(section, modelCatalog);
   const inherited: SubagentBinding = {
     model: own.modelAlias,
     thinking: own.thinkingLevel,
@@ -406,13 +404,7 @@ export function resolveSubagentBinding(
     }
     return inherited;
   }
-  assertPoolAvoidsReservedAlias(pool.models);
   const available = subagentModelCandidates(pool);
-  if (available.length === 0) {
-    throw new Error2(ErrorCodes.CONFIG_INVALID, emptySecondaryPoolMessage(section?.providers), {
-      details: { section: SECONDARY_MODEL_SECTION, field: 'providers' },
-    });
-  }
   const choice = requested ?? (available.length === 1 ? available[0] : undefined);
   if (choice === undefined) {
     throw new Error2(
