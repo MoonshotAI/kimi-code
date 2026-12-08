@@ -26,20 +26,17 @@ const props = withDefaults(defineProps<{
   error?: string;
   canCompact?: boolean;
   compactPhase?: CompactPhase;
-  canOpenDetail?: boolean;
   showDivider?: boolean;
 }>(), {
   loading: false,
   error: '',
   canCompact: false,
   compactPhase: 'idle',
-  canOpenDetail: false,
   showDivider: false,
 });
 
 const emit = defineEmits<{
   compact: [];
-  openDetail: [];
 }>();
 
 const { t } = useI18n();
@@ -85,15 +82,6 @@ const compactLabel = computed(() => {
         @click="emit('compact')"
       >
         {{ compactLabel }}
-      </Button>
-      <Button
-        v-if="canOpenDetail"
-        variant="secondary"
-        size="xs"
-        class="ctx-summary-btn"
-        @click="emit('openDetail')"
-      >
-        {{ t('inspector.viewDetails') }}
       </Button>
     </div>
   </div>

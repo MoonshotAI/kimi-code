@@ -7,7 +7,6 @@ import { useContextInspector } from '@moonshot-ai/app-core/composables';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { Icon, IconResolverKey } from '@moonshot-ai/app-ui';
 import { getIcon, type IconName } from '@moonshot-ai/app-ui/icons';
-import { panelApiKey, type PanelApi } from '@moonshot-ai/app-client/panel';
 import { noopProductTracker, setProductTracker } from '@moonshot-ai/app-client/contracts';
 import type { SessionContextInfoState, SessionFolderInfoRow } from '@moonshot-ai/app-client/stores';
 import { appSession, sessionWorktree } from '@moonshot-ai/app-client/testing';
@@ -782,10 +781,9 @@ describe('SessionInfoPanel', () => {
     expect(store.refresh).not.toHaveBeenCalled();
   });
 
-  it('renders context composition, toggles collapse, and forwards compact and detail actions', async () => {
+  it('renders context composition, toggles collapse, and offers compact as the only context action', async () => {
     useContextInspector().setContextInspectorEnabled(true);
     const compact = vi.fn();
-    const openContext = vi.fn();
     store.rows.mockReturnValue([readyRow()]);
     store.foldersForSession.mockReturnValue([{ path: '/repo/a', primary: true }]);
     store.contextState.mockReturnValue({
@@ -812,7 +810,6 @@ describe('SessionInfoPanel', () => {
     });
     app.use(createKimiI18n({ locale: 'zh' }));
     app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
-    app.provide(panelApiKey, { openContext } as unknown as PanelApi);
     app.mount(host);
     await nextTick();
 
@@ -844,12 +841,10 @@ describe('SessionInfoPanel', () => {
       vi.useRealTimers();
     }
 
-    const actionButtons = section.querySelectorAll<HTMLButtonElement>('.ctx-summary-btn');
-    expect(actionButtons).toHaveLength(2);
+    const actionButtons = section.querySelectorAll<HTMLButtonElement>('.ctx-summary-actions button');
+    expect([...actionButtons].map((button) => button.textContent?.trim())).toEqual(['压缩上下文']);
     actionButtons[0]!.click();
-    actionButtons[1]!.click();
     expect(compact).toHaveBeenCalledOnce();
-    expect(openContext).toHaveBeenCalledOnce();
 
     const heading = section.querySelector<HTMLButtonElement>('.sic-heading')!;
     heading.click();
@@ -943,26 +938,6 @@ describe('SessionInfoPanel', () => {
     expect(host!.querySelectorAll('.ctx-role-row')).toHaveLength(1);
     expect(host!.querySelector('.ctx-summary-stale')?.textContent?.trim()).toBe('刷新失败，显示的是上次读取的数据');
     expect(host!.querySelector('.ctx-summary-error')).toBeNull();
-  });
-
-  it('hides the view-details button when openContext is not provided', async () => {
-    mount(SessionInfoContext, {
-      canCompact: true,
-      state: {
-        status: 'ready',
-        value: {
-          session_id: 's1',
-          agent_id: 'main',
-          captured_at: 1000,
-          tokens: { used: 1000, max: 10000 },
-          groups: [{ role: 'user', count: 1, tokens: 1000 }],
-        },
-      },
-    });
-    await nextTick();
-    const buttons = host!.querySelectorAll<HTMLButtonElement>('.ctx-summary-btn');
-    expect(buttons).toHaveLength(1);
-    expect(buttons[0]!.textContent).toContain('压缩上下文');
   });
 
   it('shows token counts without window shares when the context limit is unknown', async () => {

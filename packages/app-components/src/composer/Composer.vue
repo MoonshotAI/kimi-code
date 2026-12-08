@@ -65,7 +65,7 @@ import { composerSnapshotDocument, docToText } from '@moonshot-ai/app-composer/m
 import type { NativeMenuItem } from '@moonshot-ai/app-core/native-menu';
 import { measureNaturalWidth, prepareWithSegments } from '@chenglou/pretext';
 import { v4 as randomUUID } from 'uuid';
-import { computed, inject, nextTick, onMounted, onUnmounted, ref, shallowRef, useId, watch, watchEffect } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, useId, watch, watchEffect } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { MANAGED_KIMI_CODE_PROVIDER_ID, type AppModel, type ReadRequestOptions, type SessionContextSummary, type ThinkingLevel } from '@moonshot-ai/app-core/api';
 import type { QuickModelMenuAction, QuickModelMenuPayload } from '@moonshot-ai/app-core/quick-model-menu';
@@ -147,7 +147,6 @@ import {
   trackMenuSurface,
 } from '@moonshot-ai/app-ui';
 import { resolveComposerBinding } from '@moonshot-ai/app-client/contracts';
-import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import BottomSheet from '../dialogs/BottomSheet.vue';
 import MediaLightbox from '../chat/MediaLightbox.vue';
 import ComposerMediaRail from './ComposerMediaRail.vue';
@@ -184,7 +183,6 @@ const composerStatusNote = computed(() => props.sessionSubmitBlockedReason ?? pr
 
 const { t, locale } = useI18n();
 const providerCatalog = modelsStore();
-const panelApi = inject(panelApiKey, undefined);
 const client = useKimiWebClient();
 
 const sessionId = client.activeSessionId;
@@ -2664,8 +2662,6 @@ const ctxTooltip = computed(() => {
   return t('status.ctxTooltip', { used, max, pct: pct.value });
 });
 
-const canOpenContextDetail = computed(() => Boolean(panelApi?.openContext));
-
 async function refreshCtxSnapshot(options?: ReadRequestOptions): Promise<void> {
   const sid = sessionId.value;
   if (!ctxCardOpen.value || !sid) {
@@ -2730,11 +2726,6 @@ watch(
 function handleCompactFromCard(): void {
   closeCtxCard();
   emit('command', { cmd: '/compact', attachments: [], preserveDraft: true });
-}
-
-function handleOpenContextDetail(): void {
-  closeCtxCard();
-  panelApi?.openContext?.();
 }
 
 function onCtxCardKeydown(event: KeyboardEvent): void {
@@ -3864,10 +3855,8 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
               :error="ctxError"
               :can-compact="canCompactContext"
               :compact-phase="compactPhase"
-              :can-open-detail="canOpenContextDetail"
               show-divider
               @compact="handleCompactFromCard"
-              @open-detail="handleOpenContextDetail"
             />
           </Menu>
         </Transition>
