@@ -91,6 +91,16 @@ beforeEach(() => {
     key: (index: number) => [...storage.keys()][index] ?? null,
     get length() { return storage.size; },
   });
+  Object.defineProperty(Range.prototype, 'getClientRects', {
+    configurable: true,
+    value: () => [new DOMRect(0, 0, 10, 20)],
+  });
+  Object.defineProperty(Range.prototype, 'getBoundingClientRect', {
+    configurable: true,
+    value: () => new DOMRect(0, 0, 10, 20),
+  });
+  HTMLElement.prototype.scrollIntoView = () => {};
+  window.scrollBy = () => {};
   vi.stubGlobal('ResizeObserver', class {
     observe(): void {}
     unobserve(): void {}
@@ -326,5 +336,63 @@ describe('Composer attachment submit guard', () => {
 
     expect(view.submits).toHaveLength(0);
     expect(view.toastTexts().join(' ')).toContain('no longer available');
+  });
+
+  it('blocks Enter for a document attachment pill absent from both inventory and store', async () => {
+    const view = await mountComposer('en');
+    const draft = 'see [a.pdf](kimi-code-composer://attachments/1)';
+    view.composer().loadForEdit(
+      draft,
+      createComposerSnapshot(textToDoc(draft, { reviveMentions: true }), [], []),
+    );
+    await nextTick();
+
+    pressKey(view.input(), { key: 'Enter' });
+    await nextTick();
+
+    expect(view.submits).toHaveLength(0);
+    expect(host.querySelector('.attachment-pill')).not.toBeNull();
+    expect(view.toastTexts().join(' ')).toContain('no longer available');
+  });
+
+  it('renders a removable placeholder for an inventory attachment whose store entry disappeared', async () => {
+    const view = await mountComposer('zh');
+    const broken: AttachmentEntry = {
+      attId: 'img00002',
+      key: 'blob:img00002',
+      kind: 'image',
+      name: 'gone.png',
+      mediaOrdinal: 1,
+      refCount: 0,
+      uploading: false,
+      fileId: 'f_gone',
+    };
+    view.composer().loadForEdit(
+      '描述这张图',
+      createComposerSnapshot(textToDoc('描述这张图'), [broken], ['img00002']),
+    );
+    await nextTick();
+    view.store.remove('sess-1', 'img00002');
+    await nextTick();
+
+    const placeholder = host.querySelector<HTMLElement>('.media-thumb.is-error[data-media-att-id="img00002"]');
+    expect(placeholder).not.toBeNull();
+    const removeButton = placeholder!.querySelector<HTMLButtonElement>('.media-thumb-rm');
+    expect(removeButton).not.toBeNull();
+
+    pressKey(view.input(), { key: 'Enter' });
+    await nextTick();
+    expect(view.submits).toHaveLength(0);
+
+    removeButton!.click();
+    await nextTick();
+
+    expect(host.querySelector('[data-media-att-id="img00002"]')).toBeNull();
+    expect(view.input().textContent).toBe('描述这张图');
+
+    pressKey(view.input(), { key: 'Enter' });
+    await nextTick();
+    expect(view.submits).toHaveLength(1);
+    expect(view.submits[0]).toMatchObject({ text: '描述这张图', attachments: [] });
   });
 });

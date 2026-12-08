@@ -345,12 +345,37 @@ function attachmentScope(sid = scopeId.value): string {
   return composerSessionScope(sid);
 }
 
-const activeMediaEntries = computed(() =>
+const previewableMediaEntries = computed(() =>
   activeAttachmentEntries.value.filter(
     (entry): entry is AttachmentEntry & { kind: 'image' | 'video' } =>
       (entry.kind === 'image' || entry.kind === 'video') && entry.purpose !== 'browser-screenshot',
   ),
 );
+const activeMediaEntries = computed(() => {
+  void text.value;
+  const byAttId = new Map(attachmentEntries.value.map((entry) => [entry.attId, entry] as const));
+  const linkByAttId = new Map(parseAttachmentLinks(text.value).map((link) => [link.attrs.attId, link.attrs] as const));
+  return attachmentInventoryState.value.orderedIds.flatMap((attId): Array<AttachmentEntry & { kind: 'image' | 'video' }> => {
+    const entry = byAttId.get(attId);
+    if (entry !== undefined) {
+      const { kind } = entry;
+      if ((kind === 'image' || kind === 'video') && entry.purpose !== 'browser-screenshot') return [{ ...entry, kind }];
+      return [];
+    }
+    const attrs = linkByAttId.get(attId);
+    if (attrs !== undefined && attrs.kind !== 'image' && attrs.kind !== 'video') return [];
+    const kind = attrs?.kind === 'video' ? 'video' : 'image';
+    return [{
+      attId,
+      key: `missing:${attId}`,
+      kind,
+      name: attrs?.name ?? (kind === 'video' ? t('composer.attachmentVideo') : t('composer.attachmentImage')),
+      refCount: attachmentInventoryState.value.refCounts.get(attId) ?? 0,
+      uploading: false,
+      error: 'attachment-missing',
+    }];
+  });
+});
 function referenceNameForAttachment(entry: AttachmentEntry): string {
   return attachmentReferenceName(entry, {
     image: t('composer.attachmentImage'),
@@ -378,19 +403,20 @@ function entryPreviewMedia(entry: AttachmentEntry & { kind: 'image' | 'video' })
   };
 }
 const previewMedia = computed<ToolMedia | null>(() => {
-  const entry = activeMediaEntries.value.find((candidate) => candidate.attId === previewAttachmentId.value);
+  const entry = previewableMediaEntries.value.find((candidate) => candidate.attId === previewAttachmentId.value);
   return entry === undefined ? null : entryPreviewMedia(entry);
 });
 const previewImages = computed<ToolMedia[]>(() =>
-  activeMediaEntries.value.filter((entry) => entry.kind === 'image').map(entryPreviewMedia),
+  previewableMediaEntries.value.filter((entry) => entry.kind === 'image').map(entryPreviewMedia),
 );
 const previewIndex = computed(() => {
-  const entries = activeMediaEntries.value.filter((entry) => entry.kind === 'image');
+  const entries = previewableMediaEntries.value.filter((entry) => entry.kind === 'image');
   const index = entries.findIndex((entry) => entry.attId === previewAttachmentId.value);
   return index === -1 ? undefined : index;
 });
 
 function openMediaAttachment(entry: AttachmentEntry, img: HTMLImageElement | null): void {
+  if (!previewableMediaEntries.value.some((candidate) => candidate.attId === entry.attId)) return;
   previewAttachmentId.value = entry.attId;
   previewAttachmentImg.value = img;
 }
@@ -417,6 +443,7 @@ function reorderMediaAttachment(attId: string, to: number): void {
 }
 
 function mentionMediaAttachment(entry: AttachmentEntry): void {
+  if (!previewableMediaEntries.value.some((candidate) => candidate.attId === entry.attId)) return;
   const name = referenceNameForAttachment(entry);
   editor?.insertAttachment({
     attId: entry.attId,
@@ -1715,9 +1742,11 @@ function restoreDraftEntries(entries: AttachmentEntry[]): void {
 
 const pillGate = computed(() => {
   void text.value;
+  const orderedIds = attachmentInventoryState.value.orderedIds;
+  const docOnlyIds = (editor?.getOrderedAttachmentIds() ?? []).filter((attId) => !orderedIds.includes(attId));
   return pillSubmitBlockers(
     activeAttachmentEntries.value,
-    attachmentInventoryState.value.orderedIds,
+    docOnlyIds.length === 0 ? orderedIds : [...orderedIds, ...docOnlyIds],
     { sessionId: sessionId.value },
   );
 });
