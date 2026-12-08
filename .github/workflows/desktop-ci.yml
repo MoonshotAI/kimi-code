@@ -12,6 +12,10 @@ on:
         type: choice
         options: ['1', '2', '4', '6', '8']
         default: '6'
+      mutation:
+        description: Run the Windows mutation pilot instead of the tests.
+        type: boolean
+        default: false
   pull_request:
     paths:
       - '.github/workflows/desktop-ci.yml'
@@ -54,8 +58,38 @@ jobs:
   # 手动触发：在 Windows 上跑单测，不填 tests 时按 shards 分片跑全量，填了就只跑这些文件。E2E 的每晚运行也调用同一个工作流。
   windows-suite:
     name: Windows unit tests
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && !inputs.mutation
     uses: ./.github/workflows/windows-unit-tests.yml
     with:
       tests: ${{ inputs.tests }}
       shards: ${{ inputs.shards }}
+
+  windows-mutation:
+    name: Windows mutation pilot (${{ matrix.group }})
+    if: github.event_name == 'workflow_dispatch' && inputs.mutation
+    runs-on: windows-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [narrow, wide]
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+      - run: node scripts/mutation-diff.mjs --here --ranges scripts/windows-mutation-pilot/${{ matrix.group }}.txt --budget-minutes 210
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: mutation-${{ matrix.group }}
+          path: .tmp/mutation/
+          if-no-files-found: ignore
+          retention-days: 14
+

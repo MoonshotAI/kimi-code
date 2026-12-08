@@ -1,0 +1,10 @@
+packages/agent-core-v2/src/tool/path-access.ts:118
+packages/agent-core-v2/src/agent/permissionPolicy/policies/path-utils.ts:47
+packages/agent-core-v2/src/app/project/projectWorkDir.ts:24
+packages/agent-core-v2/src/human/utils/watch.ts:79-80
+packages/agent-core-v2/src/human/utils/watch.ts:771
+packages/agent-core-v2/src/human/utils/watch.ts:800
+packages/agent-core-v2/src/environment/programPath.ts:15
+packages/agent-core-v2/src/environment/programPath.ts:42-48
+packages/agent-core-v2/src/features/skill/catalog/skillRoots.ts:119-121
+packages/agent-core-v2/src/remote/server/fsHandler.ts:43-47

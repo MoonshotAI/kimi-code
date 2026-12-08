@@ -1,0 +1,4 @@
+packages/agent-core-v2/src/_base/utils/paths.ts:11-27
+packages/core/src/utils/fs.ts:8
+packages/core/src/utils/fs.ts:18
+packages/core/src/utils/fs.ts:62

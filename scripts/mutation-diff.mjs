@@ -45,6 +45,21 @@ export function changedLines(diff) {
   return changes;
 }
 
+export function listedRanges(text) {
+  const changes = new Map();
+  for (const line of text.split(/\r?\n/)) {
+    const entry = line.trim();
+    if (entry === '') continue;
+    const match = /^(.+):(\d+)(?:-(\d+))?$/.exec(entry);
+    if (match === null) throw new Error(`a range must look like path/to/file.ts:12 or path/to/file.ts:12-20, got ${entry}`);
+    const start = Number(match[2]);
+    const end = match[3] === undefined ? start : Number(match[3]);
+    if (end < start) throw new Error(`the range ${entry} ends before it starts`);
+    changes.set(match[1], [...(changes.get(match[1]) ?? []), [start, end]]);
+  }
+  return changes;
+}
+
 function newPathOf(line) {
   const raw = line.slice('+++ '.length).replace(/\t$/, '');
   const path = raw.startsWith('"') ? unquote(raw) : raw;
@@ -94,10 +109,13 @@ export function mutationTargets(changes, exists = path => existsSync(join(root, 
 }
 
 function packageOf(file, exists) {
+  let nearest;
   for (let dir = posix.dirname(file); dir !== '.'; dir = posix.dirname(dir)) {
-    if (exists(`${dir}/package.json`)) return dir;
+    if (!exists(`${dir}/package.json`)) continue;
+    if (VITEST_CONFIGS.some(name => exists(`${dir}/${name}`))) return dir;
+    nearest ??= dir;
   }
-  return undefined;
+  return nearest;
 }
 
 export function strykerConfig(target, reportBase, { vitestRunner, includeStatic = false }) {
@@ -314,6 +332,8 @@ async function main() {
       'dry-run': { type: 'boolean', default: false },
       keep: { type: 'boolean', default: false },
       'budget-minutes': { type: 'string' },
+      ranges: { type: 'string' },
+      here: { type: 'boolean', default: false },
     },
   });
   const budgetMinutes = values['budget-minutes'] === undefined ? undefined : Number(values['budget-minutes']);
@@ -321,12 +341,14 @@ async function main() {
     throw new Error(`--budget-minutes needs a number of minutes between 0 and ${24 * 60}, got ${values['budget-minutes']}`);
   }
   const deadline = budgetMinutes === undefined ? Infinity : Date.now() + budgetMinutes * 60_000;
-  const base = git(['merge-base', values.base, 'HEAD']).trim();
-  const diff = git([
-    '-c', 'core.quotePath=false', 'diff', '--unified=0', '--inter-hunk-context=0', '--no-color', '--no-ext-diff', '--no-textconv',
-    '--src-prefix=a/', '--dst-prefix=b/', '--diff-filter=ACMR', base, 'HEAD',
-  ]);
-  const { packages, skipped } = mutationTargets(changedLines(diff));
+  const base = values.ranges === undefined ? git(['merge-base', values.base, 'HEAD']).trim() : `the ranges in ${values.ranges}`;
+  const changes = values.ranges === undefined
+    ? changedLines(git([
+      '-c', 'core.quotePath=false', 'diff', '--unified=0', '--inter-hunk-context=0', '--no-color', '--no-ext-diff', '--no-textconv',
+      '--src-prefix=a/', '--dst-prefix=b/', '--diff-filter=ACMR', base, 'HEAD',
+    ]))
+    : listedRanges(readFileSync(values.ranges, 'utf8'));
+  const { packages, skipped } = mutationTargets(changes);
   for (const [packageDir, target] of packages) process.stdout.write(`${packageDir}: ${target.mutate.join(' ')}\n`);
   if (values['dry-run']) return 0;
   rmSync(reportsDir, { recursive: true, force: true });
@@ -336,11 +358,12 @@ async function main() {
   let cleanUp = () => {};
   if (packages.size > 0) {
     const holder = mkdtempSync(join(tmpdir(), 'kimi-mutation-'));
-    const checkout = join(holder, 'checkout');
+    const checkout = values.here ? root : join(holder, 'checkout');
     const marker = basename(holder);
     cleanUp = () => {
       killMarkedProcesses(marker);
-      if (values.keep) process.stdout.write(`Kept the mutation checkout at ${checkout}\n`);
+      if (values.here) rmSync(holder, { recursive: true, force: true });
+      else if (values.keep) process.stdout.write(`Kept the mutation checkout at ${checkout}\n`);
       else removeCheckout(holder, checkout);
     };
     const onSignal = signal => {
@@ -349,8 +372,10 @@ async function main() {
     };
     for (const signal of CLEANUP_SIGNALS) process.once(signal, onSignal);
     try {
-      git(['worktree', 'add', '--detach', checkout, 'HEAD']);
-      installDependencies(checkout);
+      if (!values.here) {
+        git(['worktree', 'add', '--detach', checkout, 'HEAD']);
+        installDependencies(checkout);
+      }
       const vitestRunner = createRequire(join(checkout, 'package.json')).resolve('@stryker-mutator/vitest-runner');
       for (const [packageDir, target] of packages) {
         if (Date.now() >= deadline) {
@@ -381,7 +406,7 @@ async function main() {
       }
     }
   }
-  publish(summarize({ base: base.slice(0, 12), results, skipped }));
+  publish(summarize({ base: values.ranges === undefined ? base.slice(0, 12) : base, results, skipped }));
   cleanUp();
   if (failure !== undefined) throw failure;
   return results.some(result => result.error !== undefined) ? 1 : 0;
