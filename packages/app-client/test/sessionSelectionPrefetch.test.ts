@@ -62,7 +62,7 @@ describe('session selection transcript prefetch', () => {
   it('subscribes the conversation before the active session flips', async () => {
     const order: string[] = [];
     const selection = createSessionSelection({
-      modelProvider: { skillsBySession: ref({}), loadSkillsForSession: vi.fn() } as never,
+      modelProvider: { skillsByWorkspace: ref({}), loadSkillsForWorkspace: vi.fn() } as never,
       appendSession: sessionsStore().appendSession,
       setActiveSessionId: (id) => {
         order.push(`activate:${id}`);
@@ -94,7 +94,7 @@ describe('session selection transcript prefetch', () => {
     const setLoading = (value: boolean) => { loading = value; };
     const setActiveSessionId = (id: string | undefined) => sessionsStore().setActiveSessionId(id);
     const selection = createSessionSelection({
-      modelProvider: { skillsBySession: ref({}), loadSkillsForSession: vi.fn() } as never,
+      modelProvider: { skillsByWorkspace: ref({}), loadSkillsForWorkspace: vi.fn() } as never,
       appendSession: sessionsStore().appendSession,
       setActiveSessionId,
       noteSessionWatermark: vi.fn(),
@@ -149,7 +149,7 @@ describe('session selection transcript prefetch', () => {
     vi.spyOn(performance, 'now').mockReturnValue(0);
     vi.stubGlobal('requestAnimationFrame', (callback: () => void) => callback());
     const selection = createSessionSelection({
-      modelProvider: { skillsBySession: ref({}), loadSkillsForSession: vi.fn() } as never,
+      modelProvider: { skillsByWorkspace: ref({}), loadSkillsForWorkspace: vi.fn() } as never,
       appendSession: sessionsStore().appendSession,
       setActiveSessionId: sessionsStore().setActiveSessionId,
       noteSessionWatermark: vi.fn(),

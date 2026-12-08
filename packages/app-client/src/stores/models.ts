@@ -2,9 +2,10 @@
 import { getClientApi, getDeviceApi } from '../client/api';
 import { computed, ref } from 'vue';
 import { defineStore } from 'pinia';
-import type { AppCatalogProvider, AppModel, AppProvider, AppSkill, ReadRequestOptions } from '@moonshot-ai/app-core/api';
+import type { AppCatalogProvider, AppModel, AppProvider, AppSkill, ListWorkspaceSkillsOptions } from '@moonshot-ai/app-core/api';
 import { PROVIDER_PRESETS, safeGetJson, safeSetJson, STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
 import { resolveChatModel } from '../lib/chatGate';
+import { skillScopeKey } from '../lib/skillScope';
 import { clientPinia } from './pinia';
 
 const RECENT_MODELS_STORAGE_KEY = STORAGE_KEYS.recentModels;
@@ -24,12 +25,9 @@ export const useModelsStore = defineStore('kimi.models', () => {
   const recentModelIds = ref<string[]>(loadRecentModelsFromStorage());
   const providers = ref<AppProvider[]>([]);
 
-  const skillsBySession = ref<Record<string, AppSkill[]>>({});
   const skillsByWorkspace = ref<Record<string, AppSkill[]>>({});
-  const skillsFetchedBySession = ref<Record<string, true>>({});
   const skillsFetchedByWorkspace = ref<Record<string, true>>({});
   type SkillsRequest = { signal?: AbortSignal; promise: Promise<boolean> };
-  const skillsFetchInflightSession = new Map<string, SkillsRequest>();
   const skillsFetchInflightWorkspace = new Map<string, SkillsRequest>();
 
   const draftModel = ref<string | null>(null);
@@ -149,31 +147,21 @@ export const useModelsStore = defineStore('kimi.models', () => {
     modelsReady.value = ready;
   }
 
-  function setSkillsForSession(sessionId: string, list: AppSkill[]): void {
-    skillsBySession.value = { ...skillsBySession.value, [sessionId]: list };
-  }
-
-  function setSkillsForWorkspace(workspaceId: string, list: AppSkill[]): void {
-    skillsByWorkspace.value = { ...skillsByWorkspace.value, [workspaceId]: list };
-  }
-
-  function invalidateSkillsForSession(sessionId: string): void {
-    skillsFetchInflightSession.delete(sessionId);
-    const cached = { ...skillsBySession.value };
-    delete cached[sessionId];
-    skillsBySession.value = cached;
-    const fetched = { ...skillsFetchedBySession.value };
-    delete fetched[sessionId];
-    skillsFetchedBySession.value = fetched;
+  function setSkillsForWorkspace(scopeKey: string, list: AppSkill[]): void {
+    skillsByWorkspace.value = { ...skillsByWorkspace.value, [scopeKey]: list };
   }
 
   function invalidateSkillsForWorkspace(workspaceId: string): void {
-    skillsFetchInflightWorkspace.delete(workspaceId);
+    const prefix = `${workspaceId}\0`;
     const cached = { ...skillsByWorkspace.value };
-    delete cached[workspaceId];
-    skillsByWorkspace.value = cached;
     const fetched = { ...skillsFetchedByWorkspace.value };
-    delete fetched[workspaceId];
+    for (const key of new Set([...Object.keys(cached), ...Object.keys(fetched), ...skillsFetchInflightWorkspace.keys()])) {
+      if (key !== workspaceId && !key.startsWith(prefix)) continue;
+      skillsFetchInflightWorkspace.delete(key);
+      delete cached[key];
+      delete fetched[key];
+    }
+    skillsByWorkspace.value = cached;
     skillsFetchedByWorkspace.value = fetched;
   }
 
@@ -194,54 +182,17 @@ export const useModelsStore = defineStore('kimi.models', () => {
     saveRecentModelsToStorage(recentModelIds.value);
   }
 
-  function loadSkillsForSession(sessionId: string, options?: ReadRequestOptions): Promise<boolean> {
+  function loadSkillsForWorkspace(workspaceId: string, options?: ListWorkspaceSkillsOptions): Promise<boolean> {
     if (options?.signal?.aborted) return Promise.resolve(false);
-    const existing = skillsFetchInflightSession.get(sessionId);
+    const key = skillScopeKey(workspaceId, options?.cwd);
+    const existing = skillsFetchInflightWorkspace.get(key);
     if (existing && !existing.signal?.aborted && (!existing.signal || existing.signal === options?.signal)) {
       return existing.promise;
     }
     const request: SkillsRequest = { signal: options?.signal, promise: Promise.resolve(false) };
-    skillsFetchInflightSession.set(sessionId, request);
-    const fetching = { ...skillsFetchedBySession.value };
-    delete fetching[sessionId];
-    skillsFetchedBySession.value = fetching;
-    request.promise = (async (): Promise<boolean> => {
-      let cancelled = false;
-      try {
-        const api = getClientApi();
-        const list = await (options === undefined
-          ? api.listSkills(sessionId)
-          : api.listSkills(sessionId, options));
-        if (request.signal?.aborted || skillsFetchInflightSession.get(sessionId) !== request) {
-          return false;
-        }
-        setSkillsForSession(sessionId, list);
-        return true;
-      } catch (error) {
-        cancelled = error instanceof Error && error.name === 'AbortError';
-        return false;
-      } finally {
-        if (skillsFetchInflightSession.get(sessionId) === request) {
-          skillsFetchInflightSession.delete(sessionId);
-          if (!request.signal?.aborted && !cancelled) {
-            skillsFetchedBySession.value = { ...skillsFetchedBySession.value, [sessionId]: true };
-          }
-        }
-      }
-    })();
-    return request.promise;
-  }
-
-  function loadSkillsForWorkspace(workspaceId: string, options?: ReadRequestOptions): Promise<boolean> {
-    if (options?.signal?.aborted) return Promise.resolve(false);
-    const existing = skillsFetchInflightWorkspace.get(workspaceId);
-    if (existing && !existing.signal?.aborted && (!existing.signal || existing.signal === options?.signal)) {
-      return existing.promise;
-    }
-    const request: SkillsRequest = { signal: options?.signal, promise: Promise.resolve(false) };
-    skillsFetchInflightWorkspace.set(workspaceId, request);
+    skillsFetchInflightWorkspace.set(key, request);
     const fetching = { ...skillsFetchedByWorkspace.value };
-    delete fetching[workspaceId];
+    delete fetching[key];
     skillsFetchedByWorkspace.value = fetching;
     request.promise = (async (): Promise<boolean> => {
       let cancelled = false;
@@ -250,19 +201,19 @@ export const useModelsStore = defineStore('kimi.models', () => {
         const list = await (options === undefined
           ? api.listSkillsForWorkspace(workspaceId)
           : api.listSkillsForWorkspace(workspaceId, options));
-        if (request.signal?.aborted || skillsFetchInflightWorkspace.get(workspaceId) !== request) {
+        if (request.signal?.aborted || skillsFetchInflightWorkspace.get(key) !== request) {
           return false;
         }
-        setSkillsForWorkspace(workspaceId, list);
+        setSkillsForWorkspace(key, list);
         return true;
       } catch (error) {
         cancelled = error instanceof Error && error.name === 'AbortError';
         return false;
       } finally {
-        if (skillsFetchInflightWorkspace.get(workspaceId) === request) {
-          skillsFetchInflightWorkspace.delete(workspaceId);
+        if (skillsFetchInflightWorkspace.get(key) === request) {
+          skillsFetchInflightWorkspace.delete(key);
           if (!request.signal?.aborted && !cancelled) {
-            skillsFetchedByWorkspace.value = { ...skillsFetchedByWorkspace.value, [workspaceId]: true };
+            skillsFetchedByWorkspace.value = { ...skillsFetchedByWorkspace.value, [key]: true };
           }
         }
       }
@@ -290,21 +241,16 @@ export const useModelsStore = defineStore('kimi.models', () => {
     catalogProviders,
     catalogState,
     loadCatalogProviders,
-    skillsBySession,
     skillsByWorkspace,
-    skillsFetchedBySession,
     skillsFetchedByWorkspace,
     setModels,
     setProviders,
     setDraftModel,
     setDefaultModel,
     setModelsReady,
-    setSkillsForSession,
     setSkillsForWorkspace,
-    invalidateSkillsForSession,
     invalidateSkillsForWorkspace,
     noteRecentModel,
-    loadSkillsForSession,
     loadSkillsForWorkspace,
   };
 });

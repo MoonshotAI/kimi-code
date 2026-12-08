@@ -22673,9 +22673,18 @@
     },
     "/api/v1/workspaces/{workspace_id}/skills": {
       "get": {
-        "description": "List the skills available to a workspace (no session required)",
+        "description": "List the skills available to a workspace (no session required). Pass cwd to read skills for a linked worktree directory",
         "operationId": "listWorkspaceSkills",
         "parameters": [
+          {
+            "in": "query",
+            "name": "cwd",
+            "required": false,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
           {
             "in": "path",
             "name": "workspace_id",
@@ -22694,6 +22703,9 @@
                   "oneOf": [
                     {
                       "$ref": "#/components/schemas/GetSessionsSkillsResponseOk"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailedWithDetails"
                     },
                     {
                       "$ref": "#/components/schemas/ErrorWorkspaceNotFound"

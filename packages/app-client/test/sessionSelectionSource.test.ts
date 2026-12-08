@@ -60,7 +60,7 @@ function createWorkspaceState(
   } as never));
 
   const selection = createSessionSelection({
-    modelProvider: { skillsBySession: ref({}), loadSkillsForSession: vi.fn() } as never,
+    modelProvider: { skillsByWorkspace: ref({}), loadSkillsForWorkspace: vi.fn() } as never,
     appendSession: sessionsStore().appendSession,
     setActiveSessionId: sessionsStore().setActiveSessionId,
     noteSessionWatermark: vi.fn(),

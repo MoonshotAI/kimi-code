@@ -512,11 +512,9 @@ async function localityFixture(options: LocalityOptions = {}): Promise<LocalityF
       },
       builtinAgentProfiles: { getDefault: () => ({ renderSystemPrompt: () => 'default profile' }) },
       builtinSkills: { _serviceBrand: undefined, id: 'builtin', priority: 0, load: async () => ({ skills: [] }) },
-      events: {
+      workspaceSkillCatalogs: {
         _serviceBrand: undefined,
-        onDidPublish: () => ({ dispose: () => {} }),
-        publish: () => {},
-        subscribe: () => ({ dispose: () => {} }),
+        acquire: () => { throw new Error('watching is disabled in program locality tests'); },
       },
       userSkills,
       telemetry: noopTelemetryService,

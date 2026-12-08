@@ -1113,7 +1113,7 @@
     "packages/app-client/test/modelThinking.test.ts": 1,
     "packages/app-client/test/panel-registry.test.ts": 1,
     "packages/app-client/test/send-failure.test.ts": 5,
-    "packages/app-client/test/session-observation-integration.test.ts": 6,
+    "packages/app-client/test/session-observation-integration.test.ts": 4,
     "packages/app-client/test/sessionSelectionSource.test.ts": 1,
     "packages/app-client/test/usePlugins.test.ts": 1,
     "packages/app-components/test/videoRailPreview.test.ts": 2,

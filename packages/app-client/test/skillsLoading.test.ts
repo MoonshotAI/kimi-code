@@ -3,15 +3,18 @@ import type { AppSkill, KimiWebApi } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '../src/client/api';
 import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
+import { skillScopeKey } from '../src/lib/skillScope';
 import { modelsStore } from '../src/stores/models';
 
 function setup() {
-  const listSkills = vi.fn<(sessionId: string) => Promise<AppSkill[]>>();
-  const listSkillsForWorkspace = vi.fn<(workspaceId: string) => Promise<AppSkill[]>>();
-  const api = { listSkills, listSkillsForWorkspace } as unknown as KimiWebApi;
+  const listSkillsForWorkspace = vi.fn<(workspaceId: string, options?: { cwd?: string }) => Promise<AppSkill[]>>();
+  const api = { listSkillsForWorkspace } as unknown as KimiWebApi;
   initClientApi(createFakeKimiWebApi(api as never));
   setKimiClientDeps({ t: (key) => key });
-  return { listSkills, listSkillsForWorkspace, store: modelsStore() };
+  const store = modelsStore();
+  store.skillsByWorkspace = {};
+  store.skillsFetchedByWorkspace = {};
+  return { listSkillsForWorkspace, store };
 }
 
 afterEach(() => {
@@ -29,18 +32,14 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-describe.each(['session', 'workspace'] as const)('models store — %s skills cancellation', (scope) => {
+describe('models store — workspace skills cancellation', () => {
   function setupScope() {
-    const { store, listSkills, listSkillsForWorkspace } = setup();
-    store.skillsBySession = {};
-    store.skillsByWorkspace = {};
-    store.skillsFetchedBySession = {};
-    store.skillsFetchedByWorkspace = {};
+    const { store, listSkillsForWorkspace } = setup();
     return {
-      list: scope === 'session' ? listSkills : listSkillsForWorkspace,
-      load: scope === 'session' ? store.loadSkillsForSession : store.loadSkillsForWorkspace,
-      skills: () => scope === 'session' ? store.skillsBySession : store.skillsByWorkspace,
-      fetched: () => scope === 'session' ? store.skillsFetchedBySession : store.skillsFetchedByWorkspace,
+      list: listSkillsForWorkspace,
+      load: store.loadSkillsForWorkspace,
+      skills: () => store.skillsByWorkspace,
+      fetched: () => store.skillsFetchedByWorkspace,
     };
   }
 
@@ -161,58 +160,65 @@ describe.each(['session', 'workspace'] as const)('models store — %s skills can
 });
 
 describe('models store — skills loading', () => {
-  it('dedupes overlapping fetches for the same session scope', async () => {
-    const { listSkills, store } = setup();
+  it('dedupes overlapping fetches for the same workspace scope and refetches after resolve', async () => {
+    const { listSkillsForWorkspace, store } = setup();
     let resolveFirst!: (list: AppSkill[]) => void;
-    listSkills.mockImplementationOnce(
+    listSkillsForWorkspace.mockImplementationOnce(
       () => new Promise<AppSkill[]>((resolve) => { resolveFirst = resolve; }),
     );
-    listSkills.mockResolvedValue([{ name: 's1', description: '', source: 'project' } as AppSkill]);
+    listSkillsForWorkspace.mockResolvedValue([{ name: 's1', description: '', source: 'project' } as AppSkill]);
 
-    const first = store.loadSkillsForSession('sess-1');
-    const duplicate = store.loadSkillsForSession('sess-1');
-    expect(listSkills).toHaveBeenCalledTimes(1);
-    expect(store.skillsFetchedBySession['sess-1']).toBeUndefined();
+    const first = store.loadSkillsForWorkspace('ws-1');
+    const duplicate = store.loadSkillsForWorkspace('ws-1');
+    expect(listSkillsForWorkspace).toHaveBeenCalledTimes(1);
+    expect(store.skillsFetchedByWorkspace['ws-1']).toBeUndefined();
 
     resolveFirst([{ name: 's0', description: '', source: 'project' } as AppSkill]);
     await Promise.all([first, duplicate]);
-    expect(store.skillsBySession['sess-1']?.map((s) => s.name)).toEqual(['s0']);
-    expect(store.skillsFetchedBySession['sess-1']).toBe(true);
+    expect(store.skillsByWorkspace['ws-1']?.map((s) => s.name)).toEqual(['s0']);
+    expect(store.skillsFetchedByWorkspace['ws-1']).toBe(true);
 
-    await store.loadSkillsForSession('sess-1');
-    expect(listSkills).toHaveBeenCalledTimes(2);
-    expect(store.skillsBySession['sess-1']?.map((s) => s.name)).toEqual(['s1']);
+    await store.loadSkillsForWorkspace('ws-1');
+    expect(listSkillsForWorkspace).toHaveBeenCalledTimes(2);
+    expect(store.skillsByWorkspace['ws-1']?.map((s) => s.name)).toEqual(['s1']);
   });
 
   it('marks a failed fetch finished but keeps the data key absent (retry on next switch)', async () => {
-    const { listSkills, store } = setup();
-    listSkills.mockRejectedValueOnce(new Error('daemon without /skills'));
-    await store.loadSkillsForSession('sess-x');
-    expect(store.skillsFetchedBySession['sess-x']).toBe(true);
-    expect(Object.prototype.hasOwnProperty.call(store.skillsBySession, 'sess-x')).toBe(false);
-  });
-
-  it('dedupes overlapping fetches for the same workspace scope', async () => {
     const { listSkillsForWorkspace, store } = setup();
-    listSkillsForWorkspace.mockResolvedValue([]);
-    await Promise.all([
-      store.loadSkillsForWorkspace('ws-1'),
-      store.loadSkillsForWorkspace('ws-1'),
-    ]);
-    expect(listSkillsForWorkspace).toHaveBeenCalledTimes(1);
-    expect(store.skillsFetchedByWorkspace['ws-1']).toBe(true);
+    listSkillsForWorkspace.mockRejectedValueOnce(new Error('daemon without /skills'));
+    await store.loadSkillsForWorkspace('ws-x');
+    expect(store.skillsFetchedByWorkspace['ws-x']).toBe(true);
+    expect(Object.prototype.hasOwnProperty.call(store.skillsByWorkspace, 'ws-x')).toBe(false);
   });
 
   it('keeps the cached list when a refresh fails', async () => {
-    const { listSkills, store } = setup();
-    store.setSkillsForSession('sess-1', [
+    const { listSkillsForWorkspace, store } = setup();
+    store.setSkillsForWorkspace('ws-1', [
       { name: 'old', description: '', source: 'user' } as AppSkill,
     ]);
-    listSkills.mockRejectedValueOnce(new Error('daemon unreachable'));
+    listSkillsForWorkspace.mockRejectedValueOnce(new Error('daemon unreachable'));
 
-    await store.loadSkillsForSession('sess-1');
-    expect(listSkills).toHaveBeenCalledWith('sess-1');
-    expect(store.skillsBySession['sess-1']?.map((s) => s.name)).toEqual(['old']);
-    expect(store.skillsFetchedBySession['sess-1']).toBe(true);
+    await store.loadSkillsForWorkspace('ws-1');
+    expect(listSkillsForWorkspace).toHaveBeenCalledWith('ws-1');
+    expect(store.skillsByWorkspace['ws-1']?.map((s) => s.name)).toEqual(['old']);
+    expect(store.skillsFetchedByWorkspace['ws-1']).toBe(true);
+  });
+
+  it('caches worktree scopes separately and invalidates them with their workspace', async () => {
+    const { listSkillsForWorkspace, store } = setup();
+    listSkillsForWorkspace.mockResolvedValue([{ name: 'root-skill' } as AppSkill]);
+    const worktreeKey = skillScopeKey('ws-1', '/worktree');
+
+    await store.loadSkillsForWorkspace('ws-1');
+    await store.loadSkillsForWorkspace('ws-1', { cwd: '/worktree' });
+
+    expect(listSkillsForWorkspace).toHaveBeenNthCalledWith(2, 'ws-1', { cwd: '/worktree' });
+    expect(store.skillsFetchedByWorkspace['ws-1']).toBe(true);
+    expect(store.skillsFetchedByWorkspace[worktreeKey]).toBe(true);
+
+    store.invalidateSkillsForWorkspace('ws-1');
+    expect(store.skillsFetchedByWorkspace['ws-1']).toBeUndefined();
+    expect(store.skillsFetchedByWorkspace[worktreeKey]).toBeUndefined();
+    expect(store.skillsByWorkspace[worktreeKey]).toBeUndefined();
   });
 });

@@ -134,7 +134,7 @@
     "packages/app-client/test/prompt-store.test.ts": 1,
     "packages/app-client/test/session-actions.test.ts": 1,
     "packages/app-client/test/session-list-store.test.ts": 3,
-    "packages/app-client/test/session-observation-integration.test.ts": 20,
+    "packages/app-client/test/session-observation-integration.test.ts": 18,
     "packages/app-client/test/session-work-reconnect.test.ts": 9,
     "packages/app-client/test/sessionListDelete.test.ts": 4,
     "packages/app-client/test/sessionRowRefresh.test.ts": 1,

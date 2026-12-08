@@ -77,6 +77,7 @@ import type {
   PromptSubmitResult,
   PromptPredictionCancelReason,
   QuestionResponse,
+  ListWorkspaceSkillsOptions,
   ReadRequestOptions,
   RemoteControlStatus,
   TurnFileHistoryChange,
@@ -1128,11 +1129,12 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return this.toAppSkills(data.skills);
   }
 
-  async listSkillsForWorkspace(workspaceId: string, options?: ReadRequestOptions): Promise<AppSkill[]> {
+  async listSkillsForWorkspace(workspaceId: string, options?: ListWorkspaceSkillsOptions): Promise<AppSkill[]> {
+    const { cwd, ...requestOptions } = options ?? {};
     const data = await this.http.get<{ skills: WireSkillDescriptor[] }>(
       `/workspaces/${encodeURIComponent(workspaceId)}/skills`,
-      undefined,
-      { ...options, background: options?.background ?? true },
+      cwd === undefined ? undefined : { cwd },
+      { ...requestOptions, background: requestOptions.background ?? true },
     );
     return this.toAppSkills(data.skills);
   }

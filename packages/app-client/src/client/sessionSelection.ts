@@ -1,6 +1,6 @@
 import { getClientApi } from './api';
 import type { AppSession, ReadRequestOptions } from '@moonshot-ai/app-core/api';
-import { sessionReadScope } from './observationScope';
+import { sessionReadScope, workspaceReadScope } from './observationScope';
 import { isDaemonApiError } from '@moonshot-ai/app-core/api';
 import type { SessionUrlMode } from '@moonshot-ai/app-core/lib';
 import { isWorktreeSession } from '@moonshot-ai/app-core/lib';
@@ -16,6 +16,7 @@ import { useWarningActions } from '../composables/useWarningActions';
 import { useWorkspaceFiles } from '../composables/useWorkspaceFiles';
 import { warningsStore } from '../stores/warnings';
 import { workspacesStore } from '../stores/workspaces';
+import { sessionSkillCwd, skillScopeKey } from '../lib/skillScope';
 import type { UseModelProviderState } from './useModelProviderState';
 import type { SessionCreatedSource } from '../contracts';
 
@@ -47,8 +48,20 @@ export function createSessionSelection(deps: SessionSelectionDeps) {
     void refreshSessionInfo(sessionId, options);
     if (opts?.skipStatus === true) deps.markSessionStatusSettled(sessionId);
     refreshSessionWarnings(sessionId, options);
-    if (!Object.prototype.hasOwnProperty.call(deps.modelProvider.skillsBySession.value, sessionId)) {
-      void deps.modelProvider.loadSkillsForSession(sessionId, options);
+    const session = sessionsStore().sessions.find((candidate) => candidate.id === sessionId);
+    const workspaceId = session === undefined ? undefined : workspacesStore().workspaceIdForSession(session);
+    const cwd = sessionSkillCwd(session);
+    if (
+      workspaceId &&
+      !Object.prototype.hasOwnProperty.call(deps.modelProvider.skillsByWorkspace.value, skillScopeKey(workspaceId, cwd))
+    ) {
+      const skillScopeOptions = workspaceReadScope.isActive(workspaceId)
+        ? workspaceReadScope.options(workspaceId)
+        : { background: true };
+      void deps.modelProvider.loadSkillsForWorkspace(workspaceId, {
+        ...skillScopeOptions,
+        ...(cwd !== undefined ? { cwd } : {}),
+      });
     }
   }
 

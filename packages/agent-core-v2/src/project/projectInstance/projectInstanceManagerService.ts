@@ -21,6 +21,7 @@ import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { IBuiltinSkillSource } from '#/features/skill/catalog/builtinSkillSource';
 import { IBusinessSystemPromptService } from '#/app/businessSystemPrompt/businessSystemPrompt';
 import { IUserFileSkillSource } from '#/features/skill/catalog/userFileSkillSource';
+import { IWorkspaceSkillCatalogs } from '#/features/skill/project/workspaceSkillCatalogService';
 import { IAppStateService } from '#/app/state/appState';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { LifecycleScope } from '#/app/scopes';
@@ -79,6 +80,7 @@ export class ProjectInstanceManager implements IProjectInstanceManager {
     @IBuiltinAgentProfileLoader private readonly builtinAgentProfiles: IBuiltinAgentProfileLoader,
     @IBuiltinSkillSource private readonly builtinSkills: IBuiltinSkillSource,
     @IUserFileSkillSource private readonly userSkills: IUserFileSkillSource,
+    @IWorkspaceSkillCatalogs private readonly workspaceSkillCatalogs: IWorkspaceSkillCatalogs,
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IFlagService private readonly flags: IFlagService,
     @IAppendLogStore private readonly appendLogStore: IAppendLogStore,
@@ -258,7 +260,7 @@ export class ProjectInstanceManager implements IProjectInstanceManager {
         appState: this.appState,
         bootstrap: this.bootstrap,
         config: this.config,
-        events: this.event,
+        workspaceSkillCatalogs: this.workspaceSkillCatalogs,
         git: this.git,
         identity: this.identity,
         log: this.log,

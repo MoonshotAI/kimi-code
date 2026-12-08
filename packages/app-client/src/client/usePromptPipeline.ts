@@ -46,6 +46,7 @@ import { sessionRuntimeStore } from '../stores/sessionRuntime';
 import { sessionsStore } from '../stores/sessions';
 import { warningsStore } from '../stores/warnings';
 import { workspacesStore } from '../stores/workspaces';
+import { sessionSkillCwd, skillScopeKey } from '../lib/skillScope';
 import { useWarningActions } from '../composables/useWarningActions';
 import type { UseModelProviderState, PersistSessionProfilePatch } from './useModelProviderState';
 import type { UseSideChat, SideChatTarget } from './useSideChat';
@@ -895,7 +896,12 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     const merged = parts.join('\n\n');
     const mergedSkills: PromptSkillActivation[] = [];
     const seenSkills = new Set<string>();
-    const availableSkills = modelsStore().skillsBySession[sid] ?? [];
+    const activeSession = sessionsStore().sessions.find((candidate) => candidate.id === sid);
+    const availableSkills = activeSession === undefined
+      ? []
+      : (modelsStore().skillsByWorkspace[
+          skillScopeKey(workspacesStore().workspaceIdForSession(activeSession), sessionSkillCwd(activeSession))
+        ] ?? []);
     const mergeSkills = (entries: readonly PromptSkillActivation[]): void => {
       for (const skill of entries) {
         const normalized = { ...skill, path: skill.path ?? defaultSkillPath(availableSkills, skill.name) };

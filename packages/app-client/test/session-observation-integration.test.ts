@@ -415,7 +415,7 @@ it('cascades cleanup when an SSH host is removed and restores sessions when re-a
   workspacesStore().trustLoadingByWorkspaceId = { 'remote-ws': true };
   h.sessionsStore().setSessions([...h.sessionsStore().sessions, remoteSession]);
   sessionListStore().doneSessions = [remoteDone];
-  h.modelsStore().setSkillsForSession('s-remote', [{ name: 'old-skill', description: '', source: 'project' } as never]);
+  h.modelsStore().setSkillsForWorkspace('remote-ws', [{ name: 'old-skill', description: '', source: 'project' } as never]);
   h.sessionsStore().setActiveSessionId('s-remote');
 
   let resolveStalePage!: (value: { items: AppSession[]; hasMore: boolean }) => void;
@@ -432,7 +432,7 @@ it('cascades cleanup when an SSH host is removed and restores sessions when re-a
   expect(workspacesStore().trustLoadingByWorkspaceId['remote-ws']).toBe(false);
   expect(h.sessionsStore().sessions.some((s) => s.id === 's-remote')).toBe(false);
   expect(sessionListStore().doneSessions).toEqual([]);
-  expect(h.modelsStore().skillsBySession['s-remote']).toBeUndefined();
+  expect(h.modelsStore().skillsByWorkspace['remote-ws']).toBeUndefined();
 
   resolveStalePage({ items: [remoteSession], hasMore: false });
   await expect(stalePage).resolves.toBe(false);
@@ -460,17 +460,18 @@ it('cascades cleanup when an SSH host is removed and restores sessions when re-a
 
 it.each(['revisit', 'stay-offscreen'] as const)('owns background turn-end sidecars through %s without stale writes', async (action) => {
   const h = await setup();
-  h.api.listSkills.mockRejectedValueOnce(new Error('initial skills unavailable'));
+  h.api.listSkillsForWorkspace.mockRejectedValue(new Error('initial skills unavailable'));
   await h.client.selectSession('a');
   await vi.waitFor(() => expect(h.client.sessionLoading.value).toBe(false));
   await h.client.selectSession('b');
+  h.api.listSkillsForWorkspace.mockResolvedValue([]);
   h.goal('a', { ...goalDefaults, objective: 'initial', status: 'active', turnsUsed: 0, wallClockMs: 0 });
   await h.turn('running');
   const oldGit = deferred<unknown>();
   const oldSkills = deferred<AppSkill[]>();
   const oldWarnings = deferred<unknown[]>();
   h.api.getGitStatus.mockReturnValueOnce(oldGit.promise);
-  h.api.listSkills.mockReturnValueOnce(oldSkills.promise);
+  h.api.listSkillsForWorkspace.mockReturnValueOnce(oldSkills.promise);
   h.api.getSessionWarnings.mockReturnValueOnce(oldWarnings.promise);
   await h.turn('completed');
   const backgroundOptions = h.api.getSessionWarnings.mock.calls.at(-1)![1] as ReadRequestOptions;
@@ -478,22 +479,19 @@ it.each(['revisit', 'stay-offscreen'] as const)('owns background turn-end sideca
   expect(backgroundOptions.signal).toBe(h.scopes.sessionReadScope.offscreenOptions('a').signal);
   expect(backgroundOptions.signal?.aborted).toBe(false);
   expect(h.api.getGitStatus).toHaveBeenLastCalledWith('a', undefined, backgroundOptions);
-  expect(h.api.listSkills).toHaveBeenLastCalledWith('a', backgroundOptions);
+  const skillOptions = h.api.listSkillsForWorkspace.mock.calls.at(-1)![1] as ReadRequestOptions;
+  expect(skillOptions.signal).toBe(h.scopes.workspaceReadScope.options('ws1').signal);
 
+  const freshGit = { available: true, branch: 'fresh', entries: [], pullRequest: null };
+  h.api.getGitStatus.mockResolvedValue(freshGit);
+  h.api.getSessionWarnings.mockResolvedValue([{ code: 'current', message: 'current', severity: 'warning' }]);
   await h.client.selectSession('c');
   expect(backgroundOptions.signal?.aborted).toBe(false);
-  const freshGit = { available: true, branch: 'fresh', entries: [], pullRequest: null };
-  const freshSkills = [{ name: 'current' } as AppSkill];
-  h.api.getGitStatus.mockResolvedValue(freshGit);
-  h.api.listSkills.mockResolvedValue(freshSkills);
-  h.api.getSessionWarnings.mockResolvedValue([{ code: 'current', message: 'current', severity: 'warning' }]);
+  expect(skillOptions.signal?.aborted).toBe(false);
   if (action === 'revisit') {
     await h.client.selectSession('a');
     expect(backgroundOptions.signal?.aborted).toBe(true);
-    const currentOptions = h.api.listSkills.mock.calls.at(-1)![1] as ReadRequestOptions;
-    expect(currentOptions.signal).toBe(h.scopes.sessionReadScope.options('a').signal);
-    expect(currentOptions.signal).not.toBe(backgroundOptions.signal);
-    expect(currentOptions.signal?.aborted).toBe(false);
+    expect(skillOptions.signal?.aborted).toBe(false);
     await vi.waitFor(() => expect(h.filesStore().gitStatusBySession.a).toEqual(freshGit));
   }
   const backgroundGit = { available: true, branch: 'background', entries: [], pullRequest: null };
@@ -502,9 +500,8 @@ it.each(['revisit', 'stay-offscreen'] as const)('owns background turn-end sideca
   oldSkills.resolve(backgroundSkills);
   oldWarnings.resolve([{ code: 'background', message: 'background', severity: 'warning' }]);
   await Promise.all([oldGit.promise, oldSkills.promise, oldWarnings.promise]);
-  await new Promise(resolve => setTimeout(resolve, 0));
+  await vi.waitFor(() => expect(h.modelsStore().skillsByWorkspace.ws1).toEqual(backgroundSkills));
   expect(h.filesStore().gitStatusBySession.a).toEqual(action === 'revisit' ? freshGit : backgroundGit);
-  expect(h.modelsStore().skillsBySession.a).toEqual(action === 'revisit' ? freshSkills : backgroundSkills);
   expect(h.warningsStore().warnings.map(w => typeof w === 'string' ? w : w.title)).toContain(`warnings.noteLabel: ${action === 'revisit' ? 'current' : 'background'}`);
   if (action === 'revisit') expect(h.warningsStore().warnings.map(w => typeof w === 'string' ? w : w.title)).not.toContain('warnings.noteLabel: background');
 });
@@ -1077,12 +1074,10 @@ it('refreshes workspace and active session skills with scoped reads when source 
 
   await vi.waitFor(() => {
     expect(h.api.listSkillsForWorkspace).toHaveBeenCalledWith('ws1', expect.anything());
-    expect(h.api.listSkills).toHaveBeenCalledWith('a', expect.anything());
   });
   const workspaceOptions = h.api.listSkillsForWorkspace.mock.calls.at(-1)![1] as ReadRequestOptions;
-  const sessionOptions = h.api.listSkills.mock.calls.at(-1)![1] as ReadRequestOptions;
   expect(workspaceOptions.signal).toBe(h.scopes.workspaceReadScope.options('ws1').signal);
-  expect(sessionOptions.signal).toBe(h.scopes.sessionReadScope.options('a').signal);
+  expect(h.api.listSkills).not.toHaveBeenCalled();
 
   h.client.selectWorkspace('ws2');
   await vi.waitFor(() => expect(workspaceOptions.signal?.aborted).toBe(true));
@@ -1105,13 +1100,12 @@ it('refreshes skills once when a local save responds before its workspace event'
   ).resolves.toBe(true);
   await vi.waitFor(() => {
     expect(h.api.listSkillsForWorkspace).toHaveBeenCalledTimes(1);
-    expect(h.api.listSkills).toHaveBeenCalledTimes(1);
   });
   h.event('a', { type: 'workspaceUpdated', workspace: updated });
   await new Promise((resolve) => setTimeout(resolve, 20));
 
   expect(h.api.listSkillsForWorkspace).toHaveBeenCalledTimes(1);
-  expect(h.api.listSkills).toHaveBeenCalledTimes(1);
+  expect(h.api.listSkills).not.toHaveBeenCalled();
 });
 
 it('refreshes skills once when a workspace event precedes a local primary response', async () => {
@@ -1136,14 +1130,13 @@ it('refreshes skills once when a workspace event precedes a local primary respon
   h.event('a', { type: 'workspaceUpdated', workspace: updated });
   await vi.waitFor(() => {
     expect(h.api.listSkillsForWorkspace).toHaveBeenCalledTimes(1);
-    expect(h.api.listSkills).toHaveBeenCalledTimes(1);
   });
   response.resolve(updated);
   await expect(saving).resolves.toBe(true);
   await new Promise((resolve) => setTimeout(resolve, 20));
 
   expect(h.api.listSkillsForWorkspace).toHaveBeenCalledTimes(1);
-  expect(h.api.listSkills).toHaveBeenCalledTimes(1);
+  expect(h.api.listSkills).not.toHaveBeenCalled();
 });
 
 it('reloads stale workspace and session skills when revisiting a background workspace', async () => {
@@ -1157,11 +1150,9 @@ it('reloads stale workspace and session skills when revisiting a background work
   await h.client.selectSession('a');
   await vi.waitFor(() => expect(h.client.sessionLoading.value).toBe(false));
   await h.modelsStore().loadSkillsForWorkspace('ws1');
-  await h.modelsStore().loadSkillsForSession('a');
   h.client.selectWorkspace('ws2');
   await vi.waitFor(() => expect(h.client.activeWorkspaceId.value).toBe('ws2'));
   h.api.listSkillsForWorkspace.mockClear();
-  h.api.listSkills.mockClear();
 
   h.event('a', {
     type: 'workspaceUpdated',
@@ -1175,13 +1166,11 @@ it('reloads stale workspace and session skills when revisiting a background work
   });
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(h.api.listSkillsForWorkspace).not.toHaveBeenCalledWith('ws1', expect.anything());
-  expect(h.api.listSkills).not.toHaveBeenCalledWith('a', expect.anything());
 
   h.client.selectWorkspace('ws1');
   await h.client.selectSession('a');
   await vi.waitFor(() => {
     expect(h.api.listSkillsForWorkspace).toHaveBeenCalledWith('ws1', expect.anything());
-    expect(h.api.listSkills).toHaveBeenCalledWith('a', expect.anything());
   });
 });
 
@@ -1223,16 +1212,16 @@ it('retries stale workspace skills after a roots refresh is cancelled by a works
   });
 });
 
-it('retries stale session skills after a roots refresh is cancelled by a session switch', async () => {
+it('shares in-flight workspace skills across sessions in the same workspace after roots change', async () => {
   const h = await setup();
   const { workspacesStore } = await import('../src/stores/workspaces');
   workspacesStore().trustByWorkspaceId = { ws1: true };
   await h.client.selectSession('a');
   await vi.waitFor(() => expect(h.client.sessionLoading.value).toBe(false));
-  await h.modelsStore().loadSkillsForSession('a');
-  h.api.listSkills.mockClear();
-  const sessionRequest = deferred<AppSkill[]>();
-  h.api.listSkills.mockReturnValueOnce(sessionRequest.promise);
+  await h.modelsStore().loadSkillsForWorkspace('ws1');
+  h.api.listSkillsForWorkspace.mockClear();
+  const workspaceRequest = deferred<AppSkill[]>();
+  h.api.listSkillsForWorkspace.mockReturnValueOnce(workspaceRequest.promise);
 
   h.event('a', {
     type: 'workspaceUpdated',
@@ -1241,21 +1230,21 @@ it('retries stale session skills after a roots refresh is cancelled by a session
       root: '/workspace',
       name: 'workspace',
       sessionCount: 3,
-      additionalDirs: ['/session-cancelled'],
+      additionalDirs: ['/shared'],
     },
   });
-  await vi.waitFor(() => expect(h.api.listSkills).toHaveBeenCalledTimes(1));
-  const cancelledOptions = h.api.listSkills.mock.calls[0]![1] as ReadRequestOptions;
+  await vi.waitFor(() => expect(h.api.listSkillsForWorkspace).toHaveBeenCalledTimes(1));
+  const inflightOptions = h.api.listSkillsForWorkspace.mock.calls[0]![1] as ReadRequestOptions;
   await h.client.selectSession('b');
-  await vi.waitFor(() => expect(cancelledOptions.signal?.aborted).toBe(true));
-  sessionRequest.resolve([]);
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  h.api.listSkills.mockClear();
+  expect(inflightOptions.signal?.aborted).toBe(false);
+  expect(h.api.listSkillsForWorkspace).toHaveBeenCalledTimes(1);
 
-  await h.client.selectSession('a');
+  workspaceRequest.resolve([{ name: 'shared-skill' } as AppSkill]);
   await vi.waitFor(() => {
-    expect(h.api.listSkills).toHaveBeenCalledWith('a', expect.anything());
+    expect(h.modelsStore().skillsByWorkspace.ws1?.map((skill) => skill.name)).toEqual(['shared-skill']);
   });
+  await h.client.selectSession('a');
+  expect(h.client.skills.value.map((skill) => skill.name)).toEqual(['shared-skill']);
 });
 
 it('does not reuse stale in-flight skills requests after roots change', async () => {
@@ -1265,20 +1254,12 @@ it('does not reuse stale in-flight skills requests after roots change', async ()
   await h.client.selectSession('a');
   await vi.waitFor(() => expect(h.client.sessionLoading.value).toBe(false));
   await h.modelsStore().loadSkillsForWorkspace('ws1');
-  await h.modelsStore().loadSkillsForSession('a');
   h.api.listSkillsForWorkspace.mockClear();
-  h.api.listSkills.mockClear();
   const oldWorkspaceRequest = deferred<AppSkill[]>();
-  const oldSessionRequest = deferred<AppSkill[]>();
   h.api.listSkillsForWorkspace.mockReturnValueOnce(oldWorkspaceRequest.promise);
-  h.api.listSkills.mockReturnValueOnce(oldSessionRequest.promise);
   const oldWorkspaceLoad = h.modelsStore().loadSkillsForWorkspace(
     'ws1',
     h.scopes.workspaceReadScope.options('ws1'),
-  );
-  const oldSessionLoad = h.modelsStore().loadSkillsForSession(
-    'a',
-    h.scopes.sessionReadScope.options('a'),
   );
 
   h.event('a', {
@@ -1292,17 +1273,12 @@ it('does not reuse stale in-flight skills requests after roots change', async ()
     },
   });
   oldWorkspaceRequest.resolve([{ name: 'stale-workspace' } as AppSkill]);
-  oldSessionRequest.resolve([{ name: 'stale-session' } as AppSkill]);
-  await Promise.all([oldWorkspaceLoad, oldSessionLoad]);
+  await oldWorkspaceLoad;
   await new Promise((resolve) => setTimeout(resolve, 20));
 
   expect(h.api.listSkillsForWorkspace).toHaveBeenCalledTimes(2);
-  expect(h.api.listSkills).toHaveBeenCalledTimes(2);
   expect(h.modelsStore().skillsByWorkspace.ws1?.map((skill) => skill.name)).not.toContain(
     'stale-workspace',
-  );
-  expect(h.modelsStore().skillsBySession.a?.map((skill) => skill.name)).not.toContain(
-    'stale-session',
   );
 });
 
@@ -1313,7 +1289,6 @@ it('retries failed skills refreshes for the same roots and dedupes after success
   await h.client.selectSession('a');
   await vi.waitFor(() => expect(h.client.sessionLoading.value).toBe(false));
   h.api.listSkillsForWorkspace.mockClear();
-  h.api.listSkills.mockClear();
   const updated = {
     id: 'ws1',
     root: '/workspace',
@@ -1322,38 +1297,32 @@ it('retries failed skills refreshes for the same roots and dedupes after success
     additionalDirs: ['/retry'],
   };
   h.api.listSkillsForWorkspace.mockRejectedValueOnce(new Error('workspace unavailable'));
-  h.api.listSkills.mockRejectedValueOnce(new Error('session unavailable'));
 
   h.event('a', { type: 'workspaceUpdated', workspace: updated });
   await vi.waitFor(() => {
     expect(h.api.listSkillsForWorkspace).toHaveBeenCalledTimes(1);
-    expect(h.api.listSkills).toHaveBeenCalledTimes(1);
   });
   await new Promise((resolve) => setTimeout(resolve, 20));
 
   h.event('a', { type: 'workspaceUpdated', workspace: updated });
   await vi.waitFor(() => {
     expect(h.api.listSkillsForWorkspace).toHaveBeenCalledTimes(2);
-    expect(h.api.listSkills).toHaveBeenCalledTimes(2);
   });
   expect(Object.prototype.hasOwnProperty.call(h.modelsStore().skillsByWorkspace, 'ws1')).toBe(true);
-  expect(Object.prototype.hasOwnProperty.call(h.modelsStore().skillsBySession, 'a')).toBe(true);
 
   h.event('a', { type: 'workspaceUpdated', workspace: updated });
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(h.api.listSkillsForWorkspace).toHaveBeenCalledTimes(2);
-  expect(h.api.listSkills).toHaveBeenCalledTimes(2);
 });
 
-it('refreshes the active session after trusting a workspace with invalidated roots', async () => {
+it('refreshes the active workspace after trusting it with invalidated roots', async () => {
   const h = await setup();
   const { workspacesStore } = await import('../src/stores/workspaces');
   workspacesStore().trustByWorkspaceId = { ws1: false };
   await h.client.selectSession('a');
   await vi.waitFor(() => expect(h.client.sessionLoading.value).toBe(false));
-  await h.modelsStore().loadSkillsForSession('a');
+  await h.modelsStore().loadSkillsForWorkspace('ws1');
   h.api.listSkillsForWorkspace.mockClear();
-  h.api.listSkills.mockClear();
   const updated = {
     id: 'ws1',
     root: '/workspace',
@@ -1364,13 +1333,11 @@ it('refreshes the active session after trusting a workspace with invalidated roo
   h.event('a', { type: 'workspaceUpdated', workspace: updated });
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(h.api.listSkillsForWorkspace).not.toHaveBeenCalled();
-  expect(h.api.listSkills).not.toHaveBeenCalled();
 
   await h.client.trustWorkspace('ws1');
 
   await vi.waitFor(() => {
     expect(h.api.listSkillsForWorkspace).toHaveBeenCalledWith('ws1');
-    expect(h.api.listSkills).toHaveBeenCalledWith('a', expect.anything());
   });
 });
 

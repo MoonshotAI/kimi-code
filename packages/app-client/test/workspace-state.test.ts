@@ -1212,8 +1212,8 @@ describe('useWorkspaceState — startSessionAndActivateSkill', () => {
       ...createDeps(),
       modelProvider: {
         draftModel: ref(null),
-        skillsBySession: ref({}),
-        loadSkillsForSession: vi.fn(),
+        skillsByWorkspace: ref({}),
+        loadSkillsForWorkspace: vi.fn(),
         activateSkill,
         resolveThinkingForPrompt: () => undefined,
       } as unknown as WorkspaceRigDeps['modelProvider'],
@@ -1508,8 +1508,8 @@ describe('useWorkspaceState — createGoal from an empty composer', () => {
       ...createDeps(),
       modelProvider: {
         draftModel: ref(null),
-        skillsBySession: ref({}),
-        loadSkillsForSession: vi.fn(),
+        skillsByWorkspace: ref({}),
+        loadSkillsForWorkspace: vi.fn(),
         resolveThinkingForPrompt: () => undefined,
       } as unknown as WorkspaceRigDeps['modelProvider'],
     } as unknown as WorkspaceRigDeps;
@@ -1734,8 +1734,8 @@ describe('useWorkspaceState — startSessionAndOpenSideChat', () => {
       sideChat: { openSideChatOn } as unknown as WorkspaceRigDeps['sideChat'],
       modelProvider: {
         draftModel: ref(null),
-        skillsBySession: ref({}),
-        loadSkillsForSession: vi.fn(),
+        skillsByWorkspace: ref({}),
+        loadSkillsForWorkspace: vi.fn(),
         resolveThinkingForPrompt: () => undefined,
       } as unknown as WorkspaceRigDeps['modelProvider'],
     };
@@ -3197,8 +3197,8 @@ describe('useWorkspaceState — snapshot prompt recovery', () => {
   it('dedupes pathless skills against only the current default variant on Ctrl+S', async () => {
     const primary = { name: 'deploy', description: 'Primary', path: '/work/A/deploy/SKILL.md', source: 'project' as const };
     const secondary = { name: 'deploy', description: 'Secondary', path: '/work/B/deploy/SKILL.md', source: 'project' as const };
-    const previousSkills = modelsStore().skillsBySession;
-    modelsStore().setSkillsForSession('sess_1', [primary, secondary]);
+    const previousSkills = modelsStore().skillsByWorkspace;
+    modelsStore().setSkillsForWorkspace('/workspace', [primary, secondary]);
     try {
       const state = createState();
       promptStore().inFlightBySession = { sess_1: true };
@@ -3226,7 +3226,7 @@ describe('useWorkspaceState — snapshot prompt recovery', () => {
         }),
       );
     } finally {
-      modelsStore().skillsBySession = previousSkills;
+      modelsStore().skillsByWorkspace = previousSkills;
     }
   });
 
@@ -5164,8 +5164,8 @@ describe('useWorkspaceState — grouped initial session load (view=by_workspace)
       modelProvider: {
         loadModels: vi.fn().mockResolvedValue(undefined),
         loadProviders: vi.fn().mockResolvedValue(undefined),
-        skillsBySession: ref({}),
-        loadSkillsForSession: vi.fn(),
+        skillsByWorkspace: ref({}),
+        loadSkillsForWorkspace: vi.fn(),
         activateSkill: vi.fn().mockResolvedValue(undefined),
       },
       upsertSessionSorted: (session: AppSession) => {
@@ -6036,8 +6036,8 @@ describe('useWorkspaceState — draft tower mode persists on session creation', 
       ...createDeps(),
       modelProvider: {
         draftModel: ref(null),
-        skillsBySession: ref({}),
-        loadSkillsForSession: vi.fn(),
+        skillsByWorkspace: ref({}),
+        loadSkillsForWorkspace: vi.fn(),
         activateSkill: vi.fn(),
         resolveThinkingForPrompt: () => undefined,
       } as unknown as WorkspaceRigDeps['modelProvider'],
@@ -6069,8 +6069,8 @@ describe('useWorkspaceState — draft tower mode persists on session creation', 
       ...createDeps(),
       modelProvider: {
         draftModel: ref(null),
-        skillsBySession: ref({}),
-        loadSkillsForSession: vi.fn(),
+        skillsByWorkspace: ref({}),
+        loadSkillsForWorkspace: vi.fn(),
         activateSkill: vi.fn(),
         resolveThinkingForPrompt: () => undefined,
       } as unknown as WorkspaceRigDeps['modelProvider'],

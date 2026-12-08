@@ -18,8 +18,6 @@ import { PluginAgentProfileLoaderService } from '#/project/projectAgentProfileLo
 import type { IUserAgentProfileLoader } from '#/project/projectAgentProfileLoader/userAgentProfileLoader';
 import { UserAgentProfileLoaderService } from '#/project/projectAgentProfileLoader/userAgentProfileLoaderService';
 import type { IProjectAgentProfileLoader } from '#/project/projectAgentProfileLoader/projectAgentProfileLoader';
-import { PluginSkillSource } from '#/features/skill/project/pluginSkillSource';
-import { EnvironmentSkillDiscovery } from '#/features/skill/project/environmentSkillDiscovery';
 import type { IProjectSkillCatalog } from '#/features/skill/project/projectSkillCatalog';
 import { isVisibleAgentProfileSource } from '#/app/agentProfileCatalog/agentProfileRegistry';
 import type { IEnvironmentService } from '#/app/environment/environment';
@@ -294,13 +292,10 @@ export class Program {
     };
     try {
       const hostFs = environment.fs!;
-      const skillDiscovery = new EnvironmentSkillDiscovery(this.dependencies.log, hostFs);
-      const pluginSkills = new PluginSkillSource(skillDiscovery, this.dependencies.plugins);
-      const managedPluginSkills = new PluginSkillSource(skillDiscovery, this.dependencies.plugins, true);
       const userAgentProfiles = own(new UserAgentProfileLoaderService(this.dependencies.bootstrap, hostFs, this.dependencies.log, this.dependencies.builtinAgentProfiles, this.context, this.dependencies.agentProfiles));
       const pluginAgentProfiles = own(new PluginAgentProfileLoaderService(this.dependencies.plugins, hostFs, this.dependencies.log, userAgentProfiles, this.context, this.dependencies.agentProfiles));
       const managedPluginAgentProfiles = own(new PluginAgentProfileLoaderService(this.dependencies.plugins, hostFs, this.dependencies.log, userAgentProfiles, this.context, this.dependencies.agentProfiles, true));
-      const harness: ProgramHarness = { userAgentProfiles, pluginSkills, managedPluginSkills };
+      const harness: ProgramHarness = { userAgentProfiles };
       const workdirs = new ProgramWorkdirs(this.environments, this.context, this.dependencies, harness, own);
       const { dirs, state } = workdirs.project;
       const trust = own(new ProjectTrustService(dirs, this.dependencies.trustStore, state, this.dependencies.config));

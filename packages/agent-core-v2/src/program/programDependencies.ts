@@ -5,7 +5,6 @@ import type { IBuiltinAgentProfileLoader } from '#/app/agentProfileCatalog/built
 import type { IAgentProfileRegistry } from '#/app/agentProfileCatalog/agentProfileRegistry';
 import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import type { IConfigService } from '#/app/config/config';
-import type { IEventService } from '#/app/event/event';
 import type { IGitService } from '#/app/git/git';
 import type { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import type { McpOAuthService } from '#/mcpCore/oauth/service';
@@ -14,6 +13,7 @@ import type { IPluginService } from '#/app/plugin/plugin';
 import type { ISessionManager } from '#/app/sessionManager/sessionManager';
 import type { IBuiltinSkillSource } from '#/features/skill/catalog/builtinSkillSource';
 import type { IUserFileSkillSource } from '#/features/skill/catalog/userFileSkillSource';
+import type { IWorkspaceSkillCatalogs } from '#/features/skill/project/workspaceSkillCatalogService';
 import type { IAppStateService } from '#/app/state/appState';
 import type { ITelemetryService } from '#/app/telemetry/telemetry';
 import type { IProjectService } from '#/app/project/project';
@@ -43,7 +43,7 @@ export interface ProgramDependencies {
   readonly appState: IAppStateService;
   readonly bootstrap: IBootstrapService;
   readonly config: IConfigService;
-  readonly events: IEventService;
+  readonly workspaceSkillCatalogs: IWorkspaceSkillCatalogs;
   readonly git: LiveRef<IGitService>;
   readonly identity: IAgentIdentity;
   readonly log: ILogService;

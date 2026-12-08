@@ -3540,6 +3540,9 @@
                 "type": {
                   "const": "invalidated",
                   "type": "string"
+                },
+                "workspace_id": {
+                  "type": "string"
                 }
               },
               "required": [

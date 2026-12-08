@@ -831,7 +831,7 @@ export type AppEvent =
   | { type: 'interactionsReset'; sessionId: string }
   | { type: 'configChanged'; changedFields: string[]; config: AppConfig; warnings?: readonly { domain?: string; message: string }[] }
   | { type: 'pluginsChanged' }
-  | { type: 'skillsChanged' }
+  | { type: 'skillsChanged'; workspaceId?: string }
   | { type: 'capabilityChanged'; capabilityId: string; install: AppCapabilityInstallProgress }
   | { type: 'hostsChanged'; hosts: AppHost[] }
   | { type: 'uiPreferencesChanged'; revision: number; changed: Record<string, unknown> }
@@ -1281,6 +1281,10 @@ export interface ReadRequestOptions {
   signal?: AbortSignal;
 }
 
+export interface ListWorkspaceSkillsOptions extends ReadRequestOptions {
+  cwd?: string;
+}
+
 export type CreateFeedbackInput =
   | {
     kind: 'global';
@@ -1442,7 +1446,7 @@ export interface KimiWebApi {
   respondQuestion(sessionId: string, questionId: string, response: QuestionResponse): Promise<InteractionRespondResult>;
   dismissQuestion(sessionId: string, questionId: string): Promise<InteractionRespondResult>;
   listSkills(sessionId: string, options?: ReadRequestOptions): Promise<AppSkill[]>;
-  listSkillsForWorkspace(workspaceId: string, options?: ReadRequestOptions): Promise<AppSkill[]>;
+  listSkillsForWorkspace(workspaceId: string, options?: ListWorkspaceSkillsOptions): Promise<AppSkill[]>;
   activateSkill(sessionId: string, skillName: string, args?: string, attachments?: AppSkillAttachment[], options?: AppSkillActivationOptions): Promise<{ activated: true; skillName: string }>;
   listCapabilities(): Promise<AppCapabilityStatus[]>;
   getCapability(capabilityId: string): Promise<AppCapabilityStatus>;

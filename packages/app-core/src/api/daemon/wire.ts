@@ -1014,6 +1014,7 @@ type WireConfigEvent = WireEventBase<'config'> & {
 
 type WireInvalidatedEvent = WireEventBase<'invalidated'> & {
   kind: 'models' | 'plugins' | 'skills';
+  workspace_id?: string;
 };
 
 type WireCapabilityChangedEvent = WireEventBase<'event.capability.changed'> & {

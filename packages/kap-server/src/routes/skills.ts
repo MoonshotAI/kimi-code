@@ -1,47 +1,27 @@
 import {
-  builtinProductSkillsEnabled,
-  visibleBuiltinSkills,
   Error2,
   ErrorCodes,
-  EXTRA_SKILL_DIRS_SECTION,
   IAgentEnvironmentBindingService,
   IAgentEnvironmentService,
   IAgentSkillService,
   IBootstrapService,
-  IConfigService,
   IFileService,
-  IFlagService,
-  IHostFileSystem,
-  IPluginService,
   ISessionContext,
   ISessionIndex,
   ISessionMediaStore,
   ISessionSkillCatalog,
-  ISkillDiscovery,
   ITelemetryService,
   IProjectService,
-  InMemorySkillCatalog,
+  IWorkspaceSkillCatalogs,
   isUserActivatableSkillType,
   reloadOnStale,
   resumeSessionById,
-  MERGE_ALL_AVAILABLE_SKILLS_SECTION,
-  SKILL_SOURCE_PRIORITY,
-  SKILLS_SECTION,
-  SkillDisablePolicy,
-  configuredRoots,
-  projectRootsForDirs,
-  realpathOrSelf,
   sessionMediaOriginalsDir,
-  userRoots,
   type ISessionScopeHandle,
   type Scope,
-  type SkillDefinition,
-  type ExtraSkillDirsConfig,
-  type MergeAllAvailableSkillsConfig,
-  type SkillsConfig,
   IAgentLoopService,
 } from '@moonshot-ai/agent-core-v2';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
 import { z } from 'zod';
 
@@ -57,7 +37,7 @@ import {
   type PromptMediaPreparation,
 } from '../lib/promptMedia';
 import { requestLog } from '../lib/requestLog';
-import { defineRoute } from '../middleware/defineRoute';
+import { defineRoute, type GetRouteHost, type PostRouteHost } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import { ensureMainAgent as ensureMainAgentHandle } from '../transport/mainAgent';
 import {
@@ -78,24 +58,7 @@ import {
 import { holdSkillActivationForWorktree } from './worktreeHold';
 import { skillsForCheckout } from './checkoutSkillPaths';
 
-interface SkillsRouteHost {
-  get(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> },
-    handler: (
-      req: { id: string; params: unknown },
-      reply: { send(payload: unknown): unknown },
-    ) => Promise<void> | void,
-  ): unknown;
-  post(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> },
-    handler: (
-      req: { id: string; body: unknown; params: unknown },
-      reply: { send(payload: unknown): unknown },
-    ) => Promise<void> | void,
-  ): unknown;
-}
+type SkillsRouteHost = GetRouteHost & PostRouteHost;
 
 const sessionIdParamSchema = z.object({
   session_id: z.string().min(1),
@@ -104,6 +67,16 @@ const sessionIdParamSchema = z.object({
 const skillTailParamsSchema = z.object({
   session_id: z.string().min(1),
   tail: z.string().min(1),
+});
+
+const detailsSchema = z.array(z.object({ path: z.string(), message: z.string() }));
+
+const listWorkspaceSkillsQuerySchema = z.object({
+  cwd: z
+    .string()
+    .min(1)
+    .refine((value) => isAbsolute(value), 'cwd must be an absolute path')
+    .optional(),
 });
 
 type ResolvedSession =
@@ -165,11 +138,14 @@ export function registerSkillsRoutes(app: SkillsRouteHost, core: Scope): void {
       method: 'GET',
       path: '/workspaces/{workspace_id}/skills',
       params: workspaceIdParamSchema,
+      querystring: listWorkspaceSkillsQuerySchema,
       success: { data: listSkillsResponseSchema },
       errors: {
+        [ErrorCode.VALIDATION_FAILED]: { detailsSchema },
         [ErrorCode.WORKSPACE_NOT_FOUND]: {},
       },
-      description: 'List the skills available to a workspace (no session required)',
+      description:
+        'List the skills available to a workspace (no session required). Pass cwd to read skills for a linked worktree directory',
       tags: ['skills'],
       operationId: 'listWorkspaceSkills',
     },
@@ -186,9 +162,9 @@ export function registerSkillsRoutes(app: SkillsRouteHost, core: Scope): void {
         );
         return;
       }
-      const skills = (
-        await listWorkspaceSkillsForRoots(core, ws.root, ws.additionalDirs)
-      ).map(toProtocolSkill);
+      const catalog = core.accessor.get(IWorkspaceSkillCatalogs).acquire(ws, req.query.cwd);
+      await catalog.ready;
+      const skills = catalog.catalog.listSkills().map(toProtocolSkill);
       reply.send(okEnvelope({ skills }, req.id));
     },
   );
@@ -384,72 +360,6 @@ export async function runSkillActivation(
     }
   };
   return reloadOnStale(core.accessor, session_id, activateOnce);
-}
-
-async function listWorkspaceSkillsForRoots(
-  core: Scope,
-  workDir: string,
-  additionalDirs: readonly string[],
-): Promise<readonly SkillDefinition[]> {
-  const discovery = core.accessor.get(ISkillDiscovery);
-  const bootstrap = core.accessor.get(IBootstrapService);
-  const plugins = core.accessor.get(IPluginService);
-  const config = core.accessor.get(IConfigService);
-  const flags = core.accessor.get(IFlagService);
-  await config.ready;
-  const extraSkillDirs = config.get<ExtraSkillDirsConfig>(EXTRA_SKILL_DIRS_SECTION) ?? [];
-  const mergeAllAvailableSkills =
-    config.get<MergeAllAvailableSkillsConfig>(MERGE_ALL_AVAILABLE_SKILLS_SECTION) ?? true;
-  const explicitDirs = bootstrap.args.skillDirs ?? [];
-  const useExplicitDirs = explicitDirs.length > 0;
-  const rootOptions = { mergeAllAvailableSkills };
-
-  const [userRootList, projectRootList, explicitRootList, extraRootList, pluginRootList] = await Promise.all([
-    useExplicitDirs ? Promise.resolve([]) : userRoots(bootstrap.homeDir, bootstrap.osHomeDir, rootOptions),
-    useExplicitDirs
-      ? Promise.resolve([])
-      : projectRootsForDirs([workDir, ...additionalDirs], rootOptions),
-    useExplicitDirs
-      ? configuredRoots(explicitDirs, [workDir], bootstrap.osHomeDir, 'user')
-      : Promise.resolve([]),
-    configuredRoots(extraSkillDirs, [workDir, ...additionalDirs], bootstrap.osHomeDir, 'extra'),
-    plugins.pluginSkillRoots(),
-  ]);
-  const [user, project, explicit, extra, plugin] = await Promise.all([
-    discovery.discover(userRootList),
-    discovery.discover(projectRootList),
-    discovery.discover(explicitRootList),
-    discovery.discover(extraRootList),
-    discovery.discover(pluginRootList),
-  ]);
-
-  const builtinSkills = visibleBuiltinSkills(builtinProductSkillsEnabled(config), flags);
-  const ordered = [
-    {
-      skills: builtinSkills,
-      variants: builtinSkills,
-      priority: SKILL_SOURCE_PRIORITY.builtin,
-    },
-    { skills: plugin.skills, variants: plugin.variants, priority: SKILL_SOURCE_PRIORITY.plugin },
-    { skills: extra.skills, variants: extra.variants, priority: SKILL_SOURCE_PRIORITY.extra },
-    { skills: user.skills, variants: user.variants, priority: SKILL_SOURCE_PRIORITY.user },
-    { skills: explicit.skills, variants: explicit.variants, priority: SKILL_SOURCE_PRIORITY.user },
-    { skills: project.skills, variants: project.variants, priority: SKILL_SOURCE_PRIORITY.workspace },
-  ].toSorted((a, b) => a.priority - b.priority);
-  const knownPaths = ordered.flatMap((group) => [
-    ...group.skills.map((skill) => skill.path),
-    ...(group.variants ?? []).map((skill) => skill.path),
-  ]);
-  const hostFs = core.accessor.get(IHostFileSystem);
-  const catalog = new InMemorySkillCatalog(
-    await SkillDisablePolicy.create(
-      config.get<SkillsConfig>(SKILLS_SECTION),
-      (path) => realpathOrSelf(hostFs, path),
-      knownPaths,
-    ),
-  );
-  for (const group of ordered) catalog.applyContribution(group);
-  return catalog.listSkills();
 }
 
 type SkillElement = ReturnType<ISessionSkillCatalog['catalog']['listSkills']>[number];
