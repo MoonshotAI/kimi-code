@@ -1232,6 +1232,11 @@ sources:
     entries: [B2]
 
   - kind: config
+    name: devices
+    affects: nothing
+    reason: Entries for the SSH and Kimi account devices this computer connects to; nothing from them is part of a request.
+
+  - kind: config
     name: environments
     affects: request
     entries: [E7]
@@ -1259,7 +1264,7 @@ sources:
   - kind: config
     name: hosts
     affects: nothing
-    reason: Host entries for remote connections; nothing from them is part of a request.
+    reason: SSH host entries saved by earlier releases, moved into devices on start; nothing from them is part of a request.
 
   - kind: config
     name: identity
