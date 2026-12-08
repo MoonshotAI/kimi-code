@@ -1152,4 +1152,21 @@ describe('session continuation', () => {
     await vi.waitFor(() => expect(store.warnings.length).toBeGreaterThan(0));
     expect(store.warnings.filter((item) => item.message === diagnostic.message)).toHaveLength(1);
   });
+
+  it('keeps showing config diagnostics from older remote hosts that omit severity', async () => {
+    const h = await boot();
+    const { warningsStore } = await import('../src/stores/warnings');
+    const store = warningsStore();
+    const diagnostic = { message: 'Skipping untrusted managed file /etc/kimi/code/policy.toml' };
+
+    h.event('__global__', {
+      type: 'configChanged',
+      changedFields: ['defaultModel'],
+      config: { providers: {}, warnings: [diagnostic] },
+    });
+    await vi.waitFor(() =>
+      expect(store.warnings.filter((item) => item.message === diagnostic.message)).toHaveLength(1),
+    );
+    expect(store.warnings.find((item) => item.message === diagnostic.message)?.severity).toBe('warning');
+  });
 });
