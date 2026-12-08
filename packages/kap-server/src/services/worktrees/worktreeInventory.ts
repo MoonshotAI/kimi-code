@@ -92,6 +92,7 @@ interface CachedRepo {
   readonly mainHeadStamp: string;
   readonly worktreesStamp: string;
   readonly managedParentStamp: string;
+  readonly hasReftable: boolean;
   readonly listing: WorktreeListing;
   readonly gitStamps: ReadonlyMap<string, string>;
   readonly rootTrackedPaths: ReadonlySet<string>;
@@ -200,6 +201,24 @@ async function mapConcurrent<T, R>(
   }
   await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, () => worker()));
   return results;
+}
+
+interface RepoControlMeta {
+  readonly self: string;
+  readonly mainHead: string;
+  readonly refs: string;
+  readonly packed: string;
+  readonly reftable: string;
+}
+
+function digestBytes(bytes: Uint8Array): string {
+  return bytes.length <= 128
+    ? `r:${Buffer.from(bytes).toString('base64')}`
+    : `h:${createHash('sha256').update(bytes).digest('base64')}`;
+}
+
+function formatRepoStamp(controlDir: string, meta: RepoControlMeta, worktrees: string): string {
+  return [controlDir, meta.self, meta.mainHead, meta.refs, meta.packed, meta.reftable, worktrees].join('|');
 }
 
 async function stableBatchUnchanged(
@@ -395,7 +414,6 @@ export class WorktreeInventory {
   private readonly sizeAbort = new AbortController();
   private readonly sizeJobs = new Map<string, { readonly workspaceId?: string; readonly scanSeq: number }>();
   private scanSeq = 0;
-  private unstableRegistrySeq = 0;
   private reconciledScan?: ReconciledScan;
   private closed = false;
   private readonly removing = new Set<string>();
@@ -517,20 +535,27 @@ export class WorktreeInventory {
   }
 
   private async pointerStamp(path: string, maxBytes = 4096): Promise<string> {
-    const limit =
-      maxBytes <= 4096
-        ? maxBytes
-        : await this.fs.lstat(path).then(
-            (info) => (info.isFile ? Math.min(maxBytes, info.size) : undefined),
-            () => undefined,
-          );
-    if (limit === undefined) return '-';
-    const bytes = await this.fs.readBytes(path, limit).catch(() => undefined);
-    return bytes === undefined ? '-' : createHash('sha256').update(bytes).digest('base64');
+    const initialLimit = Math.min(maxBytes, 4096);
+    const bytes = await this.fs.readBytes(path, initialLimit).catch(() => undefined);
+    if (bytes === undefined) return '-';
+    let payload = bytes;
+    if (maxBytes > 4096 && bytes.length === 4096) {
+      const info = await this.fs.stat(path).catch(() => undefined);
+      const fullLimit = info === undefined ? undefined : Math.min(maxBytes, info.size);
+      if (fullLimit !== undefined && fullLimit > 4096) {
+        const full = await this.fs.readBytes(path, fullLimit).catch(() => undefined);
+        if (full !== undefined) payload = full;
+      }
+    }
+    return digestBytes(payload);
   }
 
   private async headStamp(path: string, maxBytes = 4096): Promise<string> {
-    const [meta, pointer] = await Promise.all([this.statStamp(path), this.pointerStamp(path, maxBytes)]);
+    const info = await this.fs.lstat(path).catch(() => undefined);
+    if (info === undefined) return '-:-';
+    const meta = `${info.ino ?? 0}:${info.mtimeMs ?? 0}:${info.size}`;
+    const pointer =
+      info.isFile || info.isSymbolicLink === true ? await this.pointerStamp(path, maxBytes) : '-';
     return `${meta}:${pointer}`;
   }
 
@@ -549,7 +574,7 @@ export class WorktreeInventory {
           ? Math.min(maxBytes, info.size)
           : undefined;
     const bytes = limit === undefined ? undefined : await this.fs.readBytes(path, limit).catch(() => undefined);
-    const hash = bytes === undefined ? '-' : createHash('sha256').update(bytes).digest('base64');
+    const hash = bytes === undefined ? '-' : digestBytes(bytes);
     const symref = bytes === undefined ? undefined : parseSymbolicRefTarget(bytes);
     const stamp = resolvedLink.length > 0 ? `${meta}:${resolvedLink}:${hash}` : `${meta}:${hash}`;
     return { stamp, symref };
@@ -589,7 +614,11 @@ export class WorktreeInventory {
     return parts.join('>');
   }
 
-  private async worktreeValidationStamp(gitDir: string, controlDir?: string): Promise<string> {
+  private async worktreeValidationStamp(
+    gitDir: string,
+    controlDir?: string,
+    checkReftable = true,
+  ): Promise<string> {
     const effectiveControlDir =
       controlDir ??
       (await this.fs
@@ -604,54 +633,50 @@ export class WorktreeInventory {
       this.pointerStamp(join(gitDir, 'gitdir'), GIT_POINTER_STAMP_BYTES),
       this.pointerStamp(join(gitDir, 'commondir'), GIT_POINTER_STAMP_BYTES),
       this.resolvedHeadStamp(join(gitDir, 'HEAD'), effectiveControlDir, gitDir),
-      this.headStamp(join(gitDir, 'reftable', 'tables.list')),
+      checkReftable ? this.headStamp(join(gitDir, 'reftable', 'tables.list')) : Promise.resolve('-:-'),
     ]);
     return [self, gitdir, commondir, head, reftable].join(':');
   }
 
-  private async worktreeEntryStamp(controlDir: string, worktreesDir: string, name: string): Promise<string> {
+  private async worktreeEntryStamp(
+    controlDir: string,
+    worktreesDir: string,
+    name: string,
+    checkReftable: boolean,
+  ): Promise<string> {
     const dir = join(worktreesDir, name);
     const [validation, locked] = await Promise.all([
-      this.worktreeValidationStamp(dir, controlDir),
+      this.worktreeValidationStamp(dir, controlDir, checkReftable),
       this.statStamp(join(dir, 'locked')),
     ]);
     return `${validation}:${locked}`;
   }
 
-  private async worktreeRegistrySample(controlDir: string, worktreesDir: string): Promise<string> {
+  private async worktreeRegistrySample(
+    controlDir: string,
+    worktreesDir: string,
+    checkReftable = true,
+  ): Promise<string> {
     const [dirStamp, entries] = await Promise.all([
       this.statStamp(worktreesDir),
       this.fs.readdir(worktreesDir).catch(() => []),
     ]);
     const names = entries.map((entry) => entry.name).toSorted();
     const stamps = await mapConcurrent(names, REALPATH_CONCURRENCY, (name) =>
-      this.worktreeEntryStamp(controlDir, worktreesDir, name),
+      this.worktreeEntryStamp(controlDir, worktreesDir, name, checkReftable),
     );
     return `${dirStamp}:${names.map((name, index) => `${name}=${stamps[index]}`).join(',')}`;
   }
 
-  private async worktreeRegistryStamp(controlDir: string): Promise<string> {
-    const worktreesDir = join(controlDir, 'worktrees');
-    for (let attempt = 0; ; attempt += 1) {
-      const before = await this.worktreeRegistrySample(controlDir, worktreesDir);
-      const after = await this.worktreeRegistrySample(controlDir, worktreesDir);
-      if (before === after) return after;
-      if (attempt + 1 >= LISTING_MARKER_ATTEMPTS) {
-        return `unstable:${++this.unstableRegistrySeq}:${after}`;
-      }
-    }
-  }
-
-  private async repoStamp(controlDir: string): Promise<string> {
-    const [self, head, refs, packed, reftable, worktrees] = await Promise.all([
+  private async repoControlMeta(controlDir: string): Promise<RepoControlMeta> {
+    const [self, mainHead, refs, packed, reftable] = await Promise.all([
       this.statStamp(controlDir),
       this.resolvedHeadStamp(join(controlDir, 'HEAD'), controlDir, controlDir),
       this.statStamp(join(controlDir, 'refs', 'heads')),
       this.statStamp(join(controlDir, 'packed-refs')),
       this.headStamp(join(controlDir, 'reftable', 'tables.list')),
-      this.worktreeRegistryStamp(controlDir),
     ]);
-    return [controlDir, self, head, refs, packed, reftable, worktrees].join('|');
+    return { self, mainHead, refs, packed, reftable };
   }
 
   private async worktreeMarkerStamp(path: string, trackRootWithoutGit = false): Promise<string> {
@@ -720,19 +745,13 @@ export class WorktreeInventory {
     return { stamps, lockedPaths };
   }
 
-  private async worktreeMarkersStamp(cached: CachedRepo): Promise<string | undefined> {
+  private async worktreeMarkersSample(cached: CachedRepo): Promise<readonly string[] | undefined> {
     const paths = [...cached.gitStamps.keys()];
     const expected = [...cached.gitStamps.values()];
-    const unchanged = await stableBatchUnchanged(expected, () =>
-      mapConcurrent(paths, REALPATH_CONCURRENCY, (path) =>
-        this.worktreeMarkerStamp(path, cached.rootTrackedPaths.has(path)),
-      ),
+    const current = await mapConcurrent(paths, REALPATH_CONCURRENCY, (path) =>
+      this.worktreeMarkerStamp(path, cached.rootTrackedPaths.has(path)),
     );
-    return unchanged ? JSON.stringify(expected) : undefined;
-  }
-
-  private async worktreeMarkersChanged(cached: CachedRepo): Promise<boolean> {
-    return (await this.worktreeMarkersStamp(cached)) === undefined;
+    return current.every((value, index) => value === expected[index]) ? expected : undefined;
   }
 
   private async managedParentStamp(repoRoot: string): Promise<string> {
@@ -741,82 +760,57 @@ export class WorktreeInventory {
     return `${raw}:${target}`;
   }
 
-  private async revalidatedRepoCache(ref: RepoRef, cached: CachedRepo): Promise<CachedRepo | undefined> {
-    const [stamp, sourceStamp, managedParent] = await Promise.all([
-      this.repoStamp(ref.controlDir),
+  private async sampleCachedRepoGeneration(
+    ref: RepoRef,
+    cached: CachedRepo,
+    checkRepoStamp = true,
+  ): Promise<string | undefined> {
+    if (this.repoListings.get(ref.key) !== cached || !sameDir(cached.listing.repoRoot, ref.key)) {
+      return undefined;
+    }
+    const [meta, mainHead, source, managedParent, markers] = await Promise.all([
+      checkRepoStamp ? this.repoControlMeta(ref.controlDir) : Promise.resolve(undefined),
+      checkRepoStamp
+        ? Promise.resolve(undefined)
+        : this.resolvedHeadStamp(join(ref.controlDir, 'HEAD'), ref.controlDir, ref.controlDir),
       this.sourceMarkerStamp(ref.listDir, ref.controlDir, ref.linkedMainDir),
       this.managedParentStamp(ref.key),
+      this.worktreeMarkersSample(cached),
     ]);
+    const effectiveMainHead = meta?.mainHead ?? mainHead;
     if (
-      cached.stamp !== stamp ||
-      ref.sourceStamp !== sourceStamp ||
-      cached.managedParentStamp !== managedParent ||
-      !sameDir(cached.listing.repoRoot, ref.key)
+      markers === undefined ||
+      effectiveMainHead !== cached.mainHeadStamp ||
+      source !== ref.sourceStamp ||
+      managedParent !== cached.managedParentStamp ||
+      this.repoListings.get(ref.key) !== cached
     ) {
       return undefined;
     }
-    if (await this.worktreeMarkersChanged(cached)) return undefined;
-    const current = this.repoListings.get(ref.key);
-    if (current === undefined) return undefined;
-    const [afterStamp, afterSourceStamp, afterManagedParent] = await Promise.all([
-      this.repoStamp(ref.controlDir),
-      this.sourceMarkerStamp(ref.listDir, ref.controlDir, ref.linkedMainDir),
-      this.managedParentStamp(ref.key),
-    ]);
-    if (
-      afterStamp !== current.stamp ||
-      afterSourceStamp !== sourceStamp ||
-      afterManagedParent !== managedParent
-    ) {
+    const checkReftable = meta !== undefined ? meta.reftable !== '-:-' : cached.hasReftable;
+    const worktrees = await this.worktreeRegistrySample(
+      ref.controlDir,
+      join(ref.controlDir, 'worktrees'),
+      checkReftable,
+    );
+    const stamp = meta !== undefined ? formatRepoStamp(ref.controlDir, meta, worktrees) : cached.stamp;
+    if (worktrees !== cached.worktreesStamp || stamp !== cached.stamp || this.repoListings.get(ref.key) !== cached) {
       return undefined;
     }
-    return (await this.repoCacheGenerationStable(ref, current, sourceStamp)) ? current : undefined;
+    return JSON.stringify([effectiveMainHead, worktrees, source, managedParent, markers]);
   }
 
-  private async repoCacheGenerationStable(ref: RepoRef, cached: CachedRepo, sourceStamp: string): Promise<boolean> {
-    let previous: string | undefined;
+  private async samplesUnchanged(samples: readonly (() => Promise<string | undefined>)[]): Promise<boolean> {
+    if (samples.length === 0) return true;
+    let previous: readonly (string | undefined)[] | undefined;
     for (let attempt = 0; attempt < LISTING_MARKER_ATTEMPTS; attempt += 1) {
-      const [mainHead, worktrees, source, managedParent] = await Promise.all([
-        this.resolvedHeadStamp(join(ref.controlDir, 'HEAD'), ref.controlDir, ref.controlDir),
-        this.worktreeRegistryStamp(ref.controlDir),
-        this.sourceMarkerStamp(ref.listDir, ref.controlDir, ref.linkedMainDir),
-        this.managedParentStamp(ref.key),
-      ]);
-      const markers = await this.worktreeMarkersStamp(cached);
-      const [afterMainHead, afterSource, afterManagedParent] = await Promise.all([
-        this.resolvedHeadStamp(join(ref.controlDir, 'HEAD'), ref.controlDir, ref.controlDir),
-        this.sourceMarkerStamp(ref.listDir, ref.controlDir, ref.linkedMainDir),
-        this.managedParentStamp(ref.key),
-      ]);
-      const afterWorktrees = await this.worktreeRegistryStamp(ref.controlDir);
-      if (
-        markers === undefined ||
-        mainHead !== cached.mainHeadStamp ||
-        afterMainHead !== mainHead ||
-        worktrees !== cached.worktreesStamp ||
-        afterWorktrees !== worktrees ||
-        source !== sourceStamp ||
-        afterSource !== source ||
-        managedParent !== cached.managedParentStamp ||
-        afterManagedParent !== managedParent ||
-        this.repoListings.get(ref.key) !== cached
-      ) {
-        return false;
-      }
-      const generation = JSON.stringify([mainHead, worktrees, source, managedParent, markers]);
-      if (generation === previous) return true;
-      previous = generation;
+      const current = await Promise.all(samples.map((sample) => sample()));
+      if (current.some((stamp) => stamp === undefined)) return false;
+      const prior = previous;
+      if (prior !== undefined && current.every((stamp, index) => stamp === prior[index])) return true;
+      previous = current;
     }
     return false;
-  }
-
-  private async cachedReposChanged(repos: readonly SnapshotRepo[]): Promise<boolean> {
-    const changed = await mapConcurrent(repos, REALPATH_CONCURRENCY, async ({ ref, cached }) => {
-      if (cached === undefined || this.repoListings.get(ref.key) !== cached) return true;
-      if ((await this.revalidatedRepoCache(ref, cached)) === undefined) return true;
-      return this.repoListings.get(ref.key) !== cached;
-    });
-    return changed.some(Boolean);
   }
 
   private async watchedRootStamp(root: string): Promise<string> {
@@ -848,19 +842,19 @@ export class WorktreeInventory {
     return new Map(roots.map((root, index) => [root, stamps[index]!]));
   }
 
-  private async watchedRootsChanged(roots: ReadonlyMap<string, string>): Promise<boolean> {
-    if (roots.size === 0) return false;
-    const before = [...roots.values()];
-    const current = await mapConcurrent([...roots.keys()], REALPATH_CONCURRENCY, (root) =>
-      this.watchedRootStamp(root),
-    );
-    return before.some((stamp, index) => current[index] !== stamp);
-  }
-
   private async snapshotDependenciesChanged(snapshot: KnownSnapshot): Promise<boolean> {
-    if (snapshot.repos.length + snapshot.watchedRoots.size > 1) return true;
-    if (snapshot.repos.length === 1) return this.cachedReposChanged(snapshot.repos);
-    return this.watchedRootsChanged(snapshot.watchedRoots);
+    const samples: (() => Promise<string | undefined>)[] = [];
+    for (const { ref, cached } of snapshot.repos) {
+      if (cached === undefined || this.repoListings.get(ref.key) !== cached) return true;
+      samples.push(() => this.sampleCachedRepoGeneration(ref, cached));
+    }
+    for (const [root, expected] of snapshot.watchedRoots) {
+      samples.push(async () => {
+        const stamp = await this.watchedRootStamp(root);
+        return stamp === expected ? stamp : undefined;
+      });
+    }
+    return !(await this.samplesUnchanged(samples));
   }
 
   private async projectRoots(
@@ -1024,35 +1018,6 @@ export class WorktreeInventory {
       : snapshot;
   }
 
-  private async cachedRepoWorktreesChanged(ref: RepoRef, cached: CachedRepo): Promise<boolean> {
-    if (this.repoListings.get(ref.key) !== cached) return true;
-    const [markersChanged, repointed, managedParent] = await Promise.all([
-      this.worktreeMarkersChanged(cached),
-      this.checkoutRepointed(ref),
-      this.managedParentStamp(ref.key),
-    ]);
-    if (
-      markersChanged ||
-      repointed ||
-      managedParent !== cached.managedParentStamp ||
-      this.repoListings.get(ref.key) !== cached
-    ) {
-      return true;
-    }
-    const [sourceStamp, afterManagedParent] = await Promise.all([
-      this.sourceMarkerStamp(ref.listDir, ref.controlDir, ref.linkedMainDir),
-      this.managedParentStamp(ref.key),
-    ]);
-    if (
-      sourceStamp !== ref.sourceStamp ||
-      afterManagedParent !== managedParent ||
-      this.repoListings.get(ref.key) !== cached
-    ) {
-      return true;
-    }
-    return !(await this.repoCacheGenerationStable(ref, cached, sourceStamp));
-  }
-
   private async checkoutRepointed(ref: RepoRef): Promise<boolean> {
     const current = await this.resolveRepo(ref.listDir);
     return (
@@ -1134,6 +1099,7 @@ export class WorktreeInventory {
     }
     const candidateListDirs: string[] = [];
     for (const candidates of uniqueRepos.values()) {
+      if (candidates.length < 2) continue;
       for (const candidate of candidates) {
         if (
           !watchedRoots.some((root) => sameDir(root, candidate.listDir)) &&
@@ -1155,19 +1121,25 @@ export class WorktreeInventory {
         const cached = this.repoListings.get(primary.key);
         if (cached !== undefined) {
           for (const ref of candidates) {
-            const current = await this.revalidatedRepoCache(ref, cached);
-            if (current !== undefined) return { ref, listing: current.listing, cached: current };
+            if ((await this.sampleCachedRepoGeneration(ref, cached)) !== undefined) {
+              return { ref, listing: cached.listing, cached };
+            }
           }
         }
         for (const ref of candidates) {
           for (let attempt = 0; ; attempt += 1) {
-            const [stamp, mainHeadStamp, worktreesStamp, registered, managedParentStamp] = await Promise.all([
-              this.repoStamp(ref.controlDir),
-              this.resolvedHeadStamp(join(ref.controlDir, 'HEAD'), ref.controlDir, ref.controlDir),
-              this.worktreeRegistryStamp(ref.controlDir),
+            const [meta, registered, managedParentStamp] = await Promise.all([
+              this.repoControlMeta(ref.controlDir),
               this.registeredWorktreeMarkers(ref.controlDir),
               this.managedParentStamp(ref.key),
             ]);
+            const hasReftable = meta.reftable !== '-:-';
+            const worktreesStamp = await this.worktreeRegistrySample(
+              ref.controlDir,
+              join(ref.controlDir, 'worktrees'),
+              hasReftable,
+            );
+            const stamp = formatRepoStamp(ref.controlDir, meta, worktreesStamp);
             const listing = await service.list(ref.listDir).catch(() => undefined);
             if (listing === undefined) break;
             if (!sameDir(listing.repoRoot, ref.key)) {
@@ -1183,13 +1155,17 @@ export class WorktreeInventory {
               [...registered.stamps.keys()].filter((path) => !gitStamps.has(path)),
               (path) => rootTrackedPaths.has(path),
             );
-            const [afterMainHeadStamp, afterWorktreesStamp, afterManagedParentStamp] = await Promise.all([
+            const [afterMainHeadStamp, afterManagedParentStamp] = await Promise.all([
               this.resolvedHeadStamp(join(ref.controlDir, 'HEAD'), ref.controlDir, ref.controlDir),
-              this.worktreeRegistryStamp(ref.controlDir),
               this.managedParentStamp(ref.key),
             ]);
+            const afterWorktreesStamp = await this.worktreeRegistrySample(
+              ref.controlDir,
+              join(ref.controlDir, 'worktrees'),
+              hasReftable,
+            );
             const stable =
-              afterMainHeadStamp === mainHeadStamp &&
+              afterMainHeadStamp === meta.mainHead &&
               afterWorktreesStamp === worktreesStamp &&
               afterManagedParentStamp === managedParentStamp &&
               [...registered.stamps].every(
@@ -1198,9 +1174,10 @@ export class WorktreeInventory {
             if (stable) {
               const next: CachedRepo = {
                 stamp,
-                mainHeadStamp,
+                mainHeadStamp: meta.mainHead,
                 worktreesStamp,
                 managedParentStamp,
+                hasReftable,
                 listing,
                 gitStamps: new Map([...gitStamps, ...omitted]),
                 rootTrackedPaths,
@@ -1336,13 +1313,7 @@ export class WorktreeInventory {
     unselectedWatched: ReadonlyMap<string, string>,
   ): Promise<boolean> {
     const samples: readonly (() => Promise<string | undefined>)[] = [
-      ...stampedSelected.map(
-        ({ ref, cached }) =>
-          async () =>
-            (await this.cachedRepoWorktreesChanged(ref, cached))
-              ? undefined
-              : `${cached.worktreesStamp}|${ref.sourceStamp}|${cached.managedParentStamp}`,
-      ),
+      ...stampedSelected.map(({ ref, cached }) => () => this.sampleCachedRepoGeneration(ref, cached, false)),
       ...watchedRoots.map((root) => async () => {
         const expected = watched.get(root)!;
         const [stamp, repointed] = await Promise.all([
@@ -1357,17 +1328,7 @@ export class WorktreeInventory {
         return stamp === expected ? stamp : undefined;
       }),
     ];
-    if (samples.length === 0) return false;
-    if (samples.length === 1) return (await samples[0]!()) === undefined;
-    let previous: readonly (string | undefined)[] | undefined;
-    for (let attempt = 0; attempt < LISTING_MARKER_ATTEMPTS; attempt += 1) {
-      const current = await Promise.all(samples.map((sample) => sample()));
-      if (current.some((stamp) => stamp === undefined)) return true;
-      const prior = previous;
-      if (prior !== undefined && current.every((stamp, index) => stamp === prior[index])) return false;
-      previous = current;
-    }
-    return true;
+    return !(await this.samplesUnchanged(samples));
   }
 
   private async find(path: string): Promise<KnownWorktree> {

@@ -664,17 +664,17 @@ describe('server-v2 worktree inventory', () => {
     const initialCalls = repoCalls();
 
     const inventoryProto = WorktreeInventory.prototype as unknown as {
-      cachedReposChanged(repos: readonly unknown[]): Promise<boolean>;
+      snapshotDependenciesChanged(snapshot: unknown): Promise<boolean>;
     };
-    const originalCheck = inventoryProto.cachedReposChanged;
+    const originalCheck = inventoryProto.snapshotDependenciesChanged;
     const validationStarted = withResolvers();
     const invalidated = withResolvers();
     const releaseValidation = withResolvers();
-    const checkSpy = vi.spyOn(inventoryProto, 'cachedReposChanged').mockImplementation(async function (
+    const checkSpy = vi.spyOn(inventoryProto, 'snapshotDependenciesChanged').mockImplementation(async function (
       this: WorktreeInventory,
-      repos,
+      snapshot,
     ) {
-      const check = originalCheck.call(this, repos);
+      const check = originalCheck.call(this, snapshot);
       await validationStarted.promise;
       this.invalidate();
       invalidated.resolve();
@@ -3991,11 +3991,9 @@ describe('server-v2 worktree inventory', () => {
     });
 
     const inventoryProto = WorktreeInventory.prototype as unknown as {
-      cachedReposChanged(repos: readonly unknown[]): Promise<boolean>;
-      watchedRootsChanged(roots: ReadonlyMap<string, string>): Promise<boolean>;
+      snapshotDependenciesChanged(snapshot: unknown): Promise<boolean>;
     };
-    const reposSpy = vi.spyOn(inventoryProto, 'cachedReposChanged');
-    const watchedSpy = vi.spyOn(inventoryProto, 'watchedRootsChanged');
+    const depsSpy = vi.spyOn(inventoryProto, 'snapshotDependenciesChanged');
     const hostFs = fixture.server.core.accessor.get(IHostFileSystem);
     const originalLstat = hostFs.lstat.bind(hostFs);
     const originalReaddir = hostFs.readdir.bind(hostFs);
@@ -4013,8 +4011,7 @@ describe('server-v2 worktree inventory', () => {
       return originalReaddir(path);
     });
     onTestFinished(() => {
-      reposSpy.mockRestore();
-      watchedSpy.mockRestore();
+      depsSpy.mockRestore();
       lstatSpy.mockRestore();
       readdirSpy.mockRestore();
     });
@@ -4025,8 +4022,7 @@ describe('server-v2 worktree inventory', () => {
     const afterSwap = await listWorktrees();
     expect(mine(afterSwap, second)).toEqual([secondWorktree]);
     expect(mine(afterSwap, first)).toEqual([]);
-    expect(reposSpy).not.toHaveBeenCalled();
-    expect(watchedSpy).not.toHaveBeenCalled();
+    expect(depsSpy).not.toHaveBeenCalled();
     expect(staleProbes).toEqual([]);
   });
 
@@ -4822,19 +4818,23 @@ describe('server-v2 worktree inventory', () => {
     expect(repoCalls()).toBe(1);
 
     const inventoryProto = WorktreeInventory.prototype as unknown as {
-      cachedReposChanged(repos: readonly unknown[]): Promise<boolean>;
+      sampleCachedRepoGeneration(
+        ref: { key: string; listDir: string; controlDir: string; sourceStamp: string },
+        cached: unknown,
+      ): Promise<string | undefined>;
     };
-    const originalReposChanged = inventoryProto.cachedReposChanged;
-    const reposSpy = vi.spyOn(inventoryProto, 'cachedReposChanged').mockImplementation(async function (
+    const originalSample = inventoryProto.sampleCachedRepoGeneration;
+    const reposSpy = vi.spyOn(inventoryProto, 'sampleCachedRepoGeneration').mockImplementation(async function (
       this: WorktreeInventory,
-      repos,
+      ref,
+      cached,
     ) {
-      if (this !== worktrees.inventory) return originalReposChanged.call(this, repos);
+      if (this !== worktrees.inventory) return originalSample.call(this, ref, cached);
       reposCheckEntered = true;
-      const changed = await originalReposChanged.call(this, repos);
+      const result = await originalSample.call(this, ref, cached);
       reposChecked.resolve();
       await releaseReposChecked.promise;
-      return changed;
+      return result;
     });
     onTestFinished(() => reposSpy.mockRestore());
     holdWatchedProbe = true;
@@ -4971,42 +4971,29 @@ describe('server-v2 worktree inventory', () => {
     expect(linkedCalls()).toBe(1);
 
     const inventoryProto = WorktreeInventory.prototype as unknown as {
-      revalidatedRepoCache(
+      sampleCachedRepoGeneration(
         ref: { key: string; listDir: string; controlDir: string; sourceStamp: string },
         cached: unknown,
-      ): Promise<unknown>;
-      repoStamp(controlDir: string): Promise<string>;
+      ): Promise<string | undefined>;
       sourceMarkerStamp(checkoutRoot: string): Promise<string>;
     };
-    const originalRevalidate = inventoryProto.revalidatedRepoCache;
-    const originalRepoStamp = inventoryProto.repoStamp;
+    const originalSample = inventoryProto.sampleCachedRepoGeneration;
     const originalSourceStamp = inventoryProto.sourceMarkerStamp;
-    let insideRevalidate = 0;
+    let insideSample = 0;
     let holdFinalStamps = false;
-    let repoStampCalls = 0;
-    const finalRepoStampSampled = withResolvers();
     const finalSourceStampHeld = withResolvers();
     const releaseFinalSourceStamp = withResolvers();
 
-    const revalidateSpy = vi
-      .spyOn(inventoryProto, 'revalidatedRepoCache')
+    const sampleSpy = vi
+      .spyOn(inventoryProto, 'sampleCachedRepoGeneration')
       .mockImplementation(async function (this: WorktreeInventory, ref, cached) {
-        if (this !== worktrees.inventory) return originalRevalidate.call(this, ref, cached);
-        insideRevalidate += 1;
+        if (this !== worktrees.inventory) return originalSample.call(this, ref, cached);
+        insideSample += 1;
         try {
-          return await originalRevalidate.call(this, ref, cached);
+          return await originalSample.call(this, ref, cached);
         } finally {
-          insideRevalidate -= 1;
+          insideSample -= 1;
         }
-      });
-    const repoStampSpy = vi
-      .spyOn(inventoryProto, 'repoStamp')
-      .mockImplementation(async function (this: WorktreeInventory, controlDir: string) {
-        const tracked = holdFinalStamps && this === worktrees.inventory && insideRevalidate > 0;
-        const callIndex = tracked ? ++repoStampCalls : 0;
-        const stamp = await originalRepoStamp.call(this, controlDir);
-        if (callIndex === 2) finalRepoStampSampled.resolve();
-        return stamp;
       });
     const sourceStampSpy = vi
       .spyOn(inventoryProto, 'sourceMarkerStamp')
@@ -5015,8 +5002,7 @@ describe('server-v2 worktree inventory', () => {
         if (
           holdFinalStamps &&
           this === worktrees.inventory &&
-          insideRevalidate > 0 &&
-          repoStampCalls === 2 &&
+          insideSample > 0 &&
           resolve(checkoutRoot) === linked
         ) {
           holdFinalStamps = false;
@@ -5027,8 +5013,7 @@ describe('server-v2 worktree inventory', () => {
       });
     onTestFinished(() => {
       releaseFinalSourceStamp.resolve();
-      revalidateSpy.mockRestore();
-      repoStampSpy.mockRestore();
+      sampleSpy.mockRestore();
       sourceStampSpy.mockRestore();
     });
 
@@ -5036,7 +5021,6 @@ describe('server-v2 worktree inventory', () => {
     offset = 506_500;
     const pendingDesktop = desktopPaths();
     pendingDesktop.catch(() => undefined);
-    await finalRepoStampSampled.promise;
     await finalSourceStampHeld.promise;
 
     gitOutput(root, 'worktree', 'add', '-q', '-b', 'final-stamp-added', added);
@@ -5089,22 +5073,22 @@ describe('server-v2 worktree inventory', () => {
     expect(await paths()).toEqual([firstWorktree]);
 
     const inventoryProto = WorktreeInventory.prototype as unknown as {
-      cachedReposChanged(repos: readonly unknown[]): Promise<boolean>;
+      snapshotDependenciesChanged(snapshot: unknown): Promise<boolean>;
     };
-    const originalReposChanged = inventoryProto.cachedReposChanged;
+    const originalDepsChanged = inventoryProto.snapshotDependenciesChanged;
     const depsHeld = withResolvers();
     const releaseDeps = withResolvers();
     let holdDeps = true;
-    const reposSpy = vi.spyOn(inventoryProto, 'cachedReposChanged').mockImplementation(async function (
+    const reposSpy = vi.spyOn(inventoryProto, 'snapshotDependenciesChanged').mockImplementation(async function (
       this: WorktreeInventory,
-      repos,
+      snapshot,
     ) {
       if (holdDeps && this === worktrees.inventory) {
         holdDeps = false;
         depsHeld.resolve();
         await releaseDeps.promise;
       }
-      return originalReposChanged.call(this, repos);
+      return originalDepsChanged.call(this, snapshot);
     });
     onTestFinished(() => {
       releaseDeps.resolve();
@@ -5251,18 +5235,18 @@ describe('server-v2 worktree inventory', () => {
     expect(callsFor(repoB)).toBe(1);
 
     const inventoryProto = WorktreeInventory.prototype as unknown as {
-      revalidatedRepoCache(
+      sampleCachedRepoGeneration(
         ref: { key: string; listDir: string; controlDir: string; sourceStamp: string },
         cached: unknown,
-      ): Promise<unknown>;
+      ): Promise<string | undefined>;
     };
-    const originalRevalidate = inventoryProto.revalidatedRepoCache;
+    const originalSample = inventoryProto.sampleCachedRepoGeneration;
     const firstValidated = withResolvers();
     let added = false;
     const revalidateSpy = vi
-      .spyOn(inventoryProto, 'revalidatedRepoCache')
+      .spyOn(inventoryProto, 'sampleCachedRepoGeneration')
       .mockImplementation(async function (this: WorktreeInventory, ref, cached) {
-        const result = await originalRevalidate.call(this, ref, cached);
+        const result = await originalSample.call(this, ref, cached);
         if (!added && this === worktrees.inventory && resolve(ref.key) === repoA) firstValidated.resolve();
         return result;
       });
@@ -5889,39 +5873,16 @@ describe('server-v2 worktree inventory', () => {
     const listSpy = vi.spyOn(service, 'list');
     const inventoryProto = WorktreeInventory.prototype as unknown as {
       checkoutRepointed(ref: { key: string; listDir: string; controlDir: string }): Promise<boolean>;
-      cachedRepoWorktreesChanged(
-        ref: { key: string; listDir: string; controlDir: string },
-        cached: unknown,
-      ): Promise<boolean>;
     };
     const originalCheckoutRepointed = inventoryProto.checkoutRepointed;
-    const originalCachedChanged = inventoryProto.cachedRepoWorktreesChanged;
     let warm = true;
-    let insideCachedCheck = 0;
     let addedDuringProbe = false;
-    const cachedSpy = vi
-      .spyOn(inventoryProto, 'cachedRepoWorktreesChanged')
-      .mockImplementation(async function (this: WorktreeInventory, ref, cached) {
-        if (this !== worktrees.inventory) return originalCachedChanged.call(this, ref, cached);
-        insideCachedCheck += 1;
-        try {
-          return await originalCachedChanged.call(this, ref, cached);
-        } finally {
-          insideCachedCheck -= 1;
-        }
-      });
     const repointedSpy = vi.spyOn(inventoryProto, 'checkoutRepointed').mockImplementation(async function (
       this: WorktreeInventory,
       ref,
     ) {
       const repointed = await originalCheckoutRepointed.call(this, ref);
-      if (
-        !warm &&
-        !addedDuringProbe &&
-        insideCachedCheck > 0 &&
-        this === worktrees.inventory &&
-        resolve(ref.listDir) === repo
-      ) {
+      if (!warm && !addedDuringProbe && this === worktrees.inventory && resolve(ref.listDir) === repo) {
         addedDuringProbe = true;
         gitOutput(repo, 'worktree', 'add', '-q', '-b', 'cached-final-checkout-added', added);
       }
@@ -5932,7 +5893,6 @@ describe('server-v2 worktree inventory', () => {
     const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
     onTestFinished(async () => {
       repointedSpy.mockRestore();
-      cachedSpy.mockRestore();
       listSpy.mockRestore();
       clock.mockRestore();
       await worktrees.close();
@@ -6567,13 +6527,13 @@ describe('server-v2 worktree inventory', () => {
     });
     const listSpy = vi.spyOn(service, 'list');
     const inventoryProto = WorktreeInventory.prototype as unknown as {
-      worktreeMarkersChanged(cached: unknown): Promise<boolean>;
+      worktreeMarkersSample(cached: unknown): Promise<readonly string[] | undefined>;
     };
-    const originalMarkersChanged = inventoryProto.worktreeMarkersChanged;
+    const originalMarkersSample = inventoryProto.worktreeMarkersSample;
     const markersProbed = withResolvers();
     const releaseMarkers = withResolvers();
     let holdMarkers = true;
-    const markersSpy = vi.spyOn(inventoryProto, 'worktreeMarkersChanged').mockImplementation(async function (
+    const markersSpy = vi.spyOn(inventoryProto, 'worktreeMarkersSample').mockImplementation(async function (
       this: WorktreeInventory,
       cached,
     ) {
@@ -6582,7 +6542,7 @@ describe('server-v2 worktree inventory', () => {
         markersProbed.resolve();
         await releaseMarkers.promise;
       }
-      return originalMarkersChanged.call(this, cached);
+      return originalMarkersSample.call(this, cached);
     });
     const realNow = Date.now.bind(Date);
     let offset = 720_000;
@@ -6633,55 +6593,50 @@ describe('server-v2 worktree inventory', () => {
     const service = fixture.server.core.accessor.get(IWorktreeService);
     const listSpy = vi.spyOn(service, 'list');
     const inventoryProto = WorktreeInventory.prototype as unknown as {
-      checkoutRepointed(ref: { key: string; listDir: string; controlDir: string }): Promise<boolean>;
       sourceMarkerStamp(checkoutRoot: string, controlDir?: string, linkedMainDir?: string): Promise<string>;
-      worktreeRegistryStamp(controlDir: string): Promise<string>;
-      cachedRepoWorktreesChanged(
+      worktreeRegistrySample(controlDir: string, worktreesDir: string, checkReftable?: boolean): Promise<string>;
+      sampleCachedRepoGeneration(
         ref: { key: string; listDir: string; controlDir: string },
         cached: unknown,
-      ): Promise<boolean>;
+      ): Promise<string | undefined>;
     };
-    const originalCheckoutRepointed = inventoryProto.checkoutRepointed;
     const originalSourceMarkerStamp = inventoryProto.sourceMarkerStamp;
-    const originalWorktreeRegistryStamp = inventoryProto.worktreeRegistryStamp;
-    const originalCachedChanged = inventoryProto.cachedRepoWorktreesChanged;
+    const originalWorktreeRegistrySample = inventoryProto.worktreeRegistrySample;
+    const originalSample = inventoryProto.sampleCachedRepoGeneration;
     const sourceSampled = withResolvers();
     const releaseSource = withResolvers();
     const registrySampled = withResolvers();
     const releaseRegistry = withResolvers();
     let warm = true;
     let insideCachedCheck = 0;
-    let insideCheckoutProbe = 0;
+    let sampleCalls = 0;
     let registryStarted = false;
     const cachedSpy = vi
-      .spyOn(inventoryProto, 'cachedRepoWorktreesChanged')
+      .spyOn(inventoryProto, 'sampleCachedRepoGeneration')
       .mockImplementation(async function (this: WorktreeInventory, ref, cached) {
-        if (this !== worktrees.inventory) return originalCachedChanged.call(this, ref, cached);
+        if (this !== worktrees.inventory) return originalSample.call(this, ref, cached);
+        if (!warm) sampleCalls += 1;
         insideCachedCheck += 1;
         try {
-          return await originalCachedChanged.call(this, ref, cached);
+          return await originalSample.call(this, ref, cached);
         } finally {
           insideCachedCheck -= 1;
         }
       });
-    const checkoutSpy = vi.spyOn(inventoryProto, 'checkoutRepointed').mockImplementation(async function (
-      this: WorktreeInventory,
-      ref,
-    ) {
-      if (this !== worktrees.inventory) return originalCheckoutRepointed.call(this, ref);
-      insideCheckoutProbe += 1;
-      try {
-        return await originalCheckoutRepointed.call(this, ref);
-      } finally {
-        insideCheckoutProbe -= 1;
-      }
-    });
-    const registrySpy = vi.spyOn(inventoryProto, 'worktreeRegistryStamp').mockImplementation(async function (
+    const registrySpy = vi.spyOn(inventoryProto, 'worktreeRegistrySample').mockImplementation(async function (
       this: WorktreeInventory,
       controlDir,
+      worktreesDir,
+      checkReftable,
     ) {
-      const stamp = await originalWorktreeRegistryStamp.call(this, controlDir);
-      if (!warm && this === worktrees.inventory && insideCachedCheck > 0 && resolve(controlDir) === join(repo, '.git')) {
+      const stamp = await originalWorktreeRegistrySample.call(this, controlDir, worktreesDir, checkReftable);
+      if (
+        !warm &&
+        sampleCalls >= 2 &&
+        this === worktrees.inventory &&
+        insideCachedCheck > 0 &&
+        resolve(controlDir) === join(repo, '.git')
+      ) {
         registryStarted = true;
         registrySampled.resolve();
         await releaseRegistry.promise;
@@ -6697,9 +6652,9 @@ describe('server-v2 worktree inventory', () => {
       const stamp = await originalSourceMarkerStamp.call(this, checkoutRoot, controlDir, linkedMainDir);
       if (
         !warm &&
+        sampleCalls >= 2 &&
         this === worktrees.inventory &&
         insideCachedCheck > 0 &&
-        insideCheckoutProbe === 0 &&
         resolve(checkoutRoot) === repo
       ) {
         sourceSampled.resolve();
@@ -6715,7 +6670,6 @@ describe('server-v2 worktree inventory', () => {
       releaseRegistry.resolve();
       sourceSpy.mockRestore();
       registrySpy.mockRestore();
-      checkoutSpy.mockRestore();
       cachedSpy.mockRestore();
       listSpy.mockRestore();
       clock.mockRestore();
@@ -6766,23 +6720,27 @@ describe('server-v2 worktree inventory', () => {
     const service = fixture.server.core.accessor.get(IWorktreeService);
     const listSpy = vi.spyOn(service, 'list');
     const inventoryProto = WorktreeInventory.prototype as unknown as {
-      cachedRepoWorktreesChanged(
+      sampleCachedRepoGeneration(
         ref: { key: string; listDir: string; controlDir: string },
         cached: unknown,
-      ): Promise<boolean>;
+      ): Promise<string | undefined>;
     };
-    const originalCachedChanged = inventoryProto.cachedRepoWorktreesChanged;
+    const originalSample = inventoryProto.sampleCachedRepoGeneration;
     const cachedProbeReached = withResolvers();
     const releaseCachedProbe = withResolvers();
     let warm = true;
+    let sampleCalls = 0;
     const cachedSpy = vi
-      .spyOn(inventoryProto, 'cachedRepoWorktreesChanged')
+      .spyOn(inventoryProto, 'sampleCachedRepoGeneration')
       .mockImplementation(async function (this: WorktreeInventory, ref, cached) {
         if (!warm && this === worktrees.inventory && resolve(ref.listDir) === repo) {
-          cachedProbeReached.resolve();
-          await releaseCachedProbe.promise;
+          sampleCalls += 1;
+          if (sampleCalls === 2) {
+            cachedProbeReached.resolve();
+            await releaseCachedProbe.promise;
+          }
         }
-        return originalCachedChanged.call(this, ref, cached);
+        return originalSample.call(this, ref, cached);
       });
     const realNow = Date.now.bind(Date);
     let offset = 740_000;
@@ -6849,58 +6807,41 @@ describe('server-v2 worktree inventory', () => {
     const service = fixture.server.core.accessor.get(IWorktreeService);
     const listSpy = vi.spyOn(service, 'list');
     const inventoryProto = WorktreeInventory.prototype as unknown as {
-      revalidatedRepoCache(
+      sampleCachedRepoGeneration(
         ref: { key: string; listDir: string; controlDir: string; sourceStamp: string },
         cached: unknown,
-      ): Promise<unknown>;
-      repoStamp(controlDir: string): Promise<string>;
+      ): Promise<string | undefined>;
       sourceMarkerStamp(checkoutRoot: string, controlDir?: string, linkedMainDir?: string): Promise<string>;
     };
-    const originalRevalidate = inventoryProto.revalidatedRepoCache;
-    const originalRepoStamp = inventoryProto.repoStamp;
+    const originalSample = inventoryProto.sampleCachedRepoGeneration;
     const originalSourceStamp = inventoryProto.sourceMarkerStamp;
-    let insideRevalidate = 0;
+    let insideSample = 0;
     let armed = false;
-    let repoStampCalls = 0;
-    const finalRepoSampled = withResolvers();
+    let sourceCalls = 0;
     const finalSourceHeld = withResolvers();
     const releaseFinalSource = withResolvers();
     const revalidateSpy = vi
-      .spyOn(inventoryProto, 'revalidatedRepoCache')
+      .spyOn(inventoryProto, 'sampleCachedRepoGeneration')
       .mockImplementation(async function (this: WorktreeInventory, ref, cached) {
-        if (this !== worktrees.inventory) return originalRevalidate.call(this, ref, cached);
-        insideRevalidate += 1;
+        if (this !== worktrees.inventory) return originalSample.call(this, ref, cached);
+        insideSample += 1;
         try {
-          return await originalRevalidate.call(this, ref, cached);
+          return await originalSample.call(this, ref, cached);
         } finally {
-          insideRevalidate -= 1;
+          insideSample -= 1;
         }
       });
-    const repoStampSpy = vi.spyOn(inventoryProto, 'repoStamp').mockImplementation(async function (
-      this: WorktreeInventory,
-      controlDir,
-    ) {
-      const tracked = armed && this === worktrees.inventory && insideRevalidate > 0;
-      const callIndex = tracked ? ++repoStampCalls : 0;
-      const stamp = await originalRepoStamp.call(this, controlDir);
-      if (callIndex === 2) finalRepoSampled.resolve();
-      return stamp;
-    });
     const sourceSpy = vi
       .spyOn(inventoryProto, 'sourceMarkerStamp')
       .mockImplementation(async function (this: WorktreeInventory, checkoutRoot, controlDir, linkedMainDir) {
         const stamp = await originalSourceStamp.call(this, checkoutRoot, controlDir, linkedMainDir);
-        if (
-          armed &&
-          this === worktrees.inventory &&
-          insideRevalidate > 0 &&
-          repoStampCalls === 2 &&
-          resolve(checkoutRoot) === repo
-        ) {
-          armed = false;
-          await finalRepoSampled.promise;
-          finalSourceHeld.resolve();
-          await releaseFinalSource.promise;
+        if (armed && this === worktrees.inventory && insideSample > 0 && resolve(checkoutRoot) === repo) {
+          sourceCalls += 1;
+          if (sourceCalls === 2) {
+            armed = false;
+            finalSourceHeld.resolve();
+            await releaseFinalSource.promise;
+          }
         }
         return stamp;
       });
@@ -6910,7 +6851,6 @@ describe('server-v2 worktree inventory', () => {
     onTestFinished(async () => {
       releaseFinalSource.resolve();
       sourceSpy.mockRestore();
-      repoStampSpy.mockRestore();
       revalidateSpy.mockRestore();
       listSpy.mockRestore();
       clock.mockRestore();
@@ -6960,32 +6900,38 @@ describe('server-v2 worktree inventory', () => {
     const service = fixture.server.core.accessor.get(IWorktreeService);
     const listSpy = vi.spyOn(service, 'list');
     const inventoryProto = WorktreeInventory.prototype as unknown as {
-      cachedRepoWorktreesChanged(
+      sampleCachedRepoGeneration(
         ref: { key: string; listDir: string; controlDir: string },
         cached: unknown,
-      ): Promise<boolean>;
+      ): Promise<string | undefined>;
     };
-    const originalCachedChanged = inventoryProto.cachedRepoWorktreesChanged;
+    const originalSample = inventoryProto.sampleCachedRepoGeneration;
     const aChecked = withResolvers();
     const bHeld = withResolvers();
     const releaseB = withResolvers();
     let armed = false;
+    let aCalls = 0;
+    let bCalls = 0;
     const cachedSpy = vi
-      .spyOn(inventoryProto, 'cachedRepoWorktreesChanged')
+      .spyOn(inventoryProto, 'sampleCachedRepoGeneration')
       .mockImplementation(async function (this: WorktreeInventory, ref, cached) {
-        if (!armed || this !== worktrees.inventory) return originalCachedChanged.call(this, ref, cached);
+        if (!armed || this !== worktrees.inventory) return originalSample.call(this, ref, cached);
         if (resolve(ref.key) === repoA) {
-          const changed = await originalCachedChanged.call(this, ref, cached);
-          aChecked.resolve();
-          return changed;
+          aCalls += 1;
+          const result = await originalSample.call(this, ref, cached);
+          if (aCalls === 2) aChecked.resolve();
+          return result;
         }
         if (resolve(ref.key) === repoB) {
-          armed = false;
-          await aChecked.promise;
-          bHeld.resolve();
-          await releaseB.promise;
+          bCalls += 1;
+          if (bCalls === 2) {
+            armed = false;
+            await aChecked.promise;
+            bHeld.resolve();
+            await releaseB.promise;
+          }
         }
-        return originalCachedChanged.call(this, ref, cached);
+        return originalSample.call(this, ref, cached);
       });
     const realNow = Date.now.bind(Date);
     let offset = 760_000;
@@ -7048,63 +6994,35 @@ describe('server-v2 worktree inventory', () => {
     });
     const listSpy = vi.spyOn(service, 'list');
     const inventoryProto = WorktreeInventory.prototype as unknown as {
-      revalidatedRepoCache(
+      sampleCachedRepoGeneration(
         ref: { key: string; listDir: string; controlDir: string; sourceStamp: string },
         cached: unknown,
-      ): Promise<unknown>;
-      repoStamp(controlDir: string): Promise<string>;
-      sourceMarkerStamp(checkoutRoot: string, controlDir?: string, linkedMainDir?: string): Promise<string>;
-      worktreeRegistryStamp(controlDir: string): Promise<string>;
+      ): Promise<string | undefined>;
+      worktreeRegistrySample(controlDir: string, worktreesDir: string, checkReftable?: boolean): Promise<string>;
     };
-    const originalRevalidate = inventoryProto.revalidatedRepoCache;
-    const originalRepoStamp = inventoryProto.repoStamp;
-    const originalSourceStamp = inventoryProto.sourceMarkerStamp;
-    const originalRegistryStamp = inventoryProto.worktreeRegistryStamp;
-    let insideRevalidate = 0;
+    const originalSample = inventoryProto.sampleCachedRepoGeneration;
+    const originalRegistrySample = inventoryProto.worktreeRegistrySample;
+    let insideSample = 0;
     let armed = false;
-    let repoStampCalls = 0;
-    let secondRepoDone = false;
-    const secondRepoSampled = withResolvers();
     const finalRegistryHeld = withResolvers();
     const releaseFinalRegistry = withResolvers();
     const revalidateSpy = vi
-      .spyOn(inventoryProto, 'revalidatedRepoCache')
+      .spyOn(inventoryProto, 'sampleCachedRepoGeneration')
       .mockImplementation(async function (this: WorktreeInventory, ref, cached) {
-        if (this !== worktrees.inventory) return originalRevalidate.call(this, ref, cached);
-        insideRevalidate += 1;
+        if (this !== worktrees.inventory) return originalSample.call(this, ref, cached);
+        insideSample += 1;
         try {
-          return await originalRevalidate.call(this, ref, cached);
+          return await originalSample.call(this, ref, cached);
         } finally {
-          insideRevalidate -= 1;
+          insideSample -= 1;
         }
       });
-    const repoStampSpy = vi.spyOn(inventoryProto, 'repoStamp').mockImplementation(async function (
-      this: WorktreeInventory,
-      controlDir,
-    ) {
-      const tracked = armed && this === worktrees.inventory && insideRevalidate > 0;
-      const callIndex = tracked ? ++repoStampCalls : 0;
-      const stamp = await originalRepoStamp.call(this, controlDir);
-      if (callIndex === 2) {
-        secondRepoDone = true;
-        secondRepoSampled.resolve();
-      }
-      return stamp;
-    });
-    const sourceSpy = vi
-      .spyOn(inventoryProto, 'sourceMarkerStamp')
-      .mockImplementation(async function (this: WorktreeInventory, checkoutRoot, controlDir, linkedMainDir) {
-        const waitForSecond = armed && this === worktrees.inventory && insideRevalidate > 0 && repoStampCalls === 2;
-        const stamp = await originalSourceStamp.call(this, checkoutRoot, controlDir, linkedMainDir);
-        if (waitForSecond) await secondRepoSampled.promise;
-        return stamp;
-      });
     const registrySpy = vi
-      .spyOn(inventoryProto, 'worktreeRegistryStamp')
-      .mockImplementation(async function (this: WorktreeInventory, controlDir) {
-        const isFinal = armed && this === worktrees.inventory && insideRevalidate > 0 && secondRepoDone;
-        const stamp = await originalRegistryStamp.call(this, controlDir);
-        if (isFinal) {
+      .spyOn(inventoryProto, 'worktreeRegistrySample')
+      .mockImplementation(async function (this: WorktreeInventory, controlDir, worktreesDir, checkReftable) {
+        const isFirst = armed && this === worktrees.inventory && insideSample > 0;
+        const stamp = await originalRegistrySample.call(this, controlDir, worktreesDir, checkReftable);
+        if (isFirst) {
           armed = false;
           finalRegistryHeld.resolve();
           await releaseFinalRegistry.promise;
@@ -7116,10 +7034,7 @@ describe('server-v2 worktree inventory', () => {
     const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
     onTestFinished(async () => {
       releaseFinalRegistry.resolve();
-      secondRepoSampled.resolve();
       registrySpy.mockRestore();
-      sourceSpy.mockRestore();
-      repoStampSpy.mockRestore();
       revalidateSpy.mockRestore();
       listSpy.mockRestore();
       lstatSpy.mockRestore();
@@ -7173,44 +7088,30 @@ describe('server-v2 worktree inventory', () => {
     const originalReadBytes = hostFs.readBytes.bind(hostFs);
     const listSpy = vi.spyOn(service, 'list');
     const inventoryProto = WorktreeInventory.prototype as unknown as {
-      revalidatedRepoCache(
+      sampleCachedRepoGeneration(
         ref: { key: string; listDir: string; controlDir: string; sourceStamp: string },
         cached: unknown,
-      ): Promise<unknown>;
-      repoStamp(controlDir: string): Promise<string>;
+      ): Promise<string | undefined>;
     };
-    const originalRevalidate = inventoryProto.revalidatedRepoCache;
-    const originalRepoStamp = inventoryProto.repoStamp;
-    let insideRevalidate = 0;
+    const originalSample = inventoryProto.sampleCachedRepoGeneration;
+    let insideSample = 0;
     let armed = false;
-    let repoStampCalls = 0;
-    let secondRepoDone = false;
     const peerHeadHeld = withResolvers();
     const releasePeerHead = withResolvers();
     const peerHead = resolve(repo, '.git', 'worktrees', 'zzz-peer-wt', 'HEAD');
     const revalidateSpy = vi
-      .spyOn(inventoryProto, 'revalidatedRepoCache')
+      .spyOn(inventoryProto, 'sampleCachedRepoGeneration')
       .mockImplementation(async function (this: WorktreeInventory, ref, cached) {
-        if (this !== worktrees.inventory) return originalRevalidate.call(this, ref, cached);
-        insideRevalidate += 1;
+        if (this !== worktrees.inventory) return originalSample.call(this, ref, cached);
+        insideSample += 1;
         try {
-          return await originalRevalidate.call(this, ref, cached);
+          return await originalSample.call(this, ref, cached);
         } finally {
-          insideRevalidate -= 1;
+          insideSample -= 1;
         }
       });
-    const repoStampSpy = vi.spyOn(inventoryProto, 'repoStamp').mockImplementation(async function (
-      this: WorktreeInventory,
-      controlDir,
-    ) {
-      const tracked = armed && this === worktrees.inventory && insideRevalidate > 0;
-      const callIndex = tracked ? ++repoStampCalls : 0;
-      const stamp = await originalRepoStamp.call(this, controlDir);
-      if (callIndex === 2) secondRepoDone = true;
-      return stamp;
-    });
     const readBytesSpy = vi.spyOn(hostFs, 'readBytes').mockImplementation(async (path, n, byteOffset = 0) => {
-      if (armed && secondRepoDone && insideRevalidate > 0 && resolve(path) === peerHead) {
+      if (armed && insideSample > 0 && resolve(path) === peerHead) {
         armed = false;
         peerHeadHeld.resolve();
         await releasePeerHead.promise;
@@ -7223,7 +7124,6 @@ describe('server-v2 worktree inventory', () => {
     onTestFinished(async () => {
       releasePeerHead.resolve();
       readBytesSpy.mockRestore();
-      repoStampSpy.mockRestore();
       revalidateSpy.mockRestore();
       listSpy.mockRestore();
       clock.mockRestore();
@@ -7281,34 +7181,34 @@ describe('server-v2 worktree inventory', () => {
     const service = fixture.server.core.accessor.get(IWorktreeService);
     const listSpy = vi.spyOn(service, 'list');
     const inventoryProto = WorktreeInventory.prototype as unknown as {
-      cachedRepoWorktreesChanged(
+      sampleCachedRepoGeneration(
         ref: { key: string; listDir: string; controlDir: string },
         cached: unknown,
-      ): Promise<boolean>;
+      ): Promise<string | undefined>;
     };
-    const originalCachedChanged = inventoryProto.cachedRepoWorktreesChanged;
+    const originalSample = inventoryProto.sampleCachedRepoGeneration;
     const aFirstChecked = withResolvers();
     let armed = false;
     let aCalls = 0;
     let bCalls = 0;
     const cachedSpy = vi
-      .spyOn(inventoryProto, 'cachedRepoWorktreesChanged')
+      .spyOn(inventoryProto, 'sampleCachedRepoGeneration')
       .mockImplementation(async function (this: WorktreeInventory, ref, cached) {
-        if (!armed || this !== worktrees.inventory) return originalCachedChanged.call(this, ref, cached);
+        if (!armed || this !== worktrees.inventory) return originalSample.call(this, ref, cached);
         if (resolve(ref.key) === repoA) {
           aCalls += 1;
-          const changed = await originalCachedChanged.call(this, ref, cached);
-          if (aCalls === 1) aFirstChecked.resolve();
-          return changed;
+          const result = await originalSample.call(this, ref, cached);
+          if (aCalls === 2) aFirstChecked.resolve();
+          return result;
         }
         if (resolve(ref.key) === repoB) {
           bCalls += 1;
-          if (bCalls === 1) await aFirstChecked.promise;
-          if (bCalls === 2) {
+          if (bCalls === 2) await aFirstChecked.promise;
+          if (bCalls === 3) {
             gitOutput(repoA, 'worktree', 'add', '-q', '-b', 'batch-repeat-a-added', addedA);
           }
         }
-        return originalCachedChanged.call(this, ref, cached);
+        return originalSample.call(this, ref, cached);
       });
     const realNow = Date.now.bind(Date);
     let offset = 790_000;
@@ -7434,35 +7334,34 @@ describe('server-v2 worktree inventory', () => {
       const service = fixture.server.core.accessor.get(IWorktreeService);
       const listSpy = vi.spyOn(service, 'list');
       const inventoryProto = WorktreeInventory.prototype as unknown as {
-        repoCacheGenerationStable(
+        sampleCachedRepoGeneration(
           ref: { key: string; listDir: string; controlDir: string; sourceStamp: string },
           cached: unknown,
-          sourceStamp: string,
-        ): Promise<boolean>;
+        ): Promise<string | undefined>;
         sourceMarkerStamp(checkoutRoot: string, controlDir?: string, linkedMainDir?: string): Promise<string>;
       };
-      const originalStable = inventoryProto.repoCacheGenerationStable;
+      const originalSample = inventoryProto.sampleCachedRepoGeneration;
       const originalSourceStamp = inventoryProto.sourceMarkerStamp;
-      let insideStable = 0;
+      let insideSample = 0;
       let armed = false;
       const finalSourceHeld = withResolvers();
       const releaseFinalSource = withResolvers();
       const stableSpy = vi
-        .spyOn(inventoryProto, 'repoCacheGenerationStable')
-        .mockImplementation(async function (this: WorktreeInventory, ref, cached, sourceStamp) {
-          if (this !== worktrees.inventory) return originalStable.call(this, ref, cached, sourceStamp);
-          insideStable += 1;
+        .spyOn(inventoryProto, 'sampleCachedRepoGeneration')
+        .mockImplementation(async function (this: WorktreeInventory, ref, cached) {
+          if (this !== worktrees.inventory) return originalSample.call(this, ref, cached);
+          insideSample += 1;
           try {
-            return await originalStable.call(this, ref, cached, sourceStamp);
+            return await originalSample.call(this, ref, cached);
           } finally {
-            insideStable -= 1;
+            insideSample -= 1;
           }
         });
       const sourceSpy = vi
         .spyOn(inventoryProto, 'sourceMarkerStamp')
         .mockImplementation(async function (this: WorktreeInventory, checkoutRoot, controlDir, linkedMainDir) {
           const stamp = await originalSourceStamp.call(this, checkoutRoot, controlDir, linkedMainDir);
-          if (armed && this === worktrees.inventory && insideStable > 0 && resolve(checkoutRoot) === resolve(root)) {
+          if (armed && this === worktrees.inventory && insideSample > 0 && resolve(checkoutRoot) === resolve(root)) {
             armed = false;
             finalSourceHeld.resolve();
             await releaseFinalSource.promise;
@@ -7881,35 +7780,34 @@ describe('server-v2 worktree inventory', () => {
       const { worktrees, listWorktrees } = scopedWorktrees([workspaceId]);
       const listSpy = vi.spyOn(service, 'list');
       const inventoryProto = WorktreeInventory.prototype as unknown as {
-        repoCacheGenerationStable(
+        sampleCachedRepoGeneration(
           ref: { key: string; listDir: string; controlDir: string; sourceStamp: string },
           cached: unknown,
-          sourceStamp: string,
-        ): Promise<boolean>;
-        worktreeMarkersStamp(cached: unknown): Promise<string | undefined>;
+        ): Promise<string | undefined>;
+        worktreeMarkersSample(cached: unknown): Promise<readonly string[] | undefined>;
       };
-      const originalStable = inventoryProto.repoCacheGenerationStable;
-      const originalMarkersStamp = inventoryProto.worktreeMarkersStamp;
-      let insideStable = 0;
+      const originalSample = inventoryProto.sampleCachedRepoGeneration;
+      const originalMarkersSample = inventoryProto.worktreeMarkersSample;
+      let insideSample = 0;
       let armed = false;
       const markersHeld = withResolvers();
       const releaseMarkers = withResolvers();
       const stableSpy = vi
-        .spyOn(inventoryProto, 'repoCacheGenerationStable')
-        .mockImplementation(async function (this: WorktreeInventory, ref, cached, sourceStamp) {
-          if (this !== worktrees.inventory) return originalStable.call(this, ref, cached, sourceStamp);
-          insideStable += 1;
+        .spyOn(inventoryProto, 'sampleCachedRepoGeneration')
+        .mockImplementation(async function (this: WorktreeInventory, ref, cached) {
+          if (this !== worktrees.inventory) return originalSample.call(this, ref, cached);
+          insideSample += 1;
           try {
-            return await originalStable.call(this, ref, cached, sourceStamp);
+            return await originalSample.call(this, ref, cached);
           } finally {
-            insideStable -= 1;
+            insideSample -= 1;
           }
         });
       const markersSpy = vi
-        .spyOn(inventoryProto, 'worktreeMarkersStamp')
+        .spyOn(inventoryProto, 'worktreeMarkersSample')
         .mockImplementation(async function (this: WorktreeInventory, cached) {
-          const stamp = await originalMarkersStamp.call(this, cached);
-          if (armed && this === worktrees.inventory && insideStable > 0) {
+          const stamp = await originalMarkersSample.call(this, cached);
+          if (armed && this === worktrees.inventory && insideSample > 0) {
             armed = false;
             markersHeld.resolve();
             await releaseMarkers.promise;
@@ -7973,18 +7871,17 @@ describe('server-v2 worktree inventory', () => {
     const service = fixture.server.core.accessor.get(IWorktreeService);
     const listSpy = vi.spyOn(service, 'list');
     const inventoryProto = WorktreeInventory.prototype as unknown as {
-      repoCacheGenerationStable(
+      sampleCachedRepoGeneration(
         ref: { key: string; listDir: string; controlDir: string; sourceStamp: string },
         cached: unknown,
-        sourceStamp: string,
-      ): Promise<boolean>;
-      worktreeRegistryStamp(controlDir: string): Promise<string>;
+      ): Promise<string | undefined>;
+      worktreeRegistrySample(controlDir: string, worktreesDir: string, checkReftable?: boolean): Promise<string>;
       sourceMarkerStamp(checkoutRoot: string, controlDir?: string, linkedMainDir?: string): Promise<string>;
     };
-    const originalStable = inventoryProto.repoCacheGenerationStable;
-    const originalRegistryStamp = inventoryProto.worktreeRegistryStamp;
+    const originalSample = inventoryProto.sampleCachedRepoGeneration;
+    const originalRegistrySample = inventoryProto.worktreeRegistrySample;
     const originalSourceStamp = inventoryProto.sourceMarkerStamp;
-    let insideStable = 0;
+    let insideSample = 0;
     let armed = false;
     let sourceCalls = 0;
     let registryCalls = 0;
@@ -7993,33 +7890,33 @@ describe('server-v2 worktree inventory', () => {
     const secondSourceHeld = withResolvers();
     const releaseSecondSource = withResolvers();
     const stableSpy = vi
-      .spyOn(inventoryProto, 'repoCacheGenerationStable')
-      .mockImplementation(async function (this: WorktreeInventory, ref, cached, sourceStamp) {
-        if (this !== worktrees.inventory) return originalStable.call(this, ref, cached, sourceStamp);
-        insideStable += 1;
+      .spyOn(inventoryProto, 'sampleCachedRepoGeneration')
+      .mockImplementation(async function (this: WorktreeInventory, ref, cached) {
+        if (this !== worktrees.inventory) return originalSample.call(this, ref, cached);
+        insideSample += 1;
         try {
-          return await originalStable.call(this, ref, cached, sourceStamp);
+          return await originalSample.call(this, ref, cached);
         } finally {
-          insideStable -= 1;
+          insideSample -= 1;
         }
       });
     const registrySpy = vi
-      .spyOn(inventoryProto, 'worktreeRegistryStamp')
-      .mockImplementation(async function (this: WorktreeInventory, controlDir) {
-        const tracked = armed && this === worktrees.inventory && insideStable > 0;
+      .spyOn(inventoryProto, 'worktreeRegistrySample')
+      .mockImplementation(async function (this: WorktreeInventory, controlDir, worktreesDir, checkReftable) {
+        const tracked = armed && this === worktrees.inventory && insideSample > 0;
         const callIndex = tracked ? ++registryCalls : 0;
-        if (callIndex === 2) secondRegistryStarted = true;
-        const stamp = await originalRegistryStamp.call(this, controlDir);
-        if (callIndex === 2) secondRegistrySampled.resolve();
+        if (callIndex === 1) secondRegistryStarted = true;
+        const stamp = await originalRegistrySample.call(this, controlDir, worktreesDir, checkReftable);
+        if (callIndex === 1) secondRegistrySampled.resolve();
         return stamp;
       });
     const sourceSpy = vi
       .spyOn(inventoryProto, 'sourceMarkerStamp')
       .mockImplementation(async function (this: WorktreeInventory, checkoutRoot, controlDir, linkedMainDir) {
-        const tracked = armed && this === worktrees.inventory && insideStable > 0;
+        const tracked = armed && this === worktrees.inventory && insideSample > 0;
         const callIndex = tracked ? ++sourceCalls : 0;
         const stamp = await originalSourceStamp.call(this, checkoutRoot, controlDir, linkedMainDir);
-        if (callIndex === 2) {
+        if (callIndex === 1) {
           armed = false;
           secondSourceHeld.resolve();
           await releaseSecondSource.promise;
@@ -8078,18 +7975,17 @@ describe('server-v2 worktree inventory', () => {
     const service = fixture.server.core.accessor.get(IWorktreeService);
     const listSpy = vi.spyOn(service, 'list');
     const inventoryProto = WorktreeInventory.prototype as unknown as {
-      repoCacheGenerationStable(
+      sampleCachedRepoGeneration(
         ref: { key: string; listDir: string; controlDir: string; sourceStamp: string },
         cached: unknown,
-        sourceStamp: string,
-      ): Promise<boolean>;
-      worktreeRegistryStamp(controlDir: string): Promise<string>;
+      ): Promise<string | undefined>;
+      worktreeRegistrySample(controlDir: string, worktreesDir: string, checkReftable?: boolean): Promise<string>;
       sourceMarkerStamp(checkoutRoot: string, controlDir?: string, linkedMainDir?: string): Promise<string>;
     };
-    const originalStable = inventoryProto.repoCacheGenerationStable;
-    const originalRegistryStamp = inventoryProto.worktreeRegistryStamp;
+    const originalSample = inventoryProto.sampleCachedRepoGeneration;
+    const originalRegistrySample = inventoryProto.worktreeRegistrySample;
     const originalSourceStamp = inventoryProto.sourceMarkerStamp;
-    let insideStable = 0;
+    let insideSample = 0;
     let armed = false;
     let sourceCalls = 0;
     let registryCalls = 0;
@@ -8098,33 +7994,33 @@ describe('server-v2 worktree inventory', () => {
     const finalSourceHeld = withResolvers();
     const releaseFinalSource = withResolvers();
     const stableSpy = vi
-      .spyOn(inventoryProto, 'repoCacheGenerationStable')
-      .mockImplementation(async function (this: WorktreeInventory, ref, cached, sourceStamp) {
-        if (this !== worktrees.inventory) return originalStable.call(this, ref, cached, sourceStamp);
-        insideStable += 1;
+      .spyOn(inventoryProto, 'sampleCachedRepoGeneration')
+      .mockImplementation(async function (this: WorktreeInventory, ref, cached) {
+        if (this !== worktrees.inventory) return originalSample.call(this, ref, cached);
+        insideSample += 1;
         try {
-          return await originalStable.call(this, ref, cached, sourceStamp);
+          return await originalSample.call(this, ref, cached);
         } finally {
-          insideStable -= 1;
+          insideSample -= 1;
         }
       });
     const registrySpy = vi
-      .spyOn(inventoryProto, 'worktreeRegistryStamp')
-      .mockImplementation(async function (this: WorktreeInventory, controlDir) {
-        const tracked = armed && this === worktrees.inventory && insideStable > 0;
+      .spyOn(inventoryProto, 'worktreeRegistrySample')
+      .mockImplementation(async function (this: WorktreeInventory, controlDir, worktreesDir, checkReftable) {
+        const tracked = armed && this === worktrees.inventory && insideSample > 0;
         const callIndex = tracked ? ++registryCalls : 0;
-        if (callIndex === 4) terminalRegistryStarted = true;
-        const stamp = await originalRegistryStamp.call(this, controlDir);
-        if (callIndex === 4) terminalRegistrySampled.resolve();
+        if (callIndex === 2) terminalRegistryStarted = true;
+        const stamp = await originalRegistrySample.call(this, controlDir, worktreesDir, checkReftable);
+        if (callIndex === 2) terminalRegistrySampled.resolve();
         return stamp;
       });
     const sourceSpy = vi
       .spyOn(inventoryProto, 'sourceMarkerStamp')
       .mockImplementation(async function (this: WorktreeInventory, checkoutRoot, controlDir, linkedMainDir) {
-        const tracked = armed && this === worktrees.inventory && insideStable > 0;
+        const tracked = armed && this === worktrees.inventory && insideSample > 0;
         const callIndex = tracked ? ++sourceCalls : 0;
         const stamp = await originalSourceStamp.call(this, checkoutRoot, controlDir, linkedMainDir);
-        if (callIndex === 4) {
+        if (callIndex === 2) {
           armed = false;
           finalSourceHeld.resolve();
           await releaseFinalSource.promise;
@@ -8280,5 +8176,87 @@ describe('server-v2 worktree inventory', () => {
     offset = 905_000;
     expect(await branchOf(true)).toBe('targetB');
     expect(repoCalls()).toBe(4);
+  });
+
+  it('reuses multi-repository TTL snapshots with consolidated generation validation', async () => {
+    const repos: string[] = [];
+    const workspaceIds: string[] = [];
+    for (let r = 0; r < 3; r += 1) {
+      const repo = await createRepo(`multi-repo-fast-${r}`);
+      for (let w = 0; w < 5; w += 1) {
+        gitOutput(
+          repo,
+          'worktree',
+          'add',
+          '-q',
+          '-b',
+          `multi-fast-${r}-${w}`,
+          join(fixture.scratch, `multi-fast-${r}-wt-${w}`),
+        );
+      }
+      const workspace = await post<{ id: string }>('/workspaces', { root: repo, name: `multi-repo-fast-${r}` });
+      expect(workspace.code).toBe(0);
+      repos.push(repo);
+      workspaceIds.push(workspace.data.id);
+    }
+
+    const { listWorktrees } = scopedWorktrees(workspaceIds);
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const hostFs = fixture.server.core.accessor.get(IHostFileSystem);
+    const listSpy = vi.spyOn(service, 'list');
+    const realNow = Date.now.bind(Date);
+    let offset = 910_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    const counts = { lstat: 0, readBytes: 0, readdir: 0 };
+    const rawLstat = hostFs.lstat.bind(hostFs);
+    const rawReadBytes = hostFs.readBytes.bind(hostFs);
+    const rawReaddir = hostFs.readdir.bind(hostFs);
+    const fsLstatSpy = vi.spyOn(hostFs, 'lstat').mockImplementation((...args) => {
+      counts.lstat += 1;
+      return rawLstat(...args);
+    });
+    const fsReadBytesSpy = vi.spyOn(hostFs, 'readBytes').mockImplementation((...args) => {
+      counts.readBytes += 1;
+      return rawReadBytes(...args);
+    });
+    const fsReaddirSpy = vi.spyOn(hostFs, 'readdir').mockImplementation((...args) => {
+      counts.readdir += 1;
+      return rawReaddir(...args);
+    });
+    onTestFinished(() => {
+      fsReaddirSpy.mockRestore();
+      fsReadBytesSpy.mockRestore();
+      fsLstatSpy.mockRestore();
+      listSpy.mockRestore();
+      clock.mockRestore();
+    });
+    const repoSet = new Set(repos.map((repo) => resolve(repo)));
+    const repoCalls = () => listSpy.mock.calls.filter(([cwd]) => repoSet.has(resolve(cwd))).length;
+
+    const initial = await listWorktrees();
+    expect(initial.items).toHaveLength(15);
+    expect(repoCalls()).toBe(3);
+
+    counts.lstat = 0;
+    counts.readBytes = 0;
+    counts.readdir = 0;
+    offset = 910_500;
+    const warmHit = await listWorktrees();
+    expect(warmHit.items).toHaveLength(15);
+    expect(repoCalls()).toBe(3);
+    expect(counts.readdir).toBeLessThanOrEqual(6);
+    expect(counts.lstat).toBeLessThanOrEqual(600);
+    expect(counts.readBytes).toBeLessThanOrEqual(250);
+
+    counts.lstat = 0;
+    counts.readBytes = 0;
+    counts.readdir = 0;
+    offset = 913_000;
+    const postTtl = await listWorktrees();
+    expect(postTtl.items).toHaveLength(15);
+    expect(repoCalls()).toBe(3);
+    expect(counts.readdir).toBeLessThanOrEqual(9);
+    expect(counts.lstat).toBeLessThanOrEqual(900);
+    expect(counts.readBytes).toBeLessThanOrEqual(400);
   });
 });
