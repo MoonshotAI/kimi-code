@@ -20,7 +20,7 @@ import { createVitest, type TestProject } from 'vitest/node';
 
 import { TestkitError, WaitTimeoutError } from '#/errors';
 import { startBrowserSite } from '#/fixtures/browser-site';
-import { CLI_BUILD_ENV, KIMI_SERVICE_URL, kimiCliBuild, kimiCliCommand, kimiCliEnv, kimiServiceStubs } from '#/fixtures/cli';
+import { CLI_BUILD_ENV, CLI_ENTRY_ENV, installedKimiCliEntry, KIMI_SERVICE_URL, kimiCliBuild, kimiCliCommand, kimiCliEnv, kimiServiceStubs } from '#/fixtures/cli';
 import { kimiConfigToml, mergeKimiConfig } from '#/fixtures/config';
 import { expectGolden, jsonDifferences, REFRESH_ENV, stableJson } from '#/fixtures/golden';
 import { isolateProcessEnv, TEST_ENV_DEFAULTS, testEnv, UNIT_TEST_SWITCHES } from '#/fixtures/env';
@@ -425,6 +425,36 @@ describe('child process environment', () => {
     } finally {
       restore();
     }
+  });
+
+  it('runs an installed CLI package from outside the repository when its entry is given', async () => {
+    const installed = await mkdtemp(join(tmpdir(), 'testkit-installed-cli-'));
+    onTestFinished(() => rm(installed, { recursive: true, force: true }));
+    const entry = join(installed, 'main.mjs');
+    await writeFile(entry, '');
+    expect(installedKimiCliEntry({})).toBeUndefined();
+    expect(installedKimiCliEntry({ [CLI_ENTRY_ENV]: '' })).toBeUndefined();
+    expect(installedKimiCliEntry({ [CLI_ENTRY_ENV]: entry, [CLI_BUILD_ENV]: '' })).toBe(entry);
+    const restore = isolateProcessEnv({ set: { [CLI_ENTRY_ENV]: entry } });
+    try {
+      expect(kimiCliCommand()).toEqual({ entry, env: { NODE_PATH: '' } });
+      expect(kimiCliCommand('source')).toMatchObject({ entry: repoPath('apps', 'kimi-code', 'src', 'main.ts') });
+      expect(kimiCliCommand('dist')).toEqual({ entry: repoPath('apps', 'kimi-code', 'dist', 'main.mjs') });
+    } finally {
+      restore();
+    }
+  });
+
+  it('refuses an installed CLI entry that would test something else than the installed package', async () => {
+    const installed = await mkdtemp(join(tmpdir(), 'testkit-installed-cli-'));
+    onTestFinished(() => rm(installed, { recursive: true, force: true }));
+    const entry = join(installed, 'main.mjs');
+    await writeFile(entry, '');
+    expect(() => installedKimiCliEntry({ [CLI_ENTRY_ENV]: entry, [CLI_BUILD_ENV]: 'dist' })).toThrow(`Set ${CLI_ENTRY_ENV} or ${CLI_BUILD_ENV}, not both`);
+    expect(() => installedKimiCliEntry({ [CLI_ENTRY_ENV]: 'dist/main.mjs' })).toThrow('must be an absolute path');
+    expect(() => installedKimiCliEntry({ [CLI_ENTRY_ENV]: join(installed, 'missing.mjs') })).toThrow('which does not exist');
+    expect(() => installedKimiCliEntry({ [CLI_ENTRY_ENV]: repoPath('apps', 'kimi-code', 'package.json') })).toThrow('points inside the repository');
+    expect(() => installedKimiCliEntry({ [CLI_ENTRY_ENV]: repoPath() })).toThrow('points inside the repository');
   });
 });
 
