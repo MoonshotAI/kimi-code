@@ -227,12 +227,25 @@ export interface AppGitBranch {
   remoteSource?: AppGitBranchRemoteSource;
 }
 
+export type WorktreeUnavailableReason =
+  | 'loading'
+  | 'remote_host'
+  | 'not_git_repo'
+  | 'repo_subdirectory'
+  | 'invalid_git_metadata'
+  | 'empty_repo'
+  | 'git_unavailable'
+  | 'git_check_failed'
+  | 'repo_check_failed'
+  | 'request_failed';
+
 export interface WorkspaceGitBranches {
   isRepo: boolean;
   headBranch?: string;
   dirty: boolean;
   remotes: string[];
   branches: AppGitBranch[];
+  worktreeUnavailableReason?: WorktreeUnavailableReason;
 }
 
 export interface WorktreeList {

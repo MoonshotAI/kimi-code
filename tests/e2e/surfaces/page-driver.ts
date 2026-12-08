@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import type { BrowserContext, Page } from '@playwright/test';
 
-import type { ApprovalExpectation, ApproveOptions, CustomProvider, Diagnostic, FeedbackOptions, Frame, GoalAction, GoalState, KimiAccount, PermissionMode, PlanModeState, ReopenState, SessionBadge, SurfaceDriver, TaskExpectation, ToolExpectation } from '../support/verbs';
+import type { ApprovalExpectation, ApproveOptions, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalState, KimiAccount, PermissionMode, PlanModeState, ReopenState, ReplyFeedback, ReplyRating, SessionBadge, SurfaceDriver, TaskExpectation, TodoItem, ToolExpectation, TurnChanges } from '../support/verbs';
 import { RendererSurface, WELCOME_DIALOG, type MenuPage } from './renderer';
 
 const TRUST_DIALOG = 'Trust this project';
@@ -93,6 +93,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().sendFeedback(text, options);
   }
 
+  rateReply(reply: string, rating: ReplyRating, feedback?: ReplyFeedback): Promise<void> {
+    return this.window().rateReply(reply, rating, feedback);
+  }
+
   send(text: string): Promise<void> {
     return this.window().send(text);
   }
@@ -157,8 +161,24 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().switchModel(name);
   }
 
+  setSubagentModel(name: string): Promise<void> {
+    return this.window().setSubagentModel(name);
+  }
+
   setThinkingEffort(effort: string): Promise<void> {
     return this.window().setThinkingEffort(effort);
+  }
+
+  installPlugin(name: string): Promise<void> {
+    return this.window().installPlugin(name);
+  }
+
+  setPluginEnabled(name: string, enabled: boolean): Promise<void> {
+    return this.window().setPluginEnabled(name, enabled);
+  }
+
+  uninstallPlugin(name: string): Promise<void> {
+    return this.window().uninstallPlugin(name);
   }
 
   stop(): Promise<void> {
@@ -213,6 +233,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().expectTask(expectation);
   }
 
+  expectTodos(todos: readonly TodoItem[]): Promise<void> {
+    return this.window().expectTodos(todos);
+  }
+
   stopTask(description: string): Promise<void> {
     return this.window().stopTask(description);
   }
@@ -237,6 +261,14 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().newSession();
   }
 
+  newWorktreeSession(): Promise<void> {
+    return this.window().newWorktreeSession();
+  }
+
+  deleteWorktree(choice: 'keep' | 'delete', uncommittedFiles: number): Promise<void> {
+    return this.window().deleteWorktree(choice, uncommittedFiles);
+  }
+
   fork(): Promise<void> {
     return this.window().fork();
   }
@@ -247,6 +279,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   archiveSession(title: string): Promise<void> {
     return this.window().archiveSession(title);
+  }
+
+  restoreSession(title: string): Promise<void> {
+    return this.window().restoreSession(title);
   }
 
   expectSessions(titles: readonly string[]): Promise<void> {
@@ -277,12 +313,24 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().expectComposerLayout();
   }
 
+  expectTurnChanges(files: TurnChanges): Promise<void> {
+    return this.window().expectTurnChanges(files);
+  }
+
+  expectGitChanges(files: GitChanges): Promise<void> {
+    return this.window().expectGitChanges(files);
+  }
+
   compact(): Promise<void> {
     return this.window().compact();
   }
 
   openSession(title: string): Promise<void> {
     return this.window().openSession(title);
+  }
+
+  searchSession(query: string, title: string): Promise<void> {
+    return this.window().searchSession(query, title);
   }
 
   reload(): Promise<void> {
@@ -299,6 +347,14 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   attach(path: string, text: string): Promise<void> {
     return this.window().attach(path, text);
+  }
+
+  addAttachment(path: string): Promise<void> {
+    return this.window().addAttachment(path);
+  }
+
+  removeAttachment(path: string): Promise<void> {
+    return this.window().removeAttachment(path);
   }
 
   setPlanMode(state: PlanModeState): Promise<void> {
@@ -473,7 +529,7 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     ].join('\n');
   }
 
-  private window(): RendererSurface {
+  protected window(): RendererSurface {
     if (this.renderer === undefined) throw new Error(`The ${this.name} page is not ready.`);
     return this.renderer;
   }

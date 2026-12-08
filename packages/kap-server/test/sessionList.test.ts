@@ -26,7 +26,7 @@ import {
 import { FakeEnvironment } from '@moonshot-ai/agent-core-v2/environment/fakeEnvironment';
 import { HostFileSystem } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostFsService';
 import { HostProcessService } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostProcessService';
-import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
+import { removeDirectory, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { holdTimeout } from '@moonshot-ai/testkit/vitest/timers';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -279,7 +279,7 @@ describe('server /api/v1/sessions list', () => {
     }
     if (home !== undefined) {
       await new Promise((resolve) => setTimeout(resolve, 25));
-      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 } as never);
+      await removeDirectory(home);
       home = undefined;
     }
   });
@@ -1133,7 +1133,7 @@ describe('server /api/v1/sessions batch archive/restore', () => {
     }
     if (home !== undefined) {
       await new Promise((resolve) => setTimeout(resolve, 25));
-      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 } as never);
+      await removeDirectory(home);
       home = undefined;
     }
   });

@@ -10,6 +10,8 @@ import { promisify } from 'node:util';
 import { app } from 'electron';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
+
 vi.mock('electron', () => ({
   app: { get isPackaged() { return false; }, hasSingleInstanceLock: () => true, getAppPath: vi.fn(() => 'C:\\unused'), getPath: vi.fn(() => 'C:\\unused-user-data'), getVersion: () => 'test' },
 }));
@@ -247,7 +249,7 @@ describe('resolveWindowsBashEnv', () => {
         expect(await exited).toBe(0);
         expect(await output).toBe('oneone');
       } finally {
-        await rm(scratch, { recursive: true, force: true, maxRetries: 3 });
+        await removeDirectory(scratch);
       }
     }, 90_000,
   );
@@ -269,7 +271,7 @@ describe('resolveWindowsBashEnv', () => {
         });
         expect(stdout.trim()).toBe('?? marker');
       } finally {
-        await rm(scratch, { recursive: true, force: true, maxRetries: 3 });
+        await removeDirectory(scratch);
       }
     }, 30_000,
   );

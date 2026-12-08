@@ -51,8 +51,7 @@ export interface SequenceState {
   model: string;
   readonly mcpTools: string[];
   mcpChanges: number;
-  backgroundCalls: number;
-  backgroundFinished: number;
+  backgroundTasks: number;
   lastTurn: FinishedTurn | undefined;
 }
 
@@ -142,8 +141,7 @@ export function initialState(config: SequenceConfig): SequenceState {
     model: MAIN_MODEL,
     mcpTools: [MCP_SEARCH],
     mcpChanges: 0,
-    backgroundCalls: 0,
-    backgroundFinished: 0,
+    backgroundTasks: 0,
     lastTurn: undefined,
   };
 }
@@ -240,7 +238,6 @@ async function runTurn(state: SequenceState, conversation: Conversation, plan: R
   const since = conversation.model.requests().length;
   const stops = conversation.stops;
   const script = { turn, text, steps: stepsOf(turn, plan, state), answers: plan.answers };
-  state.backgroundCalls += backgroundCallsIn(plan);
   if (kind === 'skill') await conversation.activateSkill(script);
   else await conversation.prompt(script, kind === 'image');
   state.turnPrompts.push(text);
@@ -305,10 +302,6 @@ function steerMissedRetry(conversation: Conversation, held: number, calls: reado
   return ran ? [`the steer did not interrupt request #${String(held)}, the retry of a reply that streamed tool calls, so the calls ${calls.join(', ')} of the retry ran`] : [];
 }
 
-function backgroundCallsIn(plan: ReplyPlan): number {
-  return plan.toolSteps.flat().filter((shape) => shape === BACKGROUND_CALL).length;
-}
-
 function callOf(shape: string, id: string, turn: number, state: Readonly<SequenceState>): ReplyStep {
   if (shape === DENIED_CALL) return call(DENIED_TOOL, { shape: 'text' }, { id });
   if (shape === MCP_CALL) return call(mcpToolName(MCP_SEARCH), { query: 'shapes' }, { id, invalid: state.config.toolLoading || !state.mcpTools.includes(MCP_SEARCH) });
@@ -349,6 +342,7 @@ function todosOf(turn: number): { readonly title: string; readonly status: 'pend
 
 function checkStep(state: SequenceState, conversation: Conversation, step: string, problems: readonly string[] = [], finished?: FinishedTurn): void {
   state.lastTurn = finished;
+  state.backgroundTasks = conversation.processes.count;
   const undoable = conversation.check(step, state.turnPrompts.length, problems);
   state.turnPrompts.splice(0, state.turnPrompts.length - undoable);
 }
@@ -497,7 +491,6 @@ export class InterruptedPromptCommand implements SequenceCommand {
     steps[index] = held(holdName, steps[index]!, this.hold.partial ? 1 : 0);
     await conversation.prompt({ turn, text, steps, answers: this.plan.answers });
     state.turnPrompts.push(text);
-    state.backgroundCalls += backgroundCallsIn(this.plan);
     const hold = conversation.model.hold(holdName);
     const request = (await conversation.untilHeld(hold)) ? await hold.reached() : undefined;
     if (request !== undefined) await this.interrupt(state, conversation, { turn, text, hold, request, retriesToolCalls: retriedCalls.length > 0 });
@@ -557,19 +550,18 @@ export class InterruptedPromptCommand implements SequenceCommand {
 
 export class BackgroundTaskCommand implements SequenceCommand {
   check(state: Readonly<SequenceState>): boolean {
-    return state.backgroundCalls > state.backgroundFinished;
+    return state.backgroundTasks > 0;
   }
 
   async run(state: SequenceState, conversation: Conversation): Promise<void> {
-    state.backgroundFinished += 1;
-    const finished = await conversation.finishBackgroundTask();
+    await conversation.finishBackgroundTask();
     await conversation.settle();
     await syncPlan(state, conversation);
-    checkStep(state, conversation, this.toString(finished));
+    checkStep(state, conversation, this.toString());
   }
 
-  toString(finished?: boolean): string {
-    return finished === false ? 'a background task would finish, but none is running' : 'a background task finishes';
+  toString(): string {
+    return 'a background task finishes';
   }
 }
 
@@ -595,9 +587,8 @@ export class UndoCommand implements SequenceCommand {
 
   async run(state: SequenceState, conversation: Conversation): Promise<void> {
     const undone = state.turnPrompts.pop()!;
-    await conversation.undo(undone);
+    await conversation.undo(undone, true);
     await syncUndoneModes(state, conversation);
-    conversation.expectUndoBreak(undone);
     checkStep(state, conversation, this.toString());
   }
 
@@ -618,11 +609,8 @@ export class UndoResubmitCommand implements SequenceCommand {
     const injected = (remindersAfterPrompt(first, undone.text) ?? []).length > 0;
     const excluded = injected && conversation.excludes(UNDO_KEEPS_TURN_REMINDERS);
     state.turnPrompts.pop();
-    await conversation.undo(undone.text);
+    await conversation.undo(undone.text, grew || excluded);
     await syncUndoneModes(state, conversation);
-    if (grew || excluded) {
-      conversation.expectUndoBreak(undone.text);
-    }
     const since = conversation.model.requests().length;
     const script = { turn: undone.turn, text: undone.text, steps: [say(`Turn ${String(undone.turn)} is done again.`)], answers: [] };
     if (undone.kind === 'skill') await conversation.activateSkill(script);

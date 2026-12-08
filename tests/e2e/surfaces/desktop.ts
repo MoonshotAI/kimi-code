@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { ELECTRON_BROWSER_PRELOAD, killProcessTree, NETWORK_GUARD_PRELOAD, networkGuardEnv, readNetworkViolations, repoPath, systemBrowserEnv, TIMEOUTS, until } from '@moonshot-ai/testkit/fixtures';
 import { _electron, type ElectronApplication, type Page } from '@playwright/test';
 
-import { StartupFailure, type BrowserControl, type Diagnostic, type KimiAccount, type ReopenState, type SurfaceDriver, type SurfaceLaunch } from '../support/verbs';
+import { StartupFailure, type BrowserControl, type Diagnostic, type KimiAccount, type PageDialogAnswerer, type ReopenState, type SitePermissionSetting, type SurfaceDriver, type SurfaceLaunch, type TerminalCloseAnswer } from '../support/verbs';
 import { productEnv } from './environment';
 import { offlineStubs } from './offline';
 import { OFFLINE_NAMES, PageDriver, reasonOf } from './page-driver';
@@ -96,6 +96,50 @@ class DesktopDriver extends PageDriver {
 
   setBrowserControl(state: BrowserControl): Promise<void> {
     return this.switchBrowserControl(state === 'on');
+  }
+
+  takeOverBrowser(): Promise<void> {
+    return this.window().takeOverBrowser(() => this.app.windows());
+  }
+
+  answerUpload(choice: 'allow' | 'deny', file: string): Promise<void> {
+    return this.window().answerUpload(() => this.app.windows(), choice, file);
+  }
+
+  expectPageDialog(message: string, answerer: PageDialogAnswerer): Promise<void> {
+    return this.window().expectPageDialog(() => this.app.windows(), message, answerer);
+  }
+
+  answerPageDialog(message: string, button: string): Promise<void> {
+    return this.window().answerPageDialog(() => this.app.windows(), message, button);
+  }
+
+  closeBrowserTab(title: string): Promise<void> {
+    return this.window().closeBrowserTab(title);
+  }
+
+  setSitePermission(permission: string, setting: SitePermissionSetting): Promise<void> {
+    return this.window().setSitePermission(() => this.app.windows(), permission, setting);
+  }
+
+  deleteSiteData(): Promise<void> {
+    return this.window().deleteSiteData(() => this.app.windows());
+  }
+
+  runInTerminal(command: string): Promise<void> {
+    return this.window().runInTerminal(command);
+  }
+
+  expectTerminal(line: string): Promise<void> {
+    return this.window().expectTerminal(line);
+  }
+
+  closeTerminal(answer?: TerminalCloseAnswer): Promise<void> {
+    return this.window().closeTerminal(answer);
+  }
+
+  quoteTerminalOutput(line: string, text: string): Promise<void> {
+    return this.window().quoteTerminalOutput(line, text);
   }
 
   async startupFailure(error: unknown): Promise<Error> {
@@ -259,6 +303,7 @@ export async function startDesktop({ home, reopen, workspaceTrust, kimiAccount }
     },
     timeout: TIMEOUTS.server,
   });
+  app.context().on('dialog', () => undefined);
   const driver = new DesktopDriver(app, home.root, home.workspace, networkLog, { launch, lastPrompt: reopen?.lastPrompt, workspaceTrust, account: kimiAccount });
   try {
     await driver.ready();
