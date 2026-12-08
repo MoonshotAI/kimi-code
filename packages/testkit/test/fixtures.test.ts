@@ -6,7 +6,7 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFil
 import { createServer, type Socket } from 'node:net';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
-import type { Readable } from 'node:stream';
+import { PassThrough, type Readable } from 'node:stream';
 import { text } from 'node:stream/consumers';
 import { fileURLToPath } from 'node:url';
 import { crc32, inflateSync } from 'node:zlib';
@@ -16,6 +16,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
 import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { createVitest, type TestProject } from 'vitest/node';
 
 import { TestkitError, WaitTimeoutError } from '#/errors';
 import { startBrowserSite } from '#/fixtures/browser-site';
@@ -55,6 +56,7 @@ import { systemBrowserEnv } from '#/fixtures/system-browser';
 import { deferred, gate, until, waitForEvent } from '#/fixtures/wait';
 import { zipArchive, zipDirectory } from '#/fixtures/zip';
 import { fakeModelConfig } from '#/model/provider-config';
+import { warmModuleGraph } from '#/vitest/global-setup';
 import { useKimiServices } from '#/vitest/index';
 import { holdTimeout, nextTimeout } from '#/vitest/timers';
 
@@ -483,13 +485,15 @@ describe('powerShellBrowserStandIn', () => {
 });
 
 describe('testEnv', () => {
-  it('drops KIMI_ variables, vendor keys and proxies, then applies the test defaults', () => {
+  it('drops KIMI_ variables, vendor keys, GitHub tokens and proxies, then applies the test defaults', () => {
     const env = testEnv({
       base: {
         PATH: '/usr/bin',
         KIMI_CODE_EXPERIMENTAL_FLAG: '1',
         KIMI_MODEL_NAME: 'real',
         OPENAI_API_KEY: 'sk-real',
+        GH_TOKEN: 'YOUR_GITHUB_TOKEN',
+        GITHUB_TOKEN: 'YOUR_GITHUB_TOKEN',
         HTTPS_PROXY: 'http://proxy.example.test',
       },
     });
@@ -764,6 +768,64 @@ describe('useIsolatedTestProcess stubs', () => {
       expect(process.env['HOME']).toBe(isolatedHome);
       expect('testkitStubProbe' in globalThis).toBe(false);
       expect(globalThis.fetch).toBe(nativeFetch);
+    });
+  });
+});
+
+describe('warmModuleGraph', () => {
+  const virtualData = {
+    name: 'warm-module-graph-virtual-data',
+    resolveId: (id: string) => (id === 'virtual:warm-data' ? '\0virtual:warm-data' : undefined),
+    load: (id: string) => (id === '\0virtual:warm-data' ? 'export default 3;\n' : undefined),
+  };
+
+  async function vitestProject(files: Record<string, string>): Promise<TestProject> {
+    const root = realpathSync.native(await mkdtemp(join(tmpdir(), 'warm-module-graph-')));
+    for (const [name, source] of Object.entries(files)) await writeFile(join(root, name), source);
+    const output = new PassThrough().resume();
+    const vitest = await createVitest('test', { root, config: false, watch: false }, { logLevel: 'silent', plugins: [virtualData] }, { stdout: output, stderr: output });
+    onTestFinished(() => vitest.close());
+    const [project] = vitest.projects;
+    if (project === undefined) throw new Error('Vitest created no project for the test root.');
+    return project;
+  }
+
+  function transformedModules(project: TestProject, environment: string): string[] {
+    const modules = [...(project.vite.environments[environment]?.moduleGraph.idToModuleMap.values() ?? [])];
+    return modules.filter((module) => module.transformResult !== null).map((module) => basename(module.id ?? '')).toSorted();
+  }
+
+  it('transforms every module the entries reach, statically or dynamically, without running any of them', async () => {
+    const project = await vitestProject({
+      'entry.ts': "import { shared } from './shared';\nimport data from 'virtual:warm-data';\nexport const load = () => import('./lazy');\nexport const total = shared + data;\n",
+      'shared.ts': "(globalThis as Record<string, unknown>)['warmModuleGraphRan'] = true;\nexport const shared = 1;\n",
+      'lazy.ts': 'export const lazy = 2;\n',
+      'unused.ts': 'export const unused = 4;\n',
+    });
+
+    await warmModuleGraph(project, ['/entry.ts']);
+
+    expect(transformedModules(project, 'ssr')).toEqual(['\0virtual:warm-data', 'entry.ts', 'lazy.ts', 'shared.ts']);
+    expect(transformedModules(project, 'client')).toEqual(['\0virtual:warm-data', 'entry.ts', 'lazy.ts', 'shared.ts']);
+    expect('warmModuleGraphRan' in globalThis).toBe(false);
+  });
+
+  it('skips a reached module that does not transform, but fails with Vite\'s own error for an entry that does not', async () => {
+    const project = await vitestProject({
+      'entry.ts': "import { broken } from './broken';\nexport const value = broken;\n",
+      'broken.ts': 'export const broken = ;\n',
+    });
+
+    await warmModuleGraph(project, ['/entry.ts']);
+
+    expect(transformedModules(project, 'ssr')).toEqual(['entry.ts']);
+    await expect(warmModuleGraph(project, ['/broken.ts'])).rejects.toMatchObject({
+      message: expect.stringMatching(/^Vite could not transform \/broken\.ts in the (ssr|client) environment of project /),
+      cause: expect.objectContaining({ message: expect.stringContaining('broken.ts') }),
+    });
+    await expect(warmModuleGraph(project, ['/missing.ts'])).rejects.toMatchObject({
+      message: expect.stringMatching(/^Vite could not transform \/missing\.ts in the (ssr|client) environment of project /),
+      cause: expect.objectContaining({ message: expect.stringContaining('missing.ts') }),
     });
   });
 });

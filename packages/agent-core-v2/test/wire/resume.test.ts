@@ -25,7 +25,6 @@ import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import type { ExecutableTool, ExecutableToolResult } from '#/tool/toolContract';
 import { turnKey } from '#/agent/loop/turnOps';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
-import { drainSessionMetadataWrites } from '#/session/sessionMetadata/sessionMetadataService';
 import {
   createAgentTaskPersistence,
   taskHistoryRecords,
@@ -840,13 +839,11 @@ describe('Agent resume', () => {
       await Promise.race([agentDisposed.promise, closing]);
       releaseWrite.resolve();
       await closing;
-      await drainSessionMetadataWrites();
       expect(lifecycle).toContain('metadata persisted');
       expect(lifecycle.at(-1)).toBe('disposed');
     } finally {
       releaseWrite.resolve();
       await (closing ?? ctx.dispose());
-      await drainSessionMetadataWrites();
       await rm(homeDir, { recursive: true, force: true });
     }
   });
