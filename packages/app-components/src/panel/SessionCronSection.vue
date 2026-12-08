@@ -27,6 +27,7 @@ const loadError = computed(() => (props.sessionId === '' ? null : store.errorOf(
 const sectionRef = ref<HTMLElement | null>(null);
 const actionError = ref<string | null>(null);
 const confirmingDeleteId = ref<string | null>(null);
+const settledOverdueKeys = new Set<string>();
 let staleTimer: ReturnType<typeof setTimeout> | undefined;
 let unmounted = false;
 
@@ -35,31 +36,78 @@ function clearStaleTimer(): void {
   staleTimer = undefined;
 }
 
+function overdueKey(sessionId: string, job: AppCronJob): string {
+  return `${sessionId}:${job.id}:${job.createdAt}`;
+}
+
 function isOverdueRecurring(job: AppCronJob, now: number): boolean {
   if (!job.recurring || job.stale) return false;
   const createdAt = Date.parse(job.createdAt);
   return Number.isFinite(createdAt) && createdAt + STALE_AFTER_MS <= now;
 }
 
-async function refreshOverdue(id: string): Promise<void> {
-  await store.loadCronJobs(id);
-  if (unmounted || props.sessionId !== id || store.errorOf(id) === null) return;
+function scheduleStaleTimer(id: string, list: readonly AppCronJob[]): void {
   clearStaleTimer();
-  staleTimer = setTimeout(() => {
-    staleTimer = undefined;
-    if (!unmounted && props.sessionId === id) void refreshOverdue(id);
-  }, STALE_RETRY_MS);
+  if (unmounted || id === '') return;
+  const now = Date.now();
+  let earliest: number | undefined;
+  for (const job of list) {
+    if (!job.recurring || job.stale) continue;
+    const createdAt = Date.parse(job.createdAt);
+    if (!Number.isFinite(createdAt)) continue;
+    const remaining = createdAt + STALE_AFTER_MS - now;
+    if (remaining <= 0) {
+      if (settledOverdueKeys.has(overdueKey(id, job)) || store.isLoading(id)) continue;
+      earliest = 0;
+      continue;
+    }
+    if (earliest === undefined || remaining < earliest) earliest = remaining;
+  }
+  if (earliest === undefined) return;
+  staleTimer = setTimeout(
+    () => {
+      staleTimer = undefined;
+      if (!unmounted && props.sessionId === id) void refreshOverdue(id);
+    },
+    Math.min(earliest + 1, 2_147_483_647),
+  );
+}
+
+async function loadAndTrack(id: string, retryOnError: boolean): Promise<void> {
+  const startedAt = Date.now();
+  const outcome = await store.loadCronJobs(id);
+  if (unmounted || props.sessionId !== id || outcome === 'superseded') return;
+  if (outcome === 'error') {
+    if (!retryOnError) return;
+    clearStaleTimer();
+    staleTimer = setTimeout(() => {
+      staleTimer = undefined;
+      if (!unmounted && props.sessionId === id) void refreshOverdue(id);
+    }, STALE_RETRY_MS);
+    return;
+  }
+  for (const job of store.jobsOf(id)) {
+    if (isOverdueRecurring(job, startedAt)) {
+      settledOverdueKeys.add(overdueKey(id, job));
+    }
+  }
+  scheduleStaleTimer(id, store.jobsOf(id));
+}
+
+async function refreshOverdue(id: string): Promise<void> {
+  await loadAndTrack(id, true);
 }
 
 watch(
   () => props.sessionId,
   (id) => {
     clearStaleTimer();
+    settledOverdueKeys.clear();
     confirmingDeleteId.value = null;
     actionError.value = null;
     if (id === '') return;
     if (store.jobsBySession[id] === undefined) {
-      void store.loadCronJobs(id);
+      void loadAndTrack(id, false);
     } else if (
       !store.isWsSynced(id) ||
       store.jobsOf(id).some((job) => isOverdueRecurring(job, Date.now()))
@@ -73,27 +121,7 @@ watch(
 watch(
   [() => props.sessionId, jobs],
   () => {
-    clearStaleTimer();
-    const id = props.sessionId;
-    if (id === '') return;
-    const now = Date.now();
-    let earliest: number | undefined;
-    for (const job of jobs.value) {
-      if (!job.recurring || job.stale) continue;
-      const createdAt = Date.parse(job.createdAt);
-      if (!Number.isFinite(createdAt)) continue;
-      const remaining = createdAt + STALE_AFTER_MS - now;
-      if (remaining <= 0) continue;
-      if (earliest === undefined || remaining < earliest) earliest = remaining;
-    }
-    if (earliest === undefined) return;
-    staleTimer = setTimeout(
-      () => {
-        staleTimer = undefined;
-        if (!unmounted && props.sessionId === id) void refreshOverdue(id);
-      },
-      Math.min(earliest + 1, 2_147_483_647),
-    );
+    scheduleStaleTimer(props.sessionId, jobs.value);
   },
   { immediate: true },
 );
@@ -101,6 +129,7 @@ watch(
 onBeforeUnmount(() => {
   unmounted = true;
   clearStaleTimer();
+  settledOverdueKeys.clear();
 });
 
 function isBusy(jobId: string): boolean {

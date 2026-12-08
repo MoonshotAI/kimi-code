@@ -92,9 +92,10 @@ export function readTodoItems(handle: IAgentScopeHandle): TodoItemState[] {
   return todos.map((todo) => ({ title: todo.title, status: todo.status }));
 }
 
-export function readCronJobs(handle: IAgentScopeHandle): CronJobState[] {
+export function readCronJobs(handle: IAgentScopeHandle, now?: number): CronJobState[] {
   const cron = optionalService(handle, IAgentCronService);
   if (cron === undefined) return [];
+  const sampledAt = now ?? (typeof cron.now === 'function' ? cron.now() : Date.now());
   return cron.list().map((task) => {
     const lastFiredAt = task.lastFiredAt;
     const nextFireAt = cron.getNextFireForTask(task.id);
@@ -106,7 +107,7 @@ export function readCronJobs(handle: IAgentScopeHandle): CronJobState[] {
       created_at: new Date(task.createdAt).toISOString(),
       last_fired_at: lastFiredAt === undefined ? null : new Date(lastFiredAt).toISOString(),
       next_fire_at: nextFireAt === null ? null : new Date(nextFireAt).toISOString(),
-      stale: cron.isStale(task),
+      stale: cron.isStale(task, sampledAt),
     };
   });
 }

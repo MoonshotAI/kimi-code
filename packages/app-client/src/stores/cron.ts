@@ -47,20 +47,22 @@ export const useCronStore = defineStore('kimi.cron', () => {
     errorBySession.value[sessionId] = null;
   }
 
-  async function loadCronJobs(sessionId: string): Promise<void> {
+  async function loadCronJobs(sessionId: string): Promise<'applied' | 'error' | 'superseded'> {
     const generation = (loadGenerations.get(sessionId) ?? 0) + 1;
     loadGenerations.set(sessionId, generation);
     loadingBySession.value[sessionId] = true;
     errorBySession.value[sessionId] = null;
     try {
       const jobs = await getClientApi().listCronJobs(sessionId);
-      if (loadGenerations.get(sessionId) !== generation) return;
+      if (loadGenerations.get(sessionId) !== generation) return 'superseded';
       jobsBySession.value[sessionId] = jobs;
       loadingBySession.value[sessionId] = false;
+      return 'applied';
     } catch (err) {
-      if (loadGenerations.get(sessionId) !== generation) return;
+      if (loadGenerations.get(sessionId) !== generation) return 'superseded';
       loadingBySession.value[sessionId] = false;
       errorBySession.value[sessionId] = errorText(err);
+      return 'error';
     }
   }
 

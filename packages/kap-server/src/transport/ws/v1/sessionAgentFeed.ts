@@ -303,36 +303,40 @@ class AgentWatch implements IDisposable {
     return { type: 'todo', ...this.frameFields(), items: readTodoItems(this.handle) };
   }
 
+  private cronNow(): number {
+    const cron = optionalService(this.handle, IAgentCronService);
+    return typeof cron?.now === 'function' ? cron.now() : Date.now();
+  }
+
   private cronMessage(): CronEventMessage {
-    const jobs = readCronJobs(this.handle);
-    this.syncStaleTimer(jobs);
+    const sampledAt = this.cronNow();
+    const jobs = readCronJobs(this.handle, sampledAt);
+    this.syncStaleTimer(jobs, sampledAt);
     return { type: 'cron', ...this.frameFields(), jobs };
   }
 
-  private syncStaleTimer(jobs: readonly CronJobState[]): void {
+  private syncStaleTimer(jobs: readonly CronJobState[], sampledAt: number): void {
     if (this.staleTimer !== undefined) {
       clearTimeout(this.staleTimer);
       this.staleTimer = undefined;
     }
     if (this.disposed) return;
-    const now = Date.now();
     let earliest: number | undefined;
     for (const job of jobs) {
       if (!job.recurring || job.stale) continue;
       const createdAt = Date.parse(job.created_at);
       if (!Number.isFinite(createdAt)) continue;
-      const remaining = createdAt + CRON_STALE_THRESHOLD_MS - now;
+      const remaining = createdAt + CRON_STALE_THRESHOLD_MS - sampledAt;
       if (remaining <= 0) continue;
       if (earliest === undefined || remaining < earliest) earliest = remaining;
     }
     if (earliest === undefined) return;
-    this.staleTimer = setTimeout(
-      () => {
-        this.staleTimer = undefined;
-        this.schedule();
-      },
-      Math.min(earliest + 1, 2_147_483_647),
-    );
+    const elapsed = Math.max(0, this.cronNow() - sampledAt);
+    const delay = Math.max(1, Math.min(earliest - elapsed + 1, 2_147_483_647));
+    this.staleTimer = setTimeout(() => {
+      this.staleTimer = undefined;
+      this.schedule();
+    }, delay);
     this.staleTimer.unref?.();
   }
 

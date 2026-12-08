@@ -402,7 +402,7 @@ export interface IAgentCronService {
   removeTasks(ids: readonly string[]): readonly string[];
   getTask(id: string): CronTask | undefined;
   list(): readonly CronTask[];
-  isStale(task: CronTask): boolean;
+  isStale(task: CronTask, now?: number): boolean;
   getNextFireTime(): number | null;
   getNextFireForTask(taskId: string): number | null;
   computeDisplayNextFire(
@@ -509,8 +509,8 @@ export class AgentCronService extends AgentActorService<CronModelState> implemen
     return [...this.actor.getState().tasks.values()];
   }
 
-  isStale(task: CronTask): boolean {
-    return isStaleAt(this.actor, task, this.now());
+  isStale(task: CronTask, now = this.now()): boolean {
+    return isStaleAt(this.actor, task, now);
   }
 
   getNextFireTime(): number | null {

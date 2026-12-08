@@ -2514,7 +2514,7 @@ describe('SessionEventBroadcaster', () => {
       handle.set(IAgentCronService, {
         list: () => cronJobs,
         getNextFireForTask: () => null,
-        isStale: (task: CronTask) => isCronTaskStale(task, Date.now()),
+        isStale: (task: CronTask, now = Date.now()) => isCronTaskStale(task, now),
         onDidChange: (listener: () => void) => {
           cronListeners.add(listener);
           return { dispose: () => cronListeners.delete(listener) };
@@ -2712,6 +2712,62 @@ describe('SessionEventBroadcaster', () => {
         bc.unsubscribe('s1', view.target, ['main']);
         await vi.advanceTimersByTimeAsync(CRON_STALE_THRESHOLD_MS + 100);
         expect(cronFrames()).toHaveLength(3);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('keeps the stale timer armed when time crosses the boundary during snapshot read without looping under noStale', async () => {
+      vi.useFakeTimers();
+      try {
+        const base = 1_800_000_000_000;
+        const cutoff = base + CRON_STALE_THRESHOLD_MS;
+        vi.setSystemTime(cutoff - 1);
+        const lc = new FakeLifecycle();
+        const main = lc.addAgent('main');
+        withAgentState(main);
+        let listCalls = 0;
+        let noStale = false;
+        const recurring = {
+          id: '01J00000000000000000000009',
+          cron: '0 0 1 * *',
+          prompt: 'monthly',
+          recurring: true,
+          createdAt: base,
+        };
+        main.set(IAgentCronService, {
+          now: () => Date.now(),
+          list: () => {
+            listCalls += 1;
+            if (listCalls === 2) vi.setSystemTime(cutoff + 5);
+            return [recurring];
+          },
+          getNextFireForTask: () => null,
+          isStale: (task: CronTask, now = Date.now()) => !noStale && isCronTaskStale(task, now),
+          onDidChange: () => ({ dispose: () => undefined }),
+        });
+        sessions.set('s1', lc);
+        bc = makeBroadcasterForAgents();
+
+        const view = collectingTarget();
+        await bc.subscribe('s1', view.target, ['main']);
+        const cronFrames = (): Array<{ jobs: Array<{ id: string; stale: boolean }> }> =>
+          stateFramesOf(view).filter((frame) => frame.type === 'cron') as unknown as Array<{ jobs: Array<{ id: string; stale: boolean }> }>;
+        expect(cronFrames()).toHaveLength(1);
+        expect(cronFrames()[0]?.jobs.map((job) => job.stale)).toEqual([false]);
+
+        await vi.advanceTimersByTimeAsync(1);
+        expect(cronFrames()).toHaveLength(2);
+        expect(cronFrames()[1]?.jobs.map((job) => job.stale)).toEqual([true]);
+
+        bc.unsubscribe('s1', view.target, ['main']);
+        noStale = true;
+        vi.setSystemTime(cutoff + 1_000);
+        const noStaleView = collectingTarget();
+        await bc.subscribe('s1', noStaleView.target, ['main']);
+        await vi.advanceTimersByTimeAsync(60_000);
+        const noStaleFrames = stateFramesOf(noStaleView).filter((frame) => frame.type === 'cron');
+        expect(noStaleFrames).toHaveLength(1);
       } finally {
         vi.useRealTimers();
       }

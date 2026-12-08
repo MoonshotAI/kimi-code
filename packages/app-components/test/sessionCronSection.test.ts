@@ -376,4 +376,77 @@ describe('SessionCronSection', () => {
     expect(document.querySelector('.sicron-empty')?.textContent).toBe('暂无定时任务');
     expect(document.querySelector('.sicron-empty')?.getAttribute('role')).toBeNull();
   });
+
+  it('refreshes an in-flight REST response that arrives after crossing the stale boundary', async () => {
+    vi.useFakeTimers();
+    try {
+      const base = Date.parse('2026-12-01T01:00:00.000Z');
+      const cutoff = base + 7 * 24 * 60 * 60 * 1000;
+      const createdAt = new Date(base).toISOString();
+      vi.setSystemTime(cutoff - 50);
+
+      let resolveInitial!: (jobs: AppCronJob[]) => void;
+      listCronJobs.mockReturnValueOnce(new Promise<AppCronJob[]>((resolve) => { resolveInitial = resolve; }));
+      mountSection('s1');
+      await flush();
+      expect(listCronJobs).toHaveBeenCalledTimes(1);
+
+      vi.setSystemTime(cutoff + 20);
+      listCronJobs.mockResolvedValueOnce([makeJob({ createdAt, stale: true })]);
+      resolveInitial([makeJob({ createdAt, stale: false })]);
+      await flush();
+      expect(document.querySelector('.sicron-meta')).toBeNull();
+
+      await vi.advanceTimersByTimeAsync(1);
+      await flush();
+      expect(listCronJobs).toHaveBeenCalledTimes(2);
+      expect(document.querySelector('.sicron-meta')?.textContent).toBe('最后一次投递');
+
+      await vi.advanceTimersByTimeAsync(120_000);
+      await flush();
+      expect(listCronJobs).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('refreshes an overdue non-stale WS frame once without looping when staleness stays disabled', async () => {
+    vi.useFakeTimers();
+    try {
+      const base = Date.parse('2026-12-01T01:00:00.000Z');
+      const cutoff = base + 7 * 24 * 60 * 60 * 1000;
+      const createdAt = new Date(base).toISOString();
+      vi.setSystemTime(base);
+
+      cronStore().applyCronFrame('s1', []);
+      mountSection('s1');
+      await flush();
+      expect(listCronJobs).not.toHaveBeenCalled();
+
+      vi.setSystemTime(cutoff + 10);
+      listCronJobs.mockResolvedValueOnce([makeJob({ createdAt, stale: true })]);
+      cronStore().applyCronFrame('s1', [makeJob({ createdAt, stale: false })]);
+      await flush();
+
+      await vi.advanceTimersByTimeAsync(1);
+      await flush();
+      expect(listCronJobs).toHaveBeenCalledTimes(1);
+      expect(document.querySelector('.sicron-meta')?.textContent).toBe('最后一次投递');
+
+      const noStaleId = '01J00000000000000000000002';
+      listCronJobs.mockResolvedValue([makeJob({ id: noStaleId, createdAt, stale: false })]);
+      cronStore().applyCronFrame('s1', [makeJob({ id: noStaleId, createdAt, stale: false })]);
+      await flush();
+
+      await vi.advanceTimersByTimeAsync(1);
+      await flush();
+      expect(listCronJobs).toHaveBeenCalledTimes(2);
+
+      await vi.advanceTimersByTimeAsync(120_000);
+      await flush();
+      expect(listCronJobs).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
