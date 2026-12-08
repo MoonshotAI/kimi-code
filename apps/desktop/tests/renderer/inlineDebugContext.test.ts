@@ -217,6 +217,35 @@ async function flushMicrotasks(): Promise<void> {
   for (let i = 0; i < 20; i += 1) await Promise.resolve();
 }
 
+function userPrompt(id: string, sequence: number, text: string): SessionContextItemSummary {
+  return { id, role: 'user', sequence, preview: text, tokens: 240, has_media: false };
+}
+
+function skillPromptDetail(
+  item: SessionContextItemSummary,
+  skill: string,
+  promptId: string,
+): SessionContextItemDetail {
+  return {
+    ...item,
+    parts: [
+      {
+        kind: 'text',
+        text: `${item.preview}\n<skill-loaded name="${skill}" dir="/repo/.agents/skills/${skill}">Follow template</skill-loaded>`,
+      },
+    ],
+    raw: { role: 'user', attributes: { promptId, origin: { kind: 'user' } } },
+  };
+}
+
+async function changeWhileOverlayHidden(pane: HTMLDivElement, change: () => void): Promise<void> {
+  const overlay = useDebugContextOverlay();
+  overlay.setDebugContextVisible(false);
+  await vi.waitFor(() => expect(pane.querySelector('[data-debug-prelude]')).toBeNull());
+  change();
+  overlay.setDebugContextVisible(true);
+}
+
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal('IntersectionObserver', class { observe() {} unobserve() {} disconnect() {} });
@@ -522,27 +551,10 @@ describe('ChatPane inline debug context', () => {
   });
 
   it('refetches a prompt detail when undo and resubmit reuse its context id and preview', async () => {
-    const prompt: SessionContextItemSummary = {
-      id: 'message-0',
-      role: 'user',
-      sequence: 1,
-      preview: 'Hello world',
-      tokens: 240,
-      has_media: false,
-    };
-    const promptDetail = (skill: string, promptId: string): SessionContextItemDetail => ({
-      ...prompt,
-      parts: [
-        {
-          kind: 'text',
-          text: `Hello world\n<skill-loaded name="${skill}" dir="/repo/.agents/skills/${skill}">Follow template</skill-loaded>`,
-        },
-      ],
-      raw: { role: 'user', attributes: { promptId, origin: { kind: 'user' } } },
-    });
+    const prompt = userPrompt('message-0', 1, 'Hello world');
     getSessionContextItems.mockResolvedValue(responseWithItems([makeResponse().items[0]!, prompt]));
     getSessionContextItem.mockImplementation(async (_sid: string, itemId: string) =>
-      itemId === 'message-0' ? promptDetail('write-pr', 'p_first') : DETAILS[itemId],
+      itemId === 'message-0' ? skillPromptDetail(prompt, 'write-pr', 'p_first') : DETAILS[itemId],
     );
 
     const turns = shallowRef<ChatTurn[]>([
@@ -551,15 +563,110 @@ describe('ChatPane inline debug context', () => {
     const pane = mountPane(() => h(ChatPane, { sessionId: 's_undo', turns: turns.value, windowHistory: false }));
     await vi.waitFor(() => expect(pane.textContent).toContain('write-pr'));
 
-    const overlay = useDebugContextOverlay();
-    overlay.setDebugContextVisible(false);
-    await vi.waitFor(() => expect(pane.querySelector('[data-debug-prelude]')).toBeNull());
+    await changeWhileOverlayHidden(pane, () => {
+      getSessionContextItem.mockImplementation(async (_sid: string, itemId: string) =>
+        itemId === 'message-0' ? skillPromptDetail(prompt, 'review-pr', 'p_resubmitted') : DETAILS[itemId],
+      );
+      turns.value = [{ id: 'u2', role: 'user', no: 1, text: 'Hello world', promptIds: ['p_resubmitted'] }];
+    });
 
+    await vi.waitFor(() => expect(pane.textContent).toContain('review-pr'));
+    expect(pane.textContent).not.toContain('write-pr');
+  });
+
+  it('refetches a prompt detail when undo and resubmit happen with the overlay open', async () => {
+    const system = makeResponse().items[0]!;
+    const prompt = userPrompt('message-0', 1, 'Hello world');
+    getSessionContextItems.mockResolvedValue(responseWithItems([system, prompt]));
     getSessionContextItem.mockImplementation(async (_sid: string, itemId: string) =>
-      itemId === 'message-0' ? promptDetail('review-pr', 'p_resubmitted') : DETAILS[itemId],
+      itemId === 'message-0' ? skillPromptDetail(prompt, 'write-pr', 'p_first') : DETAILS[itemId],
+    );
+
+    const turns = shallowRef<ChatTurn[]>([
+      { id: 'u1', role: 'user', no: 1, text: 'Hello world', promptIds: ['p_first'] },
+    ]);
+    const pane = mountPane(() => h(ChatPane, { sessionId: 's_undo_open', turns: turns.value, windowHistory: false }));
+    await vi.waitFor(() => expect(pane.textContent).toContain('write-pr'));
+
+    getSessionContextItems.mockResolvedValue(responseWithItems([system]));
+    turns.value = [];
+    await vi.waitFor(() => expect(getSessionContextItems).toHaveBeenCalledTimes(2));
+
+    getSessionContextItems.mockResolvedValue(responseWithItems([system, prompt]));
+    getSessionContextItem.mockImplementation(async (_sid: string, itemId: string) =>
+      itemId === 'message-0' ? skillPromptDetail(prompt, 'review-pr', 'p_resubmitted') : DETAILS[itemId],
     );
     turns.value = [{ id: 'u2', role: 'user', no: 1, text: 'Hello world', promptIds: ['p_resubmitted'] }];
-    overlay.setDebugContextVisible(true);
+
+    await vi.waitFor(() => expect(pane.textContent).toContain('review-pr'));
+    expect(pane.textContent).not.toContain('write-pr');
+  });
+
+  it('refetches a prompt detail after a compaction that keeps the context length and the loadable-tools head', async () => {
+    const system = makeResponse().items[0]!;
+    const snapshot: SessionContextItemSummary = {
+      id: 'message-0',
+      role: 'reminder',
+      name: 'loadable-tools',
+      sequence: 1,
+      preview: 'Deferred tools available',
+      tokens: 180,
+      has_media: false,
+    };
+    const start = userPrompt('message-1', 2, 'Start');
+    const summary: SessionContextItemSummary = {
+      id: 'message-1',
+      role: 'compaction',
+      sequence: 2,
+      preview: 'The conversation so far has been compacted.',
+      tokens: 400,
+      has_media: false,
+    };
+    const prompt = userPrompt('message-2', 3, 'Continue');
+    const snapshotDetail: SessionContextItemDetail = {
+      ...snapshot,
+      parts: [{ kind: 'text', text: '<system-reminder>Deferred tools available</system-reminder>' }],
+      raw: { role: 'user', attributes: { origin: { kind: 'injection', variant: 'loadable-tools' } } },
+    };
+    const beforeCompaction: Record<string, SessionContextItemDetail> = {
+      ...DETAILS,
+      'message-0': snapshotDetail,
+      'message-1': {
+        ...start,
+        parts: [{ kind: 'text', text: 'Start' }],
+        raw: { role: 'user', attributes: { promptId: 'p_start', origin: { kind: 'user' } } },
+      },
+      'message-2': skillPromptDetail(prompt, 'write-pr', 'p_before'),
+    };
+    const afterCompaction: Record<string, SessionContextItemDetail> = {
+      ...DETAILS,
+      'message-0': snapshotDetail,
+      'message-1': {
+        ...summary,
+        parts: [{ kind: 'text', text: 'The conversation so far has been compacted.\n\nSummary' }],
+        raw: { role: 'user', attributes: { origin: { kind: 'compaction_summary' } } },
+      },
+      'message-2': skillPromptDetail(prompt, 'review-pr', 'p_after'),
+    };
+    getSessionContextItems.mockResolvedValue(responseWithItems([system, snapshot, start, prompt]));
+    getSessionContextItem.mockImplementation(async (_sid: string, itemId: string) => beforeCompaction[itemId]);
+
+    const startTurn: ChatTurn = { id: 'u0', role: 'user', no: 1, text: 'Start', promptIds: ['p_start'] };
+    const firstPrompt: ChatTurn = { id: 'u1', role: 'user', no: 2, text: 'Continue', promptIds: ['p_before'] };
+    const turns = shallowRef<ChatTurn[]>([startTurn, firstPrompt]);
+    const pane = mountPane(() => h(ChatPane, { sessionId: 's_compact', turns: turns.value, windowHistory: false }));
+    await vi.waitFor(() => expect(pane.textContent).toContain('write-pr'));
+
+    await changeWhileOverlayHidden(pane, () => {
+      getSessionContextItems.mockResolvedValue(responseWithItems([system, snapshot, summary, prompt]));
+      getSessionContextItem.mockImplementation(async (_sid: string, itemId: string) => afterCompaction[itemId]);
+      turns.value = [
+        startTurn,
+        firstPrompt,
+        { id: 'c1', role: 'compaction', no: 3, text: 'Summary', compaction: { trigger: 'auto' } },
+        { id: 'u2', role: 'user', no: 4, text: 'Continue', promptIds: ['p_after'] },
+      ];
+    });
 
     await vi.waitFor(() => expect(pane.textContent).toContain('review-pr'));
     expect(pane.textContent).not.toContain('write-pr');

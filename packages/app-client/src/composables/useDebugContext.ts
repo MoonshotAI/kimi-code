@@ -37,8 +37,8 @@ const MAX_SIGNATURE_CACHE_ENTRIES = 500;
 interface ContextHistoryMark {
   readonly epoch: number;
   readonly length: number;
-  readonly head?: string;
   readonly latestPromptId?: string;
+  readonly compactionId?: string;
 }
 
 const sharedSignatureCache = new Map<string, SessionContextItemDetail>();
@@ -128,20 +128,21 @@ function latestPromptIdOf(turns: readonly ChatTurn[]): string | undefined {
   return undefined;
 }
 
+function latestCompactionIdOf(turns: readonly ChatTurn[]): string | undefined {
+  return turns.findLast((turn) => turn.role === 'compaction' && turn.compaction?.error === undefined)?.id;
+}
+
 function historyRewritten(
   mark: ContextHistoryMark,
   items: readonly SessionContextItemSummary[],
-  head: string | undefined,
   turns: readonly ChatTurn[],
 ): boolean {
   if (items.length < mark.length) return true;
-  if (mark.head !== undefined && head !== mark.head) return true;
+  if (turns.length === 0) return false;
+  const compactionId = latestCompactionIdOf(turns);
+  if (compactionId !== undefined && compactionId !== mark.compactionId) return true;
   const promptId = mark.latestPromptId;
-  return (
-    promptId !== undefined &&
-    turns.length > 0 &&
-    !turns.some((turn) => turn.promptIds?.includes(promptId) === true)
-  );
+  return promptId !== undefined && !turns.some((turn) => turn.promptIds?.includes(promptId) === true);
 }
 
 function forgetCachedScope(scope: string): void {
@@ -159,15 +160,14 @@ function trackContextHistory(
 ): void {
   const scope = scopeKeyOf(sessionId, agentId);
   const mark = historyMarks.get(scope);
-  const headItem = items.find((item) => item.id !== 'system');
-  const head = headItem === undefined ? undefined : itemSignature(headItem);
-  const rewritten = mark !== undefined && historyRewritten(mark, items, head, turns);
+  const rewritten = mark !== undefined && historyRewritten(mark, items, turns);
   if (rewritten) forgetCachedScope(scope);
+  const turnsKnown = turns.length > 0;
   const evicted = setRecent(historyMarks, scope, {
     epoch: (mark?.epoch ?? 0) + (rewritten ? 1 : 0),
     length: items.length,
-    head,
-    latestPromptId: latestPromptIdOf(turns),
+    latestPromptId: turnsKnown ? latestPromptIdOf(turns) : mark?.latestPromptId,
+    compactionId: turnsKnown ? latestCompactionIdOf(turns) : mark?.compactionId,
   });
   if (evicted !== undefined) forgetCachedScope(evicted);
 }
