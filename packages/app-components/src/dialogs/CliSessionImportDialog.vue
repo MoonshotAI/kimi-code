@@ -243,7 +243,7 @@ async function submit(): Promise<void> {
           store.loadError
             ? t('cliSessionImport.loadFailed')
             : search.trim() === ''
-              ? t('cliSessionImport.emptyAllImported')
+              ? t('cliSessionImport.emptyNothingToImport')
               : t('cliSessionImport.emptyNoMatch')
         }}
       </div>

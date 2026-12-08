@@ -108,7 +108,6 @@ const ROUTES = {
   openInApp: 'localSession',
   connectEvents: 'custom',
   listWorkspaces: 'custom',
-  getSessionImportHint: 'local',
   addWorkspace: 'custom',
   updateWorkspace: 'custom',
   setWorkspacePrimary: 'custom',

@@ -377,7 +377,7 @@ describe('CliSessionImportDialog', () => {
     expect(workspacesStore().workspaces.map((workspace) => workspace.id)).toEqual(['wd_existing']);
   });
 
-  it('shows a load failure instead of the all-imported empty state when candidates fail to load', async () => {
+  it('shows a load failure instead of the nothing-to-import empty state when candidates fail to load', async () => {
     mountDialog([], {
       listImportableSessions: vi.fn(async () => {
         throw new Error('daemon restarting');
@@ -389,14 +389,14 @@ describe('CliSessionImportDialog', () => {
 
     const empty = document.querySelector('.cli-import-dialog__empty')!.textContent;
     expect(empty).toContain('加载会话失败');
-    expect(empty).not.toContain('均已在桌面端显示');
+    expect(empty).not.toContain('没有可导入的');
   });
 
-  it('shows the all-imported empty state when there are no candidates', async () => {
+  it('shows the nothing-to-import empty state when there are no candidates', async () => {
     mountDialog([]);
     await store.openDialog();
     await vi.waitFor(() =>
-      expect(document.body.textContent).toContain('所有 Kimi Code CLI 会话均已在桌面端显示'),
+      expect(document.body.textContent).toContain('没有可导入的 Kimi Code CLI 会话'),
     );
   });
 

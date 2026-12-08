@@ -55,7 +55,6 @@ import type {
   AppImportableSessionsPage,
   AppVisibilityClientKind,
   ListImportableSessionsOptions,
-  SessionImportHint,
   ApprovalResponse,
   DeleteProviderResult,
   FsBrowseResult,
@@ -1771,15 +1770,6 @@ export class DaemonKimiWebApi implements KimiWebApi {
     } catch {
       return [];
     }
-  }
-
-  async getSessionImportHint(target: AppVisibilityClientKind): Promise<SessionImportHint> {
-    const data = await this.http.get<{ client_kinds: AppClientKind[] }>(
-      '/sessions:import-hint',
-      { target },
-      { background: true },
-    );
-    return { clientKinds: data.client_kinds };
   }
 
   async addWorkspace(input: {

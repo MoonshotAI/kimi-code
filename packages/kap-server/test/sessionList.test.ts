@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -313,29 +313,6 @@ describe('server /api/v1/sessions list', () => {
     expect(body.data).toBeNull();
     return body;
   }
-
-  it('reports recorded client kinds whose sessions are hidden from the requested target', async () => {
-    await mkdir(join(home as string, 'cache'), { recursive: true });
-    await writeFile(
-      join(home as string, 'cache', 'session-import-hint.json'),
-      JSON.stringify({ version: 1, client_kinds: ['cli'] }),
-      'utf8',
-    );
-    try {
-      const readHint = async (query: string) => {
-        const res = await authedFetch(server as RunningServer, base, `/api/v1/sessions:import-hint${query}`);
-        expect(res.status).toBe(200);
-        return (await res.json()) as EnvelopeWire<{ client_kinds: string[] }>;
-      };
-
-      expect((await readHint('?target=desktop')).data).toEqual({ client_kinds: ['cli'] });
-      expect((await readHint('?target=cli')).data).toEqual({ client_kinds: [] });
-      expect((await readHint('')).code).toBe(40001);
-      expect((await readHint('?target=cli%2Fweb')).code).toBe(40001);
-    } finally {
-      await rm(join(home as string, 'cache', 'session-import-hint.json'), { force: true });
-    }
-  });
 
   it('drops the legacy /api/v2/sessions routes', async () => {
     const list = await authedFetch(server as RunningServer, base, '/api/v2/sessions');

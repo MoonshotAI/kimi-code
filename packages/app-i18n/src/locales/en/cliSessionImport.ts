@@ -7,7 +7,7 @@ export default {
   dialogTitle: 'Import Kimi Code CLI sessions',
   dialogSubtitle: 'Select sessions to continue using in Desktop. Imported sessions are grouped by directory.',
   searchPlaceholder: 'Search title or directory, or paste a session ID / link',
-  emptyAllImported: 'All Kimi Code CLI sessions are already visible in Desktop',
+  emptyNothingToImport: 'No Kimi Code CLI sessions to import',
   emptyNoMatch: 'No matching sessions',
   untitled: 'New Session',
   selectedCount: '{n} selected',

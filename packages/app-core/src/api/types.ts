@@ -440,10 +440,6 @@ export interface BatchSessionResponse {
   failed: number;
 }
 
-export interface SessionImportHint {
-  clientKinds: AppClientKind[];
-}
-
 export interface AppImportableSession {
   id: string;
   title?: string;
@@ -1506,7 +1502,6 @@ export interface KimiWebApi {
   connectEvents(handlers: KimiEventHandlers): KimiEventConnection;
 
   listWorkspaces(): Promise<AppWorkspace[]>;
-  getSessionImportHint(target: AppVisibilityClientKind): Promise<SessionImportHint>;
   addWorkspace(input: { root: string; name?: string; additionalDirs?: string[]; idempotencyKey: string; hostId?: string }): Promise<AppWorkspace>;
   updateWorkspace(id: string, input: { name?: string; additionalDirs?: string[] }): Promise<AppWorkspace>;
   setWorkspacePrimary(id: string, path: string): Promise<AppWorkspace>;

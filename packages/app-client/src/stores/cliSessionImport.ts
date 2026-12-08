@@ -33,7 +33,6 @@ function queryOfInput(raw: string): CandidateQuery {
 }
 
 export const useCliSessionImportStore = defineStore('kimi.cliSessionImport', () => {
-  const hasHiddenCliSessions = ref(false);
   const candidateCount = ref(0);
   const groups = ref<AppImportableSessionGroup[]>([]);
   const nextCursor = ref<string | undefined>(undefined);
@@ -44,28 +43,19 @@ export const useCliSessionImportStore = defineStore('kimi.cliSessionImport', () 
   const loadMoreError = ref(false);
   const importing = ref(false);
   let listRequestSeq = 0;
-  let summaryTimer: ReturnType<typeof setTimeout> | undefined;
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
   let activeQuery: CandidateQuery = {};
   let lastSearchInput = '';
 
   const desktopApp = computed(() => isDesktop || hasDesktopBridge());
 
-  async function refreshSummary(): Promise<void> {
-    if (!desktopApp.value) return;
-    try {
-      const hint = await getClientApi().getSessionImportHint(IMPORT_TARGET);
-      hasHiddenCliSessions.value = hint.clientKinds.includes('cli');
-    } catch {}
-  }
-
-  function scheduleSummaryRefresh(): void {
-    if (!desktopApp.value) return;
-    if (summaryTimer !== undefined) clearTimeout(summaryTimer);
-    summaryTimer = setTimeout(() => {
-      summaryTimer = undefined;
-      void refreshSummary();
-    }, 500);
+  async function hasCandidates(): Promise<boolean> {
+    const data = await getClientApi().listImportableSessions({
+      target: IMPORT_TARGET,
+      clientKinds: IMPORT_CLIENT_KINDS,
+      limit: 1,
+    });
+    return data.total > 0;
   }
 
   async function fetchFirstPage(query: CandidateQuery): Promise<void> {
@@ -85,7 +75,6 @@ export const useCliSessionImportStore = defineStore('kimi.cliSessionImport', () 
       groups.value = data.groups;
       candidateCount.value = data.total;
       nextCursor.value = data.nextCursor;
-      if (data.total > 0) hasHiddenCliSessions.value = true;
     } catch {
       if (seq === listRequestSeq) loadError.value = true;
     } finally {
@@ -179,7 +168,6 @@ export const useCliSessionImportStore = defineStore('kimi.cliSessionImport', () 
         .filter((group) => group.items.length > 0);
       candidateCount.value = Math.max(0, candidateCount.value - succeededIds.size);
       if (succeededIds.size > 0) {
-        hasHiddenCliSessions.value = true;
         if (searchTimer !== undefined) clearTimeout(searchTimer);
         searchTimer = undefined;
         listRequestSeq += 1;
@@ -187,7 +175,6 @@ export const useCliSessionImportStore = defineStore('kimi.cliSessionImport', () 
         loading.value = false;
         loadingMore.value = false;
       }
-      scheduleSummaryRefresh();
       return result;
     } finally {
       importing.value = false;
@@ -195,14 +182,11 @@ export const useCliSessionImportStore = defineStore('kimi.cliSessionImport', () 
   }
 
   function reset(): void {
-    if (summaryTimer !== undefined) clearTimeout(summaryTimer);
-    summaryTimer = undefined;
     if (searchTimer !== undefined) clearTimeout(searchTimer);
     searchTimer = undefined;
     listRequestSeq += 1;
     activeQuery = {};
     lastSearchInput = '';
-    hasHiddenCliSessions.value = false;
     candidateCount.value = 0;
     groups.value = [];
     nextCursor.value = undefined;
@@ -216,7 +200,6 @@ export const useCliSessionImportStore = defineStore('kimi.cliSessionImport', () 
 
   return {
     desktopApp,
-    hasHiddenCliSessions,
     candidateCount,
     groups,
     nextCursor,
@@ -226,8 +209,7 @@ export const useCliSessionImportStore = defineStore('kimi.cliSessionImport', () 
     loadError,
     loadMoreError,
     importing,
-    refreshSummary,
-    scheduleSummaryRefresh,
+    hasCandidates,
     openDialog,
     search,
     loadMore,

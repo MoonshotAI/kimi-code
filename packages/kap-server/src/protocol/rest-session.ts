@@ -293,16 +293,6 @@ export const batchSessionsResponseSchema = z.object({
 });
 export type BatchSessionsResponse = z.infer<typeof batchSessionsResponseSchema>;
 
-export const sessionImportHintQuerySchema = z.object({
-  target: visibilityClientKindSchema,
-});
-export type SessionImportHintQuery = z.infer<typeof sessionImportHintQuerySchema>;
-
-export const sessionImportHintResponseSchema = z.object({
-  client_kinds: z.array(clientKindSchema),
-});
-export type SessionImportHintResponse = z.infer<typeof sessionImportHintResponseSchema>;
-
 export const importableSessionsQuerySchema = z.object({
   target: visibilityClientKindSchema,
   client_kinds: repeatedParam(importableClientKindSchema),

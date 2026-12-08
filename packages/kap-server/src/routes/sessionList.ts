@@ -2,8 +2,6 @@ import { createHash } from 'node:crypto';
 
 import {
   EnvironmentError,
-  IBootstrapService,
-  IAtomicDocumentStore,
   IEnvironmentService,
   IMPORTABLE_CLIENT_KINDS,
   importSessionsBatch,
@@ -14,7 +12,6 @@ import {
   IProjectAliases,
   environmentBindingId,
   LOCAL_ENVIRONMENT_ID,
-  readSessionImportHint,
   setSessionArchivedBatch,
   type Scope,
   type SessionSummary,
@@ -40,8 +37,6 @@ import {
   listSessionsResponseSchema,
   parseSessionFields,
   parseSessionIncludeDomains,
-  sessionImportHintQuerySchema,
-  sessionImportHintResponseSchema,
   type BatchSessionsResponse,
   type ListSessionsQuery,
   type SessionIdProjection,
@@ -633,36 +628,6 @@ export function registerSessionListAndBatchRoutes(
     listRoute.path,
     listRoute.options,
     listRoute.handler as Parameters<SessionListRouteHost['get']>[2],
-  );
-
-  const importHintRoute = defineRoute(
-    {
-      method: 'GET',
-      path: '/sessions::import-hint',
-      querystring: sessionImportHintQuerySchema,
-      success: { data: sessionImportHintResponseSchema },
-      errors: {
-        [ErrorCode.VALIDATION_FAILED]: { detailsSchema },
-      },
-      description:
-        'List the client kinds that have created sessions hidden from the target client. Reads a cached hint without scanning session directories, so a kind stays listed after its sessions are imported.',
-      tags: ['sessions'],
-      operationId: 'getSessionImportHint',
-    },
-    async (req, reply) => {
-      const clientKinds = await readSessionImportHint(
-        core.accessor.get(IAtomicDocumentStore),
-        core.accessor.get(IBootstrapService),
-        req.query.target,
-      );
-      reply.send(okEnvelope({ client_kinds: clientKinds }, req.id));
-    },
-  );
-
-  app.get(
-    importHintRoute.path,
-    importHintRoute.options,
-    importHintRoute.handler as Parameters<SessionListRouteHost['get']>[2],
   );
 
   const importableRoute = defineRoute(

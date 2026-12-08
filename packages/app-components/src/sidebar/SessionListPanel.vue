@@ -1137,7 +1137,7 @@ defineExpose({
             {{ t('sidebar.sessionAdmin') }}
           </MenuItem>
         </template>
-        <template v-if="cliImport.desktopApp && cliImport.hasHiddenCliSessions">
+        <template v-if="cliImport.desktopApp">
           <MenuItem separator />
           <MenuItem class="view-menu-import-cli" @click="openCliSessionImport">
             <Icon name="download" size="sm" />

@@ -1403,18 +1403,6 @@ GET /api/v1/sessions/{session_id}/warnings response 200<code=40930>: shape 9d703
 GET /api/v1/sessions/{session_id}/warnings: operation
 GET /api/v1/sessions/{session_id}: operation
 GET /api/v1/sessions: operation
-GET /api/v1/sessions:import-hint param query:target: enum "acp"|"cli"|"desktop"|"vscode"
-GET /api/v1/sessions:import-hint response 200: oneOf
-GET /api/v1/sessions:import-hint response 200<code=0>.code: enum 0
-GET /api/v1/sessions:import-hint response 200<code=0>.data.client_kinds: array
-GET /api/v1/sessions:import-hint response 200<code=0>.data.client_kinds[]: enum "acp"|"cli"|"cli/rc"|"cli/web"|"desktop"|"desktop/rc"|"vscode"
-GET /api/v1/sessions:import-hint response 200<code=0>.data: object closed
-GET /api/v1/sessions:import-hint response 200<code=0>.details: any optional
-GET /api/v1/sessions:import-hint response 200<code=0>.msg: string
-GET /api/v1/sessions:import-hint response 200<code=0>.request_id: string
-GET /api/v1/sessions:import-hint response 200<code=0>: object closed
-GET /api/v1/sessions:import-hint response 200<code=40001>: shape d4845858
-GET /api/v1/sessions:import-hint: operation
 GET /api/v1/sessions:importable param query:client_kinds: anyOf optional
 GET /api/v1/sessions:importable param query:client_kinds<#0>: enum "cli"
 GET /api/v1/sessions:importable param query:client_kinds<#1>: array minItems=1

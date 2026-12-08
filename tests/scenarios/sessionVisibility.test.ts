@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { startServer, type RunningServer } from '@moonshot-ai/kap-server';
@@ -207,14 +207,6 @@ async function seedMatrixSessions(
   return seeded;
 }
 
-async function readImportHint(started: StartedClient, target: string): Promise<string[]> {
-  const data = await started.client.rest.get<{ client_kinds: string[] }>('/api/v1/sessions:import-hint', {
-    target,
-  });
-  return data.client_kinds;
-}
-
-
 function idsOf(seeded: readonly SeededSession[], kinds: readonly SeedKind[]): string[] {
   return seeded.filter((s) => kinds.includes(s.kind)).map((s) => s.id).toSorted();
 }
@@ -266,58 +258,6 @@ test('desktop and CLI hosts enforce the full client visibility matrix', async ({
     expect(workspaces.items.some((w) => w.root.endsWith('ws-acp'))).toBe(false);
   } finally {
     await cliWeb.close();
-  }
-}, 60_000);
-
-test('computes the session import hint from the requested target without backfilling or marking web creates', async ({ testHome, model }) => {
-  const homeDir = testHome.dataDir;
-  await model.listen();
-  await writeKimiConfig(homeDir, fakeModelConfig(model));
-  const seeded = await seedMatrixSessions(homeDir, testHome.root);
-  const source = seeded.find((s) => s.kind === 'desktop')!;
-  const hintPath = join(homeDir, 'cache', 'session-import-hint.json');
-
-  const initialDesktop = await startClientServer(homeDir, 'desktop');
-  try {
-    expect(await readImportHint(initialDesktop, 'desktop')).toEqual([]);
-  } finally {
-    await initialDesktop.close();
-  }
-
-  const cliWeb = await startClientServer(homeDir, 'cli');
-  try {
-    const webCreated = await cliWeb.client.createSession({ cwd: source.workDir, title: 'created from cli web' });
-    expect(webCreated['client_kind']).toBe('cli/web');
-    const vscodeCreated = await cliWeb.client.rest.request<{ client_kind?: string }>('/api/v1/sessions', {
-      method: 'POST',
-      headers: { 'x-kimi-caller-client-kind': 'vscode' },
-      body: { cwd: source.workDir, title: 'created from vscode' },
-    });
-    expect(vscodeCreated.client_kind).toBe('vscode');
-    expect(await readImportHint(cliWeb, 'desktop')).toEqual([]);
-
-    await mkdir(join(homeDir, 'cache'), { recursive: true });
-    await writeFile(hintPath, JSON.stringify({ version: 1, client_kinds: ['cli'] }), 'utf8');
-    expect(await readImportHint(cliWeb, 'desktop')).toEqual(['cli']);
-    expect(await readImportHint(cliWeb, 'cli')).toEqual([]);
-  } finally {
-    await cliWeb.close();
-  }
-
-  const desktop = await startClientServer(homeDir, 'desktop');
-  try {
-    expect(await readImportHint(desktop, 'desktop')).toEqual(['cli']);
-    expect(await readImportHint(desktop, 'cli')).toEqual([]);
-  } finally {
-    await desktop.close();
-  }
-
-  await rm(hintPath, { force: true });
-  const afterCacheClear = await startClientServer(homeDir, 'desktop');
-  try {
-    expect(await readImportHint(afterCacheClear, 'desktop')).toEqual([]);
-  } finally {
-    await afterCacheClear.close();
   }
 }, 60_000);
 

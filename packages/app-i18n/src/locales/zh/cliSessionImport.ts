@@ -7,7 +7,7 @@ export default {
   dialogTitle: '导入 Kimi Code CLI 会话',
   dialogSubtitle: '选择需要在桌面端继续使用的会话，导入后按所在目录分组显示。',
   searchPlaceholder: '搜索标题、目录，或粘贴会话 ID / 链接',
-  emptyAllImported: '所有 Kimi Code CLI 会话均已在桌面端显示',
+  emptyNothingToImport: '没有可导入的 Kimi Code CLI 会话',
   emptyNoMatch: '未找到匹配的会话',
   untitled: '新会话',
   selectedCount: '已选 {n} 项',
