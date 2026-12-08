@@ -3,7 +3,7 @@ import { delimiter, join } from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
 
 import { createTestHome, deferred, fakeMcpServer, readMcpCalls, readMcpStarts } from '@moonshot-ai/testkit/fixtures';
-import { call, createFakeModel, held, reply, say, withUsage } from '@moonshot-ai/testkit/model';
+import { call, createFakeModel, held, reply, say, thinkSigned, withUsage } from '@moonshot-ai/testkit/model';
 import { verifyModelOnce } from '@moonshot-ai/testkit/vitest';
 import { expect, test as base, vi } from 'vitest';
 
@@ -293,39 +293,136 @@ test('sends an object parameter schema for empty-schema user tools on the kimi p
   expect(sent?.parameters).toEqual({ type: 'object', properties: {} });
 });
 
-const openaiTest = base.extend<TestkitAgentFixtures>(
-  testkitAgentFixtures(
-    configServices(() => ({
-      providers: {
-        openai: { type: 'openai', apiKey: 'test-key', baseUrl: 'https://api.example.test/v1' },
-      },
-      models: {
-        'mock-model': { provider: 'openai', model: 'mock-model', maxContextSize: 1_000_000 },
-      },
-      defaultProvider: 'openai',
-      defaultModel: 'mock-model',
-    })),
-  ),
-);
-
-openaiTest('sends an object parameter schema for untyped user tools on the openai protocol', async ({ agent, model }) => {
+test('sends standard JSON schema user tools to the kimi protocol in a form Kimi accepts', async ({ agent, model }) => {
   agent.get(IAgentUserToolService).register({
-    name: 'UnionUserTool',
-    description: 'Tool with a top-level union parameter schema',
+    name: 'StandardSchemaTool',
+    description: 'Tool whose parameters use standard JSON Schema constructs',
     parameters: {
-      anyOf: [
-        { type: 'object', properties: { host: { type: 'string' } }, required: ['host'] },
-        { type: 'object', properties: { container: { type: 'string' } }, required: ['container'] },
-      ],
+      type: 'object',
+      properties: {
+        mode: { enum: ['auto', 0, 1] },
+        label: { type: ['string', 'null'] },
+        target: { type: 'string', anyOf: [{ enum: ['host'] }, { minLength: 2 }] },
+        codec: { type: 'object', properties: { codecName: { type: 'string' } }, required: ['codecName', 'codecType'] },
+        shape: { type: 'object', enum: ['circle', 'square'] },
+      },
     },
   });
   model.script(say('done'));
 
   await agent.rpc.prompt({ input: [{ type: 'text', text: 'hi' }] });
   expect(await agent.untilTurnEnd()).toContainEqual(completed);
+  expect(model.requests('main')[0]!.tools).toContain('StandardSchemaTool');
+});
 
-  const sent = model.requests('main')[0]!.view.tools.find((tool) => tool.name === 'UnionUserTool');
-  expect(sent?.parameters).toMatchObject({ type: 'object' });
+const PROVIDERS = [
+  { type: 'kimi', baseUrl: 'https://api.example.test/v1' },
+  { type: 'openai', baseUrl: 'https://api.example.test/v1' },
+  { type: 'anthropic', baseUrl: 'https://api.example.test' },
+  { type: 'google-genai', baseUrl: 'https://api.example.test' },
+] as const;
+
+function providerServices(type: (typeof PROVIDERS)[number]['type'], baseUrl: string) {
+  return configServices(() => ({
+    providers: { [type]: { type, apiKey: 'test-key', baseUrl } },
+    models: { 'mock-model': { provider: type, model: 'mock-model', maxContextSize: 1_000_000 } },
+    defaultProvider: type,
+    defaultModel: 'mock-model',
+  }));
+}
+
+const REPLAYED_CALL = { id: 'call_replayed', invalid: true } as const;
+
+const REPLAY_CASES = [
+  { ...PROVIDERS[1], returned: 'extension fields', step: call('LookupTool', {}, { ...REPLAYED_CALL, extensions: { provider_state: { turn: 1 } } }) },
+  { ...PROVIDERS[2], returned: 'signed thinking', step: thinkSigned('Plan the lookup.\n', 'signature-1', call('LookupTool', {}, REPLAYED_CALL)) },
+  { ...PROVIDERS[3], returned: 'thought signature', step: call('LookupTool', {}, { ...REPLAYED_CALL, extras: { thought_signature_b64: 'c2lnbmF0dXJl' } }) },
+];
+
+base.for(REPLAY_CASES)('sends back the $returned the $type model returned with a tool call', async ({ type, baseUrl, step }) => {
+  const model = createFakeModel();
+  const agent = createTestAgent({ model }, providerServices(type, baseUrl), permissionModeServices('yolo'));
+  try {
+    model.script(step, say('done'));
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Look it up.' }] });
+    expect(await agent.untilTurnEnd()).toContainEqual(completed);
+    expect(model.requests('main')[1]!.view.messages.filter(({ role }) => role === 'tool').map(({ callId }) => callId)).toEqual(['call_replayed']);
+    verifyModelOnce(model);
+  } finally {
+    await agent.dispose();
+    await model.close();
+  }
+});
+
+base.for(PROVIDERS)('sends MCP tool names that the $type protocol accepts', async ({ type, baseUrl }) => {
+  const home = await createTestHome('mcp-tool-names');
+  const model = createFakeModel();
+  const host = new HostEnvironmentService();
+  await host.ready;
+  const manager: McpConnectionManager = new McpConnectionManager({
+    environmentResolver: {
+      _serviceBrand: undefined,
+      inspect: () => agent.get(IAgentEnvironmentService).inspect(),
+      acquire: (_binding, required) => agent.get(IAgentEnvironmentService).acquire(required),
+      acquireWhenReady: (_binding, required) => agent.get(IAgentEnvironmentService).acquireWhenReady(required),
+    },
+    environmentId: 'local',
+    stdioCwd: home.workspace,
+  });
+  const agent = createTestAgent(
+    { model, cwd: home.workspace },
+    providerServices(type, baseUrl),
+    appService(IHostEnvironment, host),
+    execEnvServices({ processRunner: new HostProcessService() }),
+    mcpServices({ manager }),
+  );
+  try {
+    const entry = fakeMcpServer('docs.example', {
+      tools: [{ name: 'search pages/v2' }, { name: 'list_every_page_in_the_documentation_site_including_drafts_and_archives' }],
+    });
+    await manager.connectAll({ 'docs.example': { transport: 'stdio', command: entry.command, args: [...entry.args] } });
+    model.script(say('done'));
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'hi' }] });
+    expect(await agent.untilTurnEnd()).toContainEqual(completed);
+    expect(model.requests('main')[0]!.tools.filter((name) => name.startsWith('mcp__docs'))).toHaveLength(2);
+    verifyModelOnce(model);
+  } finally {
+    try {
+      await agent.dispose();
+    } finally {
+      await manager.shutdown();
+      await model.close();
+      await home.remove();
+    }
+  }
+});
+
+base.for([PROVIDERS[1], PROVIDERS[2]])('sends an object parameter schema for untyped user tools on the $type protocol', async ({ type, baseUrl }) => {
+  const model = createFakeModel();
+  const agent = createTestAgent({ model }, providerServices(type, baseUrl));
+  try {
+    agent.get(IAgentUserToolService).register({
+      name: 'UnionUserTool',
+      description: 'Tool with a top-level union parameter schema',
+      parameters: {
+        anyOf: [
+          { type: 'object', properties: { host: { type: 'string' } }, required: ['host'] },
+          { type: 'object', properties: { container: { type: 'string' } }, required: ['container'] },
+        ],
+      },
+    });
+    model.script(say('done'));
+
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'hi' }] });
+    expect(await agent.untilTurnEnd()).toContainEqual(completed);
+    verifyModelOnce(model);
+
+    const sent = model.requests('main')[0]!.view.tools.find((tool) => tool.name === 'UnionUserTool');
+    expect(sent?.parameters).toMatchObject({ type: 'object' });
+  } finally {
+    await agent.dispose();
+    await model.close();
+  }
 });
 
 base('fails an engine test that leaves a scripted reply unused', async (context) => {

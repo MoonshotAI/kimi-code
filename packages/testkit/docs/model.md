@@ -73,6 +73,8 @@ test('reads a reply from the side lane', async ({ model }) => {
 
 三个协议都要求同时等待结果的工具调用各有自己的 ID。若 `verify()` 报 `repeats pending tool call ID`，检查出错消息里的调用列表和之前尚未配对的调用。等前一次调用收到匹配结果后，后续调用可以重新使用这个 ID。
 
+假模型还按协议检查请求体会不会被真实服务以 HTTP 400 拒绝：工具名不合规、参数 schema 的根不是对象、Kimi 消息内容为空、Anthropic 文本块只有空白，以及下一次请求没有原样带回模型返回的签名思考、`thoughtSignature` 或工具调用扩展字段等。`/chat/completions` 请求带 `X-Msh-Client-Metadata` 头或 Kimi 动态工具消息时按 Kimi 的规则检查，否则按 OpenAI 的规则。完整规则见 [README](../README.md#provider-acceptance)。这类问题说明产品发出了真实服务会拒绝的请求，应当修产品；只有用例本身就在测服务端如何拒绝时，才给这个模型传 `checkRequests: false`。要检查编码器产出的请求体而不经过假模型，用 `acceptanceProblems(protocol, body, { dialect })`。
+
 `model.problems()` 返回处理请求时已记录的问题。`verify()` 还会检查所有通道的剩余步骤和仍在等待处置的命名挂起点。手动用 `createFakeModel()` 时，在断言后调用 `verify()`，并用 `finally` 执行 `await model.close()`。有意发送的 `httpError(503)` 可以和成功通过的 `verify()` 同时出现。用例仍需断言客户端如何处理了错误。[校验实现](../src/model/fake-model.ts) · [未放行挂起点的场景](../../../tests/scenarios/verification.test.ts)
 
 | 看到的现象 | 接下来检查什么 |
@@ -80,6 +82,7 @@ test('reads a reply from the side lane', async ({ model }) => {
 | 回复是 `OK`，或结束时报告 `unused step(s)` | 看 `model.requests()` 的 `lane` 和 `tools`。确认实际通道、请求次数与脚本队列相符 |
 | 返回 400 并报告 `had no scripted step` | 看错误指出的请求编号、通道、第一条用户文本。工具返回或一次重试都可能多发一个请求 |
 | `verify()` 报消息为空或工具结果顺序错误 | 对照 `request.body` 的原始顺序和 `request.view.messages` 的工具调用 ID。Anthropic 空 `content` 数组、Google 空 `parts` 数组都能定位到具体用户消息 |
+| `verify()` 报 `which Kimi rejects`、`which Anthropic rejects` 这类真实服务会拒绝的问题 | 按错误里的位置（`tools[i]`、`messages[i]`、`content[j]`）对照 `request.body`，找到产品在哪一步没有把这个字段规整成服务接受的形状 |
 | `verify()` 报脚本调用了未知工具或参数不匹配 | 对照该次请求的 `view.tools`，检查顶层必填字段、类型和枚举。要故意模拟模型调用不存在的工具，可仅对该次 `call(..., { invalid: true })` 标明意图 |
 | 等待请求或挂起点时收到 `FakeModelClosedError` | 检查模型的所有者何时调用了 `close()`。关闭会拒绝尚未满足的等待，稍后再接收这个拒绝也能拿到原错误 |
 
