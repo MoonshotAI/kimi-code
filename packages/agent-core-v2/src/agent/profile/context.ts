@@ -294,7 +294,7 @@ async function readAgentFile(
   warn: (message: string) => void,
 ): Promise<AgentFile | undefined> {
   if (!(await isFile(deps, path))) {
-    if (await entryExists(deps, path)) {
+    if (await pathExists(deps, path)) {
       warn(`Instruction file at ${path} exists but is not a readable regular file; skipping.`);
     }
     return undefined;
@@ -317,10 +317,6 @@ async function pathExists(deps: { readonly fs: IHostFileSystem }, path: string):
   } catch {
     return false;
   }
-}
-
-async function entryExists(deps: { readonly fs: IHostFileSystem }, path: string): Promise<boolean> {
-  return pathExists(deps, path);
 }
 
 async function isFile(deps: { readonly fs: IHostFileSystem }, path: string): Promise<boolean> {
