@@ -84,6 +84,7 @@ export class ThinkingComponent implements Component {
 
   invalidate(): void {
     this.markRenderDirty();
+    this.textComponent.invalidate();
     this.textComponent.setText(this.styled(this.text));
   }
 
