@@ -2,11 +2,12 @@ import { execFile } from 'node:child_process';
 import { readFile, stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
-import { promisify } from 'node:util';
+import { parseArgs, promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
-const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const bundlePath = resolve(appRoot, 'dist', 'main.mjs');
+const { values } = parseArgs({ options: { entry: { type: 'string' } } });
+const bundlePath = resolve(values.entry ?? resolve(dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'main.mjs'));
+const appRoot = resolve(dirname(bundlePath), '..');
 const webIndexPath = resolve(appRoot, 'web-dist', 'index.html');
 const packageJson = JSON.parse(await readFile(resolve(appRoot, 'package.json'), 'utf-8'));
 const expectedVersion = packageJson.version;

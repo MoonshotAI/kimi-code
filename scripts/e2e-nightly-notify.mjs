@@ -5,8 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 import { commitsBetween, recentRuns } from './main-history.mjs';
-import { crossNight, downloadHistory, EARLIER_NIGHTS, ghDownload, markText, MOST_NIGHTS, nightIndex, nightRecord } from './nightly-history.mjs';
-import { readMetricDocuments, REPEAT_JOB, resultPart, scorecard, scorecardMarkdown } from './nightly-scorecard.mjs';
+import { crossNight, downloadHistory, EARLIER_NIGHTS, ghDownload, markText, MOST_NIGHTS, nightIndex, nightRecord, resultPart } from './nightly-history.mjs';
+import { readMetricDocuments, REPEAT_JOB, scorecard, scorecardMarkdown } from './nightly-scorecard.mjs';
 
 const MOST_CASES = 15;
 const MOST_COMMITS = 20;
@@ -15,6 +15,7 @@ const BEIJING_OFFSET = 8 * 60 * 60 * 1000;
 const TRIAGE_NAME = /^[\p{L}\p{N}_.-]+$/u;
 
 const PLATFORMS = { linux: 'Linux', win32: 'Windows', darwin: 'macOS' };
+const ARTIFACT_NODES = new Map([['e2e-results-artifacts-linux-node-lts', '最新 LTS Node']]);
 
 const EVENTS = { schedule: '定时运行', workflow_dispatch: '手动运行', push: '合并后运行', pull_request: 'PR 上运行' };
 const REHEARSAL = '【测试】';
@@ -25,12 +26,14 @@ const CONCLUSIONS = { failure: '失败', cancelled: '被取消', timed_out: '超
 const CASE_STATUSES = { failed: '', timedOut: '（超时）', interrupted: '（被中断）' };
 
 const VERDICTS = ['每次都复现', '时有时无', '复跑都通过', '没有复跑'];
-export const UNIT_JOB = 'Windows unit tests';
+export const UNIT_JOBS = ['Windows unit tests', 'macOS unit tests', 'Linux unit tests on the latest LTS Node'];
 export const COVERAGE_JOB = 'Unit test coverage';
+export const ARTIFACT_JOB = 'Release artifacts';
 const PARTS = [
   { key: 'e2e', title: 'E2E', fullResults: '运行页的摘要里', candidates: true },
   { key: 'repeat', title: '每条用例重复跑三遍（找竞态，每晚轮到七分之一的场景文件）', fullResults: '运行页的摘要里', candidates: false },
   { key: 'unit', title: '单元测试', fullResults: '各片作业的日志里', candidates: true },
+  { key: 'artifacts', title: '发布产物', fullResults: '各作业的日志里', candidates: true },
 ];
 const MARK_ORDER = ['new', 'persistent', 'flaky', 'gap', 'unknown'];
 const MARK_NAMES = { new: '新出现', persistent: '连红', flaky: '偶发', gap: '中间缺记录', unknown: '之前几晚没有记录' };
@@ -73,12 +76,16 @@ function resultsIn(path, name) {
     return { unreadable: `${name}：${error.message}` };
   }
   const shaped = typeof parsed?.platform === 'string' && Array.isArray(parsed.errors) && Array.isArray(parsed.failures) && (parsed.shard === null || typeof parsed.shard?.total === 'number');
-  return shaped ? parsed : { unreadable: `${name}：不是 run-summary 写出的结果格式` };
+  if (!shaped) return { unreadable: `${name}：不是 run-summary 写出的结果格式` };
+  const [folder, ...inside] = name.split(/[\\/]/);
+  return inside.length === 0 ? parsed : { ...parsed, source: folder };
 }
 
 function placeOf(result, label) {
   const shard = result.shard === null ? '' : `（第 ${result.shard.current}/${result.shard.total} 片）`;
-  return `${PLATFORMS[result.platform] ?? result.platform} · ${label}${shard}`;
+  const platform = PLATFORMS[result.platform] ?? result.platform;
+  const node = ARTIFACT_NODES.get(result.source);
+  return `${node === undefined ? `${platform} ` : `${platform}（${node}）`}· ${label}${shard}`;
 }
 
 function shortened(text) {
@@ -228,7 +235,8 @@ function triageRequest(user, url) {
 }
 
 function partOf(name) {
-  if ([UNIT_JOB, COVERAGE_JOB].some(job => name.startsWith(`${job} / `))) return 'unit';
+  if ([...UNIT_JOBS, COVERAGE_JOB].some(job => name.startsWith(`${job} / `))) return 'unit';
+  if (name.startsWith(`${ARTIFACT_JOB} (`)) return 'artifacts';
   return name.startsWith(REPEAT_JOB) ? 'repeat' : 'e2e';
 }
 

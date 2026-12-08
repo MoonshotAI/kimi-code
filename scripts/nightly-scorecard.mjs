@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
-import { crossNight, EARLIER_NIGHTS, nightIndex } from './nightly-history.mjs';
+import { crossNight, EARLIER_NIGHTS, nightIndex, resultPart } from './nightly-history.mjs';
 
 export const METRICS_SCHEMA = 1;
 export const GREEN_RATE_TARGET = 0.8;
@@ -67,11 +67,6 @@ export function readMetricDocuments(dir) {
     }
   }
   return { documents, problems };
-}
-
-export function resultPart(result) {
-  if (result.suite === 'unit') return 'unit';
-  return (result.repeatEach ?? 1) > 1 ? 'repeat' : 'e2e';
 }
 
 function caseResults(results, part) {

@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { unknownNight } from './nightly-history.mjs';
-import { FINDER_JOBS, greenNight, readMetricDocuments, resultPart, scorecard, scorecardMarkdown } from './nightly-scorecard.mjs';
+import { resultPart, unknownNight } from './nightly-history.mjs';
+import { FINDER_JOBS, greenNight, readMetricDocuments, scorecard, scorecardMarkdown } from './nightly-scorecard.mjs';
 
 const FILE = 'scenarios/conversation/example.spec.ts';
 
@@ -103,6 +103,24 @@ await test('puts each result in one part of the card, and counts the suite pass 
   assert.equal(resultPart({ ...e2e('linux', []), repeatEach: 3 }), 'repeat');
   assert.equal(resultPart(e2e('linux', [])), 'e2e');
   assert.equal(resultPart({ platform: 'linux', shard: null, errors: [], failures: [] }), 'e2e');
+});
+
+await test('puts what the release artifact jobs ran in a part of its own, out of the E2E pass rates and the unit test counts', () => {
+  const smoke = { suite: 'artifacts', platform: 'linux', shard: null, status: 'failed', errors: [], failures: [{ project: 'cli-packed', file: 'kimi-code.tgz', title: 'starts', status: 'failed', note: 'boom' }] };
+  const installed = { ...e2e('linux', [entry('a', 'failed')]), source: 'e2e-results-artifacts-linux' };
+  const released = { schema: 2, suite: 'unit', platform: 'linux', shard: null, status: 'failed', errors: [], failures: [], files: [{ project: 'scenarios', file: 'tests/scenarios/released-sessions.test.ts', passed: 6, failed: 1, skipped: 0 }], source: 'e2e-results-artifacts-linux' };
+  assert.deepEqual(
+    [smoke, installed, released].map(result => resultPart(result)),
+    ['artifacts', 'artifacts', 'artifacts'],
+  );
+  assert.equal(resultPart({ ...e2e('linux', []), source: 'e2e-results-tui' }), 'e2e');
+  const card = scorecard({ record: night(5, 8, [e2e('linux', [entry('a', 'passed')]), smoke, installed, released], red), history: [] });
+  assert.equal(find(card, 'e2e.cases.ran', { platform: 'linux' }), 1);
+  assert.equal(find(card, 'e2e.cases.failed', { platform: 'linux' }), 0);
+  assert.deepEqual(
+    card.metrics.filter(item => item.name.startsWith('unit.')),
+    [],
+  );
 });
 
 await test('leaves a night whose record could not be read out of the green rate, and ends the red streak there', () => {

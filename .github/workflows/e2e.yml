@@ -41,12 +41,14 @@ name: E2E
 # operation sequences on each protocol for twenty minutes, from seeds the run
 # number picks, shrinks the first failure it finds and replays it three times.
 # Its failures reach the same Feishu card as the surface jobs.
-# The windows-unit job runs every night and on manual runs with the notify
-# input. It calls windows-unit-tests.yml, which runs the whole Vitest unit
-# suite on six Windows runners. Other manual runs leave it out and do not take
-# those runners: a manual desktop-ci run starts the same suite on any branch.
-# Each shard writes its failed cases where the notify job reads them, and the
-# card lists them in a part of their own, after the E2E part.
+# The unit jobs run every night and on manual runs with the notify input. They
+# call unit-tests.yml, which runs the whole Vitest unit suite on six Windows
+# runners, on two macOS runners and on four Linux runners with the latest LTS
+# Node, which users run before .nvmrc moves to it. The macOS shards wait for
+# the macOS E2E jobs, so with the release artifact job below at most three
+# macOS jobs run then. Other manual runs leave the unit jobs out and do not take
+# those runners: a manual desktop-ci run starts the same suite on Windows or
+# macOS on any branch.
 # The repeat job runs every night and on manual runs with the notify input.
 # Each night it takes one seventh of the scenario files, by the number of days
 # since 1970, so every file gets its turn each week, and runs every case in
@@ -61,7 +63,18 @@ name: E2E
 # once on Linux with coverage. The coverage only shows gaps and trends: no
 # target, nothing blocked. Its failed tests do not fail the job either; the
 # job fails only when it writes no coverage. The card lists it with the
-# Windows unit tests.
+# other unit tests.
+# The release artifact jobs check what users install instead of what the
+# repository runs: release-artifacts.yml packs the CLI from the build job and
+# installs it outside the repository, runs a set of scenarios and the recorded
+# released sessions on the installed copy, lets the latest release write a
+# session that the installed copy then continues in the same home, and runs the
+# VSIX and the newest Desktop canary. They run on Linux, on Linux with the
+# latest LTS Node, on Windows and, after the macOS E2E jobs, on macOS, every
+# night and on manual runs with the notify or artifacts input.
+# Each unit shard and each release artifact job writes its failed cases where
+# the notify job reads them, and the card lists the unit tests and the release
+# artifacts in parts of their own, after the E2E and repeat parts.
 # The notify job also scores every night, failed or not. It keeps a record of
 # each nightly run, the jobs and every case, as the nightly-record artifact
 # for ninety days, and reads the records of the last fourteen nightly runs.
@@ -83,6 +96,10 @@ on:
         default: ''
       macos:
         description: Also run the suite on macOS
+        type: boolean
+        default: false
+      artifacts:
+        description: Also check the packed CLI, the VSIX and the Desktop canary as users install them
         type: boolean
         default: false
   schedule:
@@ -618,7 +635,31 @@ jobs:
     name: Windows unit tests
     needs: gate
     if: ${{ needs.gate.outputs.run == 'true' && (github.event_name == 'schedule' || inputs.notify) }}
-    uses: ./.github/workflows/windows-unit-tests.yml
+    uses: ./.github/workflows/unit-tests.yml
+    with:
+      os: windows-latest
+      label: windows
+
+  macos-unit:
+    name: macOS unit tests
+    needs: [gate, macos]
+    if: ${{ !cancelled() && needs.gate.outputs.macos == 'true' && (github.event_name == 'schedule' || inputs.notify) }}
+    uses: ./.github/workflows/unit-tests.yml
+    with:
+      os: macos-15
+      label: macos
+      shards: '2'
+
+  node-unit:
+    name: Linux unit tests on the latest LTS Node
+    needs: gate
+    if: ${{ needs.gate.outputs.run == 'true' && (github.event_name == 'schedule' || inputs.notify) }}
+    uses: ./.github/workflows/unit-tests.yml
+    with:
+      os: ubuntu-latest
+      label: linux-node-lts
+      node: lts/*
+      shards: '4'
 
   unit-coverage:
     name: Unit test coverage
@@ -705,9 +746,39 @@ jobs:
           path: ${{ runner.temp }}/e2e-results.json
           retention-days: 7
 
+  artifacts:
+    name: Release artifacts (${{ matrix.label }})
+    needs: build
+    if: ${{ github.event_name == 'schedule' || inputs.notify || inputs.artifacts }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { id: linux, label: Linux, os: ubuntu-latest, node: '', vscode: true, desktop: true }
+          - { id: linux-node-lts, label: 'Linux, latest LTS Node', os: ubuntu-latest, node: 'lts/*', vscode: false, desktop: false }
+          - { id: windows, label: Windows, os: windows-latest, node: '', vscode: true, desktop: true }
+    uses: ./.github/workflows/release-artifacts.yml
+    with:
+      os: ${{ matrix.os }}
+      id: ${{ matrix.id }}
+      node: ${{ matrix.node }}
+      vscode: ${{ matrix.vscode }}
+      desktop: ${{ matrix.desktop }}
+
+  macos-artifacts:
+    name: Release artifacts (macOS)
+    needs: [gate, build, macos]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.gate.outputs.macos == 'true' && (github.event_name == 'schedule' || inputs.notify || inputs.artifacts) }}
+    uses: ./.github/workflows/release-artifacts.yml
+    with:
+      os: macos-15
+      id: macos
+      vscode: true
+      desktop: true
+
   notify:
     name: Notify Feishu about nightly failures
-    needs: [gate, build, tui, acp, desktop, web, windows, macos, engine-random, windows-unit, unit-coverage, repeat]
+    needs: [gate, build, tui, acp, desktop, web, windows, macos, engine-random, windows-unit, macos-unit, node-unit, unit-coverage, repeat, artifacts, macos-artifacts]
     if: ${{ always() && (github.event_name == 'schedule' || inputs.notify || inputs.notify_run_id != '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
