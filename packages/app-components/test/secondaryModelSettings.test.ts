@@ -721,6 +721,23 @@ describe('SecondaryModelSettings', () => {
     expect(updates).toHaveLength(0);
   });
 
+  it('stays follow-only and keeps the dropdown open when a provider appears while nothing is configured', async () => {
+    const { groups } = mount(undefined);
+    await openDropdown();
+
+    groups.value = [
+      ...groups.value,
+      { provider: 'beta', options: [{ id: 'beta/x', label: 'Beta X' }] },
+    ];
+    await nextTick();
+
+    expect(updates).toHaveLength(0);
+    expect(trigger().textContent).toContain('跟随当前会话');
+    expect(host.querySelector('.sm-model-list')).toBeNull();
+    expect(menuOption('跟随当前会话').disabled).toBe(true);
+    expect(menuOption('Beta X').getAttribute('aria-selected')).toBe('false');
+  });
+
   it('only enables the hover tooltip when the description is actually truncated', async () => {
     vi.useFakeTimers();
     try {

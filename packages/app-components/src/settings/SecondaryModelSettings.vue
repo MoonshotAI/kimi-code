@@ -70,7 +70,6 @@ const ruleSavedTextRef = ref<HTMLElement | null>(null);
 const descTruncated = ref<Record<string, boolean>>({});
 
 let lastEmitted: { value: AppConfig['secondaryModel']; sig: string } | null = null;
-let lastConfigSig: string | null = null;
 
 const optionById = computed(() => {
   const map: Record<string, { label: string; provider: string }> = {};
@@ -201,19 +200,10 @@ function emitSelection(): void {
 function syncFromConfig(next: AppConfig['secondaryModel']): void {
   const nextSig = signatureOf(next);
   if (lastEmitted !== null) {
-    if (nextSig === lastEmitted.sig) {
-      lastEmitted = null;
-      lastConfigSig = nextSig;
-    }
+    if (nextSig === lastEmitted.sig) lastEmitted = null;
     if (allProviders.value.length > 0) {
       items.value = arrangeProviderModels(items.value, props.groups, allProviders.value);
     }
-    return;
-  }
-
-  const configChanged = lastConfigSig !== nextSig;
-  lastConfigSig = nextSig;
-  if (!configChanged && !next) {
     return;
   }
 
