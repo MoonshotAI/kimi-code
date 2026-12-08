@@ -84,6 +84,7 @@ jobs:
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
+      - run: node scripts/windows-mutation-pilot/use-forks.mjs
       - run: node scripts/mutation-diff.mjs --here --ranges scripts/windows-mutation-pilot/${{ matrix.group }}.txt --budget-minutes 210
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}

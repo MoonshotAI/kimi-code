@@ -125,6 +125,7 @@ export function strykerConfig(target, reportBase, { vitestRunner, includeStatic 
     vitest: { configFile: target.config, related: true },
     coverageAnalysis: 'perTest',
     dryRunTimeoutMinutes: 120,
+    disableTypeChecks: false,
     inPlace: true,
     ignoreStatic: !includeStatic,
     mutate: target.mutate,
