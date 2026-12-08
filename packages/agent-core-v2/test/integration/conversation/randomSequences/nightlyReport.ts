@@ -13,6 +13,7 @@ export interface Replays {
 
 export interface NightlyFailure {
   readonly seed: number;
+  readonly foundAfterSeconds: number;
   readonly path: string;
   readonly provider: string;
   readonly status: 'failed' | 'timedOut';
@@ -94,9 +95,9 @@ function failureLines(failure: NightlyFailure): string[] {
   const shrunk = failure.shrinks > 0 ? `，收缩 ${String(failure.shrinks)} 次` : '，没有收缩';
   const replayed = failure.replays === undefined ? '没有重放。' : `在同一提交上重放 ${String(REPLAYS)} 次：${replayVerdict(failure.replays)}。`;
   return [
-    `种子 ${String(failure.seed)} ${what}（路径 \`${failure.path}\`）${shrunk}，剩 ${String(Math.max(0, failure.steps.length - 1))} 步操作；${replayed}`,
+    `种子 ${String(failure.seed)} ${what}（路径 \`${failure.path}\`，开跑 ${String(failure.foundAfterSeconds)} 秒时找到）${shrunk}，剩 ${String(Math.max(0, failure.steps.length - 1))} 步操作；${replayed}`,
     '',
-    '账本报的问题：',
+    '检查报的问题：',
     '',
     '```text',
     ...failure.problems,

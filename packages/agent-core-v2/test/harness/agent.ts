@@ -209,6 +209,8 @@ import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { IWireService } from '#/wire/wire';
 import { WireService } from '#/wire/wireService';
+import { flattenChain } from '#/wire/tree/fork';
+import { sliceMainRecordsForFork, type PendingMainWork } from '#/project/sessionLifecycle/internal/forkTurnSlice';
 import { TurnPrompt } from '#/agent/loop/turnOps';
 import { UsageRecord } from '#/features/usage/agent/usageOps';
 import { TokenCountingMeasured } from '#/features/tokenCounting/agent/tokenCountingOps';
@@ -498,6 +500,16 @@ export interface TestAgentOptions {
 }
 
 type MutableScopeSeed = Array<readonly [ServiceIdentifier<unknown>, unknown]>;
+
+export interface ResumeFromWireOptions {
+  readonly hookEngine?: TestAgentOptions['hookEngine'];
+  readonly beforeRestore?: (agent: AgentTestContext) => void;
+}
+
+export interface ForkFromWireOptions extends ResumeFromWireOptions {
+  readonly model: TestModelEndpoint;
+  readonly turnIndex?: number;
+}
 
 type AnyCtor<T> = new (...args: any[]) => T;
 type TestAgentServiceScope = 'app' | 'session' | 'agent';
@@ -2204,24 +2216,59 @@ export class AgentTestContext {
     this.expectedResumeBreak = reason;
   }
 
-  resumeFromWire(): Promise<AgentTestContext> {
-    return this.resumeAgent({ model: this.options.model }, false);
+  resumeFromWire(options: ResumeFromWireOptions = {}): Promise<AgentTestContext> {
+    const hooks = options.hookEngine === undefined ? {} : { hookEngine: options.hookEngine };
+    return this.resumeAgent({ model: this.options.model, ...hooks }, false, options.beforeRestore);
   }
 
-  private async resumeAgent(model: TestAgentOptions, internal: boolean): Promise<AgentTestContext> {
+  async forkFromWire(options: ForkFromWireOptions): Promise<AgentTestContext> {
+    const loop = this.get(IAgentLoopService);
+    const snapshot = loop.snapshot();
+    const activeTurnId = snapshot.activeTurnId ?? snapshot.turn?.turnId;
+    const pending: PendingMainWork | undefined = activeTurnId !== undefined || snapshot.hasPendingRequests
+      ? { activeTurnId, queuedPromptIds: snapshot.queue.flatMap((item) => (typeof item.attributes?.promptId === 'string' ? [item.attributes.promptId] : [])) }
+      : undefined;
+    const hold = loop.tryAcquireHold(pending === undefined ? 'quiescence' : 'history');
+    if (hold === undefined) throw new Error('the session cannot be forked while another session history operation is in progress');
+    const hooks = options.hookEngine === undefined ? {} : { hookEngine: options.hookEngine };
+    try {
+      return await this.resumeAgent({ model: options.model, ...hooks }, false, options.beforeRestore, (records) => [
+        ...(options.turnIndex === undefined && pending === undefined
+          ? records
+          : sliceMainRecordsForFork(flattenChain(records), 'test-session', options.turnIndex, pending).records),
+        { type: 'forked', agentId: 'main', time: Date.now() },
+      ]);
+    } finally {
+      hold.dispose();
+    }
+  }
+
+  private async resumeAgent(
+    model: TestAgentOptions,
+    internal: boolean,
+    beforeRestore?: (agent: AgentTestContext) => void,
+    recordsOf: (records: readonly WireRecord[]) => readonly WireRecord[] = (records) => records,
+  ): Promise<AgentTestContext> {
     await this.waitForSessionMetadata();
     await this.drainWirePersistence();
     const configSnapshot = structuredClone(this.get(IConfigService).getAll() as KimiConfig);
-    const records = (await this.persistedRecords()).filter((record) => record['agentId'] === undefined || record['agentId'] === 'main');
+    const records = recordsOf((await this.persistedRecords()).filter((record) => record['agentId'] === undefined || record['agentId'] === 'main'));
+    const recorder: { agent?: AgentTestContext } = {};
     const resumed = createTestAgent(
       { autoConfigure: false, cwd: this.cwd, providerCatalog: this.options.providerCatalog, hookEngine: this.options.hookEngine, storage: this.storage, ...model },
       ...this.serviceOverrides,
       configServices(() => configSnapshot),
-      wireRecordPersistenceServices(new InMemoryWireRecordPersistence(withMetadata(records))),
+      appService(IAppendLogStore, new PersistenceAppendLogStore(
+        new InMemoryWireRecordPersistence(withMetadata(records)),
+        (event) => recorder.agent?.captureRecord(event),
+        () => { },
+      )),
       ...(internal ? [telemetryServices(noopTelemetryService)] : []),
     );
+    recorder.agent = resumed;
     if (internal) internalAgents.add(resumed);
     try {
+      beforeRestore?.(resumed);
       await resumed.restorePersisted();
       const liveTools = this.agent.accessor.get(IAgentToolRegistryService);
       const resumedTools = resumed.get(IAgentToolRegistryService);
