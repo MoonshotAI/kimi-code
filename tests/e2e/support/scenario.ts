@@ -72,7 +72,7 @@ export { expect };
 
 export { solidPng } from '@moonshot-ai/testkit/fixtures';
 export { offersPluginSkill, publishPlugin, type MarketplacePlugin } from './plugins';
-export { BROWSER_PERMISSION, browse, browserTab, browserElement, browserDialog, lastBrowserText, openBrowserPage, uploadBrowserFile } from './browser';
+export { BROWSER_PERMISSION, browse, browserTab, browserElement, browserDialog, lastBrowserText, openBrowserPage, showsBrowserPage, uploadBrowserFile } from './browser';
 
 export interface SurfaceOptions {
   surface: Surface | undefined;
@@ -301,7 +301,7 @@ function assertToolExpectation(expectation: ToolExpectation): void {
   }
 }
 
-function lineCheck(verb: 'expectError' | 'expectAbsent' | 'rejectWithFeedback' | 'revisePlan' | 'expectPlanReview' | 'approvePlan' | 'answer' | 'answerOther' | 'switchModel' | 'setSubagentModel' | 'installPlugin' | 'setPluginEnabled' | 'uninstallPlugin' | 'btw' | 'searchSession' | 'runInTerminal' | 'expectTerminal' | 'quoteTerminalOutput' | 'runShell' | 'expectShellOutput'): (text: string) => void {
+function lineCheck(verb: 'expectError' | 'expectAbsent' | 'rejectWithFeedback' | 'revisePlan' | 'expectPlanReview' | 'approvePlan' | 'answer' | 'answerOther' | 'switchModel' | 'setSubagentModel' | 'installPlugin' | 'setPluginEnabled' | 'uninstallPlugin' | 'btw' | 'searchSession' | 'runInTerminal' | 'expectTerminal' | 'quoteTerminalOutput' | 'runShell' | 'expectShellOutput' | 'expectPageDialog' | 'answerPageDialog' | 'closeBrowserTab' | 'setSitePermission'): (text: string) => void {
   return (text) => {
     if (!/^[ -~]+$/.test(text) || text !== text.trim()) {
       throw new Error(`${verb}() takes one line of printable ASCII without surrounding spaces, got ${JSON.stringify(text)}`);
@@ -462,6 +462,13 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
   expectTurnChanges: assertTurnChanges,
   expectGitChanges: assertGitChanges,
   expectTodos: assertTodos,
+  expectPageDialog: lineCheck('expectPageDialog'),
+  answerPageDialog: (message, button) => {
+    lineCheck('answerPageDialog')(message);
+    lineCheck('answerPageDialog')(button);
+  },
+  closeBrowserTab: lineCheck('closeBrowserTab'),
+  setSitePermission: lineCheck('setSitePermission'),
   runInTerminal: lineCheck('runInTerminal'),
   expectTerminal: lineCheck('expectTerminal'),
   runShell: lineCheck('runShell'),
