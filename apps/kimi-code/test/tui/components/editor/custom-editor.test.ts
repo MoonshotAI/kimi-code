@@ -86,6 +86,12 @@ describe('CustomEditor selection exclusions', () => {
   });
 });
 
+describe('CustomEditor selection caret', () => {
+  it('keeps the caret when dragging a selection', () => {
+    expect(makeEditor().selectionKeepsCursor).toBe(true);
+  });
+});
+
 describe('CustomEditor autocomplete Escape handling', () => {
   it('escape closes a visible slash command menu without firing app-level escape', async () => {
     const editor = makeEditor();

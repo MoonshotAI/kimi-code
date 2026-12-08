@@ -2140,7 +2140,12 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
 			}
 		}
 		const focus = this.selectionFocus;
-		if (this.selectionDragged && focus?.mode === "logical" && this.getFocusedComponent() === focus.component) {
+		if (
+			this.selectionDragged &&
+			focus?.mode === "logical" &&
+			this.getFocusedComponent() === focus.component &&
+			focus.component.selectionKeepsCursor !== true
+		) {
 			focus.component.moveCursorToOffset(focus.offset);
 		}
 	}

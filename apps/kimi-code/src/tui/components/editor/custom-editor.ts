@@ -133,6 +133,7 @@ export class CustomEditor extends Editor {
   public borderHighlighted = false;
   public terminalFocused = true;
   public onPasteImage?: () => Promise<boolean>;
+  readonly selectionKeepsCursor = true;
 
   private consumingPaste = false;
   private consumeBuffer = '';

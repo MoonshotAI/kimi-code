@@ -32,6 +32,12 @@ export interface SelectionEditComponent {
 	getSelectionText(start: number, end: number): string;
 	deleteSelection(start: number, end: number): boolean;
 	moveCursorToOffset(offset: number): void;
+	/**
+	 * Keep the caret at its pre-drag position while a focused selection moves.
+	 * Copying then leaves the insertion point untouched, while deleting or
+	 * replacing the selected range still edits that range. Defaults to false.
+	 */
+	selectionKeepsCursor?: boolean;
 	handleSelectionInput?(data: string, selection: SelectionInputContext): SelectionInputResult;
 	invalidateSelectionInput?(): void;
 	getSelectionPointForOffset?(offset: number, affinity: "forward" | "backward"): EditorSelectionPoint | undefined;

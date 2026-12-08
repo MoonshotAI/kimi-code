@@ -141,6 +141,10 @@ class MouseAwareStructuralSelectionFixture extends StructuralSelectionFixture {
 	}
 }
 
+class CursorKeepingEditor extends Editor {
+	readonly selectionKeepsCursor = true;
+}
+
 class InputOverlay extends Container {
 	readonly input = new Input();
 
@@ -551,6 +555,135 @@ describe("mouse-aware components", () => {
 			assert.deepStrictEqual(editor.getCursor(), { line: 1, col: 1 });
 			assert.deepStrictEqual(terminal.getCursorPosition(), { x: endpoint, y: secondRow });
 			assert.deepStrictEqual(highlightedText(tui.getScreenLines()[thirdRow]!), []);
+		} finally {
+			tui.stop();
+		}
+	});
+
+	it("keeps the pre-drag caret when an editor opts out of drag caret following", async () => {
+		const terminal = new VirtualTerminal(20, 8);
+		const copied: string[] = [];
+		const tui = new TuiAltScreen(terminal, undefined, undefined, {
+			copyOnSelect: false,
+			editorSelection: true,
+			copySelection: async (text) => {
+				copied.push(text);
+				return true;
+			},
+		});
+		const editor = new CursorKeepingEditor(tui, editorTheme, { paddingX: 2 });
+		editor.setText("first\nsecond\nthird");
+		tui.setLayoutRoot(editor);
+		tui.setFocus(editor);
+		tui.start();
+		try {
+			await terminal.waitForRender();
+			const viewport = terminal.getViewport();
+			const firstRow = viewport.findIndex((line) => line.includes("first"));
+			const lastRow = viewport.findIndex((line) => line.includes("third"));
+			assert.ok(firstRow >= 0);
+			assert.ok(lastRow > firstRow);
+			const start = viewport[firstRow]!.indexOf("first") + 1;
+			const end = viewport[lastRow]!.indexOf("third") + 3;
+			const cursorBefore = editor.getCursor();
+			assert.deepStrictEqual(cursorBefore, { line: 2, col: 5 });
+
+			terminal.sendInput(`\x1b[<0;${start + 1};${firstRow + 1}M`);
+			terminal.sendInput(`\x1b[<32;${end + 1};${lastRow + 1}M`);
+			terminal.sendInput(`\x1b[<0;${end + 1};${lastRow + 1}m`);
+			await terminal.waitForRender();
+
+			assert.deepStrictEqual(editor.getCursor(), cursorBefore);
+			assert.strictEqual(await tui.copyActiveSelectionToClipboard(), true);
+			assert.deepStrictEqual(copied, ["irst\nsecond\nthir"]);
+			assert.deepStrictEqual(editor.getCursor(), cursorBefore);
+
+			terminal.sendInput("\x7f");
+			await terminal.waitForRender();
+			assert.strictEqual(editor.getText(), "fd");
+		} finally {
+			tui.stop();
+		}
+	});
+
+	it("replaces a dragged selection from the pre-drag caret when an editor opts out of drag caret following", async () => {
+		const terminal = new VirtualTerminal(20, 8);
+		const tui = new TuiAltScreen(terminal, undefined, undefined, {
+			copyOnSelect: false,
+			editorSelection: true,
+		});
+		const editor = new CursorKeepingEditor(tui, editorTheme, { paddingX: 2 });
+		editor.setText("first\nsecond\nthird");
+		tui.setLayoutRoot(editor);
+		tui.setFocus(editor);
+		tui.start();
+		try {
+			await terminal.waitForRender();
+			const viewport = terminal.getViewport();
+			const firstRow = viewport.findIndex((line) => line.includes("first"));
+			const lastRow = viewport.findIndex((line) => line.includes("third"));
+			assert.ok(firstRow >= 0);
+			assert.ok(lastRow > firstRow);
+			const start = viewport[firstRow]!.indexOf("first") + 1;
+			const end = viewport[lastRow]!.indexOf("third") + 3;
+			const cursorBefore = editor.getCursor();
+
+			terminal.sendInput(`\x1b[<0;${start + 1};${firstRow + 1}M`);
+			terminal.sendInput(`\x1b[<32;${end + 1};${lastRow + 1}M`);
+			terminal.sendInput(`\x1b[<0;${end + 1};${lastRow + 1}m`);
+			await terminal.waitForRender();
+			assert.deepStrictEqual(editor.getCursor(), cursorBefore);
+
+			terminal.sendInput("X");
+			await terminal.waitForRender();
+			assert.strictEqual(editor.getText(), "fXd");
+			assert.deepStrictEqual(editor.getCursor(), { line: 0, col: 2 });
+		} finally {
+			tui.stop();
+		}
+	});
+
+	it("pastes a right-click copy at the pre-drag caret when an editor opts out of drag caret following", async () => {
+		const terminal = new VirtualTerminal(20, 8);
+		const tui = new TuiAltScreen(terminal, undefined, undefined, {
+			copyOnRightClick: true,
+			copySelection: async () => true,
+			onRightClickPaste: (request) => {
+				void Promise.resolve().then(() => {
+					if (request.isCurrent()) tui.dispatchInput("\x1b[200~PASTE\x1b[201~");
+				});
+			},
+		});
+		const editor = new CursorKeepingEditor(tui, editorTheme, { paddingX: 2 });
+		editor.setText("qqq\nwww\neee");
+		tui.setLayoutRoot(editor);
+		tui.setFocus(editor);
+		tui.start();
+		try {
+			await terminal.waitForRender();
+			const viewport = terminal.getViewport();
+			const firstRow = viewport.findIndex((line) => line.includes("qqq"));
+			const secondRow = viewport.findIndex((line) => line.includes("www"));
+			assert.ok(firstRow >= 0);
+			assert.ok(secondRow > firstRow);
+			const start = viewport[firstRow]!.indexOf("qqq");
+			const endpoint = viewport[secondRow]!.indexOf("www") + 1;
+
+			terminal.sendInput(`\x1b[<0;${start + 1};${firstRow + 1}M`);
+			terminal.sendInput(`\x1b[<32;${endpoint + 1};${secondRow + 1}M`);
+			terminal.sendInput(`\x1b[<0;${endpoint + 1};${secondRow + 1}m`);
+			await terminal.waitForRender();
+			assert.deepStrictEqual(editor.getCursor(), { line: 2, col: 3 });
+
+			terminal.sendInput(`\x1b[<2;${start + 1};${firstRow + 1}M`);
+			await terminal.waitForRender();
+			assert.strictEqual(tui.hasActiveSelection(), false);
+			assert.deepStrictEqual(editor.getCursor(), { line: 2, col: 3 });
+
+			terminal.sendInput(`\x1b[<2;${start + 1};${firstRow + 1}M`);
+			await terminal.waitForRender();
+			assert.strictEqual(editor.getText(), "qqq\nwww\neeePASTE");
+			assert.deepStrictEqual(editor.getCursor(), { line: 2, col: 8 });
 		} finally {
 			tui.stop();
 		}
