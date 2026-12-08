@@ -7,7 +7,6 @@ import { GitService } from '#/app/git/gitService';
 import { LOCAL_ENVIRONMENT_ID, environmentBindingId, type EnvironmentBinding } from '#/environment/environment';
 import { ExplicitFileSkillSource, type IExplicitFileSkillSource } from '#/features/skill/project/explicitFileSkillSource';
 import { ExtraFileSkillSource, type IExtraFileSkillSource } from '#/features/skill/project/extraFileSkillSource';
-import { PluginSkillSource } from '#/features/skill/project/pluginSkillSource';
 import { ProjectRootSkillSource } from '#/features/skill/project/rootFileSkillSource';
 import { EnvironmentSkillDiscovery } from '#/features/skill/project/environmentSkillDiscovery';
 import type { IProjectSkillCatalog } from '#/features/skill/project/projectSkillCatalog';
@@ -294,7 +293,7 @@ export class ProgramWorkdirs {
       : { _serviceBrand: undefined, ready: Promise.resolve(), reload: () => Promise.resolve() };
     const configuredSources = launchSources ?? this.buildConfiguredSources(own, input, dirs);
     const skills = input.watch && isWatchEnabled()
-      ? this.dependencies.skillCatalogRegistry.acquire(input.context.meta, input.context.cwd, input.followsPrimary)
+      ? this.dependencies.skillCatalogs.acquire(input.context.meta, input.context.cwd, input.followsPrimary)
       : own(this.buildIsolatedSkillCatalog(input, dirs, configuredSources, state));
     return { localConfig, hostFs: input.hostFs, dirs, git, fs, instructions, skills, agentProfiles, configuredSources };
   }
@@ -308,17 +307,14 @@ export class ProgramWorkdirs {
     const discovery = new EnvironmentSkillDiscovery(this.dependencies.log, input.hostFs);
     const workspaceSkills = new ProjectRootSkillSource(discovery, input.context, this.dependencies.config, this.dependencies.bootstrap, dirs, input.hostFs, this.dependencies.log, input.watch);
     return new ProjectSkillCatalogService(
-      this.dependencies.builtinSkills,
-      this.dependencies.userSkills,
+      this.dependencies.userSkillCatalog,
       configuredSources.explicitSkills,
       configuredSources.extraSkills,
       workspaceSkills,
-      new PluginSkillSource(discovery, this.dependencies.plugins),
       state,
       this.dependencies.config,
       input.hostFs,
       this.dependencies.log,
-      new PluginSkillSource(discovery, this.dependencies.plugins, true),
     );
   }
 

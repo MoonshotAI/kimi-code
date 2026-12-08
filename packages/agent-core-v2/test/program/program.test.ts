@@ -28,6 +28,8 @@ import { EnvironmentRegistry } from '#/environment/environmentRegistry';
 import { EXTRA_SKILL_DIRS_SECTION } from '#/features/skill/catalog/configSection';
 import { FileSkillDiscovery } from '#/features/skill/catalog/fileSkillDiscovery';
 import { UserFileSkillSource } from '#/features/skill/catalog/userFileSkillSource';
+import { UserSkillCatalogService } from '#/features/skill/catalog/userSkillCatalogService';
+import { AppStateService } from '#/app/state/appStateService';
 import { linkedWorktree, mainCheckout } from '../app/git/checkoutLayouts';
 import { fakeEnvironment } from '../environment/stubs';
 import { hostPathClass } from '../mcpCore/stubs';
@@ -466,6 +468,26 @@ async function localityFixture(options: LocalityOptions = {}): Promise<LocalityF
     bootstrap as never,
     config as never,
   );
+  const plugins = {
+    enabledMcpServers: async () => ({}),
+    enabledManagedMcpServers: async () => ({}),
+    mcpServerEntries: async () => [],
+    onDidReload: () => ({ dispose: () => {} }),
+    pluginAgentRoots: async () => [],
+    pluginSkillRoots: async () => [],
+    managedPluginAgentRoots: async () => [],
+    managedPluginSkillRoots: async () => [],
+  };
+  const userSkillCatalog = new UserSkillCatalogService(
+    { _serviceBrand: undefined, id: 'builtin', priority: 0, load: async () => ({ skills: [] }) },
+    userSkills,
+    plugins as never,
+    new FileSkillDiscovery(noopLogger),
+    config as never,
+    realFs,
+    new AppStateService(),
+    noopLogger,
+  );
   const program = new Program(
     'workspace',
     registry as unknown as IEnvironmentService,
@@ -487,16 +509,7 @@ async function localityFixture(options: LocalityOptions = {}): Promise<LocalityF
         removeConfigurationSource: () => {},
       },
       configStore: { onDidWrite: () => ({ dispose: () => {} }) },
-      plugins: {
-        enabledMcpServers: async () => ({}),
-        enabledManagedMcpServers: async () => ({}),
-        mcpServerEntries: async () => [],
-        onDidReload: () => ({ dispose: () => {} }),
-        pluginAgentRoots: async () => [],
-        pluginSkillRoots: async () => [],
-        managedPluginAgentRoots: async () => [],
-        managedPluginSkillRoots: async () => [],
-      },
+      plugins,
       sessionManager: { current: undefined, onDidChange: Event.None },
       agentProfiles: {
         _serviceBrand: undefined,
@@ -511,12 +524,11 @@ async function localityFixture(options: LocalityOptions = {}): Promise<LocalityF
         },
       },
       builtinAgentProfiles: { getDefault: () => ({ renderSystemPrompt: () => 'default profile' }) },
-      builtinSkills: { _serviceBrand: undefined, id: 'builtin', priority: 0, load: async () => ({ skills: [] }) },
-      skillCatalogRegistry: {
+      userSkillCatalog,
+      skillCatalogs: {
         _serviceBrand: undefined,
         acquire: () => { throw new Error('watching is disabled in program locality tests'); },
       },
-      userSkills,
       telemetry: noopTelemetryService,
       docs: undefined,
       workspaces: {
@@ -605,6 +617,7 @@ async function localityFixture(options: LocalityOptions = {}): Promise<LocalityF
       for (const created of workdirs) created.dispose();
       controller?.dispose();
       await program.dispose();
+      userSkillCatalog.dispose();
       userSkills.dispose();
       profileContainer.dispose();
       trustStore.dispose();

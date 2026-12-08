@@ -16,10 +16,12 @@ import type { IAppStateService } from '#/app/state/appState';
 import { AppStateService } from '#/app/state/appStateService';
 import { IBuiltinSkillSource } from '#/features/skill/catalog/builtinSkillSource';
 import { SKILLS_SECTION, type SkillsConfig } from '#/features/skill/catalog/configSection';
+import { InMemorySkillDiscovery } from '#/features/skill/catalog/inMemorySkillDiscovery';
 import type { SkillContribution } from '#/features/skill/catalog/skillSource';
 import type { SkillDefinition } from '#/features/skill/catalog/types';
 import { IUserFileSkillSource } from '#/features/skill/catalog/userFileSkillSource';
-import { ProjectSkillCatalogRegistry } from '#/features/skill/project/projectSkillCatalogRegistry';
+import { UserSkillCatalogService } from '#/features/skill/catalog/userSkillCatalogService';
+import { ProjectSkillCatalogManager } from '#/features/skill/project/projectSkillCatalogManager';
 import type { ProjectSkillCatalogService } from '#/features/skill/project/projectSkillCatalogService';
 import { SkillsChanged } from '#/features/skill/skillEvents';
 import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
@@ -55,7 +57,7 @@ async function seedSkill(root: string, name: string): Promise<void> {
   );
 }
 
-describe('ProjectSkillCatalogRegistry', () => {
+describe('ProjectSkillCatalogManager', () => {
   let base = '';
   let realFs: HostFileSystem;
 
@@ -118,14 +120,23 @@ describe('ProjectSkillCatalogRegistry', () => {
       args: {},
       scope: (name: string) => join(base, name),
     } as unknown as IBootstrapService;
-    const service = new ProjectSkillCatalogRegistry(
+    const appState = new AppStateService() as IAppStateService;
+    const userCatalog = new UserSkillCatalogService(
       builtinSource,
       userSource,
       plugins,
+      new InMemorySkillDiscovery(),
+      config,
+      realFs,
+      appState,
+      noopLog,
+    );
+    const service = new ProjectSkillCatalogManager(
+      userCatalog,
       bootstrap,
       config,
       events,
-      new AppStateService() as IAppStateService,
+      appState,
       realFs,
       {
         get: async (id: string) => projects.get(id),
@@ -140,6 +151,11 @@ describe('ProjectSkillCatalogRegistry', () => {
     );
     return {
       service,
+      userCatalog,
+      dispose() {
+        service.dispose();
+        userCatalog.dispose();
+      },
       projects,
       published,
       userLoad,
@@ -157,6 +173,31 @@ describe('ProjectSkillCatalogRegistry', () => {
       },
     };
   }
+
+  it('exposes the user-level catalog independently and broadcasts global changes without projects', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const dirA = join(base, 'a');
+    await seedSkill(dirA, 'skill-a');
+    const h = setup();
+    try {
+      await h.userCatalog.ready;
+      expect(h.userCatalog.catalog.listSkills().map((s) => s.name)).toEqual(['shared-user']);
+
+      const updated = new Promise<void>((resolve) => {
+        const sub = h.userCatalog.onDidChange(() => { sub.dispose(); resolve(); });
+      });
+      h.setUserSkills([stubSkill('shared-user'), stubSkill('added-user')]);
+      await updated;
+      await vi.advanceTimersByTimeAsync(50);
+
+      expect(h.userCatalog.catalog.listSkills().map((s) => s.name)).toEqual(['added-user', 'shared-user']);
+      expect(h.published).toHaveLength(1);
+      expect(h.published[0]!.payload).toEqual({});
+    } finally {
+      h.dispose();
+      vi.useRealTimers();
+    }
+  });
 
   it('reuses one resident catalog per workspace root and loads shared global sources once', async () => {
     const dirA = join(base, 'a');
@@ -180,7 +221,7 @@ describe('ProjectSkillCatalogRegistry', () => {
       expect(first.catalog.listSkills().map((s) => s.name)).toEqual(['shared-user', 'skill-a']);
       expect(other.catalog.listSkills().map((s) => s.name)).toEqual(['shared-user', 'skill-b']);
     } finally {
-      h.service.dispose();
+      h.dispose();
     }
   });
 
@@ -200,7 +241,7 @@ describe('ProjectSkillCatalogRegistry', () => {
       expect(mainCatalog.catalog.listSkills().map((s) => s.name)).toEqual(['main-skill', 'shared-user']);
       expect(treeCatalog.catalog.listSkills().map((s) => s.name)).toEqual(['shared-user', 'tree-skill']);
     } finally {
-      h.service.dispose();
+      h.dispose();
     }
   });
 
@@ -238,7 +279,7 @@ describe('ProjectSkillCatalogRegistry', () => {
       expect(h.published).toHaveLength(1);
       expect(h.published[0]!.payload).toEqual({});
     } finally {
-      h.service.dispose();
+      h.dispose();
       vi.useRealTimers();
     }
   });
@@ -266,7 +307,7 @@ describe('ProjectSkillCatalogRegistry', () => {
       expect(h.service.acquire(wsA)).not.toBe(catalogA);
       expect(h.service.acquire(wsB)).toBe(catalogB);
     } finally {
-      h.service.dispose();
+      h.dispose();
     }
   });
 });

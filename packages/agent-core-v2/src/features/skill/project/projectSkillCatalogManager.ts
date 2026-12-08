@@ -1,24 +1,18 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import { Disposable, DisposableStore } from '#/_base/di/lifecycle';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
-import { Emitter } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
 import { sameDir } from '#/_base/utils/workdir-slug';
 import { IAppStateService } from '#/app/state/appState';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import { IEventService } from '#/app/event/event';
-import { IPluginService } from '#/app/plugin/plugin';
 import { IProjectService } from '#/app/project/project';
 import { IProjectPersistence } from '#/app/project/projectPersistence';
 import { LifecycleScope } from '#/app/scopes';
 import { LOCAL_ENVIRONMENT_ID, environmentBindingId } from '#/environment/environment';
-import { IBuiltinSkillSource } from '#/features/skill/catalog/builtinSkillSource';
-import {
-  type ISkillSource,
-  type SkillContribution,
-} from '#/features/skill/catalog/skillSource';
-import { IUserFileSkillSource } from '#/features/skill/catalog/userFileSkillSource';
+import type { SkillCatalog } from '#/features/skill/catalog/types';
+import { IUserSkillCatalog } from '#/features/skill/catalog/userSkillCatalogService';
 import { SkillsChanged } from '#/features/skill/skillEvents';
 import { isWatchEnabled } from '#/human/utils/watch';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
@@ -30,19 +24,18 @@ import { ProjectStateService } from '#/project/state/projectStateService';
 import { EnvironmentSkillDiscovery } from './environmentSkillDiscovery';
 import { ExplicitFileSkillSource } from './explicitFileSkillSource';
 import { ExtraFileSkillSource } from './extraFileSkillSource';
-import { PluginSkillSource } from './pluginSkillSource';
 import type { IProjectSkillCatalog } from './projectSkillCatalog';
 import { ProjectSkillCatalogService } from './projectSkillCatalogService';
 import { ProjectRootSkillSource, WORKSPACE_ROOT_SKILL_SOURCE_ID } from './rootFileSkillSource';
 
-export interface IProjectSkillCatalogRegistry {
+export interface IProjectSkillCatalogManager {
   readonly _serviceBrand: undefined;
 
   acquire(workspace: ProjectMeta, cwd?: string, followsPrimary?: boolean): IProjectSkillCatalog;
 }
 
-export const IProjectSkillCatalogRegistry: ServiceIdentifier<IProjectSkillCatalogRegistry> =
-  createDecorator<IProjectSkillCatalogRegistry>('projectSkillCatalogRegistry');
+export const IProjectSkillCatalogManager: ServiceIdentifier<IProjectSkillCatalogManager> =
+  createDecorator<IProjectSkillCatalogManager>('projectSkillCatalogManager');
 
 const SKILLS_CHANGED_FLUSH_DELAY_MS = 10;
 
@@ -58,22 +51,18 @@ interface ProjectSkillCatalogEntry {
   disposed: boolean;
 }
 
-export class ProjectSkillCatalogRegistry extends Disposable implements IProjectSkillCatalogRegistry {
+export class ProjectSkillCatalogManager extends Disposable implements IProjectSkillCatalogManager {
   declare readonly _serviceBrand: undefined;
 
   private readonly entries = new Map<string, ProjectSkillCatalogEntry>();
-  private readonly builtin: ISkillSource;
-  private readonly user: ISkillSource;
-  private readonly plugin: ISkillSource;
-  private readonly managedPlugin: ISkillSource;
-  private readonly workspaceTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly projectTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private globalTimer: ReturnType<typeof setTimeout> | undefined;
+  private userFingerprint?: string;
+  private userInitialized = false;
   private disposed = false;
 
   constructor(
-    @IBuiltinSkillSource builtin: IBuiltinSkillSource,
-    @IUserFileSkillSource user: IUserFileSkillSource,
-    @IPluginService plugins: IPluginService,
+    @IUserSkillCatalog private readonly userSkills: IUserSkillCatalog,
     @IBootstrapService private readonly bootstrap: IBootstrapService,
     @IConfigService private readonly config: IConfigService,
     @IEventService private readonly events: IEventService,
@@ -84,15 +73,23 @@ export class ProjectSkillCatalogRegistry extends Disposable implements IProjectS
     @ILogService private readonly log: ILogService,
   ) {
     super();
-    const discovery = new EnvironmentSkillDiscovery(this.log, this.hostFs);
-    this.builtin = this.shareSource(builtin);
-    this.user = this.shareSource(user);
-    this.plugin = this.shareSource(new PluginSkillSource(discovery, plugins));
-    this.managedPlugin = this.shareSource(new PluginSkillSource(discovery, plugins, true));
     this._register(
       this.projectStore.onDidChange(() => {
         void this.reconcileWorkspaces();
       }),
+    );
+    this._register(
+      this.userSkills.onDidChange(() => {
+        if (this.userInitialized) this.scheduleGlobalBroadcast();
+      }),
+    );
+    void this.userSkills.ready.then(
+      () => {
+        if (this.disposed) return;
+        this.userFingerprint = fingerprintOf(this.userSkills.catalog);
+        this.userInitialized = true;
+      },
+      () => undefined,
     );
   }
 
@@ -144,17 +141,14 @@ export class ProjectSkillCatalogRegistry extends Disposable implements IProjectS
       isWatchEnabled(),
     ));
     const catalog = disposables.add(new ProjectSkillCatalogService(
-      this.builtin,
-      this.user,
+      this.userSkills,
       explicit,
       extra,
       project,
-      this.plugin,
       state,
       this.config,
       this.hostFs,
       this.log,
-      this.managedPlugin,
     ));
     const entry: ProjectSkillCatalogEntry = {
       key,
@@ -180,7 +174,7 @@ export class ProjectSkillCatalogRegistry extends Disposable implements IProjectS
     void catalog.ready.then(
       () => {
         if (entry.disposed) return;
-        entry.fingerprint = fingerprintOf(catalog);
+        entry.fingerprint = fingerprintOf(catalog.catalog);
         entry.initialized = true;
       },
       () => undefined,
@@ -192,66 +186,25 @@ export class ProjectSkillCatalogRegistry extends Disposable implements IProjectS
     if (this.disposed) return;
     this.disposed = true;
     if (this.globalTimer !== undefined) clearTimeout(this.globalTimer);
-    for (const timer of this.workspaceTimers.values()) clearTimeout(timer);
-    this.workspaceTimers.clear();
+    for (const timer of this.projectTimers.values()) clearTimeout(timer);
+    this.projectTimers.clear();
     for (const entry of Array.from(this.entries.values())) this.disposeEntry(entry);
     super.dispose();
   }
 
-  private shareSource(source: ISkillSource): ISkillSource {
-    const cacheEnabled = isWatchEnabled();
-    const emitter = this._register(new Emitter<void>());
-    let current: SkillContribution | undefined;
-    let tail: Promise<SkillContribution> | undefined;
-    const reload = (): Promise<SkillContribution> => {
-      tail ??= source.load().then(
-        (next) => {
-          const changed = current !== undefined && !sameSkillContribution(current, next);
-          current = next;
-          tail = undefined;
-          if (changed && !this.disposed) emitter.fire();
-          return next;
-        },
-        (error: unknown) => {
-          tail = undefined;
-          throw error;
-        },
-      );
-      return tail;
-    };
-    if (source.onDidChange) {
-      this._register(
-        source.onDidChange(() => {
-          void reload().catch((error: unknown) => {
-            this.log.warn(`skill source "${source.id}" reload failed: ${String(error)}`);
-          });
-        }),
-      );
-    }
-    return {
-      _serviceBrand: undefined,
-      id: source.id,
-      priority: source.priority,
-      onDidChange: emitter.event,
-      load: () => {
-        if (!cacheEnabled) return reload();
-        return tail ?? (current !== undefined ? Promise.resolve(current) : reload());
-      },
-    };
-  }
-
   private scheduleProjectBroadcast(entry: ProjectSkillCatalogEntry): void {
     if (this.disposed) return;
-    const existing = this.workspaceTimers.get(entry.key);
+    const existing = this.projectTimers.get(entry.key);
     if (existing !== undefined) clearTimeout(existing);
-    this.workspaceTimers.set(
+    this.projectTimers.set(
       entry.key,
       setTimeout(() => {
-        this.workspaceTimers.delete(entry.key);
+        this.projectTimers.delete(entry.key);
         if (this.disposed || entry.disposed) return;
-        if (this.refreshFingerprint(entry)) {
-          this.events.publish(new SkillsChanged({ payload: { workspaceId: entry.workspaceId } }));
-        }
+        const next = fingerprintOf(entry.catalog.catalog);
+        if (next === entry.fingerprint) return;
+        entry.fingerprint = next;
+        this.events.publish(new SkillsChanged({ payload: { workspaceId: entry.workspaceId } }));
       }, SKILLS_CHANGED_FLUSH_DELAY_MS),
     );
   }
@@ -262,20 +215,23 @@ export class ProjectSkillCatalogRegistry extends Disposable implements IProjectS
       this.globalTimer = undefined;
       if (this.disposed) return;
       let changed = false;
+      if (this.userInitialized) {
+        const nextUser = fingerprintOf(this.userSkills.catalog);
+        if (nextUser !== this.userFingerprint) {
+          this.userFingerprint = nextUser;
+          changed = true;
+        }
+      }
       for (const entry of this.entries.values()) {
-        if (entry.initialized && !entry.disposed && this.refreshFingerprint(entry)) {
+        if (!entry.initialized || entry.disposed) continue;
+        const next = fingerprintOf(entry.catalog.catalog);
+        if (next !== entry.fingerprint) {
+          entry.fingerprint = next;
           changed = true;
         }
       }
       if (changed) this.events.publish(new SkillsChanged({ payload: {} }));
     }, SKILLS_CHANGED_FLUSH_DELAY_MS);
-  }
-
-  private refreshFingerprint(entry: ProjectSkillCatalogEntry): boolean {
-    const next = fingerprintOf(entry.catalog);
-    if (next === entry.fingerprint) return false;
-    entry.fingerprint = next;
-    return true;
   }
 
   private async reconcileWorkspaces(): Promise<void> {
@@ -287,7 +243,7 @@ export class ProjectSkillCatalogRegistry extends Disposable implements IProjectS
           this.disposeEntry(entry);
         }
       } catch (error) {
-        this.log.warn(`workspace skill catalog reconcile failed for ${entry.workspaceId}: ${String(error)}`);
+        this.log.warn(`project skill catalog reconcile failed for ${entry.workspaceId}: ${String(error)}`);
       }
     }
   }
@@ -295,39 +251,32 @@ export class ProjectSkillCatalogRegistry extends Disposable implements IProjectS
   private disposeEntry(entry: ProjectSkillCatalogEntry): void {
     if (entry.disposed) return;
     entry.disposed = true;
-    const timer = this.workspaceTimers.get(entry.key);
+    const timer = this.projectTimers.get(entry.key);
     if (timer !== undefined) {
       clearTimeout(timer);
-      this.workspaceTimers.delete(entry.key);
+      this.projectTimers.delete(entry.key);
     }
     if (this.entries.get(entry.key) === entry) this.entries.delete(entry.key);
     entry.disposables.dispose();
   }
 }
 
-function fingerprintOf(catalog: IProjectSkillCatalog): string {
-  const skills = catalog.catalog.listSkills().map((skill) => [
+function fingerprintOf(catalog: SkillCatalog): string {
+  const skills = catalog.listSkills().map((skill) => [
     skill.name,
     skill.path,
     skill.description,
     skill.metadata.disableModelInvocation === true ? '1' : '0',
     skill.scopes?.join(',') ?? '',
   ]);
-  const skipped = catalog.catalog.getSkippedByPolicy().map((item) => [item.path, item.reason]);
+  const skipped = catalog.getSkippedByPolicy().map((item) => [item.path, item.reason]);
   return JSON.stringify([skills, skipped]);
-}
-
-function sameSkillContribution(a: SkillContribution, b: SkillContribution): boolean {
-  return JSON.stringify(a.skills) === JSON.stringify(b.skills) &&
-    JSON.stringify(a.variants ?? []) === JSON.stringify(b.variants ?? []) &&
-    JSON.stringify(a.skipped ?? []) === JSON.stringify(b.skipped ?? []) &&
-    JSON.stringify(a.scannedRoots ?? []) === JSON.stringify(b.scannedRoots ?? []);
 }
 
 registerScopedService(
   LifecycleScope.App,
-  IProjectSkillCatalogRegistry,
-  ProjectSkillCatalogRegistry,
+  IProjectSkillCatalogManager,
+  ProjectSkillCatalogManager,
   ScopeActivation.OnScopeCreated,
-  'projectSkillCatalogRegistry',
+  'projectSkillCatalogManager',
 );
