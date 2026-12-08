@@ -56,6 +56,7 @@ import { ISkillDiscovery } from '#/features/skill/catalog/skillDiscovery';
 import { FileSkillDiscovery } from '#/features/skill/catalog/fileSkillDiscovery';
 import type { SkillRoot } from '#/features/skill/catalog/types';
 import { ILogService } from '#/_base/log/log';
+import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import type { WatchChange, WatchOptions } from '#human/utils/watch';
 
 import { stubBootstrap } from '../../../app/bootstrap/stubs';
@@ -97,6 +98,7 @@ vi.mock('#human/utils/watch', async (importOriginal) => {
 });
 
 const bootstrapStub = stubBootstrap('/home');
+const hostFsStub = { realpath } as unknown as IHostFileSystem;
 
 function configStub(): IConfigService & {
   setExtraSkillDirs(dirs: readonly string[]): void;
@@ -242,6 +244,7 @@ function makeHost(
     stubPair(IFlagService, stubFlag(true)),
     stubPair(IBootstrapService, stubBootstrap('/home', {}, { skillDirs: explicitDirs })),
     stubPair(IConfigService, config),
+    stubPair(IHostFileSystem, hostFsStub),
     stubPair(IPluginService, pluginStub(pluginRoots, pluginReloadEmitter)),
   ]);
   const workspaceHandle = createScopedChildHandle(host.app.instantiation, 'program', 'w1', {
@@ -982,6 +985,7 @@ describe('WorkspaceSkillCatalogService', () => {
       stubPair(ISkillDiscovery, store),
       stubPair(IBootstrapService, bootstrapStub),
       stubPair(IConfigService, config),
+      stubPair(IHostFileSystem, hostFsStub),
       stubPair(IPluginService, pluginStub()),
     ]);
     const workspace = host.child('program', 'w1', [...workspaceSeeds(ws)]);
@@ -1018,6 +1022,7 @@ describe('WorkspaceSkillCatalogService', () => {
       stubPair(ISkillDiscovery, store),
       stubPair(IBootstrapService, bootstrapStub),
       stubPair(IConfigService, config),
+      stubPair(IHostFileSystem, hostFsStub),
       stubPair(IPluginService, pluginStub()),
     ]);
     const workspace = host.child('program', 'w1', [...workspaceSeeds(ws)]);
@@ -1237,6 +1242,7 @@ describe('WorkspaceSkillCatalogService', () => {
       stubPair(ISkillDiscovery, new InMemorySkillDiscovery()),
       stubPair(IBootstrapService, bootstrapStub),
       stubPair(IConfigService, configStub()),
+      stubPair(IHostFileSystem, hostFsStub),
       stubPair(IPluginService, pluginStub()),
     ]);
     const workspace = host.child('program', 'w1', [
@@ -1294,6 +1300,7 @@ describe('WorkspaceSkillCatalogService', () => {
       stubPair(ISkillDiscovery, new InMemorySkillDiscovery()),
       stubPair(IBootstrapService, bootstrapStub),
       stubPair(IConfigService, configStub()),
+      stubPair(IHostFileSystem, hostFsStub),
       stubPair(IPluginService, pluginService),
     ]);
     const workspace = host.child('program', 'w1', [
@@ -1354,6 +1361,7 @@ describe('WorkspaceSkillCatalogService', () => {
       stubPair(IBootstrapService, stubBootstrap(homeDir)),
       stubPair(IManagedPolicyService, stubManagedPolicyService()),
       stubPair(IConfigService, configStub()),
+      stubPair(IHostFileSystem, hostFsStub),
       stubPair(ILogService, stubLog()),
       stubPair(IProviderCatalogService, stubProviderService()),
       stubPair(IRegionService, {
@@ -1477,6 +1485,7 @@ describe('WorkspaceSkillCatalogService', () => {
       stubPair(ISkillDiscovery, discovery),
       stubPair(IBootstrapService, bootstrapStub),
       stubPair(IConfigService, configStub()),
+      stubPair(IHostFileSystem, hostFsStub),
     ]);
     const workspace = host.child('program', 'w1', [
       ...workspaceSeeds(workspaceContextStub(workDir)),
@@ -1523,6 +1532,7 @@ describe('WorkspaceSkillCatalogService', () => {
       stubPair(IFlagService, stubFlag(true)),
       stubPair(IBootstrapService, bootstrapStub),
       stubPair(IConfigService, configStub()),
+      stubPair(IHostFileSystem, hostFsStub),
       stubPair(IPluginService, pluginStub()),
       stubPair(ILogService, stubLog()),
       stubPair(ISkillDiscovery, new FileSkillDiscovery(stubLog())),
@@ -1580,6 +1590,44 @@ describe('WorkspaceSkillCatalogService', () => {
       expect(catalog.catalog.isDisabled('project-skill')).toBe(true);
     } finally {
       host.dispose();
+    }
+  });
+
+  it('matches configured skill paths through symlinked directories', async () => {
+    const base = await realpath(await mkdtemp(join(tmpdir(), 'skill-symlink-config-')));
+    const realSkills = join(base, '.agents', 'skills');
+    const linkedSkills = join(base, 'linked-skills');
+    await mkdir(join(realSkills, 'review'), { recursive: true });
+    await writeFile(
+      join(realSkills, 'review', 'SKILL.md'),
+      '---\nname: review\ndescription: linked review\n---\n\nBody\n',
+    );
+    await symlink(realSkills, linkedSkills);
+    const config = configStub();
+    config.setSkillsConfig({
+      config: [{ path: join(linkedSkills, 'review', 'SKILL.md'), enabled: false }],
+    });
+    const host = createScopedTestHost([
+      stubPair(IFlagService, stubFlag(true)),
+      stubPair(ISkillDiscovery, new FileSkillDiscovery(stubLog())),
+      stubPair(IBootstrapService, stubBootstrap('/home', {}, {}, '/os-home')),
+      stubPair(IConfigService, config),
+      stubPair(IHostFileSystem, hostFsStub),
+      stubPair(IPluginService, pluginStub()),
+      stubPair(ILogService, stubLog()),
+    ]);
+    const workspace = host.child('program', 'w1', [
+      ...workspaceSeeds(workspaceContextStub(base)),
+    ]);
+
+    try {
+      const catalog = workspace.accessor.get(IProjectSkillCatalog);
+      await catalog.load();
+      expect(catalog.catalog.getSkill('review')).toBeUndefined();
+      expect(catalog.catalog.isDisabled('review')).toBe(true);
+    } finally {
+      host.dispose();
+      await rm(base, { recursive: true, force: true });
     }
   });
 
@@ -1652,6 +1700,7 @@ describe('WorkspaceSkillCatalogService', () => {
       stubPair(IFlagService, stubFlag(true)),
       stubPair(IBootstrapService, stubBootstrap('/home', {}, {}, '/os-home')),
       stubPair(IConfigService, configStub()),
+      stubPair(IHostFileSystem, hostFsStub),
       stubPair(IPluginService, pluginStub()),
       stubPair(ILogService, stubLog()),
       stubPair(ISkillDiscovery, new FileSkillDiscovery(stubLog())),
@@ -1682,6 +1731,7 @@ describe('WorkspaceSkillCatalogService', () => {
       stubPair(IFlagService, stubFlag(true)),
       stubPair(IBootstrapService, stubBootstrap('/home', {}, {}, '/home')),
       stubPair(IConfigService, configStub()),
+      stubPair(IHostFileSystem, hostFsStub),
       stubPair(IPluginService, pluginStub()),
       stubPair(ILogService, stubLog()),
       stubPair(ISkillDiscovery, new FileSkillDiscovery(stubLog())),
@@ -1710,6 +1760,7 @@ describe('WorkspaceSkillCatalogService', () => {
       stubPair(IFlagService, stubFlag(true)),
       stubPair(IBootstrapService, stubBootstrap('/home', {}, { skillDirs: ['/explicit'] }, '/os-home')),
       stubPair(IConfigService, configStub()),
+      stubPair(IHostFileSystem, hostFsStub),
       stubPair(IPluginService, pluginStub()),
       stubPair(ILogService, stubLog()),
       stubPair(ISkillDiscovery, new FileSkillDiscovery(stubLog())),
@@ -1748,6 +1799,7 @@ describe('WorkspaceSkillCatalogService', () => {
       stubPair(IFlagService, stubFlag(true)),
       stubPair(IBootstrapService, bootstrapStub),
       stubPair(IConfigService, configStub()),
+      stubPair(IHostFileSystem, hostFsStub),
       stubPair(IPluginService, pluginStub()),
       stubPair(ILogService, stubLog()),
       stubPair(ISkillDiscovery, new FileSkillDiscovery(stubLog())),
@@ -1815,6 +1867,7 @@ describe('WorkspaceSkillCatalogService', () => {
       new PluginSkillSource(discovery, plugins),
       new ProjectStateService(new AppStateService()),
       configStub(),
+      hostFsStub,
       stubLog(),
       new PluginSkillSource(discovery, plugins, true),
     );

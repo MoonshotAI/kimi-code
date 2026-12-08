@@ -653,15 +653,15 @@ describe('server-v2 /api/v1 skills', () => {
         await config.set(SKILLS_SECTION, {
           config: [
             { name: 'e2e-disabled-skill', enabled: false },
-            { path: await realpath(join(workspaceDir, '.kimi-code', 'skills', 'e2e-disabled-skill', 'SKILL.md')), enabled: true },
+            { path: join(workspaceDir, '.kimi-code', 'skills', 'e2e-disabled-skill', 'SKILL.md'), enabled: true },
             { name: 'e2e-kept-skill', enabled: false },
           ],
         });
         await vi.waitFor(async () => {
           for (const path of [`/api/v1/workspaces/${wid}/skills`, `/api/v1/sessions/${sid}/skills`]) {
             const names = await listNames(path);
-            expect(names).toContain('e2e-disabled-skill');
-            expect(names).not.toContain('e2e-kept-skill');
+            expect(names, path).toContain('e2e-disabled-skill');
+            expect(names, path).not.toContain('e2e-kept-skill');
           }
         });
       } finally {

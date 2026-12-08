@@ -17,10 +17,29 @@ export function normalizeSkillConfigPath(value: string): string {
 }
 
 export class SkillDisablePolicy {
+  static async create(
+    config: SkillsConfig,
+    realpath: (path: string) => Promise<string>,
+  ): Promise<SkillDisablePolicy> {
+    const entries = config?.config ?? [];
+    const resolvedPathKeys = await Promise.all(
+      entries.map((entry) =>
+        entry.path === undefined
+          ? Promise.resolve(undefined)
+          : realpath(entry.path).then(normalizeSkillConfigPath),
+      ),
+    );
+    return new SkillDisablePolicy(config, resolvedPathKeys);
+  }
+
   private readonly rules: readonly CompiledSkillRule[];
 
-  constructor(config: SkillsConfig) {
-    this.rules = (config?.config ?? []).map(compileSkillRule);
+  constructor(config: SkillsConfig, resolvedPathKeys?: readonly (string | undefined)[]) {
+    this.rules = (config?.config ?? []).map((entry, index) => {
+      const rule = compileSkillRule(entry);
+      const resolvedKey = resolvedPathKeys?.[index];
+      return resolvedKey === undefined ? rule : { ...rule, key: resolvedKey };
+    });
   }
 
   isDisabled(skill: Pick<SkillDefinition, 'name' | 'path' | 'plugin'>): boolean {

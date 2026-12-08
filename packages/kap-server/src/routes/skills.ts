@@ -11,6 +11,7 @@ import {
   IConfigService,
   IFileService,
   IFlagService,
+  IHostFileSystem,
   IPluginService,
   ISessionContext,
   ISessionIndex,
@@ -29,6 +30,7 @@ import {
   SkillDisablePolicy,
   configuredRoots,
   projectRootsForDirs,
+  realpathOrSelf,
   sessionMediaOriginalsDir,
   userRoots,
   type ISessionScopeHandle,
@@ -421,8 +423,11 @@ async function listWorkspaceSkillsForRoots(
     discovery.discover(pluginRootList),
   ]);
 
+  const hostFs = core.accessor.get(IHostFileSystem);
   const catalog = new InMemorySkillCatalog(
-    new SkillDisablePolicy(config.get<SkillsConfig>(SKILLS_SECTION)),
+    await SkillDisablePolicy.create(config.get<SkillsConfig>(SKILLS_SECTION), (path) =>
+      realpathOrSelf(hostFs, path),
+    ),
   );
   const builtinSkills = visibleBuiltinSkills(builtinProductSkillsEnabled(config), flags);
   const ordered = [

@@ -138,4 +138,72 @@ describe('SkillDisablePolicy with InMemorySkillCatalog', () => {
     windows.register(stubSkill('review', { path: 'c:/users/me/skills/review/SKILL.md' }));
     expect(windows.listSkills()).toEqual([]);
   });
+
+  it('promotes a surviving variant when the default copy is disabled by path', () => {
+    const primary = stubSkill('review', {
+      path: '/work/.agents/skills/review/SKILL.md',
+      source: 'project',
+      workspaceDir: '/work',
+    });
+    const secondary = stubSkill('review', {
+      path: '/work-extra/.agents/skills/review/SKILL.md',
+      source: 'project',
+      workspaceDir: '/work-extra',
+    });
+    const catalog = new InMemorySkillCatalog(
+      new SkillDisablePolicy({ config: [{ path: primary.path, enabled: false }] }),
+    );
+
+    catalog.applyContribution({
+      skills: [primary],
+      variants: [primary, secondary],
+    });
+
+    expect(catalog.getSkill('review')).toEqual(secondary);
+    expect(catalog.listDefaultSkills()).toEqual([secondary]);
+    expect(catalog.listSkills()).toEqual([secondary]);
+    expect(catalog.getSkill('review', primary.path)).toBeUndefined();
+    expect(catalog.isDisabled('review', primary.path)).toBe(true);
+  });
+
+  it('falls back to a lower-priority default when every variant in the overriding source is disabled', () => {
+    const userCopy = stubSkill('review', { path: '/home/me/review/SKILL.md' });
+    const projectPrimary = stubSkill('review', {
+      path: '/work/.agents/skills/review/SKILL.md',
+      source: 'project',
+    });
+    const projectSecondary = stubSkill('review', {
+      path: '/work-extra/.agents/skills/review/SKILL.md',
+      source: 'project',
+    });
+    const catalog = new InMemorySkillCatalog(
+      new SkillDisablePolicy({
+        config: [
+          { path: projectPrimary.path, enabled: false },
+          { path: projectSecondary.path, enabled: false },
+        ],
+      }),
+    );
+
+    catalog.applyContribution({ skills: [userCopy], variants: [userCopy] });
+    catalog.applyContribution({
+      skills: [projectPrimary],
+      variants: [projectPrimary, projectSecondary],
+    });
+
+    expect(catalog.getSkill('review')).toEqual(userCopy);
+    expect(catalog.listSkills()).toEqual([userCopy]);
+  });
+
+  it('resolves configured symlink paths through the provided realpath', async () => {
+    const policy = await SkillDisablePolicy.create(
+      { config: [{ path: '/tmp-link/skills/review/SKILL.md', enabled: false }] },
+      async (path) => path.replace('/tmp-link', '/private/tmp-link'),
+    );
+    const catalog = new InMemorySkillCatalog(policy);
+    catalog.register(stubSkill('review', { path: '/private/tmp-link/skills/review/SKILL.md' }));
+
+    expect(catalog.listSkills()).toEqual([]);
+    expect(catalog.isDisabled('review', '/private/tmp-link/skills/review/SKILL.md')).toBe(true);
+  });
 });

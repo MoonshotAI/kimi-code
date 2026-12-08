@@ -101,10 +101,10 @@ export class SessionSkillCatalogService
 
   private remerge(): void {
     const base = this.data.catalog;
-    const m = new InMemorySkillCatalog(
-      new SkillDisablePolicy(this.configService.get<SkillsConfig>(SKILLS_SECTION)),
-      base,
-    );
+    const disablePolicy =
+      this.data.disablePolicy ??
+      new SkillDisablePolicy(this.configService.get<SkillsConfig>(SKILLS_SECTION));
+    const m = new InMemorySkillCatalog(disablePolicy, base);
     for (const skill of base.listDefaultSkills()) m.register(skill, { replace: true });
     m.registerVariants(base.listSkills(), { replace: true });
     m.addRoots(base.getSkillRoots());

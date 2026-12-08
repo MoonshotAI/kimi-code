@@ -110,8 +110,21 @@ export class InMemorySkillCatalog implements SkillCatalog {
   }
 
   applyContribution(contribution: SkillContribution): void {
-    for (const skill of contribution.skills) this.register(skill, { replace: true });
-    this.registerVariants(contribution.variants ?? contribution.skills, { replace: true });
+    const variants = contribution.variants ?? contribution.skills;
+    for (const skill of contribution.skills) {
+      if (this.disablePolicy?.isDisabled(skill) === true) {
+        this.recordDisabled(skill);
+        const fallback = variants.find(
+          (candidate) =>
+            this.disablePolicy?.isDisabled(candidate) !== true &&
+            catalogVariant(candidate).key === catalogVariant(skill).key,
+        );
+        if (fallback !== undefined) this.register(fallback, { replace: true });
+        continue;
+      }
+      this.register(skill, { replace: true });
+    }
+    this.registerVariants(variants, { replace: true });
     this.addRoots(contribution.scannedRoots ?? []);
     this.recordSkipped(contribution.skipped ?? []);
   }
