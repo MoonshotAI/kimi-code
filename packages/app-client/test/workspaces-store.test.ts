@@ -1024,7 +1024,7 @@ describe('loadWorkspaces', () => {
 
     try {
       devicesStore().applySnapshot([]);
-      await store.loadWorkspaces();
+      await loadWorkspaces();
       expect(store.workspaceById.has('wm_remote')).toBe(false);
       expect(store.workspaceById.has('wm_local')).toBe(true);
     } finally {

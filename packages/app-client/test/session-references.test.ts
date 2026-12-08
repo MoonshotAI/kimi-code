@@ -192,7 +192,7 @@ describe('withSessionReferences', () => {
     sessionsStore().setSessions([
       session('session_1'),
       session('session_9', { workspaceId: API_WORKSPACE }),
-      session('remote_loaded', { hostId: 'devbox' }),
+      session('remote_loaded', { deviceId: 'devbox' }),
     ]);
     initClientApi(createFakeKimiWebApi({ getSession } as unknown as KimiWebApi));
     setKimiClientDeps({ t: (key) => key });
@@ -260,9 +260,9 @@ describe('withSessionReferences', () => {
     expect(withSessionReferences(text)).toBe(text);
   });
 
-  it('leaves out sessions on a remote host and retries sessions it could not fetch', async () => {
+  it('leaves out sessions on a remote device and retries sessions it could not fetch', async () => {
     getSession.mockImplementation(async (id) => {
-      if (id === 'remote_fetched') return session('remote_fetched', { hostId: 'devbox' });
+      if (id === 'remote_fetched') return session('remote_fetched', { deviceId: 'devbox' });
       throw new Error('session not found');
     });
     const text = [
