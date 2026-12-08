@@ -1673,7 +1673,7 @@ export class ProjectFsService implements IProjectFsService {
     const roots: { dir: string; real: string }[] = [];
     for (const dir of dirs) {
       try {
-        roots.push({ dir, real: dir });
+        roots.push({ dir, real: await this.realpathExistingPrefix(dir) });
       } catch {
         roots.push({ dir, real: dir });
       }
