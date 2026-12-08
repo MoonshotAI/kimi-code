@@ -17,10 +17,7 @@ import {
   type AppendLogTruncation,
   IAppendLogStore,
 } from '#/persistence/interface/appendLogStore';
-import {
-  ISessionLockService,
-  sessionOccupiedError,
-} from '#/persistence/interface/sessionLock';
+import { ISessionLockService } from '#/persistence/interface/sessionLock';
 import {
   IFileSystemStorageService,
   StorageError,
@@ -246,8 +243,7 @@ export async function deleteSessionCronTask(
       const agent = await settledLiveMainCronAgentOf(accessor, sessionId);
       if (agent !== undefined) {
         const session = getLiveSessionById(accessor, sessionId)!;
-        const writeLease = session.accessor.get(ISessionRunGate).tryAcquire();
-        if (writeLease === undefined) throw sessionOccupiedError(sessionId);
+        const writeLease = session.accessor.get(ISessionRunGate).acquire();
         try {
           const cron = agent.accessor.get(IAgentCronService);
           const dispatcher = agent.accessor.get(IEventDispatcher);

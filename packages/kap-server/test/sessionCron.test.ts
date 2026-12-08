@@ -15,6 +15,7 @@ import {
   ISessionIndex,
   ISessionLockService,
   ISessionManager,
+  ISessionRunGate,
   ITelemetryService,
   IWireService,
   MAIN_AGENT_ID,
@@ -321,25 +322,48 @@ describe('session cron routes', () => {
     expect((listed.json() as Envelope)).toMatchObject({ code: ErrorCode.SESSION_BUSY });
   });
 
-  it('rejects live cron deletion with 40931 when the session lock is owned by another process', async () => {
+  it('rejects live cron deletion with 40931 on transient lock conflict without disabling later writes', async () => {
     const r = server as RunningServer;
-    const { sessionId, oneShot } = await createSessionWithLiveTasks();
+    const { sessionId, recurring, oneShot } = await createSessionWithLiveTasks();
     const session = getLiveSessionById(r.core.accessor, sessionId)!;
     const main = session.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
     const cron = main.accessor.get(IAgentCronService);
+    const dispatcher = main.accessor.get(IEventDispatcher);
     const wirePath = main.accessor.get(IWireService).journalPath()!;
     const before = await readFile(wirePath, 'utf8');
 
     const locks = r.core.accessor.get(ISessionLockService);
-    const originalTryHold = locks.tryHold.bind(locks);
-    vi.spyOn(locks, 'tryHold').mockImplementation((sid) =>
-      sid === sessionId ? false : originalTryHold(sid),
-    );
+    locks.release(sessionId);
+    expect(locks.held(sessionId)).toBe(false);
+
+    const originalHold = locks.hold.bind(locks);
+    let occupiedByPeer = true;
+    vi.spyOn(locks, 'hold').mockImplementation((sid, options) => {
+      if (occupiedByPeer && sid === sessionId) throw sessionOccupiedError(sessionId);
+      originalHold(sid, options);
+    });
 
     const occupied = await inject({ method: 'DELETE', url: `/api/v1/sessions/${sessionId}/cron/${oneShot.id}` });
     expect((occupied.json() as Envelope)).toMatchObject({ code: ErrorCode.SESSION_OCCUPIED });
     expect(cron.getTask(oneShot.id)).toBeDefined();
     expect(await readFile(wirePath, 'utf8')).toBe(before);
+
+    occupiedByPeer = false;
+    const originalFlush = dispatcher.flush.bind(dispatcher);
+    let heldDuringFlush = false;
+    vi.spyOn(dispatcher, 'flush').mockImplementation(async () => {
+      await originalFlush();
+      locks.release(sessionId);
+      heldDuringFlush = locks.held(sessionId);
+    });
+
+    const retried = await inject({ method: 'DELETE', url: `/api/v1/sessions/${sessionId}/cron/${oneShot.id}` });
+    expect((retried.json() as Envelope)).toMatchObject({ code: 0, data: { deleted: true } });
+    expect(heldDuringFlush).toBe(true);
+    expect(locks.held(sessionId)).toBe(false);
+    expect(cron.list().map((task) => task.id)).toEqual([recurring.id]);
+    expect(() => session.accessor.get(ISessionRunGate).begin()).not.toThrow();
+    locks.release(sessionId);
   });
 
   it('rejects live cron deletion with 40932 when the live session wire is externally modified', async () => {
