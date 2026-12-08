@@ -88,18 +88,18 @@ const LEGACY_GROUP_CHUNK_SIZE = 500;
 
 type SharedSessionQuery = Pick<
   SessionListQuery,
-  'workspaceIds' | 'includeArchived' | 'visibility'
+  'projectIds' | 'includeArchived' | 'visibility'
 >;
 
 function applySharedQueryFilters(
   filter: Record<string, unknown>,
   query: SharedSessionQuery,
 ): void {
-  if (query.workspaceIds !== undefined) {
-    filter['workspaceId'] =
-      query.workspaceIds.length === 1
-        ? query.workspaceIds[0]
-        : { $in: [...query.workspaceIds] };
+  if (query.projectIds !== undefined) {
+    filter['projectId'] =
+      query.projectIds.length === 1
+        ? query.projectIds[0]
+        : { $in: [...query.projectIds] };
   }
   if (query.includeArchived !== true) filter['archived'] = false;
   if (query.visibility !== undefined) filter['visibility'] = { $visibleTo: query.visibility };
@@ -108,11 +108,11 @@ function applySharedQueryFilters(
 function matchesSharedQuery(
   summary: SessionSummary,
   query: SharedSessionQuery,
-  allowedWorkspaces?: ReadonlySet<string>,
+  allowedProjects?: ReadonlySet<string>,
 ): boolean {
-  if (allowedWorkspaces !== undefined) {
-    if (!allowedWorkspaces.has(summary.workspaceId)) return false;
-  } else if (query.workspaceIds !== undefined && !query.workspaceIds.includes(summary.workspaceId)) {
+  if (allowedProjects !== undefined) {
+    if (!allowedProjects.has(summary.projectId)) return false;
+  } else if (query.projectIds !== undefined && !query.projectIds.includes(summary.projectId)) {
     return false;
   }
   if (query.includeArchived !== true && summary.archived) return false;
@@ -159,7 +159,7 @@ function isSessionSummaryShape(value: unknown): value is SessionSummary {
   const summary = value as Record<string, unknown>;
   return (
     typeof summary['id'] === 'string' &&
-    typeof summary['workspaceId'] === 'string' &&
+    typeof summary['projectId'] === 'string' &&
     typeof summary['createdAt'] === 'number' &&
     typeof summary['updatedAt'] === 'number' &&
     typeof summary['archived'] === 'boolean'
@@ -238,7 +238,7 @@ export class FileSessionIndex implements ISessionIndex {
   private readonly scanCache: SessionScanCache;
   private primarySnapshot?: Readonly<Record<string, string>>;
   private primaryRefreshTail: Promise<void> = Promise.resolve();
-  private readonly workspacePersistenceSubscription = this.disposables.add(
+  private readonly projectPersistenceSubscription = this.disposables.add(
     new MutableDisposable<IDisposable>(),
   );
 
@@ -252,8 +252,8 @@ export class FileSessionIndex implements ISessionIndex {
     @ISessionLockService private readonly sessionLocks: ISessionLockService,
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @ILogService private readonly log: ILogService,
-    @ref(IProjectService) private readonly workspaces: LiveRef<IProjectService>,
-    @ref(IProjectPersistence) private readonly workspaceStore: LiveRef<IProjectPersistence>,
+    @ref(IProjectService) private readonly projects: LiveRef<IProjectService>,
+    @ref(IProjectPersistence) private readonly projectStore: LiveRef<IProjectPersistence>,
   ) {
     this.scanCache = new SessionScanCache(storage, docs, bootstrap.scope('sessions'));
     this.projector = new SessionIndexProjector({
@@ -264,10 +264,10 @@ export class FileSessionIndex implements ISessionIndex {
       sessionsScope: bootstrap.scope('sessions'),
       scanCache: this.scanCache,
       shutdownSignal: this.shutdown.signal,
-      primaryByWorkspace: () => this.primaryByWorkspace(),
+      primaryByProject: () => this.primaryByProject(),
     });
     const subscribe = (): void => {
-      this.workspacePersistenceSubscription.value = this.workspaceStore.current?.onDidChange(() => {
+      this.projectPersistenceSubscription.value = this.projectStore.current?.onDidChange(() => {
         this.primaryRefreshTail = this.primaryRefreshTail.then(
           () => this.refreshPrimaries(),
           () => this.refreshPrimaries(),
@@ -277,7 +277,7 @@ export class FileSessionIndex implements ISessionIndex {
         });
       });
     };
-    this.disposables.add(this.workspaceStore.onDidChange(subscribe));
+    this.disposables.add(this.projectStore.onDidChange(subscribe));
     subscribe();
   }
 
@@ -354,7 +354,7 @@ export class FileSessionIndex implements ISessionIndex {
     if (this.state === 'ready') return this.status();
     this.state = 'preparing';
     try {
-      this.primarySnapshot ??= await this.primaryByWorkspace();
+      this.primarySnapshot ??= await this.primaryByProject();
       const manifest = await this.queryStore.getCheckpoint(SESSION_INDEX_MANIFEST);
       if (manifest !== undefined && (manifest.schemaVersion ?? 0) > SESSION_INDEX_SCHEMA_VERSION) {
         this.markSchemaMismatch('session index schema is newer than this version');
@@ -397,35 +397,35 @@ export class FileSessionIndex implements ISessionIndex {
   }
 
   private async manifestPrimariesFresh(manifest: Checkpoint): Promise<boolean> {
-    return samePrimaryByProject(manifest.workspacePrimaries, await this.primaryByWorkspace());
+    return samePrimaryByProject(manifest.projectPrimaries, await this.primaryByProject());
   }
 
   private manifestFresh(manifest: Checkpoint): Promise<boolean> {
-    return this.workspaceSignalsFresh(manifest.workspaceSignals, manifest.workspacePrimaries);
+    return this.projectSignalsFresh(manifest.projectSignals, manifest.projectPrimaries);
   }
 
-  private async workspaceSignalsFresh(
+  private async projectSignalsFresh(
     signals: Record<string, number> | undefined,
-    workspacePrimaries: Readonly<Record<string, string>> | undefined,
+    projectPrimaries: Readonly<Record<string, string>> | undefined,
   ): Promise<boolean> {
     if (signals === undefined) return false;
     try {
-      const [marks, workspaceIds, primaries] = await Promise.all([
+      const [marks, projectIds, primaries] = await Promise.all([
         listDirtyMarks(this.storage, this.sessionsScope),
         listProjectIds(this.storage, this.sessionsScope),
-        this.primaryByWorkspace(),
+        this.primaryByProject(),
       ]);
-      if (!samePrimaryByProject(workspacePrimaries, primaries)) return false;
+      if (!samePrimaryByProject(projectPrimaries, primaries)) return false;
       if (marks.length > 0) return false;
-      if (workspaceIds.length !== Object.keys(signals).length) return false;
+      if (projectIds.length !== Object.keys(signals).length) return false;
       const currentSignals = await Promise.all(
-        workspaceIds.map(
-          async (workspaceId) =>
-            [workspaceId, await this.storage.mtime(this.sessionsScope, workspaceId)] as const,
+        projectIds.map(
+          async (projectId) =>
+            [projectId, await this.storage.mtime(this.sessionsScope, projectId)] as const,
         ),
       );
       return currentSignals.every(
-        ([workspaceId, mtime]) => signals[workspaceId] !== undefined && mtime === signals[workspaceId],
+        ([projectId, mtime]) => signals[projectId] !== undefined && mtime === signals[projectId],
       );
     } catch (error) {
       this.log.warn('session index freshness check failed; treating the index as stale', {
@@ -825,7 +825,7 @@ export class FileSessionIndex implements ISessionIndex {
     if (pending.length === 0) {
       const page = await this.queryStore.pageByGroup<SessionSummary>(SESSION_COLLECTION, {
         groupBy: 'cwd',
-        groupFallback: 'workspaceId',
+        groupFallback: 'projectId',
         filter: directoryQueryFilter(query),
         limit,
         ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
@@ -840,7 +840,7 @@ export class FileSessionIndex implements ISessionIndex {
     const cursor = query.cursor === undefined ? undefined : decodeGroupCursor(query.cursor);
     const page = await this.queryStore.pageByGroup<SessionSummary>(SESSION_COLLECTION, {
       groupBy: 'cwd',
-      groupFallback: 'workspaceId',
+      groupFallback: 'projectId',
       filter: directoryQueryFilter(query, pending.map((summary) => summary.id)),
       limit,
       ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
@@ -1037,7 +1037,7 @@ export class FileSessionIndex implements ISessionIndex {
       return singleSummaryPage(await this.getLegacy(query.sessionId), query);
     }
 
-    const allowedWorkspaces = query.workspaceIds === undefined ? undefined : new Set(query.workspaceIds);
+    const allowedProjects = query.projectIds === undefined ? undefined : new Set(query.projectIds);
     const scan = await this.projector.sharedScanForRead((value) => this.authoritativeScanFresh(value));
     const pendingById = new Map(this.mirror.pending().map((summary) => [summary.id, summary]));
     const position = this.resolveLegacyCursor(query, scan, pendingById);
@@ -1047,7 +1047,7 @@ export class FileSessionIndex implements ISessionIndex {
 
     for (const summary of scan.summaries) {
       if (pendingById.has(summary.id)) continue;
-      if (!matchesSharedQuery(summary, query, allowedWorkspaces)) continue;
+      if (!matchesSharedQuery(summary, query, allowedProjects)) continue;
       if (!summaryMatchesChildOf(summary, query.childOf)) continue;
       if (position !== undefined && !matchesCursor(summary, position)) continue;
       top.offer(summary);
@@ -1071,12 +1071,12 @@ export class FileSessionIndex implements ISessionIndex {
   }
 
   private authoritativeScanFresh(scan: AuthoritativeScan): Promise<boolean> {
-    return this.workspaceSignalsFresh(scan.workspaceSignals, scan.primaryByWorkspace);
+    return this.projectSignalsFresh(scan.projectSignals, scan.primaryByProject);
   }
 
   private async refreshPrimaries(): Promise<void> {
     if (this.shutdown.signal.aborted) return;
-    const next = await this.primaryByWorkspace();
+    const next = await this.primaryByProject();
     const previous = this.primarySnapshot;
     this.primarySnapshot = next;
     if (previous !== undefined && samePrimaryByProject(previous, next)) return;
@@ -1084,33 +1084,33 @@ export class FileSessionIndex implements ISessionIndex {
     await this.ensureProjection();
   }
 
-  private async primaryByWorkspace(): Promise<Readonly<Record<string, string>>> {
-    const workspaces = this.workspaces.current;
-    if (workspaces === undefined) return {};
-    return Object.fromEntries((await workspaces.list()).map((workspace) => [workspace.id, workspace.root]));
+  private async primaryByProject(): Promise<Readonly<Record<string, string>>> {
+    const projects = this.projects.current;
+    if (projects === undefined) return {};
+    return Object.fromEntries((await projects.list()).map((project) => [project.id, project.root]));
   }
 
   private async getLegacy(id: string): Promise<SessionSummary | undefined> {
-    const primaryByWorkspace = await this.primaryByWorkspace();
-    const hinted = await this.workspaceHintFor(id);
+    const primaryByProject = await this.primaryByProject();
+    const hinted = await this.projectHintFor(id);
     if (hinted !== undefined) {
       const summary = await readSessionSummary(
         this.docs,
         this.sessionsScope,
         hinted,
         id,
-        primaryByWorkspace[hinted],
+        primaryByProject[hinted],
       );
       if (summary !== undefined) return summary;
     }
-    for (const workspaceId of await listProjectIds(this.storage, this.sessionsScope)) {
-      if (workspaceId === hinted) continue;
+    for (const projectId of await listProjectIds(this.storage, this.sessionsScope)) {
+      if (projectId === hinted) continue;
       const summary = await readSessionSummary(
         this.docs,
         this.sessionsScope,
-        workspaceId,
+        projectId,
         id,
-        primaryByWorkspace[workspaceId],
+        primaryByProject[projectId],
       );
       if (summary !== undefined) return summary;
     }
@@ -1121,7 +1121,7 @@ export class FileSessionIndex implements ISessionIndex {
     | { readonly mtimeMs: number | undefined; readonly byId: ReadonlyMap<string, string> }
     | undefined;
 
-  private async workspaceHintFor(id: string): Promise<string | undefined> {
+  private async projectHintFor(id: string): Promise<string | undefined> {
     let mtimeMs: number | undefined;
     try {
       mtimeMs = await this.storage.mtime(SESSION_INDEX_SCOPE, SESSION_INDEX_KEY);
@@ -1139,15 +1139,15 @@ export class FileSessionIndex implements ISessionIndex {
         return undefined;
       }
       for (const entry of entries) {
-        const workspaceId = this.workspaceIdFromSessionDir(entry.sessionDir);
-        if (workspaceId !== undefined) byId.set(entry.sessionId, workspaceId);
+        const projectId = this.projectIdFromSessionDir(entry.sessionDir);
+        if (projectId !== undefined) byId.set(entry.sessionId, projectId);
       }
     }
     this.sessionIndexHint = { mtimeMs, byId };
     return byId.get(id);
   }
 
-  private workspaceIdFromSessionDir(sessionDir: string): string | undefined {
+  private projectIdFromSessionDir(sessionDir: string): string | undefined {
     const root = this.storage.pathFor(this.sessionsScope, '');
     if (root === undefined) return undefined;
     const prefix = `${root.replaceAll('\\', '/').replace(/\/+$/, '')}/`;
@@ -1160,7 +1160,7 @@ export class FileSessionIndex implements ISessionIndex {
   }
 
   private async countLegacy(query: SessionCountQuery): Promise<number> {
-    const allowed = query.workspaceIds === undefined ? undefined : new Set(query.workspaceIds);
+    const allowed = query.projectIds === undefined ? undefined : new Set(query.projectIds);
     const scan = await this.projector.sharedScanForRead((value) => this.authoritativeScanFresh(value));
     const pendingById = new Map(this.mirror.pending().map((summary) => [summary.id, summary]));
     let count = 0;

@@ -36,7 +36,7 @@ const DOCS = 'docs';
 function session(id: string, overrides: Record<string, unknown> = {}) {
   return {
     id,
-    workspaceId: 'ws-1',
+    projectId: 'ws-1',
     createdAt: 1,
     updatedAt: 2,
     archived: false,
@@ -151,13 +151,13 @@ describe('SqliteQueryStore', () => {
         kind: 'put' as const,
         collection: SESSION_COLLECTION,
         key: id,
-        value: session(id, { workspaceId: ws, updatedAt: n }),
+        value: session(id, { projectId: ws, updatedAt: n }),
       })),
     );
 
     for (const collection of [DOCS, SESSION_COLLECTION]) {
       const field = collection === DOCS ? 'n' : 'updatedAt';
-      const wsField = collection === DOCS ? 'ws' : 'workspaceId';
+      const wsField = collection === DOCS ? 'ws' : 'projectId';
       const page1 = await store
         .query<{ id: string }>(collection)
         .where({ [wsField]: 'x' })
@@ -280,7 +280,7 @@ describe('SqliteQueryStore', () => {
       peer.exec('BEGIN IMMEDIATE');
       peer
         .prepare(
-          'INSERT INTO session_summary (id, created_at, updated_at, archived, workspace_id, extra) VALUES (?, ?, ?, ?, ?, ?)',
+          'INSERT INTO session_summary (id, created_at, updated_at, archived, project_id, extra) VALUES (?, ?, ?, ?, ?, ?)',
         )
         .run('peer', 1, 5, 0, 'ws-1', '{}');
 
@@ -460,7 +460,7 @@ setTimeout(() => { db.exec('COMMIT'); db.close(); }, 50);
         collection: SESSION_COLLECTION,
         key: `s${i}`,
         value: session(`s${i}`, {
-          workspaceId: i % 2 === 0 ? 'w1' : 'w2',
+          projectId: i % 2 === 0 ? 'w1' : 'w2',
           updatedAt: i,
           archived: i % 5 === 0,
           custom: i < 4 ? { parent_session_id: 'p', child_session_kind: 'child' } : undefined,
@@ -480,22 +480,22 @@ setTimeout(() => { db.exec('COMMIT'); db.close(); }, 50);
       limit: 10,
     });
     expect(children.items.map((item) => item.id)).toEqual(['s3', 's2', 's1']);
-    expect(await store.count(SESSION_COLLECTION, { workspaceId: { $in: ['w1', 'w2'] }, archived: false })).toBe(40);
+    expect(await store.count(SESSION_COLLECTION, { projectId: { $in: ['w1', 'w2'] }, archived: false })).toBe(40);
 
     const db = await connectionOf(store);
     const plans = [
       db.prepare('EXPLAIN QUERY PLAN SELECT * FROM session_summary WHERE archived = 0 ORDER BY updated_at DESC, id DESC LIMIT ?').all(21),
-      db.prepare('EXPLAIN QUERY PLAN SELECT * FROM session_summary WHERE workspace_id = ? AND archived = 0 AND (updated_at < ? OR (updated_at = ? AND id < ?)) ORDER BY updated_at DESC, id DESC LIMIT ?').all('w1', 30, 30, 's30', 21),
+      db.prepare('EXPLAIN QUERY PLAN SELECT * FROM session_summary WHERE project_id = ? AND archived = 0 AND (updated_at < ? OR (updated_at = ? AND id < ?)) ORDER BY updated_at DESC, id DESC LIMIT ?').all('w1', 30, 30, 's30', 21),
       db.prepare("EXPLAIN QUERY PLAN SELECT * FROM session_summary INDEXED BY session_summary_parent_recent WHERE parent_id = ? AND json_extract(extra, '$.\"custom\".\"child_session_kind\"') = ? AND archived = 0 ORDER BY updated_at DESC, id DESC LIMIT ?").all('p', 'child', 21),
       db.prepare('EXPLAIN QUERY PLAN SELECT count(*) AS n FROM session_summary WHERE archived = 0').all(),
-      db.prepare('EXPLAIN QUERY PLAN SELECT count(*) AS n FROM session_summary WHERE workspace_id IN (?, ?) AND archived = 0').all('w1', 'w2'),
+      db.prepare('EXPLAIN QUERY PLAN SELECT count(*) AS n FROM session_summary WHERE project_id IN (?, ?) AND archived = 0').all('w1', 'w2'),
     ].flat() as { detail: string }[];
     const details = plans.map((plan) => plan.detail).join('\n');
     expect(details).toContain('session_summary_recent');
-    expect(details).toContain('session_summary_workspace_recent');
+    expect(details).toContain('session_summary_project_recent');
     expect(details).toContain('session_summary_parent_recent');
     expect(details).toContain('COVERING INDEX session_summary_recent');
-    expect(details).toContain('COVERING INDEX session_summary_workspace_recent');
+    expect(details).toContain('COVERING INDEX session_summary_project_recent');
     expect(details).not.toContain('SCAN session_summary\n');
   });
 
@@ -553,11 +553,11 @@ setTimeout(() => { db.exec('COMMIT'); db.close(); }, 50);
     const db = await connectionOf(store);
     const plans = [
       db.prepare('EXPLAIN QUERY PLAN SELECT id, updated_at FROM session_summary WHERE archived = 0 AND (visibility_mask = 0 OR (visibility_mask & ?) != 0) ORDER BY updated_at DESC, id DESC LIMIT ?').all(1, 3),
-      db.prepare('EXPLAIN QUERY PLAN SELECT count(*) AS n FROM session_summary WHERE workspace_id = ? AND archived = 0 AND (visibility_mask = 0 OR (visibility_mask & ?) != 0)').all('ws-1', 1),
+      db.prepare('EXPLAIN QUERY PLAN SELECT count(*) AS n FROM session_summary WHERE project_id = ? AND archived = 0 AND (visibility_mask = 0 OR (visibility_mask & ?) != 0)').all('ws-1', 1),
     ].flat() as { detail: string }[];
     const details = plans.map((plan) => plan.detail).join('\n');
     expect(details).toContain('COVERING INDEX session_summary_recent');
-    expect(details).toContain('COVERING INDEX session_summary_workspace_recent');
+    expect(details).toContain('COVERING INDEX session_summary_project_recent');
     expect(details).not.toContain('TEMP B-TREE');
   });
 

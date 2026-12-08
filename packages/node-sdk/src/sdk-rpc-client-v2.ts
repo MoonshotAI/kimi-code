@@ -1677,7 +1677,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     item: V2SessionSummary,
     workspacesById: ReadonlyMap<string, { readonly root: string }>,
   ): SessionSummary | undefined {
-    const projectRoot = workspacesById.get(item.workspaceId)?.root;
+    const projectRoot = workspacesById.get(item.projectId)?.root;
     const workDir = item.cwd ?? projectRoot;
     if (workDir === undefined) return undefined;
     const liveHandle = getLiveSessionById(this.engineAccessor, item.id);
@@ -1694,7 +1694,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       projectWorkDir: projectRoot === undefined ? undefined : normalizeWorkDir(projectRoot),
       sessionDir: sessionDirOf(
         bootstrapService.homeDir,
-        projectPersistenceScope(bootstrapService.scope('sessions'), item.workspaceId),
+        projectPersistenceScope(bootstrapService.scope('sessions'), item.projectId),
         item.id,
       ),
     });
@@ -1942,7 +1942,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
         if (summary === undefined) return undefined;
         const sessionDir = sessionDirOf(
           bootstrap.homeDir,
-          projectPersistenceScope(bootstrap.scope('sessions'), summary.workspaceId),
+          projectPersistenceScope(bootstrap.scope('sessions'), summary.projectId),
           sessionId,
         );
         return foldAgentWireReplay(

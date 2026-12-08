@@ -38,7 +38,7 @@ export interface SessionIndexProjectorDeps {
   readonly sessionsScope: string;
   readonly scanCache: SessionScanCache;
   readonly shutdownSignal: AbortSignal;
-  readonly primaryByWorkspace: () => Promise<Readonly<Record<string, string>>>;
+  readonly primaryByProject: () => Promise<Readonly<Record<string, string>>>;
 }
 
 export interface ProjectionResult {
@@ -55,8 +55,8 @@ export interface ReconcileResult {
 export interface AuthoritativeScan {
   readonly summaries: readonly SessionSummary[];
   readonly sourceSessionCount: number;
-  readonly workspaceSignals?: Record<string, number>;
-  readonly primaryByWorkspace: Readonly<Record<string, string>>;
+  readonly projectSignals?: Record<string, number>;
+  readonly primaryByProject: Readonly<Record<string, string>>;
 }
 
 interface ScanSlot {
@@ -120,22 +120,22 @@ export class SessionIndexProjector {
 
   private async scanAuthoritative(): Promise<AuthoritativeScan> {
     const { storage, log, sessionsScope, scanCache } = this.deps;
-    const primaryByWorkspace = await this.deps.primaryByWorkspace();
+    const primaryByProject = await this.deps.primaryByProject();
     const summaries: SessionSummary[] = [];
-    const workspaceSignals: Record<string, number> = {};
+    const projectSignals: Record<string, number> = {};
     let signalsComplete = true;
     let sourceSessionCount = 0;
 
-    for (const workspaceId of await listProjectIds(storage, sessionsScope)) {
-      const signal = await storage.mtime(sessionsScope, workspaceId);
+    for (const projectId of await listProjectIds(storage, sessionsScope)) {
+      const signal = await storage.mtime(sessionsScope, projectId);
       if (signal === undefined) signalsComplete = false;
-      else workspaceSignals[workspaceId] = signal;
-      const sessionIds = await listSessionIds(storage, sessionsScope, workspaceId);
+      else projectSignals[projectId] = signal;
+      const sessionIds = await listSessionIds(storage, sessionsScope, projectId);
       sourceSessionCount += sessionIds.length;
       for (let start = 0; start < sessionIds.length; start += PROJECTION_BATCH_SIZE) {
         const chunk = sessionIds.slice(start, start + PROJECTION_BATCH_SIZE);
         const resolved = await mapBounded(chunk, SCAN_CONCURRENCY, (sessionId) =>
-          scanCache.resolve(workspaceId, sessionId, primaryByWorkspace[workspaceId]),
+          scanCache.resolve(projectId, sessionId, primaryByProject[projectId]),
         );
         for (const summary of resolved) summaries.push(summary);
         await yieldToEventLoop();
@@ -151,8 +151,8 @@ export class SessionIndexProjector {
     return {
       summaries,
       sourceSessionCount,
-      workspaceSignals: signalsComplete ? workspaceSignals : undefined,
-      primaryByWorkspace,
+      projectSignals: signalsComplete ? projectSignals : undefined,
+      primaryByProject,
     };
   }
 
@@ -161,7 +161,7 @@ export class SessionIndexProjector {
     const epoch = queryStore.storeEpoch();
     const scan = this.sharedScan();
     try {
-      const { summaries, sourceSessionCount, workspaceSignals, primaryByWorkspace } = await scan;
+      const { summaries, sourceSessionCount, projectSignals, primaryByProject } = await scan;
       for (let start = 0; start < summaries.length; start += PROJECTION_BATCH_SIZE) {
         const batch: WriteOp[] = summaries
           .slice(start, start + PROJECTION_BATCH_SIZE)
@@ -181,10 +181,10 @@ export class SessionIndexProjector {
       );
       const unscannedSummaries = await queryStore.getMany<SessionSummary>(SESSION_COLLECTION, unscanned);
       const staleKeys = await mapBounded(unscanned, SCAN_CONCURRENCY, async (key) => {
-        const workspaceId = unscannedSummaries.get(key)?.workspaceId;
-        if (workspaceId === undefined) return key;
-        if ((await statSessionStateFile(storage, sessionsScope, workspaceId, key)) === undefined) return key;
-        const summary = await readSessionSummary(docs, sessionsScope, workspaceId, key);
+        const projectId = unscannedSummaries.get(key)?.projectId;
+        if (projectId === undefined) return key;
+        if ((await statSessionStateFile(storage, sessionsScope, projectId, key)) === undefined) return key;
+        const summary = await readSessionSummary(docs, sessionsScope, projectId, key);
         return summary === undefined ? key : undefined;
       });
       for (let start = 0; start < staleKeys.length; start += PROJECTION_BATCH_SIZE) {
@@ -201,8 +201,8 @@ export class SessionIndexProjector {
           seq: generation,
           sourceSessionCount,
           schemaVersion: SESSION_INDEX_SCHEMA_VERSION,
-          workspaceSignals,
-          workspacePrimaries: primaryByWorkspace,
+          projectSignals,
+          projectPrimaries: primaryByProject,
         },
         epoch,
       );
@@ -222,17 +222,17 @@ export class SessionIndexProjector {
     const marks = await listDirtyMarks(storage, sessionsScope);
     const changed = dirtyMarkSessionIds(marks);
 
-    const workspaceIds = await listProjectIds(storage, sessionsScope);
-    const primaryByWorkspace = await this.deps.primaryByWorkspace();
+    const projectIds = await listProjectIds(storage, sessionsScope);
+    const primaryByProject = await this.deps.primaryByProject();
     const authoritative = new Map<string, string>();
-    const workspaceSignals: Record<string, number> = {};
+    const projectSignals: Record<string, number> = {};
     let signalsComplete = true;
-    for (const workspaceId of workspaceIds) {
-      const signal = await storage.mtime(sessionsScope, workspaceId);
+    for (const projectId of projectIds) {
+      const signal = await storage.mtime(sessionsScope, projectId);
       if (signal === undefined) signalsComplete = false;
-      else workspaceSignals[workspaceId] = signal;
-      for (const sessionId of await listSessionIds(storage, sessionsScope, workspaceId)) {
-        authoritative.set(sessionId, workspaceId);
+      else projectSignals[projectId] = signal;
+      for (const sessionId of await listSessionIds(storage, sessionsScope, projectId)) {
+        authoritative.set(sessionId, projectId);
       }
     }
     const storedKeys = await queryStore.listKeys(SESSION_COLLECTION);
@@ -248,16 +248,16 @@ export class SessionIndexProjector {
     const upserts: WriteOp[] = [];
     const removals: WriteOp[] = [];
     await mapBounded([...changed], SCAN_CONCURRENCY, async (sessionId) => {
-      const workspaceId = authoritative.get(sessionId);
+      const projectId = authoritative.get(sessionId);
       const summary =
-        workspaceId === undefined
+        projectId === undefined
           ? undefined
           : await readSessionSummary(
               docs,
               sessionsScope,
-              workspaceId,
+              projectId,
               sessionId,
-              primaryByWorkspace[workspaceId],
+              primaryByProject[projectId],
             );
       if (summary === undefined) {
         if (olds.get(sessionId) !== undefined) {
@@ -289,8 +289,8 @@ export class SessionIndexProjector {
           seq: generation,
           sourceSessionCount: authoritative.size,
           schemaVersion: SESSION_INDEX_SCHEMA_VERSION,
-          workspaceSignals: signalsComplete ? workspaceSignals : undefined,
-          workspacePrimaries: primaryByWorkspace,
+          projectSignals: signalsComplete ? projectSignals : undefined,
+          projectPrimaries: primaryByProject,
         },
         epoch,
       );

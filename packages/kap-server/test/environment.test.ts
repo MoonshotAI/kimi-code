@@ -142,7 +142,7 @@ describe('server-v2 /api/v1 environment routes', () => {
 
       const summary = await server!.core.accessor.get(ISessionIndex).get(id);
       await closeSessionById(server!.core.accessor, id);
-      const wirePath = join(home as string, 'sessions', summary!.workspaceId, id, 'agents', 'main', 'wire.jsonl');
+      const wirePath = join(home as string, 'sessions', summary!.projectId, id, 'agents', 'main', 'wire.jsonl');
       const sourceWire = await readFile(wirePath, 'utf-8');
       expect(sourceWire).toContain('"min_protocol_version":"1.5"');
       await writeFile(

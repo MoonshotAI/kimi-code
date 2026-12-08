@@ -63,7 +63,7 @@ const SCHEMA_V1 = `
     archived INTEGER NOT NULL,
     archived_at INTEGER,
     parent_id TEXT,
-    workspace_id TEXT,
+    project_id TEXT,
     cwd TEXT,
     title TEXT,
     last_prompt TEXT,
@@ -73,9 +73,9 @@ const SCHEMA_V1 = `
   );
   CREATE INDEX session_summary_recent
     ON session_summary (archived, updated_at DESC, id DESC, visibility_mask);
-  CREATE INDEX session_summary_workspace_recent
-    ON session_summary (workspace_id, archived, updated_at DESC, id DESC, visibility_mask)
-    WHERE workspace_id IS NOT NULL;
+  CREATE INDEX session_summary_project_recent
+    ON session_summary (project_id, archived, updated_at DESC, id DESC, visibility_mask)
+    WHERE project_id IS NOT NULL;
   CREATE INDEX session_summary_parent_recent
     ON session_summary (parent_id, updated_at DESC, id DESC, visibility_mask)
     WHERE parent_id IS NOT NULL;
@@ -300,7 +300,7 @@ interface SessionSummaryRow {
   readonly archived: number;
   readonly archived_at: number | null;
   readonly parent_id: string | null;
-  readonly workspace_id: string | null;
+  readonly project_id: string | null;
   readonly cwd: string | null;
   readonly title: string | null;
   readonly last_prompt: string | null;
@@ -324,7 +324,7 @@ const SESSION_SCALAR_COLUMNS: Readonly<Record<string, string>> = {
   updatedAt: 'updated_at',
   archived: 'archived',
   archivedAt: 'archived_at',
-  workspaceId: 'workspace_id',
+  projectId: 'project_id',
   cwd: 'cwd',
   title: 'title',
   lastPrompt: 'last_prompt',
@@ -368,7 +368,7 @@ function encodeSessionRow(key: string, value: unknown): SQLInputValue[] {
     record['archived'] ? 1 : 0,
     Number.isFinite(record['archivedAt']) ? (record['archivedAt'] as number) : null,
     parentId,
-    typeof record['workspaceId'] === 'string' ? record['workspaceId'] : null,
+    typeof record['projectId'] === 'string' ? record['projectId'] : null,
     typeof record['cwd'] === 'string' ? record['cwd'] : null,
     typeof record['title'] === 'string' ? record['title'] : null,
     typeof record['lastPrompt'] === 'string' ? record['lastPrompt'] : null,
@@ -384,7 +384,7 @@ function decodeSessionRow(row: SessionSummaryRow): unknown {
   return {
     ...fields,
     id: row.id,
-    workspaceId: row.workspace_id ?? undefined,
+    projectId: row.project_id ?? undefined,
     cwd: row.cwd ?? undefined,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -654,7 +654,7 @@ function readStoreEpoch(db: DatabaseSync): number {
 function writeSessionBatch(db: DatabaseSync, ops: readonly WriteOp[]): void {
   const upsert = db.prepare(`
     INSERT INTO session_summary (
-      id, created_at, updated_at, archived, archived_at, parent_id, workspace_id, cwd, title, last_prompt,
+      id, created_at, updated_at, archived, archived_at, parent_id, project_id, cwd, title, last_prompt,
       client_kind, visibility_mask, extra
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
@@ -663,7 +663,7 @@ function writeSessionBatch(db: DatabaseSync, ops: readonly WriteOp[]): void {
       archived = excluded.archived,
       archived_at = excluded.archived_at,
       parent_id = excluded.parent_id,
-      workspace_id = excluded.workspace_id,
+      project_id = excluded.project_id,
       cwd = excluded.cwd,
       title = excluded.title,
       last_prompt = excluded.last_prompt,
