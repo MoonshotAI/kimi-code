@@ -391,7 +391,12 @@ export class TowerExecTool implements ITowerExecTool {
           void this.dispatcher.dispatch(
             new TaskStarted({
               agentId: this.scopeContext.agentId,
-              info: { ...agentTaskInfo(handler), status: 'running', endedAt: null },
+              info: {
+                ...agentTaskInfo(handler),
+                status: 'running',
+                endedAt: null,
+                terminalNotificationSuppressed: true,
+              },
             }),
           );
           void handler
@@ -402,7 +407,7 @@ export class TowerExecTool implements ITowerExecTool {
               void this.dispatcher.dispatch(
                 new TaskTerminated({
                   agentId: this.scopeContext.agentId,
-                  info: agentTaskInfo(handler),
+                  info: { ...agentTaskInfo(handler), terminalNotificationSuppressed: true },
                 }),
               );
             });

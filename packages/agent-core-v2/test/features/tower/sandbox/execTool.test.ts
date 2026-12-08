@@ -14,6 +14,8 @@ import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import { restoreTaskCompletions } from '#/agent/task/completionRestore';
+import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
 import { TaskStarted, TaskTerminatedNotice } from '#/agent/task/taskOps';
 import type { AgentTaskInfo } from '#/agent/task/types';
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
@@ -34,6 +36,7 @@ import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionActivityView } from '#/session/sessionActivity/sessionActivity';
 import { ISessionSubagentService, type AgentRunHandle } from '#/session/subagent/subagent';
+import { IWireService } from '#/wire/wire';
 import { ToolExecutor, isToolDetachAck, type LegacyToolAgentContext } from '#/tool/executor';
 import type { ExecutableToolContext, ExecutableToolResult } from '#/tool/toolContract';
 
@@ -876,8 +879,21 @@ describe('TowerExecTool', () => {
           agentId: createdAgentId,
           status: 'running',
           detached: true,
+          terminalNotificationSuppressed: true,
         });
         expect(terminated).toHaveLength(0);
+
+        const wire = agent.get(IWireService);
+        const taskOutputs = agent.get(IAgentTaskOutputService);
+        await agent.get(IEventDispatcher).flush();
+        await wire.flush();
+        expect(await restoreTaskCompletions({
+          wire,
+          agentId: 'main',
+          taskOutputs,
+          messages: [],
+          isLive: () => false,
+        })).toEqual([]);
 
         resolveWorker({ summary: 'done' });
         await vi.waitFor(() => {
@@ -889,7 +905,17 @@ describe('TowerExecTool', () => {
           kind: 'agent',
           agentId: createdAgentId,
           status: 'completed',
+          terminalNotificationSuppressed: true,
         });
+        await agent.get(IEventDispatcher).flush();
+        await wire.flush();
+        expect(await restoreTaskCompletions({
+          wire,
+          agentId: 'main',
+          taskOutputs,
+          messages: [],
+          isLive: () => false,
+        })).toEqual([]);
       } finally {
         for (const subscription of subscriptions) subscription.dispose();
       }
