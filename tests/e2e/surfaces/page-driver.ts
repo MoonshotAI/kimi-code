@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import type { BrowserContext, Page } from '@playwright/test';
 
-import type { ApprovalExpectation, ApproveOptions, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalState, KimiAccount, PermissionMode, PlanModeState, ReopenState, ReplyFeedback, ReplyRating, SessionBadge, SurfaceDriver, TaskExpectation, TodoItem, ToolExpectation, TurnChanges } from '../support/verbs';
+import type { ApprovalExpectation, ApproveOptions, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalState, KimiAccount, PermissionMode, PlanModeState, ReopenState, ReplyFeedback, ReplyRating, SessionBadge, SubagentConversation, SubagentExpectation, SurfaceDriver, TaskExpectation, TaskPanelExpectation, TodoItem, ToolExpectation, TurnChanges } from '../support/verbs';
 import { RendererSurface, WELCOME_DIALOG, type MenuPage } from './renderer';
 
 const TRUST_DIALOG = 'Trust this project';
@@ -237,6 +237,22 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   expectTask(expectation: TaskExpectation): Promise<void> {
     return this.window().expectTask(expectation);
+  }
+
+  openTask(description: string): Promise<void> {
+    return this.window().openTask(description);
+  }
+
+  expectTaskPanel(expectation: TaskPanelExpectation): Promise<void> {
+    return this.window().expectTaskPanel(expectation);
+  }
+
+  expectSubagents(agents: readonly SubagentExpectation[]): Promise<void> {
+    return this.window().expectSubagents(agents);
+  }
+
+  expectSubagentConversation(description: string, conversation: SubagentConversation): Promise<void> {
+    return this.window().expectSubagentConversation(description, conversation);
   }
 
   expectTodos(todos: readonly TodoItem[]): Promise<void> {

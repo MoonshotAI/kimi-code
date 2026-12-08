@@ -37,6 +37,7 @@ import { startWeb } from '../surfaces/web';
 import { REBUILD_COVERAGE, rebuildCoverage, uncomparedRebuilds, type Rebuild } from './rebuilds';
 import { CLOCK_TITLE, CONFIG_TITLE, DISK_TITLES, GIT_TITLE, MCP_TITLES, STEP_TITLES } from './steps';
 import {
+  type FeedbackOptions,
   absenceReason,
   changedLinesOf,
   StartupFailure,
@@ -56,6 +57,9 @@ import {
   type Frame,
   type ProductOn,
   type Surface,
+  type SubagentConversation,
+  type SubagentExpectation,
+  type TaskPanelExpectation,
   type SurfaceDriver,
   type EditorMcpServer,
   type FileChange,
@@ -301,7 +305,7 @@ function assertToolExpectation(expectation: ToolExpectation): void {
   }
 }
 
-function lineCheck(verb: 'expectError' | 'expectAbsent' | 'rejectWithFeedback' | 'revisePlan' | 'expectPlanReview' | 'approvePlan' | 'answer' | 'answerOther' | 'switchModel' | 'setSubagentModel' | 'installPlugin' | 'setPluginEnabled' | 'uninstallPlugin' | 'btw' | 'searchSession' | 'runInTerminal' | 'expectTerminal' | 'quoteTerminalOutput' | 'runShell' | 'expectShellOutput' | 'expectPageDialog' | 'answerPageDialog' | 'closeBrowserTab' | 'setSitePermission'): (text: string) => void {
+function lineCheck(verb: 'expectError' | 'expectAbsent' | 'rejectWithFeedback' | 'revisePlan' | 'expectPlanReview' | 'approvePlan' | 'answer' | 'answerOther' | 'switchModel' | 'setSubagentModel' | 'installPlugin' | 'setPluginEnabled' | 'uninstallPlugin' | 'btw' | 'searchSession' | 'runInTerminal' | 'expectTerminal' | 'quoteTerminalOutput' | 'runShell' | 'expectShellOutput' | 'expectPageDialog' | 'answerPageDialog' | 'closeBrowserTab' | 'setSitePermission' | 'expectSubagents' | 'expectSubagentConversation' | 'openTask' | 'expectTaskPanel'): (text: string) => void {
   return (text) => {
     if (!/^[ -~]+$/.test(text) || text !== text.trim()) {
       throw new Error(`${verb}() takes one line of printable ASCII without surrounding spaces, got ${JSON.stringify(text)}`);
@@ -345,7 +349,7 @@ function assertObjective(objective: string): void {
   }
 }
 
-function workspaceFileCheck(verb: 'mention' | 'attach' | 'pasteImage' | 'addAttachment' | 'removeAttachment' | 'expectTurnChanges' | 'expectGitChanges'): (path: string) => void {
+function workspaceFileCheck(verb: 'mention' | 'attach' | 'pasteImage' | 'addAttachment' | 'removeAttachment' | 'sendFeedback' | 'expectTurnChanges' | 'expectGitChanges'): (path: string) => void {
   return (path) => {
     if (!/^[!-~]+$/.test(path) || workspaceKey(path) !== path || path.endsWith('/')) {
       throw new Error(`${verb}() takes a file as a normalized path relative to the workspace, without spaces, like "src/app.ts", got ${JSON.stringify(path)}`);
@@ -386,6 +390,25 @@ function assertGitChanges(files: GitChanges): void {
   }
 }
 
+function assertTaskPanel({ description, output }: TaskPanelExpectation): void {
+  lineCheck('expectTaskPanel')(description);
+  if (output.length === 0) throw new Error('expectTaskPanel() needs the lines the task printed; an open task shows its whole output.');
+  for (const line of output) lineCheck('expectTaskPanel')(line);
+}
+
+function assertSubagents(agents: readonly SubagentExpectation[]): void {
+  for (const { description } of agents) lineCheck('expectSubagents')(description);
+  if (new Set(agents.map(({ description }) => description)).size !== agents.length) {
+    throw new Error(`expectSubagents() needs distinct descriptions, so each one names a single sub agent. Got ${JSON.stringify(agents.map(({ description }) => description))}`);
+  }
+}
+
+function assertSubagentConversation(description: string, { replies }: SubagentConversation): void {
+  lineCheck('expectSubagentConversation')(description);
+  if (replies.length === 0) throw new Error('expectSubagentConversation() needs the replies the sub agent gave; every sub agent conversation ends with one.');
+  for (const reply of replies) lineCheck('expectSubagentConversation')(reply);
+}
+
 const MOST_TODOS_ON_A_CARD = 3;
 
 function assertTodos(todos: readonly TodoItem[]): void {
@@ -402,13 +425,20 @@ function assertTodos(todos: readonly TodoItem[]): void {
   }
 }
 
-function imageFileCheck(verb: 'pasteImage' | 'addAttachment' | 'removeAttachment', action: string): (path: string) => void {
+function imageFileCheck(verb: 'pasteImage' | 'addAttachment' | 'removeAttachment' | 'sendFeedback', action: string): (path: string) => void {
   return (path) => {
     workspaceFileCheck(verb)(path);
     if (!/\.(?:png|jpe?g|gif|webp)$/i.test(path)) {
       throw new Error(`${verb}() ${action} an image file (.png, .jpg, .jpeg, .gif or .webp), got ${JSON.stringify(path)}`);
     }
   };
+}
+
+function assertFeedbackOptions(_text: string, options?: FeedbackOptions): void {
+  const media = options?.media ?? [];
+  for (const path of media) imageFileCheck('sendFeedback', 'attaches')(path);
+  const names = media.map((path) => path.slice(path.lastIndexOf('/') + 1));
+  if (new Set(names).size !== names.length) throw new Error(`sendFeedback() needs media with distinct file names, so each one names a single picked file. Got ${JSON.stringify(media)}`);
 }
 
 function assertPastedImage(path: string, text: string): void {
@@ -462,6 +492,11 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
   expectTurnChanges: assertTurnChanges,
   expectGitChanges: assertGitChanges,
   expectTodos: assertTodos,
+  openTask: lineCheck('openTask'),
+  sendFeedback: assertFeedbackOptions,
+  expectTaskPanel: assertTaskPanel,
+  expectSubagents: assertSubagents,
+  expectSubagentConversation: assertSubagentConversation,
   expectPageDialog: lineCheck('expectPageDialog'),
   answerPageDialog: (message, button) => {
     lineCheck('answerPageDialog')(message);

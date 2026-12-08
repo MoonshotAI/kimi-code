@@ -15,3 +15,4 @@ agent 用 TodoList 记下的待办清单，用户在每个面上看到的就是 
 
 - TodoList 工具本身（参数校验、结果文字、会话里存下的清单、提醒模型更新清单）：`packages/agent-core-v2/test/features/todo/` 下的 `tools/todo-list.test.ts`、`sessionTodo.test.ts`、`todoListReminder.test.ts`。
 - TUI 待办卡片的排版和超过三项时的折叠：`apps/kimi-code/test/tui/components/messages/tool-renderers/todo.test.ts`。
+- Desktop、Web 待办列表里每一项各自的状态图标（待做、进行中、完成）：`packages/app-components/test/todoCard.test.ts`。这些图标对辅助技术隐藏，`expectTodos` 在这两个面上只能核对已完成的个数。
