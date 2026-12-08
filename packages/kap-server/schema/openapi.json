@@ -16314,6 +16314,9 @@
                       "$ref": "#/components/schemas/ErrorSessionNotFound"
                     },
                     {
+                      "$ref": "#/components/schemas/ErrorSessionBusy"
+                    },
+                    {
                       "$ref": "#/components/schemas/ErrorWireVersionTooLow"
                     }
                   ]
@@ -16368,6 +16371,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorCronJobNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionBusy"
                     },
                     {
                       "$ref": "#/components/schemas/ErrorWireVersionTooLow"

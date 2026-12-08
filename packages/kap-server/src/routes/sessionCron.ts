@@ -74,6 +74,7 @@ export function registerSessionCronRoutes(app: SessionCronRouteHost, core: Scope
       success: { data: cronJobListSchema },
       errors: {
         [ErrorCode.SESSION_NOT_FOUND]: {},
+        [ErrorCode.SESSION_BUSY]: {},
         [ErrorCode.WIRE_VERSION_TOO_LOW]: {},
       },
       description: 'Scheduled cron jobs of the session main agent',
@@ -104,6 +105,7 @@ export function registerSessionCronRoutes(app: SessionCronRouteHost, core: Scope
       errors: {
         [ErrorCode.VALIDATION_FAILED]: { detailsSchema },
         [ErrorCode.SESSION_NOT_FOUND]: {},
+        [ErrorCode.SESSION_BUSY]: {},
         [ErrorCode.CRON_JOB_NOT_FOUND]: {},
         ...sessionConflictErrors,
       },

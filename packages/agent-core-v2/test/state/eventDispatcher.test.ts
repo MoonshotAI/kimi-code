@@ -249,6 +249,52 @@ describe('EventDispatcherService', () => {
     expect(journal).toHaveLength(events.length);
   });
 
+  it('settles whenRestoreSettled waiters when replay completes, fails, or the dispatcher is disposed', async () => {
+    await dispatcher.restore();
+    await expect(dispatcher.whenRestoreSettled()).resolves.toBeUndefined();
+
+    const wire = ix.get(IWireService);
+    let releaseReplay!: () => void;
+    const replayGate = new Promise<void>((done) => { releaseReplay = done; });
+    let enteredReplay!: () => void;
+    const replayEntered = new Promise<void>((done) => { enteredReplay = done; });
+    vi.spyOn(wire, 'readRestoreChains').mockImplementationOnce(async () => {
+      enteredReplay();
+      await replayGate;
+      return { restorable: [], journal: [] };
+    });
+
+    let settled = false;
+    const restoring = dispatcher.restore();
+    const waiting = dispatcher.whenRestoreSettled().then(() => { settled = true; });
+    await replayEntered;
+    expect(dispatcher.restorePhase).toBe('restoring');
+    await Promise.resolve();
+    expect(settled).toBe(false);
+
+    releaseReplay();
+    await restoring;
+    await waiting;
+    expect(settled).toBe(true);
+    expect(dispatcher.restorePhase).toBe('ready');
+
+    let failReplay!: () => void;
+    const failEntered = new Promise<void>((done) => { failReplay = done; });
+    vi.spyOn(wire, 'readRestoreChains').mockImplementationOnce(async () => {
+      failReplay();
+      throw new Error('replay failed');
+    });
+    let failedSettled = false;
+    const failing = dispatcher.restore();
+    const waitingFailed = dispatcher.whenRestoreSettled().then(() => { failedSettled = true; });
+    await failEntered;
+    expect(failedSettled).toBe(false);
+    await expect(failing).rejects.toThrow('replay failed');
+    await waitingFailed;
+    expect(failedSettled).toBe(true);
+    expect(dispatcher.restorePhase).toBe('failed');
+  });
+
   it('folds a durable event into state and appends the serialized record', async () => {
     await dispatcher.dispatch(new CounterAdd({ by: 3 }));
 

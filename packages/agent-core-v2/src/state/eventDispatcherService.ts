@@ -214,6 +214,7 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
   private queue: QueuedEvent[] = [];
   private drainDepth = 0;
   private didRunRestoreHooks = false;
+  private readonly restoreWaiters = new Set<() => void>();
   private lateAttachments: Array<{
     readonly participant: DurableAgentRuntimeParticipant;
     readonly resolve: (disposable: IDisposable) => void;
@@ -814,6 +815,7 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
 
   override dispose(): void {
     this.disposed = true;
+    this.settleRestoreWaiters();
     const pending = this.lateAttachments.splice(0);
     if (pending.length > 0) {
       const error = new Error('Event dispatcher disposed while a late attach was pending');
@@ -947,6 +949,7 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
       this.freezeReplayedStates();
       await this.rehydrateStates();
       this.restorePhase = 'ready';
+      this.settleRestoreWaiters();
       if (!this.didRunRestoreHooks) {
         await this.hooks.onDidRestore.run({});
         this.didRunRestoreHooks = true;
@@ -963,6 +966,7 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
       this.replayMutableStates.clear();
       this.replayMutableParticipants.clear();
       this.restorePhase = 'failed';
+      this.settleRestoreWaiters();
       for (const pending of this.lateAttachments.splice(0)) pending.reject(error);
       if (rerun) {
         for (const entry of this.queue.splice(0)) entry.reject(error);
@@ -979,6 +983,18 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
         this.notifyDidDispatch();
       }
     }
+  }
+
+  whenRestoreSettled(): Promise<void> {
+    if (this.disposed || this.restorePhase !== 'restoring') return Promise.resolve();
+    return new Promise((resolve) => {
+      this.restoreWaiters.add(resolve);
+    });
+  }
+
+  private settleRestoreWaiters(): void {
+    for (const resolve of this.restoreWaiters) resolve();
+    this.restoreWaiters.clear();
   }
 
   private async drainLateAttachments(): Promise<void> {

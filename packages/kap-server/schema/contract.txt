@@ -57,6 +57,7 @@ DELETE /api/v1/sessions/{session_id}/cron/{job_id} response 200<code=40424>.deta
 DELETE /api/v1/sessions/{session_id}/cron/{job_id} response 200<code=40424>.msg: string
 DELETE /api/v1/sessions/{session_id}/cron/{job_id} response 200<code=40424>.request_id: string
 DELETE /api/v1/sessions/{session_id}/cron/{job_id} response 200<code=40424>: object closed
+DELETE /api/v1/sessions/{session_id}/cron/{job_id} response 200<code=40901>: shape e90ff74c
 DELETE /api/v1/sessions/{session_id}/cron/{job_id} response 200<code=40930>: shape 9d70335c
 DELETE /api/v1/sessions/{session_id}/cron/{job_id} response 200<code=40931>: shape 212b52bd
 DELETE /api/v1/sessions/{session_id}/cron/{job_id} response 200<code=40932>: shape e9b3b59d
@@ -1217,6 +1218,7 @@ GET /api/v1/sessions/{session_id}/cron response 200<code=0>.msg: string
 GET /api/v1/sessions/{session_id}/cron response 200<code=0>.request_id: string
 GET /api/v1/sessions/{session_id}/cron response 200<code=0>: object closed
 GET /api/v1/sessions/{session_id}/cron response 200<code=40401>: shape 2bda561c
+GET /api/v1/sessions/{session_id}/cron response 200<code=40901>: shape e90ff74c
 GET /api/v1/sessions/{session_id}/cron response 200<code=40930>: shape 9d70335c
 GET /api/v1/sessions/{session_id}/cron: operation
 GET /api/v1/sessions/{session_id}/environment param path:session_id: string minLength=1

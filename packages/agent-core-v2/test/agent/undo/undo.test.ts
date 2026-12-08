@@ -136,6 +136,41 @@ describe('AgentConversationUndoService', () => {
     expect(undo.availability()).toEqual({ maxTurns: 2, stoppedAtCompaction: false });
   });
 
+  it('settles whenUndoSettled only after queued undo replays finish', async () => {
+    await setup();
+    const undo = ctx.get(IAgentConversationUndoService);
+    ctx.appendTurnExchange('u1', 'a1');
+    ctx.appendTurnExchange('u2', 'a2');
+    await ctx.get(IWireService).drainPersisted();
+    await expect(undo.whenUndoSettled()).resolves.toBeUndefined();
+
+    let releaseReplay!: () => void;
+    const replayGate = new Promise<void>((done) => { releaseReplay = done; });
+    let enteredReplay!: () => void;
+    const replayEntered = new Promise<void>((done) => { enteredReplay = done; });
+    const originalRestore = ctx.dispatcher.restore.bind(ctx.dispatcher);
+    let hold = true;
+    vi.spyOn(ctx.dispatcher, 'restore').mockImplementation(async () => {
+      if (!hold) return originalRestore();
+      hold = false;
+      enteredReplay();
+      await replayGate;
+      return originalRestore();
+    });
+
+    const running = undo.undo(1);
+    let settled = false;
+    const waiting = undo.whenUndoSettled().then(() => { settled = true; });
+    await replayEntered;
+    await Promise.resolve();
+    expect(settled).toBe(false);
+
+    releaseReplay();
+    await running;
+    await waiting;
+    expect(settled).toBe(true);
+  });
+
   it('rejects undo with structured reasons', async () => {
     await setup();
     const undo = ctx.get(IAgentConversationUndoService);

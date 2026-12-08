@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import {
   AGENT_WIRE_RECORD_KEY,
   AgentLifecycleService,
+  IAgentConversationUndoService,
   IAgentCronService,
   IAgentLifecycleService,
   IAppendLogStore,
@@ -15,12 +16,15 @@ import {
   ITelemetryService,
   IWireService,
   MAIN_AGENT_ID,
+  type IAgentScopeHandle,
   type IDisposable,
   type ITelemetryAppender,
   type TelemetryProperties,
   getLiveSessionById,
   resumeSessionById,
 } from '@moonshot-ai/agent-core-v2';
+import { ContextAppendMessage } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextEvents';
+import { TurnEnded, TurnPrompt } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { ErrorCode } from '../src/protocol/error-codes';
@@ -94,6 +98,26 @@ async function createSessionWithLiveTasks() {
   const oneShot = cron.addTask({ cron: '30 18 * * *', prompt: 'Check CI once', recurring: false });
   await main.accessor.get(IWireService).flush();
   return { sessionId, recurring, oneShot };
+}
+
+async function appendUndoableTurn(main: IAgentScopeHandle): Promise<void> {
+  const dispatcher = main.accessor.get(IEventDispatcher);
+  await dispatcher.dispatch(new TurnPrompt({
+    agentId: MAIN_AGENT_ID,
+    input: [{ type: 'text', text: 'first prompt' }],
+    origin: { kind: 'user' },
+    turnId: 0,
+  }));
+  await dispatcher.dispatch(new ContextAppendMessage({
+    agentId: MAIN_AGENT_ID,
+    message: { role: 'user', content: [{ type: 'text', text: 'first prompt' }], origin: { kind: 'user' } },
+  }));
+  await dispatcher.dispatch(new ContextAppendMessage({
+    agentId: MAIN_AGENT_ID,
+    message: { role: 'assistant', content: [{ type: 'text', text: 'answer' }], toolCalls: [] },
+  }));
+  await dispatcher.dispatch(new TurnEnded({ agentId: MAIN_AGENT_ID, turnId: 0, reason: 'completed' }));
+  await main.accessor.get(IWireService).flush();
 }
 
 function captureCronDeletedTelemetry(): TelemetryProperties[] {
@@ -190,6 +214,100 @@ describe('session cron routes', () => {
       releaseRestore();
       offScope.dispose();
     }
+  });
+
+  it('waits for live conversation undo replay before listing or deleting cron jobs', async () => {
+    const r = server as RunningServer;
+    const { sessionId, recurring, oneShot } = await createSessionWithLiveTasks();
+    const session = getLiveSessionById(r.core.accessor, sessionId)!;
+    const main = session.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
+    await appendUndoableTurn(main);
+
+    const dispatcher = main.accessor.get(IEventDispatcher);
+    const cron = main.accessor.get(IAgentCronService);
+    const wire = main.accessor.get(IWireService);
+    let releaseReplay!: () => void;
+    const replayGate = new Promise<void>((done) => { releaseReplay = done; });
+    let enteredReplay!: () => void;
+    const replayEntered = new Promise<void>((done) => { enteredReplay = done; });
+    const originalReadChains = wire.readRestoreChains.bind(wire);
+    let holdReplay = true;
+    vi.spyOn(wire, 'readRestoreChains').mockImplementation(async () => {
+      if (!holdReplay) return originalReadChains();
+      holdReplay = false;
+      enteredReplay();
+      await replayGate;
+      return originalReadChains();
+    });
+
+    const agents = session.accessor.get(IAgentLifecycleService);
+    let mainSerializations = 0;
+    let queuedDelete!: () => void;
+    const deleteQueuedOnMain = new Promise<void>((done) => { queuedDelete = done; });
+    const originalAgentSerialize = agents.withLifecycleSerialization!.bind(agents);
+    vi.spyOn(agents, 'withLifecycleSerialization').mockImplementation((agentId, work) => {
+      if (agentId === MAIN_AGENT_ID) {
+        mainSerializations += 1;
+        if (mainSerializations === 2) queuedDelete();
+      }
+      return originalAgentSerialize(agentId, work);
+    });
+
+    try {
+      const undoing = main.accessor.get(IAgentConversationUndoService).undo(1);
+      await replayEntered;
+      expect(dispatcher.restorePhase).toBe('restoring');
+      expect(cron.list()).toEqual([]);
+
+      let listedSettled = false;
+      let deletedSettled = false;
+      const listing = inject({ method: 'GET', url: `/api/v1/sessions/${sessionId}/cron` })
+        .then((res) => {
+          expect(dispatcher.restorePhase).toBe('ready');
+          return res;
+        })
+        .finally(() => { listedSettled = true; });
+      const deleting = inject({ method: 'DELETE', url: `/api/v1/sessions/${sessionId}/cron/${oneShot.id}` })
+        .then((res) => {
+          expect(dispatcher.restorePhase).toBe('ready');
+          return res;
+        })
+        .finally(() => { deletedSettled = true; });
+
+      await deleteQueuedOnMain;
+      expect(dispatcher.restorePhase).toBe('restoring');
+      expect(listedSettled).toBe(false);
+      expect(deletedSettled).toBe(false);
+
+      releaseReplay();
+      await undoing;
+      const listed = (await listing).json() as Envelope<CronJobList>;
+      expect(listed.code).toBe(0);
+      expect(listed.data!.jobs.map((job) => job.id)).toEqual([recurring.id, oneShot.id]);
+      expect(((await deleting).json() as Envelope)).toMatchObject({ code: 0, data: { deleted: true } });
+      expect(cron.list().map((task) => task.id)).toEqual([recurring.id]);
+    } finally {
+      releaseReplay();
+    }
+  });
+
+  it('returns 40901 instead of reporting a missing cron job when live undo restore fails', async () => {
+    const r = server as RunningServer;
+    const { sessionId, oneShot } = await createSessionWithLiveTasks();
+    const session = getLiveSessionById(r.core.accessor, sessionId)!;
+    const main = session.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
+    await appendUndoableTurn(main);
+
+    const dispatcher = main.accessor.get(IEventDispatcher);
+    const wire = main.accessor.get(IWireService);
+    vi.spyOn(wire, 'readRestoreChains').mockRejectedValue(new Error('simulated replay read failure'));
+    await expect(main.accessor.get(IAgentConversationUndoService).undo(1)).rejects.toThrow('simulated replay read failure');
+    expect(dispatcher.restorePhase).toBe('failed');
+
+    const deleted = await inject({ method: 'DELETE', url: `/api/v1/sessions/${sessionId}/cron/${oneShot.id}` });
+    expect((deleted.json() as Envelope)).toMatchObject({ code: ErrorCode.SESSION_BUSY });
+    const listed = await inject({ method: 'GET', url: `/api/v1/sessions/${sessionId}/cron` });
+    expect((listed.json() as Envelope)).toMatchObject({ code: ErrorCode.SESSION_BUSY });
   });
 
   it('serializes a cold journal delete that starts before main-agent creation on a live session', async () => {

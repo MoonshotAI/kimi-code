@@ -2,6 +2,7 @@ import type { ServicesAccessor } from '#/_base/di/instantiation';
 import type { IAgentScopeHandle } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
 import { event2FromRecord, type Event2Class } from '#/app/event/event2';
+import { IAgentConversationUndoService } from '#/agent/undo/undo';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { ISessionIndex } from '#/app/sessionIndex/sessionIndex';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
@@ -93,20 +94,34 @@ function withMainAgentSerialization<T>(
   return work();
 }
 
+async function waitForLiveCronReplay(agent: IAgentScopeHandle): Promise<void> {
+  const dispatcher = agent.accessor.get(IEventDispatcher);
+  await agent.accessor.get(IAgentConversationUndoService).whenUndoSettled();
+  await dispatcher.whenRestoreSettled();
+  if (dispatcher.restorePhase !== 'ready') {
+    throw new Error2(
+      ErrorCodes.SESSION_BUSY,
+      `Agent state is not ready for cron access (phase '${dispatcher.restorePhase}'); retry after restore completes`,
+    );
+  }
+}
+
+async function settledLiveMainCronAgentOf(
+  accessor: ServicesAccessor,
+  sessionId: string,
+): Promise<IAgentScopeHandle | undefined> {
+  const agent = liveMainAgentOf(accessor, sessionId);
+  if (agent === undefined) return undefined;
+  await waitForLiveCronReplay(agent);
+  return liveMainAgentOf(accessor, sessionId);
+}
+
 export function settledLiveMainAgentOf(
   accessor: ServicesAccessor,
   sessionId: string,
 ): Promise<IAgentScopeHandle | undefined> {
-  const session = getLiveSessionById(accessor, sessionId);
-  if (session === undefined) return Promise.resolve(undefined);
-  const lifecycle = session.accessor.get(IAgentLifecycleService);
-  if (lifecycle.withLifecycleSerialization !== undefined) {
-    return lifecycle.withLifecycleSerialization(MAIN_AGENT_ID, () =>
-      Promise.resolve(liveMainAgentOf(accessor, sessionId)),
-    );
-  }
-  return Promise.resolve(lifecycle.whenCreateSettled?.(MAIN_AGENT_ID)).then(() =>
-    liveMainAgentOf(accessor, sessionId),
+  return withMainAgentSerialization(accessor, sessionId, () =>
+    settledLiveMainCronAgentOf(accessor, sessionId),
   );
 }
 
@@ -185,8 +200,8 @@ export async function listSessionCronTasks(
   sessionId: string,
 ): Promise<readonly CronTask[]> {
   return withMainAgentSerialization(accessor, sessionId, async () => {
-    const cron = liveMainAgentOf(accessor, sessionId)?.accessor.get(IAgentCronService);
-    if (cron !== undefined) return cron.list();
+    const agent = await settledLiveMainCronAgentOf(accessor, sessionId);
+    if (agent !== undefined) return agent.accessor.get(IAgentCronService).list();
     const summary = await accessor.get(ISessionIndex).get(sessionId);
     if (summary === undefined) {
       throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${sessionId} does not exist`);
@@ -207,7 +222,7 @@ export async function deleteSessionCronTask(
   await manager.whenResumeSettled(sessionId).catch(() => undefined);
   return manager.withLifecycleSerialization(sessionId, () =>
     withMainAgentSerialization(accessor, sessionId, async () => {
-      const agent = liveMainAgentOf(accessor, sessionId);
+      const agent = await settledLiveMainCronAgentOf(accessor, sessionId);
       if (agent !== undefined) {
         const cron = agent.accessor.get(IAgentCronService);
         const removed = cron.removeTasks([jobId]);
