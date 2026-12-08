@@ -1274,6 +1274,13 @@ function sessionBelongsToRoots(session: AppSession, workspace: AppWorkspace): bo
   );
 }
 
+function invalidateAndRefreshAllSkills(): void {
+  refreshedSkillRootsByWorkspace.clear();
+  for (const workspace of workspacesStore().workspaces) {
+    refreshSkillsForRoots(workspace);
+  }
+}
+
 function refreshSkillsForRoots(workspace: AppWorkspace, previousWorkspace?: AppWorkspace): void {
   const rootsKey = skillRootsKey(workspace);
   const previousState = refreshedSkillRootsByWorkspace.get(workspace.id);
@@ -1436,6 +1443,10 @@ function createOnEventHandler(): KimiEventHandlers['onEvent'] {
       ) {
         refreshSkillsForRoots(appEvent.workspace, previous);
       }
+      return;
+    }
+    if (appEvent.type === 'skillsChanged') {
+      invalidateAndRefreshAllSkills();
       return;
     }
     if (

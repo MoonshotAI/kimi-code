@@ -141,6 +141,97 @@ it('restarts same-session and same-workspace observations after boot', async () 
   });
 });
 
+it('refreshes active skills and invalidates cached workspaces when skillsChanged arrives', async () => {
+  const appEvent = { type: 'skillsChanged' } as const;
+  vi.resetModules();
+    const { setKimiClientDeps, resetKimiClientDeps } = await import('../src/client/deps');
+    const { initClientApi, resetClientApi } = await import('../src/client/api');
+    const { sessionsStore } = await import('../src/stores/sessions');
+    const { sessionListStore } = await import('../src/stores/sessionList');
+    const { sessionViewsStore } = await import('../src/stores/sessionViews');
+    const { workspacesStore } = await import('../src/stores/workspaces');
+    const { modelsStore } = await import('../src/stores/models');
+    const { authStore } = await import('../src/stores/auth');
+    const { configStore } = await import('../src/stores/config');
+    const { warningsStore } = await import('../src/stores/warnings');
+    const groups = deferred<SessionGroupsPage>();
+    const session: AppSession = {
+      id: 's1', title: 's1', cwd: '/workspace', workspaceId: 'ws1', busy: false,
+      archived: false, model: 'model', messageCount: 1, lastPrompt: 'prompt',
+      createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:01.000Z',
+      usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0,
+        totalCostUsd: 0, contextTokens: 0, contextLimit: 0, turnCount: 0 },
+    };
+    let onEvent!: (event: typeof appEvent, meta: { sessionId: string }) => void;
+    const api = {
+      connectEvents: vi.fn((handlers: { onEvent: typeof onEvent }) => {
+        onEvent = handlers.onEvent;
+        return {
+          subscribeConversation: vi.fn(), unsubscribeConversation: vi.fn(),
+          health: () => ({ connected: true, open: true, stale: false }), close: vi.fn(),
+        };
+      }),
+      getHealth: vi.fn().mockResolvedValue({ ok: true }),
+      getWorkspaceTrust: vi.fn().mockResolvedValue({ trusted: true }),
+      getSessionWarnings: vi.fn().mockResolvedValue([]),
+      getGitStatus: vi.fn().mockResolvedValue({ branch: 'main', ahead: 0, behind: 0, entries: {}, additions: 0, deletions: 0, pullRequest: null }),
+      listModels: vi.fn().mockResolvedValue([]),
+      getSession: vi.fn().mockResolvedValue(session),
+      listSessionGroups: vi.fn().mockReturnValue(groups.promise),
+      listSkills: vi.fn().mockResolvedValue([{ name: 'before-disable' } as AppSkill]),
+      listSkillsForWorkspace: vi.fn().mockResolvedValue([{ name: 'before-disable' } as AppSkill]),
+    };
+    initClientApi(createFakeKimiWebApi(api as never));
+    setKimiClientDeps({ t: key => key });
+    cleanups.push(() => {
+      sessionsStore().setActiveSessionId(undefined);
+      sessionListStore().cancelBackgroundReads();
+      sessionViewsStore().stopSessionTimeClock();
+      resetClientApi();
+      resetKimiClientDeps();
+    });
+    sessionsStore().setSessions([session]);
+    workspacesStore().workspaces = [
+      { id: 'ws1', root: '/workspace', name: 'workspace', sessionCount: 1 },
+      { id: 'ws2', root: '/other', name: 'other', sessionCount: 0 },
+    ];
+    workspacesStore().storedActiveWorkspaceId = 'ws1';
+    vi.spyOn(authStore(), 'checkAuth').mockResolvedValue('proceed');
+    vi.spyOn(configStore(), 'refreshServerMeta').mockResolvedValue(undefined);
+    vi.spyOn(configStore(), 'loadConfig').mockResolvedValue('committed');
+    vi.spyOn(warningsStore(), 'pushOperationFailure').mockImplementation(() => {});
+    vi.spyOn(warningsStore(), 'pushConfigWarnings').mockImplementation(() => {});
+    const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    const client = useKimiWebClient();
+    modelsStore().skillsByWorkspace = { ws2: [{ name: 'cached-other' } as AppSkill] };
+    modelsStore().skillsFetchedByWorkspace = { ws2: true };
+
+    const boot = client.load();
+    groups.resolve({
+      groups: [{ workspaceId: 'ws1', total: 1, sessions: [session] }],
+      hasMore: false, nextPageToken: null, total: 1,
+    });
+    await boot;
+    await vi.waitFor(() => {
+      expect(client.skills.value.map(skill => skill.name)).toEqual(['before-disable']);
+      expect(modelsStore().skillsByWorkspace.ws1?.map(skill => skill.name)).toEqual(['before-disable']);
+    });
+    const sessionCallsBefore = api.listSkills.mock.calls.length;
+    const workspaceCallsBefore = api.listSkillsForWorkspace.mock.calls.length;
+    api.listSkills.mockResolvedValue([{ name: 'after-change' } as AppSkill]);
+    api.listSkillsForWorkspace.mockResolvedValue([{ name: 'after-change' } as AppSkill]);
+
+    onEvent(appEvent, { sessionId: '' });
+
+    await vi.waitFor(() => {
+      expect(client.skills.value.map(skill => skill.name)).toEqual(['after-change']);
+      expect(modelsStore().skillsByWorkspace.ws1?.map(skill => skill.name)).toEqual(['after-change']);
+    });
+    expect(api.listSkills).toHaveBeenCalledTimes(sessionCallsBefore + 1);
+    expect(api.listSkillsForWorkspace).toHaveBeenCalledTimes(workspaceCallsBefore + 1);
+  expect(modelsStore().skillsFetchedByWorkspace.ws2).toBeUndefined();
+});
+
 it('loads workspace skills only for a current trusted workspace', async () => {
   vi.resetModules();
   const { setKimiClientDeps, resetKimiClientDeps } = await import('../src/client/deps');

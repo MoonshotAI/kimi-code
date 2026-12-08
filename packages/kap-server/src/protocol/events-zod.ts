@@ -38,7 +38,7 @@ export const configGlobalEventSchema = z.object({
 
 export const invalidatedGlobalEventSchema = z.object({
   type: z.literal('invalidated'),
-  kind: z.enum(['models', 'plugins']),
+  kind: z.enum(['models', 'plugins', 'skills']),
   ...eventCreatedAt,
 });
 

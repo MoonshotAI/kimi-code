@@ -512,6 +512,12 @@ async function localityFixture(options: LocalityOptions = {}): Promise<LocalityF
       },
       builtinAgentProfiles: { getDefault: () => ({ renderSystemPrompt: () => 'default profile' }) },
       builtinSkills: { _serviceBrand: undefined, id: 'builtin', priority: 0, load: async () => ({ skills: [] }) },
+      events: {
+        _serviceBrand: undefined,
+        onDidPublish: () => ({ dispose: () => {} }),
+        publish: () => {},
+        subscribe: () => ({ dispose: () => {} }),
+      },
       userSkills,
       telemetry: noopTelemetryService,
       docs: undefined,

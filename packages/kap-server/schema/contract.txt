@@ -4610,7 +4610,7 @@ ws server message session_event<event.host.changed>.hosts[]: object
 ws server message session_event<event.host.changed>.type: const "event.host.changed"
 ws server message session_event<event.host.changed>: object
 ws server message session_event<invalidated>.event_created_at: string
-ws server message session_event<invalidated>.kind: enum "models"|"plugins"
+ws server message session_event<invalidated>.kind: enum "models"|"plugins"|"skills"
 ws server message session_event<invalidated>.type: const "invalidated"
 ws server message session_event<invalidated>: object
 ws server message session_event<session>.change: enum "archived"|"created"|"deleted"|"restored"|"updated"

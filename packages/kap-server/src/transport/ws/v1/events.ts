@@ -40,7 +40,7 @@ export interface ConfigGlobalEvent {
 
 export interface InvalidatedGlobalEvent {
   readonly type: 'invalidated';
-  readonly kind: 'models' | 'plugins';
+  readonly kind: 'models' | 'plugins' | 'skills';
 }
 
 export interface ModelCatalogRefreshChange {

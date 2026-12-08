@@ -780,6 +780,10 @@ export class SessionEventBroadcaster {
       this.enqueueGlobal(event.type, () => ({ type: 'invalidated', kind: 'plugins' }));
       return;
     }
+    if (event.type === 'event.skills.changed') {
+      this.enqueueGlobal(event.type, () => ({ type: 'invalidated', kind: 'skills' }));
+      return;
+    }
     if (event.type === 'event.capability.changed') {
       const payload = capabilityChangedPayload(corePayload);
       if (payload === undefined) return;

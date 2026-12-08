@@ -25,7 +25,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { type RunningServer, startServer } from '../src/start';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
-import { authHeaders } from './helpers/auth';
+import { authHeaders, bearerToken } from './helpers/auth';
 
 interface Envelope<T> {
   code: number;
@@ -665,6 +665,41 @@ describe('server-v2 /api/v1 skills', () => {
           }
         });
       } finally {
+        await config.set(SKILLS_SECTION, undefined);
+      }
+    });
+
+    it('broadcasts invalidated: skills over WS when skills.config or skill files change', async () => {
+      const workspaceDir = await makeWorkspaceDir();
+      await seedProjectSkill(workspaceDir, 'e2e-ws-skill');
+      await registerWorkspace(workspaceDir);
+      const sid = await createSession(workspaceDir);
+      await createMainAgent(sid);
+      const config = server!.core.accessor.get(IConfigService);
+      const ws = new WebSocket(`${base.replace('http', 'ws')}/api/v1/ws`, [
+        `kimi-code.bearer.${bearerToken(server!)}`,
+      ]);
+      const invalidatedKinds: string[] = [];
+      ws.addEventListener('message', (event) => {
+        const frame = JSON.parse(String(event.data)) as { type?: string; kind?: string };
+        if (frame.type === 'invalidated' && frame.kind !== undefined) invalidatedKinds.push(frame.kind);
+      });
+      try {
+        await new Promise<void>((resolve, reject) => {
+          ws.addEventListener('open', () => resolve(), { once: true });
+          ws.addEventListener('error', () => reject(new Error('ws error')), { once: true });
+        });
+
+        await config.set(SKILLS_SECTION, {
+          config: [{ name: 'e2e-ws-skill', enabled: false }],
+        });
+        await vi.waitFor(() => expect(invalidatedKinds).toContain('skills'));
+
+        invalidatedKinds.length = 0;
+        await seedProjectSkill(workspaceDir, 'e2e-ws-added');
+        await vi.waitFor(() => expect(invalidatedKinds).toContain('skills'));
+      } finally {
+        ws.close();
         await config.set(SKILLS_SECTION, undefined);
       }
     });

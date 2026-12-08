@@ -1013,7 +1013,7 @@ type WireConfigEvent = WireEventBase<'config'> & {
 };
 
 type WireInvalidatedEvent = WireEventBase<'invalidated'> & {
-  kind: 'models' | 'plugins';
+  kind: 'models' | 'plugins' | 'skills';
 };
 
 type WireCapabilityChangedEvent = WireEventBase<'event.capability.changed'> & {
