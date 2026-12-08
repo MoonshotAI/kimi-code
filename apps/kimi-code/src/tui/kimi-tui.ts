@@ -1175,6 +1175,7 @@ export class KimiTUI {
     void this.showTmuxKeyboardWarningIfNeeded();
     void this.migrateLegacySurveySetting();
     void this.showConfigWarningsIfAny();
+    this.showStatus('Type /help to see all commands and shortcuts.', 'warning');
     if (this.state.startupState === 'picker') {
       await this.bootstrapFromPicker();
       void this.tuiModePrompt.run();
