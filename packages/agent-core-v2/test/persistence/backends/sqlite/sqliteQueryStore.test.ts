@@ -87,7 +87,7 @@ describe('SqliteQueryStore', () => {
   }
 
   function openPeer(): DatabaseSync {
-    return new DatabaseSync(join(homeDir, 'cache', SESSION_INDEX_STORE_FILE), { timeout: 1000 });
+    return new DatabaseSync(join(homeDir, 'database', SESSION_INDEX_STORE_FILE), { timeout: 1000 });
   }
 
   it('put/get/delete round-trip for session summaries and generic documents', async () => {
@@ -241,6 +241,8 @@ describe('SqliteQueryStore', () => {
     await fsp.mkdir(join(legacyDir, 'shard-01'), { recursive: true });
     await fsp.writeFile(join(legacyDir, 'shard-01', 'marker'), 'derived');
     await fsp.writeFile(join(homeDir, 'cache', 'query-store.sqlite'), 'legacy-sqlite');
+    const legacyIndexFile = join(homeDir, 'cache', 'session-index-v1.sqlite');
+    await fsp.writeFile(legacyIndexFile, 'legacy-cache-index');
 
     await store.setCheckpoint('projection', { seq: 1 });
     expect(await store.getCheckpoint('projection')).toEqual({ seq: 1 });
@@ -265,6 +267,9 @@ describe('SqliteQueryStore', () => {
     }
     expect(await fsp.readFile(join(legacyDir, 'shard-01', 'marker'), 'utf8')).toBe('derived');
     expect(await fsp.readFile(join(homeDir, 'cache', 'query-store.sqlite'), 'utf8')).toBe('legacy-sqlite');
+    expect(await fsp.readFile(legacyIndexFile, 'utf8')).toBe('legacy-cache-index');
+    await expect(fsp.access(`${legacyIndexFile}-wal`)).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(fsp.access(`${legacyIndexFile}-shm`)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   it('sees cross-process writes and rejects stale checkpoints after a peer rebuild', async () => {
@@ -315,7 +320,7 @@ describe('SqliteQueryStore', () => {
 
       await store.setCheckpoint('projection', { seq: 1 });
       const staleEpoch = store.storeEpoch();
-      const file = join(homeDir, 'cache', SESSION_INDEX_STORE_FILE);
+      const file = join(homeDir, 'database', SESSION_INDEX_STORE_FILE);
       const resetScript = join(homeDir, 'reset-store.mjs');
       await fsp.writeFile(
         resetScript,
@@ -350,13 +355,13 @@ setTimeout(() => { db.exec('COMMIT'); db.close(); }, 50);
     disposeHost = undefined;
     await drainQueryStoreDisposals();
 
-    const file = join(homeDir, 'cache', SESSION_INDEX_STORE_FILE);
+    const file = join(homeDir, 'database', SESSION_INDEX_STORE_FILE);
     await fsp.writeFile(file, 'not a sqlite database');
     const second = build();
     await expect(second.get(SESSION_COLLECTION, 'a')).rejects.toThrow();
     await second.put(SESSION_COLLECTION, 'c', session('c'));
     expect(await second.get(SESSION_COLLECTION, 'c')).toMatchObject({ id: 'c' });
-    const artifacts = await fsp.readdir(join(homeDir, 'cache'));
+    const artifacts = await fsp.readdir(join(homeDir, 'database'));
     expect(artifacts.some((name) => name.startsWith(`${SESSION_INDEX_STORE_FILE}.corrupt-`))).toBe(true);
   });
 
@@ -405,7 +410,7 @@ setTimeout(() => { db.exec('COMMIT'); db.close(); }, 50);
     injected = undefined;
     await store.put(SESSION_COLLECTION, 'b', session('b'));
     expect(await store.count(SESSION_COLLECTION)).toBe(2);
-    const artifacts = await fsp.readdir(join(homeDir, 'cache'));
+    const artifacts = await fsp.readdir(join(homeDir, 'database'));
     expect(artifacts.some((name) => name.includes('.corrupt-'))).toBe(false);
   });
 

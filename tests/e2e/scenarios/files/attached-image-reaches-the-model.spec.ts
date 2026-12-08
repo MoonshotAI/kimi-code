@@ -18,7 +18,7 @@ function pictureAt(model: FakeModel, url: string): string {
 scenario(
   'sends an image the user attaches with the file picker to the model, and still sends the image itself after a restart',
   {
-    except: { tui: 'The terminal UI has no file picker: it attaches only an image pasted from the clipboard, which the E2E does not drive.' },
+    except: { tui: 'The terminal UI has no file picker: it attaches only an image pasted from the clipboard, which pasted-image-reaches-the-model covers.' },
     workspace: { 'shots/dot.png': DOT },
     provider: { capabilities: ['image_in'] },
   },

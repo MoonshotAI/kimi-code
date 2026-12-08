@@ -1,5 +1,6 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { resolve as resolveHostPath } from 'node:path';
 import { join, normalize } from 'pathe';
 
 import { say } from '@moonshot-ai/testkit/model';
@@ -49,6 +50,7 @@ import type { ExecutableTool, ToolExecution, ToolResult, ToolSource } from '#/to
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
 
 import { deferredAgentIdentityStub } from '../../app/agentIdentity/stubs';
+import { hostPathClass } from '../../mcpCore/stubs';
 import {
   InMemoryWireRecordPersistence,
   agentService,
@@ -361,7 +363,7 @@ describe('AgentProfileService.bind', () => {
   });
 
   it('binds an environment disclosure snapshot with only the session cwd', async () => {
-    ctx = createTestAgent(hostEnvironmentServices(homeDir));
+    ctx = createTestAgent(hostEnvironmentServices(homeDir, hostPathClass));
     const svc = ctx.get(IAgentLoopService);
 
     await ctx.get(IAgentLoopService).bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
@@ -1612,7 +1614,7 @@ describe('agentsMdReminder seeding', () => {
   ): IAgentLoopService {
     ctx = createTestAgent(
       { cwd: workDir },
-      hostEnvironmentServices(homeDir),
+      hostEnvironmentServices(homeDir, hostPathClass),
       agentService(IAgentAgentsMdReminderService, {
         _serviceBrand: undefined,
         seedInjected,
@@ -1629,7 +1631,7 @@ describe('agentsMdReminder seeding', () => {
     seedInjected.mockClear();
     await ctx.get(IAgentLoopService).bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
 
-    expect(seedInjected).toHaveBeenCalledWith([normalize(join(workDir, 'AGENTS.md'))], workDir);
+    expect(seedInjected).toHaveBeenCalledWith([normalize(join(workDir, 'AGENTS.md'))], resolveHostPath(workDir));
     expect(profile.data().agentsMdPaths).toEqual([normalize(join(workDir, 'AGENTS.md'))]);
   });
 

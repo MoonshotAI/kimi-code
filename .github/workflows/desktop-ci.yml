@@ -2,6 +2,16 @@ name: desktop-ci
 
 on:
   workflow_dispatch:
+    inputs:
+      tests:
+        description: Test files or directories to run, separated by spaces. Empty runs the whole suite.
+        type: string
+        default: ''
+      shards:
+        description: Windows runners that split the whole suite. Ignored when tests are given.
+        type: choice
+        options: ['1', '2', '4', '6', '8']
+        default: '6'
   pull_request:
     paths:
       - '.github/workflows/desktop-ci.yml'
@@ -18,6 +28,7 @@ concurrency:
 
 jobs:
   windows:
+    if: github.event_name == 'pull_request'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v6
@@ -32,14 +43,19 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter kimi-code-app run build:native:screenshot
       - run: pnpm --filter kimi-code-app exec electron tests/main/fixtures/screenshot-windows-native.cjs
-      # PR 上只跑 Windows 专项用例；手动 dispatch 跑全量。Windows runner 更慢，
-      # 默认 5s 的测试超时容易抖动，放宽到 30s。
-      - if: github.event_name == 'pull_request'
-        run: >-
+      # PR 上只跑 Windows 专项用例。Windows runner 更慢，默认 5s 的测试超时容易抖动，放宽到 30s。
+      - run: >-
           pnpm test apps/desktop/tests/main/screenshot apps/desktop/tests/main/app/lifecycle.test.ts
           apps/desktop/tests/main/window/main-window.test.ts apps/desktop/tests/main/shell/shortcuts.test.ts
           apps/desktop/tests/main/release/preview-release.test.ts apps/desktop/tests/renderer/screenshot
           apps/desktop/tests/main/server/embedded-server.test.ts apps/desktop/tests/main/server/windows-bash-runtime.test.ts
           apps/desktop/tests/main/terminal/manager.test.ts --testTimeout=30000
-      - if: github.event_name == 'workflow_dispatch'
-        run: pnpm test --testTimeout=30000
+
+  # 手动触发：在 Windows 上跑单测，不填 tests 时按 shards 分片跑全量，填了就只跑这些文件。E2E 的每晚运行也调用同一个工作流。
+  windows-suite:
+    name: Windows unit tests
+    if: github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/windows-unit-tests.yml
+    with:
+      tests: ${{ inputs.tests }}
+      shards: ${{ inputs.shards }}

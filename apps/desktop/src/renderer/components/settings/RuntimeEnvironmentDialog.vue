@@ -1,169 +1,297 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Dialog, Input } from '@moonshot-ai/app-ui';
-import type { RuntimeEnvironmentKey, RuntimeEnvironmentOverrides } from '../../../shared/runtime-environment';
-import { runtimeEnvironmentBridge } from '../../lib/runtimeEnvironment';
+import { Badge, Button, Dialog } from '@moonshot-ai/app-ui';
+import {
+  formatRuntimeEnvironmentOverrides,
+  parseDraftOverridesPreview,
+  RUNTIME_ENVIRONMENT_KEYS,
+  useRuntimeEnvironment,
+  type RuntimeEnvironmentOverrides,
+  type RuntimeEnvironmentSaveResult,
+} from '../../composables/useRuntimeEnvironment';
 
 const props = defineProps<{
-  overrides: RuntimeEnvironmentOverrides;
+  open: boolean;
 }>();
 
 const emit = defineEmits<{
-  close: [];
+  'update:open': [value: boolean];
 }>();
 
 const { t } = useI18n();
-const draft = ref<RuntimeEnvironmentOverrides>({ ...props.overrides });
-const busy = ref(false);
-const invalidField = ref<RuntimeEnvironmentKey | null>(null);
-const generalError = ref('');
-const homeInput = ref<InstanceType<typeof Input> | null>(null);
+const runtimeEnv = useRuntimeEnvironment();
 
-const fields: Array<{ key: RuntimeEnvironmentKey; labelKey: string; inputMode: 'text' | 'url' }> = [
-  { key: 'KIMI_CODE_HOME', labelKey: 'settings.runtimeEnvironmentHome', inputMode: 'text' },
-  { key: 'KIMI_CODE_OAUTH_HOST', labelKey: 'settings.runtimeEnvironmentOauthHost', inputMode: 'url' },
-  { key: 'KIMI_CODE_BASE_URL', labelKey: 'settings.runtimeEnvironmentBaseUrl', inputMode: 'url' },
-  { key: 'KIMI_CODE_REMOTE_CONTROL_RELAY_URL', labelKey: 'settings.runtimeEnvironmentRelayUrl', inputMode: 'url' },
-];
+const jsonText = ref('');
+const errorMessage = ref<string | null>(null);
+const savingAction = ref<'enable' | 'prod' | null>(null);
+const editorEl = ref<HTMLTextAreaElement | null>(null);
 
-watch(draft, () => {
-  invalidField.value = null;
-  generalError.value = '';
-}, { deep: true });
-
-function close(): void {
-  if (!busy.value) emit('close');
+async function initializeFromState(): Promise<void> {
+  errorMessage.value = null;
+  await runtimeEnv.refreshState();
+  if (runtimeEnv.rawJsonOnError.value !== null) {
+    jsonText.value = runtimeEnv.rawJsonOnError.value;
+    if (runtimeEnv.loadError.value !== null) {
+      errorMessage.value = t('settings.runtimeEnvironmentLoadFailed', { error: runtimeEnv.loadError.value });
+    }
+    return;
+  }
+  jsonText.value = formatRuntimeEnvironmentOverrides(runtimeEnv.overrides.value);
 }
 
-function failure(result: { status: string; field?: RuntimeEnvironmentKey; error?: string }, reset: boolean): void {
-  busy.value = false;
-  if (result.status === 'cancelled') return;
-  if (result.status === 'invalid' && result.field !== undefined) {
-    invalidField.value = result.field;
-  } else if (result.status === 'unavailable') {
-    generalError.value = t('settings.runtimeEnvironmentUnavailable');
-  } else {
-    generalError.value = result.error ?? t(reset ? 'settings.runtimeEnvironmentResetFailed' : 'settings.runtimeEnvironmentSaveFailed');
+watch(
+  () => props.open,
+  (isOpen) => {
+    if (!isOpen) return;
+    void initializeFromState();
+  },
+  { immediate: true },
+);
+
+watch(jsonText, () => {
+  errorMessage.value = null;
+});
+
+function sameOverrides(
+  left: RuntimeEnvironmentOverrides | null,
+  right: RuntimeEnvironmentOverrides,
+): boolean {
+  if (left === null) return false;
+  return RUNTIME_ENVIRONMENT_KEYS.every((key) => left[key] === right[key]);
+}
+
+const hasDraftChanges = computed(() => {
+  if (!runtimeEnv.appliedEnabled.value) return true;
+  if (runtimeEnv.loadError.value !== null) return true;
+  const draftOverrides = parseDraftOverridesPreview(jsonText.value);
+  return !sameOverrides(draftOverrides, runtimeEnv.overrides.value);
+});
+
+const submitDisabled = computed(
+  () => runtimeEnv.busy.value || jsonText.value.trim() === '' || !hasDraftChanges.value,
+);
+
+function formatFailure(result: RuntimeEnvironmentSaveResult): string {
+  if (result.status === 'unavailable') {
+    return t('settings.runtimeEnvironmentUnavailable');
+  }
+  if (result.status === 'error') {
+    return t('settings.runtimeEnvironmentSaveFailed', { error: result.error });
+  }
+  if (result.status !== 'invalid') return '';
+  const field = result.field ?? '';
+  switch (result.code) {
+    case 'invalid-json':
+      return t('settings.runtimeEnvironmentErrInvalidJson', { detail: result.message });
+    case 'invalid-shape':
+      return t('settings.runtimeEnvironmentErrInvalidShape');
+    case 'empty-overrides':
+      return t('settings.runtimeEnvironmentErrEmpty');
+    case 'unknown-key':
+      return t('settings.runtimeEnvironmentErrUnknownKey', { field });
+    case 'invalid-home':
+      return t('settings.runtimeEnvironmentErrInvalidHome');
+    case 'invalid-url':
+      return t('settings.runtimeEnvironmentErrInvalidUrl', { field });
   }
 }
 
-async function onSave(): Promise<void> {
-  const bridge = runtimeEnvironmentBridge();
-  if (busy.value || bridge?.saveRuntimeEnvironmentOverrides === undefined) return;
-  busy.value = true;
-  invalidField.value = null;
-  generalError.value = '';
+async function runSaveAction(
+  action: 'enable' | 'prod',
+  task: () => Promise<RuntimeEnvironmentSaveResult>,
+): Promise<void> {
+  errorMessage.value = null;
+  savingAction.value = action;
   try {
-    const result = await bridge.saveRuntimeEnvironmentOverrides({ ...draft.value });
-    if (result.status !== 'relaunching') failure(result, false);
-  } catch (error) {
-    failure({ status: 'error', error: error instanceof Error ? error.message : String(error) }, false);
+    const result = await task();
+    if (result.status === 'relaunching' || result.status === 'saved') {
+      emit('update:open', false);
+      return;
+    }
+    if (result.status === 'cancelled') return;
+    errorMessage.value = formatFailure(result);
+  } finally {
+    savingAction.value = null;
   }
 }
 
-async function onReset(): Promise<void> {
-  const bridge = runtimeEnvironmentBridge();
-  if (busy.value || bridge?.resetRuntimeEnvironmentOverrides === undefined) return;
-  busy.value = true;
-  invalidField.value = null;
-  generalError.value = '';
-  try {
-    const result = await bridge.resetRuntimeEnvironmentOverrides();
-    if (result.status !== 'relaunching') failure(result, true);
-  } catch (error) {
-    failure({ status: 'error', error: error instanceof Error ? error.message : String(error) }, true);
+async function onEnableOrSave(): Promise<void> {
+  if (submitDisabled.value) return;
+  await runSaveAction('enable', () => runtimeEnv.save(true, jsonText.value));
+}
+
+function onEditorKeydown(event: KeyboardEvent): void {
+  if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+    event.preventDefault();
+    void onEnableOrSave();
   }
+}
+
+async function onSwitchToProduction(): Promise<void> {
+  if (runtimeEnv.busy.value) return;
+  await runSaveAction('prod', () => runtimeEnv.switchToProduction(jsonText.value));
 }
 </script>
 
 <template>
   <Dialog
-    :open="true"
-    :title="t('settings.runtimeEnvironmentTitle')"
-    :description="t('settings.runtimeEnvironmentDescription')"
-    :close-on-overlay="false"
-    :initial-focus="() => homeInput?.el ?? null"
-    size="md"
-    @close="close"
+    :open="open"
+    :aria-label="t('settings.runtimeEnvironmentTitle')"
+    :close-on-esc="!runtimeEnv.busy.value"
+    :close-on-overlay="!runtimeEnv.busy.value"
+    :initial-focus="() => editorEl"
+    panel-class="re-dialog"
+    :panel-style="{ width: 'min(520px, 100%)' }"
+    @update:open="emit('update:open', $event)"
   >
-    <form class="runtime-environment-form" method="post" @submit.prevent="onSave">
-      <div class="runtime-environment-fields">
-        <div v-for="field in fields" :key="field.key" class="runtime-environment-field">
-          <label :for="`runtime-environment-${field.key}`">
-            {{ t(field.labelKey) }}<span v-if="field.key !== 'KIMI_CODE_HOME'" class="runtime-environment-required" aria-hidden="true">*</span>
-          </label>
-          <Input
-            :id="`runtime-environment-${field.key}`"
-            :ref="field.key === 'KIMI_CODE_HOME' ? 'homeInput' : undefined"
-            v-model="draft[field.key]"
-            :name="field.key"
-            type="text"
-            :inputmode="field.inputMode"
-            autocomplete="off"
-            autocorrect="off"
-            autocapitalize="off"
-            spellcheck="false"
-            :required="field.key !== 'KIMI_CODE_HOME'"
-            :disabled="busy"
-            :error="invalidField === field.key"
-            :aria-invalid="invalidField === field.key"
-            :aria-errormessage="invalidField === field.key ? `runtime-environment-error-${field.key}` : undefined"
-          />
-          <span
-            v-if="invalidField === field.key"
-            :id="`runtime-environment-error-${field.key}`"
-            class="runtime-environment-error"
-            role="alert"
-          >
-            {{ t(field.key === 'KIMI_CODE_HOME' ? 'settings.runtimeEnvironmentInvalidHome' : 'settings.runtimeEnvironmentInvalidUrl') }}
-          </span>
-        </div>
+    <template #head>
+      <div class="re-head">
+        <span class="re-title">{{ t('settings.runtimeEnvironmentTitle') }}</span>
+        <Badge v-if="runtimeEnv.appliedEnabled.value" variant="warning" size="sm" dot>
+          {{ t('settings.runtimeEnvironmentActiveBadge') }}
+        </Badge>
       </div>
-      <p v-if="generalError" class="runtime-environment-error" role="alert">{{ generalError }}</p>
-      <div class="runtime-environment-actions">
-        <Button variant="secondary" type="button" :disabled="busy" @click="onReset">
-          {{ t('settings.runtimeEnvironmentReset') }}
+    </template>
+
+    <div class="re-body">
+      <div class="re-well" :class="{ 'has-error': errorMessage !== null, 'is-disabled': runtimeEnv.busy.value }">
+        <textarea
+          ref="editorEl"
+          v-model="jsonText"
+          class="re-textarea"
+          rows="7"
+          :placeholder="t('settings.runtimeEnvironmentPlaceholder')"
+          :disabled="runtimeEnv.busy.value"
+          spellcheck="false"
+          autocapitalize="off"
+          autocomplete="off"
+          autocorrect="off"
+          @keydown="onEditorKeydown"
+        />
+      </div>
+
+      <p v-if="errorMessage !== null" class="re-error" role="alert">
+        {{ errorMessage }}
+      </p>
+    </div>
+
+    <template #foot>
+      <div class="re-foot">
+        <Button
+          v-if="runtimeEnv.appliedEnabled.value"
+          variant="secondary"
+          size="sm"
+          type="button"
+          :loading="savingAction === 'prod' && runtimeEnv.busy.value"
+          :disabled="runtimeEnv.busy.value"
+          @click="onSwitchToProduction"
+        >
+          {{ t('settings.runtimeEnvironmentSwitchToProd') }}
         </Button>
-        <Button variant="primary" type="submit" :loading="busy" :disabled="busy">
-          {{ t('settings.runtimeEnvironmentSave') }}
+        <Button
+          class="re-submit"
+          variant="primary"
+          size="sm"
+          type="button"
+          :loading="savingAction === 'enable' && runtimeEnv.busy.value"
+          :disabled="submitDisabled"
+          @click="onEnableOrSave"
+        >
+          {{
+            runtimeEnv.appliedEnabled.value
+              ? t('settings.runtimeEnvironmentSave')
+              : t('settings.runtimeEnvironmentEnable')
+          }}
         </Button>
       </div>
-    </form>
+    </template>
   </Dialog>
 </template>
 
 <style scoped>
-.runtime-environment-form,
-.runtime-environment-fields {
-  display: grid;
-  gap: var(--space-4);
+:global(.re-dialog .ui-dialog__body) {
+  padding-bottom: 2px;
 }
-.runtime-environment-field {
-  display: grid;
+
+.re-head {
+  display: flex;
+   flex: 1;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.re-title {
+  font-size: var(--text-lg);
+  font-weight: 500;
+  color: var(--color-text);
+  line-height: var(--leading-tight);
+}
+
+.re-body {
+  display: flex;
+  flex-direction: column;
   gap: var(--space-2);
 }
-.runtime-environment-field label {
-  color: var(--color-text-strong);
+
+.re-well {
+  border-radius: var(--radius-lg);
+  background: var(--color-well);
+  border: var(--p-hairline) solid var(--color-subtle);
+  overflow: hidden;
+  transition: border-color var(--duration-base) var(--ease-out),
+    background var(--duration-base) var(--ease-out);
+}
+.re-well:focus-within {
+  border-color: var(--color-line-strong);
+}
+.re-well.has-error {
+  border-color: var(--color-danger);
+}
+.re-well.is-disabled {
+  opacity: 0.6;
+}
+
+.re-textarea {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  min-height: 152px;
+  padding: 13px 15px;
+  border: none;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: var(--color-text);
+  font: 12px / 1.65 var(--font-mono);
+  tab-size: 2;
+  white-space: pre;
+  overflow: auto;
+}
+.re-textarea::placeholder {
   font-family: var(--font-ui);
   font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
+  color: var(--color-text-faint);
 }
-.runtime-environment-required {
-  margin-inline-start: 2px;
-  color: var(--color-danger);
+.re-textarea:disabled {
+  cursor: not-allowed;
 }
-.runtime-environment-error {
+
+.re-error {
   margin: 0;
   color: var(--color-danger);
-  font-family: var(--font-ui);
-  font-size: var(--text-xs);
-  line-height: var(--leading-normal);
+  font: var(--text-xs) / var(--leading-normal) var(--font-ui);
 }
-.runtime-environment-actions {
+
+.re-foot {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
+  width: 100%;
+  gap: var(--space-2);
+}
+
+.re-submit {
+  margin-inline-start: auto;
 }
 </style>

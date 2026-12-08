@@ -4,10 +4,10 @@ import { basename, join } from 'node:path';
 import { kimiCliCommand, repoPath, TIMEOUTS, until, type TestHome } from '@moonshot-ai/testkit/fixtures';
 import { chromium, test, type BrowserContext, type Page } from '@playwright/test';
 
-import { StartupFailure, type Diagnostic, type FeedbackOptions, type KimiAccount, type ReopenState, type SurfaceDriver, type SurfaceLaunch, type WindowSize } from '../support/verbs';
+import { StartupFailure, type Diagnostic, type KimiAccount, type ReopenState, type SurfaceDriver, type SurfaceLaunch, type WindowSize } from '../support/verbs';
 import { productEnv } from './environment';
 import { offlineStubs } from './offline';
-import { OFFLINE_NAMES, PageDriver, reasonOf, WELCOME_DIALOG } from './page-driver';
+import { OFFLINE_NAMES, PageDriver, reasonOf } from './page-driver';
 import { TerminalProcess } from './terminal-process';
 import { dynamicPorts, workerWebPorts, type PortRange } from './web-port';
 
@@ -25,6 +25,7 @@ interface WebLaunch {
   readonly port: string;
   readonly launch: number;
   readonly lastPrompt: string | undefined;
+  readonly workspaceTrust: SurfaceLaunch['workspaceTrust'];
 }
 
 interface ServerAddress {
@@ -32,13 +33,13 @@ interface ServerAddress {
   readonly port: string;
 }
 
-function startServerProcess(home: TestHome, account: KimiAccount | undefined, port: string): Promise<TerminalProcess> {
+function startServerProcess(home: TestHome, account: KimiAccount | undefined, port: string, workspaceTrust: SurfaceLaunch['workspaceTrust']): Promise<TerminalProcess> {
   return TerminalProcess.start({
     label: 'kimi web',
     command: kimiCliCommand(),
     args: ['web', '--port', port, '--no-open'],
     cwd: home.workspace,
-    env: productEnv(home, account, { FORCE_COLOR: '0' }),
+    env: productEnv(home, account, { FORCE_COLOR: '0', ...(workspaceTrust === undefined ? {} : { KIMI_CODE_TRUST_WORKSPACE: undefined }) }),
     logDir: home.root,
     fetchStubs: offlineStubs(),
     ...SERVER_TERMINAL,
@@ -61,11 +62,12 @@ class WebDriver extends PageDriver {
   private readonly port: string;
   private readonly reopening: boolean;
   private readonly lastPrompt: string | undefined;
+  private readonly workspaceTrust: SurfaceLaunch['workspaceTrust'];
   private open = true;
   private size: WindowSize;
 
-  constructor(server: TerminalProcess, context: BrowserContext, { size, home, account, port, launch, lastPrompt }: WebLaunch) {
-    super(context, home.root, 'web', launch);
+  constructor(server: TerminalProcess, context: BrowserContext, { size, home, account, port, launch, lastPrompt, workspaceTrust }: WebLaunch) {
+    super(context, home.root, 'web', launch, account);
     this.size = size;
     this.server = server;
     this.home = home;
@@ -73,6 +75,7 @@ class WebDriver extends PageDriver {
     this.port = port;
     this.reopening = launch > 1;
     this.lastPrompt = lastPrompt;
+    this.workspaceTrust = workspaceTrust;
   }
 
   async stopServer(): Promise<void> {
@@ -90,7 +93,7 @@ class WebDriver extends PageDriver {
     if (!this.stopped) throw new Error(`startServer() found kimi web still running on port ${this.port}; stop it first with stopServer().\n${this.describe()}`);
     const reconnected = this.watchReconnect();
     this.stoppedServers.push(this.server);
-    this.server = await startServerProcess(this.home, this.account, this.port);
+    this.server = await startServerProcess(this.home, this.account, this.port, this.workspaceTrust);
     this.stopped = false;
     const { port } = await addressOf(this.server);
     if (port !== this.port) {
@@ -111,13 +114,6 @@ class WebDriver extends PageDriver {
     return this.sendUnanswered(text);
   }
 
-  signIn(): Promise<void> {
-    return this.signInThroughTab();
-  }
-
-  sendFeedback(text: string, options: FeedbackOptions = {}): Promise<void> {
-    return this.submitFeedback(text, options);
-  }
 
   reopenState(): ReopenState {
     this.assertKeepablePort('restart() would reopen the web UI');
@@ -233,13 +229,28 @@ class WebDriver extends PageDriver {
       await this.awaitResumed(this.lastPrompt);
       return;
     }
-    const welcome = page.getByRole('dialog', { name: WELCOME_DIALOG });
-    await welcome.waitFor({ state: 'visible', timeout: TIMEOUTS.server });
-    await welcome.getByRole('button', { name: 'Skip', exact: true }).click({ timeout: TIMEOUTS.wait });
-    await welcome.waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
+    if (await this.keepWelcomeForSignIn(page, () => this.finishStartup(page))) return;
+    await this.skipWelcome(page);
+    await this.finishStartup(page);
+  }
+
+  protected openedInBrowser(): readonly string[] {
+    return this.context.pages().map((page) => page.url());
+  }
+
+  protected visitSignInPage(): Promise<void> {
+    return Promise.resolve();
+  }
+
+  protected async leaveSignInPage(url: string): Promise<void> {
+    for (const page of this.context.pages()) if (page.url() === url) await page.close();
+  }
+
+  private async finishStartup(page: Page): Promise<void> {
     await page.getByRole('status', { name: 'Connecting…' }).first().waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
     await this.addProject(page);
     await page.getByRole('button', { name: basename(this.home.workspace), exact: true }).waitFor({ state: 'visible', timeout: TIMEOUTS.server });
+    if (this.workspaceTrust === 'trust') await this.trustWorkspace(page);
     await page.getByRole('combobox', { name: 'Message input' }).waitFor({ state: 'visible', timeout: TIMEOUTS.server });
   }
 
@@ -273,12 +284,12 @@ function launchPort(reopen: SurfaceLaunch['reopen'], ownPorts: PortRange): strin
   return String(ownPorts.low + ((Number(previous) - ownPorts.low + 1) % count));
 }
 
-export async function startWeb({ home, reopen, kimiAccount }: SurfaceLaunch): Promise<SurfaceDriver<'web'>> {
+export async function startWeb({ home, reopen, workspaceTrust, kimiAccount }: SurfaceLaunch): Promise<SurfaceDriver<'web'>> {
   const assets = repoPath('apps', 'kimi-code', 'web-dist', 'index.html');
   if (!existsSync(assets)) throw new Error(`${assets} does not exist; build the web assets first with "pnpm sync:web".`);
   const ownPorts = workerWebPorts(test.info().parallelIndex);
   const wanted = reopen === undefined ? undefined : launchPort(reopen, ownPorts);
-  const server = await startServerProcess(home, kimiAccount, wanted ?? String(ownPorts.low));
+  const server = await startServerProcess(home, kimiAccount, wanted ?? String(ownPorts.low), workspaceTrust);
   let context: BrowserContext | undefined;
   let driver: WebDriver | undefined;
   try {
@@ -303,7 +314,7 @@ export async function startWeb({ home, reopen, kimiAccount }: SurfaceLaunch): Pr
       locale: 'en-US',
       viewport: VIEWPORTS[size],
     });
-    driver = new WebDriver(server, context, { size, home, account: kimiAccount, port, launch: reopen?.launch ?? 1, lastPrompt: reopen?.lastPrompt });
+    driver = new WebDriver(server, context, { size, home, account: kimiAccount, port, launch: reopen?.launch ?? 1, lastPrompt: reopen?.lastPrompt, workspaceTrust });
     await driver.ready(address);
     return driver;
   } catch (error) {

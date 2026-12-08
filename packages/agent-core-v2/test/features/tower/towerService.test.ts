@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 
-import { deferred } from '@moonshot-ai/testkit/fixtures';
+import { deferred, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { say } from '@moonshot-ai/testkit/model';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
@@ -42,6 +42,7 @@ import {
 import { _setTowerFeatureAssembledForTests, TOWER_TOOL_CONTRIBUTIONS } from '#/features/tower/towerFeature';
 import {
   AgentTowerService,
+  TOWER_AUTO_WAKE_COOLDOWN_MS,
   TOWER_AUTO_WAKE_LIMIT,
   TOWER_INBOX_WAKE_VARIANT,
   TOWER_MODE_TOOLS,
@@ -3211,6 +3212,177 @@ describe('AgentTowerService', () => {
       expect(tower.autoWakeState().paused).toBe(false);
     });
 
+    it('keeps automatic wakes running past the limit while the tower makes progress', async () => {
+      const repo = await mkdtemp(join(tmpdir(), 'tower-wake-progress-'));
+      try {
+        await initGitRepo(repo);
+        await writeFile(join(repo, 'README.md'), '# fixture\n');
+        await execFileAsync('git', ['add', 'README.md'], { cwd: repo });
+        await execFileAsync('git', ['commit', '-m', 'initial'], { cwd: repo });
+        const store = new TowerStore(repo);
+        await store.init('session-main');
+        await store.registerAgent({
+          name: 'w1',
+          kind: 'worker',
+          agentId: 'agent-w1',
+          sessionId: 'session-main',
+          spawnedAt: new Date().toISOString(),
+        });
+        ix.stub(ISessionContext, { cwd: repo, sessionId: 'session-main' } as unknown as ISessionContext);
+        ix.stub(IAgentLifecycleService, { handleOf: () => undefined } as unknown as IAgentLifecycleService);
+        const tower = ix.get(IAgentTowerService);
+        await tower.enter();
+
+        const wakeOrigin = { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT } as const;
+        for (let index = 0; index < TOWER_AUTO_WAKE_LIMIT + 3; index += 1) {
+          publishInbox({ from: 'w1', to: 'tower', subject: `report-${String(index)}`, messageId: `m-${String(index)}` });
+          await flushWake();
+          const drained = drainWakeMessages();
+          expect(drained).toHaveLength(1);
+
+          publishAsMain(ix, new CoreLoopEvent({
+            agentId: 'main',
+            event: {
+              type: 'turn.started',
+              turnId: 100 + index,
+              trigger: 'notify',
+              message: { role: 'user', content: [{ type: 'text', text: 'wake' }], attributes: { origin: wakeOrigin } },
+            },
+          }));
+          publishAsMain(ix, new CoreLoopEvent({
+            agentId: 'main',
+            event: { type: 'step.started', turnId: 100 + index, step: 1, stepId: `step-prog-${String(index)}` },
+          }));
+          tower.noteProgress();
+          publishAsMain(ix, new CoreLoopEvent({
+            agentId: 'main',
+            event: { type: 'turn.ended', turnId: 100 + index, outcome: { type: 'done' } },
+          }));
+        }
+
+        expect(tower.autoWakeState()).toMatchObject({ paused: false, consecutive: 0 });
+        await store.send('w1', { to: 'tower', subject: 'clean review', body: 'ready' });
+        publishInbox({ from: 'w1', to: 'tower', subject: 'clean review', messageId: 'after-limit' });
+        await flushWake();
+        const messages = drainWakeMessages();
+        expect(messages).toHaveLength(1);
+        expect(wakeText(messages[0]!)).toContain('clean review');
+      } finally {
+        await rm(repo, { recursive: true, force: true });
+      }
+    });
+
+    it('automatically retries paused automatic wakes after cooldown while unread inbox remains', async () => {
+      const repo = await mkdtemp(join(tmpdir(), 'tower-wake-cooldown-'));
+      try {
+        await initGitRepo(repo);
+        await writeFile(join(repo, 'README.md'), '# fixture\n');
+        await execFileAsync('git', ['add', 'README.md'], { cwd: repo });
+        await execFileAsync('git', ['commit', '-m', 'initial'], { cwd: repo });
+        const store = new TowerStore(repo);
+        await store.init('session-main');
+        await store.registerAgent({
+          name: 'w1',
+          kind: 'worker',
+          agentId: 'agent-w1',
+          sessionId: 'session-main',
+          spawnedAt: new Date().toISOString(),
+        });
+        ix.stub(ISessionContext, { cwd: repo, sessionId: 'session-main' } as unknown as ISessionContext);
+        ix.stub(IAgentLifecycleService, { handleOf: () => undefined } as unknown as IAgentLifecycleService);
+        const tower = ix.get(IAgentTowerService);
+        await tower.enter();
+
+        const wakeOrigin = { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT } as const;
+        for (let index = 0; index < TOWER_AUTO_WAKE_LIMIT; index += 1) {
+          publishAsMain(ix, new CoreLoopEvent({
+            agentId: 'main',
+            event: {
+              type: 'turn.started',
+              turnId: 200 + index,
+              trigger: 'notify',
+              message: { role: 'user', content: [{ type: 'text', text: 'wake' }], attributes: { origin: wakeOrigin } },
+            },
+          }));
+          publishAsMain(ix, new CoreLoopEvent({
+            agentId: 'main',
+            event: { type: 'step.started', turnId: 200 + index, step: 1, stepId: `step-cool-${String(index)}` },
+          }));
+          publishAsMain(ix, new CoreLoopEvent({
+            agentId: 'main',
+            event: { type: 'turn.ended', turnId: 200 + index, outcome: { type: 'done' } },
+          }));
+        }
+
+        await store.send('w1', { to: 'tower', subject: 'clean review ready', body: 'merge me' });
+        publishInbox({ from: 'w1', to: 'tower', subject: 'clean review ready' });
+        await vi.waitFor(() => {
+          expect(tower.autoWakeState().paused).toBe(true);
+        });
+        expect(tower.autoWakeState().resumeAt).toBeDefined();
+        expect(loop.queue.hasPendingRequests()).toBe(false);
+
+        const internals = tower as unknown as { reconcileTick(): Promise<void> };
+        await internals.reconcileTick();
+        expect(loop.queue.hasPendingRequests()).toBe(false);
+
+        vi.useFakeTimers({ toFake: ['Date'] });
+        try {
+          vi.setSystemTime(Date.now() + TOWER_AUTO_WAKE_COOLDOWN_MS + 1_000);
+          await internals.reconcileTick();
+        } finally {
+          vi.useRealTimers();
+        }
+
+        await flushWake();
+        const messages = drainWakeMessages();
+        expect(messages).toHaveLength(1);
+        expect(wakeText(messages[0]!)).toContain('clean review ready');
+        expect(tower.autoWakeState().paused).toBe(false);
+        expect(loop.queue.hasPendingRequests()).toBe(false);
+      } finally {
+        await rm(repo, { recursive: true, force: true });
+      }
+    });
+
+    it('re-arms a missed incoming inbox wake after two idle reconcile scans', async () => {
+      const repo = await mkdtemp(join(tmpdir(), 'tower-wake-inbox-backstop-'));
+      try {
+        await initGitRepo(repo);
+        await writeFile(join(repo, 'README.md'), '# fixture\n');
+        await execFileAsync('git', ['add', 'README.md'], { cwd: repo });
+        await execFileAsync('git', ['commit', '-m', 'initial'], { cwd: repo });
+        const store = new TowerStore(repo);
+        await store.init('session-main');
+        await store.registerAgent({
+          name: 'w1',
+          kind: 'worker',
+          agentId: 'agent-w1',
+          sessionId: 'session-main',
+          spawnedAt: new Date().toISOString(),
+        });
+        ix.stub(ISessionContext, { cwd: repo, sessionId: 'session-main' } as unknown as ISessionContext);
+        ix.stub(IAgentLifecycleService, { handleOf: () => undefined } as unknown as IAgentLifecycleService);
+        const tower = ix.get(IAgentTowerService);
+        await tower.enter();
+        await store.send('w1', { to: 'tower', subject: 'persisted unread review', body: 'clean' });
+
+        const internals = tower as unknown as { reconcileTick(): Promise<void> };
+        await internals.reconcileTick();
+        await Promise.resolve();
+        expect(loop.queue.hasPendingRequests()).toBe(false);
+
+        await internals.reconcileTick();
+        await flushWake();
+        const messages = drainWakeMessages();
+        expect(messages).toHaveLength(1);
+        expect(wakeText(messages[0]!)).toContain('tower-reconcile');
+        expect(wakeText(messages[0]!)).toContain('tower.inbox.list()');
+      } finally {
+        await rm(repo, { recursive: true, force: true });
+      }
+    });
+
     it('reconciles only quiescent missing-event gaps after two idle scans, never running agents', async () => {
       const repo = await mkdtemp(join(tmpdir(), 'tower-reconcile-'));
       try {
@@ -3345,7 +3517,9 @@ describe('AgentTowerService', () => {
         idleRevision += 1;
         childLoops.get('agent-w-idle')!.revision = idleRevision;
         await store.send('w-long', { to: 'tower', subject: 'training progress', body: 'epoch 2' });
-        await internals.reconcileTick();
+        publishInbox({ from: 'w-long', to: 'tower', subject: 'training progress' });
+        await flushWake();
+        drainWakeMessages();
         await internals.reconcileTick();
         await Promise.resolve();
         expect(loop.queue.hasPendingRequests()).toBe(false);
@@ -4221,7 +4395,7 @@ describe('AgentTowerService', () => {
     it('vetoes git clean targeting the main checkout from outside via git -C', async () => {
       ix.get(IAgentTowerService);
 
-      const decision = await fire(bashHookContext(`git -C '${repo}' clean -fdx`, tmpdir()));
+      const decision = await fire(bashHookContext(`git -C '${slashPathOf(repo)}' clean -fdx`, tmpdir()));
 
       expect(decision?.veto?.isError).toBe(true);
       expect(permissionGateRan).toBe(false);
@@ -4254,16 +4428,16 @@ describe('AgentTowerService', () => {
       ix.get(IAgentTowerService);
 
       for (const command of [
-        `cd '${slot}' && git clean -fdx`,
-        `cd '${slot}' && git clean -fdx .`,
-        `cd '${slot}' && git clean -fdx ./`,
-        `cd '${slot}' && git clean -fdx -- .`,
-        `cd '${slot}' && git clean -fdx node_modules`,
-        `cd '${join(slot, 'pkg')}' && git clean -fdx ..`,
-        `git -C '${slot}' clean -fdx`,
-        `git -C '${slot}' clean -fdx .`,
-        `cd '${slot}' && git reset --hard`,
-        `git -C '${slot}' reset --hard HEAD~1`,
+        `cd '${slashPathOf(slot)}' && git clean -fdx`,
+        `cd '${slashPathOf(slot)}' && git clean -fdx .`,
+        `cd '${slashPathOf(slot)}' && git clean -fdx ./`,
+        `cd '${slashPathOf(slot)}' && git clean -fdx -- .`,
+        `cd '${slashPathOf(slot)}' && git clean -fdx node_modules`,
+        `cd '${slashPathOf(join(slot, 'pkg'))}' && git clean -fdx ..`,
+        `git -C '${slashPathOf(slot)}' clean -fdx`,
+        `git -C '${slashPathOf(slot)}' clean -fdx .`,
+        `cd '${slashPathOf(slot)}' && git reset --hard`,
+        `git -C '${slashPathOf(slot)}' reset --hard HEAD~1`,
       ]) {
         const decision = await fire(bashHookContext(command));
 
@@ -4289,7 +4463,7 @@ describe('AgentTowerService', () => {
       for (const command of [
         'git clean -fdx .tower/worktrees/wt-1',
         'git clean -ffdx .tower/worktrees/wt-1',
-        `git clean -fdx '${slot}'`,
+        `git clean -fdx '${slashPathOf(slot)}'`,
       ]) {
         const decision = await fire(bashHookContext(command));
 
@@ -4300,7 +4474,7 @@ describe('AgentTowerService', () => {
     it('still vetoes git clean whose pathspec escapes a worktree slot into tower protocol paths', async () => {
       ix.get(IAgentTowerService);
 
-      const decision = await fire(bashHookContext(`cd '${slot}' && git clean -fdx ../../comms`));
+      const decision = await fire(bashHookContext(`cd '${slashPathOf(slot)}' && git clean -fdx ../../comms`));
 
       expect(decision?.veto?.isError).toBe(true);
       expect(decision?.veto?.output).toContain('.tower/comms');
@@ -4336,7 +4510,7 @@ describe('AgentTowerService', () => {
     it('vetoes git -C reset --hard whose target is the main checkout even from a worktree cwd', async () => {
       ix.get(IAgentTowerService);
 
-      const decision = await fire(bashHookContext(`git -C '${repo}' reset --hard`, slot));
+      const decision = await fire(bashHookContext(`git -C '${slashPathOf(repo)}' reset --hard`, slot));
 
       expect(decision?.veto?.isError).toBe(true);
       expect(permissionGateRan).toBe(false);
@@ -4361,7 +4535,7 @@ describe('AgentTowerService', () => {
     it('vetoes recursive rm of the main checkout root (an ancestor of .tower)', async () => {
       ix.get(IAgentTowerService);
 
-      const decision = await fire(bashHookContext(`rm -rf '${repo}'`));
+      const decision = await fire(bashHookContext(`rm -rf '${slashPathOf(repo)}'`));
 
       expect(decision?.veto?.isError).toBe(true);
       expect(permissionGateRan).toBe(false);
@@ -4383,7 +4557,7 @@ describe('AgentTowerService', () => {
     it('allows rm -rf inside a worktree slot', async () => {
       ix.get(IAgentTowerService);
 
-      const decision = await fire(bashHookContext(`rm -rf '${join(slot, 'node_modules')}'`));
+      const decision = await fire(bashHookContext(`rm -rf '${slashPathOf(join(slot, 'node_modules'))}'`));
 
       expect(decision).toBeUndefined();
       expect(permissionGateRan).toBe(true);

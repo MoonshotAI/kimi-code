@@ -221,6 +221,23 @@ describe('app second-instance routing', () => {
     expect(mocks.sendToRenderer).not.toHaveBeenCalled();
   });
 
+  it('routes canary PR preview links as pr-preview launch actions and ignores unknown canary paths', async () => {
+    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true });
+    mocks.app.getVersion.mockReturnValue('1.41.0-canary.1');
+    main();
+    const event = { preventDefault: vi.fn() };
+    mocks.listeners.get('open-url')!(event, 'kimi-code-canary://pr-preview/6054');
+    expect(mocks.sendLaunchAction).not.toHaveBeenCalled();
+    mocks.ready();
+    await vi.waitFor(() => expect(mocks.sendLaunchAction).toHaveBeenCalledWith({ action: 'pr-preview', pr: 6054 }));
+    mocks.showMainWindow.mockClear();
+    mocks.listeners.get('second-instance')!({}, ['desktop-canary', 'kimi-code-canary://unknown/path']);
+    expect(mocks.showMainWindow).not.toHaveBeenCalled();
+    mocks.listeners.get('second-instance')!({}, ['desktop-canary', 'kimi-code-canary://pr-preview?pr=6055']);
+    expect(mocks.showMainWindow).toHaveBeenCalledOnce();
+    expect(mocks.sendLaunchAction).toHaveBeenLastCalledWith({ action: 'pr-preview', pr: 6055 });
+  });
+
   it.each(['', '/'])('routes workspace links from an already running second instance with pathname "%s"', async (pathname) => {
     main();
     mocks.ready();
