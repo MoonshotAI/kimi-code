@@ -19,6 +19,7 @@ import {
   type ToolCallOutcome,
   type TurnOutcome,
 } from './contract/outcome';
+import type { LoopProfile } from './contract/profile';
 import { isMessage, isObject } from './guards';
 import {
   hookFailedEvent,
@@ -353,12 +354,7 @@ class LoopActor implements Loop {
     const profile = input.profile ?? {};
     this.durable = {
       ...this.projection.initial(),
-      profile: {
-        // jscpd:ignore-start
-        ...(profile.systemPrompt === undefined ? {} : { systemPrompt: profile.systemPrompt }),
-        ...(profile.tools === undefined ? {} : { tools: [...profile.tools] }),
-        // jscpd:ignore-end
-      },
+      profile: cloneProfile(profile),
       messages: [...(input.messages ?? [])],
       nextTurnId: Math.max(input.nextTurnId ?? 0, unfinished === undefined ? 0 : unfinished.turnId + 1),
       ...(unfinished === undefined ? {} : { unfinished: { ...unfinished } }),
@@ -864,12 +860,7 @@ class LoopActor implements Loop {
         const revision = Math.max(this.revision, input.historyRevision ?? 0);
         this.durable = {
           ...this.projection.initial(),
-          profile: {
-            // jscpd:ignore-start
-            ...(profile.systemPrompt === undefined ? {} : { systemPrompt: profile.systemPrompt }),
-            ...(profile.tools === undefined ? {} : { tools: [...profile.tools] }),
-            // jscpd:ignore-end
-          },
+          profile: cloneProfile(profile),
           messages: [...(input.messages ?? [])],
           nextTurnId,
           ...(unfinished === undefined ? {} : { unfinished: { ...unfinished } }),
@@ -931,6 +922,22 @@ class LoopActor implements Loop {
     return this.actor.act(() => {
       if (!this.open()) return undefined;
       return this.record({ type: 'system_prompt.settled', systemPrompt });
+    });
+  }
+
+  seedProfile(profile: LoopProfile): void {
+    const invalid = inputError({ profile });
+    if (invalid !== undefined) throw new TypeError(invalid);
+    if (!this.open()) return;
+    this.actor.act((ctrl) => {
+      if (!this.open()) return;
+      if (ctrl.state.status !== 'idle') {
+        throw new Error('Loop seedProfile requires an idle open loop');
+      }
+      this.durable = {
+        ...this.durable,
+        profile: cloneProfile(profile),
+      };
     });
   }
 
@@ -1915,6 +1922,13 @@ function isToolDescription(value: unknown): value is ToolDescription {
 
 const SYSTEM_PROMPT_ERROR = 'systemPrompt must be a string';
 const TOOLS_ERROR = 'tools must be an array of tool descriptions';
+
+function cloneProfile(profile: LoopProfile): LoopProfile {
+  return {
+    ...(profile.systemPrompt === undefined ? {} : { systemPrompt: profile.systemPrompt }),
+    ...(profile.tools === undefined ? {} : { tools: [...profile.tools] }),
+  };
+}
 
 function inputError(input: LoopInput): string | undefined {
   if (input.messages !== undefined && !arrayOf(input.messages, isMessage)) {

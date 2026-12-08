@@ -279,6 +279,13 @@ export interface LoopRequestContent {
   readonly messages: readonly Message[];
 }
 
+export interface IAgentLoopSeed {
+  readonly _serviceBrand: undefined;
+  readonly initialTools?: readonly Tool[];
+}
+
+export const IAgentLoopSeed = createDecorator<IAgentLoopSeed>('agentLoopSeed');
+
 export interface IAgentLoopService extends EffectiveProfileReader {
   readonly _serviceBrand: undefined;
 
@@ -288,9 +295,9 @@ export interface IAgentLoopService extends EffectiveProfileReader {
 
   resolveMaxOutputTokens(maxOutputSize?: number): LlmRequestModel['maxOutputTokens'];
 
-  start(tools?: readonly Tool[]): Promise<void>;
+  ready(): Promise<void>;
 
-  readonly started: boolean;
+  beforeStart(id: string, task: () => Promise<void> | void): IDisposable;
 
   readonly hasPersistedState: boolean;
 

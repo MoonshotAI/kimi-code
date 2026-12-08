@@ -174,16 +174,6 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
     return this.defaultToolsForDisclosure(disclosure);
   }
 
-  initialTools(): readonly Tool[] {
-    const tools = this.initialToolInfos();
-    return this.activeEntries(tools, true).map((tool) => ({
-      name: tool.name,
-      description: tool.description,
-      parameters: tool.parameters ?? EMPTY_TOOL_PARAMETERS,
-      deferred: tool.disclosure === 'deferred' ? true : undefined,
-    }));
-  }
-
   requestTools(
     base: readonly Tool[] | undefined,
     disclosure = this.enabled(),

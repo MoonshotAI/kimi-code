@@ -19,6 +19,7 @@ export interface ToolCallSpec {
   readonly argumentChunks?: number;
   readonly invalid?: boolean;
   readonly extras?: Readonly<Record<string, unknown>>;
+  readonly extensions?: Readonly<Record<string, unknown>>;
 }
 
 export type ReplyPart =

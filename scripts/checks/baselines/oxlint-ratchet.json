@@ -149,7 +149,7 @@
     "packages/agent-core-v2/test/features/tower/store.test.ts": 1,
     "packages/agent-core-v2/test/features/web/web-fetch-service.test.ts": 1,
     "packages/agent-core-v2/test/harness/agent.ts": 12,
-    "packages/agent-core-v2/test/index.test.ts": 3,
+    "packages/agent-core-v2/test/index.test.ts": 2,
     "packages/agent-core-v2/test/mcpCore/client-stdio.test.ts": 1,
     "packages/agent-core-v2/test/mcpCore/connection-manager.test.ts": 3,
     "packages/agent-core-v2/test/os/backends/node-local/hostFsService.test.ts": 1,
@@ -305,7 +305,6 @@
     "packages/agent-core-v2/src/os/backends/remote/remoteProcess.ts": 2
   },
   "promise/no-promise-in-callback": {
-    "apps/desktop/e2e/fixtures/model.ts": 1,
     "apps/vis/server/src/lib/zip-import.ts": 3
   },
   "react/exhaustive-deps": {
@@ -428,9 +427,9 @@
     "packages/agent-core-v2/src/features/feature.ts": 2,
     "packages/agent-core-v2/src/state/agentModel.ts": 23,
     "packages/agent-core-v2/src/state/eventDispatcher.ts": 4,
-    "packages/agent-core-v2/src/state/eventDispatcherService.ts": 67,
-    "packages/agent-core-v2/src/state/state.ts": 49,
-    "packages/agent-core-v2/src/state/stateContribution.ts": 12,
+    "packages/agent-core-v2/src/state/eventDispatcherService.ts": 56,
+    "packages/agent-core-v2/src/state/state.ts": 10,
+    "packages/agent-core-v2/src/state/stateContribution.ts": 6,
     "packages/core/src/llm/protocol/protocol.ts": 4,
     "packages/core/src/llm/request.ts": 1,
     "packages/core/src/tool/tool-executor.ts": 31,
@@ -468,7 +467,6 @@
     "packages/app-markdown/src/lib/markdownWorkers.test.ts": 3
   },
   "typescript/no-floating-promises": {
-    "apps/desktop/e2e/focus-watch/steal-control.cjs": 1,
     "apps/desktop/src/main/ipc/handlers/systemTerminalIpc.ts": 1,
     "packages/app-client/test/useUpdateStatus.test.ts": 2,
     "scripts/canary-linux.test.mjs": 1,
@@ -500,8 +498,6 @@
     "packages/agent-core-v2/src/_base/event.ts": 1
   },
   "typescript/no-require-imports": {
-    "apps/desktop/e2e/fixtures/main-shim.cjs": 2,
-    "apps/desktop/e2e/focus-watch/steal-control.cjs": 2,
     "apps/desktop/electron-builder.config.cjs": 4,
     "apps/desktop/tests/main/fixtures/local-file-probe.cjs": 6,
     "apps/desktop/tests/main/fixtures/screenshot-frame-decode.cjs": 1,
@@ -625,7 +621,6 @@
     "packages/agent-core-v2/src/agent/agentContext/agentSpace.ts": 2,
     "packages/agent-core-v2/src/agent/toolExecutor/toolExecutorService.ts": 3,
     "packages/agent-core-v2/src/state/agentModel.ts": 1,
-    "packages/agent-core-v2/src/state/state.ts": 9,
     "packages/app-core/src/api/daemon/mappers.ts": 5,
     "packages/app-markdown/src/lib/markdownWorkers.ts": 2,
     "packages/core/src/llm/builtin/protocol/anthropic/decode.ts": 2,
@@ -671,7 +666,6 @@
     "packages/agent-core-v2/src/project/projectMcpConfig/projectMcpConfigService.ts": 1,
     "packages/agent-core-v2/src/session/subagent/mirrorAgentRun.ts": 1,
     "packages/agent-core-v2/src/session/subagent/runAgentTurn.ts": 2,
-    "packages/agent-core-v2/src/state/eventDispatcherService.ts": 9,
     "packages/app-client/src/lib/trace.ts": 1,
     "packages/app-components/src/chat/tool-calls/browserToolPresentation.ts": 1,
     "packages/app-composer/src/features/attachment/clipboard.ts": 2,
@@ -732,7 +726,6 @@
     "packages/agent-core-v2/src/agent/toolExecutor/toolExecutorService.ts": 20,
     "packages/agent-core-v2/src/features/providerCatalog/config/modelsDev.ts": 5,
     "packages/agent-core-v2/src/remote/server/processManager.ts": 1,
-    "packages/agent-core-v2/src/state/state.ts": 9,
     "packages/app-client/src/client/useKimiWebClient.ts": 1,
     "packages/app-client/src/lib/trace.ts": 1,
     "packages/app-composer/src/runtime/createEditor.ts": 1,
@@ -761,7 +754,6 @@
     "packages/agent-core-v2/src/program/program.ts": 1,
     "packages/agent-core-v2/src/remote/server/fsHandler.ts": 1,
     "packages/agent-core-v2/src/state/eventDispatcherService.ts": 4,
-    "packages/agent-core-v2/src/state/state.ts": 6,
     "packages/app-components/src/chat/tool-calls/toolRegistry.ts": 21,
     "packages/app-core/src/client/toolCalls.ts": 1,
     "packages/core/src/llm/endpoint.ts": 2,
@@ -776,7 +768,6 @@
     "packages/node-sdk/src/image.ts": 1
   },
   "typescript/only-throw-error": {
-    "apps/desktop/e2e/fixtures/app.ts": 1,
     "apps/desktop/src/main/browser/browser-input.ts": 1,
     "apps/desktop/tests/renderer/remoteControl.test.ts": 2
   },
@@ -1043,7 +1034,6 @@
     "packages/app-components/test/sessionRatingRow.test.ts": 1
   },
   "unicorn/no-useless-spread": {
-    "apps/desktop/e2e/fixtures/model.ts": 1,
     "apps/desktop/src/main/browser/browser-view.ts": 2,
     "apps/desktop/src/renderer/lib/browserAnnotationHost.ts": 1,
     "packages/app-client/src/client/turnFileHistory.ts": 2,

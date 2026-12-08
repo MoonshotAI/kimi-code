@@ -127,7 +127,6 @@ import {
   createWireMetadataRecord,
   type WireRecord,
 } from '#/wire/record';
-import { normalizeLegacyTurnSteerRecords } from '#/wire/human';
 import { repairWireJournal } from '#/wire/repair';
 import { flattenChain } from '#/wire/tree/index';
 
@@ -145,8 +144,7 @@ import { agentScopeOf, sessionDirOf, sessionScopeOf } from './internal/addressin
 import { SessionArchived, SessionDeleted, SessionRestored } from './sessionLifecycleEvents';
 import {
   assertForkTurnIndex,
-  sliceMainRecordsForRunningFork,
-  sliceMainRecordsAtTurn,
+  sliceMainRecordsForFork,
   sliceRecordsBeforePendingWork,
   sliceSubagentRecordsAtTime,
 } from './internal/forkTurnSlice';
@@ -1321,32 +1319,18 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         );
       }
 
-      const runningFork = historySnapshotAgentIds.size > 0;
-      const mainRecords =
-        opts.turnIndex === undefined && !runningFork
-          ? undefined
-          : normalizeLegacyTurnSteerRecords(
-              flattenChain(await this.readSourceWireRecords(sourceHandle, sourceId, MAIN_AGENT_ID)),
-            );
-      const completedMainRecords =
-        mainRecords === undefined || !runningFork
-          ? mainRecords
-          : sliceRecordsBeforePendingWork(
-              mainRecords,
-              activeTurnIds.get(MAIN_AGENT_ID),
-              queuedPromptIds.get(MAIN_AGENT_ID) ?? [],
-            );
+      const pendingMainWork = historySnapshotAgentIds.size > 0
+        ? { activeTurnId: activeTurnIds.get(MAIN_AGENT_ID), queuedPromptIds: queuedPromptIds.get(MAIN_AGENT_ID) ?? [] }
+        : undefined;
       const turnSlice =
-        opts.turnIndex !== undefined
-          ? sliceMainRecordsAtTurn(completedMainRecords!, sourceId, opts.turnIndex)
-          : runningFork
-            ? sliceMainRecordsForRunningFork(
-                mainRecords!,
-                sourceId,
-                activeTurnIds.get(MAIN_AGENT_ID),
-                queuedPromptIds.get(MAIN_AGENT_ID) ?? [],
-              )
-            : undefined;
+        opts.turnIndex === undefined && pendingMainWork === undefined
+          ? undefined
+          : sliceMainRecordsForFork(
+              flattenChain(await this.readSourceWireRecords(sourceHandle, sourceId, MAIN_AGENT_ID)),
+              sourceId,
+              opts.turnIndex,
+              pendingMainWork,
+            );
 
       targetSessionDir = sessionDirOf(this.bootstrap.homeDir, this.handlerScope, targetId);
       await this.copySessionFiles(

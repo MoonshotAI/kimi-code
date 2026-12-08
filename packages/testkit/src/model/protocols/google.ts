@@ -1,3 +1,4 @@
+import { googleRequestProblems } from '#/model/acceptance/google';
 import { emissionsOf, type Emission } from '#/model/emission';
 import {
   jsonResponse,
@@ -17,6 +18,7 @@ export const googleCodec: ProtocolCodec = {
   name: 'google',
   matches: (path) => path.includes(':streamGenerateContent') || path.includes(':generateContent'),
   parseRequest,
+  requestProblems: googleRequestProblems,
   promptPrefix,
   encodeStream(step, context) {
     const emissions = emissionsOf({ ...step, interleaveCalls: false }, (callIndex, call) => context.callId(callIndex, call));

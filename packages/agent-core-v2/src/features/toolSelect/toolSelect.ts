@@ -58,8 +58,6 @@ export interface IAgentToolSelectService {
 
   prepareCatalog(signal?: AbortSignal): Promise<void>;
 
-  initialTools(): readonly Tool[];
-
   defaultTools(disclosure?: boolean): readonly Tool[];
 
   requestTools(

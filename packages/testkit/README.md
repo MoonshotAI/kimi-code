@@ -7,7 +7,7 @@ Shared test infrastructure for this repository: a protocol-level fake model, fak
 | `@moonshot-ai/testkit/model` | the fake model, the step DSL, tool-call builders, and the provider config that points the product at the fake model |
 | `@moonshot-ai/testkit/services` | fake Kimi managed services: session titles, feedback with signed uploads, client configs and the plugin marketplace with its archives, scripted and recorded like the fake model; a fake HTTP CONNECT proxy and a fake models.dev-format model catalog |
 | `@moonshot-ai/testkit/kap` | `startKap`: an in-process KAP server backed by the fake model; `KapProcess`: the CLI's `web --json` server in a child process; `KapClient`: the session operations both of them share, with REST and WebSocket clients and a turn reducer |
-| `@moonshot-ai/testkit/fixtures` | temporary homes, a `config.toml` writer, git repositories with a linked worktree, environment isolation, the network guard, child processes that stay offline, the CLI command and environment, repository paths, directory snapshots, waits, timeouts, media samples, normalizers, zip archives, and fake MCP servers over stdio, streamable HTTP and SSE, and an Electron preload that stands in for the system browser |
+| `@moonshot-ai/testkit/fixtures` | a loopback browser site with server-side save/upload records, temporary homes, a `config.toml` writer, git repositories with a linked worktree, environment isolation, the network guard, child processes that stay offline, the CLI command and environment, repository paths, directory snapshots, waits, timeouts, media samples, normalizers, zip archives, and fake MCP servers over stdio, streamable HTTP and SSE, and an Electron preload that stands in for the system browser |
 | `@moonshot-ai/testkit/contract` | a field-per-line summary of OpenAPI and AsyncAPI documents, a check that lists contract changes as breaking, non-breaking or unclassified, and a digest that ignores wording, for pinning an API level |
 | `@moonshot-ai/testkit/vitest` | fixture definitions for `test.extend` and the network guard hooks |
 | `@moonshot-ai/testkit/vitest/preset` | `useIsolatedTestProcess` and `useNetworkGuard` alone, for setup files: every test file runs its setup, so this entry leaves out the KAP harness and the fake model |
@@ -100,7 +100,7 @@ Failed KAP tests also print summaries of the most recent 32 WebSocket frames and
 | `say(text \| chunks)` | text, one chunk per array entry |
 | `{ ...say('ok'), headers: { 'x-request-id': 'example-request' } }` | response headers on a streamed or JSON reply |
 | `think(text, then?)`, `thinkSigned(text, signature, then?)` | reasoning before the next step. For OpenAI chat completions, signed reasoning includes the signature in `reasoning_details` in both streaming and non-streaming replies |
-| `call(name, args, { text, id, rawArguments, argumentChunks, invalid, extras })` | one tool call. OpenAI and streaming Anthropic can preserve raw argument text. Google and non-streaming Anthropic require a JSON object. `extras` rides on the OpenAI tool call as `extras`; its `thought_signature_b64` becomes a Google `thoughtSignature` |
+| `call(name, args, { text, id, rawArguments, argumentChunks, invalid, extras, extensions })` | one tool call. OpenAI and streaming Anthropic can preserve raw argument text. Google and non-streaming Anthropic require a JSON object. `extras` rides on the OpenAI tool call as `extras`; its `thought_signature_b64` becomes a Google `thoughtSignature`. `extensions` adds fields next to `id`, `type` and `function` on the OpenAI chat tool call, the way some OpenAI-compatible gateways return vendor fields such as `extra_content` |
 | `reply(...)`, `batch(...)` | several parts in one reply; `batch` reads as parallel calls |
 | `interleave(step)` | interleaves argument pieces of parallel calls in an OpenAI stream |
 | `finishWith(reason, step)`, `withUsage(usage, step)` | finish reason and token usage, including cache reads and writes |
@@ -141,11 +141,28 @@ An unscripted request on `main`, `subagent` or `compaction` gets HTTP 400, which
 - two tool calls used the same ID while the first call was still awaiting a result;
 - a request used the wrong API key or an unknown endpoint;
 - a scripted call names a tool the request did not offer, or its arguments break the offered schema: a missing required argument, an unknown argument, or a top-level type or enum mismatch. Pass `{ invalid: true }` to send such a call on purpose. Calls with unparseable `rawArguments` are not checked;
-- a main or compaction request does not extend the prompt cache prefix of the previous main request, and the test did not declare the break (see Prompt cache).
+- a main or compaction request does not extend the prompt cache prefix of the previous main request, and the test did not declare the break (see Prompt cache);
+- the real provider would reject the request (see Provider acceptance).
 
-`checkMessages: false` disables message sequence checks. `checkCalls: false` disables checks on scripted tool calls. `checkPromptCache: false` disables the prompt cache check. These options apply to the whole model.
+`checkMessages: false` disables message sequence checks. `checkCalls: false` disables checks on scripted tool calls. `checkPromptCache: false` disables the prompt cache check. `checkRequests: false` disables the provider acceptance checks. These options apply to the whole model.
 
 When the testkit itself cannot answer (a step function or a route matcher throws, or a step asks for a status or header the transport cannot send), the request gets HTTP 400, which the engine does not retry, and `verify()` reports why.
+
+### Provider acceptance
+
+Each protocol checks the request body against what its real provider rejects with HTTP 400. Requests to `/chat/completions` follow Kimi's rules when they carry the `X-Msh-Client-Metadata` header (the `kimi` provider type sends it) or Kimi's dynamic tool messages, and the OpenAI rules otherwise.
+
+| Protocol | `verify()` fails when |
+|---|---|
+| Kimi | a tool name does not match `^[a-zA-Z_][a-zA-Z0-9_-]{0,127}$`; a function tool has no parameters, or their root is not an object schema; the parameters break Moonshot flavored JSON Schema (a `type` array, `enum` values that are not all strings or all numbers or that contradict `type`, `type` next to `anyOf` or `oneOf`, a `required` name missing from `properties`); a system message that declares tools has content; `unload_tools` names a tool that is not declared; a tool is declared while an earlier declaration of the same name is still active; a user, system or tool message, or an assistant message without tool calls or reasoning, has empty or blank content or a blank text part |
+| OpenAI chat | a function tool name does not match `^[a-zA-Z0-9_-]{1,64}$`; function tool parameters, when present, do not have an object root; an assistant message has no content (`null` counts as none), no tool calls and no `function_call` |
+| OpenAI Responses | a `function_call_output` has a `call_id` that is not 1 to 64 characters |
+| Anthropic | a custom tool name does not match `^[a-zA-Z0-9_-]{1,128}$`; an `input_schema` root is not an object; a `tool_use` id or `tool_use_id` does not match `^[a-zA-Z0-9_-]+$`; a text block in a message's content has no non-whitespace text; more than four blocks set a non-null `cache_control` |
+| Google | a function name does not match `^[a-zA-Z0-9_:.-]{1,128}$`; a declaration sets both `parameters` and `parametersJsonSchema` (`null` counts as unset) |
+
+The checks also follow what the fake model returned. A later request to the same model must send back unchanged the text of an Anthropic thinking block whose signature the model returned, the `extensions` of an OpenAI chat tool call, and the `thoughtSignature` that came with a Google function call (`call(..., { extras: { thought_signature_b64 } })`). Like Gemini, the Google check covers only the first function call of each model step in the current turn, which starts at the last user content that is not only function responses. A call ID or signature that the same model returned twice with different values is not checked.
+
+`acceptanceProblems(protocol, body, { dialect })` runs the same stateless checks on a request body without a fake model, for example on what a protocol encoder produces. `dialect` is `'kimi'` or `'openai'` (the default) for `openai` bodies.
 
 ### Prompt cache
 

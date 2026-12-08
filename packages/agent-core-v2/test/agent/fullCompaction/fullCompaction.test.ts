@@ -48,7 +48,7 @@ import {
   hostEnvironmentServices,
   permissionModeServices,
   sessionServices,
-  testAgent as createTestAgent,
+  openTestAgent,
   testkitAgentFixtures,
   useTestkitModel,
   useTestkitModels,
@@ -92,13 +92,6 @@ import { IWireService } from '#/wire/wire';
 import { IAgentTodoService } from '#/features/todo/todoService';
 import { IAgentGoalService } from '#/features/goal/goalService';
 import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
-
-function testAgent(
-  ...inputs: readonly (TestAgentServiceOverride | TestAgentOptions)[]
-): TestAgentContext {
-  const context = createTestAgent(...inputs);
-  return context;
-}
 
 const CATALOGUED_PROVIDER = {
   type: 'kimi',
@@ -260,7 +253,7 @@ describe('FullCompaction', () => {
 
   it('runs manual compaction and applies the compacted context', async () => {
     const records: TelemetryRecord[] = [];
-    const ctx = testAgent({ model: model(), telemetry: recordingTelemetry(records) });
+    const ctx = await openTestAgent({ model: model(), telemetry: recordingTelemetry(records) });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -269,7 +262,7 @@ describe('FullCompaction', () => {
     ctx.appendExchange(1, 'old user one', 'old assistant one', 20);
     ctx.appendExchange(2, 'old user two', 'old assistant two', 40);
     ctx.appendExchange(3, 'recent user three', 'recent assistant three', 120);
-    expect(ctx.context.started).toBe(false);
+    expect(ctx.context.loop.state.gated).toBe(true);
     const compacted = new Promise<void>((resolve) => {
       ctx.emitter.once('full_compaction.complete', () => {
         resolve();
@@ -362,7 +355,7 @@ describe('FullCompaction', () => {
   });
 
   it('holds the loop quiescence lease for the full manual compaction', async () => {
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -406,7 +399,7 @@ describe('FullCompaction', () => {
     const workDir = mkdtempSync(join(tmpdir(), 'kimi-compact-refresh-work-'));
     try {
       writeFileSync(join(workDir, 'AGENTS.md'), 'old project instructions', 'utf-8');
-      const ctx = testAgent(
+      const ctx = await openTestAgent(
         { model: model() },
         execEnvServices({ hostFs: new HostFileSystem() }),
         hostEnvironmentServices(homeDir, hostPathClass),
@@ -438,7 +431,7 @@ describe('FullCompaction', () => {
   });
 
   it('rejects a manual compaction while a turn is active', async () => {
-    const ctx = testAgent({ model: model() }, execEnvServices({ processRunner: createCommandRunner('should-not-run') }));
+    const ctx = await openTestAgent({ model: model() }, execEnvServices({ processRunner: createCommandRunner('should-not-run') }));
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -470,7 +463,7 @@ describe('FullCompaction', () => {
   });
 
   it('projects the compacted prefix before sending the summary request', async () => {
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -523,7 +516,7 @@ describe('FullCompaction', () => {
       body: { error: { code: 401, message: 'Unauthorized', requestId: 'req-compact-401' } },
     });
     model().script(unauthorized, unauthorized, say('Recovered compacted summary.'));
-    const ctx = testAgent({ model: model() }, oauthOptions.services, {
+    const ctx = await openTestAgent({ model: model() }, oauthOptions.services, {
       initialConfig: oauthOptions.initialConfig,
     });
     ctx.configure();
@@ -582,7 +575,7 @@ describe('FullCompaction', () => {
     const dir = mkdtempSync(join(tmpdir(), 'kimi-compact-hooks-'));
     const hookLog = join(dir, 'hooks.jsonl');
     const hookCommand = hookPayloadLoggerCommand(hookLog);
-    const ctx = testAgent({
+    const ctx = await openTestAgent({
       model: model(),
       hookEngine: makeHookRunner(
         [
@@ -649,7 +642,7 @@ describe('FullCompaction', () => {
         return [];
       },
     );
-    const ctx = testAgent({ model: model(), hookEngine: { trigger } as unknown as IExternalHooksRunnerService });
+    const ctx = await openTestAgent({ model: model(), hookEngine: { trigger } as unknown as IExternalHooksRunnerService });
 
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
@@ -684,7 +677,7 @@ describe('FullCompaction', () => {
       networkError(),
       { ...say('Recovered compacted summary.'), headers: { 'x-trace-id': 'trace-compact-1' } },
     );
-    const ctx = testAgent({ model: model(), telemetry: recordingTelemetry(records) });
+    const ctx = await openTestAgent({ model: model(), telemetry: recordingTelemetry(records) });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -718,7 +711,7 @@ describe('FullCompaction', () => {
       httpError(404, { message: 'model not found', retryAfterMs: 1 }),
       say('Recovered compacted summary.'),
     );
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -739,7 +732,7 @@ describe('FullCompaction', () => {
   it('lets context overflow reach compaction shrink instead of retrying when KIMI_CODE_INFINITE_RETRY is set', async () => {
     vi.stubEnv('KIMI_CODE_INFINITE_RETRY', '1');
     model().lane('compaction').script(httpError(400, { message: 'context length exceeded' }), say('Recovered compacted summary.'));
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -762,7 +755,7 @@ describe('FullCompaction', () => {
       httpError(400, { message: 'unsupported image format: image/avif' }),
       say('Recovered compacted summary.'),
     );
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -785,7 +778,7 @@ describe('FullCompaction', () => {
 
   it('recovers from a request-body 413 with a media-degraded resend', async () => {
     model().lane('compaction').script(httpError(413, { message: 'Request Entity Too Large' }), say('Recovered compacted summary.'));
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -810,7 +803,7 @@ describe('FullCompaction', () => {
   it('retries compaction responses with empty summaries on the same history before applying context', async () => {
     vi.useFakeTimers();
     model().lane('compaction').script(held('first-response', say('')), say('   \n'), say('Recovered compacted summary.'));
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -859,7 +852,7 @@ describe('FullCompaction', () => {
       held('first-response', finishWith(null, withUsage(null, think('Reasoning about the summary but never writing it...')))),
       withUsage(null, say('Recovered compacted summary.')),
     );
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -896,7 +889,7 @@ describe('FullCompaction', () => {
       held('first-response', httpError(413, { message: 'Request Entity Too Large', requestId: 'req-compact-plain-413' })),
       say('Recovered compacted summary.'),
     );
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: {
@@ -932,7 +925,7 @@ describe('FullCompaction', () => {
     const records: TelemetryRecord[] = [];
     const thinkingOnly = finishWith(null, withUsage(null, think('Still only thinking, no summary produced.')));
     model().lane('compaction').script(held('first-response', thinkingOnly), thinkingOnly, thinkingOnly, thinkingOnly, thinkingOnly);
-    const ctx = testAgent({ model: model(), telemetry: recordingTelemetry(records) });
+    const ctx = await openTestAgent({ model: model(), telemetry: recordingTelemetry(records) });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -969,7 +962,7 @@ describe('FullCompaction', () => {
 
   it('fails fast without shrinking when the provider filters the compaction response', async () => {
     model().lane('compaction').script(finishWith('filtered', withUsage(null, think('Filtered while reasoning about the summary.'))));
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -994,7 +987,7 @@ describe('FullCompaction', () => {
 
   it('fails the compaction instead of compacting an empty history when overflow shrink drops everything', async () => {
     model().lane('compaction').script(httpError(400, { message: 'Context length exceeded', requestId: 'req-shrink-empty' }));
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -1016,7 +1009,7 @@ describe('FullCompaction', () => {
   it('waits before retrying compaction generation after a retryable failure', async () => {
     vi.useFakeTimers();
     model().lane('compaction').script(held('first-response', networkError()), say('Recovered compacted summary.'));
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -1044,7 +1037,7 @@ describe('FullCompaction', () => {
     vi.useFakeTimers();
     const records: TelemetryRecord[] = [];
     model().lane('compaction').script(held('first-response', httpError(429, { message: 'rate limited', traceId: 'trace-compact-retry' })));
-    const ctx = testAgent({ model: model(), telemetry: recordingTelemetry(records) });
+    const ctx = await openTestAgent({ model: model(), telemetry: recordingTelemetry(records) });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -1089,7 +1082,7 @@ describe('FullCompaction', () => {
       networkError(),
       networkError(),
     );
-    const ctx = testAgent({ model: model(), telemetry: recordingTelemetry(records) });
+    const ctx = await openTestAgent({ model: model(), telemetry: recordingTelemetry(records) });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -1153,7 +1146,7 @@ describe('FullCompaction', () => {
   it('attaches the failed request id to compaction_failed', async () => {
     const records: TelemetryRecord[] = [];
     model().lane('compaction').script(httpError(400, { message: 'Bad request', traceId: 'trace-compact-fail' }));
-    const ctx = testAgent({ model: model(), telemetry: recordingTelemetry(records) });
+    const ctx = await openTestAgent({ model: model(), telemetry: recordingTelemetry(records) });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -1188,7 +1181,7 @@ describe('FullCompaction', () => {
     const records: TelemetryRecord[] = [];
     const brokenSummary = { ...disconnect(say('partial summary')), headers: { 'x-trace-id': 'trace-mid-stream' } };
     model().lane('compaction').script(held('first-response', brokenSummary), brokenSummary, brokenSummary, brokenSummary, brokenSummary);
-    const ctx = testAgent({ model: model(), telemetry: recordingTelemetry(records) });
+    const ctx = await openTestAgent({ model: model(), telemetry: recordingTelemetry(records) });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -1220,7 +1213,7 @@ describe('FullCompaction', () => {
 
   it('fails a blocked turn when auto compaction generation fails', async () => {
     model().lane('compaction').script(httpError(400, { message: 'Bad request' }));
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: { ...CATALOGUED_MODEL_CAPABILITIES, maxContextSize: 14 },
@@ -1272,7 +1265,7 @@ describe('FullCompaction', () => {
 
   it('aborts an in-flight compaction when the agent is disposed', async () => {
     model().lane('compaction').script(held('in-flight-compaction', say('Never delivered.')));
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -1290,7 +1283,7 @@ describe('FullCompaction', () => {
 
   it('does not apply a summary that arrives after the compaction was cancelled', async () => {
     model().lane('compaction').script(held('late-summary', withUsage(null, say('Late summary.'))));
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -1318,7 +1311,7 @@ describe('FullCompaction', () => {
 
   it('fails a truncated compaction without retrying when the window left room for the summary', async () => {
     model().lane('compaction').script(finishWith('truncated', say('Partial summary.')));
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -1355,7 +1348,7 @@ describe('FullCompaction', () => {
       networkError(),
       networkError(),
     );
-    const ctx = testAgent({ model: model(), telemetry: recordingTelemetry(records) });
+    const ctx = await openTestAgent({ model: model(), telemetry: recordingTelemetry(records) });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -1389,7 +1382,7 @@ describe('FullCompaction', () => {
     vi.useFakeTimers();
     const records: TelemetryRecord[] = [];
     model().lane('compaction').script(held('first-response', networkError()), networkError());
-    const ctx = testAgent({
+    const ctx = await openTestAgent({
       model: model(),
       telemetry: recordingTelemetry(records),
       initialConfig: {
@@ -1427,7 +1420,7 @@ describe('FullCompaction', () => {
   it('counts requests across recovery paths against compactionMaxAttempts', async () => {
     vi.useFakeTimers();
     model().lane('compaction').script(held('first-response', networkError()), finishWith('truncated', say('Partial summary.')));
-    const ctx = testAgent({
+    const ctx = await openTestAgent({
       model: model(),
       initialConfig: {
         providers: {},
@@ -1454,7 +1447,7 @@ describe('FullCompaction', () => {
   });
 
   it('renders rich compacted history without dropping non-text context', async () => {
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -1477,7 +1470,7 @@ describe('FullCompaction', () => {
   });
 
   it('closes an unresolved tool exchange in the compaction prompt with a synthetic result', async () => {
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -1942,7 +1935,7 @@ describe('FullCompaction', () => {
   );
 
   it('keeps messages appended while compacting an unchanged prefix', async () => {
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -2010,7 +2003,7 @@ describe('FullCompaction', () => {
   });
 
   it('cancels a manual compaction when an assistant exchange is appended while compacting', async () => {
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: {
@@ -2065,7 +2058,7 @@ describe('FullCompaction', () => {
       httpError(400, { message: 'Context length exceeded', requestId: 'req-over-window' }),
       say('Auto summary.'),
     );
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       tools: SNAPSHOT_VISIBLE_TOOLS,
@@ -2105,7 +2098,7 @@ describe('FullCompaction', () => {
   });
 
   it('cancels when the compacted prefix changes before completion', async () => {
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -2154,7 +2147,7 @@ describe('FullCompaction', () => {
   it('keeps an injection appended during the summary request', async () => {
     let ctx!: TestAgentContext;
     model().lane('compaction').script(held('injection-during-compaction', say('Compacted summary.')));
-    ctx = testAgent({ model: model() });
+    ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -2187,7 +2180,7 @@ describe('FullCompaction', () => {
   });
 
   it('completes when the request-time reconcile injects a tool update reminder', async () => {
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -2224,7 +2217,7 @@ describe('FullCompaction', () => {
 
   it('blocks the turn until auto compaction finishes', async () => {
     const records: TelemetryRecord[] = [];
-    const ctx = testAgent({ model: model(), telemetry: recordingTelemetry(records) });
+    const ctx = await openTestAgent({ model: model(), telemetry: recordingTelemetry(records) });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -2310,7 +2303,7 @@ describe('FullCompaction', () => {
     let ctx!: TestAgentContext;
     model().script(say('Turn response.'), held('follow-up', say('Follow-up response.')));
     model().lane('compaction').script(held('background-compaction', say('Background compacted summary.')));
-    ctx = testAgent({
+    ctx = await openTestAgent({
       model: model(),
       telemetry: recordingTelemetry(records),
     });
@@ -2445,7 +2438,7 @@ describe('FullCompaction', () => {
   );
 
   it('keeps a deferred system reminder behind an unresolved tool exchange across compaction', async () => {
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -2516,7 +2509,7 @@ describe('FullCompaction', () => {
   });
 
   it('keeps a deferred system reminder behind a partially resolved tool exchange across compaction', async () => {
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -2579,7 +2572,7 @@ describe('FullCompaction', () => {
   });
 
   it('compacts a single user message and keeps it ahead of the summary', async () => {
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -2606,7 +2599,7 @@ describe('FullCompaction', () => {
   });
 
   it('manual compaction can run after a previous single-message compaction', async () => {
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -2642,7 +2635,7 @@ describe('FullCompaction', () => {
   });
 
   it('rejects manual compaction with compaction.unable when history is empty', async () => {
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -2656,7 +2649,7 @@ describe('FullCompaction', () => {
   });
 
   it('does not auto compact small contexts when reserved size exceeds the model window', async () => {
-    const ctx = testAgent({
+    const ctx = await openTestAgent({
       model: model(),
       initialConfig: {
         providers: {},
@@ -2685,7 +2678,7 @@ describe('FullCompaction', () => {
 
   it('does not trigger auto compaction from a deferred loaded MCP schema', async () => {
     vi.stubEnv(MASTER_ENV, '1');
-    const ctx = testAgent(
+    const ctx = await openTestAgent(
       { model: model() },
       agentService(IAgentToolSelectAnnouncementsService, { _serviceBrand: undefined }),
       {
@@ -2744,7 +2737,7 @@ describe('FullCompaction', () => {
   });
 
   it('triggers auto compaction when pending tokens cross the reserved threshold', async () => {
-    const ctx = testAgent({
+    const ctx = await openTestAgent({
       model: model(),
       initialConfig: {
         providers: {},
@@ -2775,7 +2768,7 @@ describe('FullCompaction', () => {
   });
 
   it('includes an oversized pending user prompt in auto compaction', async () => {
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: {
@@ -2811,7 +2804,7 @@ describe('FullCompaction', () => {
   });
 
   it('triggers auto compaction when pending tokens cross the ratio threshold', async () => {
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: {
@@ -2854,7 +2847,7 @@ describe('FullCompaction', () => {
       say('Recovered after overflow compaction.'),
     );
     model().lane('compaction').script(say('Overflow compacted summary.'));
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -3003,7 +2996,7 @@ describe('FullCompaction', () => {
       httpError(400, { message: 'Context length exceeded', requestId: 'req-measured-shrink' }),
       say('Measured-strategy compacted summary.'),
     );
-    const ctx = testAgent({
+    const ctx = await openTestAgent({
       model: model(),
       initialConfig: {
         providers: {},
@@ -3051,7 +3044,7 @@ describe('FullCompaction', () => {
       say('Answered after observed-window precompaction.'),
     );
     model().lane('compaction').script(say('Observed recovery summary.'), say('Observed preemptive summary.'));
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: {
@@ -3098,7 +3091,7 @@ describe('FullCompaction', () => {
   it('triggers preemptive compaction against the declared input cap, not the total window', async () => {
     model().script(say('Answered after input-cap compaction.'));
     model().lane('compaction').script(say('Preemptive summary under the input cap.'));
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: {
@@ -3127,7 +3120,7 @@ describe('FullCompaction', () => {
       say('Answered after observed-window precompaction.'),
     );
     model().lane('compaction').script(say('Observed recovery summary.'), say('Observed preemptive summary.'));
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: {
@@ -3161,7 +3154,7 @@ describe('FullCompaction', () => {
       say('Plain 413 compacted summary.'),
     );
     model().script(say('Recovered after plain 413 compaction.'));
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: {
@@ -3203,7 +3196,7 @@ describe('FullCompaction', () => {
 
   it('does not compact plain 413 when estimated request is small', async () => {
     model().script(httpError(413, { message: 'Request Entity Too Large', requestId: 'req-small-413' }));
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: {
@@ -3230,7 +3223,7 @@ describe('FullCompaction', () => {
   it('does not reset the step budget after provider context overflow compaction', async () => {
     model().script(httpError(400, { message: 'Context length exceeded', requestId: 'req-budget-overflow' }));
     model().lane('compaction').script(say('Budget compacted summary.'));
-    const ctx = testAgent({
+    const ctx = await openTestAgent({
       model: model(),
       initialConfig: {
         providers: {},
@@ -3272,7 +3265,7 @@ describe('FullCompaction', () => {
       say('Recovered after thinking compaction.'),
     );
     model().lane('compaction').script(say('Thinking compacted summary.'));
-    const ctx = testAgent({ model: model(), telemetry: recordingTelemetry(records) });
+    const ctx = await openTestAgent({ model: model(), telemetry: recordingTelemetry(records) });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -3305,7 +3298,7 @@ describe('FullCompaction', () => {
       say('Recovered with unknown context size.'),
     );
     model().lane('compaction').script(say('Unknown window compacted summary.'));
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -3358,7 +3351,7 @@ describe('FullCompaction', () => {
     vi.stubEnv('KIMI_MODEL_MAX_COMPLETION_TOKENS', '8192');
     model().script(httpError(400, { message: 'Context length exceeded', requestId: 'req-hard-cap' }), say('Recovered with hard cap.'));
     model().lane('compaction').script(say('Hard cap compacted summary.'));
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -3381,7 +3374,7 @@ describe('FullCompaction', () => {
       vi.stubEnv('KIMI_MODEL_MAX_COMPLETION_TOKENS', maxCompletionTokens);
       model().script(httpError(400, { message: 'Context length exceeded', requestId: 'req-opt-out' }), say('Recovered with opt-out.'));
       model().lane('compaction').script(say('Opt-out compacted summary.'));
-      const ctx = testAgent({ model: model() });
+      const ctx = await openTestAgent({ model: model() });
       ctx.configure({
         provider: CATALOGUED_PROVIDER,
         modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -3400,7 +3393,7 @@ describe('FullCompaction', () => {
   it('honors maxOutputSize from model config during compaction', async () => {
     model().script(httpError(400, { message: 'Context length exceeded', requestId: 'req-max-output' }), say('Recovered with max output.'));
     model().lane('compaction').script(say('Max output compacted summary.'));
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -3429,7 +3422,7 @@ describe('FullCompaction', () => {
       say('Recovered with default cap.'),
     );
     model().lane('compaction').script(say('Default cap compacted summary.'));
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -3452,7 +3445,7 @@ describe('FullCompaction', () => {
       say('Placeholder compacted summary.'),
     );
     model().script(say('Recovered after ignoring the placeholder.'));
-    const ctx = testAgent({
+    const ctx = await openTestAgent({
       model: model(),
     });
     ctx.configure({
@@ -3668,7 +3661,7 @@ describe('FullCompaction', () => {
       { title: 'Fix the auth bug', status: 'in_progress' },
       { title: 'Add tests', status: 'pending' },
     ] as const;
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -3746,11 +3739,11 @@ describe('FullCompaction context recovery pointer', () => {
     }) as unknown as IFileSystemStorageService;
   }
 
-  function recoveryAgent(
+  async function recoveryAgent(
     ...inputs: readonly (TestAgentServiceOverride | TestAgentOptions)[]
   ) {
     const model = newModel();
-    const ctx = testAgent({ model }, ...inputs);
+    const ctx = await openTestAgent({ model }, ...inputs);
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -3781,7 +3774,7 @@ describe('FullCompaction context recovery pointer', () => {
   }
 
   it('appends the journal location and window line ranges to the model-facing note', async () => {
-    const { ctx, model } = recoveryAgent(appService(IFileSystemStorageService, locatedStorage(JOURNAL_HOME)));
+    const { ctx, model } = await recoveryAgent(appService(IFileSystemStorageService, locatedStorage(JOURNAL_HOME)));
     ctx.appendExchange(1, 'old user one', 'old assistant one', 20);
     ctx.appendExchange(2, 'recent user two', 'recent assistant two', 40);
 
@@ -3805,7 +3798,7 @@ describe('FullCompaction context recovery pointer', () => {
   });
 
   it('lists every earlier window after repeated compactions', async () => {
-    const { ctx, model } = recoveryAgent(appService(IFileSystemStorageService, locatedStorage(JOURNAL_HOME)));
+    const { ctx, model } = await recoveryAgent(appService(IFileSystemStorageService, locatedStorage(JOURNAL_HOME)));
     ctx.appendExchange(1, 'old user one', 'old assistant one', 20);
     await compactOnce(ctx, model, 'First summary.');
     ctx.appendExchange(2, 'recent user two', 'recent assistant two', 40);
@@ -3827,7 +3820,7 @@ describe('FullCompaction context recovery pointer', () => {
   });
 
   it('renders recovery windows over a journal carrying undo switch edges', async () => {
-    const { ctx, model } = recoveryAgent(appService(IFileSystemStorageService, locatedStorage(JOURNAL_HOME)));
+    const { ctx, model } = await recoveryAgent(appService(IFileSystemStorageService, locatedStorage(JOURNAL_HOME)));
     await ctx.restorePersisted();
     ctx.appendExchange(1, 'old user one', 'old assistant one', 20);
     ctx.appendTurnExchange('doomed user two', 'doomed assistant two', 40);
@@ -3845,7 +3838,7 @@ describe('FullCompaction context recovery pointer', () => {
   });
 
   it('records window line ranges but omits the pointer when the journal has no on-disk path', async () => {
-    const { ctx, model } = recoveryAgent();
+    const { ctx, model } = await recoveryAgent();
     ctx.appendExchange(1, 'old user one', 'old assistant one', 20);
     ctx.appendExchange(2, 'recent user two', 'recent assistant two', 40);
 
@@ -3858,7 +3851,7 @@ describe('FullCompaction context recovery pointer', () => {
   });
 
   it('starts the window after the latest context.clear record', async () => {
-    const { ctx, model } = recoveryAgent(appService(IFileSystemStorageService, locatedStorage(JOURNAL_HOME)));
+    const { ctx, model } = await recoveryAgent(appService(IFileSystemStorageService, locatedStorage(JOURNAL_HOME)));
     await ctx.restorePersisted();
     ctx.appendExchange(1, 'discarded user one', 'discarded assistant one', 20);
     ctx.clearContext();
@@ -3884,10 +3877,10 @@ describe('FullCompaction context recovery pointer', () => {
   });
 
   it('counts the appended recovery footer into the compacted token floor', async () => {
-    const withFooter = recoveryAgent(
+    const withFooter = await recoveryAgent(
       appService(IFileSystemStorageService, locatedStorage(JOURNAL_HOME)),
     );
-    const bare = recoveryAgent();
+    const bare = await recoveryAgent();
     for (const { ctx, model } of [withFooter, bare]) {
       ctx.appendExchange(1, 'old user one', 'old assistant one', 20);
       ctx.appendExchange(2, 'recent user two', 'recent assistant two', 40);
@@ -4093,7 +4086,7 @@ describe('prompt deferral during full compaction', () => {
   it('defers a prompt submitted mid-compaction and replays it after completion', async () => {
     model().lane('compaction').script(held('deferred-compaction', say('Compacted summary.')));
     model().script(say('Deferred turn reply.'));
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -4131,7 +4124,7 @@ describe('prompt deferral during full compaction', () => {
   it('replays a prompt deferred during compaction after the compaction fails', async () => {
     model().lane('compaction').script(held('deferred-compaction', httpError(400, { message: 'compaction exploded' })));
     model().script(say('Recovered turn reply.'));
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -4177,7 +4170,7 @@ describe('goal reminder re-injection after full compaction', () => {
   }
 
   it('re-injects the goal reminder before the first post-compaction request', async () => {
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -4201,7 +4194,7 @@ describe('goal reminder re-injection after full compaction', () => {
 
   it('re-injects the goal reminder at the first step after compaction', async () => {
     const records: TelemetryRecord[] = [];
-    const ctx = testAgent({ telemetry: recordingTelemetry(records), model: model() });
+    const ctx = await openTestAgent({ telemetry: recordingTelemetry(records), model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -4245,7 +4238,7 @@ describe('goal reminder re-injection after full compaction', () => {
   it('replays a deferred prompt whose first request carries the re-injected goal reminder', async () => {
     model().lane('compaction').script(held('deferred-compaction', say('Compacted summary.')));
     model().script(say('Deferred turn reply.'));
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -4282,7 +4275,7 @@ describe('FullCompaction cache probe', () => {
     const records: TelemetryRecord[] = [];
     model().script(withUsage({ input: 100, output: 5, cacheRead: 0, cacheWrite: 100 }, say('Turn response.')));
     model().lane('compaction').script(withUsage({ input: 20, output: 5, cacheRead: 80, cacheWrite: 20 }, say('Compacted summary.')));
-    const ctx = testAgent({ model: model(), telemetry: recordingTelemetry(records) });
+    const ctx = await openTestAgent({ model: model(), telemetry: recordingTelemetry(records) });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -4316,7 +4309,7 @@ describe('FullCompaction cache probe', () => {
   it('does not count cache creation as a cache hit', async () => {
     const records: TelemetryRecord[] = [];
     model().lane('compaction').script(withUsage({ input: 0, output: 5, cacheRead: 0, cacheWrite: 100 }, say('Compacted summary.')));
-    const ctx = testAgent({ model: model(), telemetry: recordingTelemetry(records) });
+    const ctx = await openTestAgent({ model: model(), telemetry: recordingTelemetry(records) });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -4342,7 +4335,7 @@ describe('FullCompaction cache probe', () => {
   it('reports unknown usage for the first successful response after a network failure', async () => {
     const records: TelemetryRecord[] = [];
     model().lane('compaction').script(networkError(), withUsage(null, say('Recovered compacted summary.')));
-    const ctx = testAgent({ model: model(), telemetry: recordingTelemetry(records) });
+    const ctx = await openTestAgent({ model: model(), telemetry: recordingTelemetry(records) });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -4382,7 +4375,7 @@ describe('FullCompaction request window', () => {
   }
 
   it('sends the full history on the first request when it already fits the budget', async () => {
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -4413,7 +4406,7 @@ describe('FullCompaction request window', () => {
   it('shrinks and retries a summary truncated because the window left no room for it', async () => {
     model().lane('compaction').script(finishWith('truncated', say('Partial summary.')), say('Shrunk summary.'));
     model().script(say('Answer after the shrunk compaction.'));
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: NEAR_WINDOW_CAPABILITIES,
@@ -4447,7 +4440,7 @@ describe('FullCompaction request window', () => {
   });
 
   it('sends the full history when an auto compaction request fits the window', async () => {
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -4479,7 +4472,7 @@ describe('FullCompaction request window', () => {
   it('clamps the compaction completion budget to the window left by the full history', async () => {
     model().lane('compaction').script(say('Clamped summary.'));
     model().script(say('Answer after clamped compaction.'));
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -4514,7 +4507,7 @@ describe('FullCompaction request window', () => {
   it('triggers auto compaction before step 1 from historical assistant usage when measured anchors are stale', async () => {
     model().lane('compaction').script(say('Usage-anchored summary.'));
     model().script(say('Recovered reply after compaction.'));
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: {
@@ -4575,7 +4568,7 @@ describe('FullCompaction request window', () => {
 
   it('sends the whole usage-anchored history when it fits the window but not a full completion budget', async () => {
     model().lane('compaction').script(say('Usage-anchored full summary.'));
-    const ctx = testAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: {
@@ -4661,7 +4654,7 @@ describe('FullCompaction prompt-cache prefix', () => {
     loadSchema: boolean,
     media: (typeof MEDIA_SCENARIOS)[number],
   ): Promise<TestAgentContext> {
-    const ctx = testAgent({
+    const ctx = await openTestAgent({
       model: model(),
       initialConfig: { providers: {}, loopControl: { reservedContextSize: 0 } },
     });
@@ -4744,7 +4737,7 @@ describe('FullCompaction prompt-cache prefix', () => {
   );
 
   it('skips automatic compaction for aborted steps and preserves it for normal steps', async () => {
-    const ctx = testAgent({ model: model(), initialConfig: { loopControl: { compactionTriggerRatio: 0.5 } } });
+    const ctx = await openTestAgent({ model: model(), initialConfig: { loopControl: { compactionTriggerRatio: 0.5 } } });
     const compaction = ctx.get(IAgentFullCompactionService) as IAgentFullCompactionService & {
       strategy: { shouldCompact: () => boolean };
     };

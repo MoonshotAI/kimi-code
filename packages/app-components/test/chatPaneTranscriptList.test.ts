@@ -101,6 +101,36 @@ afterEach(() => {
 });
 
 describe('ChatPane with the transcript list', () => {
+  it('shows reply actions only after the streamed reply finishes', async () => {
+    const active = ref(true);
+    const reply = ref<ChatTurn>({
+      id: 'streamed-reply', role: 'assistant', no: 1, daemonTurnId: 1,
+      daemonTurnState: 'running', text: 'A completed',
+    });
+    app = createApp({
+      render: () => h(ChatPane, {
+        turns: [turns[0]!, reply.value], sessionId: 's1', turnActive: active.value,
+      }, {
+        'assistant-reply-actions': ({ turn }: { turn: ChatTurn | undefined }) => turn?.id === 'streamed-reply'
+          ? [h('button', { 'aria-label': 'Good response' }), h('button', { 'aria-label': 'Poor response' })]
+          : null,
+      }),
+    });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.mount(host);
+    await nextTick();
+    expect(host.textContent).toContain('A completed');
+    expect(host.querySelector('button[aria-label="Good response"]')).toBeNull();
+    expect(host.querySelector('button[aria-label="Poor response"]')).toBeNull();
+
+    reply.value = { ...reply.value, text: 'A completed answer.', daemonTurnState: 'completed' };
+    active.value = false;
+    await nextTick();
+    expect(host.textContent).toContain('A completed answer.');
+    expect(host.querySelector('button[aria-label="Good response"]')).not.toBeNull();
+    expect(host.querySelector('button[aria-label="Poor response"]')).not.toBeNull();
+  });
+
   it('renders one virtual list with static block lists and row and block keys', async () => {
     mount(true);
     await nextTick();

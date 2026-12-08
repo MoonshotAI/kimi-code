@@ -18,10 +18,11 @@ import { IHostClock } from '#/os/interface/hostClock';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 
 import {
+  InMemoryWireRecordPersistence,
   appService,
   createTestAgent,
   hostEnvironmentServices,
-  InMemoryWireRecordPersistence,
+  openTestAgent,
   useTestkitModel,
   type TestAgentContext,
 } from '../../harness';
@@ -85,6 +86,7 @@ describe('AgentDateChangeService', () => {
   beforeEach(async () => {
     clock = testHostClock(INITIAL_INSTANT);
     ctx = createTestAgent({ autoConfigure: false, model: model() }, appService(IHostClock, clock));
+    await ctx.open();
     context = ctx.get(IAgentLoopService);
     loop = ctx.get(IAgentLoopService);
     profile = ctx.get(IAgentLoopService);
@@ -169,7 +171,7 @@ describe('AgentDateChangeService', () => {
   it('injects on the first step when a persisted prompt crosses midnight before resume', async () => {
     const persistence = new InMemoryWireRecordPersistence();
     await ctx.dispose();
-    ctx = createTestAgent({ persistence }, appService(IHostClock, clock));
+    ctx = await openTestAgent({ persistence }, appService(IHostClock, clock));
     profile = ctx.get(IAgentLoopService);
     updateSystemPrompt(profile, systemPromptWithDate(INITIAL_INSTANT), ctx.get(ISessionContext).cwd);
     await ctx.wire.flush();
@@ -180,9 +182,9 @@ describe('AgentDateChangeService', () => {
       { autoConfigure: false, persistence },
       appService(IHostClock, clock),
     );
+    await ctx.restorePersisted();
     context = ctx.get(IAgentLoopService);
     loop = ctx.get(IAgentLoopService);
-    await ctx.restorePersisted();
 
     await runWillBeginStepHooks(loop);
 
@@ -194,7 +196,7 @@ describe('AgentDateChangeService', () => {
   it('discloses the current date after resuming a legacy profile without disclosure metadata', async () => {
     const persistence = new InMemoryWireRecordPersistence();
     await ctx.dispose();
-    ctx = createTestAgent({ persistence }, appService(IHostClock, clock));
+    ctx = await openTestAgent({ persistence }, appService(IHostClock, clock));
     profile = ctx.get(IAgentLoopService);
     await profile.applyBindingSnapshot({
       modelAlias: 'mock-model',
@@ -213,9 +215,9 @@ describe('AgentDateChangeService', () => {
       { autoConfigure: false, persistence },
       appService(IHostClock, clock),
     );
+    await ctx.restorePersisted();
     context = ctx.get(IAgentLoopService);
     loop = ctx.get(IAgentLoopService);
-    await ctx.restorePersisted();
 
     await runWillBeginStepHooks(loop);
     const initial = dateReminders(context);
@@ -233,7 +235,7 @@ describe('AgentDateChangeService', () => {
     const homeDir = await mkdtemp(join(tmpdir(), 'kimi-date-bind-home-'));
     try {
       await ctx.dispose();
-      ctx = createTestAgent(appService(IHostClock, clock), hostEnvironmentServices(homeDir, hostPathClass));
+      ctx = await openTestAgent(appService(IHostClock, clock), hostEnvironmentServices(homeDir, hostPathClass));
       context = ctx.get(IAgentLoopService);
       loop = ctx.get(IAgentLoopService);
       profile = ctx.get(IAgentLoopService);

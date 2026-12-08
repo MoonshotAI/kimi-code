@@ -4,28 +4,32 @@ import { join } from 'node:path';
 import { TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import type { BrowserContext, Page } from '@playwright/test';
 
-import type { ApprovalExpectation, ApproveOptions, CustomProvider, Diagnostic, FeedbackOptions, Frame, GoalAction, GoalState, KimiAccount, PermissionMode, PlanModeState, ReopenState, SessionBadge, SurfaceDriver, TaskExpectation, ToolExpectation } from '../support/verbs';
+import type { ApprovalExpectation, ApproveOptions, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalState, KimiAccount, PermissionMode, PlanModeState, ReopenState, ReplyFeedback, ReplyRating, SessionBadge, SubagentConversation, SubagentExpectation, SurfaceDriver, TaskExpectation, TaskPanelExpectation, TodoItem, ToolExpectation, TurnChanges } from '../support/verbs';
 import { RendererSurface, WELCOME_DIALOG, type MenuPage } from './renderer';
 
 const TRUST_DIALOG = 'Trust this project';
 
-export const OFFLINE_NAMES = '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1';
+const OFFLINE_RULES = 'MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1';
+export const OFFLINE_NAMES = `--host-resolver-rules=${OFFLINE_RULES}`;
+export const LAN_HOSTNAME = 'kimi-host.test';
+export const OFFLINE_NAMES_WITH_LAN_HOST = [`--host-resolver-rules=MAP ${LAN_HOSTNAME} 127.0.0.1, ${OFFLINE_RULES}`, '--proxy-server=direct://'];
 
 const LOCAL_SCHEMES = new Set(['app:', 'file:', 'data:', 'blob:', 'about:', 'devtools:', 'chrome:']);
-const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
+const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(['127.0.0.1', 'localhost', '[::1]']);
+export const LOOPBACK_AND_LAN_HOSTS: ReadonlySet<string> = new Set([...LOOPBACK_HOSTS, LAN_HOSTNAME]);
 
 export function reasonOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function reachesBeyondThisMachine(url: string): boolean {
+function reachesBeyondThisMachine(url: string, localHosts: ReadonlySet<string>): boolean {
   let target: URL;
   try {
     target = new URL(url);
   } catch {
     return true;
   }
-  return !LOCAL_SCHEMES.has(target.protocol) && !LOOPBACK_HOSTS.has(target.hostname);
+  return !LOCAL_SCHEMES.has(target.protocol) && !localHosts.has(target.hostname);
 }
 
 export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
@@ -40,15 +44,17 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
   private page: Page | undefined;
   private lastPage = 'The page never became ready.';
   private readonly signInAccount: KimiAccount | undefined;
+  private readonly localHosts: ReadonlySet<string>;
   private unfinishedSetup: (() => Promise<void>) | undefined;
 
-  protected constructor(context: BrowserContext, root: string, name: string, launch: number, account: KimiAccount | undefined) {
+  protected constructor(context: BrowserContext, root: string, name: string, launch: number, account: KimiAccount | undefined, localHosts = LOOPBACK_HOSTS) {
     this.context = context;
     this.name = name;
     this.signInAccount = account;
+    this.localHosts = localHosts;
     this.trace = join(root, `${name}-${launch}-trace.zip`);
     context.on('request', (request) => {
-      if (reachesBeyondThisMachine(request.url())) this.beyond.push(`${request.method()} ${request.url()}`);
+      if (reachesBeyondThisMachine(request.url(), this.localHosts)) this.beyond.push(`${request.method()} ${request.url()}`);
     });
     context.on('weberror', (event) => {
       const error = event.error();
@@ -91,6 +97,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   sendFeedback(text: string, options: FeedbackOptions = {}): Promise<void> {
     return this.window().sendFeedback(text, options);
+  }
+
+  rateReply(reply: string, rating: ReplyRating, feedback?: ReplyFeedback): Promise<void> {
+    return this.window().rateReply(reply, rating, feedback);
   }
 
   send(text: string): Promise<void> {
@@ -157,8 +167,24 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().switchModel(name);
   }
 
+  setSubagentModel(name: string): Promise<void> {
+    return this.window().setSubagentModel(name);
+  }
+
   setThinkingEffort(effort: string): Promise<void> {
     return this.window().setThinkingEffort(effort);
+  }
+
+  installPlugin(name: string): Promise<void> {
+    return this.window().installPlugin(name);
+  }
+
+  setPluginEnabled(name: string, enabled: boolean): Promise<void> {
+    return this.window().setPluginEnabled(name, enabled);
+  }
+
+  uninstallPlugin(name: string): Promise<void> {
+    return this.window().uninstallPlugin(name);
   }
 
   stop(): Promise<void> {
@@ -213,6 +239,26 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().expectTask(expectation);
   }
 
+  openTask(description: string): Promise<void> {
+    return this.window().openTask(description);
+  }
+
+  expectTaskPanel(expectation: TaskPanelExpectation): Promise<void> {
+    return this.window().expectTaskPanel(expectation);
+  }
+
+  expectSubagents(agents: readonly SubagentExpectation[]): Promise<void> {
+    return this.window().expectSubagents(agents);
+  }
+
+  expectSubagentConversation(description: string, conversation: SubagentConversation): Promise<void> {
+    return this.window().expectSubagentConversation(description, conversation);
+  }
+
+  expectTodos(todos: readonly TodoItem[]): Promise<void> {
+    return this.window().expectTodos(todos);
+  }
+
   stopTask(description: string): Promise<void> {
     return this.window().stopTask(description);
   }
@@ -237,6 +283,14 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().newSession();
   }
 
+  newWorktreeSession(): Promise<void> {
+    return this.window().newWorktreeSession();
+  }
+
+  deleteWorktree(choice: 'keep' | 'delete', uncommittedFiles: number): Promise<void> {
+    return this.window().deleteWorktree(choice, uncommittedFiles);
+  }
+
   fork(): Promise<void> {
     return this.window().fork();
   }
@@ -247,6 +301,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   archiveSession(title: string): Promise<void> {
     return this.window().archiveSession(title);
+  }
+
+  restoreSession(title: string): Promise<void> {
+    return this.window().restoreSession(title);
   }
 
   expectSessions(titles: readonly string[]): Promise<void> {
@@ -277,12 +335,24 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().expectComposerLayout();
   }
 
+  expectTurnChanges(files: TurnChanges): Promise<void> {
+    return this.window().expectTurnChanges(files);
+  }
+
+  expectGitChanges(files: GitChanges): Promise<void> {
+    return this.window().expectGitChanges(files);
+  }
+
   compact(): Promise<void> {
     return this.window().compact();
   }
 
   openSession(title: string): Promise<void> {
     return this.window().openSession(title);
+  }
+
+  searchSession(query: string, title: string): Promise<void> {
+    return this.window().searchSession(query, title);
   }
 
   reload(): Promise<void> {
@@ -299,6 +369,14 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   attach(path: string, text: string): Promise<void> {
     return this.window().attach(path, text);
+  }
+
+  addAttachment(path: string): Promise<void> {
+    return this.window().addAttachment(path);
+  }
+
+  removeAttachment(path: string): Promise<void> {
+    return this.window().removeAttachment(path);
   }
 
   setPlanMode(state: PlanModeState): Promise<void> {
@@ -473,14 +551,14 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     ].join('\n');
   }
 
-  private window(): RendererSurface {
+  protected window(): RendererSurface {
     if (this.renderer === undefined) throw new Error(`The ${this.name} page is not ready.`);
     return this.renderer;
   }
 
   private watchSockets(page: Page): void {
     page.on('websocket', (socket) => {
-      if (reachesBeyondThisMachine(socket.url())) this.beyond.push(`socket ${socket.url()}`);
+      if (reachesBeyondThisMachine(socket.url(), this.localHosts)) this.beyond.push(`socket ${socket.url()}`);
     });
   }
 }
