@@ -370,6 +370,7 @@ interface ListDirectoryOptions {
 interface Entry {
   readonly name: string;
   readonly isDir: boolean;
+  readonly mtimeMs: number;
 }
 
 async function collectEntries(
@@ -381,14 +382,15 @@ async function collectEntries(
   try {
     const dirents = await deps.fs.readdir(dirPath);
     for (const d of dirents) {
-      all.push({ name: d.name, isDir: d.isDirectory });
+      const stat = await deps.fs.stat(join(dirPath, d.name)).catch(() => undefined);
+      all.push({ name: d.name, isDir: d.isDirectory, mtimeMs: stat?.mtimeMs ?? 0 });
     }
   } catch {
     return { entries: [], total: 0, readable: false };
   }
   all.sort((a, b) => {
     if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
-    return a.name.localeCompare(b.name);
+    return b.mtimeMs - a.mtimeMs || a.name.localeCompare(b.name);
   });
   return { entries: all.slice(0, maxWidth), total: all.length, readable: true };
 }
