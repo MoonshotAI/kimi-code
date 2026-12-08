@@ -103,7 +103,7 @@ import {
   type AttachmentInventoryState,
 } from '@moonshot-ai/app-composer/features/attachment';
 import { startMentionSelectionSync } from '@moonshot-ai/app-composer/features/mention';
-import { mayStartWithSlashCommand, parseAttachmentLinks, removeAttachmentLinks, rewriteAttachmentLinksForSubmit, serializeAttachment, stripAttachmentLinks, submitNormalizedText } from '@moonshot-ai/app-composer/model';
+import { mayStartWithSlashCommand, parseAttachmentLinks, parseBrowserReferenceLinks, removeAttachmentLinks, rewriteAttachmentLinksForSubmit, serializeAttachment, stripAttachmentLinks, submitNormalizedText } from '@moonshot-ai/app-composer/model';
 import {
   applyEntryPatch,
   attachmentKind,
@@ -345,6 +345,24 @@ function attachmentScope(sid = scopeId.value): string {
   return composerSessionScope(sid);
 }
 
+const activeBrowserScreenshots = computed(() => {
+  const captureById = new Map(browserCaptures.value.map((capture) => [capture.id, capture] as const));
+  const byAttId = new Map<string, { name: string; region: boolean; refIds: string[] }>();
+  for (const reference of browserReferences.value) {
+    const capture = captureById.get(reference.captureId);
+    const attId = capture?.screenshot?.attachmentId;
+    if (capture?.screenshot === undefined || attId === undefined) continue;
+    const region = capture.target.kind === 'region';
+    if (!region && reference.includeScreenshot === false) continue;
+    const existing = byAttId.get(attId);
+    if (existing === undefined) byAttId.set(attId, { name: capture.label, region, refIds: [reference.id] });
+    else {
+      existing.region ||= region;
+      existing.refIds.push(reference.id);
+    }
+  }
+  return byAttId;
+});
 const previewableMediaEntries = computed(() =>
   activeAttachmentEntries.value.filter(
     (entry): entry is AttachmentEntry & { kind: 'image' | 'video' } =>
@@ -362,17 +380,19 @@ const activeMediaEntries = computed(() => {
       if ((kind === 'image' || kind === 'video') && entry.purpose !== 'browser-screenshot') return [{ ...entry, kind }];
       return [];
     }
+    const browserShot = activeBrowserScreenshots.value.get(attId);
     const attrs = linkByAttId.get(attId);
-    if (attrs !== undefined && attrs.kind !== 'image' && attrs.kind !== 'video') return [];
-    const kind = attrs?.kind === 'video' ? 'video' : 'image';
+    if (browserShot === undefined && attrs !== undefined && attrs.kind !== 'image' && attrs.kind !== 'video') return [];
+    const kind = browserShot === undefined && attrs?.kind === 'video' ? 'video' : 'image';
     return [{
       attId,
       key: `missing:${attId}`,
       kind,
-      name: attrs?.name ?? (kind === 'video' ? t('composer.attachmentVideo') : t('composer.attachmentImage')),
+      name: browserShot?.name ?? attrs?.name ?? (kind === 'video' ? t('composer.attachmentVideo') : t('composer.attachmentImage')),
       refCount: attachmentInventoryState.value.refCounts.get(attId) ?? 0,
       uploading: false,
       error: 'attachment-missing',
+      ...(browserShot === undefined ? {} : { purpose: 'browser-screenshot' as const }),
     }];
   });
 });
@@ -428,7 +448,23 @@ function closeMediaAttachment(): void {
 
 function removeMediaAttachment(attId: string): void {
   if (previewAttachmentId.value === attId) closeMediaAttachment();
-  editor?.deactivateAttachment(attId);
+  const ed = editor;
+  if (ed === null) return;
+  const browserShot = activeBrowserScreenshots.value.get(attId);
+  if (browserShot?.region === true) {
+    const refIds = new Set(browserShot.refIds);
+    const ranges = parseBrowserReferenceLinks(ed.getText())
+      .filter((link) => refIds.has(link.attrs.refId))
+      .map(({ start, end }) => ({ start, end }))
+      .toReversed();
+    for (const range of ranges) ed.replaceTextRange(range, '');
+  } else if (browserShot !== undefined) {
+    for (const refId of browserShot.refIds) {
+      const reference = browserReferences.value.find((candidate) => candidate.id === refId);
+      if (reference !== undefined) ed.updateBrowserReference(refId, reference.comment ?? '', false);
+    }
+  }
+  if (ed.getAttachmentInventory().activeIds.has(attId)) ed.deactivateAttachment(attId);
 }
 
 function reorderMediaAttachment(attId: string, to: number): void {

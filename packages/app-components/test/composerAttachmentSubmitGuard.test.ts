@@ -68,7 +68,9 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
 });
 
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { createComposerSnapshot, textToDoc } from '@moonshot-ai/app-composer/model';
+import { composerSchema, createComposerSnapshot, docToText, textToDoc, type ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
+import type { BrowserCapture } from '@moonshot-ai/app-core/browser-reference';
+import { buildPromptContent } from '../../app-client/src/lib/browserReferenceSubmission';
 import AppToasts from '../src/AppToasts.vue';
 
 let app: App | undefined;
@@ -394,5 +396,104 @@ describe('Composer attachment submit guard', () => {
     await nextTick();
     expect(view.submits).toHaveLength(1);
     expect(view.submits[0]).toMatchObject({ text: '描述这张图', attachments: [] });
+  });
+
+  function loadBrowserReferenceDraft(
+    view: Awaited<ReturnType<typeof mountComposer>>,
+    kind: 'element' | 'region',
+    opts?: { inlinePill?: boolean },
+  ): void {
+    const bounds = { x: 10, y: 10, width: 100, height: 30 };
+    const capture: BrowserCapture = {
+      version: 1,
+      id: 'cap-1',
+      ordinal: 1,
+      label: 'Save button',
+      capturedAt: '2026-09-07T00:00:00.000Z',
+      page: { url: 'https://example.test/settings', title: 'Settings' },
+      target: kind === 'region' ? { kind: 'region', bounds } : { kind: 'element', tagName: 'button', bounds },
+      viewport: { width: 800, height: 600, scrollX: 0, scrollY: 0, zoomFactor: 1, devicePixelRatio: 2 },
+      screenshot: { attachmentId: 'shotbr01', crop: bounds, pixelWidth: 200, pixelHeight: 60 },
+    };
+    const entry: AttachmentEntry = {
+      attId: 'shotbr01',
+      key: 'blob:shotbr01',
+      kind: 'image',
+      name: 'browser-shot.png',
+      purpose: 'browser-screenshot',
+      refCount: 0,
+      uploading: false,
+      fileId: 'f_shotbr01',
+      previewUrl: 'blob:preview-mock',
+    };
+    const doc = composerSchema.nodes.doc.create(null, composerSchema.nodes.paragraph.create(null, [
+      composerSchema.text('Fix '),
+      composerSchema.nodes.browser_reference.create({ refId: 'ref-1', label: capture.label }),
+      composerSchema.text(' please'),
+      ...(opts?.inlinePill === true
+        ? [composerSchema.text(' '), composerSchema.nodes.attachment.create({ attId: 'shotbr01', kind: 'image', name: 'shot.png' })]
+        : []),
+    ]));
+    const snapshot = createComposerSnapshot(doc, [entry], ['shotbr01'], {
+      references: [{ id: 'ref-1', captureId: capture.id, includeScreenshot: true }],
+      captures: [capture],
+    });
+    view.composer().loadForEdit(docToText(doc), snapshot);
+  }
+
+  it.each([
+    { kind: 'element' as const, keepRef: true },
+    { kind: 'region' as const, keepRef: false },
+  ])('recovers a missing $kind browser screenshot without stranding the reference', async ({ kind, keepRef }) => {
+    const view = await mountComposer('en');
+    loadBrowserReferenceDraft(view, kind);
+    await nextTick();
+    view.store.remove('sess-1', 'shotbr01');
+    await nextTick();
+
+    pressKey(view.input(), { key: 'Enter' });
+    await nextTick();
+    expect(view.submits).toHaveLength(0);
+
+    const placeholder = host.querySelector<HTMLElement>('.media-thumb.is-error[data-media-att-id="shotbr01"]');
+    expect(placeholder).not.toBeNull();
+    placeholder!.querySelector<HTMLButtonElement>('.media-thumb-rm')!.click();
+    await nextTick();
+
+    expect(host.querySelector('[data-media-att-id="shotbr01"]')).toBeNull();
+    pressKey(view.input(), { key: 'Enter' });
+    await nextTick();
+
+    expect(view.submits).toHaveLength(1);
+    const submitted = view.submits[0] as { text: string; attachments: never[]; snapshot: ComposerDocumentSnapshot };
+    expect(submitted.snapshot.browserReferences ?? []).toEqual(
+      keepRef ? [{ id: 'ref-1', captureId: 'cap-1', includeScreenshot: false }] : [],
+    );
+    expect(submitted.text.includes('browser-references/ref-1')).toBe(keepRef);
+    expect(() => buildPromptContent(submitted)).not.toThrow();
+  });
+
+  it('removes a missing browser screenshot even when an inline pill also references it', async () => {
+    const view = await mountComposer('en');
+    loadBrowserReferenceDraft(view, 'element', { inlinePill: true });
+    await nextTick();
+    view.store.remove('sess-1', 'shotbr01');
+    await nextTick();
+
+    const placeholder = host.querySelector<HTMLElement>('.media-thumb.is-error[data-media-att-id="shotbr01"]');
+    expect(placeholder).not.toBeNull();
+    placeholder!.querySelector<HTMLButtonElement>('.media-thumb-rm')!.click();
+    await nextTick();
+
+    expect(host.querySelector('[data-media-att-id="shotbr01"]')).toBeNull();
+    expect(host.querySelector('.attachment-pill')).toBeNull();
+
+    pressKey(view.input(), { key: 'Enter' });
+    await nextTick();
+
+    expect(view.submits).toHaveLength(1);
+    const submitted = view.submits[0] as { text: string; attachments: never[]; snapshot: ComposerDocumentSnapshot };
+    expect(submitted.snapshot.browserReferences?.[0]?.includeScreenshot).toBe(false);
+    expect(() => buildPromptContent(submitted)).not.toThrow();
   });
 });
