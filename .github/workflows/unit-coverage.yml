@@ -6,7 +6,7 @@ name: Unit test coverage
 # 覆盖率只看缺口和趋势，不设目标、不挡 PR；这里的测试结果也不算数（插桩让计时敏感的测试变慢，
 # 单测通不通过以 CI 为准），没通过的条数照样记进指标。没写出覆盖率摘要时作业才变红。
 # 上传两份：nightly-metrics-unit-coverage（指标，通知作业汇总进每晚记分卡）；
-# unit-coverage-report（json-summary 报告和「没有任何测试加载过的文件」清单，保留 30 天）。
+# unit-coverage-report（json-summary 报告和「一行都没执行过的文件」清单，保留 30 天）。
 on:
   workflow_call:
   # 临时：只为在这个 PR 上量一次耗时和内存，转为可评审前删掉。
@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   coverage:
-    name: run
+    name: Linux
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -36,7 +36,7 @@ jobs:
           pnpm exec vitest run --exclude='**/test/reconnect/**'
           --coverage --coverage.reportOnFailure --coverage.reporter=json-summary --coverage.reportsDirectory=.tmp/unit-coverage
           --reporter=default --reporter=json --outputFile.json=.tmp/unit-tests/vitest.json
-      - name: Summarize coverage per package and list the files no test ever loaded
+      - name: Summarize coverage per package and list the files where no line ran
         run: >-
           node scripts/unit-coverage-summary.mjs
           --summary .tmp/unit-coverage/coverage-summary.json --tests .tmp/unit-tests/vitest.json

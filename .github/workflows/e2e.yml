@@ -755,7 +755,7 @@ jobs:
           if [[ "$METRICS_DOWNLOAD" != success ]]; then args+=(--metrics-download-failed); fi
           if [[ -n "$NOTIFY_RUN_ID" ]]; then args+=(--run-id "$NOTIFY_RUN_ID" --rehearsal); fi
           node scripts/e2e-nightly-notify.mjs "${args[@]}"
-      - name: Keep tonight's record for the next fourteen nights to compare against
+      - name: Keep tonight's record for the next nights to compare against
         if: ${{ !cancelled() && github.event_name == 'schedule' }}
         uses: actions/upload-artifact@v7
         with:
@@ -763,6 +763,7 @@ jobs:
           path: ${{ runner.temp }}/nightly-record/night.json
           if-no-files-found: error
           retention-days: 90
+          overwrite: true
       - name: Keep tonight's scorecard
         if: ${{ !cancelled() && github.event_name == 'schedule' }}
         uses: actions/upload-artifact@v7
@@ -771,3 +772,4 @@ jobs:
           path: ${{ runner.temp }}/nightly-scorecard/scorecard.json
           if-no-files-found: error
           retention-days: 90
+          overwrite: true

@@ -59,10 +59,10 @@ export function coverageMarkdown({ packages, never, lines, covered }, tests) {
   const out = [
     '## 单测覆盖率（v8，按行）',
     '',
-    `全部：${percent(covered, lines)}（${covered}/${lines} 行）；没有任何测试加载过的文件 ${never.length} 个。只看缺口和趋势，不设目标，也不挡 PR。`,
+    `全部：${percent(covered, lines)}（${covered}/${lines} 行）；一行都没执行过的文件 ${never.length} 个。只看缺口和趋势，不设目标，也不挡 PR。`,
   ];
   if (tests !== undefined) out.push('', `这次覆盖率运行跑了 ${tests.ran} 条测试，${tests.failed} 条没通过（插桩会让计时敏感的测试变慢；单测是否通过以 CI 为准，这里只记数）。`);
-  out.push('', '| 包 | 行覆盖率 | 文件 | 没被加载过的文件 |', '|---|---|---|---|', ...packages.map(([name, totals]) => `| \`${name}\` | ${percent(totals.covered, totals.lines)} | ${totals.files} | ${totals.never} |`));
+  out.push('', '| 包 | 行覆盖率 | 文件 | 一行都没执行过的文件 |', '|---|---|---|---|', ...packages.map(([name, totals]) => `| \`${name}\` | ${percent(totals.covered, totals.lines)} | ${totals.files} | ${totals.never} |`));
   return `${out.join('\n')}\n`;
 }
 

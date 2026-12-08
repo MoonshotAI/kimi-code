@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { COVERAGE_JOB, failureCard, githubClient, jobReport, notify, readResults, send, signature, triageUser, UNIT_JOB, unknownOutcomeCard } from './e2e-nightly-notify.mjs';
+import { unknownNight } from './nightly-history.mjs';
 
 const run = {
   id: 42,
@@ -669,11 +670,34 @@ await test('marks each failed case as new, red several nights in a row or flaky,
   ]);
 });
 
-await test('says once that there are no earlier records yet, instead of marking every case', () => {
+function lostNight(id, day) {
+  return unknownNight({ id, attempt: 1, sha: `sha${id}`, event: 'schedule', createdAt: `2026-11-2${day}T20:07:00Z`, url: `https://github.com/example/repo/actions/runs/${id}` });
+}
+
+await test('says when the night before could not be read, and does not count a red streak across it', () => {
+  const tonight = trackedResults('linux', [caseEntry('stuck', 'failed'), caseEntry('again', 'failed')]);
+  const history = [
+    lostNight(41, 5),
+    record(40, 4, [trackedResults('linux', [caseEntry('stuck', 'failed'), caseEntry('again', 'passed')])]),
+    record(39, 3, [trackedResults('linux', [caseEntry('stuck', 'failed'), caseEntry('again', 'passed')])]),
+  ];
+  const card = failureCard({ run, jobs: [job('Web (optional, 1/4)', 'failure')], results: [tonight], history });
+  const listed = texts(card).find(text => text.includes('stuck'));
+  assert.deepEqual(listed.split('\n'), [
+    '跨夜比较（对照前 2 晚的记录，另有 1 晚没读到）：中间缺记录 2 条',
+    'Linux · Web',
+    '· [中间缺记录；再往前它跑过的 2 晚里红过 2 晚][没有复跑] stuck：expect(received).toBe(expected)',
+    '· [中间缺记录；再往前它跑过的 2 晚里红过 0 晚][没有复跑] again：expect(received).toBe(expected)',
+  ]);
+});
+
+await test('leaves the failed cases unmarked when there are no records of earlier nights, or none of them could be read', () => {
   const tonight = trackedResults('linux', [caseEntry('fresh', 'failed')]);
-  const card = failureCard({ run, jobs: [job('Web (optional, 1/4)', 'failure')], results: [tonight], history: [] });
-  const listed = texts(card).find(text => text.includes('fresh'));
-  assert.deepEqual(listed.split('\n'), ['Linux · Web', '· [没有复跑] fresh：expect(received).toBe(expected)']);
+  for (const history of [[], [lostNight(41, 5), lostNight(40, 4)]]) {
+    const card = failureCard({ run, jobs: [job('Web (optional, 1/4)', 'failure')], results: [tonight], history });
+    const listed = texts(card).find(text => text.includes('fresh'));
+    assert.deepEqual(listed.split('\n'), ['Linux · Web', '· [没有复跑] fresh：expect(received).toBe(expected)']);
+  }
 });
 
 await test('lists the cases the repeat jobs found in a part of their own, with how many repeats failed and no candidate commits', () => {

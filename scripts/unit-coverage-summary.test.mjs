@@ -26,7 +26,7 @@ await test('groups files by workspace package, keeping the two vis apps apart', 
   assert.equal(packageOf('scripts/a.ts'), 'other');
 });
 
-await test('reports line coverage overall and per package, and counts the files no test ever loaded, leaving out files with nothing to run', () => {
+await test('reports line coverage overall and per package, and counts the files where no line ran, leaving out files with nothing to run', () => {
   const report = coverageReport({ summary: SUMMARY, root: ROOT, tests: { ran: 900, failed: 2 }, commit: 'abc' });
   assert.deepEqual(
     report.never.map(entry => entry.file),
@@ -44,7 +44,7 @@ await test('reports line coverage overall and per package, and counts the files 
   assert.equal(value('unit.coverage.never_executed_files', { package: 'apps/vis/web' }), 0);
   assert.equal(neverExecutedList(report.never), 'apps/desktop/src/renderer/Panel.vue\t10\npackages/core/src/unused.ts\t20\n');
   const markdown = coverageMarkdown(report, { ran: 900, failed: 2 });
-  assert.match(markdown, /全部：43\.8%（70\/160 行）；没有任何测试加载过的文件 2 个/);
+  assert.match(markdown, /全部：43\.8%（70\/160 行）；一行都没执行过的文件 2 个/);
   assert.match(markdown, /\| `packages\/core` \| 50\.0% \| 2 \| 1 \|/);
   assert.match(markdown, /跑了 900 条测试，2 条没通过/);
 });

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
+import { unknownNight } from './nightly-history.mjs';
 import { FINDER_JOBS, greenNight, readMetricDocuments, scorecard, scorecardMarkdown } from './nightly-scorecard.mjs';
 
 const FILE = 'scenarios/conversation/example.spec.ts';
@@ -75,6 +76,49 @@ await test('scores tonight against the earlier nights: green nights, the red str
   );
 });
 
+await test('keeps the repeat jobs out of the pass rates and the cases that went both ways, and counts what they found apart', () => {
+  const timing = value => ({ metrics: [{ name: 'startup.web.ready', value, unit: 'ms', kind: 'wallclock', baseline: null, labels: {} }] });
+  const suite = e2e('linux', [entry('racy', 'passed', timing(900)), entry('calm', 'passed')]);
+  const repeated = { ...e2e('linux', [entry('racy', 'passed', timing(950)), entry('racy', 'failed', { repeat: 1 }), entry('racy', 'passed', { repeat: 2 }), entry('calm', 'passed'), entry('calm', 'passed', { repeat: 1 }), entry('calm', 'passed', { repeat: 2 })]), repeatEach: 3 };
+  const history = [night(4, 7, [e2e('linux', [entry('racy', 'passed'), entry('calm', 'passed')])], green)];
+  const card = scorecard({ record: night(5, 8, [suite, repeated], green), history });
+  assert.equal(find(card, 'e2e.cases.ran', { platform: 'linux' }), 2);
+  assert.equal(find(card, 'e2e.cases.failed', { platform: 'linux' }), 0);
+  assert.equal(find(card, 'e2e.cases.pass_rate', { platform: 'linux' }), 1);
+  assert.equal(find(card, 'e2e.cases.unstable'), 0);
+  assert.equal(find(card, 'e2e.repeat.cases.ran', { platform: 'linux' }), 2);
+  assert.equal(find(card, 'e2e.repeat.cases.failed', { platform: 'linux' }), 1);
+  assert.deepEqual(
+    card.metrics.filter(item => item.name === 'startup.web.ready').map(item => [item.value, item.labels.repeat_each ?? null]),
+    [
+      [900, null],
+      [950, '3'],
+    ],
+  );
+});
+
+await test('leaves a night whose record could not be read out of the green rate, and ends the red streak there', () => {
+  const lost = unknownNight({ id: 3, attempt: 1, sha: 'sha3', event: 'schedule', createdAt: '2026-12-06T20:07:00Z', url: 'https://github.com/example/repo/actions/runs/3' });
+  const record = night(5, 8, [e2e('linux', [entry('a', 'failed')])], red);
+  const history = [night(4, 7, [e2e('linux', [entry('a', 'failed')])], red), lost, night(2, 5, [e2e('linux', [entry('a', 'failed')])], red)];
+  const card = scorecard({ record, history, problems: ['前 3 次定时运行里有 1 次的记录没读到：下载超时'] });
+  assert.equal(find(card, 'nightly.green_nights', { nights: '3' }), 0);
+  assert.equal(find(card, 'nightly.green_rate', { nights: '3' }), 0);
+  assert.equal(find(card, 'nightly.red_streak'), 2);
+  assert.equal(find(card, 'nightly.failures', { mark: 'persistent' }), 1);
+  assert.deepEqual(
+    card.nights.map(item => [item.id, item.green]),
+    [
+      [5, false],
+      [4, false],
+      [3, null],
+      [2, false],
+    ],
+  );
+  assert.equal(card.headline, '记分卡：近 3 晚全绿 0 晚（目标 80%）；已连红 2 晚；今晚 E2E 用例通过率 Linux 0%；近 3 晚时红时绿的用例 0 条；有 1 项数据没读全，见运行页摘要');
+  assert.match(scorecardMarkdown(card), /\n前几晚：2026-12-08 红，2026-12-07 红，2026-12-06 没有记录，2026-12-05 红\n/);
+});
+
 await test('looks at no more than fourteen nights, tonight included', () => {
   const history = Array.from({ length: 20 }, (_, index) => night(100 - index, 1, [], green));
   const card = scorecard({ record: night(200, 8, [], red), history });
@@ -94,7 +138,7 @@ await test('counts the Windows unit tests by file, and carries the metrics that 
     card.metrics.find(item => item.name === 'startup.tui.ready'),
     { name: 'startup.tui.ready', value: 1.4, unit: 'ratio', kind: 'ratio', baseline: 1, labels: { against: '2.9.1', platform: 'linux', project: 'web', file: FILE, title: 'a', repeat: '0' } },
   );
-  assert.deepEqual(card.metrics.find(item => item.name === 'unit.coverage.lines').labels, { package: 'packages/core', source: 'unit-coverage' });
+  assert.deepEqual(card.metrics.find(item => item.name === 'unit.coverage.lines').labels, { package: 'packages/core', source: 'unit-coverage', platform: 'linux' });
   const markdown = scorecardMarkdown(card);
   assert.match(markdown, /^## 每晚记分卡\n/);
   assert.match(markdown, /\| `unit\.tests\.failed` \| platform=win32 \| 1 tests \|/);
@@ -113,15 +157,24 @@ await test('reads the metric files jobs upload, and reports files and metrics th
     };
     const good = { schema: 1, source: 'unit-coverage', commit: 'abc', platform: 'linux', metrics: [{ name: 'unit.coverage.lines', value: 0.5, unit: 'ratio', kind: 'ratio', baseline: null, labels: {} }] };
     write('nightly-metrics-unit-coverage/metrics.json', good);
-    write('nightly-metrics-perf/metrics.json', { ...good, source: 'perf', metrics: [{ name: 'Startup', value: 1, unit: 'ms', kind: 'wallclock', baseline: null, labels: {} }] });
+    write('nightly-metrics-perf/metrics.json', {
+      ...good,
+      source: 'perf',
+      metrics: [
+        { name: 'Startup', value: 1, unit: 'ms', kind: 'wallclock', baseline: null, labels: {} },
+        { name: 'startup.tui.ready', value: 1, unit: '', kind: 'wallclock', baseline: null, labels: {} },
+      ],
+    });
     write('nightly-metrics-smoke/metrics.json', 'not json');
     write('nightly-metrics-old/metrics.json', { schema: 0, metrics: [] });
+    write('nightly-metrics-nowhere/metrics.json', { ...good, source: 'nowhere', platform: undefined });
     const { documents, problems } = readMetricDocuments(dir);
     assert.deepEqual(documents, [good]);
-    assert.equal(problems.length, 3);
-    assert.match(problems[0], /^nightly-metrics-old[/\\]metrics\.json：不是 schema 1 的指标文件$/);
-    assert.match(problems[1], /^nightly-metrics-perf[/\\]metrics\.json：1 条指标的字段不对/);
-    assert.match(problems[2], /^nightly-metrics-smoke[/\\]metrics\.json：/);
+    assert.equal(problems.length, 4);
+    assert.match(problems[0], /^nightly-metrics-nowhere[/\\]metrics\.json：不是 schema 1 的指标文件$/);
+    assert.match(problems[1], /^nightly-metrics-old[/\\]metrics\.json：不是 schema 1 的指标文件$/);
+    assert.match(problems[2], /^nightly-metrics-perf[/\\]metrics\.json：2 条指标的字段不对/);
+    assert.match(problems[3], /^nightly-metrics-smoke[/\\]metrics\.json：/);
     assert.deepEqual(readMetricDocuments(join(dir, 'missing')), { documents: [], problems: [] });
   } finally {
     rmSync(dir, { recursive: true, force: true });

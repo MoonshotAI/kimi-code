@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
-import { crossNight, MOST_NIGHTS, nightIndex } from './nightly-history.mjs';
+import { crossNight, EARLIER_NIGHTS, nightIndex } from './nightly-history.mjs';
 
 export const METRICS_SCHEMA = 1;
 export const GREEN_RATE_TARGET = 0.8;
@@ -11,8 +11,9 @@ export const FINDER_JOBS = ['Engine random sequences', REPEAT_JOB];
 const KINDS = ['count', 'ratio', 'wallclock'];
 const METRIC_NAME = /^[a-z][a-z0-9_]*(?:\.[a-z0-9_]+)*$/;
 const PLATFORMS = { linux: 'Linux', win32: 'Windows', darwin: 'macOS' };
+const DOCUMENT_PLATFORMS = new Set([...Object.keys(PLATFORMS), 'all']);
 const FAILED = new Set(['failed', 'timedOut', 'interrupted']);
-const MARK_KINDS = ['new', 'persistent', 'flaky', 'unknown', 'untracked'];
+const MARK_KINDS = ['new', 'persistent', 'flaky', 'gap', 'unknown', 'untracked'];
 
 function metric(name, value, unit, kind, labels = {}, baseline = null) {
   return { name, value, unit, kind, baseline, labels };
@@ -33,6 +34,7 @@ function isMetric(entry) {
     typeof entry.value === 'number' &&
     Number.isFinite(entry.value) &&
     typeof entry.unit === 'string' &&
+    entry.unit !== '' &&
     KINDS.includes(entry.kind) &&
     (entry.baseline === null || (typeof entry.baseline === 'number' && Number.isFinite(entry.baseline))) &&
     typeof entry.labels === 'object' &&
@@ -56,7 +58,7 @@ export function readMetricDocuments(dir) {
     const name = relative(dir, path);
     try {
       const document = JSON.parse(readFileSync(path, 'utf8'));
-      if (document?.schema !== METRICS_SCHEMA || typeof document.source !== 'string' || !Array.isArray(document.metrics)) throw new Error(`不是 schema ${METRICS_SCHEMA} 的指标文件`);
+      if (document?.schema !== METRICS_SCHEMA || typeof document.source !== 'string' || typeof document.commit !== 'string' || !DOCUMENT_PLATFORMS.has(document.platform) || !Array.isArray(document.metrics)) throw new Error(`不是 schema ${METRICS_SCHEMA} 的指标文件`);
       const broken = document.metrics.filter(entry => !isMetric(entry));
       if (broken.length > 0) throw new Error(`${broken.length} 条指标的字段不对，例如 ${JSON.stringify(broken[0]).slice(0, 120)}`);
       documents.push(document);
@@ -71,9 +73,13 @@ function e2eResults(record) {
   return record.results.filter(result => result.suite !== 'unit' && Array.isArray(result.cases));
 }
 
-function caseOutcomes(record) {
+function repeated(result) {
+  return (result.repeatEach ?? 1) > 1;
+}
+
+function caseOutcomes(results) {
   const outcomes = new Map();
-  for (const result of e2eResults(record)) {
+  for (const result of results) {
     for (const entry of result.cases) {
       if (entry.status === 'skipped') continue;
       const key = [result.platform, entry.projectName, entry.file, entry.title].join('\u0000');
@@ -84,9 +90,9 @@ function caseOutcomes(record) {
   return outcomes;
 }
 
-function platformCases(record) {
+function platformCases(results) {
   const platforms = new Map();
-  for (const { platform, failed } of caseOutcomes(record).values()) {
+  for (const { platform, failed } of caseOutcomes(results).values()) {
     const counts = platforms.get(platform) ?? { ran: 0, failed: 0 };
     platforms.set(platform, { ran: counts.ran + 1, failed: counts.failed + (failed ? 1 : 0) });
   }
@@ -96,7 +102,7 @@ function platformCases(record) {
 function unstableCases(nights) {
   const seen = new Map();
   for (const night of nights) {
-    for (const [key, { failed }] of caseOutcomes(night)) {
+    for (const [key, { failed }] of caseOutcomes(e2eResults(night).filter(result => !repeated(result)))) {
       const states = seen.get(key) ?? new Set();
       states.add(failed);
       seen.set(key, states);
@@ -106,12 +112,12 @@ function unstableCases(nights) {
 }
 
 function redStreak(nights) {
-  const firstGreen = nights.findIndex(greenNight);
-  return firstGreen === -1 ? nights.length : firstGreen;
+  const end = nights.findIndex(night => night.missing === true || greenNight(night));
+  return end === -1 ? nights.length : end;
 }
 
 export function failureMarks(record, history) {
-  const indexes = history.slice(0, MOST_NIGHTS).map(nightIndex);
+  const indexes = history.slice(0, EARLIER_NIGHTS).map(nightIndex);
   return record.results.flatMap(result =>
     (result.failures ?? []).map(failure => {
       const mark = crossNight(indexes, result, failure);
@@ -125,7 +131,7 @@ function caseMetrics(record) {
     result.cases.flatMap(entry =>
       (entry.metrics ?? []).map(item => ({
         ...item,
-        labels: { ...item.labels, platform: result.platform, project: entry.projectName, file: entry.file, title: entry.title, repeat: String(entry.repeat ?? 0) },
+        labels: { ...item.labels, platform: result.platform, project: entry.projectName, file: entry.file, title: entry.title, repeat: String(entry.repeat ?? 0), ...(repeated(result) ? { repeat_each: String(result.repeatEach) } : {}) },
       })),
     ),
   );
@@ -163,11 +169,14 @@ function headline({ nights, green, streak, cases, unstable, problems }) {
 }
 
 export function scorecard({ record, history, metricDocuments = [], problems = [] }) {
-  const nights = [record, ...history.slice(0, MOST_NIGHTS - 1)];
-  const green = nights.filter(greenNight).length;
+  const nights = [record, ...history.slice(0, EARLIER_NIGHTS)];
+  const known = nights.filter(night => night.missing !== true);
+  const green = known.filter(greenNight).length;
   const streak = redStreak(nights);
-  const cases = platformCases(record);
-  const window = unstableCases(nights);
+  const tonight = e2eResults(record);
+  const cases = platformCases(tonight.filter(result => !repeated(result)));
+  const repeats = platformCases(tonight.filter(repeated));
+  const window = unstableCases(known);
   const marks = failureMarks(record, history);
   const ranJobs = record.jobs.filter(job => job.conclusion !== 'skipped');
   const brokenJobs = ranJobs.filter(job => job.conclusion !== 'success');
@@ -176,20 +185,24 @@ export function scorecard({ record, history, metricDocuments = [], problems = []
     metric('nightly.jobs.failed', brokenJobs.filter(job => !isFinder(job.name)).length, 'jobs', 'count', { group: 'suite' }),
     metric('nightly.jobs.failed', brokenJobs.filter(job => isFinder(job.name)).length, 'jobs', 'count', { group: 'finder' }),
     metric('nightly.green', greenNight(record) ? 1 : 0, 'nights', 'count'),
-    metric('nightly.green_nights', green, 'nights', 'count', { nights: String(nights.length) }),
-    metric('nightly.green_rate', green / nights.length, 'ratio', 'ratio', { nights: String(nights.length), target: String(GREEN_RATE_TARGET) }),
+    metric('nightly.green_nights', green, 'nights', 'count', { nights: String(known.length) }),
+    metric('nightly.green_rate', green / known.length, 'ratio', 'ratio', { nights: String(known.length), target: String(GREEN_RATE_TARGET) }),
     metric('nightly.red_streak', streak, 'nights', 'count'),
     ...cases.flatMap(([platform, counts]) => [
       metric('e2e.cases.ran', counts.ran, 'cases', 'count', { platform }),
       metric('e2e.cases.failed', counts.failed, 'cases', 'count', { platform }),
       metric('e2e.cases.pass_rate', (counts.ran - counts.failed) / counts.ran, 'ratio', 'ratio', { platform }),
     ]),
-    metric('e2e.cases.unstable', window.unstable, 'cases', 'count', { nights: String(nights.length) }),
-    metric('e2e.cases.unstable_rate', window.ran === 0 ? 0 : window.unstable / window.ran, 'ratio', 'ratio', { nights: String(nights.length) }),
+    ...repeats.flatMap(([platform, counts]) => [
+      metric('e2e.repeat.cases.ran', counts.ran, 'cases', 'count', { platform }),
+      metric('e2e.repeat.cases.failed', counts.failed, 'cases', 'count', { platform }),
+    ]),
+    metric('e2e.cases.unstable', window.unstable, 'cases', 'count', { nights: String(known.length) }),
+    metric('e2e.cases.unstable_rate', window.ran === 0 ? 0 : window.unstable / window.ran, 'ratio', 'ratio', { nights: String(known.length) }),
     ...MARK_KINDS.map(kind => metric('nightly.failures', marks.filter(mark => mark.kind === kind).length, 'failures', 'count', { mark: kind })),
     ...unitMetrics(record),
     ...caseMetrics(record),
-    ...metricDocuments.flatMap(document => document.metrics.map(item => ({ ...item, labels: { ...item.labels, source: document.source } }))),
+    ...metricDocuments.flatMap(document => document.metrics.map(item => ({ ...item, labels: { platform: document.platform, ...item.labels, source: document.source } }))),
   ];
   return {
     schema: METRICS_SCHEMA,
@@ -197,12 +210,14 @@ export function scorecard({ record, history, metricDocuments = [], problems = []
     commit: record.run.sha,
     platform: 'all',
     run: { id: record.run.id, url: record.run.url, createdAt: record.run.createdAt },
-    nights: nights.map(night => ({ id: night.run.id, sha: night.run.sha, createdAt: night.run.createdAt, green: greenNight(night) })),
-    headline: headline({ nights: nights.length, green, streak, cases, unstable: window.unstable, problems: problems.length }),
+    nights: nights.map(night => ({ id: night.run.id, sha: night.run.sha, createdAt: night.run.createdAt, green: night.missing === true ? null : greenNight(night) })),
+    headline: headline({ nights: known.length, green, streak, cases, unstable: window.unstable, problems: problems.length }),
     problems,
     metrics,
   };
 }
+
+const NIGHT_STATES = { true: '绿', false: '红', null: '没有记录' };
 
 function value(entry) {
   if (entry.kind === 'ratio' && entry.unit === 'ratio') return percent(entry.value);
@@ -217,7 +232,7 @@ function labelText(labels) {
 }
 
 export function scorecardMarkdown(card) {
-  const headlineNames = new Set(['nightly.jobs.ran', 'nightly.jobs.failed', 'nightly.green', 'nightly.green_nights', 'nightly.green_rate', 'nightly.red_streak', 'e2e.cases.ran', 'e2e.cases.failed', 'e2e.cases.pass_rate', 'e2e.cases.unstable', 'e2e.cases.unstable_rate', 'nightly.failures', 'unit.files.ran', 'unit.tests.ran', 'unit.tests.failed']);
+  const headlineNames = new Set(['nightly.jobs.ran', 'nightly.jobs.failed', 'nightly.green', 'nightly.green_nights', 'nightly.green_rate', 'nightly.red_streak', 'e2e.cases.ran', 'e2e.cases.failed', 'e2e.cases.pass_rate', 'e2e.repeat.cases.ran', 'e2e.repeat.cases.failed', 'e2e.cases.unstable', 'e2e.cases.unstable_rate', 'nightly.failures', 'unit.files.ran', 'unit.tests.ran', 'unit.tests.failed']);
   const own = card.metrics.filter(entry => headlineNames.has(entry.name));
   const others = card.metrics.filter(entry => !headlineNames.has(entry.name));
   const counts = new Map();
@@ -227,7 +242,7 @@ export function scorecardMarkdown(card) {
     '',
     card.headline,
     '',
-    `前几晚：${card.nights.map(night => `${night.createdAt.slice(0, 10)} ${night.green ? '绿' : '红'}`).join('，')}`,
+    `前几晚：${card.nights.map(night => `${night.createdAt.slice(0, 10)} ${NIGHT_STATES[String(night.green)]}`).join('，')}`,
     '',
     '| 指标 | 维度 | 值 |',
     '|---|---|---|',

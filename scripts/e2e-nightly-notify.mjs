@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 import { commitsBetween, recentRuns } from './main-history.mjs';
-import { crossNight, downloadHistory, ghDownload, markText, MOST_NIGHTS, nightIndex, nightRecord, readHistory } from './nightly-history.mjs';
+import { crossNight, downloadHistory, EARLIER_NIGHTS, ghDownload, markText, MOST_NIGHTS, nightIndex, nightRecord } from './nightly-history.mjs';
 import { readMetricDocuments, REPEAT_JOB, scorecard, scorecardMarkdown } from './nightly-scorecard.mjs';
 
 const MOST_CASES = 15;
@@ -32,8 +32,8 @@ const PARTS = [
   { key: 'repeat', title: '每条用例重复跑三遍（找竞态，每晚轮到七分之一的场景文件）', fullResults: '运行页的摘要里', candidates: false },
   { key: 'unit', title: '单元测试', fullResults: '各片作业的日志里', candidates: true },
 ];
-const MARK_ORDER = ['new', 'persistent', 'flaky', 'unknown'];
-const MARK_NAMES = { new: '新出现', persistent: '连红', flaky: '偶发', unknown: '之前几晚没有记录' };
+const MARK_ORDER = ['new', 'persistent', 'flaky', 'gap', 'unknown'];
+const MARK_NAMES = { new: '新出现', persistent: '连红', flaky: '偶发', gap: '中间缺记录', unknown: '之前几晚没有记录' };
 const PULL_REQUEST = /^(.*?)\s*\(#(\d+)\)$/;
 
 function settled(conclusion) {
@@ -127,17 +127,19 @@ function groupedCases(results, markOf) {
   return [...groups].toSorted(([left], [right]) => left.localeCompare(right));
 }
 
-function marker(history) {
-  if (history.length === 0) return () => undefined;
-  const indexes = history.slice(0, MOST_NIGHTS).map(nightIndex);
+function marker(earlier) {
+  if (earlier.every(night => night.missing === true)) return () => undefined;
+  const indexes = earlier.map(nightIndex);
   return (result, failure) => crossNight(indexes, result, failure);
 }
 
-function crossNightLine(results, markOf, nights) {
+function crossNightLine(results, markOf, earlier) {
   const marks = results.flatMap(result => result.failures.map(failure => markOf(result, failure))).filter(mark => mark !== undefined);
   if (marks.length === 0) return [];
   const counts = MARK_ORDER.map(kind => [MARK_NAMES[kind], marks.filter(mark => mark.kind === kind).length]).filter(([, count]) => count > 0);
-  return [`跨夜比较（对照前 ${nights} 晚的记录）：${counts.map(([name, count]) => `${name} ${count} 条`).join('，')}`];
+  const lost = earlier.filter(night => night.missing === true).length;
+  const compared = `对照前 ${earlier.length - lost} 晚的记录${lost > 0 ? `，另有 ${lost} 晚没读到` : ''}`;
+  return [`跨夜比较（${compared}）：${counts.map(([name, count]) => `${name} ${count} 条`).join('，')}`];
 }
 
 function caseLines(groups, fullResults) {
@@ -240,13 +242,14 @@ function somethingFailed(jobs, results) {
 }
 
 function caseSection(results, fullResults, history) {
-  const markOf = marker(history);
+  const earlier = history.slice(0, EARLIER_NIGHTS);
+  const markOf = marker(earlier);
   const groups = groupedCases(results, markOf);
   if (groups.length === 0) return [];
   const failures = results.flatMap(result => result.failures);
   const lines = caseLines(groups, fullResults);
   const reran = failures.length > 0 && (results.some(result => result.rerun !== undefined) || failures.some(failure => failure.repeats !== undefined));
-  const header = [...(reran ? [verdictLine(failures)] : []), ...crossNightLine(results, markOf, Math.min(history.length, MOST_NIGHTS))];
+  const header = [...(reran ? [verdictLine(failures)] : []), ...crossNightLine(results, markOf, earlier)];
   return [heading(failures.length > 0 ? `没通过的用例（${failures.length} 条）` : '用例以外的错误'), plain([...header, ...lines])];
 }
 
@@ -370,21 +373,21 @@ async function candidatesFor(github, run, jobs) {
 
 async function earlierNights(loadHistory, run) {
   try {
-    return { history: await loadHistory(run) };
+    return await loadHistory(run);
   } catch (error) {
-    return { history: [], problem: `没能读到前几晚的记录：${shortened(error.message)}` };
+    return { history: [], problems: [`没能读到前几晚的记录：${shortened(error.message)}`] };
   }
 }
 
-export async function notify({ runId, runUrl, resultsDir, resultsDownloadFailed = false, triage, rehearsal = false, github, post, loadHistory = async () => [], metrics = { documents: [], problems: [] }, write = () => {} }) {
+export async function notify({ runId, runUrl, resultsDir, resultsDownloadFailed = false, triage, rehearsal = false, github, post, loadHistory = async () => ({ history: [], problems: [] }), metrics = { documents: [], problems: [] }, write = () => {} }) {
   let card;
   try {
     const run = await github.run(runId);
     const jobs = await github.jobs(runId, run.run_attempt);
     const results = [...readResults(resultsDir), ...(resultsDownloadFailed ? [{ unreadable: '下载 e2e-results-* artifact 失败' }] : [])];
     const record = nightRecord({ run, jobs, results });
-    const { history, problem } = await earlierNights(loadHistory, run);
-    const scores = scorecard({ record, history, metricDocuments: metrics.documents, problems: [...metrics.problems, ...(problem === undefined ? [] : [problem])] });
+    const { history, problems } = await earlierNights(loadHistory, run);
+    const scores = scorecard({ record, history, metricDocuments: metrics.documents, problems: [...metrics.problems, ...problems] });
     write({ record, scorecard: scores });
     if (!somethingFailed(jobs, results)) return 'passed';
     card = failureCard({ run, jobs, results, triage, rehearsal, candidates: await candidatesFor(github, run, jobs), history, scorecardLine: scores.headline });
@@ -443,10 +446,10 @@ async function main() {
   const resultsDownloadFailed = values['results-download-failed'];
   const historyDir = values['history-dir'];
   const loadHistory = async run => {
-    if (historyDir === undefined) return [];
-    const outcomes = await downloadHistory({ github, run, dir: historyDir, download: ghDownload(settings.GITHUB_REPOSITORY) });
-    console.log(`Downloaded the records of ${outcomes.filter(outcome => outcome.downloaded).length} of the last ${outcomes.length} nightly runs.`);
-    return readHistory(historyDir);
+    if (historyDir === undefined) return { history: [], problems: [] };
+    const { nights, problems } = await downloadHistory({ github, run, dir: historyDir, download: ghDownload(settings.GITHUB_REPOSITORY) });
+    console.log(`Read the records of ${nights.filter(night => night.missing !== true).length} of the last ${nights.length} nightly runs.`);
+    return { history: nights, problems };
   };
   const read = values['metrics-dir'] === undefined ? { documents: [], problems: [] } : readMetricDocuments(values['metrics-dir']);
   const metrics = values['metrics-download-failed'] ? { ...read, problems: [...read.problems, '下载 nightly-metrics-* artifact 失败'] } : read;

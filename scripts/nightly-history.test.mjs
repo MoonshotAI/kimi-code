@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { crossNight, downloadHistory, markText, nightIndex, nightRecord, readHistory, RECORD_FILE, statusOn } from './nightly-history.mjs';
+import { crossNight, downloadHistory, markText, nightIndex, nightRecord, RECORD_FILE, statusOn, unknownNight } from './nightly-history.mjs';
 
 const FILE = 'scenarios/conversation/example.spec.ts';
 
@@ -89,6 +89,23 @@ await test('treats a night whose results lack the case as not run: it neither br
   assert.equal(markText({ kind: 'unknown' }), '之前几晚没有它的记录');
 });
 
+await test('does not count a red streak across a night whose record could not be read, and says so when no night the case ran comes between it and tonight', () => {
+  const tonight = e2e('linux', [entry('red', 'failed'), entry('stuck', 'failed')]);
+  const lost = { id: 3, attempt: 1, sha: 'sha3', event: 'schedule', createdAt: '2026-12-07T20:07:00Z', url: 'https://github.com/example/repo/actions/runs/3' };
+  const twoNightsAgo = night(2, '2026-12-06T20:07:00Z', [e2e('linux', [entry('red', 'failed'), entry('stuck', 'passed')])]);
+  const gap = crossNight([unknownNight(lost), twoNightsAgo].map(nightIndex), tonight, failureOf(tonight, 'red'));
+  assert.deepEqual(gap, { kind: 'gap', streak: 1, failedNights: 2, ranNights: 2 });
+  assert.equal(markText(gap), '中间缺记录；再往前它跑过的 1 晚里红过 1 晚');
+  const withoutIt = night(4, '2026-12-08T20:07:00Z', [e2e('linux', [entry('stuck', 'failed')])]);
+  const skipped = crossNight([withoutIt, unknownNight(lost), twoNightsAgo].map(nightIndex), tonight, failureOf(tonight, 'red'));
+  assert.deepEqual(skipped, gap);
+  assert.equal(markText(skipped), '中间缺记录；再往前它跑过的 1 晚里红过 1 晚');
+  const lastNight = night(4, '2026-12-08T20:07:00Z', [e2e('linux', [entry('red', 'failed'), entry('stuck', 'failed')])]);
+  const cut = crossNight([lastNight, unknownNight(lost), twoNightsAgo].map(nightIndex), tonight, failureOf(tonight, 'red'));
+  assert.deepEqual(cut, { kind: 'persistent', streak: 2, failedNights: 3, ranNights: 3 });
+  assert.deepEqual(crossNight([unknownNight(lost)].map(nightIndex), tonight, failureOf(tonight, 'stuck')), { kind: 'unknown', streak: 1, failedNights: 1, ranNights: 1 });
+});
+
 await test('keeps platforms and projects apart: a pass on another platform or project is not a pass of this case', () => {
   const tonight = e2e('win32', [entry('works', 'failed', 'web')]);
   const earlier = [night(2, '2026-12-07T20:07:00Z', [e2e('linux', [entry('works', 'passed', 'web')]), e2e('win32', [entry('works', 'passed', 'tui')])])].map(nightIndex);
@@ -114,56 +131,78 @@ await test('reads a unit test as passed on a night whose results list its file w
   assert.deepEqual(crossNight(earlier, tonight, failing), { kind: 'flaky', streak: 1, failedNights: 2, ranNights: 3 });
 });
 
+await test('does not read a unit test as passed on a night its file ran no test, such as when the file failed to import', () => {
+  const unit = (failures, counts, errors = []) => ({ schema: 2, suite: 'unit', platform: 'win32', shard: { current: 1, total: 6 }, status: 'failed', errors, failures, files: [{ project: 'agent-core-v2', file: 'test/a.test.ts', ...counts }] });
+  const failing = { project: 'agent-core-v2', file: 'test/a.test.ts', title: 'test/a.test.ts > works', status: 'failed', note: 'boom' };
+  const tonight = unit([failing], { passed: 3, failed: 1, skipped: 0 });
+  const earlier = [
+    night(3, '2026-12-07T20:07:00Z', [unit([], { passed: 0, failed: 0, skipped: 0 }, ['agent-core-v2 test/a.test.ts：Error: import broke'])]),
+    night(2, '2026-12-06T20:07:00Z', [unit([failing], { passed: 3, failed: 1, skipped: 0 })]),
+  ].map(nightIndex);
+  assert.equal(statusOn(earlier[0], tonight, failing), 'absent');
+  const mark = crossNight(earlier, tonight, failing);
+  assert.equal(mark.kind, 'persistent');
+  assert.equal(mark.streak, 2);
+});
+
 await test('gives no mark to results that never record passes, such as the engine random sequences, whose seeds change every night', () => {
   const random = { platform: 'linux', shard: null, status: 'failed', errors: [], failures: [{ project: '引擎随机序列 · kimi', title: '种子 7，路径 x', status: 'failed', note: 'boom' }] };
   assert.equal(crossNight([], random, random.failures[0]), undefined);
 });
 
-await test('reads the records of earlier nights newest first, once each, and skips files that are not records', () => {
+await test('downloads and reads the record of each nightly run before this one, and keeps a night it cannot read as unknown, with the reason', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'nightly-history-'));
   try {
-    const write = (folder, content) => {
-      mkdirSync(join(dir, folder), { recursive: true });
-      writeFileSync(join(dir, folder, RECORD_FILE), typeof content === 'string' ? content : JSON.stringify(content));
+    const asked = [];
+    const runs = [11, 10, 9, 8, 7].map(id => ({ id, attempt: 1, sha: `sha${id}`, event: 'schedule', createdAt: `2026-12-0${id - 6}T20:07:00Z`, url: `https://github.com/example/repo/actions/runs/${id}` }));
+    const github = {
+      recentRuns: async options => {
+        asked.push(options);
+        return runs;
+      },
     };
-    write('1', night(1, '2026-12-05T20:07:00Z', []));
-    write('3', night(3, '2026-12-07T20:07:00Z', []));
-    write('3-again', night(3, '2026-12-07T20:07:00Z', []));
-    write('2', '{"not":"a record"}');
-    write('4', 'not json');
-    assert.deepEqual(
-      readHistory(dir).map(record => record.run.id),
-      [3, 1],
-    );
-    assert.deepEqual(readHistory(join(dir, 'missing')), []);
+    const download = (id, target) => {
+      if (id === 10) throw Object.assign(new Error('Command failed: gh run download 10'), { status: 1, stderr: Buffer.from('no artifact matches any of the names or patterns provided\n') });
+      if (id === 8) throw Object.assign(new Error('spawnSync gh ETIMEDOUT'), { code: 'ETIMEDOUT', stderr: Buffer.from('partial') });
+      mkdirSync(target, { recursive: true });
+      writeFileSync(join(target, RECORD_FILE), id === 9 ? 'not json' : JSON.stringify(night(id === 7 ? 6 : id, '2026-12-05T20:07:00Z', [])));
+    };
+    const run = { id: 12, workflow_id: 427, created_at: '2026-12-08T20:07:00Z' };
+    const { nights, problems } = await downloadHistory({ github, run, dir, download });
+    assert.deepEqual(asked, [{ workflow: 427, event: 'schedule', currentRunId: 12, createdBefore: '2026-12-08T20:07:00Z', most: 13 }]);
+    assert.deepEqual(nights[0], night(11, '2026-12-05T20:07:00Z', []));
+    assert.deepEqual(nights.slice(1), runs.slice(1).map(unknownNight));
+    assert.equal(problems.length, 1);
+    assert.match(problems[0], /^前 5 次定时运行里有 4 次的记录没读到：no artifact matches any of the names or patterns provided；[^；]*JSON[^；]*；……$/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-await test('downloads the record of each nightly run before this one and goes on past runs that have none', async () => {
-  const asked = [];
-  const github = {
-    recentRuns: async options => {
-      asked.push(options);
-      return [{ id: 11 }, { id: 10 }, { id: 9 }];
-    },
-  };
-  const downloaded = [];
-  const download = (id, target) => {
-    if (id === 10) throw new Error('no valid artifacts found to download\nmore detail');
-    downloaded.push([id, target]);
-  };
-  const run = { id: 12, workflow_id: 427, created_at: '2026-12-08T20:07:00Z' };
-  const outcomes = await downloadHistory({ github, run, dir: '/history', download });
-  assert.deepEqual(asked, [{ workflow: 427, event: 'schedule', currentRunId: 12, createdBefore: '2026-12-08T20:07:00Z', most: 14 }]);
-  assert.deepEqual(downloaded, [
-    [11, join('/history', '11')],
-    [9, join('/history', '9')],
-  ]);
-  assert.deepEqual(outcomes, [
-    { id: 11, downloaded: true },
-    { id: 10, downloaded: false, reason: 'no valid artifacts found to download' },
-    { id: 9, downloaded: true },
-  ]);
+await test('reports nothing when every earlier record was read, and names a timeout or a record of another run as the reason', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'nightly-history-'));
+  try {
+    const runs = [5, 4].map(id => ({ id, attempt: 1, sha: `sha${id}`, event: 'schedule', createdAt: `2026-12-0${id}T20:07:00Z`, url: `https://github.com/example/repo/actions/runs/${id}` }));
+    const github = { recentRuns: async () => runs };
+    const record = recorded => (id, target) => {
+      mkdirSync(target, { recursive: true });
+      writeFileSync(join(target, RECORD_FILE), JSON.stringify(night(recorded ?? id, '2026-12-05T20:07:00Z', [])));
+    };
+    const run = { id: 6, workflow_id: 427, created_at: '2026-12-06T20:07:00Z' };
+    const clean = await downloadHistory({ github, run, dir: join(dir, 'clean'), download: record() });
+    assert.deepEqual(clean.problems, []);
+    assert.deepEqual(
+      clean.nights.map(item => item.run.id),
+      [5, 4],
+    );
+    const timeout = () => {
+      throw Object.assign(new Error('spawnSync gh ETIMEDOUT'), { code: 'ETIMEDOUT' });
+    };
+    assert.deepEqual((await downloadHistory({ github, run, dir: join(dir, 'slow'), download: timeout })).problems, ['前 2 次定时运行里有 2 次的记录没读到：下载超时']);
+    assert.deepEqual((await downloadHistory({ github, run, dir: join(dir, 'mixed'), download: record(3) })).problems, [
+      '前 2 次定时运行里有 2 次的记录没读到：night.json 记的是运行 3，不是运行 5；night.json 记的是运行 3，不是运行 4',
+    ]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
