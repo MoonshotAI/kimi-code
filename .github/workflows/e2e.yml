@@ -42,7 +42,7 @@ name: E2E
 # number picks, shrinks the first failure it finds and replays it three times.
 # Its failures reach the same Feishu card as the surface jobs.
 # The windows-unit job runs every night and on manual runs with the notify
-# input. It calls windows-unit-tests.yml, which runs the whole Vitest unit
+# input. It calls unit-tests.yml, which runs the whole Vitest unit
 # suite on six Windows runners. Other manual runs leave it out and do not take
 # those runners: a manual desktop-ci run starts the same suite on any branch.
 # Each shard writes its failed cases where the notify job reads them, and the
@@ -618,7 +618,10 @@ jobs:
     name: Windows unit tests
     needs: gate
     if: ${{ needs.gate.outputs.run == 'true' && (github.event_name == 'schedule' || inputs.notify) }}
-    uses: ./.github/workflows/windows-unit-tests.yml
+    uses: ./.github/workflows/unit-tests.yml
+    with:
+      os: windows-latest
+      label: windows
 
   unit-coverage:
     name: Unit test coverage
