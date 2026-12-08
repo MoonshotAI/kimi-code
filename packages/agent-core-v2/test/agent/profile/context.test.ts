@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, normalize } from 'pathe';
+import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -66,7 +67,7 @@ describe('loadAgentsMdDetailed user-level discovery', () => {
     const result = (await loadAgentsMdDetailed({ fs, homeDir }, workDir)).content;
 
     expect(result).toContain('project only');
-    expect(result).not.toContain(homeDir);
+    expect(result).not.toContain(slashPathOf(homeDir));
   });
 
   it('does not load the same file twice when the work dir is the home dir', async () => {

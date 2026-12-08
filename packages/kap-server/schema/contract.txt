@@ -518,7 +518,7 @@ GET /api/v1/oauth/workspaces response 200.data<#0>.workspaces[]<#1>.current: boo
 GET /api/v1/oauth/workspaces response 200.data<#0>.workspaces[]<#1>.disabled: boolean
 GET /api/v1/oauth/workspaces response 200.data<#0>.workspaces[]<#1>.key: string minLength=1
 GET /api/v1/oauth/workspaces response 200.data<#0>.workspaces[]<#1>.kind: enum "business"
-GET /api/v1/oauth/workspaces response 200.data<#0>.workspaces[]<#1>.name: string minLength=1
+GET /api/v1/oauth/workspaces response 200.data<#0>.workspaces[]<#1>.name: string
 GET /api/v1/oauth/workspaces response 200.data<#0>.workspaces[]<#1>.nickname: string optional
 GET /api/v1/oauth/workspaces response 200.data<#0>.workspaces[]<#1>.roles: array
 GET /api/v1/oauth/workspaces response 200.data<#0>.workspaces[]<#1>.roles[]: string

@@ -22,7 +22,7 @@ import {
 import { IAgentPlanService } from '#/features/plan/plan';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
-import type { ExecutableToolResult } from '#/tool/toolContract';
+import type { ExecutableTool, ExecutableToolResult } from '#/tool/toolContract';
 import { turnKey } from '#/agent/loop/turnOps';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { drainSessionMetadataWrites } from '#/session/sessionMetadata/sessionMetadataService';
@@ -1261,6 +1261,12 @@ const testWithShapes = it.extend<TestkitAgentFixtures>(
   ),
 );
 
+const testWithApprovals = it.extend<TestkitAgentFixtures>(
+  testkitAgentFixtures(
+    permissionRulesServices([{ decision: 'deny', scope: 'user', pattern: DENIED_TOOL, reason: 'This test denies it.' }]),
+  ),
+);
+
 const testWithModel = it.extend<ModelFixtures>(modelFixtures({ reportCachedTokens: true }));
 
 function promptCacheProbes(records: readonly TelemetryRecord[]): readonly Record<string, unknown>[] {
@@ -1269,6 +1275,24 @@ function promptCacheProbes(records: readonly TelemetryRecord[]): readonly Record
 
 function shapeCall(id: string, name: string, shape: string) {
   return call(name, { shape }, { id });
+}
+
+function stoppableTool(name: string, started: () => void): ExecutableTool<Record<string, never>> {
+  return {
+    name,
+    description: 'Run until the turn is stopped, then throw.',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+    resolveExecution: () => ({
+      approvalRule: name,
+      execute: async ({ signal }) => {
+        started();
+        await new Promise<void>((resolve) => {
+          signal.addEventListener('abort', () => resolve(), { once: true });
+        });
+        throw new Error(`the ${name} tool saw the stop and threw`);
+      },
+    }),
+  };
 }
 
 describe('the first request after a resume', () => {
@@ -1313,6 +1337,61 @@ describe('the first request after a resume', () => {
     await agent.untilTurnEnd();
 
     expect(model.requests('main').at(-1)?.texts('tool').join('\n')).toContain('was denied by permission rule');
+    await agent.expectResumeMatches();
+  });
+
+  testWithShapes('carries the error of a timed tool that threw exactly as the live session sent it', async ({ agent, model }) => {
+    agent.get(IAgentToolRegistryService).register(shapeTool(TIMED_TOOL, {}));
+    await agent.restorePersisted();
+    model.script(shapeCall('call_crash', TIMED_TOOL, 'crash'), say('The timed tool crashed.'));
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Run the timed tool.' }] });
+    await agent.untilTurnEnd();
+
+    expect(model.requests('main').at(-1)?.texts('tool').join('\n')).toContain('the crash tool crashed');
+    await agent.expectResumeMatches();
+  });
+
+  testWithShapes('carries the result of a timed tool that a stop cut off exactly as the live session sent it', async ({ agent, model }) => {
+    const started = deferred();
+    agent.get(IAgentToolRegistryService).register(stoppableTool(TIMED_TOOL, () => started.resolve()));
+    await agent.restorePersisted();
+    model.script(call(TIMED_TOOL, {}, { id: 'call_stopped' }));
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Run the timed tool.' }] });
+    await started.promise;
+    const stopped = agent.untilTurnEnd();
+    await agent.rpc.cancel({});
+    await stopped;
+    model.script(say('The timed tool was stopped.'));
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'What happened to the timed tool?' }] });
+    await agent.untilTurnEnd();
+
+    expect(model.requests('main').at(-1)?.view.messages.filter((message) => message.role === 'tool')).toHaveLength(1);
+    await agent.expectResumeMatches();
+  });
+
+  testWithApprovals('carries the result of a denied call exactly as the live session sent it when two stops end the turn during an approval', async ({ agent, model }) => {
+    const registry = agent.get(IAgentToolRegistryService);
+    registry.register(shapeTool(SHAPE_TOOL, SHAPES));
+    registry.register(shapeTool(DENIED_TOOL, {}));
+    await agent.restorePersisted();
+    model.script(
+      batch(
+        shapeCall('call_denied', DENIED_TOOL, 'text'),
+        shapeCall('call_asked', SHAPE_TOOL, 'text'),
+        shapeCall('call_asked_too', SHAPE_TOOL, 'withNote'),
+      ),
+    );
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Run the batch.' }] });
+    await agent.untilApprovalRequest();
+    const stopped = agent.untilTurnEnd();
+    void agent.rpc.cancel({});
+    void agent.rpc.cancel({});
+    await stopped;
+    model.script(say('The batch was stopped.'));
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'What happened to the batch?' }] });
+    await agent.untilTurnEnd();
+
+    expect(model.requests('main').at(-1)?.view.messages.filter((message) => message.role === 'tool')).toHaveLength(3);
     await agent.expectResumeMatches();
   });
 

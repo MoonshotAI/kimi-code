@@ -850,7 +850,6 @@ describe('same-turn MCP tool replacement', () => {
     });
     const manager = new McpConnectionManager({ oauthService });
     const ctx = createTestAgent({ model: model() }, mcpServices({ manager }));
-    if (deferred) ctx.expectResumeBreak('the authenticate tool result of a deferred MCP server gains a Wall time header only after a resume');
     const authenticate = 'mcp__srv__authenticate';
     const echo = 'mcp__srv__echo';
     try {

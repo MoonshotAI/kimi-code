@@ -6,7 +6,7 @@ import { say } from '@moonshot-ai/testkit/model';
 import { modelFixtures, verifyModelOnce } from '@moonshot-ai/testkit/vitest';
 import { afterEach, beforeEach, expect, test as base } from 'vitest';
 
-import { dehydrateLoopJournalRecord } from '#/agent/loop/journal';
+import { dehydrateLoopJournalRecord } from '#/wire/dehydrate';
 import { IWireService } from '#/wire/wire';
 import type { WireRecord } from '#/wire/record';
 import {

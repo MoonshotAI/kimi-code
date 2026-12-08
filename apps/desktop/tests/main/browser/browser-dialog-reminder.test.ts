@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -11,6 +11,7 @@ import {
   type ISessionScopeHandle,
 } from '@moonshot-ai/agent-core-v2';
 import { startServer } from '@moonshot-ai/kap-server';
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { HOST_BROWSER_DIALOGS_REMINDER_VARIANT } from '../../../src/main/browser/browser-agent-service';
 import { HostBrowserFeature } from '../../../src/main/browser/browser-feature';
 import { IHostBrowser } from '../../../src/main/browser/browser-host-contract';
@@ -175,6 +176,6 @@ it('injects undelivered dialogs once at the start of a main agent turn, per sess
   } finally {
     registration.dispose();
     if (!closed) await server.close();
-    await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    await removeDirectory(home);
   }
 }, 30000);

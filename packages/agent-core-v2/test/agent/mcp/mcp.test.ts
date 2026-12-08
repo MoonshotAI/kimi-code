@@ -336,6 +336,28 @@ describe('AgentMcpService', () => {
     );
   });
 
+  it('normalizes MCP tool input schemas that omit type or properties when registering', async () => {
+    const manager = new FakeMcpManager();
+    const client = fakeMcpClient([
+      { name: 'empty', description: 'Empty schema', inputSchema: {} },
+      {
+        name: 'untyped',
+        description: 'Untyped properties',
+        inputSchema: { properties: { text: { type: 'string' } }, required: ['text'] },
+      },
+    ]);
+    manager.setResolved('local', client, await discoverTools(client));
+    createService(manager);
+
+    manager.connect('local');
+
+    const infos = ix.get(IAgentToolRegistryService).list().filter((tool) => tool.source === 'mcp');
+    expect(infos.map((info) => [info.name, info.parameters])).toEqual([
+      ['mcp__local__empty', { type: 'object', properties: {} }],
+      ['mcp__local__untyped', { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] }],
+    ]);
+  });
+
   it('connects registered MCP tools to the session attachment store', async () => {
     const home = await mkdtemp(join(tmpdir(), 'mcp-session-attachments-'));
     try {

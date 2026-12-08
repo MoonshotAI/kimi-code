@@ -1,4 +1,5 @@
 export { TestkitError, WaitTimeoutError } from '#/errors';
+export { startBrowserSite, type BrowserSite } from '#/fixtures/browser-site';
 export {
   kimiConfigToml,
   mergeKimiConfig,
@@ -73,6 +74,7 @@ export {
 } from '#/fixtures/network';
 export {
   killProcessTree,
+  nodeShellCommand,
   readNetworkViolations,
   TestProcess,
   type LineWaitOptions,
@@ -80,9 +82,11 @@ export {
   type ProcessExit,
   type StartTestProcessOptions,
 } from '#/fixtures/process';
+export { powerShellBrowserStandIn } from '#/fixtures/powershell-browser-stand-in';
 export { repoPath } from '#/fixtures/repo';
 export { createNormalizer, FIXED_TIME, normalize, slashPathOf, type NormalizeOptions, type Normalizer } from '#/fixtures/normalize';
 export { contentDigest, directoryChanges, snapshotDirectory, type DirectoryChange, type DirectorySnapshot } from '#/fixtures/snapshot';
+export { ELECTRON_BROWSER_PRELOAD, SYSTEM_BROWSER_LOG_ENV, systemBrowserEnv } from '#/fixtures/system-browser';
 export { TIMEOUTS } from '#/fixtures/timeouts';
 export {
   deferred,
@@ -96,4 +100,4 @@ export {
   type Subscribe,
   type UntilOptions,
 } from '#/fixtures/wait';
-export { zipArchive, type ZipEntries } from '#/fixtures/zip';
+export { zipArchive, zipDirectory, type ZipEntries } from '#/fixtures/zip';

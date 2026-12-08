@@ -6,6 +6,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 
 import { TestkitError } from '#/errors';
+import { createFakeModel } from '#/model/fake-model';
+import { say } from '#/model/steps';
 import {
   createKimiServices,
   createModelCatalog,
@@ -283,8 +285,8 @@ describe('fake Kimi services: device sign-in', () => {
     const granted = await pollToken(services, device.device_code);
     expect(granted.status).toBe(200);
     expect(await granted.json()).toEqual({
-      access_token: 'signed-in',
-      refresh_token: 'testkit-refresh-token',
+      access_token: 'signed-in-2',
+      refresh_token: 'testkit-refresh-token-2',
       expires_in: 3600,
       scope: 'kimi-code',
       token_type: 'Bearer',
@@ -333,19 +335,51 @@ describe('fake Kimi services: device sign-in', () => {
     const noClient = await postForm(services, '/api/oauth/device_authorization', {});
     const used = await pollToken(services, device.device_code);
     const unknown = await pollToken(services, 'other-device');
-    const refresh = await postForm(services, '/api/oauth/token', { grant_type: 'refresh_token', refresh_token: 'testkit-refresh-token' });
+    const password = await postForm(services, '/api/oauth/token', { grant_type: 'password', username: 'user' });
     const page = await services.fetch(`${services.origin}/device?user_code=NOPE`);
 
-    expect([noClient.status, used.status, unknown.status, refresh.status, page.status]).toEqual([400, 400, 400, 400, 404]);
+    expect([noClient.status, used.status, unknown.status, password.status, page.status]).toEqual([400, 400, 400, 400, 404]);
     expect(await used.json()).toEqual({ error: 'invalid_grant' });
-    expect(await refresh.json()).toEqual({ error: 'unsupported_grant_type' });
+    expect(await password.json()).toEqual({ error: 'unsupported_grant_type' });
     expect(services.problems()).toEqual([
       'request #3 to device_authorization sent no client_id',
       'request #4 polled for device code "testkit-device-1", which was already exchanged for a token',
       'request #5 polled for device code "other-device", which no device authorization handed out',
-      'request #6 to the token endpoint asked for grant "refresh_token"; the fake Kimi services only sign in with a device code',
+      'request #6 to the token endpoint asked for grant "password"; the fake Kimi services only sign in with a device code',
       'the sign-in page was opened for user code "NOPE", which no device authorization handed out',
     ]);
+  });
+
+  it('turns the sign-in down after declineNextSignIn(), and lists every sign-in with its state', async () => {
+    const services = track(createKimiServices());
+    const approved = await authorizeDevice(services);
+    services.declineNextSignIn();
+    const declined = await authorizeDevice(services);
+
+    await services.fetch(approved.verification_uri_complete);
+    const page = await services.fetch(declined.verification_uri_complete);
+    const granted = await pollToken(services, approved.device_code);
+    const denied = await pollToken(services, declined.device_code);
+
+    expect(await page.text()).toContain('Sign-in declined');
+    expect(granted.status).toBe(200);
+    expect(denied.status).toBe(400);
+    expect(await denied.json()).toEqual({ error: 'access_denied', error_description: 'The user declined the sign-in.' });
+    expect(services.signIns()).toEqual([
+      { userCode: 'TESTKIT-1', verificationUrl: approved.verification_uri_complete, state: 'signed-in' },
+      { userCode: 'TESTKIT-2', verificationUrl: declined.verification_uri_complete, state: 'denied' },
+    ]);
+    expect(() => services.verify()).not.toThrow();
+  });
+
+  it('fails verify when a sign-in was approved but its token was never collected', async () => {
+    const services = track(createKimiServices());
+    const device = await authorizeDevice(services);
+
+    await services.fetch(device.verification_uri_complete);
+
+    expect(services.signIns().map((signIn) => signIn.state)).toEqual(['approved']);
+    expect(() => services.verify()).toThrow(/the sign-in with code TESTKIT-1 was approved, but the product never collected its token/);
   });
 
   it('forgets device codes on reset without handing the same code out again', async () => {
@@ -360,14 +394,159 @@ describe('fake Kimi services: device sign-in', () => {
   });
 });
 
+describe('fake Kimi services: tokens after sign-in', () => {
+  function getMe(services: KimiServices, token: string): Promise<Response> {
+    return services.fetch(`${services.baseUrl}/me`, { headers: { authorization: `Bearer ${token}` } });
+  }
+
+  function refresh(services: KimiServices, refreshToken: string): Promise<Response> {
+    return postForm(services, '/api/oauth/token', { client_id: 'client', grant_type: 'refresh_token', refresh_token: refreshToken });
+  }
+
+  it('hands out a new token pair on every sign-in and refresh, counting the pair the test started with, and accepts only the latest unexpired access token', async () => {
+    const services = track(createKimiServices({ accessToken: 'signed-in' }));
+    expect(services.accessToken).toBe('signed-in');
+
+    services.expireAccessToken();
+    const expired = await getMe(services, 'signed-in');
+    const refreshed = await refresh(services, 'testkit-refresh-token');
+    const superseded = await getMe(services, 'signed-in');
+    const current = await getMe(services, 'signed-in-2');
+    const staleRefresh = await refresh(services, 'testkit-refresh-token');
+
+    expect(expired.status).toBe(401);
+    expect(await refreshed.json()).toMatchObject({ access_token: 'signed-in-2', refresh_token: 'testkit-refresh-token-2', expires_in: 3600 });
+    expect([superseded.status, current.status, staleRefresh.status]).toEqual([401, 200, 401]);
+    expect(services.accessToken).toBe('signed-in-2');
+    expect(services.requests('refresh')).toHaveLength(2);
+    expect(services.problems()).toEqual([]);
+
+    const again = await authorizeDevice(services);
+    await services.fetch(again.verification_uri_complete);
+    expect(await (await pollToken(services, again.device_code)).json()).toMatchObject({ access_token: 'signed-in-3' });
+  });
+
+  it('fails verify for a token or refresh token it never handed out', async () => {
+    const services = track(createKimiServices({ accessToken: 'signed-in' }));
+
+    const forged = await getMe(services, 'forged');
+    const forgedRefresh = await refresh(services, 'forged-refresh');
+
+    expect([forged.status, forgedRefresh.status]).toEqual([401, 401]);
+    expect(services.problems()).toEqual([
+      'request #0 to /coding/v1/me used the wrong access token',
+      'request #1 refreshed with "forged-refresh", a refresh token the fake Kimi services never handed out',
+    ]);
+  });
+
+  it('accepts any token again after reset, when it was started without a signed-in token', async () => {
+    const services = track(createKimiServices());
+    const device = await authorizeDevice(services);
+    await services.fetch(device.verification_uri_complete);
+    await pollToken(services, device.device_code);
+    expect((await getMe(services, 'earlier-test-token')).status).toBe(401);
+
+    await services.reset();
+
+    expect((await getMe(services, 'earlier-test-token')).status).toBe(200);
+    expect(services.accessToken).toBeUndefined();
+    expect(services.problems()).toEqual([]);
+
+    const again = await authorizeDevice(services);
+    await services.fetch(again.verification_uri_complete);
+    expect(await (await pollToken(services, again.device_code)).json()).toMatchObject({ access_token: 'testkit-access-token-2' });
+  });
+
+  it('refuses expireAccessToken() before anyone signed in', () => {
+    const services = track(createKimiServices());
+
+    expect(() => services.expireAccessToken()).toThrow(TestkitError);
+  });
+
+  it('answers the usage endpoint for the signed-in token', async () => {
+    const services = track(createKimiServices({ accessToken: 'signed-in' }));
+
+    const usages = await services.fetch(`${services.baseUrl}/usages`, { headers: { authorization: 'Bearer signed-in' } });
+
+    expect(await usages.json()).toEqual({ usages: {} });
+    expect(services.requests().map((request) => request.endpoint)).toEqual(['usages']);
+  });
+});
+
+describe('fake Kimi services: model calls', () => {
+  function chat(services: KimiServices, token?: string): Promise<Response> {
+    return services.fetch(`${services.baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...(token === undefined ? {} : { authorization: `Bearer ${token}` }) },
+      body: JSON.stringify({ model: services.modelName, stream: false, messages: [{ role: 'user', content: 'Hi' }] }),
+    });
+  }
+
+  it('passes model calls with the current access token to the fake model it was started with', async () => {
+    const model = createFakeModel();
+    const services = track(createKimiServices({ accessToken: 'signed-in', model }));
+    model.script(say('Hello from the account.'));
+
+    const answered = await chat(services, 'signed-in');
+    services.expireAccessToken();
+    const expired = await chat(services, 'signed-in');
+
+    expect(answered.status).toBe(200);
+    expect(await answered.json()).toMatchObject({ object: 'chat.completion', model: 'kimi-testkit' });
+    expect(expired.status).toBe(401);
+    expect(model.requests()).toHaveLength(1);
+    expect(services.requests('model').map((request) => request.authorization)).toEqual(['Bearer signed-in', 'Bearer signed-in']);
+    expect(services.requests('model').map((request) => request.accessToken)).toEqual(['signed-in', 'signed-in']);
+    expect(services.problems()).toEqual([]);
+    await model.close();
+  });
+
+  it('takes the access token of a model call from x-api-key when it has no authorization header', async () => {
+    const model = createFakeModel();
+    const services = track(createKimiServices({ accessToken: 'signed-in', model }));
+    model.script(say('Hello over x-api-key.'));
+
+    const response = await services.fetch(`${services.baseUrl}/messages`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-api-key': 'signed-in', 'anthropic-version': '2023-06-01' },
+      body: JSON.stringify({ model: services.modelName, max_tokens: 64, stream: false, messages: [{ role: 'user', content: 'Hi' }] }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(services.requests('model')).toMatchObject([{ accessToken: 'signed-in' }]);
+    expect(services.requests('model')[0]?.authorization).toBeUndefined();
+    expect(services.problems()).toEqual([]);
+    await model.close();
+  });
+
+  it('fails verify for a model call when it was started without a model', async () => {
+    const services = track(createKimiServices({ accessToken: 'signed-in' }));
+
+    const response = await chat(services, 'signed-in');
+
+    expect(response.status).toBe(404);
+    expect(() => services.verify()).toThrow(/is a model call, but the fake Kimi services were started without a model/);
+  });
+});
+
 describe('fake Kimi services: unknown requests', () => {
   it('answers unknown requests with 404 and fails verify', async () => {
     const services = track(createKimiServices());
 
-    const response = await services.fetch(`${services.baseUrl}/usages`);
+    const response = await services.fetch(`${services.baseUrl}/nothing-here`);
 
     expect(response.status).toBe(404);
-    expect(() => services.verify()).toThrow(/unexpected request GET \/coding\/v1\/usages/);
+    expect(() => services.verify()).toThrow(/unexpected request GET \/coding\/v1\/nothing-here/);
+  });
+
+  it('answers the icon a browser asks for along with the sign-in page with 404 and no problem', async () => {
+    const services = track(createKimiServices());
+
+    const response = await services.fetch(`${services.origin}/favicon.ico`);
+
+    expect(response.status).toBe(404);
+    expect(services.requests().map((request) => request.endpoint)).toEqual(['favicon']);
+    expect(services.problems()).toEqual([]);
   });
 });
 

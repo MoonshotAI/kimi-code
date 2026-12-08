@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -976,6 +976,33 @@ describe('FileMentionProvider', () => {
       expect(labels).toContain('.hidden/');
       expect(labels).toContain('.dotfile');
     });
+  });
+
+  describe('native absolute path completion', () => {
+    it.each(['bash', 'prompt'] as const)(
+      'completes absolute paths written with native separators or forward slashes in %s mode',
+      async (mode) => {
+        mkdirSync(join(workDir, 'visible'));
+        writeFileSync(join(workDir, 'visible', 'notes.md'), '');
+        const slashWorkDir = workDir.replaceAll('\\', '/');
+        const provider = new FileMentionProvider([], workDir, NO_FD, [], () => mode);
+        const cases = [
+          { prefix: `${workDir}${sep}`, value: `"${slashWorkDir}/visible/"` },
+          { prefix: `${slashWorkDir}/`, value: `"${slashWorkDir}/visible/"` },
+          { prefix: `${workDir}${sep}vis`, value: `"${slashWorkDir}/visible/"` },
+          { prefix: `${workDir}${sep}visible${sep}no`, value: `"${slashWorkDir}/visible/notes.md"` },
+        ];
+
+        for (const { prefix, value } of cases) {
+          const text = `cd "${prefix}`;
+          const result = await provider.getSuggestions([text], 0, text.length, {
+            signal: ctrl(),
+            force: true,
+          });
+          expect(result?.items.map((item) => item.value), text).toEqual([value]);
+        }
+      },
+    );
   });
 
   describe('bash-mode path applyCompletion', () => {
