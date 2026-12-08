@@ -10,7 +10,7 @@ import { mcpResultToExecutableOutput } from '@moonshot-ai/agent-core-v2/agent/mc
 import { renderToolResultForModel } from '@moonshot-ai/agent-core-v2/agent/contextMemory/toolResultRender';
 import { IReadTool, ReadInputSchema, type ReadInput } from '@moonshot-ai/agent-core-v2/agent/tools/os/read/read';
 
-import { bashPathOf, createGitWorktree, deferred, FAKE_MCP_SERVER, fakeMcpServer, slashPathOf } from '@moonshot-ai/testkit/fixtures';
+import { bashPathOf, createGitWorktree, deferred, FAKE_MCP_SERVER, fakeMcpServer, removeDirectory, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import type { KapFrame, KapHarness, KapItem } from '@moonshot-ai/testkit/kap';
 import { startKimiServices } from '@moonshot-ai/testkit/services';
 import {
@@ -191,7 +191,7 @@ describe('server-v2 /api/v1/sessions', () => {
     }
     if (home !== undefined) {
       await new Promise((resolve) => setTimeout(resolve, 25));
-      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 } as never);
+      await removeDirectory(home);
       home = undefined;
     }
   });
@@ -203,7 +203,7 @@ describe('server-v2 /api/v1/sessions', () => {
     }
     if (home !== undefined) {
       await new Promise((resolve) => setTimeout(resolve, 25));
-      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 } as never);
+      await removeDirectory(home);
     }
     home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-sessions-'));
     await seed?.(home);
@@ -630,7 +630,7 @@ describe('server-v2 /api/v1/sessions', () => {
     expect(created.body.code).toBe(40409);
 
     const sessions = await getJson<PageWire>('/api/v1/sessions');
-    expect(sessions.body.data.items.some((s) => s.cwd === missing)).toBe(false);
+    expect(sessions.body.data.items.some((s) => s.cwd === slashPathOf(missing))).toBe(false);
   });
 
   it('rejects create when metadata.cwd is not a directory (40409)', async () => {
@@ -4333,7 +4333,7 @@ describe('server-v2 /api/v1/sessions status context window', () => {
     }
     if (home !== undefined) {
       await new Promise((resolve) => setTimeout(resolve, 25));
-      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 } as never);
+      await removeDirectory(home);
       home = undefined;
     }
   });
@@ -4446,7 +4446,7 @@ describe('server-v2 /api/v1/sessions (node:sqlite read model)', () => {
     }
     if (home !== undefined) {
       await new Promise((resolve) => setTimeout(resolve, 25));
-      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 } as never);
+      await removeDirectory(home);
       home = undefined;
     }
   });
@@ -4648,7 +4648,7 @@ describe('server-v2 /api/v1/sessions:btw', () => {
     await model.close();
     if (home !== undefined) {
       await new Promise((resolve) => setTimeout(resolve, 25));
-      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 } as never);
+      await removeDirectory(home);
       home = undefined;
     }
   });
@@ -4811,7 +4811,7 @@ describe('POST /api/v1/sessions/{id}:wait and live turns buffer flush', () => {
     await model.close();
     if (home !== undefined) {
       await new Promise((resolve) => setTimeout(resolve, 25));
-      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 } as never);
+      await removeDirectory(home);
       home = undefined;
     }
   });

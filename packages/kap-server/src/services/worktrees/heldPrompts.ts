@@ -24,6 +24,7 @@ export async function holdPromptForWorktree(
   sessionId: string,
   held: WorktreeHeldPrompt,
   request: HeldPromptRequest,
+  stoppedBeforeHold: () => boolean = () => false,
 ): Promise<boolean> {
   const result: { outcome: 'held' | 'busy' | 'free' } = { outcome: 'free' };
   await writeStoredWorktree(
@@ -39,6 +40,7 @@ export async function holdPromptForWorktree(
         return undefined;
       }
       result.outcome = 'held';
+      if (stoppedBeforeHold()) return undefined;
       return { ...current, held_prompt: held, held_request: request };
     },
     { held: 'replace' },

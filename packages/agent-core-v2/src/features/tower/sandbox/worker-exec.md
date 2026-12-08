@@ -23,8 +23,9 @@ Run a JavaScript script in the Tower worker sandbox. This is the ONLY tower prot
   - `task_done` / `task_drop`: single task-text substring (`string`, NOT an array). `task_drop` requires `task_drop_reason` (string).
 - `tower.send(input: { to: string, subject: string, body: string, scope?: string, action?: string, consent_ref?: string })` — `to` is `"tower"`, `"all"`, or a roster agent name. Escalate blockers/ambiguity to `"tower"` (`subject: "clarify-request"`); never ask the human directly.
 - `tower.finding(input: { type: "bug" | "improve" | "vuln" | "idea", title: string, severity?: "low" | "medium" | "high" | "critical", summary: string, location?: string, details: string, suggested_fix: string })` — file out-of-scope discoveries instead of fixing them; `suggested_fix` is required.
-- `tower.review(input: { target: string, status: "clean" | "p1-Nitems" | "p2-Nitems", merge: "merge" | "fix-then-merge" | "hold", findings: string, checks?: string[], decision: string })`
-  - Reviewers only; stores notifications automatically (no manual `tower.send`).
+- `tower.review(input: { target: string, reviewed_tip?: string, status: "clean" | "p1-Nitems" | "p2-Nitems", merge: "merge" | "fix-then-merge" | "hold", findings: string, checks?: string[], decision: string })`
+  - `reviewed_tip`: the exact `git rev-parse target` SHA you audited. Omitting it binds to your spawn tip; submission is refused if `target` has moved past that tip without being audited.
+  - Reviewers only; stores notifications automatically (no manual `tower.send`). Refuses `"clean"` while any of your background tasks are still running — wait for every verification process you launched to finish and confirm its exit result first.
   - `findings`: Markdown body of the `## Findings` section — a STRING, NOT an array. Pass `"None"` when clean.
   - `checks`: verified checklist items as `string[]` (rendered as `- [x] ...`).
   - `decision`: Markdown body of the `## Decision` section (string).

@@ -226,18 +226,18 @@ describe('session cron routes', () => {
     const dispatcher = main.accessor.get(IEventDispatcher);
     const cron = main.accessor.get(IAgentCronService);
     const wire = main.accessor.get(IWireService);
-    let releaseReplay!: () => void;
-    const replayGate = new Promise<void>((done) => { releaseReplay = done; });
-    let enteredReplay!: () => void;
-    const replayEntered = new Promise<void>((done) => { enteredReplay = done; });
-    const originalReadChains = wire.readRestoreChains.bind(wire);
-    let holdReplay = true;
-    vi.spyOn(wire, 'readRestoreChains').mockImplementation(async () => {
-      if (!holdReplay) return originalReadChains();
-      holdReplay = false;
-      enteredReplay();
-      await replayGate;
-      return originalReadChains();
+    let releaseFlush!: () => void;
+    const flushGate = new Promise<void>((done) => { releaseFlush = done; });
+    let enteredFlush!: () => void;
+    const flushEntered = new Promise<void>((done) => { enteredFlush = done; });
+    const originalFlush = wire.flush.bind(wire);
+    let holdFlush = true;
+    vi.spyOn(wire, 'flush').mockImplementation(async () => {
+      if (!holdFlush || dispatcher.restorePhase !== 'restoring') return originalFlush();
+      holdFlush = false;
+      enteredFlush();
+      await flushGate;
+      return originalFlush();
     });
 
     const agents = session.accessor.get(IAgentLifecycleService);
@@ -254,22 +254,25 @@ describe('session cron routes', () => {
     });
 
     try {
-      const undoing = main.accessor.get(IAgentConversationUndoService).undo(1);
-      await replayEntered;
+      let undoSettled = false;
+      const undoing = main.accessor.get(IAgentConversationUndoService).undo(1)
+        .finally(() => { undoSettled = true; });
+      await flushEntered;
       expect(dispatcher.restorePhase).toBe('restoring');
-      expect(cron.list()).toEqual([]);
 
       let listedSettled = false;
       let deletedSettled = false;
       const listing = inject({ method: 'GET', url: `/api/v1/sessions/${sessionId}/cron` })
         .then((res) => {
           expect(dispatcher.restorePhase).toBe('ready');
+          expect(undoSettled).toBe(true);
           return res;
         })
         .finally(() => { listedSettled = true; });
       const deleting = inject({ method: 'DELETE', url: `/api/v1/sessions/${sessionId}/cron/${oneShot.id}` })
         .then((res) => {
           expect(dispatcher.restorePhase).toBe('ready');
+          expect(undoSettled).toBe(true);
           return res;
         })
         .finally(() => { deletedSettled = true; });
@@ -279,7 +282,7 @@ describe('session cron routes', () => {
       expect(listedSettled).toBe(false);
       expect(deletedSettled).toBe(false);
 
-      releaseReplay();
+      releaseFlush();
       await undoing;
       const listed = (await listing).json() as Envelope<CronJobList>;
       expect(listed.code).toBe(0);
@@ -287,7 +290,7 @@ describe('session cron routes', () => {
       expect(((await deleting).json() as Envelope)).toMatchObject({ code: 0, data: { deleted: true } });
       expect(cron.list().map((task) => task.id)).toEqual([recurring.id]);
     } finally {
-      releaseReplay();
+      releaseFlush();
     }
   });
 
@@ -300,9 +303,12 @@ describe('session cron routes', () => {
 
     const dispatcher = main.accessor.get(IEventDispatcher);
     const wire = main.accessor.get(IWireService);
-    vi.spyOn(wire, 'readRestoreChains').mockRejectedValue(new Error('simulated replay read failure'));
+    vi.spyOn(wire, 'readRestoreChains').mockImplementation(() => {
+      throw new Error('simulated replay read failure');
+    });
     await expect(main.accessor.get(IAgentConversationUndoService).undo(1)).rejects.toThrow('simulated replay read failure');
     expect(dispatcher.restorePhase).toBe('failed');
+    expect(main.accessor.get(IAgentCronService).list()).toEqual([]);
 
     const deleted = await inject({ method: 'DELETE', url: `/api/v1/sessions/${sessionId}/cron/${oneShot.id}` });
     expect((deleted.json() as Envelope)).toMatchObject({ code: ErrorCode.SESSION_BUSY });

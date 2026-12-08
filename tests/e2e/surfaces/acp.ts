@@ -39,6 +39,7 @@ import {
   APPROVAL_PENDING,
   PLAN_REVIEW_PENDING,
   describeApproval,
+  describeTodos,
   describeTool,
   firstPromptOf,
   namesFile,
@@ -62,6 +63,8 @@ import {
   type EditorMcpServer,
   type SurfaceLaunch,
   type TargetedToolExpectation,
+  type TodoItem,
+  type TodoStatus,
   type ToolExpectation,
   type ToolStatus,
   type WaitOutcome,
@@ -89,6 +92,7 @@ const PERMISSION_OPTIONS: Readonly<Record<string, string>> = {
 };
 const SESSION_MODES: Readonly<Record<PermissionMode, string>> = { manual: 'default', yolo: 'yolo', auto: 'auto' };
 const PLAN_MODE = 'plan';
+const ACP_TODO_STATUS: { readonly [S in TodoStatus]: string } = { pending: 'pending', in_progress: 'in_progress', done: 'completed' };
 const QUESTION_TOOL = 'AskUserQuestion';
 const PLAN_REVIEW_TOOL = 'ExitPlanMode';
 const PLAN_APPROVE = { optionId: 'plan_approve', name: 'Approve', kind: 'allow_once' } as const;
@@ -1029,6 +1033,22 @@ class AcpDriver implements SurfaceDriver<'acp'> {
     }
   }
 
+  async expectTodos(todos: readonly TodoItem[]): Promise<void> {
+    const wanted = todos.map(({ title, status }) => `${ACP_TODO_STATUS[status]} ${title}`);
+    const shown = (): readonly string[] | undefined => {
+      const plan = this.sessionUpdates().findLast((update) => update.sessionUpdate === 'plan');
+      return plan?.sessionUpdate === 'plan' ? plan.entries.map(({ status, content }) => `${status} ${content}`) : undefined;
+    };
+    const state = await this.wait(describeTodos(todos), () => {
+      if (JSON.stringify(shown() ?? []) === JSON.stringify(wanted)) return 'shown' as const;
+      return this.turnOver() ? ('over' as const) : undefined;
+    });
+    if (state === 'shown') return;
+    const plan = shown();
+    const got = plan === undefined ? 'the editor got no plan in this session' : `the latest plan the editor got lists ${plan.length === 0 ? 'nothing' : plan.join(', ')}`;
+    throw new Error(`expectTodos() wanted ${describeTodos(todos)}, but ${got}.\n${this.describe()}`);
+  }
+
   async expectReply(text: string): Promise<void> {
     const state = await this.wait(`the reply ${JSON.stringify(text)}`, () => {
       if (repliesOf(this.turnUpdates()).some((reply) => reply.includes(text))) return 'shown' as const;
@@ -1626,7 +1646,7 @@ class AcpDriver implements SurfaceDriver<'acp'> {
 export async function startAcp({ home, reopen, variant, editorMcpServers, kimiAccount }: SurfaceLaunch): Promise<SurfaceDriver<'acp'>> {
   const env = productEnv(home, kimiAccount);
   const browser = kimiAccount === undefined ? undefined : await standInBrowser(home.root);
-  if (browser !== undefined) Object.assign(env, browser.env(env['PATH'] ?? ''));
+  if (browser !== undefined) Object.assign(env, browser.env(env));
   const proc = TestProcess.start({
     label: 'kimi acp',
     command: kimiCliCommand(),

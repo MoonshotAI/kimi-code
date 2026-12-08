@@ -1,0 +1,77 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { test } from 'node:test';
+
+import { failureCard, readResults } from './e2e-nightly-notify.mjs';
+import { nightlyResults, RESULTS_FILE } from './vitest-nightly-results.mjs';
+
+const REPORTER = fileURLToPath(new URL('./vitest-nightly-results.mjs', import.meta.url));
+const VITEST = join(dirname(createRequire(import.meta.url).resolve('vitest/package.json')), 'vitest.mjs');
+
+const FIXTURE = {
+  'vitest.config.mjs': "export default { test: { globals: true, name: 'fixture' } };\n",
+  'cases.test.mjs': [
+    "test('passes', () => {});",
+    "describe('group', () => { test('fails', () => { expect(1).toBe(2); }); });",
+    "describe('hooked', () => { beforeAll(() => { throw new Error('setup broke'); }); test('never runs', () => {}); });",
+    "test('leaks', () => { Promise.reject(new Error('stray rejection')); });",
+    '',
+  ].join('\n'),
+  'broken.test.mjs': "throw new Error('import broke');\n",
+};
+
+const run = {
+  head_branch: 'main',
+  head_sha: 'd5263af02c0ffee0123456789abcdef012345678',
+  event: 'schedule',
+  html_url: 'https://github.com/example/repo/actions/runs/42',
+  created_at: '2026-12-07T19:07:29Z',
+  repository: { html_url: 'https://github.com/example/repo' },
+};
+
+function vitestRun(args) {
+  const root = mkdtempSync(join(tmpdir(), 'vitest-nightly-results-'));
+  try {
+    for (const [name, content] of Object.entries(FIXTURE)) writeFileSync(join(root, name), content);
+    const results = join(root, 'results', 'windows-1.json');
+    const child = spawnSync(process.execPath, [VITEST, 'run', '--root', root, '--config', join(root, 'vitest.config.mjs'), `--reporter=${REPORTER}`, ...args], {
+      env: { ...process.env, [RESULTS_FILE]: results },
+      encoding: 'utf8',
+    });
+    assert.equal(child.status, 1, child.stdout + child.stderr);
+    return { written: JSON.parse(readFileSync(results, 'utf8')), read: readResults(dirname(results)) };
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+await test('writes the failed cases, hook and import errors and unhandled errors of a real Vitest run in the shape the Feishu card reads', () => {
+  const { written, read } = vitestRun([]);
+  assert.deepEqual(written, {
+    suite: 'unit',
+    platform: process.platform,
+    shard: null,
+    status: 'failed',
+    errors: ['fixture broken.test.mjs：Error: import broke', 'fixture cases.test.mjs > hooked：Error: setup broke', '用例以外的未处理错误：Error: stray rejection'],
+    failures: [{ project: 'fixture', file: 'cases.test.mjs', title: 'cases.test.mjs > group > fails', status: 'failed', note: 'AssertionError: expected 1 to be 2 // Object.is equality' }],
+  });
+  assert.deepEqual(read, [written]);
+  const card = JSON.stringify(failureCard({ run, jobs: [], results: read }));
+  assert.match(card, /【Windows 单元测试】/);
+  assert.match(card, /cases\.test\.mjs > group > fails：AssertionError: expected 1 to be 2/);
+  assert.match(card, /用例以外的未处理错误：Error: stray rejection/);
+});
+
+await test('records the shard of a split run', () => {
+  assert.deepEqual(vitestRun(['--shard=2/2']).written.shard, { current: 2, total: 2 });
+});
+
+await test('records a run of one shard as not split, and an interrupted run as an error', () => {
+  const results = nightlyResults({ modules: [], unhandledErrors: [], reason: 'interrupted', shard: { index: 1, count: 1 }, platform: 'win32' });
+  assert.deepEqual(results, { suite: 'unit', platform: 'win32', shard: null, status: 'failed', errors: ['运行被中断，有些用例可能没跑'], failures: [] });
+});

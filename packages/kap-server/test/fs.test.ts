@@ -3,14 +3,14 @@ import { Error2, ErrorCodes, IEnvironmentService, ISessionManager, IProjectInsta
 import { encodeWorkDirKey } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 import { IProjectPermissionRulesService } from '@moonshot-ai/agent-core-v2/agent/permissionRules/projectPermissionRules';
 import { IProjectPersistence } from '@moonshot-ai/agent-core-v2/app/project/projectPersistence';
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, join, sep } from 'node:path';
 import { HostFileSystem } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostFsService';
 import { HostProcessService } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostProcessService';
 import { FakeEnvironment } from '@moonshot-ai/agent-core-v2/environment/fakeEnvironment';
 import type { EnvironmentCapability } from '@moonshot-ai/agent-core-v2/environment/environment';
-import { createGitRepository, createGitWorktree, slashPathOf } from '@moonshot-ai/testkit/fixtures';
+import { createGitRepository, createGitWorktree, removeDirectory, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { ErrorCode } from '../src/protocol/error-codes';
 import { sendMappedError } from '../src/routes/fs';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -41,6 +41,8 @@ interface FsEntryWire {
   is_directory?: boolean;
 }
 
+const directoryLinkTypes = process.platform === 'win32' ? (['dir', 'junction'] as const) : (['dir'] as const);
+
 describe('server-v2 /api/v1 fs routes', () => {
   let server: RunningServer | undefined;
   let home: string | undefined;
@@ -68,7 +70,7 @@ describe('server-v2 /api/v1 fs routes', () => {
 
   afterEach(async () => {
     if (work !== undefined) {
-      await rm(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      await removeDirectory(work);
       work = undefined;
     }
   });
@@ -79,7 +81,7 @@ describe('server-v2 /api/v1 fs routes', () => {
       server = undefined;
     }
     if (home !== undefined) {
-      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      await removeDirectory(home);
       home = undefined;
     }
   });
@@ -376,13 +378,13 @@ describe('server-v2 /api/v1 fs routes', () => {
     expect(body.data.truncated).toBe(false);
   });
 
-  it('fs:list expands in-workspace symlink directories and keeps outside links closed', async () => {
+  it.each(directoryLinkTypes)('fs:list expands in-workspace symlink directories and keeps outside links closed (%s link)', async (type) => {
     await mkdir(join(work!, 'real/nested'), { recursive: true });
     await writeFile(join(work!, 'real/nested/inside.txt'), '');
-    await symlink(join(work!, 'real'), join(work!, 'link'));
+    await symlink(join(work!, 'real'), join(work!, 'link'), type);
     const outside = await mkdtemp(join(tmpdir(), 'kimi-server-v2-fs-outside-'));
     await writeFile(join(outside, 'secret.txt'), '');
-    await symlink(outside, join(work!, 'outside-link'));
+    await symlink(outside, join(work!, 'outside-link'), type);
     try {
       const id = await createSession();
       const recursive = await postFs<{
@@ -950,15 +952,19 @@ describe('server-v2 /api/v1 fs routes', () => {
     expect(body.code).toBe(ErrorCode.FS_PATH_ESCAPES_SESSION);
   });
 
-  it('rejects reads and downloads that escape the workspace through a symlink', async () => {
+  it.each(directoryLinkTypes)('rejects reads, writes and downloads that escape the workspace through a symlink (%s link)', async (type) => {
     const outside = await mkdtemp(join(tmpdir(), 'kimi-server-v2-fs-outside-'));
     try {
       await writeFile(join(outside, 'secret.txt'), 'top-secret');
-      await symlink(outside, join(work!, 'docs'), 'dir');
+      await symlink(outside, join(work!, 'docs'), type);
       const id = await createSession();
 
       const body = await postFs<null>(id, 'read', { path: 'docs/secret.txt' });
       expect(body.code).toBe(ErrorCode.FS_PATH_ESCAPES_SESSION);
+      expect((await postFs<null>(id, 'stat', { path: 'docs/secret.txt' })).code).toBe(ErrorCode.FS_PATH_ESCAPES_SESSION);
+      expect((await postFs<null>(id, 'list', { path: 'docs' })).code).toBe(ErrorCode.FS_PATH_ESCAPES_SESSION);
+      expect((await postFs<null>(id, 'mkdir', { path: 'docs/not-created/new' })).code).toBe(ErrorCode.FS_PATH_ESCAPES_SESSION);
+      expect(await readdir(outside)).toEqual(['secret.txt']);
 
       const res = await fetch(`${base}/api/v1/sessions/${id}/fs/docs/secret.txt:download`, {
         headers: authHeaders(server as RunningServer),
@@ -1239,7 +1245,7 @@ describe('server-v2 /api/v1 fs routes', () => {
         expect.arrayContaining(['primary-only.ts', 'shared.ts', extraSecondary, extraShared]),
       );
     } finally {
-      await rm(extra, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      await removeDirectory(extra);
     }
   });
 
@@ -1278,7 +1284,7 @@ describe('server-v2 /api/v1 fs routes', () => {
       expect(cold.code).toBe(0);
       expect(cold.data.items.map((item) => item.path)).toEqual([extraSecondary]);
     } finally {
-      await rm(extra, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      await removeDirectory(extra);
     }
   });
 
@@ -1316,8 +1322,8 @@ describe('server-v2 /api/v1 fs routes', () => {
       expect(afterRemoval.data.items).toEqual([]);
     } finally {
       await Promise.all([
-        rm(removed, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }),
-        rm(added, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }),
+        removeDirectory(removed),
+        removeDirectory(added),
       ]);
     }
   });
@@ -1352,8 +1358,8 @@ describe('server-v2 /api/v1 fs routes', () => {
       expect(rejected.code).toBe(ErrorCode.FS_PATH_ESCAPES_SESSION);
     } finally {
       await Promise.all([
-        rm(extra, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }),
-        rm(outside, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }),
+        removeDirectory(extra),
+        removeDirectory(outside),
       ]);
     }
   });
@@ -1780,7 +1786,7 @@ describe('server-v2 /api/v1 fs routes', () => {
       });
       expect(shared.data.items.map((i) => i.path)).toContain('shared-name.ts');
     } finally {
-      await rm(extra, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      await removeDirectory(extra);
     }
   });
 
@@ -1798,7 +1804,7 @@ describe('server-v2 /api/v1 fs routes', () => {
       expect(paths).toContain('top-work.ts');
       expect(paths).toContain(join(extra, 'top-extra.ts').split(sep).join('/'));
     } finally {
-      await rm(extra, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      await removeDirectory(extra);
     }
   });
 
@@ -1841,7 +1847,7 @@ describe('server-v2 /api/v1 fs routes', () => {
       expect(body.data.items).toHaveLength(2);
       expect(body.data.truncated).toBe(true);
     } finally {
-      await rm(extra, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      await removeDirectory(extra);
     }
   });
 
@@ -1889,7 +1895,7 @@ describe('server-v2 /api/v1 fs routes', () => {
       expect(exact.data.items.map((i) => i.path)).toEqual(['.tmp']);
       expect(exact.data.truncated).toBe(true);
     } finally {
-      await rm(extra, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      await removeDirectory(extra);
     }
   });
 

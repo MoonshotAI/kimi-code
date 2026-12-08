@@ -22,9 +22,10 @@
 
 ## 红了先看
 
-- 登录时等不到浏览器打开验证页：TUI 和 ACP 靠驱动放在 `PATH` 里的替身 `open`、`xdg-open` 记下网址；Desktop 靠 Electron 预加载脚本把 `shell.openExternal` 换成写日志（`packages/testkit/src/fixtures/electron-browser-preload.ts`）；Web 读浏览器里新开的标签页。先看产品打开浏览器的方式有没有变。
+- 登录时等不到浏览器打开验证页：TUI 和 ACP 靠驱动放在 `PATH` 里的替身 `open`、`xdg-open` 记下网址，Windows 上是 testkit 编出来的替身 `powershell.exe`，它只认 `-EncodedCommand` 里的 `Start-Process '网址'`；Desktop 靠 Electron 预加载脚本把 `shell.openExternal` 换成写日志（`packages/testkit/src/fixtures/electron-browser-preload.ts`）；Web 读浏览器里新开的标签页。先看产品打开浏览器的方式有没有变。
 - Desktop、Web 找不到登录卡片：驱动认名字以 `Sign in with Kimi` 或 `Kimi Code` 开头的卡片（`surfaces/renderer.ts`），先看欢迎向导和登录对话框的文案。
 - 报 `did not finish`：这是产品自己报的登录失败（TUI 的提示，Desktop 和 Web 的 `Sign-in cancelled`、`Device code expired` 等，ACP 上 `kimi acp --login` 非零退出），只有用户在浏览器里拒绝时才该出现。没人拒绝却失败，先看产品轮询设备授权的地址和间隔有没有变。
 - 报 `the sign-in with code … was approved, but the product never collected its token`：验证页被打开了，产品却没去取令牌。先看产品是不是在用户同意之前就停止了轮询。
 - 只在 Windows 的 ACP 上失败，报 `did not finish`，退出码是 3221226505（0xC0000409），stderr 里先有 `Logged in to …`、后有 `Assertion failed: !(handle->flags & UV_HANDLE_CLOSING)`：登录其实成功了，是 `kimi acp --login` 退出时崩溃。#5446 把 `kimi acp` 本身的退出改成了 `finalizeHeadlessRun`，登录走的 `apps/kimi-code/src/cli/sub/login-flow.ts` 还直接调 `process.exit`。这是产品缺陷，不要在驱动里放宽退出码。
+- 只在 Windows 上、登录过的用例收尾超时（`Tearing down "session" exceeded the test timeout`）：先看是不是有真的浏览器被打开了（例如 `msedge.exe` 的命令行里有测试目录）。浏览器会把配置建在测试目录里、用例结束后还占着这些文件，收尾删不掉测试目录；多半是产品在 Windows 上打开浏览器的方式变了，替身 `powershell.exe` 没接住。
 - 只有 ACP 失败、报编辑器「从没登录」或「已经登录」：先看 `kimi acp` 在 `initialize` 里给的终端登录方式（`authMethods` 里 `type: 'terminal'` 的那项）和 `newSession` 回不回 authRequired。

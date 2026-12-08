@@ -6,6 +6,14 @@ outline: 2
 
 This page documents the changes in each Kimi Code CLI release.
 
+## 2.9.1 (2026-12-07)
+
+### Bug Fixes
+
+- Show invalid tool call arguments as a failed tool result so the agent can correct the call instead of ending the turn with a provider error. Invalid calls are no longer retried transparently in the background: the failed tool call, the assistant text before it, and its token usage are now kept visible in the conversation.
+- Preserve custom extension fields returned by OpenAI-compatible third-party providers, fixing HTTP 400 errors on follow-up requests after tool calls.
+- Fix model requests failing with HTTP 400 when an MCP server or user-registered tool provides an empty or untyped parameter schema.
+
 ## 2.9.0 (2026-12-03)
 
 ### Features
