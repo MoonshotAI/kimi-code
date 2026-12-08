@@ -40,7 +40,7 @@ export function processStampAlive(stamp: ProcessStamp, hostname = os.hostname())
   if (!Number.isSafeInteger(stamp.pid) || stamp.pid <= 0) return false;
   if (!Number.isFinite(stamp.startedAt)) return false;
   if (!signalable(stamp.pid)) return false;
-  if (process.platform === 'win32' && stamp.liveness !== undefined && stamp.liveness !== '') {
+  if (process.platform === 'win32' && stamp.liveness !== undefined) {
     const alive = probeWindowsPipe(stamp.liveness);
     if (alive !== undefined) return alive;
   }

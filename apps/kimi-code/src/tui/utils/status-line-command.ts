@@ -30,7 +30,7 @@ export function runStatusLineCommand(
       resolve(value);
     };
 
-    const isWin = process.platform === 'win32';
+    const isWin = false;
     let child;
     try {
       child = spawn(isWin ? (process.env['ComSpec'] ?? 'cmd.exe') : 'sh', isWin ? ['/d', '/s', '/c', `"${command}"`] : ['-c', command], {
