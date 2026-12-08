@@ -13,6 +13,7 @@ import { sessionListStore, type FiredSessionGroupPage } from '../stores/sessionL
 import { sessionViewsStore } from '../stores/sessionViews';
 import { sessionsStore } from '../stores/sessions';
 import { workspacesStore } from '../stores/workspaces';
+import { useFlatSessions } from '../composables/useFlatSessions';
 import { useWarningActions } from '../composables/useWarningActions';
 import { useWorkspaceLoader } from '../composables/useWorkspaceLoader';
 import type { UseModelProviderState } from './useModelProviderState';
@@ -102,6 +103,7 @@ export interface WorkspaceBootDeps {
 export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBootDeps) {
   const { pushOperationFailure } = useWarningActions();
   const { loadWorkspaces } = useWorkspaceLoader();
+  const { fetchFlatSessionsFirstPage } = useFlatSessions();
   const initialized = ref(false);
   const bootStage = ref<BootStage>('auth');
   const bootRetries = ref(0);
@@ -305,7 +307,7 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
         rawState.flatSessionsNextPageToken = null;
         rawState.flatSessionsHasMore = true;
         sessionViewsStore().setFlatSessionsFrontier(null);
-        void sessionListStore().fetchFlatSessionsFirstPage(backgroundOptions).catch((err) => {
+        void fetchFlatSessionsFirstPage(backgroundOptions).catch((err) => {
           if (!backgroundOptions.signal.aborted) pushOperationFailure('ensureFlatSessions', err);
         });
       }
