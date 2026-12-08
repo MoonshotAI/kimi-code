@@ -10,11 +10,15 @@ import {
   PROTOCOL_VERSION,
   RequestError,
   type AnyMessage,
+  type AuthMethod,
+  type AuthMethodTerminal,
   type ClientConnection,
   type ContentBlock,
   type CreateTerminalRequest,
   type JsonRpcId,
   type McpServer,
+  type NewSessionResponse,
+  type PermissionOption,
   type ReadTextFileRequest,
   type RequestPermissionRequest,
   type RequestPermissionResponse,
@@ -33,7 +37,9 @@ import { killProcessTree, kimiCliCommand, kimiCliEnv, TestProcess, TIMEOUTS, unt
 import { quote, TOOL_STATUS_WORDS } from '../support/steps';
 import {
   APPROVAL_PENDING,
+  PLAN_REVIEW_PENDING,
   describeApproval,
+  describeTodos,
   describeTool,
   firstPromptOf,
   namesFile,
@@ -48,6 +54,7 @@ import {
   type ApproveOptions,
   type Diagnostic,
   type Frame,
+  type KimiAccount,
   type PermissionMode,
   type PlanModeState,
   type ReopenState,
@@ -56,6 +63,8 @@ import {
   type EditorMcpServer,
   type SurfaceLaunch,
   type TargetedToolExpectation,
+  type TodoItem,
+  type TodoStatus,
   type ToolExpectation,
   type ToolStatus,
   type WaitOutcome,
@@ -63,6 +72,7 @@ import {
 import { editorServedFile, type WireEvent } from './acp-evidence';
 import { productEnv } from './environment';
 import { offlineStubs } from './offline';
+import { loadSignInPage, standInBrowser, type StandInBrowser } from './system-browser';
 
 const IMAGE_TYPES: Readonly<Record<string, string>> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
 const EDITOR_NAME = 'e2e-editor';
@@ -82,12 +92,23 @@ const PERMISSION_OPTIONS: Readonly<Record<string, string>> = {
 };
 const SESSION_MODES: Readonly<Record<PermissionMode, string>> = { manual: 'default', yolo: 'yolo', auto: 'auto' };
 const PLAN_MODE = 'plan';
+const ACP_TODO_STATUS: { readonly [S in TodoStatus]: string } = { pending: 'pending', in_progress: 'in_progress', done: 'completed' };
 const QUESTION_TOOL = 'AskUserQuestion';
+const PLAN_REVIEW_TOOL = 'ExitPlanMode';
+const PLAN_APPROVE = { optionId: 'plan_approve', name: 'Approve', kind: 'allow_once' } as const;
+const PLAN_APPROACH = /^plan_opt_\d+$/;
+const PLAN_REJECTIONS = [
+  { optionId: 'plan_revise', name: 'Revise', kind: 'reject_once' },
+  { optionId: 'plan_reject_and_exit', name: 'Reject and Exit', kind: 'reject_once' },
+] as const;
+const PLAN_REJECT_AND_EXIT = 'plan_reject_and_exit';
 const QUESTION_OPTION = /^q0_opt_\d+$/;
 const QUESTION_SKIP = { optionId: 'q0_skip', name: 'Skip', kind: 'reject_once' } as const;
 const REJECTION_NOTICE = 'was not run because the user rejected the approval request';
 const INVALID_REQUEST = -32600;
 const INVALID_PARAMS = -32602;
+const AUTH_REQUIRED = -32000;
+const TERMINAL_SIGN_IN = 'kimi acp --login';
 
 const COMPACT_COMMAND = '/compact';
 const COMPACTION_DONE = 'Compaction completed.';
@@ -205,6 +226,32 @@ function asksQuestion(pending: PendingPermission): boolean {
   return pending.params.toolCall.title === QUESTION_TOOL;
 }
 
+function reviewsPlan(pending: PendingPermission): boolean {
+  return pending.params.toolCall.title === PLAN_REVIEW_TOOL;
+}
+
+function planApproaches(pending: PendingPermission): readonly PermissionOption[] {
+  return pending.params.options.filter((option) => PLAN_APPROACH.test(option.optionId));
+}
+
+function planOptionsShaped(options: readonly PermissionOption[]): boolean {
+  const rejections = options.slice(-PLAN_REJECTIONS.length);
+  const approvals = options.slice(0, -PLAN_REJECTIONS.length);
+  const approves =
+    approvals.length === 1
+      ? approvals[0]?.optionId === PLAN_APPROVE.optionId && approvals[0].name === PLAN_APPROVE.name && approvals[0].kind === PLAN_APPROVE.kind
+      : approvals.length >= 2 && approvals.every((option, index) => option.optionId === `plan_opt_${index}` && option.kind === 'allow_once');
+  return approves && PLAN_REJECTIONS.every((wanted, index) => rejections[index]?.optionId === wanted.optionId && rejections[index].name === wanted.name && rejections[index].kind === wanted.kind);
+}
+
+function toolCallText(pending: PendingPermission): string {
+  return (pending.params.toolCall.content ?? []).flatMap((item) => (item.type === 'content' && item.content.type === 'text' ? [item.content.text] : [])).join('\n');
+}
+
+function squashed(text: string): string {
+  return text.replaceAll(/\s+/g, ' ').trim();
+}
+
 function entriesOf(updates: readonly SessionUpdate[]): Entry[] {
   const entries: Entry[] = [];
   let reply: { readonly kind: 'reply'; text: string } | undefined;
@@ -293,6 +340,18 @@ function tailOf(bytes: Buffer, limit: number | undefined): { text: string; trunc
   return { text: bytes.subarray(start).toString('utf8'), truncated: true };
 }
 
+type TerminalAuthMethod = AuthMethodTerminal & { type: 'terminal' };
+
+interface TerminalSignIn {
+  readonly account: KimiAccount;
+  readonly browser: StandInBrowser | undefined;
+  readonly env: Readonly<Record<string, string>>;
+}
+
+function offersTerminalSignIn(method: AuthMethod): method is TerminalAuthMethod {
+  return 'type' in method && method.type === 'terminal';
+}
+
 class AcpDriver implements SurfaceDriver<'acp'> {
   private readonly proc: TestProcess;
   private readonly home: TestHome;
@@ -308,6 +367,7 @@ class AcpDriver implements SurfaceDriver<'acp'> {
   private readonly updates: SessionUpdate[] = [];
   private readonly permissions: PendingPermission[] = [];
   private readonly spawned = new Map<string, Terminal>();
+  private readonly signInTerminals: TestProcess[] = [];
   private readonly terminals = new Map<string, Terminal>();
   private readonly answered = new Set<JsonRpcId>();
   private readonly questionReplies = new Map<string, JsonRpcId>();
@@ -327,9 +387,13 @@ class AcpDriver implements SurfaceDriver<'acp'> {
   private readonly leftSessions = new Set<string>();
   private leftSessionUpdates = 0;
   private turn: Turn | undefined;
+  private readonly kimi: TerminalSignIn | undefined;
+  private terminalAuth: TerminalAuthMethod | undefined;
+  private signedOut = false;
 
-  constructor(proc: TestProcess, home: TestHome, bare: boolean, mcpServers: readonly EditorMcpServer[]) {
+  constructor(proc: TestProcess, home: TestHome, bare: boolean, mcpServers: readonly EditorMcpServer[], kimi: TerminalSignIn | undefined) {
     this.proc = proc;
+    this.kimi = kimi;
     this.home = home;
     this.bare = bare;
     this.mcpServers = mcpServers.map(({ name, url }) => ({ type: 'http', name, url, headers: [] }));
@@ -372,7 +436,7 @@ class AcpDriver implements SurfaceDriver<'acp'> {
       'the agent to answer initialize',
       this.connection.agent.request(methods.agent.initialize, {
         protocolVersion: PROTOCOL_VERSION,
-        clientCapabilities: this.bare ? {} : { fs: { readTextFile: true, writeTextFile: true }, terminal: true, session: { notices: {} } },
+        clientCapabilities: this.bare ? { auth: { terminal: true } } : { fs: { readTextFile: true, writeTextFile: true }, terminal: true, session: { notices: {} }, auth: { terminal: true } },
       }),
     );
     if (initialized.protocolVersion !== PROTOCOL_VERSION) {
@@ -386,11 +450,19 @@ class AcpDriver implements SurfaceDriver<'acp'> {
       fork: (sessions?.fork ?? undefined) !== undefined,
       delete: (sessions?.delete ?? undefined) !== undefined,
     };
+    this.terminalAuth = initialized.authMethods?.find(offersTerminalSignIn);
     if (resume === undefined) {
-      const session = await this.response(
-        'the agent to create a session',
-        this.connection.agent.request(methods.agent.session.new, { cwd: this.home.workspace, mcpServers: this.mcpServers }),
-      );
+      const session = await this.createSession('the agent to create a session');
+      if (session === undefined) {
+        if (this.kimi === undefined) {
+          throw new Error(`kimi acp answered session/new with authRequired, but the scenario gave the editor no account to sign in to.\n${this.describe()}`);
+        }
+        this.signedOut = true;
+        return;
+      }
+      if (this.kimi?.account.only === true) {
+        throw new Error(`kimi acp created session ${session.sessionId} for an editor that never signed in; a new install must answer session/new with authRequired until the user signs in.\n${this.describe()}`);
+      }
       this.sessionId = session.sessionId;
       this.openedMode = session.modes?.currentModeId;
       this.openedConfig = session.configOptions ?? [];
@@ -509,6 +581,7 @@ class AcpDriver implements SurfaceDriver<'acp'> {
       throw new Error(`expectApproval() found no approval for ${wanted}: the turn ended without asking for one.\n${this.describe()}`);
     }
     if (asksQuestion(pending)) throw new Error(`expectApproval() found no approval for ${wanted}: ${QUESTION_PENDING}.\n${this.describe()}`);
+    if (reviewsPlan(pending)) throw new Error(`expectApproval() found no approval for ${wanted}: ${PLAN_REVIEW_PENDING}.\n${this.describe()}`);
     const { toolCall } = pending.params;
     if (!approvalShows(toolCall, expectation, this.home.workspace)) {
       const shown = { title: toolCall.title, content: toolCall.content, rawInput: toolCall.rawInput, locations: toolCall.locations };
@@ -518,6 +591,35 @@ class AcpDriver implements SurfaceDriver<'acp'> {
     const missing = missingChanges(expectation, changes);
     if (missing.length > 0) {
       throw new Error(`expectApproval() found the approval, but its change does not show ${missing.join(', ')}. The change shows:\n${describeChanges(changes)}\n${this.describe()}`);
+    }
+  }
+
+  async approvePlan(approach?: string): Promise<void> {
+    const pending = await this.pendingPlanReview('approvePlan()');
+    const approaches = planApproaches(pending);
+    const offered = approaches.map((option) => JSON.stringify(option.name)).join(', ');
+    if (approach === undefined) {
+      if (approaches.length > 0) throw new Error(`approvePlan() found no approach "${PLAN_APPROVE.name}" to approve: the plan review offers the approaches ${offered}; name the one to approve.\n${this.describe()}`);
+      await this.answerPlanReview(pending, PLAN_APPROVE.optionId);
+      return;
+    }
+    const choice = approaches.find((option) => option.name === approach);
+    if (choice === undefined) {
+      const reason = approaches.length === 0 ? `the plan review offers no approaches, only ${JSON.stringify(PLAN_APPROVE.name)}` : `the plan review offers ${offered}`;
+      throw new Error(`approvePlan() found no approach ${JSON.stringify(approach)} to approve: ${reason}.\n${this.describe()}`);
+    }
+    await this.answerPlanReview(pending, choice.optionId);
+  }
+
+  async rejectPlanAndExit(): Promise<void> {
+    await this.answerPlanReview(await this.pendingPlanReview('rejectPlanAndExit()'), PLAN_REJECT_AND_EXIT);
+  }
+
+  async expectPlanReview(text: string): Promise<void> {
+    const pending = await this.pendingPlanReview('expectPlanReview()');
+    const shown = toolCallText(pending);
+    if (!squashed(shown).includes(squashed(text))) {
+      throw new Error(`expectPlanReview() found the plan review, but its request does not show ${JSON.stringify(text)}. The request shows:\n${shown}\n${this.describe()}`);
     }
   }
 
@@ -734,6 +836,91 @@ class AcpDriver implements SurfaceDriver<'acp'> {
     this.turn = undefined;
   }
 
+  async signIn(): Promise<void> {
+    if (this.kimi === undefined) throw new Error('signIn() needs the fake Kimi account; give the scenario the kimiAccount option.');
+    if (!this.turnOver() || this.permissions.length > 0) {
+      throw new Error(`signIn() needs an idle product, but a turn is running or an approval is pending.\n${this.describe()}`);
+    }
+    if (!this.signedOut) {
+      throw new Error(`signIn() found the editor signed in already: kimi acp has not answered it with authRequired, so an editor offers no sign-in.\n${this.describe()}`);
+    }
+    const method = this.terminalAuth;
+    if (method === undefined) throw new Error(`signIn() found no terminal sign-in among the auth methods kimi acp offered in initialize.\n${this.describe()}`);
+    await this.signInInTerminal(this.kimi, method);
+    if (this.sessionId !== '') {
+      this.signedOut = false;
+      return;
+    }
+    const session = await this.createSession('the agent to create a session after the sign-in');
+    if (session === undefined) throw new Error(`signIn() finished ${TERMINAL_SIGN_IN}, but kimi acp still answers session/new with authRequired.\n${this.describe()}`);
+    this.signedOut = false;
+    this.sessionId = session.sessionId;
+    this.openedMode = session.modes?.currentModeId;
+    this.openedConfig = session.configOptions ?? [];
+  }
+
+  private async signInInTerminal({ account, browser, env }: TerminalSignIn, method: TerminalAuthMethod): Promise<void> {
+    const issued = account.signIns().length;
+    const terminal = TestProcess.start({
+      label: TERMINAL_SIGN_IN,
+      command: kimiCliCommand(),
+      args: ['acp', ...(method.args ?? [])],
+      cwd: this.home.workspace,
+      env: { ...env, ...method.env },
+      logDir: this.home.root,
+      fetchStubs: offlineStubs(),
+    });
+    this.signInTerminals.push(terminal);
+    try {
+      const login = await this.wait(`${TERMINAL_SIGN_IN} to show a verification code`, () => {
+        const started = account.signIns()[issued];
+        if (started !== undefined && terminal.stderrTail().includes(started.userCode)) return started;
+        return terminal.exit() === undefined ? undefined : null;
+      });
+      if (login === null) throw new Error(`signIn() ran ${TERMINAL_SIGN_IN}, but it exited before it showed a verification code.\n${terminal.describe()}`);
+      if (browser !== undefined) {
+        await this.wait(`${TERMINAL_SIGN_IN} to open ${login.verificationUrl} in the browser`, () => (browser.opened().includes(login.verificationUrl) ? true : undefined));
+      }
+      await loadSignInPage(login.verificationUrl);
+      const exit = await this.wait(`${TERMINAL_SIGN_IN} to finish`, () => terminal.exit());
+      if (exit.code !== 0) {
+        throw new Error(`signIn() saw ${TERMINAL_SIGN_IN} report that the sign-in did not finish (exit code ${String(exit.code)}):\n${terminal.stderrTail()}`);
+      }
+    } finally {
+      if (terminal.exit() === undefined) await terminal.forceKill();
+    }
+  }
+
+  async signOut(): Promise<void> {
+    if (this.kimi === undefined) throw new Error('signOut() needs the fake Kimi account; give the scenario the kimiAccount option.');
+    if (!this.turnOver() || this.permissions.length > 0) {
+      throw new Error(`signOut() needs an idle product, but a turn is running or an approval is pending.\n${this.describe()}`);
+    }
+    if (this.signedOut) {
+      throw new Error(`signOut() found nobody signed in: kimi acp last answered the editor with authRequired, so there is nobody to sign out.\n${this.describe()}`);
+    }
+    await this.response('the agent to sign out', this.connection.agent.request(methods.agent.logout, {}));
+    const session = await this.createSession('the agent to answer session/new after the sign-out');
+    if (session !== undefined) {
+      throw new Error(`signOut() asked kimi acp to sign out, but it still created session ${session.sessionId} without asking the editor to sign in.\n${this.describe()}`);
+    }
+    this.signedOut = true;
+  }
+
+  private async createSession(label: string): Promise<NewSessionResponse | undefined> {
+    const outcome = await this.response(
+      label,
+      this.connection.agent.request(methods.agent.session.new, { cwd: this.home.workspace, mcpServers: this.mcpServers }).then(
+        (session) => ({ session }),
+        (error: unknown) => {
+          if (property(error, 'code') === AUTH_REQUIRED) return { authRequired: true as const };
+          throw error;
+        },
+      ),
+    );
+    return 'session' in outcome ? outcome.session : undefined;
+  }
+
   async openSession(title: string): Promise<void> {
     if (!this.turnOver() || this.permissions.length > 0) {
       throw new Error(`openSession() needs an idle product, but a turn is running or an approval is pending.\n${this.describe()}`);
@@ -805,10 +992,11 @@ class AcpDriver implements SurfaceDriver<'acp'> {
   async waitIdle(): Promise<void> {
     const state = await this.wait('the turn to end', () => {
       const pending = this.permissions[0];
-      if (pending !== undefined) return asksQuestion(pending) ? ('question' as const) : ('approval' as const);
+      if (pending !== undefined) return asksQuestion(pending) ? ('question' as const) : reviewsPlan(pending) ? ('plan' as const) : ('approval' as const);
       return this.turnOver() ? ('idle' as const) : undefined;
     });
     if (state === 'question') throw new Error(`waitIdle() found the turn waiting: ${QUESTION_PENDING}.\n${this.describe()}`);
+    if (state === 'plan') throw new Error(`waitIdle() found the turn waiting: ${PLAN_REVIEW_PENDING}.\n${this.describe()}`);
     if (state === 'approval') {
       throw new Error(`waitIdle() found a pending approval; answer it with approve() or reject() first.\n${this.describe()}`);
     }
@@ -843,6 +1031,22 @@ class AcpDriver implements SurfaceDriver<'acp'> {
       const missing = this.missingEditorEvidence(tool, expectation);
       if (missing !== undefined) throw new Error(`expectTool() found ${wanted}, but ${missing}.\n${this.describe()}`);
     }
+  }
+
+  async expectTodos(todos: readonly TodoItem[]): Promise<void> {
+    const wanted = todos.map(({ title, status }) => `${ACP_TODO_STATUS[status]} ${title}`);
+    const shown = (): readonly string[] | undefined => {
+      const plan = this.sessionUpdates().findLast((update) => update.sessionUpdate === 'plan');
+      return plan?.sessionUpdate === 'plan' ? plan.entries.map(({ status, content }) => `${status} ${content}`) : undefined;
+    };
+    const state = await this.wait(describeTodos(todos), () => {
+      if (JSON.stringify(shown() ?? []) === JSON.stringify(wanted)) return 'shown' as const;
+      return this.turnOver() ? ('over' as const) : undefined;
+    });
+    if (state === 'shown') return;
+    const plan = shown();
+    const got = plan === undefined ? 'the editor got no plan in this session' : `the latest plan the editor got lists ${plan.length === 0 ? 'nothing' : plan.join(', ')}`;
+    throw new Error(`expectTodos() wanted ${describeTodos(todos)}, but ${got}.\n${this.describe()}`);
   }
 
   async expectReply(text: string): Promise<void> {
@@ -947,8 +1151,8 @@ class AcpDriver implements SurfaceDriver<'acp'> {
     if (this.proc.exit() === undefined) await this.proc.forceKill();
   }
 
-  networkViolations(): Promise<readonly string[]> {
-    return this.proc.networkViolations();
+  async networkViolations(): Promise<readonly string[]> {
+    return (await Promise.all([this.proc, ...this.signInTerminals].map((child) => child.networkViolations()))).flat();
   }
 
   frame(): Promise<Frame> {
@@ -1160,6 +1364,7 @@ class AcpDriver implements SurfaceDriver<'acp'> {
       throw new Error(`${verb} found no approval: the turn ended without asking for one.\n${this.describe()}`);
     }
     if (asksQuestion(pending)) throw new Error(`${verb} found no approval: ${QUESTION_PENDING}.\n${this.describe()}`);
+    if (reviewsPlan(pending)) throw new Error(`${verb} found no approval: ${PLAN_REVIEW_PENDING}.\n${this.describe()}`);
     const offered = Object.fromEntries(pending.params.options.map((option) => [option.optionId, option.kind]));
     const expected = Object.entries(PERMISSION_OPTIONS);
     if (Object.keys(offered).length !== expected.length || expected.some(([id, kind]) => offered[id] !== kind)) {
@@ -1168,6 +1373,24 @@ class AcpDriver implements SurfaceDriver<'acp'> {
     this.permissions.shift();
     pending.answer({ outcome: { outcome: 'selected', optionId } });
     await this.wait('the answer to the approval request to be sent', () => (this.answered.has(pending.requestId) ? true : undefined));
+  }
+
+  private async pendingPlanReview(verb: string): Promise<PendingPermission> {
+    const pending = await this.wait('a plan review', () => this.permissions[0] ?? (this.turnOver() ? null : undefined));
+    if (pending === null) {
+      this.assertPromptValid();
+      throw new Error(`${verb} found no plan review: the turn ended without asking for one.\n${this.describe()}`);
+    }
+    if (asksQuestion(pending)) throw new Error(`${verb} found no plan review: ${QUESTION_PENDING}.\n${this.describe()}`);
+    if (!reviewsPlan(pending)) throw new Error(`${verb} found no plan review: ${APPROVAL_PENDING}.\n${this.describe()}`);
+    if (!planOptionsShaped(pending.params.options)) throw new Error(`${verb} got a plan review with unexpected options: ${JSON.stringify(pending.params.options)}\n${this.describe()}`);
+    return pending;
+  }
+
+  private async answerPlanReview(pending: PendingPermission, optionId: string): Promise<void> {
+    this.permissions.shift();
+    pending.answer({ outcome: { outcome: 'selected', optionId } });
+    await this.wait('the answer to the plan review to be sent', () => (this.answered.has(pending.requestId) ? true : undefined));
   }
 
   private async pendingQuestion(verb: string): Promise<PendingPermission> {
@@ -1421,17 +1644,20 @@ class AcpDriver implements SurfaceDriver<'acp'> {
 }
 
 export async function startAcp({ home, reopen, variant, editorMcpServers, kimiAccount }: SurfaceLaunch): Promise<SurfaceDriver<'acp'>> {
+  const env = productEnv(home, kimiAccount);
+  const browser = kimiAccount === undefined ? undefined : await standInBrowser(home.root);
+  if (browser !== undefined) Object.assign(env, browser.env(env));
   const proc = TestProcess.start({
     label: 'kimi acp',
     command: kimiCliCommand(),
     args: ['acp'],
     cwd: home.workspace,
-    env: productEnv(home, kimiAccount),
+    env,
     logDir: home.root,
     stdin: true,
     fetchStubs: offlineStubs(),
   });
-  const driver = new AcpDriver(proc, home, variant === 'bare-editor', editorMcpServers ?? []);
+  const driver = new AcpDriver(proc, home, variant === 'bare-editor', editorMcpServers ?? [], kimiAccount === undefined ? undefined : { account: kimiAccount, browser, env });
   try {
     await driver.open(reopen?.state.sessionId);
   } catch (error) {

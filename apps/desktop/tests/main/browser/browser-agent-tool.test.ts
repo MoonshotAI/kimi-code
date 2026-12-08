@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -19,7 +19,7 @@ import {
   ISessionMcpHandle,
 } from '@moonshot-ai/agent-core-v2';
 import { startServer } from '@moonshot-ai/kap-server';
-import { startFakeMcpHttpServer } from '@moonshot-ai/testkit/fixtures';
+import { removeDirectory, startFakeMcpHttpServer } from '@moonshot-ai/testkit/fixtures';
 import { historyEntryFromContext } from '@moonshot-ai/agent-core-v2/agent/loop/history';
 import { ISessionEventBus } from '@moonshot-ai/agent-core-v2/app/event/eventBus';
 import { CoreLoopEvent } from '@moonshot-ai/agent-core-v2/agent/loop/coreLoopEvent';
@@ -96,7 +96,7 @@ async function startBrowserTestServer(prefix: string, control: Control, subagent
     async dispose() {
       await server.close();
       access.dispose();
-      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      await removeDirectory(home);
     },
   };
 }

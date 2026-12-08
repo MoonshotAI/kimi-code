@@ -116,7 +116,7 @@ export abstract class AgentActorService<State> extends Disposable {
         void (async () => {
           try {
             if (participant !== undefined) {
-              const late = await this.dispatcher.attachLate(participant);
+              const late = this.dispatcher.attach(participant);
               if (disposed) {
                 late.dispose();
                 return;
