@@ -21,6 +21,7 @@ export function resultPart(result) {
 
 function comparedAs(result) {
   const part = resultPart(result);
+  if (part === 'artifacts') return result.source ?? part;
   return part === 'repeat' ? 'e2e' : part;
 }
 

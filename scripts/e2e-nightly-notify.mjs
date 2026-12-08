@@ -15,6 +15,7 @@ const BEIJING_OFFSET = 8 * 60 * 60 * 1000;
 const TRIAGE_NAME = /^[\p{L}\p{N}_.-]+$/u;
 
 const PLATFORMS = { linux: 'Linux', win32: 'Windows', darwin: 'macOS' };
+const ARTIFACT_NODES = new Map([['e2e-results-artifacts-linux-node-lts', '最新 LTS Node']]);
 
 const EVENTS = { schedule: '定时运行', workflow_dispatch: '手动运行', push: '合并后运行', pull_request: 'PR 上运行' };
 const REHEARSAL = '【测试】';
@@ -82,7 +83,9 @@ function resultsIn(path, name) {
 
 function placeOf(result, label) {
   const shard = result.shard === null ? '' : `（第 ${result.shard.current}/${result.shard.total} 片）`;
-  return `${PLATFORMS[result.platform] ?? result.platform} · ${label}${shard}`;
+  const platform = PLATFORMS[result.platform] ?? result.platform;
+  const node = ARTIFACT_NODES.get(result.source);
+  return `${node === undefined ? `${platform} ` : `${platform}（${node}）`}· ${label}${shard}`;
 }
 
 function shortened(text) {

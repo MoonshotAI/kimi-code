@@ -146,6 +146,18 @@ await test('compares a unit test file the release artifact jobs ran on the insta
   assert.deepEqual(crossNight(earlier, tonightInstalled, failing), { kind: 'persistent', streak: 2, failedNights: 2, ranNights: 2 });
 });
 
+await test('compares each release artifact job only with itself, so a first failure on the .nvmrc Node is new while the latest LTS Node keeps failing the case', () => {
+  const onLts = result => ({ ...result, source: 'e2e-results-artifacts-linux-node-lts' });
+  const tonight = installed(e2e('linux', [entry('replies', 'failed')]));
+  const tonightOnLts = onLts(e2e('linux', [entry('replies', 'failed')]));
+  const earlier = [
+    night(3, '2026-12-07T20:07:00Z', [installed(e2e('linux', [entry('replies', 'passed')])), onLts(e2e('linux', [entry('replies', 'failed')]))]),
+    night(2, '2026-12-06T20:07:00Z', [installed(e2e('linux', [entry('replies', 'passed')])), onLts(e2e('linux', [entry('replies', 'failed')]))]),
+  ].map(nightIndex);
+  assert.deepEqual(crossNight(earlier, tonight, failureOf(tonight, 'replies')), { kind: 'new', streak: 1, failedNights: 1, ranNights: 3 });
+  assert.deepEqual(crossNight(earlier, tonightOnLts, failureOf(tonightOnLts, 'replies')), { kind: 'persistent', streak: 3, failedNights: 3, ranNights: 3 });
+});
+
 await test('reads a unit test as passed on a night whose results list its file without failing it', () => {
   const unit = (failures, files) => ({ schema: 2, suite: 'unit', platform: 'win32', shard: { current: 1, total: 6 }, status: 'failed', errors: [], failures, files });
   const failing = { project: 'agent-core-v2', file: 'test/a.test.ts', title: 'test/a.test.ts > works', status: 'failed', note: 'boom' };

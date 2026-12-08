@@ -549,11 +549,37 @@ await test('reads results from a release artifacts folder as release artifact re
   }
 });
 
+await test('names the latest LTS Node where its release artifact job ran a case, so a case failing in both Linux jobs does not read as listed twice', () => {
+  const step = 'Run a set of scenarios on the installed CLI over the TUI, ACP and the Web interface';
+  const nvmrc = `${ARTIFACT_JOB} (Linux) / checks`;
+  const lts = `${ARTIFACT_JOB} (Linux, latest LTS Node) / checks`;
+  const jobs = [...greenJobs.slice(0, 3), job(nvmrc, 'failure', [[step, 'failure']]), job(lts, 'failure', [[step, 'failure']]), notifyJob];
+  const scenarios = source => ({ ...results('linux', null, [failure('tui', 'shows the reply')]), source });
+  const card = failureCard({ run, jobs, results: [scenarios('e2e-results-artifacts-linux-node-lts'), scenarios('e2e-results-artifacts-linux')] });
+  assert.deepEqual(texts(card), [
+    'main@d5263af02 · 定时运行',
+    'hr',
+    '**【E2E】**3 个作业全部通过',
+    'hr',
+    '**【发布产物】**',
+    '**没通过的作业（2 个）**',
+    [`· ${nvmrc}：失败，在「${step}」这一步`, `· ${lts}：失败，在「${step}」这一步`].join('\n'),
+    '**没通过的用例（2 条）**',
+    ['Linux · tui', '· [没有复跑] shows the reply：expect(received).toBe(expected)', 'Linux（最新 LTS Node）· tui', '· [没有复跑] shows the reply：expect(received).toBe(expected)'].join('\n'),
+    'hr',
+    '各作业的报告和失败附件在运行页的 Artifacts 里',
+    run.html_url,
+  ]);
+});
+
 await test('matches the names the E2E workflow gives the jobs that call the unit tests, the coverage run and the release artifact checks', () => {
   const workflow = readFileSync(new URL('../.github/workflows/e2e.yml', import.meta.url), 'utf8');
   const names = [...workflow.matchAll(/\n {4}name: (.+)\n/g)].map(([, name]) => name);
   for (const name of [...UNIT_JOBS, COVERAGE_JOB]) assert.ok(names.includes(name), `no E2E job is named ${name}`);
   assert.deepEqual(names.filter(name => name.startsWith(ARTIFACT_JOB)), [`${ARTIFACT_JOB} (\${{ matrix.label }})`, `${ARTIFACT_JOB} (macOS)`]);
+  assert.match(workflow, /\n {10}- \{ id: linux-node-lts, /);
+  const artifacts = readFileSync(new URL('../.github/workflows/release-artifacts.yml', import.meta.url), 'utf8');
+  assert.match(artifacts, /\n {10}name: e2e-results-artifacts-\$\{\{ inputs\.id \}\}\n/);
 });
 
 function history({ runs, jobsOf, asked }) {
