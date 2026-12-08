@@ -34,7 +34,17 @@ export {
   type GoldenOptions,
   type JsonDifference,
 } from '#/fixtures/golden';
-export { createTestHome, osHomeEnv, PRODUCT_RECORD_MAX_BYTES, productRecords, removeDirectory, UNUSUAL_PATH_PART, type ProductRecord, type TestHome } from '#/fixtures/home';
+export {
+  createTestHome,
+  osHomeEnv,
+  PRODUCT_RECORD_MAX_BYTES,
+  productRecords,
+  removeDirectory,
+  shortPathOf,
+  UNUSUAL_PATH_PART,
+  type ProductRecord,
+  type TestHome,
+} from '#/fixtures/home';
 export {
   FAKE_MCP_SERVER,
   fakeMcpServer,
