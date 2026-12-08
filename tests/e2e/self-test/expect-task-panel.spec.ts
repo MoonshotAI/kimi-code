@@ -23,7 +23,7 @@ selfTest('expectTaskPanel', {
     },
   },
   negative: {
-    'fails for output the task did not print and for a task that is not open': {
+    'fails for output the task did not print and for a task that is not open, even when its name starts the open one': {
       run: async ({ product, model }) => {
         model.script(bash({ command: GATED, description: 'Run the slow build', run_in_background: true }), say('Started it.'));
         await product.send('Start the slow build in the background.');
@@ -31,6 +31,7 @@ selfTest('expectTaskPanel', {
         await product.waitIdle();
         await expect(product.expectTaskPanel({ description: 'Run the slow build', output: ['ready'] })).rejects.toThrow('found no open tab');
         await product.openTask('Run the slow build');
+        await expect(product.expectTaskPanel({ description: 'Run the slow', output: ['ready'] })).rejects.toThrow('found no open tab');
         await expect(product.expectTaskPanel({ description: 'Run the slow build', output: ['ready', 'done'] })).rejects.toThrow('but the open tab shows ["ready"]');
         await product.expectTaskPanel({ description: 'Run the slow build', output: ['ready'] });
       },

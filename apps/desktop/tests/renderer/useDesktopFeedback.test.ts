@@ -254,13 +254,17 @@ describe('feedback account ownership', () => {
       expect(retry?.label).toBe('Retry submission');
       const pending = retry!.onClick({ dismiss: vi.fn() });
       await vi.waitFor(() => expect(api.uploadFeedbackAttachment).toHaveBeenCalledTimes(3));
-      expect(shown()[2]?.options).toMatchObject({ title: 'Submitting…', running: true });
+      expect(events).toContainEqual({ type: 'dismiss', key: failure?.key });
+      const progress = shown()[2];
+      expect(progress?.options).toMatchObject({ title: 'Submitting…', running: true });
+      expect(events).not.toContainEqual({ type: 'dismiss', key: progress?.key });
       expect(api.uploadFeedbackAttachment).toHaveBeenNthCalledWith(3, 1, {
         kind: 'diagnostics', file: archive, fileName: 'diagnostics.zip',
       }, expect.any(AbortSignal));
       expect(events).not.toContainEqual({ type: 'dismiss', key: receipt?.key });
       finishRetry({ upload_id: 12 });
       await pending;
+      expect(events).toContainEqual({ type: 'dismiss', key: progress?.key });
       expect(shown()[3]?.options).toMatchObject({ variant: 'success', title: 'Submitted diagnostic logs' });
       expect(api.createFeedback).toHaveBeenCalledExactlyOnceWith({
         kind: 'global', source: 'user_menu', category: 'bug', content: 'Issue with an attachment',

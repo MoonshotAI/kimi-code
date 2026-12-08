@@ -15,7 +15,7 @@
 
 ## 不在这里
 
-- 旧 Desktop 旅程 `desktop-feedback` 里组件层就能精确造出来的行为放在单测里。反馈对话框的草稿（取消后换个入口重开还在、换到别的会话后仍归原会话、上传会话的同意不带到别的会话）、提交失败和反馈服务拒绝访问（40112）时保留表单且不弹登录、空图片和空视频报错、默认选项和说明链接：`apps/desktop/tests/renderer/globalFeedbackDialog.test.ts`；点踩说明没选原因不能提交、超长不能提交且文字不丢、提交失败后改了再提交、40112 时赞踩按钮恢复：`turnFeedbackPopover.test.ts`；诊断日志上传失败后 Retry submission 只重传日志，不重发反馈和已传的图片：`useDesktopFeedback.test.ts`；回答还在流式输出时不显示赞踩：`packages/app-components/test/chatPaneTranscriptList.test.ts`。失败类的行为不进新 E2E：新 E2E 不许拦截请求，Kimi 服务替身也还不能让一次反馈请求失败。
+- 旧 Desktop 旅程 `desktop-feedback` 里组件层就能精确造出来的行为放在单测里。账户菜单里的 Feedback 在登录前后都有、点了让应用打开反馈：`apps/desktop/tests/renderer/userMenu.test.ts`（之后要不要先登录和 `/feedback` 走同一段，新 E2E 守着）；反馈对话框的草稿（取消后换个入口重开还在、换到别的会话后仍归原会话、上传会话的同意不带到别的会话）、提交失败和反馈服务拒绝访问（40112）时保留表单且不弹登录、空图片和空视频报错（和合法图片一起选时只加上合法的，删掉它错误消失）、默认选项和说明链接：`apps/desktop/tests/renderer/globalFeedbackDialog.test.ts`；点踩说明没选原因不能提交、超长不能提交且文字不丢、提交失败后改了再提交、40112 时赞踩按钮恢复：`turnFeedbackPopover.test.ts`；诊断日志上传失败后 Retry submission 只重传日志，不重发反馈和已传的图片，失败提示和 `Submitting…` 都收掉：`useDesktopFeedback.test.ts`；回答还在流式输出时不显示赞踩：`packages/app-components/test/chatPaneTranscriptList.test.ts`。失败类的行为不进新 E2E：新 E2E 不许拦截请求，Kimi 服务替身也还不能让一次反馈请求失败。
 - 菜单图标颜色、对话框尺寸、勾选框像素这类外观断言不迁。
 - 服务端把反馈和附件转给 Kimi 服务：`packages/kap-server/test/feedback.e2e.test.ts`。
 

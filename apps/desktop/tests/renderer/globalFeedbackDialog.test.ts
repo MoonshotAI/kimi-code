@@ -123,9 +123,9 @@ function checkbox(label: string): HTMLInputElement | undefined {
     .find(item => item.textContent?.trim() === label)?.querySelector<HTMLInputElement>('input[type="checkbox"]') ?? undefined;
 }
 
-async function selectMedia(file: File): Promise<void> {
+async function selectMedia(...files: File[]): Promise<void> {
   const picker = feedbackDialog().querySelector<HTMLInputElement>('input[type="file"]')!;
-  Object.defineProperty(picker, 'files', { configurable: true, value: [file] });
+  Object.defineProperty(picker, 'files', { configurable: true, value: files });
   picker.dispatchEvent(new Event('change', { bubbles: true }));
   await nextTick();
 }
@@ -291,6 +291,25 @@ describe('global feedback form', () => {
       session_id: undefined, client: 'web', upload_session: false, upload_logs: false,
     });
     expect(api.uploadFeedbackAttachment).not.toHaveBeenCalled();
+  });
+
+  it('attaches only the valid file when empty ones are picked with it and clears the error once that file is removed', async () => {
+    const { target } = mountDialog();
+    target.value = { source: 'user_menu' };
+    await nextTick();
+    await typeDescription('Issue with attachments');
+    await selectMedia(
+      new File([], 'empty.png', { type: 'image/png' }),
+      new File([], 'empty.mp4', { type: 'video/mp4' }),
+      new File(['image-bytes'], 'screen.png', { type: 'image/png' }),
+    );
+    await vi.waitFor(() => expect(feedbackDialog().querySelector('img[alt="screen.png"]')).not.toBeNull());
+    expect(feedbackDialog().querySelector('[role="alert"]')?.textContent).toBe('Empty files can’t be attached');
+    expect([...feedbackDialog().querySelectorAll('button[aria-label^="Remove "]')].map((button) => button.getAttribute('aria-label'))).toEqual(['Remove screen.png']);
+    feedbackDialog().querySelector<HTMLButtonElement>('button[aria-label="Remove screen.png"]')!.click();
+    await nextTick();
+    expect(feedbackDialog().querySelector('img, video')).toBeNull();
+    expect(feedbackDialog().querySelector('[role="alert"]')).toBeNull();
   });
 
   it('defaults to Bug without diagnostic logs or a conversation upload and links to the feedback guide', async () => {

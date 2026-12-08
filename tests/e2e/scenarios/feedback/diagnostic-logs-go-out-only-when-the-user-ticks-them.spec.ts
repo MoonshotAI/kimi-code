@@ -24,9 +24,9 @@ scenario(
 
     const [plain, withLogs, ...more] = kimi.feedback();
     expect(more).toEqual([]);
-    expect(plain?.body).toMatchObject({ content: 'The app froze once.', info: { upload_logs: false } });
+    expect(plain?.body).toMatchObject({ content: 'The app froze once.', info: { client: 'desktop', upload_logs: false } });
     expect(plain?.uploads).toEqual([]);
-    expect(withLogs?.body).toMatchObject({ content: 'The app froze again.', info: { upload_logs: true } });
+    expect(withLogs?.body).toMatchObject({ content: 'The app froze again.', info: { client: 'desktop', upload_logs: true } });
     expect(withLogs?.uploads).toHaveLength(1);
     expect(withLogs?.uploads[0]?.request['file_name']).toMatch(/\.zip$/);
     expect(Buffer.from(withLogs?.uploads[0]?.bytes ?? []).subarray(0, ZIP_ENTRY.length).equals(ZIP_ENTRY)).toBe(true);

@@ -114,6 +114,7 @@ const SUBAGENT_PILL = /^Background Agent\b/;
 const SUBAGENT_CARDS = '.sg-card';
 const OPEN_SUBAGENT = 'Open';
 const SUBAGENT_PROMPT = '.agent-prompt, .agent-meta';
+const SUBAGENT_CARD_TITLE = '.ag-title';
 const BACKGROUND_WORK = / \d+ running$/;
 const TODO_PILL = /^Progress \d+\/\d+$/;
 const TODO_TITLES = '.dock-work-panel.panel-todos .tc-name';
@@ -359,6 +360,10 @@ function reasonOf(error: unknown): string {
 
 function containing(text: string): RegExp {
   return new RegExp(text.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`));
+}
+
+function wholly(text: string): RegExp {
+  return new RegExp(`^\\s*${containing(text).source}\\s*$`);
 }
 
 function quoted(value: string): string {
@@ -950,7 +955,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
 
   async openTask(description: string): Promise<void> {
     const verb = `openTask(${JSON.stringify(description)})`;
-    const pill = this.page.getByRole('button', { name: TASKS_PILL }).first();
+    const pill = this.page.locator(`.dock-workbar${SHOWN}`).getByRole('button', { name: TASKS_PILL }).first();
     if ((await pill.count()) === 0) throw new Error(`${verb} found no background tasks: the conversation shows no tasks button.\n${await this.describe()}`);
     const opened = (await pill.getAttribute('aria-pressed')) === 'true';
     if (!opened) await this.press(verb, 'the background tasks', pill);
@@ -963,14 +968,14 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     }
     await this.press(verb, description, entry);
     if (!opened && (await pill.getAttribute('aria-pressed')) === 'true') await this.press(verb, 'the background tasks, to close them', pill);
-    const tab = this.page.getByRole('complementary', { name: DETAIL_PANEL }).getByRole('tab', { name: containing(description) });
+    const tab = this.page.getByRole('complementary', { name: DETAIL_PANEL }).getByRole('tab', { name: description, exact: true });
     await this.wait(`the tab of ${JSON.stringify(description)} to open in the detail panel`, async () => ((await tab.getAttribute('aria-selected')) === 'true' ? true : undefined));
   }
 
   async expectTaskPanel({ description, output }: TaskPanelExpectation): Promise<void> {
     const verb = `expectTaskPanel(${JSON.stringify(description)})`;
     const panel = this.page.getByRole('complementary', { name: DETAIL_PANEL });
-    const tab = panel.getByRole('tab', { name: containing(description) });
+    const tab = panel.getByRole('tab', { name: description, exact: true });
     const selected = async (): Promise<boolean> => (await tab.count()) === 1 && (await tab.getAttribute('aria-selected')) === 'true';
     if ((await this.settle(`the open tab of ${JSON.stringify(description)} in the detail panel`, selected)) === 'over' && !(await selected())) {
       const tabs = await panel.getByRole('tab').allTextContents();
@@ -1049,18 +1054,20 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       await this.press(verb, description, entry);
       if (!opened && (await pill.getAttribute('aria-pressed')) === 'true') await this.press(verb, 'the background agents, to close them', pill);
     } else {
-      const card = this.conversation().getByRole('button', { name: OPEN_SUBAGENT, exact: true }).filter({ hasText: description });
+      const card = this.conversation()
+        .getByRole('button', { name: OPEN_SUBAGENT, exact: true })
+        .filter({ has: this.page.locator(SUBAGENT_CARD_TITLE, { hasText: wholly(description) }) });
       const count = await card.count();
       if (count !== 1) throw new Error(`${verb} found ${count} sub agent cards for ${JSON.stringify(description)} in the conversation that open its conversation.\n${await this.describe()}`);
       await this.press(verb, description, card);
     }
     const panel = this.page.getByRole('complementary', { name: DETAIL_PANEL });
-    const tab = panel.getByRole('tab', { name: containing(description) });
-    await this.wait(`the tab of ${JSON.stringify(description)} to open in the detail panel`, async () => ((await tab.getAttribute('aria-selected')) === 'true' ? true : undefined));
+    const tab = panel.getByRole('tab', { name: description, exact: true });
     const flat = (text: string): string => text.replaceAll(/\s+/g, ' ').trim();
     const wanted = replies.map(flat);
     let shown: readonly string[] = [];
     try {
+      await this.wait(`the tab of ${JSON.stringify(description)} to open in the detail panel`, async () => ((await tab.getAttribute('aria-selected')) === 'true' ? true : undefined));
       await until(
         `the conversation of ${JSON.stringify(description)} to show its replies`,
         async () => {
@@ -1081,7 +1088,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       if (!(cause instanceof WaitTimeoutError)) throw cause;
       throw new Error(`${verb} opened the conversation from the ${from === 'dock' ? 'background agent list' : 'sub agent card'}, but its replies are ${JSON.stringify(shown)}, not ${JSON.stringify(wanted)}.\n${await this.describe()}`, { cause });
     } finally {
-      await this.press(verb, CLOSE_TAB, this.panelTabClose(tab));
+      if ((await tab.count()) === 1) await this.press(verb, CLOSE_TAB, this.panelTabClose(tab));
     }
   }
 

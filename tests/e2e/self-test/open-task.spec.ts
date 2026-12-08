@@ -23,13 +23,14 @@ selfTest('openTask', {
     },
   },
   negative: {
-    'fails for a task the task list does not show': {
+    'fails for a task the task list does not show, even when its name starts another task': {
       run: async ({ product, model }) => {
         model.script(bash({ command: GATED, description: 'Run the slow build', run_in_background: true }), say('Started it.'));
         await product.send('Start the slow build in the background.');
         await product.approve();
         await product.waitIdle();
         await expect(product.openTask('Run the tests')).rejects.toThrow('found 0 tasks');
+        await expect(product.openTask('Run the slow')).rejects.toThrow('found 0 tasks');
         await product.expectTask({ description: 'Run the slow build', status: 'running' });
       },
     },

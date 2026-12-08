@@ -67,7 +67,7 @@ afterEach(() => {
   host.remove();
 });
 
-it('keeps the stopped task in the list while the other task and running count stay current', async () => {
+it('keeps the stopped task in the list while the other task and running count stay current, and drops the count once every task ended', async () => {
   const tasks = ref<TaskItem[]>([
     { id: 'build', name: 'Release build', kind: 'bash', state: 'run', timing: '', meta: 'build command' },
     { id: 'watch', name: 'Watch logs', kind: 'bash', state: 'run', timing: '', meta: 'watch command' },
@@ -118,4 +118,13 @@ it('keeps the stopped task in the list while the other task and running count st
   expect(updatedPill).not.toBeNull();
   expect(updatedPill!.textContent).toMatch(/Bash\s*1/);
   expect(host.querySelector('button[aria-label="Bash 2 running"]')).toBeNull();
+
+  tasks.value = tasks.value.map(task => task.id === 'build' ? { ...task, state: 'done' } : task);
+  await nextTick();
+  expect(row('Release build').querySelector('[role="img"][aria-label="Done"]')).not.toBeNull();
+  expect(row('Release build').querySelector('button[aria-label="stop"]')).toBeNull();
+  const idlePill = host.querySelector('button[aria-label="Bash"]');
+  expect(idlePill).not.toBeNull();
+  expect(idlePill!.textContent?.trim()).toBe('Bash');
+  expect(host.querySelector('button[aria-label^="Bash "]')).toBeNull();
 });

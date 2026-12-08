@@ -18,7 +18,7 @@ selfTest('expectSubagentConversation', {
     },
   },
   negative: {
-    'fails for other replies and for an agent the list or the conversation does not have': {
+    'fails for other replies and for an agent the list or the conversation does not have, even when its name starts another agent': {
       run: async ({ product, model }) => {
         model.script(agent({ ...HELPER, run_in_background: true }), say('Started the helper.'), say('The helper counted the files.'));
         model.scriptFor(HELPER.prompt, held('counting', say('Counted three files.')));
@@ -31,6 +31,8 @@ selfTest('expectSubagentConversation', {
         await expect(product.expectSubagentConversation(HELPER.description, { from: 'history', replies: ['Counted three files.', 'Counted four files.'] })).rejects.toThrow('its replies are ["Counted three files."]');
         await expect(product.expectSubagentConversation('Lint sources', { from: 'dock', replies: ['No findings.'] })).rejects.toThrow('found 0 background agents');
         await expect(product.expectSubagentConversation('Lint sources', { from: 'history', replies: ['No findings.'] })).rejects.toThrow('found 0 sub agent cards');
+        await expect(product.expectSubagentConversation('Count', { from: 'dock', replies: ['Counted three files.'] })).rejects.toThrow('found 0 background agents');
+        await expect(product.expectSubagentConversation('Count', { from: 'history', replies: ['Counted three files.'] })).rejects.toThrow('found 0 sub agent cards');
         await product.expectReply('The helper counted the files.');
       },
     },
