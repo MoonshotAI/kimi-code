@@ -35,7 +35,7 @@ const mediaLabels = computed(() => ({
   video: t('composer.attachmentVideo'),
 }));
 
-const panelApi = inject(panelApiKey);
+const panelApi = inject(panelApiKey, undefined);
 provide(
   panelApiKey,
   panelApi && {
@@ -200,8 +200,8 @@ const showOutputState = computed(() => outputLoading.value || showEmptyOutput.va
 
 provide(PinScrollKey, (el: HTMLElement, ms?: number) => panelScroll.hold(el, ms));
 
-const modelDisplay = inject(ModelDisplayKey);
-const subagentEffort = inject(SubagentEffortKey);
+const modelDisplay = inject(ModelDisplayKey, undefined);
+const subagentEffort = inject(SubagentEffortKey, undefined);
 const typeLabel = computed(() => {
   const type = props.member.subagentType?.trim();
   return type ? type.charAt(0).toUpperCase() + type.slice(1) : undefined;

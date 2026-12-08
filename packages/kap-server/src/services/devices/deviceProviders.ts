@@ -5,7 +5,7 @@ import {
   ModelsSectionSchema,
   PROVIDERS_SECTION,
   ProvidersSectionSchema,
-} from '@moonshot-ai/agent-core-v2/app/kosongConfig/configSection';
+} from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/configSection';
 import { z } from 'zod';
 
 import { okEnvelope } from '../../envelope';

@@ -1,9 +1,10 @@
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import type { McpServer } from '@agentclientprotocol/sdk';
 import type { ContentPart } from '@moonshot-ai/agent-core-v2';
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import {
@@ -94,7 +95,7 @@ describe('compressPromptImageParts', () => {
   const trash: string[] = [];
 
   afterEach(async () => {
-    await Promise.all(trash.splice(0).map((dir) => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })));
+    await Promise.all(trash.splice(0).map((dir) => removeDirectory(dir)));
   });
 
   async function tempOriginalsDir(): Promise<string> {

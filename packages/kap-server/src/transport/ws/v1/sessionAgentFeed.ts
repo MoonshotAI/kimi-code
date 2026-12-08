@@ -3,7 +3,7 @@ import {
   IAgentTodoService,
   IEventBus,
   MAIN_AGENT_ID,
-  type Event2,
+  onCoreLoopEvent,
   type IAgentLifecycleService,
   type IAgentScopeHandle,
   type IDisposable,
@@ -29,11 +29,10 @@ import {
 } from './agentState';
 
 export const CONTEXT_FRAME_INTERVAL_MS = 250;
-export const USAGE_FRAME_INTERVAL_MS = CONTEXT_FRAME_INTERVAL_MS;
+
+const TURN_EVENT_TYPES = ['turn.started', 'step.started', 'turn.resumed', 'turn.ended'] as const;
 
 const STATE_EVENT_TYPES = [
-  'turn.started',
-  'turn.ended',
   'compaction.started',
   'compaction.completed',
   'compaction.cancelled',
@@ -109,7 +108,6 @@ export class SessionAgentFeed implements IDisposable {
 }
 
 class AgentWatch implements IDisposable {
-  private running: boolean;
   private flushQueued = false;
   private disposed = false;
   private lastState: AgentState;
@@ -129,14 +127,20 @@ class AgentWatch implements IDisposable {
     private readonly contextIntervalMs: number,
     announce: boolean,
   ) {
-    this.running = loopRunning(handle);
-    this.lastState = readAgentState(handle, this.running);
+    this.lastState = readAgentState(handle, loopRunning(handle));
     const bus = optionalService(handle, IEventBus);
     if (bus !== undefined) {
+      for (const type of TURN_EVENT_TYPES) {
+        this.subscriptions.push(
+          onCoreLoopEvent(bus, type, () => {
+            this.schedule();
+          }),
+        );
+      }
       for (const type of STATE_EVENT_TYPES) {
         this.subscriptions.push(
-          bus.subscribe(type, (event) => {
-            this.onEvent(event);
+          bus.subscribe(type, () => {
+            this.schedule();
           }),
         );
       }
@@ -188,12 +192,6 @@ class AgentWatch implements IDisposable {
       status: 'ended',
       compacting: false,
     });
-  }
-
-  private onEvent(event: Event2<unknown>): void {
-    if (event.type === 'turn.started') this.running = true;
-    else if (event.type === 'turn.ended') this.running = false;
-    this.schedule();
   }
 
   private schedule(): void {
@@ -256,7 +254,7 @@ class AgentWatch implements IDisposable {
   }
 
   private agentMessage(): AgentEventMessage {
-    this.lastState = readAgentState(this.handle, this.running);
+    this.lastState = readAgentState(this.handle, loopRunning(this.handle));
     return {
       type: 'agent',
       ...this.frameFields(),

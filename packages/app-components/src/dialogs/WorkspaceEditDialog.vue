@@ -534,6 +534,10 @@ function onNameKeydown(e: KeyboardEvent): void {
 .we-dir-icon {
   color: var(--color-text-muted);
 }
+.we-dir-row:has(.we-dir-warning) .we-dir-icon {
+  align-self: start;
+  margin-top: calc((var(--text-base) * var(--leading-normal) - 16px) / 2);
+}
 .we-dir-copy {
   display: flex;
   flex-direction: column;

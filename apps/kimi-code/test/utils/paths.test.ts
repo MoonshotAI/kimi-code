@@ -2,26 +2,19 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   abbreviateHome,
   getBinDir,
   getDataDir,
   getInputHistoryFile,
-  getLogDir,
   getUpdateInstallStateFile,
   getUpdateStateFile,
 } from '#/utils/paths';
 
-const originalEnv = { ...process.env };
-
 beforeEach(() => {
-  delete process.env['KIMI_CODE_HOME'];
-});
-
-afterEach(() => {
-  process.env = { ...originalEnv };
+  vi.stubEnv('KIMI_CODE_HOME', undefined);
 });
 
 describe('getDataDir', () => {
@@ -30,24 +23,13 @@ describe('getDataDir', () => {
   });
 
   it('returns KIMI_CODE_HOME when set', () => {
-    process.env['KIMI_CODE_HOME'] = '/tmp/kimi-test-data';
+    vi.stubEnv('KIMI_CODE_HOME', '/tmp/kimi-test-data');
     expect(getDataDir()).toBe('/tmp/kimi-test-data');
   });
 
   it('returns KIMI_CODE_HOME even if it is a relative path', () => {
-    process.env['KIMI_CODE_HOME'] = 'relative/path';
+    vi.stubEnv('KIMI_CODE_HOME', 'relative/path');
     expect(getDataDir()).toBe('relative/path');
-  });
-});
-
-describe('getLogDir', () => {
-  it('returns <dataDir>/logs', () => {
-    expect(getLogDir()).toBe(join(homedir(), '.kimi-code', 'logs'));
-  });
-
-  it('respects KIMI_CODE_HOME', () => {
-    process.env['KIMI_CODE_HOME'] = '/z';
-    expect(getLogDir()).toBe(join('/z', 'logs'));
   });
 });
 
@@ -57,7 +39,7 @@ describe('getBinDir', () => {
   });
 
   it('respects KIMI_CODE_HOME', () => {
-    process.env['KIMI_CODE_HOME'] = '/custom-bin-home';
+    vi.stubEnv('KIMI_CODE_HOME', '/custom-bin-home');
     expect(getBinDir()).toBe(join('/custom-bin-home', 'bin'));
   });
 });
@@ -68,7 +50,7 @@ describe('getUpdateStateFile', () => {
   });
 
   it('respects KIMI_CODE_HOME', () => {
-    process.env['KIMI_CODE_HOME'] = '/updates-home';
+    vi.stubEnv('KIMI_CODE_HOME', '/updates-home');
     expect(getUpdateStateFile()).toBe(join('/updates-home', 'updates', 'latest.json'));
   });
 });
@@ -81,7 +63,7 @@ describe('getUpdateInstallStateFile', () => {
   });
 
   it('respects KIMI_CODE_HOME', () => {
-    process.env['KIMI_CODE_HOME'] = '/updates-home';
+    vi.stubEnv('KIMI_CODE_HOME', '/updates-home');
     expect(getUpdateInstallStateFile()).toBe(join('/updates-home', 'updates', 'install.json'));
   });
 });
@@ -96,7 +78,7 @@ describe('getInputHistoryFile', () => {
   });
 
   it('respects KIMI_CODE_HOME', () => {
-    process.env['KIMI_CODE_HOME'] = '/custom/data';
+    vi.stubEnv('KIMI_CODE_HOME', '/custom/data');
     const hash = createHash('md5').update('/proj', 'utf-8').digest('hex');
     expect(getInputHistoryFile('/proj')).toBe(
       join('/custom/data', 'user-history', `${hash}.jsonl`),

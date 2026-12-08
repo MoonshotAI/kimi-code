@@ -4,7 +4,7 @@ import { workspaceRootKey } from './rootKey';
 
 export interface MergeWorkspacesInput {
   workspaces: AppWorkspace[];
-  sessions: Pick<AppSession, 'id' | 'cwd' | 'workspaceId' | 'deviceId'>[];
+  sessions: readonly Pick<AppSession, 'id' | 'cwd' | 'workspaceId' | 'deviceId'>[];
   hiddenWorkspaceIds: string[];
   sessionsHasMoreByWorkspace: Record<string, boolean>;
 }

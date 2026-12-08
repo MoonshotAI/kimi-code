@@ -73,6 +73,7 @@ const ROUTES = {
   listCapabilities: 'local',
   getCapability: 'local',
   installCapability: 'local',
+  requestCapabilityPermissions: 'local',
   listPlugins: 'local',
   getPluginInfo: 'local',
   previewPlugin: 'local',
@@ -160,6 +161,8 @@ const ROUTES = {
   logout: 'local',
   getUsage: 'local',
   getUserInfo: 'local',
+  listManagedWorkspaces: 'local',
+  switchManagedWorkspace: 'local',
   getOAuthRegion: 'local',
   getClientConfig: 'local',
   getSystemStats: 'local',
@@ -518,7 +521,7 @@ export class DeviceRouter implements DeviceRoutingControls {
         if (!connected) stale = true;
         else if (stale) {
           stale = false;
-          handlers.onConnectionChange(true);
+          handlers.onConnectionChange(true, deviceId);
         }
       },
     };
@@ -544,9 +547,9 @@ export class DeviceRouter implements DeviceRoutingControls {
         if (event.type === 'devicesChanged') this.applyDeviceRecords(event.devices);
         else handlers.onEvent(event, meta);
       },
-      onConnectionChange: (connected) => {
+      onConnectionChange: (connected, deviceId) => {
         if (connected) void this.refreshDevices().catch(() => undefined);
-        handlers.onConnectionChange(connected);
+        handlers.onConnectionChange(connected, deviceId);
       },
     });
     return {

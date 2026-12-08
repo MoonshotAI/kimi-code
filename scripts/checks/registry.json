@@ -11,24 +11,19 @@
       "why": "AGENTS.md forbids comments in JS/TS code, and this check is what enforces it."
     },
     {
-      "run": "oxlint --type-aware --deny-warnings",
-      "in": "package.json#scripts.lint",
-      "why": "This is the lint gate itself. Without it nothing in .oxlintrc.json is enforced, and any extra path argument would narrow what gets linted."
-    },
-    {
       "run": "node packages/agent-core-v2/scripts/check-import-boundaries.mjs",
       "in": "package.json#scripts.lint",
       "why": "AGENTS.md states that the agent-core-v2 layering, including the light remote executor, is enforced by this check."
     },
     {
+      "run": "node scripts/checks/ratchet.mjs",
+      "in": "package.json#scripts.lint",
+      "why": "This is the lint gate itself: the only oxlint run over the whole repository. It fails on any finding from a rule .oxlintrc.json enforces, freezes rules that already have findings at their current count per file, and reports suppressions that no longer suppress anything. Without it nothing in .oxlintrc.json is enforced, and new code could add to the frozen debt unnoticed."
+    },
+    {
       "run": "node scripts/checks/guards.mjs",
       "in": "package.json#scripts.lint",
       "why": "The guards keep the oxlint config and the wiring of these checks from changing unnoticed."
-    },
-    {
-      "run": "node scripts/checks/ratchet.mjs",
-      "in": "package.json#scripts.lint",
-      "why": "It freezes rules that already have findings at their current count per file and reports suppressions that no longer suppress anything; without it new code could add to that debt unnoticed."
     },
     {
       "run": "node scripts/checks/app-boundaries.mjs",
@@ -46,9 +41,14 @@
       "why": "AGENTS.md rules out sleep- and timeout-based synchronization in tests; this check freezes the existing fixed waits per test file so new code waits for a signal instead."
     },
     {
-      "run": "node scripts/checks/legacy-e2e.mjs",
+      "run": "node scripts/checks/process-env-writes.mjs",
       "in": "package.json#scripts.lint",
-      "why": "The old Desktop and TUI E2E directories no longer run on pull requests or main; this check freezes their test cases per file so a new case lands in tests/e2e, where it runs, instead of looking like coverage that nothing executes."
+      "why": "The testkit preset restores only what vi.stubEnv set, before and after every test, so a direct write to process.env in a Vitest test leaks into the later tests of its file; this check rejects every direct write in Vitest tests so they use vi.stubEnv."
+    },
+    {
+      "run": "node scripts/checks/cache-check-optouts.mjs",
+      "in": "package.json#scripts.lint",
+      "why": "Every engine test compares its requests with those of an agent resumed from its wire records, and after a KAP scenario passes the testkit restarts the server and sends each session one more message, so a resume or restart that breaks the prompt cache fails a test. Each skipResumeCheck(), expectResumeBreak(), skipRestartCheck() or expectRestartBreak() is a test where such a break goes unnoticed; this check freezes them per test file so a new one is deliberate and visible in review."
     },
     {
       "run": "node scripts/checks/instructions.mjs",
@@ -63,7 +63,17 @@
     {
       "run": "node scripts/checks/e2e-cache-catalog.mjs",
       "in": "package.json#scripts.lint",
-      "why": "tests/e2e/scenarios/cache/catalog.yaml lists what may change the requests the product sends to the model service; this check fails when an entry has neither a test nor a recorded gap, when a cache scenario is not listed, or when a scenario declares a different cache break than its entry promises."
+      "why": "tests/e2e/scenarios/cache/catalog.yaml lists what may change the requests the product sends to the model service; this check fails when an entry has neither a test nor a recorded gap, when a cache scenario is not listed, when a scenario declares a different cache break than its entry promises, or when its sources registry misses a request resolver, recovery, history rebuild, wire record type, config section or slash command found in product code, or lists one that is gone."
+    },
+    {
+      "run": "node scripts/checks/e2e-readme.mjs",
+      "in": "package.json#scripts.lint",
+      "why": "Each scenario directory in tests/e2e has a README saying what every scenario guards, which pull request it came from and which assertions may change; this check fails when a directory has no README, a scenario is missing from its case table or listed without a file, a row names no source pull request, or the tests/e2e/README.md index misses a directory."
+    },
+    {
+      "run": "node scripts/checks/test-preset.mjs",
+      "in": "package.json#scripts.lint",
+      "why": "Every Vitest project must load useIsolatedTestProcess() from @moonshot-ai/testkit/vitest/preset, which gives each test file an empty home, strips the developer's KIMI_*, GIT_*, credential and proxy variables, blocks connections that leave the machine and fails tests that only pass on retry; this check asks Vitest for every project, including packages without a config of their own, and fails on one whose setup files skip the preset unless test-preset.json lists it with a reason, or whose setup files import the full @moonshot-ai/testkit/vitest entry, which would load the KAP harness and the fake model into every test file."
     },
     {
       "run": "pnpm run lint",
@@ -114,14 +124,5 @@
       "why": "lint-staged commits whatever its commands change. Some oxlint fixes change behavior (for example `unicorn/no-unnecessary-await` removes an `await`, which changes when the code after it runs), so the hook would rewrite code without telling anyone."
     }
   ],
-  "fanIn": [
-    {
-      "workflow": ".github/workflows/desktop-e2e.yml",
-      "job": "result",
-      "needs": ["plan", "journeys"],
-      "checksResults": true,
-      "coversJobsExcept": ["alert"],
-      "why": "It reports every Desktop E2E shard under one check name. A job it does not wait for, or whose result it does not read, could fail while the check stays green. The alert job runs after it on main to keep the tracking issue, so it stays outside it."
-    }
-  ]
+  "fanIn": []
 }

@@ -1,4 +1,6 @@
 import { isIPv4, Socket } from 'node:net';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 import { TestkitError } from '#/errors';
 
@@ -15,7 +17,7 @@ export interface NetworkGuardOptions {
 
 export const NETWORK_LOG_ENV = 'TESTKIT_NETWORK_LOG';
 export const FETCH_STUBS_ENV = 'TESTKIT_FETCH_STUBS';
-export const NETWORK_GUARD_PRELOAD = new URL('./network-preload.ts', import.meta.url);
+export const NETWORK_GUARD_PRELOAD = pathToFileURL(join(import.meta.dirname, 'network-preload.ts'));
 
 export interface FetchStub {
   readonly method: string;

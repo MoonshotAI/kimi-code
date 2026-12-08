@@ -1,9 +1,11 @@
+// @vitest-environment jsdom
 import { computed, ref } from 'vue';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import type { AppSession } from '@moonshot-ai/app-core/api';
 import { DaemonApiError } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { createWorkspaceRig } from '../src/testing/workspaceRig';
 import { modelsStore } from '../src/stores/models';
@@ -31,7 +33,7 @@ function resetStores(): void {
   store.sessionsInitialCountByWorkspace = {};
   sessionsStore().setSessions([]);
   sessionsStore().setActiveSessionId(undefined);
-  sessionsStore().unpinSessions([...sessionsStore().pinnedSessionIds]);
+  sessionsStore().setPinnedSessionIds([]);
   modeStore().resetMode();
   const prompt = promptStore();
   prompt.queuedBySession = {};
@@ -159,7 +161,7 @@ function createWorkspaceState() {
     updateSession: vi.fn(async (..._args: unknown[]) => ({})),
     submitPrompt: vi.fn(async (_sid: string, input: { promptId?: string }) => ({ promptId: input.promptId!, userMessageId: input.promptId! })),
   };
-  initClientApi(api as never);
+  initClientApi(createFakeKimiWebApi(api as never));
 
   const setActiveSessionId = vi.fn((id: string | undefined) => {
     if (id !== undefined) seedAtSelection.thinking = rawState.thinkingBySession[id];
@@ -319,6 +321,67 @@ describe('startSessionAndActivateSkill', () => {
     snapshot.doc.content[0]!.content[0]!.text = 'changed';
     await pending;
     expect(modelProvider.activateSkill).toHaveBeenCalledWith('example-skill', 'args', [], 'session-1', expect.objectContaining({ snapshot: expect.objectContaining({ doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'original' }] }] } }) }));
+  });
+
+  it.each([
+    ['the draft page', '/'],
+    ['the desktop entry page', '/index.html?kimi_desktop=1'],
+  ])('replaces the history entry of %s with the session its draft turns into', async (_name, url) => {
+    window.history.pushState(null, '', url);
+    const entries = window.history.length;
+    const { rawState, ws } = createWorkspaceState();
+    Object.assign(rawState, { mainView: 'chat' });
+    onTestFinished(() => ws.sessionRouter().options.history.destroy());
+
+    await ws.startSessionAndActivateSkill('workspace', 'agent-browser', undefined);
+
+    expect(window.location.pathname).toBe('/sessions/session-1');
+    expect(window.history.length).toBe(entries);
+  });
+
+  it.each([
+    ['another project', () => workspacesStore().openWorkspaceDraft('other')],
+    ['a new chat of the same project', () => workspacesStore().openWorkspaceDraft('workspace', { entry: 'newChat' })],
+  ])('keeps the draft entry of %s opened while the session was being created', async (_name, openDraft) => {
+    window.history.pushState(null, '', '/');
+    const entries = window.history.length;
+    const { api, rawState, ws } = createWorkspaceState();
+    Object.assign(rawState, { mainView: 'chat' });
+    onTestFinished(() => ws.sessionRouter().options.history.destroy());
+    const store = workspacesStore();
+    store.workspaces = [...store.workspaces, { id: 'other', root: '/other', name: 'other', sessionCount: 0 }];
+    const created = Promise.withResolvers<AppSession>();
+    api.createSession.mockReturnValueOnce(created.promise);
+
+    const activating = ws.startSessionAndActivateSkill('workspace', 'agent-browser', undefined);
+    openDraft();
+    created.resolve(createdSession('session-1'));
+    await activating;
+
+    expect(window.location.pathname).toBe('/sessions/session-1');
+    expect(window.history.length).toBe(entries + 1);
+  });
+
+  it('keeps an older keyless draft entry reached while the session was being created', async () => {
+    window.history.pushState(null, '', '/');
+    window.history.pushState(null, '', '/sessions/existing');
+    window.history.pushState(null, '', '/');
+    const entries = window.history.length;
+    const { api, rawState, ws } = createWorkspaceState();
+    Object.assign(rawState, { mainView: 'chat' });
+    onTestFinished(() => ws.sessionRouter().options.history.destroy());
+    const created = Promise.withResolvers<AppSession>();
+    api.createSession.mockReturnValueOnce(created.promise);
+
+    const activating = ws.startSessionAndActivateSkill('workspace', 'agent-browser', undefined);
+    const landed = new Promise((resolve) => window.addEventListener('popstate', resolve, { once: true }));
+    window.history.go(-2);
+    await landed;
+    created.resolve(createdSession('session-1'));
+    await activating;
+
+    expect(window.location.pathname).toBe('/sessions/session-1');
+    expect(window.history.length).toBe(entries - 1);
   });
 
   it('writes the seeded draft settings before activating the skill', async () => {

@@ -28,10 +28,11 @@ import {
 } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { IAgentAgentsMdReminderService } from '#/agent/agentsMdReminder/agentsMdReminder';
 import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
+import { ISessionSnapshotService } from '#/session/sessionSnapshot/sessionSnapshot';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
-import { IProviderDiscoveryService } from '#/app/kosongConfig/discovery';
-import { type Model } from '#/provider-catalog/model/catalog';
+import { IProviderDiscoveryService } from '#/features/providerCatalog/config/discovery';
+import { type Model } from '#/features/providerCatalog/catalog/model/catalog';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
@@ -57,16 +58,17 @@ import {
 } from '../../wire/stubs';
 import { stubProviderDiscovery, type StubProviderDiscovery } from '../../stubs';
 import {
+  InMemoryWireRecordPersistence,
   appService,
   createTestAgent,
   hostEnvironmentServices,
-  InMemoryWireRecordPersistence,
   modelProviderServices,
+  openTestAgent,
 } from '../../harness';
 import {
   IProviderCatalogService,
   ProviderCatalogService,
-} from '#/provider-catalog/providerCatalogService';
+} from '#/features/providerCatalog/catalog/providerCatalogService';
 
 const SCOPE = 'wire';
 const KEY = 'profile-test';
@@ -312,6 +314,12 @@ function buildHost(key: string): {
     onDidChange: () => ({ dispose: () => {} }),
     disabledTools: () => [],
     setDisabledTools: () => Promise.resolve(),
+  });
+  host.stub(ISessionSnapshotService, {
+    _serviceBrand: undefined,
+    ready: Promise.resolve(),
+    get: async () => undefined,
+    initializeOnce: async (_key, initializer) => initializer(),
   });
   host.stub(IProviderDiscoveryService, discovery);
   host.set(IAgentStateService, new AgentStateService());
@@ -603,8 +611,8 @@ describe('AgentProfileService (wire-backed config.update)', () => {
   });
 
   describe('when a refresh retires the default model', () => {
-    function createRetiredAgent(persistence = new InMemoryWireRecordPersistence()) {
-      const ctx = createTestAgent(
+    async function createRetiredAgent(persistence = new InMemoryWireRecordPersistence()) {
+      const ctx = await openTestAgent(
         { persistence, autoConfigure: false, initialConfig: { defaultModel: 'acme/current' } },
         modelProviderServices(modelCatalog),
         appService(IProviderDiscoveryService, discovery),
@@ -622,7 +630,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
     });
 
     it('moves an agent bound to it onto the declared replacement, keeping the effort', async () => {
-      const loop = createRetiredAgent().get(IAgentLoopService);
+      const loop = (await createRetiredAgent()).get(IAgentLoopService);
       await loop.setProfile({
         modelAlias: 'acme/current',
         profileName: DEFAULT_AGENT_PROFILE_NAME,
@@ -638,7 +646,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
     });
 
     it('leaves an agent bound to another model alone', async () => {
-      const loop = createRetiredAgent().get(IAgentLoopService);
+      const loop = (await createRetiredAgent()).get(IAgentLoopService);
       await loop.setModel('acme/other');
 
       discovery.retire({ from: 'acme/current', to: 'acme/next' });
@@ -648,7 +656,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
 
     it('moves an agent restored onto it after the refresh', async () => {
       const persistence = new InMemoryWireRecordPersistence();
-      const initial = createRetiredAgent(persistence);
+      const initial = await createRetiredAgent(persistence);
       await initial.get(IAgentLoopService).setProfile({
         modelAlias: 'acme/current',
         profileName: DEFAULT_AGENT_PROFILE_NAME,
@@ -659,7 +667,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
       await initial.get(IWireService).flush();
       await initial.dispose();
       discovery.retired['acme/current'] = 'acme/next';
-      const restored = createRetiredAgent(persistence);
+      const restored = await createRetiredAgent(persistence);
 
       await restored.restorePersisted();
 

@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -6,6 +6,7 @@ import { IConfigService } from '@moonshot-ai/agent-core-v2';
 import { IFeatureManager } from '@moonshot-ai/agent-core-v2/app/feature/featureManager';
 import { getFeatureRecipes } from '@moonshot-ai/agent-core-v2/features/featureRegistry';
 import { readKimiDeviceId } from '@moonshot-ai/kimi-code-oauth';
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -49,17 +50,13 @@ describe('/api/v1/meta experimental_flags', () => {
     vi.stubEnv('KIMI_CODE_EXPERIMENTAL_NOTIFY_USER', undefined);
   });
 
-  afterEach(async () => {
-    vi.unstubAllEnvs();
-  });
-
   afterAll(async () => {
     if (server !== undefined) {
       await server.close();
       server = undefined;
     }
     if (home !== undefined) {
-      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      await removeDirectory(home);
       home = undefined;
     }
   });
@@ -249,7 +246,7 @@ describe('/api/v1/meta legacy master env tower migration', () => {
       migratedServer = undefined;
     }
     if (migratedHome !== undefined) {
-      await rm(migratedHome, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      await removeDirectory(migratedHome);
       migratedHome = undefined;
     }
   });
@@ -300,7 +297,7 @@ describe('/api/v1/meta web_title', () => {
       server = undefined;
     }
     if (home !== undefined) {
-      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      await removeDirectory(home);
       home = undefined;
     }
   });
@@ -363,7 +360,7 @@ describe('/api/v1/meta features', () => {
       server = undefined;
     }
     if (home !== undefined) {
-      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      await removeDirectory(home);
       home = undefined;
     }
   });

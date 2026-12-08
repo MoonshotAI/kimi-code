@@ -2,11 +2,11 @@ export { clientPinia } from './pinia';
 export { useSessionsStore, sessionsStore } from './sessions';
 export { useNotificationsStore, notificationsStore } from './notifications';
 export { useModelsStore, modelsStore } from './models';
-export { useAuthStore, authStore, type AuthCheckResult } from './auth';
+export { useAuthStore, authStore, type AuthCheckResult, type SwitchManagedWorkspaceOutcome } from './auth';
 export { useApprovalsStore, approvalsStore } from './approvals';
 export { useTasksStore, tasksStore } from './tasks';
 export { useAgentStatesStore, agentStatesStore } from './agentStates';
-export { useFilesStore, filesStore, setFilesHooks, type FilesHooks } from './files';
+export { useFilesStore, filesStore } from './files';
 export { useConfigStore, configStore, setConfigHooks, type ConfigHooks } from './config';
 export { useDevicesStore, devicesStore, setDevicesHooks, deviceDefinition, type DeviceAccount, type DeviceDisplayState, type DeviceInstall, type DeviceProviderCopy, type DeviceSnapshotDiff, type DevicesHooks, type MyDevice } from './devices';
 export { usePermissionsStore, permissionsStore } from './permissions';
@@ -28,7 +28,6 @@ export {
   type SessionContextInfoState,
   type SessionFolderGitState,
   type SessionFolderInfoRow,
-  type SessionInfoRefreshError,
 } from './sessionInfo';
 export { useNewSessionEnvironmentStore, newSessionEnvironmentStore, type NewSessionEnvironmentHost, type NewSessionEnvironmentView, type WorkspaceBranchesState } from './newSessionEnvironment';
 export { useWorktreesStore, worktreesStore, type WorktreeRemovalItem, type WorktreeRemovalRequest, type WorktreeRemovalState, type WorktreeSessionRemovalFailure } from './worktrees';

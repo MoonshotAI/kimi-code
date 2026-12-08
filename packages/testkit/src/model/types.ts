@@ -19,6 +19,7 @@ export interface ToolCallSpec {
   readonly argumentChunks?: number;
   readonly invalid?: boolean;
   readonly extras?: Readonly<Record<string, unknown>>;
+  readonly extensions?: Readonly<Record<string, unknown>>;
 }
 
 export type ReplyPart =
@@ -136,6 +137,7 @@ export interface ClientMetadata {
   readonly agentRole?: string;
   readonly turnTrigger?: string;
   readonly stepReason?: string;
+  readonly sessionMode?: string;
   readonly userInputId?: string;
   readonly parentRequestId?: string;
 }

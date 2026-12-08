@@ -4,28 +4,32 @@ import { join } from 'node:path';
 import { TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import type { BrowserContext, Page } from '@playwright/test';
 
-import type { ApprovalExpectation, ApproveOptions, Diagnostic, Frame, PermissionMode, PlanModeState, ReopenState, SessionBadge, SurfaceDriver, TaskExpectation, ToolExpectation } from '../support/verbs';
-import { RendererSurface, type MenuPage } from './renderer';
+import type { ApprovalExpectation, ApproveOptions, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalState, KimiAccount, PermissionMode, PlanModeState, ReopenState, ReplyFeedback, ReplyRating, SessionBadge, SubagentConversation, SubagentExpectation, SurfaceDriver, TaskExpectation, TaskPanelExpectation, TodoItem, ToolExpectation, TurnChanges } from '../support/verbs';
+import { RendererSurface, WELCOME_DIALOG, type MenuPage } from './renderer';
 
-export const WELCOME_DIALOG = 'Welcome to Kimi Code';
+const TRUST_DIALOG = 'Trust this project';
 
-export const OFFLINE_NAMES = '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1';
+const OFFLINE_RULES = 'MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1';
+export const OFFLINE_NAMES = `--host-resolver-rules=${OFFLINE_RULES}`;
+export const LAN_HOSTNAME = 'kimi-host.test';
+export const OFFLINE_NAMES_WITH_LAN_HOST = [`--host-resolver-rules=MAP ${LAN_HOSTNAME} 127.0.0.1, ${OFFLINE_RULES}`, '--proxy-server=direct://'];
 
 const LOCAL_SCHEMES = new Set(['app:', 'file:', 'data:', 'blob:', 'about:', 'devtools:', 'chrome:']);
-const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
+const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(['127.0.0.1', 'localhost', '[::1]']);
+export const LOOPBACK_AND_LAN_HOSTS: ReadonlySet<string> = new Set([...LOOPBACK_HOSTS, LAN_HOSTNAME]);
 
 export function reasonOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function reachesBeyondThisMachine(url: string): boolean {
+function reachesBeyondThisMachine(url: string, localHosts: ReadonlySet<string>): boolean {
   let target: URL;
   try {
     target = new URL(url);
   } catch {
     return true;
   }
-  return !LOCAL_SCHEMES.has(target.protocol) && !LOOPBACK_HOSTS.has(target.hostname);
+  return !LOCAL_SCHEMES.has(target.protocol) && !localHosts.has(target.hostname);
 }
 
 export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
@@ -39,13 +43,18 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
   private renderer: RendererSurface | undefined;
   private page: Page | undefined;
   private lastPage = 'The page never became ready.';
+  private readonly signInAccount: KimiAccount | undefined;
+  private readonly localHosts: ReadonlySet<string>;
+  private unfinishedSetup: (() => Promise<void>) | undefined;
 
-  protected constructor(context: BrowserContext, root: string, name: string, launch: number) {
+  protected constructor(context: BrowserContext, root: string, name: string, launch: number, account: KimiAccount | undefined, localHosts = LOOPBACK_HOSTS) {
     this.context = context;
     this.name = name;
+    this.signInAccount = account;
+    this.localHosts = localHosts;
     this.trace = join(root, `${name}-${launch}-trace.zip`);
     context.on('request', (request) => {
-      if (reachesBeyondThisMachine(request.url())) this.beyond.push(`${request.method()} ${request.url()}`);
+      if (reachesBeyondThisMachine(request.url(), this.localHosts)) this.beyond.push(`${request.method()} ${request.url()}`);
     });
     context.on('weberror', (event) => {
       const error = event.error();
@@ -68,6 +77,31 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
   abstract networkViolations(): Promise<readonly string[]>;
 
   abstract diagnostics(): Promise<readonly Diagnostic[]>;
+
+  protected abstract openedInBrowser(): readonly string[];
+
+  protected abstract visitSignInPage(url: string): Promise<void>;
+
+  protected abstract leaveSignInPage(url: string): Promise<void>;
+
+  async signIn(): Promise<void> {
+    await this.window().signIn();
+    const finish = this.unfinishedSetup;
+    this.unfinishedSetup = undefined;
+    if (finish !== undefined) await finish();
+  }
+
+  signOut(): Promise<void> {
+    return this.window().signOut();
+  }
+
+  sendFeedback(text: string, options: FeedbackOptions = {}): Promise<void> {
+    return this.window().sendFeedback(text, options);
+  }
+
+  rateReply(reply: string, rating: ReplyRating, feedback?: ReplyFeedback): Promise<void> {
+    return this.window().rateReply(reply, rating, feedback);
+  }
 
   send(text: string): Promise<void> {
     return this.window().send(text);
@@ -97,6 +131,22 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().expectApproval(expectation);
   }
 
+  approvePlan(approach?: string): Promise<void> {
+    return this.window().approvePlan(approach);
+  }
+
+  revisePlan(feedback: string): Promise<void> {
+    return this.window().revisePlan(feedback);
+  }
+
+  rejectPlanAndExit(): Promise<void> {
+    return this.window().rejectPlanAndExit();
+  }
+
+  expectPlanReview(text: string): Promise<void> {
+    return this.window().expectPlanReview(text);
+  }
+
   answer(option: string): Promise<void> {
     return this.window().answer(option);
   }
@@ -117,8 +167,24 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().switchModel(name);
   }
 
+  setSubagentModel(name: string): Promise<void> {
+    return this.window().setSubagentModel(name);
+  }
+
   setThinkingEffort(effort: string): Promise<void> {
     return this.window().setThinkingEffort(effort);
+  }
+
+  installPlugin(name: string): Promise<void> {
+    return this.window().installPlugin(name);
+  }
+
+  setPluginEnabled(name: string, enabled: boolean): Promise<void> {
+    return this.window().setPluginEnabled(name, enabled);
+  }
+
+  uninstallPlugin(name: string): Promise<void> {
+    return this.window().uninstallPlugin(name);
   }
 
   stop(): Promise<void> {
@@ -153,6 +219,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().expectTranscript(text);
   }
 
+  expectNotice(text: string): Promise<void> {
+    return this.window().expectNotice(text);
+  }
+
   undo(): Promise<void> {
     return this.window().undo();
   }
@@ -167,6 +237,26 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   expectTask(expectation: TaskExpectation): Promise<void> {
     return this.window().expectTask(expectation);
+  }
+
+  openTask(description: string): Promise<void> {
+    return this.window().openTask(description);
+  }
+
+  expectTaskPanel(expectation: TaskPanelExpectation): Promise<void> {
+    return this.window().expectTaskPanel(expectation);
+  }
+
+  expectSubagents(agents: readonly SubagentExpectation[]): Promise<void> {
+    return this.window().expectSubagents(agents);
+  }
+
+  expectSubagentConversation(description: string, conversation: SubagentConversation): Promise<void> {
+    return this.window().expectSubagentConversation(description, conversation);
+  }
+
+  expectTodos(todos: readonly TodoItem[]): Promise<void> {
+    return this.window().expectTodos(todos);
   }
 
   stopTask(description: string): Promise<void> {
@@ -193,6 +283,14 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().newSession();
   }
 
+  newWorktreeSession(): Promise<void> {
+    return this.window().newWorktreeSession();
+  }
+
+  deleteWorktree(choice: 'keep' | 'delete', uncommittedFiles: number): Promise<void> {
+    return this.window().deleteWorktree(choice, uncommittedFiles);
+  }
+
   fork(): Promise<void> {
     return this.window().fork();
   }
@@ -203,6 +301,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   archiveSession(title: string): Promise<void> {
     return this.window().archiveSession(title);
+  }
+
+  restoreSession(title: string): Promise<void> {
+    return this.window().restoreSession(title);
   }
 
   expectSessions(titles: readonly string[]): Promise<void> {
@@ -229,12 +331,28 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().expectPinned();
   }
 
+  expectComposerLayout(): Promise<void> {
+    return this.window().expectComposerLayout();
+  }
+
+  expectTurnChanges(files: TurnChanges): Promise<void> {
+    return this.window().expectTurnChanges(files);
+  }
+
+  expectGitChanges(files: GitChanges): Promise<void> {
+    return this.window().expectGitChanges(files);
+  }
+
   compact(): Promise<void> {
     return this.window().compact();
   }
 
   openSession(title: string): Promise<void> {
     return this.window().openSession(title);
+  }
+
+  searchSession(query: string, title: string): Promise<void> {
+    return this.window().searchSession(query, title);
   }
 
   reload(): Promise<void> {
@@ -245,6 +363,22 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().useSkill(name);
   }
 
+  mention(path: string, text: string): Promise<void> {
+    return this.window().mention(path, text);
+  }
+
+  attach(path: string, text: string): Promise<void> {
+    return this.window().attach(path, text);
+  }
+
+  addAttachment(path: string): Promise<void> {
+    return this.window().addAttachment(path);
+  }
+
+  removeAttachment(path: string): Promise<void> {
+    return this.window().removeAttachment(path);
+  }
+
   setPlanMode(state: PlanModeState): Promise<void> {
     return this.window().setPlanMode(state);
   }
@@ -253,8 +387,50 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().btw(question, reply);
   }
 
+  startGoal(objective: string): Promise<void> {
+    return this.window().startGoal(objective);
+  }
+
+  controlGoal(action: GoalAction): Promise<void> {
+    return this.window().controlGoal(action);
+  }
+
+  expectGoal(state: GoalState): Promise<void> {
+    return this.window().expectGoal(state);
+  }
+
+  addProvider(provider: CustomProvider): Promise<void> {
+    return this.window().addProvider(provider);
+  }
+
+  deleteProvider(name: string): Promise<void> {
+    return this.window().deleteProvider(name);
+  }
+
+  sendWithoutModel(text: string): Promise<void> {
+    return this.window().sendWithoutModel(text);
+  }
+
   idle(): Promise<boolean> {
     return this.window().idle();
+  }
+
+  protected sendUnanswered(text: string): Promise<void> {
+    return this.window().sendWithoutServer(text);
+  }
+
+  protected watchReconnect(): () => boolean {
+    const page = this.page;
+    if (page === undefined) throw new Error(`The ${this.name} page is not ready.`);
+    let answered = false;
+    const listen = (socket: { on(event: 'framereceived', handler: () => void): unknown }): void => {
+      socket.on('framereceived', () => {
+        answered = true;
+        page.off('websocket', listen);
+      });
+    };
+    page.on('websocket', listen);
+    return () => answered;
   }
 
   protected resizeWindow(viewport: { readonly width: number; readonly height: number }): Promise<void> {
@@ -263,6 +439,27 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   protected switchBrowserControl(enabled: boolean): Promise<void> {
     return this.window().setBrowserControl(enabled);
+  }
+
+  protected async skipWelcome(page: Page): Promise<void> {
+    const welcome = page.getByRole('dialog', { name: WELCOME_DIALOG });
+    await welcome.waitFor({ state: 'visible', timeout: TIMEOUTS.server });
+    await welcome.getByRole('button', { name: 'Skip', exact: true }).click({ timeout: TIMEOUTS.wait });
+    await welcome.waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
+  }
+
+  protected async keepWelcomeForSignIn(page: Page, finish: () => Promise<void>): Promise<boolean> {
+    if (this.signInAccount?.only !== true) return false;
+    await page.getByRole('dialog', { name: WELCOME_DIALOG }).waitFor({ state: 'visible', timeout: TIMEOUTS.server });
+    this.unfinishedSetup = finish;
+    return true;
+  }
+
+  protected async trustWorkspace(page: Page): Promise<void> {
+    const dialog = page.getByRole('dialog', { name: TRUST_DIALOG });
+    await dialog.waitFor({ state: 'visible', timeout: TIMEOUTS.server });
+    await dialog.getByRole('button', { name: 'Trust project' }).click({ timeout: TIMEOUTS.wait });
+    await dialog.waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
   }
 
   protected async awaitResumed(lastPrompt: string | undefined): Promise<void> {
@@ -276,10 +473,15 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     const page = this.page;
     if (page === undefined) throw new Error(`The ${this.name} page is not ready.`);
     const before = page.url();
+    const size = await this.window().conversationSize();
     await page.reload({ timeout: TIMEOUTS.server });
     await page.getByRole('status', { name: 'Connecting…' }).first().waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
     await page.getByRole('combobox', { name: 'Message input' }).waitFor({ state: 'visible', timeout: TIMEOUTS.server });
     if (page.url() !== before) throw new Error(`reloadPage() came back at ${page.url()} instead of ${before}.\n${await this.window().describe()}`);
+    await this.window().awaitConversation(size);
+    if (await page.getByRole('dialog', { name: WELCOME_DIALOG }).isVisible()) {
+      throw new Error(`The welcome dialog came back after reloadPage(); a returning user should not be onboarded again.\n${await this.window().describe()}`);
+    }
   }
 
   protected async startTrace(): Promise<void> {
@@ -294,7 +496,15 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   protected show(page: Page, workspace: string, menus: MenuPage): void {
     this.page = page;
-    this.renderer = new RendererSurface(page, workspace, menus);
+    const account = this.signInAccount;
+    this.renderer = new RendererSurface(
+      page,
+      workspace,
+      menus,
+      account === undefined
+        ? undefined
+        : { account, opened: () => this.openedInBrowser(), visit: (url) => this.visitSignInPage(url), leave: (url) => this.leaveSignInPage(url) },
+    );
   }
 
   protected async leave(): Promise<void> {
@@ -341,14 +551,14 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     ].join('\n');
   }
 
-  private window(): RendererSurface {
+  protected window(): RendererSurface {
     if (this.renderer === undefined) throw new Error(`The ${this.name} page is not ready.`);
     return this.renderer;
   }
 
   private watchSockets(page: Page): void {
     page.on('websocket', (socket) => {
-      if (reachesBeyondThisMachine(socket.url())) this.beyond.push(`socket ${socket.url()}`);
+      if (reachesBeyondThisMachine(socket.url(), this.localHosts)) this.beyond.push(`socket ${socket.url()}`);
     });
   }
 }

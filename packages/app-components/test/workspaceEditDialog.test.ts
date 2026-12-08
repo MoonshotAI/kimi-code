@@ -5,6 +5,7 @@ import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import WorkspaceEditDialog from '../src/dialogs/WorkspaceEditDialog.vue';
 import type { AppDevice } from '@moonshot-ai/app-core/api';
 import { resetKimiClientDeps, setKimiClientDeps, initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
+import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
 import { devicesStore } from '@moonshot-ai/app-client/stores';
 
 
@@ -13,7 +14,7 @@ let app: App | null = null;
 let host: HTMLDivElement;
 
 beforeEach(() => {
-  initClientApi({ listDeviceSshConfig: async () => ({ configPath: '', exists: false, hosts: [] }) } as never);
+  initClientApi(createFakeKimiWebApi({ listDeviceSshConfig: async () => ({ configPath: '', exists: false, hosts: [] }) } as never));
   setKimiClientDeps({
     t: (key) => key,
   });
@@ -130,10 +131,10 @@ describe('WorkspaceEditDialog create mode', () => {
   });
 
   it('keeps unconfigured SSH aliases out of the project source list', async () => {
-    initClientApi({
-      listDeviceSshConfig: async () => ({ configPath: '/home/me/.ssh/config', exists: true, hosts: [{ alias: 'test', hostName: 'example.test', user: 'dev', port: 22 }] }),
-      connectDevice: async (id: string) => sshDevice(id, { status: 'ready' }),
-    } as never);
+    initClientApi(createFakeKimiWebApi({
+        listDeviceSshConfig: async () => ({ configPath: '/home/me/.ssh/config', exists: true, hosts: [{ alias: 'test', hostName: 'example.test', user: 'dev', port: 22 }] }),
+        connectDevice: async (id: string) => sshDevice(id, { status: 'ready' }),
+      } as never));
     setKimiClientDeps({
       t: (key) => key,
     });

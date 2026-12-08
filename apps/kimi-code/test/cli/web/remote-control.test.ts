@@ -24,10 +24,6 @@ import {
 import { getVersion } from '#/cli/version';
 import { renderTerminalQr } from '#/utils/remote-control-qr';
 
-afterEach(() => {
-  vi.unstubAllEnvs();
-});
-
 describe('Remote Control output', () => {
   const outputOptions = {
     url: 'https://example.test/devices/example-device/?rc=1&from=kimi_code_cli',

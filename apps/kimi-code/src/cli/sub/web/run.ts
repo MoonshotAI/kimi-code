@@ -14,7 +14,8 @@ import chalk from 'chalk';
 import { type Command, Option } from 'commander';
 
 import { drainStdio } from '#/cli/headless-exit';
-import { CLI_SHUTDOWN_TIMEOUT_MS, WEB_USER_AGENT_SUFFIX } from '#/constant/app';
+import { signalExitCode } from '#/cli/run-prompt';
+import { CLI_CLIENT_KIND, CLI_SHUTDOWN_TIMEOUT_MS, WEB_USER_AGENT_SUFFIX } from '#/constant/app';
 import { getNativeWebAssetsDir } from '#/native/web-assets';
 import { darkColors } from '#/tui/theme/colors';
 import { openUrl as defaultOpenUrl } from '#/utils/open-url';
@@ -390,12 +391,14 @@ async function runServerInProcess(
 
   running = await startServerInProcess(options);
 
-  process.once('SIGINT', () => {
-    void shutdown('SIGINT');
-  });
-  process.once('SIGTERM', () => {
-    void shutdown('SIGTERM');
-  });
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
+    process.on(signal, () => {
+      if (stopping) {
+        process.exit(signalExitCode(signal));
+      }
+      void shutdown(signal);
+    });
+  }
 
   running.logger.info({ address: running.address }, 'server ready');
 
@@ -427,6 +430,7 @@ async function startServerInProcess(options: ParsedServerOptions): Promise<Route
     host: options.host,
     port: options.port,
     serverVersion: version,
+    clientKind: CLI_CLIENT_KIND,
     hostIdentity: {
       ...createKimiCodeHostIdentity(version),
       userAgentSuffix: WEB_USER_AGENT_SUFFIX,

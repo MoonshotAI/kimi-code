@@ -1,6 +1,7 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import type { ScopeSeed } from '#/_base/di/scope';
 import type { SessionClientIdentity } from '#/session/clientIdentity/sessionClientIdentity';
+import type { ClientKind } from '#/app/clientKind/clientKind';
 
 export interface SessionProjectAssociationSnapshot {
   readonly sessionId: string;
@@ -17,6 +18,7 @@ export interface ISessionContext {
   readonly metaScope: string;
   readonly cwd: string;
   readonly clientIdentity?: SessionClientIdentity;
+  readonly clientKind?: ClientKind;
   scope(subKey?: string): string;
 }
 
@@ -45,6 +47,7 @@ export function makeSessionContext(input: {
   readonly cwd: string;
   readonly metaScope?: string;
   readonly clientIdentity?: SessionClientIdentity;
+  readonly clientKind?: ClientKind;
 }): ISessionContext {
   const { sessionScope } = input;
   return {
@@ -55,6 +58,7 @@ export function makeSessionContext(input: {
     metaScope: input.metaScope ?? sessionScope,
     cwd: input.cwd,
     clientIdentity: input.clientIdentity,
+    clientKind: input.clientKind,
     scope: (subKey?: string): string =>
       subKey === undefined || subKey === '' ? sessionScope : `${sessionScope}/${subKey}`,
   };

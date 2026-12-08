@@ -35,6 +35,7 @@ export interface AppNotice {
   details?: AppNoticeDetail[];
   copyLink?: AppNoticeCopyLink;
   position?: AppNoticePosition;
+  persistent?: boolean;
 }
 
 export type AppWarning = string | AppNotice;
@@ -46,6 +47,7 @@ export interface AppTurnError {
   retryable?: boolean;
   statusCode?: number;
   requestId?: string;
+  providerErrorCode?: string;
   endReason?: string;
 }
 
@@ -55,6 +57,7 @@ export interface AppTurnRetry {
   maxAttempts: number;
   delayMs: number;
   errorName?: string;
+  errorMessage?: string;
   statusCode?: number;
 }
 
@@ -68,6 +71,10 @@ export interface AppSessionUsage {
   contextLimit: number;
   turnCount: number;
 }
+
+export type AppClientKind = 'desktop' | 'desktop/rc' | 'cli' | 'cli/web' | 'cli/rc' | 'vscode' | 'acp';
+
+export type AppVisibilityClientKind = 'desktop' | 'cli' | 'vscode' | 'acp';
 
 export interface AppSession {
   id: string;
@@ -90,6 +97,8 @@ export interface AppSession {
   pullRequest?: { number: number; state: 'open' | 'closed' | 'merged'; url: string } | null;
   deviceId?: string;
   worktree?: AppSessionWorktree;
+  clientKind?: AppClientKind;
+  visibility?: readonly AppVisibilityClientKind[];
 }
 
 export interface AppWorktreeBase {
@@ -215,12 +224,25 @@ export interface AppGitBranch {
   remoteSource?: AppGitBranchRemoteSource;
 }
 
+export type WorktreeUnavailableReason =
+  | 'loading'
+  | 'remote_host'
+  | 'not_git_repo'
+  | 'repo_subdirectory'
+  | 'invalid_git_metadata'
+  | 'empty_repo'
+  | 'git_unavailable'
+  | 'git_check_failed'
+  | 'repo_check_failed'
+  | 'request_failed';
+
 export interface WorkspaceGitBranches {
   isRepo: boolean;
   headBranch?: string;
   dirty: boolean;
   remotes: string[];
   branches: AppGitBranch[];
+  worktreeUnavailableReason?: WorktreeUnavailableReason;
 }
 
 export interface WorktreeList {
@@ -236,6 +258,7 @@ export interface WorktreeInspection {
 export interface RemoveWorktreeInput {
   path: string;
   deleteBranch?: boolean;
+  batchCount?: number;
 }
 
 export interface RemoveWorktreeResult {
@@ -439,6 +462,8 @@ export interface AppWorkspace {
   additionalDirs: string[];
   lastOpenedAt?: string;
   sessionCount: number;
+  clientKind?: AppClientKind;
+  visibility?: readonly AppVisibilityClientKind[];
 }
 
 export interface FsBrowseEntry {
@@ -678,6 +703,26 @@ export interface AppAgentState {
   planMode: boolean;
   swarmMode: boolean;
   towerMode: boolean;
+  profileRevision?: number;
+}
+
+export interface AppSessionProfileUpdate {
+  session: AppSession;
+  agent?: AppAgentState;
+}
+
+export interface UpdateSessionInput {
+  title?: string;
+  cwd?: string;
+  model?: string;
+  permissionMode?: string;
+  planMode?: boolean;
+  swarmMode?: boolean;
+  towerMode?: boolean;
+  towerBase?: string;
+  goalObjective?: string;
+  goalControl?: 'pause' | 'resume' | 'cancel' | 'edit';
+  thinking?: string;
 }
 
 export interface AppAgentUsage {
@@ -805,7 +850,7 @@ export interface AgentTurnsQuery {
 export interface KimiEventHandlers {
   onEvent(event: AppEvent, meta: KimiEventMeta): void;
   onError(code: number, msg: string, fatal: boolean): void;
-  onConnectionChange(connected: boolean): void;
+  onConnectionChange(connected: boolean, deviceId?: string): void;
   onConversation?(sessionId: string, agentId: string, frame: ConversationFrame): void;
   onConversationFailed?(sessionId: string, code: number, msg: string): void;
   onTaskList?(sessionId: string, agentId: string, tasks: readonly SessionTask[]): void;
@@ -1096,6 +1141,7 @@ export interface AppConfig {
   experimental?: AppExperimentalConfig;
   telemetry?: boolean;
   disableFeedbackSurvey?: boolean;
+  updateChannel?: 'latest' | 'canary' | 'stable';
   raw?: Record<string, unknown>;
   warnings?: readonly { domain?: string; message: string }[];
 }
@@ -1393,7 +1439,7 @@ export interface KimiWebApi {
   listSessionGroups(input?: ListSessionGroupsInput, options?: ReadRequestOptions): Promise<SessionGroupsPage>;
   createSession(input: { title?: string; cwd?: string; model?: string; workspaceId?: string; planMode?: boolean; worktree?: AppWorktreeSetupRequest }): Promise<AppSession>;
   getSession(sessionId: string, options?: ReadRequestOptions): Promise<AppSession>;
-  updateSession(sessionId: string, input: { title?: string; cwd?: string; model?: string; permissionMode?: string; planMode?: boolean; swarmMode?: boolean; towerMode?: boolean; towerBase?: string; goalObjective?: string; goalControl?: 'pause' | 'resume' | 'cancel' | 'edit'; thinking?: string }): Promise<AppSession>;
+  updateSession(sessionId: string, input: UpdateSessionInput): Promise<AppSessionProfileUpdate>;
   evaluateSessionRating(sessionId: string, turnId: string): Promise<AppSessionRatingOffer | null>;
   reportSessionRating(sessionId: string, report: AppSessionRatingReport): Promise<void>;
   createFeedback(input: CreateFeedbackInput): Promise<{ feedback_id: number }>;
@@ -1457,6 +1503,7 @@ export interface KimiWebApi {
   listCapabilities(): Promise<AppCapabilityStatus[]>;
   getCapability(capabilityId: string): Promise<AppCapabilityStatus>;
   installCapability(capabilityId: string, options?: AppCapabilityInstallOptions): Promise<AppCapabilityStatus>;
+  requestCapabilityPermissions(capabilityId: string): Promise<AppCapabilityStatus>;
   listPlugins(): Promise<AppPluginSummary[]>;
   getPluginInfo(pluginId: string, locale?: string): Promise<AppPluginCapabilities>;
   previewPlugin(input: { marketplaceId: string; expectedVersion?: string; expectedSha256?: string; locale?: string }): Promise<AppPluginCapabilities>;
@@ -1552,9 +1599,11 @@ export interface KimiWebApi {
     errorMessage?: string;
   } | null>;
   cancelOAuthLogin(): Promise<{ cancelled: boolean; status: string }>;
-  logout(): Promise<{ loggedOut: boolean }>;
+  logout(options?: { readonly reason?: 'revoked' }): Promise<{ loggedOut: boolean }>;
   getUsage(): Promise<ManagedQuotaResult>;
   getUserInfo(): Promise<ManagedUserInfoResult>;
+  listManagedWorkspaces(): Promise<ManagedWorkspacesResult>;
+  switchManagedWorkspace(target: ManagedWorkspaceTarget): Promise<ManagedWorkspaceSwitchResult>;
   getOAuthRegion(): Promise<OAuthRegion | null>;
   getClientConfig(name: string, options?: ReadRequestOptions): Promise<unknown>;
   getUiPreferences(): Promise<AppUiPreferences>;
@@ -1625,7 +1674,7 @@ export interface BoosterWallet {
 
 export type ManagedQuotaResult =
   | { kind: 'ok'; quota: ManagedQuota }
-  | { kind: 'error'; message: string; status?: number };
+  | { kind: 'error'; message: string; status?: number; errorCode?: string };
 
 export interface ManagedUserInfo {
   userId: string;
@@ -1645,11 +1694,58 @@ export interface ManagedUserInfo {
   phone?: { countryCode: string; number: string };
   createdTime?: string;
   lastLoginTime?: string;
+  workspaceName?: string;
 }
 
 export type ManagedUserInfoResult =
   | { kind: 'ok'; userInfo: ManagedUserInfo }
-  | { kind: 'error'; message: string; status?: number };
+  | { kind: 'error'; message: string; status?: number; errorCode?: string };
+
+export type ManagedWorkspaceTarget =
+  | { readonly kind: 'personal' }
+  | { readonly kind: 'business'; readonly businessId: string };
+
+export type ManagedWorkspace =
+  | {
+      readonly kind: 'personal';
+      readonly key: string;
+      readonly name: string;
+      readonly current: boolean;
+      readonly disabled: boolean;
+      readonly switchable: boolean;
+      readonly roles: readonly string[];
+    }
+  | {
+      readonly kind: 'business';
+      readonly key: string;
+      readonly businessId: string;
+      readonly name: string;
+      readonly status: string;
+      readonly current: boolean;
+      readonly disabled: boolean;
+      readonly switchable: boolean;
+      readonly nickname?: string;
+      readonly roles: readonly string[];
+    };
+
+export type ManagedWorkspacesResult =
+  | { readonly kind: 'ok'; readonly workspaces: readonly ManagedWorkspace[] }
+  | { readonly kind: 'error'; readonly message: string; readonly status?: number; readonly errorCode?: string };
+
+export type ManagedWorkspaceSwitchResult =
+  | {
+      readonly kind: 'ok';
+      readonly provider: string;
+      readonly target: ManagedWorkspaceTarget;
+      readonly warning?: string;
+    }
+  | { readonly kind: 'error'; readonly message: string; readonly status?: number; readonly errorCode?: string };
+
+export const BUSINESS_WORKSPACE_DISABLED_ERROR_CODE = 'business_workspace_disabled';
+
+export function isBusinessMembershipRevokedCode(code: string | undefined): boolean {
+  return code === 'REASON_BUSINESS_MEMBER_REMOVED' || code === 'REASON_BUSINESS_MEMBER_DISABLED';
+}
 
 export const MANAGED_KIMI_CODE_PROVIDER_ID = 'managed:kimi-code';
 

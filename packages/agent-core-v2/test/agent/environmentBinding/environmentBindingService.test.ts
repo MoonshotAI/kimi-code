@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { ISessionEventBus } from '#/app/event/eventBus';
 import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import '#/agent/loop/turnOps';
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { AgentEnvironmentService, type IAgentEnvironmentOverlay } from '#/agent/environmentBinding/agentEnvironment';
 import {
@@ -498,6 +497,21 @@ describe('AgentEnvironmentBindingService missing workdir reminder', () => {
     expect(secondMissing).toEqual({
       content: 'The working directory `/workspace/gone` no longer exists.',
       disclosure: { missingCwd: '/workspace/gone' },
+    });
+  });
+
+  it('matches a missing directory an earlier version recorded in another spelling', async () => {
+    const dirs: string[] = [];
+    const { reminderProviders } = await setupLocalFs(dirs);
+    const provider = reminderProviders.get(MISSING_WORKDIR_REMINDER_VARIANT)!;
+    const recordedEarlier = injectionContext({ lastDisclosure: { missingCwd: '/workspace/gone/' } });
+
+    expect(await provider(recordedEarlier)).toBeUndefined();
+
+    dirs.push('/workspace/gone');
+    expect(await provider(recordedEarlier)).toEqual({
+      content: 'The working directory `/workspace/gone` is available again.',
+      disclosure: {},
     });
   });
 

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   bindingFromEvent,
   bindingsEquivalent,
@@ -47,10 +47,6 @@ function keyEvent(init: {
 function stubPlatform(platform: string): void {
   vi.stubGlobal('navigator', { platform });
 }
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
 
 describe('isHardcodedFindBinding', () => {
   it('reserves mod+f on Apple and leaves ctrl+f free', () => {
@@ -441,6 +437,23 @@ describe('registry defaults sanity', () => {
         }
       }
     }
+  });
+});
+
+describe('history navigation registration', () => {
+  it('defaults to Cmd+[ / Cmd+] on Apple platforms and Alt+Left / Alt+Right elsewhere', () => {
+    stubPlatform('MacIntel');
+    expect(shortcutActionById('navigateBack')).toMatchObject({ scope: 'global', defaultBinding: 'mod+[' });
+    expect(shortcutActionById('navigateForward')?.defaultBinding).toBe('mod+]');
+    expect(matchBinding(keyEvent({ key: '[', code: 'BracketLeft', metaKey: true }), 'mod+[')).toBe(true);
+    expect(matchBinding(keyEvent({ key: '{', code: 'BracketLeft', metaKey: true, shiftKey: true }), 'mod+[')).toBe(false);
+
+    stubPlatform('Win32');
+    expect(shortcutActionById('navigateBack')?.defaultBinding).toBe('alt+arrowleft');
+    expect(shortcutActionById('navigateForward')?.defaultBinding).toBe('alt+arrowright');
+    expect(matchBinding(keyEvent({ key: 'ArrowLeft', code: 'ArrowLeft', altKey: true }), 'alt+arrowleft')).toBe(true);
+    expect(MENU_SYNCED_ACTIONS).not.toContain('navigateBack');
+    expect(MENU_SYNCED_ACTIONS).not.toContain('navigateForward');
   });
 });
 

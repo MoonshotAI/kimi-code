@@ -7,6 +7,7 @@ import type { WaitOpts } from '#/utils/wait';
 import type { CreateLoopOptions, Loop, LoopToolExecutor } from './create-loop';
 import type { LoopInput, UnfinishedTurn } from './contract/command';
 import type { LoopAck, LoopEmitted, TurnContinuation } from './contract/emitted';
+import type { LoopGate, LoopHold, LoopHoldKind, QuiesceAndCloseOptions } from './contract/hold';
 import type { HookPoint, LoopHooks } from './contract/hook';
 import type { Inbox, QueuedItem, RemindMessage } from './contract/inbox';
 import {
@@ -18,6 +19,7 @@ import {
   type ToolCallOutcome,
   type TurnOutcome,
 } from './contract/outcome';
+import type { LoopProfile } from './contract/profile';
 import { isMessage, isObject } from './guards';
 import {
   hookFailedEvent,
@@ -139,6 +141,10 @@ class LoopMailbox {
     return this.normal.length > 0 || this.notifyEntries.length > 0;
   }
 
+  get hasNormal(): boolean {
+    return this.normal.length > 0;
+  }
+
   get hasNotify(): boolean {
     return this.notifyEntries.length > 0;
   }
@@ -208,6 +214,23 @@ class LoopMailbox {
     this.notifyEntries.push(...messages);
   }
 
+  cancelAll(): void {
+    const promptIds = new Set<string>();
+    for (const message of [...this.normal, ...this.notifyEntries]) {
+      const promptId = message.attributes?.promptId;
+      if (typeof promptId === 'string') promptIds.add(promptId);
+    }
+    this.clearTriggers();
+    for (const promptId of promptIds) {
+      this.emit({ type: 'prompt.canceled', promptId, canceled: true });
+    }
+  }
+
+  clearTriggers(): void {
+    this.normal = [];
+    this.notifyEntries = [];
+  }
+
   restore(pending: readonly QueuedItem[]): void {
     const restored: Inbox = { normal: [], notify: [], remind: [] };
     for (const item of pending) {
@@ -219,7 +242,7 @@ class LoopMailbox {
     this.reminders = [...restored.remind, ...this.reminders];
   }
 
-  take(id: number): TurnInput | undefined {
+  take(id: number, isolateNormal = false): TurnInput | undefined {
     const normalHead = this.normal[0];
     const head = normalHead ?? this.notifyEntries[0];
     if (head === undefined) return undefined;
@@ -227,7 +250,7 @@ class LoopMailbox {
     const remainingNotify = normalHead === undefined ? this.notifyEntries.slice(1) : this.notifyEntries;
     const promptOnly =
       head.attributes?.promptOnly === true ||
-      remainingNotify.some((entry) => entry.attributes?.promptOnly !== true);
+      (!isolateNormal && remainingNotify.some((entry) => entry.attributes?.promptOnly !== true));
     this.normal = normalHead === undefined ? this.normal : this.normal.slice(1);
     this.notifyEntries = remainingNotify;
     const reminders = promptOnly ? [] : this.drainReminders();
@@ -275,6 +298,8 @@ type LoopActorState =
 type RunningTurn = Extract<LoopActorState, { status: 'running' }>;
 type LoopControl = ActorControl<LoopActorState, LoopEmitted>;
 
+const DEFAULT_QUIESCE_CLOSE_TIMEOUT_MS = 3_000;
+
 function turnOf(state: LoopActorState): RunningTurn | undefined {
   return state.status === 'running' ? state : undefined;
 }
@@ -314,6 +339,11 @@ class LoopActor implements Loop {
   private readonly detachedCloseWaiters = new Set<() => void>();
   private closeFailure: { readonly error: unknown } | undefined;
   private completionHandoff = false;
+  private activeHold: LoopHold | undefined;
+  private readonly gates = new Set<LoopGate>();
+  private quiescingForClose = false;
+  private quiesceAndClosePromise: Promise<void> | undefined;
+  private parkedNormal = false;
 
   constructor(options: CreateLoopOptions) {
     const input = options.input ?? {};
@@ -324,12 +354,7 @@ class LoopActor implements Loop {
     const profile = input.profile ?? {};
     this.durable = {
       ...this.projection.initial(),
-      profile: {
-        // jscpd:ignore-start
-        ...(profile.systemPrompt === undefined ? {} : { systemPrompt: profile.systemPrompt }),
-        ...(profile.tools === undefined ? {} : { tools: [...profile.tools] }),
-        // jscpd:ignore-end
-      },
+      profile: cloneProfile(profile),
       messages: [...(input.messages ?? [])],
       nextTurnId: Math.max(input.nextTurnId ?? 0, unfinished === undefined ? 0 : unfinished.turnId + 1),
       ...(unfinished === undefined ? {} : { unfinished: { ...unfinished } }),
@@ -373,7 +398,7 @@ class LoopActor implements Loop {
         if (event.type === 'context.settled') this.revision += 1;
       },
       onSchedule: (ctrl) => {
-        if (ctrl.state.status !== 'idle' || this.hasPendingCompletions) return;
+        if (ctrl.state.status !== 'idle' || this.hasPendingCompletions || !this.schedulingAllowed()) return;
         if (ctrl.state.pendingContinue !== undefined) {
           const { force } = ctrl.state.pendingContinue;
           ctrl.setState({ status: 'idle' });
@@ -403,9 +428,11 @@ class LoopActor implements Loop {
       read: () => ({ messages: this.durable.messages, profile: this.durable.profile }),
       emit: (event) => {
         if (event.type === 'turn.ended' && this.turn?.machine.id === event.turnId) {
-          const continuation = this.postTurnContinuation(this.turn, event.outcome);
+          const turn = this.turn;
+          if (this.retractTurn(turn)) return;
+          const continuation = this.postTurnContinuation(turn, event.outcome);
           this.record(continuation === undefined ? event : { ...event, continuation });
-          this.finishTurn(this.turn, event.outcome);
+          this.finishTurn(turn, event.outcome);
           return;
         }
         this.record(event);
@@ -455,6 +482,10 @@ class LoopActor implements Loop {
       status: this.phase === 'running' ? 'running' : unfinished !== undefined ? 'interrupted' : 'idle',
       held: this.held,
       resetting: this.resetting,
+      hold: this.activeHold?.kind,
+      gated: this.gates.size > 0,
+      quiescing: this.quiescingForClose,
+      hasPendingWork: this.hasPendingWork(this.actor.state),
       inbox: this.mailbox.snapshot,
       profile,
       messages,
@@ -544,10 +575,24 @@ class LoopActor implements Loop {
     return false;
   }
 
+  private schedulingAllowed(): boolean {
+    return this.activeHold?.kind !== 'quiescence' && this.gates.size === 0 && !this.quiescingForClose;
+  }
+
+  private hasPendingWork(state: LoopActorState): boolean {
+    if (!this.open()) return false;
+    if (state.status !== 'idle' || state.pendingContinue !== undefined) return true;
+    if (this.durable.unfinished !== undefined || this.hasPendingCompletions || this.completionHandoff) return true;
+    if (this.mailbox.hasTrigger) return true;
+    return !this.held && this.mailbox.hasReminders;
+  }
+
   private canSchedule(state: LoopActorState): boolean {
     return (
       this.open() &&
       state.status === 'idle' &&
+      state.pendingContinue === undefined &&
+      this.schedulingAllowed() &&
       !this.held &&
       !this.hasPendingCompletions &&
       (this.mailbox.hasTrigger || this.mailbox.hasReminders)
@@ -556,7 +601,9 @@ class LoopActor implements Loop {
 
   private schedule(ctrl: LoopControl): boolean {
     if (!this.canSchedule(ctrl.state)) return false;
-    const next = this.mailbox.hasTrigger ? this.mailbox.take(this.durable.nextTurnId) : undefined;
+    const isolateNormal = this.parkedNormal && this.mailbox.hasNormal;
+    this.parkedNormal = false;
+    const next = this.mailbox.hasTrigger ? this.mailbox.take(this.durable.nextTurnId, isolateNormal) : undefined;
     this.closeUnfinished(next !== undefined);
     if (next === undefined) {
       this.flushReminders();
@@ -605,6 +652,7 @@ class LoopActor implements Loop {
     return this.actor.act(() => {
       if (!this.open()) return undefined;
       const ack = this.mailbox.submit(normalized);
+      if (!this.schedulingAllowed()) this.parkedNormal = true;
       this.releaseIntake();
       return ack;
     });
@@ -729,7 +777,7 @@ class LoopActor implements Loop {
     const force = options?.force === true;
     this.actor.act((ctrl) => {
       ctrl.defer((nextCtrl) => {
-        if (!this.open() || nextCtrl.state.status !== 'idle') return;
+        if (!this.open() || nextCtrl.state.status !== 'idle' || !this.schedulingAllowed()) return;
         this.drainDetachedCompletions();
         if (this.hasPendingCompletions) {
           nextCtrl.setState({ status: 'idle', pendingContinue: { force } });
@@ -812,12 +860,7 @@ class LoopActor implements Loop {
         const revision = Math.max(this.revision, input.historyRevision ?? 0);
         this.durable = {
           ...this.projection.initial(),
-          profile: {
-            // jscpd:ignore-start
-            ...(profile.systemPrompt === undefined ? {} : { systemPrompt: profile.systemPrompt }),
-            ...(profile.tools === undefined ? {} : { tools: [...profile.tools] }),
-            // jscpd:ignore-end
-          },
+          profile: cloneProfile(profile),
           messages: [...(input.messages ?? [])],
           nextTurnId,
           ...(unfinished === undefined ? {} : { unfinished: { ...unfinished } }),
@@ -882,6 +925,22 @@ class LoopActor implements Loop {
     });
   }
 
+  seedProfile(profile: LoopProfile): void {
+    const invalid = inputError({ profile });
+    if (invalid !== undefined) throw new TypeError(invalid);
+    if (!this.open()) return;
+    this.actor.act((ctrl) => {
+      if (!this.open()) return;
+      if (ctrl.state.status !== 'idle') {
+        throw new Error('Loop seedProfile requires an idle open loop');
+      }
+      this.durable = {
+        ...this.durable,
+        profile: cloneProfile(profile),
+      };
+    });
+  }
+
   subscribe(listener: (event: LoopEmitted) => void): () => void {
     return this.actor.subscribe(listener);
   }
@@ -895,10 +954,13 @@ class LoopActor implements Loop {
     if (signal?.aborted) return Promise.resolve({ type: 'aborted', reason: signal.reason });
     try {
       this.check({ type: 'input.run_turn', message });
-      if (!this.open() || this.actor.state.status !== 'idle') {
+      if (!this.open() || this.actor.state.status !== 'idle' || !this.schedulingAllowed()) {
         return Promise.reject(new Error('runTurn is only accepted while idle'));
       }
       return this.actor.act((ctrl) => {
+        if (!this.open() || ctrl.state.status !== 'idle' || !this.schedulingAllowed()) {
+          throw new Error('runTurn is only accepted while idle');
+        }
         const completion = deferred<TurnOutcome>();
         this.closeUnfinished(true);
         const turn = this.activate(ctrl, {
@@ -934,6 +996,108 @@ class LoopActor implements Loop {
 
   close(): Promise<void> {
     return this.actor.close();
+  }
+
+  tryAcquireHold(kind: LoopHoldKind): LoopHold | undefined {
+    if (!this.open() || this.quiescingForClose) return undefined;
+    return this.actor.act(() => {
+      if (!this.open() || this.quiescingForClose || this.activeHold !== undefined) return undefined;
+      if (kind === 'quiescence' && !this.quiescent()) return undefined;
+      const hold: LoopHold = {
+        kind,
+        dispose: () => this.releaseHold(hold),
+      };
+      this.activeHold = hold;
+      return hold;
+    });
+  }
+
+  private quiescent(): boolean {
+    const state = this.actor.state;
+    if (state.status !== 'idle' || state.pendingContinue !== undefined) return false;
+    if (this.durable.unfinished !== undefined || this.hasPendingCompletions || this.completionHandoff) return false;
+    if (this.mailbox.hasNormal || (!this.held && this.mailbox.hasNotify)) return false;
+    if (!this.held && this.mailbox.hasReminders) this.drainRemindersToHistory();
+    return !this.canSchedule(state);
+  }
+
+  private releaseHold(hold: LoopHold): void {
+    if (this.activeHold !== hold) return;
+    if (this.actor.closed) {
+      this.activeHold = undefined;
+      return;
+    }
+    this.actor.act(() => {
+      if (this.activeHold !== hold) return;
+      this.activeHold = undefined;
+    });
+  }
+
+  acquireGate(): LoopGate | undefined {
+    if (!this.open()) return undefined;
+    return this.actor.act(() => {
+      if (!this.open()) return undefined;
+      const gate: LoopGate = {
+        dispose: () => {
+          if (!this.gates.delete(gate) || this.actor.closed) return;
+          this.actor.act(() => undefined);
+        },
+      };
+      this.gates.add(gate);
+      return gate;
+    });
+  }
+
+  quiesceAndClose(options: QuiesceAndCloseOptions = {}): Promise<void> {
+    this.quiesceAndClosePromise ??= this.runQuiesceAndClose(options);
+    return this.quiesceAndClosePromise;
+  }
+
+  private async runQuiesceAndClose(options: QuiesceAndCloseOptions): Promise<void> {
+    if (!this.open()) {
+      await this.close();
+      return;
+    }
+    const reason = options.reason ?? CLOSED;
+    this.actor.act(() => {
+      if (!this.open()) return;
+      this.quiescingForClose = true;
+      const turn = this.turn;
+      if (turn !== undefined) {
+        const startingTurnId = turn.announced ? undefined : turn.machine.id;
+        const startingPromptIds = startingTurnId === undefined
+          ? []
+          : turn.pending.flatMap((item) => {
+              const promptId = item.kind === 'remind' ? undefined : item.message.attributes?.promptId;
+              return typeof promptId === 'string' ? [promptId] : [];
+            });
+        if (startingTurnId !== undefined && turn.pending.some((item) => item.kind !== 'remind')) {
+          turn.cancelledBeforeStart = true;
+        }
+        this.requestAbort(turn, reason, false);
+        for (const promptId of startingPromptIds) this.mailbox.cancel(promptId, startingTurnId);
+      }
+      this.mailbox.cancelAll();
+    });
+    const timeoutMs = Math.max(0, options.timeoutMs ?? DEFAULT_QUIESCE_CLOSE_TIMEOUT_MS);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        this.actor.waitForIdle(),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, timeoutMs);
+        }),
+      ]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+    if (this.open()) {
+      this.actor.act(() => {
+        if (this.open()) this.mailbox.cancelAll();
+      });
+    }
+    this.flushReminders();
+    await this.close();
   }
 
   private isCurrent(turn: RunningTurn): boolean {
@@ -1120,6 +1284,7 @@ class LoopActor implements Loop {
       this.settleBlockedTurn(turn, ctx);
       return;
     }
+    if (turn.cancelledBeforeStart === true && !turn.announced) return;
     this.announceTurn(turn);
     if (event.at === 'requesting') {
       this.mailbox.restore(event.uncommitted.filter(
@@ -1134,17 +1299,21 @@ class LoopActor implements Loop {
     if (!this.open()) return;
     this.actor.act(() => {
       if (!this.open()) return;
-      const messages = this.mailbox.drainReminders();
-      for (const message of messages) {
-        this.record({
-          type: 'message.appended',
-          turnId: this.turn?.machine.id ?? this.durable.nextTurnId,
-          step: this.turn?.machine.state.step ?? 0,
-          source: 'remind',
-          message,
-        });
-      }
+      this.drainRemindersToHistory();
     });
+  }
+
+  private drainRemindersToHistory(): void {
+    const messages = this.mailbox.drainReminders();
+    for (const message of messages) {
+      this.record({
+        type: 'message.appended',
+        turnId: this.turn?.machine.id ?? this.durable.nextTurnId,
+        step: this.turn?.machine.state.step ?? 0,
+        source: 'remind',
+        message,
+      });
+    }
   }
 
   private settleUnfinished(outcome: StepOutcome): void {
@@ -1208,6 +1377,12 @@ class LoopActor implements Loop {
     this.held = false;
   }
 
+  private retractTurn(turn: RunningTurn): boolean {
+    if (turn.cancelledBeforeStart !== true || turn.announced) return false;
+    this.finishTurn(turn, turn.machine.state.outcome ?? { type: 'aborted' });
+    return true;
+  }
+
   private finishTurn(turn: RunningTurn, outcome: TurnOutcome): void {
     if (this.turn !== turn) return;
     this.actor.act((ctrl) => {
@@ -1229,7 +1404,9 @@ class LoopActor implements Loop {
       }
       if (this.completedToolBatch?.turnId === turn.machine.id) this.completedToolBatch = undefined;
       this.completionHandoff = false;
-      if (outcome.type === 'aborted' && turn.continueAfterAbort === true && !this.actor.closing) this.held = false;
+      if (outcome.type === 'aborted' && turn.continueAfterAbort === true && !this.actor.closing && !this.quiescingForClose) {
+        this.held = false;
+      }
       ctrl.setState({ status: 'idle' });
       ctrl.afterDeliver(() => {
         if (turn.completion === undefined) return;
@@ -1242,6 +1419,7 @@ class LoopActor implements Loop {
   }
 
   private closeRuntime(ctrl: LoopControl): Promise<void> | void {
+    this.mailbox.clearTriggers();
     this.closeDetached();
     const turn = turnOf(ctrl.state);
     if (turn !== undefined) this.closeTurn(turn);
@@ -1570,7 +1748,7 @@ class LoopActor implements Loop {
       }
       drained = true;
     }
-    if (drained && !this.resetting) this.held = false;
+    if (drained && !this.resetting && !this.quiescingForClose) this.held = false;
     this.notifyCompletionWaiters();
   }
 
@@ -1744,6 +1922,13 @@ function isToolDescription(value: unknown): value is ToolDescription {
 
 const SYSTEM_PROMPT_ERROR = 'systemPrompt must be a string';
 const TOOLS_ERROR = 'tools must be an array of tool descriptions';
+
+function cloneProfile(profile: LoopProfile): LoopProfile {
+  return {
+    ...(profile.systemPrompt === undefined ? {} : { systemPrompt: profile.systemPrompt }),
+    ...(profile.tools === undefined ? {} : { tools: [...profile.tools] }),
+  };
+}
 
 function inputError(input: LoopInput): string | undefined {
   if (input.messages !== undefined && !arrayOf(input.messages, isMessage)) {

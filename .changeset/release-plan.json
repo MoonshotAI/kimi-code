@@ -1,36 +1,38 @@
 {
-  "branch": "release/2026-11-26",
+  "branch": "release/2026-12-07",
   "changesets": [
-    "google-genai-abort-products.md",
-    "google-genai-abort-usage-core.md",
-    "google-genai-usage-products.md",
-    "unload-declared-tools-cli.md",
-    "unload-declared-tools-desktop.md",
-    "unload-declared-tools.md"
+    "openai-passthrough-core.md",
+    "openai-passthrough-products.md",
+    "tool-args-result-cli.md",
+    "tool-args-result-desktop.md",
+    "tool-args-result-libraries.md",
+    "tool-params-object-type-cli.md",
+    "tool-params-object-type-desktop.md",
+    "tool-params-object-type-libraries.md"
   ],
   "packages": [
     {
       "name": "kimi-code-app",
       "path": "apps/desktop",
-      "version": "1.5.1",
+      "version": "1.6.1",
       "private": true
     },
     {
       "name": "@moonshot-ai/kimi-code",
       "path": "apps/kimi-code",
-      "version": "2.8.1",
+      "version": "2.9.1",
       "private": false
     },
     {
       "name": "@moonshot-ai/agent-core-v2",
       "path": "packages/agent-core-v2",
-      "version": "0.6.3",
+      "version": "0.7.1",
       "private": true
     },
     {
       "name": "@moonshot-ai/core",
       "path": "packages/core",
-      "version": "0.2.1",
+      "version": "0.3.1",
       "private": true
     }
   ]

@@ -1,31 +1,20 @@
-import { parsePattern } from '@moonshot-ai/agent-core-v2/agent/permissionRules/matchesRule';
+import { LoopControlSchema } from '@moonshot-ai/agent-core-v2/agent/loop/loopControlConfig';
+import { PermissionConfigSchema } from '@moonshot-ai/agent-core-v2/agent/permissionRules/permissionConfig';
+import {
+  PermissionRuleDecisionSchema,
+  PermissionRuleSchema,
+  PermissionRuleScopeSchema,
+} from '@moonshot-ai/agent-core-v2/agent/permissionRules/permissionRuleSchema';
 import {
   ExperimentalBucketSchema as CoreExperimentalBucketSchema,
   ExperimentalConfigSchema as CoreExperimentalConfigSchema,
-} from '@moonshot-ai/agent-core-v2/app/flag/flag';
+} from '@moonshot-ai/agent-core-v2/app/flag/experimentalConfig';
+import { HookDefSchema } from '@moonshot-ai/agent-core-v2/features/externalHooks/hookConfig';
+import { ProtocolSchema } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/protocol/protocol';
 import { EnvironmentsSectionSchema } from '@moonshot-ai/agent-core-v2/remote/declaration/remoteEnvironmentDeclaration';
 import { z } from 'zod';
 
 import { ErrorCodes, KimiError } from '#/errors';
-
-const HOOK_EVENT_TYPES = [
-  'PreToolUse',
-  'PostToolUse',
-  'PostToolUseFailure',
-  'PermissionRequest',
-  'PermissionResult',
-  'UserPromptSubmit',
-  'Stop',
-  'StopFailure',
-  'Interrupt',
-  'SessionStart',
-  'SessionEnd',
-  'SubagentStart',
-  'SubagentStop',
-  'PreCompact',
-  'PostCompact',
-  'Notification',
-] as const;
 
 export const ProviderTypeSchema = z.enum([
   'anthropic',
@@ -81,7 +70,7 @@ const ModelAliasBaseSchema = z.object({
   capabilities: z.array(z.string()).optional(),
   displayName: z.string().optional(),
   reasoningKey: z.string().optional(),
-  protocol: z.enum(['anthropic', 'openai', 'openai_responses']).optional(),
+  protocol: ProtocolSchema.optional(),
   adaptiveThinking: z.boolean().optional(),
   supportEfforts: z.array(z.string()).optional(),
   defaultEffort: z.string().optional(),
@@ -127,37 +116,16 @@ export type ThinkingConfig = z.infer<typeof ThinkingConfigSchema>;
 
 export const PermissionModeSchema = z.enum(['yolo', 'manual', 'auto']);
 
-export const PermissionRuleDecisionSchema = z.enum(['allow', 'deny', 'ask']);
-export const PermissionRuleScopeSchema = z.enum([
-  'turn-override',
-  'session-runtime',
-  'project',
-  'user',
-]);
-
-export const PermissionRuleSchema = z.object({
-  decision: PermissionRuleDecisionSchema,
-  scope: PermissionRuleScopeSchema.default('user'),
-  pattern: z.string().min(1).refine(isValidPermissionPattern, {
-    message: 'Invalid permission rule pattern',
-  }),
-  reason: z.string().optional(),
-});
-
-export const PermissionConfigSchema = z.object({
-  rules: z.array(PermissionRuleSchema).optional(),
-});
+export {
+  PermissionConfigSchema,
+  PermissionRuleDecisionSchema,
+  PermissionRuleScopeSchema,
+  PermissionRuleSchema,
+};
 
 export type PermissionConfig = z.infer<typeof PermissionConfigSchema>;
 
-export const LoopControlSchema = z.object({
-  maxStepsPerTurn: z.number().int().min(0).optional(),
-  maxRetriesPerStep: z.number().int().min(0).optional(),
-  maxRalphIterations: z.number().int().min(-1).optional(),
-  reservedContextSize: z.number().int().min(0).optional(),
-  compactionTriggerRatio: z.number().min(0.5).max(0.99).optional(),
-  compactionMaxAttempts: z.number().int().min(1).optional(),
-});
+export { LoopControlSchema };
 
 export type LoopControl = z.infer<typeof LoopControlSchema>;
 
@@ -218,14 +186,7 @@ export const EnvironmentsConfigSchema = EnvironmentsSectionSchema;
 
 export type EnvironmentsConfig = z.infer<typeof EnvironmentsConfigSchema>;
 
-export const HookDefSchema = z
-  .object({
-    event: z.enum(HOOK_EVENT_TYPES),
-    matcher: z.string().optional(),
-    command: z.string().min(1),
-    timeout: z.number().int().min(1).max(600).optional(),
-  })
-  .strict();
+export { HookDefSchema };
 
 export type HookDefConfig = z.infer<typeof HookDefSchema>;
 
@@ -337,6 +298,7 @@ export const KimiConfigSchema = z.object({
   environments: EnvironmentsConfigSchema.optional(),
   telemetry: z.boolean().optional(),
   disableFeedbackSurvey: z.boolean().optional(),
+  updateChannel: z.enum(['latest', 'canary', 'stable']).optional(),
   raw: z.record(z.string(), z.unknown()).optional(),
 });
 
@@ -385,6 +347,7 @@ export const KimiConfigPatchSchema = z
     environments: EnvironmentsConfigSchema.optional(),
     telemetry: z.boolean().optional(),
     disableFeedbackSurvey: z.boolean().optional(),
+    updateChannel: z.enum(['latest', 'canary', 'stable']).optional(),
   })
   .strict();
 
@@ -421,13 +384,4 @@ function missingModelContextSizeMessage(error: unknown): string | undefined {
     }
   }
   return undefined;
-}
-
-function isValidPermissionPattern(pattern: string): boolean {
-  try {
-    parsePattern(pattern);
-    return true;
-  } catch {
-    return false;
-  }
 }

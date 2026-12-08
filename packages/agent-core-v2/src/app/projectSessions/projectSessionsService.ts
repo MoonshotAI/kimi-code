@@ -45,6 +45,7 @@ export class ProjectSessionsService implements IProjectSessions {
         includeArchived: query.includeArchived,
         before,
         limit: query.limit === undefined ? undefined : WORKDIR_SCAN_PAGE_SIZE,
+        visibility: query.visibility,
       });
       for (const summary of page.items) {
         if (!isWorkDirKey(summary.workspaceId) || !ranIn(summary, dir)) continue;
@@ -65,6 +66,7 @@ export class ProjectSessionsService implements IProjectSessions {
       includeArchived: query.includeArchived,
       limit: query.limit,
       before: query.before,
+      visibility: query.visibility,
     });
   }
 

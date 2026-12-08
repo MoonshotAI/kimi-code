@@ -151,7 +151,6 @@ describe('Session.prompt events', () => {
       );
     } finally {
       await harness.close();
-      vi.unstubAllEnvs();
     }
   });
 
@@ -712,6 +711,37 @@ describe('Session.prompt events', () => {
     }
   });
 
+  it('starts the history again after clearContext and keeps the cleared history across turns and a resume', async () => {
+    const homeDir = await makeTempDir();
+    const workDir = await makeTempDir();
+    const harness = createKimiHarness({ identity: TEST_IDENTITY, homeDir });
+    try {
+      await configureFakeProvider(harness);
+      const session = await harness.createSession({ id: 'ses_clear_context', workDir });
+      await runPrompt(session, 'first question', 'first answer');
+      await runPrompt(session, 'second question', 'second answer');
+      await session.clearContext();
+      model.expectCacheBreak('the user cleared the context, so the history starts again', { at: 'history' });
+      await runPrompt(session, 'question after clearing', 'answer after clearing');
+      await runPrompt(session, 'next question', 'next answer');
+      await session.close();
+
+      const resumed = await harness.resumeSession({ id: session.id });
+      await runPrompt(resumed, 'question after resuming', 'answer after resuming');
+
+      const requests = model.requests();
+      const afterClear = requests.find((request) => userMentions(request, 'question after clearing'));
+      const afterResume = requests.find((request) => userMentions(request, 'question after resuming'));
+      expect(afterClear).toBeDefined();
+      expect(userMentions(afterClear!, 'first question')).toBe(false);
+      expect(afterResume).toBeDefined();
+      expect(userMentions(afterResume!, 'next question')).toBe(true);
+      expect(userMentions(afterResume!, 'second question')).toBe(false);
+    } finally {
+      await harness.close();
+    }
+  });
+
   it('persists completed turns and the active prompt when forking a running source across resume', async () => {
     const homeDir = await makeTempDir();
     const workDir = await makeTempDir();
@@ -1024,6 +1054,43 @@ describe('Session.prompt events', () => {
         'user:fork question',
         'assistant:fork answer',
       ]);
+    } finally {
+      firstReply.release();
+      await harness.close();
+    }
+  });
+
+  it('cancels only the prompt a cancel names while another turn keeps running', async () => {
+    const homeDir = await makeTempDir();
+    const workDir = await makeTempDir();
+    const harness = createKimiHarness({ identity: TEST_IDENTITY, homeDir });
+    const firstReply = model.hold('first-reply');
+
+    try {
+      await configureFakeProvider(harness);
+      const session = await harness.createSession({ id: 'ses_cancel_named_prompt', workDir });
+      replies().script(held('first-reply', say('first answer')));
+      const started = waitForEvent(session, (event) => event.type === 'turn.started');
+      await session.prompt('first question');
+      await started;
+      const queued = waitForEvent(session, (event) => event.type === 'prompt.queued');
+      await session.prompt('queued question', { promptId: 'queued-prompt' });
+      await queued;
+
+      const aborted = waitForEvent(
+        session,
+        (event) => event.type === 'prompt.aborted' && event.promptId === 'queued-prompt',
+      );
+      await session.cancel({ promptId: 'queued-prompt' });
+      await aborted;
+      await expect(session.cancel({ promptId: 'queued-prompt' })).rejects.toMatchObject({
+        code: 'prompt.not_found',
+      });
+      const ended = waitForEvent(session, (event) => event.type === 'turn.ended');
+      firstReply.release();
+
+      await expect(ended).resolves.toMatchObject({ reason: 'completed' });
+      expect(model.requests().map((request) => request.firstUserText)).toEqual(['first question']);
     } finally {
       firstReply.release();
       await harness.close();

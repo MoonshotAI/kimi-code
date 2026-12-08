@@ -5,6 +5,7 @@ import type { BindAgentInput } from '#/agent/profile/profile';
 import type { McpServerConfig } from '#/mcpCore/config-schema';
 import type { SessionClientIdentity } from '#/session/clientIdentity/sessionClientIdentity';
 import type { SessionMeta } from '#/session/sessionMetadata/sessionMetadata';
+import type { ClientKind } from '#/app/clientKind/clientKind';
 
 export type SessionCreateSource = 'startup' | 'resume' | 'reclaimed' | 'fork';
 
@@ -21,6 +22,7 @@ export interface CreateSessionOptions {
   readonly mcpServers?: Readonly<Record<string, McpServerConfig>>;
   readonly disabledMcpSources?: readonly string[];
   readonly clientIdentity?: SessionClientIdentity;
+  readonly clientKind?: ClientKind;
   readonly prepare?: (session: ISessionScopeHandle) => Promise<void>;
 }
 
@@ -30,6 +32,7 @@ export interface ForkSessionOptions {
   readonly title?: string;
   readonly metadata?: Record<string, unknown>;
   readonly turnIndex?: number;
+  readonly clientKind?: ClientKind;
 }
 
 export interface ResumeSessionOptions {
@@ -49,6 +52,7 @@ export interface CreateChildSessionOptions {
   readonly newSessionId?: string;
   readonly title?: string;
   readonly metadata?: Record<string, unknown>;
+  readonly clientKind?: ClientKind;
 }
 
 export interface SessionCreatedEvent {

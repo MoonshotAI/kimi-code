@@ -26,6 +26,8 @@ import {
 import { FakeEnvironment } from '@moonshot-ai/agent-core-v2/environment/fakeEnvironment';
 import { HostFileSystem } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostFsService';
 import { HostProcessService } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostProcessService';
+import { removeDirectory, slashPathOf } from '@moonshot-ai/testkit/fixtures';
+import { holdTimeout } from '@moonshot-ai/testkit/vitest/timers';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Session } from '../src/protocol/session';
@@ -188,6 +190,9 @@ const workspaceStub: IProjectService = {
   setPrimary: async () => {
     throw new Error('not used in these tests');
   },
+  addVisibleClients: async () => {
+    throw new Error('not used in these tests');
+  },
   readProjectConfigDirs: async () => [],
   delete: async () => {},
 };
@@ -274,7 +279,7 @@ describe('server /api/v1/sessions list', () => {
     }
     if (home !== undefined) {
       await new Promise((resolve) => setTimeout(resolve, 25));
-      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 } as never);
+      await removeDirectory(home);
       home = undefined;
     }
   });
@@ -401,7 +406,7 @@ describe('server /api/v1/sessions list', () => {
 
     const page = await getData();
     const item = page.items.find((entry) => entry.id === id) as Session | undefined;
-    expect(item?.cwd).toBe(home);
+    expect(item?.cwd).toBe(slashPathOf(home as string));
 
     await rm(join(home as string, 'config.toml'), { force: true });
     await (server as RunningServer).close();
@@ -831,7 +836,16 @@ describe('server /api/v1/sessions list', () => {
     );
     try {
       for (let attempt = 0; attempt < 2; attempt += 1) {
-        const page = await getData('?include=git');
+        const lookupDeadline = holdTimeout(3_000);
+        const pending = getData('?include=git');
+        expect(
+          await Promise.race([
+            lookupDeadline.scheduled.then(() => 'deadline scheduled' as const),
+            pending.then(() => 'answered' as const),
+          ]),
+        ).toBe('deadline scheduled');
+        lookupDeadline.fire();
+        const page = await pending;
         expect(
           (page.items.find((item) => item.id === 'remote-stalled') as Session | undefined)?.git,
         ).toEqual({});
@@ -1119,7 +1133,7 @@ describe('server /api/v1/sessions batch archive/restore', () => {
     }
     if (home !== undefined) {
       await new Promise((resolve) => setTimeout(resolve, 25));
-      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 } as never);
+      await removeDirectory(home);
       home = undefined;
     }
   });

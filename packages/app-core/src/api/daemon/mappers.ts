@@ -58,7 +58,7 @@ import type {
   WireCapabilityInstallProgress,
   WireCapabilityStatus,
   WireCatalogProvider,
-  WireAgentStateFrame,
+  WireAgentState,
   WireMcpAuthBeginResult,
   WireMcpAuthStatus,
   WireMcpServerLocator,
@@ -149,6 +149,8 @@ export function toAppSession(wire: WireSession): AppSession {
     pullRequest: wire.git === undefined ? undefined : (wire.git.pull_request ?? null),
     deviceId: wire.device_id,
     ...(wire.worktree === undefined ? {} : { worktree: toAppSessionWorktree(wire.worktree) }),
+    clientKind: wire.client_kind,
+    visibility: wire.visibility,
   };
 }
 
@@ -290,6 +292,9 @@ export function toWorkspaceGitBranches(wire: WireWorkspaceGitBranches): Workspac
       remote: branch.remote,
       remoteSource: branch.remote_source,
     })),
+    ...(wire.worktree_unavailable_reason === undefined
+      ? {}
+      : { worktreeUnavailableReason: wire.worktree_unavailable_reason }),
   };
 }
 
@@ -359,6 +364,8 @@ export function toAppWorkspace(wire: WireWorkspace): AppWorkspace {
     additionalDirs: wire.additional_dirs,
     lastOpenedAt: wire.last_opened_at,
     sessionCount: wire.session_count,
+    clientKind: wire.client_kind,
+    visibility: wire.visibility,
     ...(wire.device_id === undefined ? {} : { deviceId: wire.device_id }),
   };
 }
@@ -644,16 +651,17 @@ export function toWireSessionRatingReport(report: AppSessionRatingReport): WireS
     : { op: report.op, appearance_id: report.appearanceId };
 }
 
-export function toAppAgentState(frame: WireAgentStateFrame): AppAgentState {
+export function toAppAgentState(state: WireAgentState): AppAgentState {
   return {
-    status: frame.status,
-    compacting: frame.compacting,
-    model: frame.model,
-    thinking: frame.thinking,
-    permissionMode: frame.permission_mode,
-    planMode: frame.plan_mode,
-    swarmMode: frame.swarm_mode,
-    towerMode: frame.tower_mode,
+    status: state.status,
+    compacting: state.compacting,
+    model: state.model,
+    thinking: state.thinking,
+    permissionMode: state.permission_mode,
+    planMode: state.plan_mode,
+    swarmMode: state.swarm_mode,
+    towerMode: state.tower_mode,
+    profileRevision: state.profile_revision,
   };
 }
 
@@ -1050,6 +1058,7 @@ export function toAppConfig(wire: WireConfig): AppConfig {
     experimental: wire.experimental,
     telemetry: wire.telemetry,
     disableFeedbackSurvey: wire.disable_feedback_survey,
+    updateChannel: wire.update_channel,
     raw: wire.raw,
     warnings: wire.warnings,
   };

@@ -167,7 +167,6 @@ export { useFileStaleness, type FileStalenessTracker } from './composables/useFi
 export { useFileTreePosition, type FileTreePosition } from './composables/useFileTreePosition';
 export {
   useSessionDrag,
-  usePinnedDropTarget,
   usePinnedListDrag,
   usePinnedReturnTarget,
   useWorkspaceReorder,

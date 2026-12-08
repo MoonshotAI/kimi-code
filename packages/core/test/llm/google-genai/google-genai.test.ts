@@ -1,3 +1,4 @@
+import { acceptanceProblems } from '@moonshot-ai/testkit/model';
 import { describe } from 'vitest';
 
 import { googleGenAIProtocol } from '#/llm/builtin/protocol/google-genai/index';
@@ -12,7 +13,11 @@ import { googleGenAIEncodeFixtures } from './fixtures/encode';
 import { googleGenAITransportFixtures } from './fixtures/transport';
 
 describe('Google GenAI encode fixtures', () => {
-  runEncodeFixtures(googleGenAIProtocol, googleGenAIEncodeFixtures);
+  runEncodeFixtures(googleGenAIProtocol, googleGenAIEncodeFixtures, (request) => acceptanceProblems('google', {
+    contents: request.params.contents,
+    tools: request.params.config?.tools,
+    systemInstruction: request.params.config?.systemInstruction,
+  }));
 });
 
 describe('Google GenAI decode fixtures', () => {

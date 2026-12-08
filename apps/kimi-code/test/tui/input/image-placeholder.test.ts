@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { describe, it, expect, vi } from 'vitest';
 
-import { parseDaemonFileUrl, type PromptPart, type Session } from '@moonshot-ai/kimi-code-sdk';
+import { parseDaemonFileUrl, type PromptPart, type Session } from '@moonshot-ai/kimi-code-sdk/lite';
 
 import { KIMI_CODE_HOME_ENV } from '#/constant/app';
 import { ImageAttachmentStore } from '#/tui/utils/image-attachment-store';
@@ -34,12 +34,9 @@ function storeWith(
 
 function setupTempCache(): { cleanup: () => void } {
   const home = mkdtempSync(join(tmpdir(), 'kimi-home-'));
-  const prev = process.env[KIMI_CODE_HOME_ENV];
-  process.env[KIMI_CODE_HOME_ENV] = home;
+  vi.stubEnv(KIMI_CODE_HOME_ENV, home);
   return {
     cleanup: () => {
-      if (prev === undefined) delete process.env[KIMI_CODE_HOME_ENV];
-      else process.env[KIMI_CODE_HOME_ENV] = prev;
       rmSync(home, { recursive: true, force: true });
     },
   };
@@ -495,6 +492,7 @@ describe('resolveOriginalCaptions', () => {
       if (caption?.type !== 'text') throw new Error('expected caption text part');
       expect(caption.text).toContain('Image compressed');
       expect(caption.text).toContain(att.original!.path!);
+      expect(caption.text).not.toContain('ReadMediaFile');
       expect(resolved[1]).toEqual({
         type: 'image_url',
         imageUrl: { url: 'kimi-file://file-2' },
@@ -735,8 +733,7 @@ describe('rewriteMediaPlaceholders', () => {
       expect(r.hasMedia).toBe(true);
       expect(r.imageAttachmentIds).toEqual([1]);
       expect(r.text).not.toMatch(/[<>&"]/);
-      const m =
-        /^look at Attached image file: (\S+) \(open it with ReadMediaFile\)$/.exec(r.text);
+      const m = /^look at Attached image file: (.+)$/.exec(r.text);
       if (!m) throw new Error(`no plain reference found in: ${r.text}`);
       expect(m[1]!.startsWith(getCacheDir())).toBe(true);
       expect(new Uint8Array(readFileSync(m[1]!))).toEqual(bytes);
@@ -757,7 +754,7 @@ describe('rewriteMediaPlaceholders', () => {
       expect(r.hasMedia).toBe(true);
       expect(r.videoAttachmentIds).toEqual([1]);
       expect(r.text).not.toMatch(/[<>&"]/);
-      const m = /^Attached video file: (\S+) \(open it with ReadMediaFile\)$/.exec(r.text);
+      const m = /^Attached video file: (.+)$/.exec(r.text);
       if (!m) throw new Error(`no plain reference found in: ${r.text}`);
       expect(readFileSync(m[1]!, 'utf8')).toBe('video-bytes');
     } finally {
@@ -770,13 +767,13 @@ describe('rewriteMediaPlaceholders', () => {
     const { cleanup } = setupTempCache();
     const srcDir = makeTempDir();
     try {
-      const srcVideo = join(srcDir, 'clip<1>&.mov');
+      const srcVideo = join(srcDir, 'clip.mov');
       writeFileSync(srcVideo, 'video-bytes');
       const store = new ImageAttachmentStore();
-      const att = store.addVideo('video/quicktime', srcVideo);
+      const att = store.addVideo('video/quicktime', srcVideo, 'clip<1>&.mov');
       const r = rewriteMediaPlaceholders(att.placeholder, store, 'plain');
       expect(r.text).not.toMatch(/[<>&"]/);
-      const m = /^Attached video file: (\S+) \(open it with ReadMediaFile\)$/.exec(r.text);
+      const m = /^Attached video file: (.+)$/.exec(r.text);
       if (!m) throw new Error(`no plain reference found in: ${r.text}`);
       expect(readFileSync(m[1]!, 'utf8')).toBe('video-bytes');
     } finally {

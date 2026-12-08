@@ -1,5 +1,5 @@
 import { computed, nextTick, ref } from 'vue';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   createJumpListReporter,
@@ -76,10 +76,6 @@ describe('createLaunchActionRouter', () => {
 });
 
 describe('useJumpList', () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
   function client(initialized: boolean, roots: string[]) {
     return {
       workspacesView: computed(() =>

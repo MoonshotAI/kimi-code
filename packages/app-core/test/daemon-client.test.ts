@@ -66,27 +66,23 @@ it('submits feedback and attachments without tracing text or local filenames', a
     .mockResolvedValueOnce(envelope({ upload_id: 10 }));
   vi.stubGlobal('fetch', request);
   const firstTrace = tracedRequests.length;
-  try {
-    const api = createApi();
-    await expect(api.createFeedback({ kind: 'global', source: 'command', category: 'bug', content: 'Private description' })).resolves.toEqual({ feedback_id: 42 });
-    await expect(api.updateFeedback(42, { kind: 'details', reasons: ['other'], content: 'Private details' })).resolves.toEqual({ feedback_id: 42 });
-    await expect(api.uploadFeedbackAttachment(42, { kind: 'media', file: new Blob(['file']), fileName: 'private.png' })).resolves.toEqual({ upload_id: 9 });
+  const api = createApi();
+  await expect(api.createFeedback({ kind: 'global', source: 'command', category: 'bug', content: 'Private description' })).resolves.toEqual({ feedback_id: 42 });
+  await expect(api.updateFeedback(42, { kind: 'details', reasons: ['other'], content: 'Private details' })).resolves.toEqual({ feedback_id: 42 });
+  await expect(api.uploadFeedbackAttachment(42, { kind: 'media', file: new Blob(['file']), fileName: 'private.png' })).resolves.toEqual({ upload_id: 9 });
 
-    await expect(api.uploadFeedbackSession(42, 'example-session')).resolves.toEqual({ upload_id: 10 });
+  await expect(api.uploadFeedbackSession(42, 'example-session')).resolves.toEqual({ upload_id: 10 });
 
-    expect(request.mock.calls.map(([url, options]) => [url, options.method])).toEqual([
-      ['http://daemon.test/api/v1/feedback', 'POST'],
-      ['http://daemon.test/api/v1/feedback/42', 'PATCH'],
-      ['http://daemon.test/api/v1/feedback/42/attachments?kind=media', 'POST'],
-      ['http://daemon.test/api/v1/feedback/42/attachments/session', 'POST'],
-    ]);
-    expect(JSON.parse(request.mock.calls[0]?.[1].body).content).toBe('Private description');
-    expect(request.mock.calls[2]?.[1].body.get('file').name).toBe('private.png');
-    expect(request.mock.calls.map(([, options]) => options.redirect)).toEqual(['error', 'error', 'error', 'error']);
-    expect(tracedRequests.slice(firstTrace).map((entry) => entry.body)).toEqual([undefined, undefined, undefined, undefined]);
-  } finally {
-    vi.unstubAllGlobals();
-  }
+  expect(request.mock.calls.map(([url, options]) => [url, options.method])).toEqual([
+    ['http://daemon.test/api/v1/feedback', 'POST'],
+    ['http://daemon.test/api/v1/feedback/42', 'PATCH'],
+    ['http://daemon.test/api/v1/feedback/42/attachments?kind=media', 'POST'],
+    ['http://daemon.test/api/v1/feedback/42/attachments/session', 'POST'],
+  ]);
+  expect(JSON.parse(request.mock.calls[0]?.[1].body).content).toBe('Private description');
+  expect(request.mock.calls[2]?.[1].body.get('file').name).toBe('private.png');
+  expect(request.mock.calls.map(([, options]) => options.redirect)).toEqual(['error', 'error', 'error', 'error']);
+  expect(tracedRequests.slice(firstTrace).map((entry) => entry.body)).toEqual([undefined, undefined, undefined, undefined]);
 });
 
 it('keeps feedback content out of tracing when the server returns an invalid response', async () => {
@@ -97,16 +93,12 @@ it('keeps feedback content out of tracing when the server returns an invalid res
   vi.stubGlobal('fetch', vi.fn()
     .mockResolvedValueOnce(new Response(content))
     .mockResolvedValueOnce(new Response(JSON.stringify({ code: 40001, msg: content, details: content }))));
-  try {
-    await expect(api.createFeedback({ kind: 'global', source: 'sidebar', category: 'bug', content })).rejects.toBeInstanceOf(DaemonNetworkError);
-    const [failure] = restFailure.mock.calls[0]!;
-    expect(failure.bodyPreview).toBeUndefined();
-    expect(String(failure.error)).not.toContain(content);
-    await expect(api.uploadFeedbackAttachment(7, { kind: 'media', file: new Blob([content]), fileName: 'example.png' })).rejects.toBeInstanceOf(DaemonApiError);
-    expect(JSON.stringify(restResponse.mock.calls)).not.toContain(content);
-  } finally {
-    vi.unstubAllGlobals();
-  }
+  await expect(api.createFeedback({ kind: 'global', source: 'sidebar', category: 'bug', content })).rejects.toBeInstanceOf(DaemonNetworkError);
+  const [failure] = restFailure.mock.calls[0]!;
+  expect(failure.bodyPreview).toBeUndefined();
+  expect(String(failure.error)).not.toContain(content);
+  await expect(api.uploadFeedbackAttachment(7, { kind: 'media', file: new Blob([content]), fileName: 'example.png' })).rejects.toBeInstanceOf(DaemonApiError);
+  expect(JSON.stringify(restResponse.mock.calls)).not.toContain(content);
 });
 
 it('opens daemon authentication only for server credentials and not Kimi login errors', async () => {
@@ -114,15 +106,11 @@ it('opens daemon authentication only for server credentials and not Kimi login e
   vi.stubGlobal('fetch', vi.fn(async (_url, init) => new Response(JSON.stringify({
     code: Number(JSON.parse(init.body).content), msg: 'Authentication required', data: null,
   }), { status: 401 })));
-  try {
-    const api = new DaemonKimiWebApi({ origin: 'http://daemon.test', credentialStore: { markAuthRequired, getToken: () => undefined } });
-    for (const code of [40111, 40112, 40101]) {
-      await expect(api.createFeedback({ kind: 'global', source: 'sidebar', category: 'other', content: String(code) })).rejects.toMatchObject({ code });
-    }
-    expect(markAuthRequired).toHaveBeenCalledOnce();
-  } finally {
-    vi.unstubAllGlobals();
+  const api = new DaemonKimiWebApi({ origin: 'http://daemon.test', credentialStore: { markAuthRequired, getToken: () => undefined } });
+  for (const code of [40111, 40112, 40101]) {
+    await expect(api.createFeedback({ kind: 'global', source: 'sidebar', category: 'other', content: String(code) })).rejects.toMatchObject({ code });
   }
+  expect(markAuthRequired).toHaveBeenCalledOnce();
 });
 
 it('reads system stats as a background request and maps GPU fields', async () => {
@@ -151,10 +139,6 @@ it('reads system stats as a background request and maps GPU fields', async () =>
 describe('DaemonKimiWebApi lists across devices', () => {
   beforeEach(() => {
     vi.stubGlobal('fetch', vi.fn());
-  });
-
-  afterEach(() => {
-    vi.unstubAllGlobals();
   });
 
   function deviceAwareApi(includeDevices: boolean): DaemonKimiWebApi {
@@ -268,10 +252,6 @@ describe('DaemonKimiWebApi.sessionRating', () => {
     vi.stubGlobal('fetch', vi.fn());
   });
 
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
   it.each(['session', 'long_context'] as const)('evaluates a transcript turn for %s', async (survey) => {
     vi.mocked(fetch).mockResolvedValue(envelope({ appearance: { id: 'appearance-1', survey } }));
 
@@ -317,13 +297,68 @@ describe('DaemonKimiWebApi.sessionRating', () => {
   });
 });
 
-describe('DaemonKimiWebApi.remoteControl', () => {
+describe('DaemonKimiWebApi.updateSession', () => {
+  const wireSession = {
+    id: 'session-1',
+    title: 'Task',
+    created_at: '2026-11-18T00:00:00.000Z',
+    updated_at: '2026-11-18T00:00:00.000Z',
+    activity: 'idle',
+    archived: false,
+  };
+
   beforeEach(() => {
     vi.stubGlobal('fetch', vi.fn());
   });
 
-  afterEach(() => {
-    vi.unstubAllGlobals();
+  it('returns the agent state the profile response carries, with its profile revision', async () => {
+    vi.mocked(fetch).mockResolvedValue(envelope({
+      session: wireSession,
+      agent: {
+        status: 'idle',
+        compacting: false,
+        model: 'second',
+        thinking: 'high',
+        permission_mode: 'manual',
+        plan_mode: false,
+        swarm_mode: false,
+        tower_mode: false,
+        profile_revision: 1_700_000_000_000,
+      },
+    }));
+
+    const updated = await createApi().updateSession('session/1', { model: 'second' });
+
+    expect(vi.mocked(fetch).mock.calls.map(([url, init]) => [url, init?.method, init?.body])).toEqual([
+      ['http://daemon.test/api/v1/sessions/session%2F1/profile', 'POST', JSON.stringify({ agent_config: { model: 'second' } })],
+    ]);
+    expect(updated.session.id).toBe('session-1');
+    expect(updated.agent).toEqual({
+      status: 'idle',
+      compacting: false,
+      model: 'second',
+      thinking: 'high',
+      permissionMode: 'manual',
+      planMode: false,
+      swarmMode: false,
+      towerMode: false,
+      profileRevision: 1_700_000_000_000,
+    });
+  });
+
+  it('returns no agent state when the server answers with the session only', async () => {
+    vi.mocked(fetch).mockResolvedValue(envelope({ session: wireSession }));
+
+    const updated = await createApi().updateSession('session-1', { title: 'Renamed' });
+
+    expect(updated.session.id).toBe('session-1');
+    expect(updated.agent).toBeUndefined();
+  });
+});
+
+describe('DaemonKimiWebApi.remoteControl', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn());
   });
 
   it('uses the local daemon routes for status, toggle, and device management', async () => {
@@ -382,10 +417,6 @@ describe('DaemonKimiWebApi.workspaceTrust', () => {
     vi.stubGlobal('fetch', vi.fn());
   });
 
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
   it('reads and writes workspace trust via the workspace routes', async () => {
     vi.mocked(fetch).mockImplementation(async () => envelope({ trusted: true }));
     const api = createApi();
@@ -403,10 +434,6 @@ describe('DaemonKimiWebApi.workspaceTrust', () => {
 describe('DaemonKimiWebApi device management', () => {
   beforeEach(() => {
     vi.stubGlobal('fetch', vi.fn());
-  });
-
-  afterEach(() => {
-    vi.unstubAllGlobals();
   });
 
   it('lists devices with their connection status', async () => {
@@ -552,7 +579,6 @@ describe('DaemonKimiWebApi device management', () => {
 
 describe('DaemonKimiWebApi.activateSkill', () => {
   beforeEach(() => { vi.stubGlobal('location', { search: '' }); vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => envelope({ activated: true, skill_name: 'example-skill' }))); });
-  afterEach(() => { vi.unstubAllGlobals(); });
 
   it('keeps ordered multimodal context and client metadata separate from skill arguments', async () => {
     const metadata = { display_text: 'Save button', kimi_code_composer: { version: 1 } };
@@ -591,7 +617,6 @@ describe('DaemonKimiWebApi.exportSession', () => {
 
   afterEach(() => {
     tracedRequests.length = 0;
-    vi.unstubAllGlobals();
   });
 
   it('posts the Web log to the encoded session export endpoint and returns the ZIP', async () => {
@@ -741,7 +766,6 @@ describe('DaemonKimiWebApi.generateSessionTitle', () => {
 
   afterEach(() => {
     tracedRequests.length = 0;
-    vi.unstubAllGlobals();
   });
 
   it('posts to the title/generate endpoint and returns the generated title', async () => {
@@ -833,7 +857,6 @@ describe('DaemonKimiWebApi.listSkills', () => {
 
   afterEach(() => {
     tracedRequests.length = 0;
-    vi.unstubAllGlobals();
   });
 
   const WIRE_SKILLS = {
@@ -889,10 +912,6 @@ describe('DaemonKimiWebApi.listSkills', () => {
 describe('DaemonKimiWebApi request timeout budgets', () => {
   beforeEach(() => {
     vi.stubGlobal('fetch', vi.fn());
-  });
-
-  afterEach(() => {
-    vi.unstubAllGlobals();
   });
 
   const timeoutRejection = () =>
@@ -999,10 +1018,6 @@ describe('DaemonKimiWebApi.getAgentTurns', () => {
     vi.stubGlobal('fetch', vi.fn());
   });
 
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
   it('pages older turns by before_ordinal and page_size', async () => {
     vi.mocked(fetch).mockResolvedValue(envelope({ turns: [], has_more: true }));
 
@@ -1021,7 +1036,6 @@ describe('DaemonKimiWebApi.connectEvents', () => {
   afterEach(() => {
     connection?.close();
     connection = undefined;
-    vi.unstubAllGlobals();
   });
 
   it('projects list-level work facts from the global session event', () => {
@@ -1138,10 +1152,6 @@ describe('DaemonKimiWebApi.startOAuthLogin', () => {
     tracedRequests.length = 0;
   });
 
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
   const PENDING_FLOW = {
     flow_id: 'oauth_1',
     provider: 'kimi-code',
@@ -1233,10 +1243,6 @@ describe('DaemonKimiWebApi host files', () => {
     vi.stubGlobal('fetch', vi.fn());
   });
 
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
   it('rejects an HTTP 200 error envelope instead of reading it as file content', async () => {
     let responseRequestId = '';
     vi.mocked(fetch).mockImplementation((_url, init) => {
@@ -1278,10 +1284,6 @@ describe('DaemonKimiWebApi host files', () => {
 describe('DaemonKimiWebApi session media', () => {
   beforeEach(() => {
     vi.stubGlobal('fetch', vi.fn());
-  });
-
-  afterEach(() => {
-    vi.unstubAllGlobals();
   });
 
   it('builds the session-scoped media URL', () => {
@@ -1360,7 +1362,6 @@ describe('DaemonKimiWebApi.suggestFiles abort signal', () => {
 
   afterEach(() => {
     tracedRequests.length = 0;
-    vi.unstubAllGlobals();
   });
 
   it('forwards the caller signal into the fetch request (combined with the timeout)', async () => {
@@ -1532,7 +1533,6 @@ describe('DaemonKimiWebApi background admission', () => {
 
   afterEach(() => {
     tracedRequests.length = 0;
-    vi.unstubAllGlobals();
   });
 
   it('does not block conversation pages or user controls behind two background requests', async () => {
@@ -1695,10 +1695,6 @@ describe('DaemonKimiWebApi background admission', () => {
 describe('DaemonKimiWebApi.mkdirFs', () => {
   beforeEach(() => {
     vi.stubGlobal('fetch', vi.fn());
-  });
-
-  afterEach(() => {
-    vi.unstubAllGlobals();
   });
 
   it('posts the target path to /fs:mkdir and returns the created path', async () => {

@@ -38,6 +38,8 @@ export interface StdioMcpClientOptions {
 
 const STDERR_BUFFER_CAPACITY = 4 * 1024;
 const STDIO_TERMINATION_GRACE_MS = 5_000;
+const STDIO_SELF_EXIT_GRACE_MS = 1_000;
+const PROCESS_GROUP_POLL_MS = 50;
 
 export class StdioMcpClient extends McpToolListChangeSource implements MCPClient {
   protected readonly client: Client;
@@ -94,6 +96,7 @@ export class StdioMcpClient extends McpToolListChangeSource implements MCPClient
     if (this.closed) return;
     this.closed = true;
     await this.closeStartedClient();
+    await this.transport.close();
   }
 
   onSessionEvidence(listener: SessionEvidenceListener): void {
@@ -174,6 +177,7 @@ class EnvironmentStdioTransport implements Transport {
   private tracked: { dispose(): void | Promise<void> } | undefined;
   private started = false;
   private closed = false;
+  private termination: Promise<void> = Promise.resolve();
   private exitErrorPromise: Promise<Error | undefined> | undefined;
 
   constructor(
@@ -223,7 +227,7 @@ class EnvironmentStdioTransport implements Transport {
           : (this.config.env ?? {});
       const spawned = await lease.environment.process!.spawn(this.config.command, this.config.args, { cwd, env });
       if (this.closed) {
-        await terminate(spawned);
+        await terminate(spawned, 0);
         throw new Error('Environment stdio transport is closed');
       }
       const process = lease.track(spawned, this.options.sessionId);
@@ -287,11 +291,14 @@ class EnvironmentStdioTransport implements Transport {
   }
 
   async close(): Promise<void> {
-    if (this.closed) return;
+    if (this.closed) return this.termination;
     this.closed = true;
     const process = this.process;
     this.process = undefined;
-    if (process !== undefined) await terminate(process);
+    if (process !== undefined) {
+      this.termination = terminate(process, 0);
+      await this.termination;
+    }
     this.readBuffer.clear();
     const tracked = this.tracked;
     this.tracked = undefined;
@@ -320,41 +327,58 @@ class EnvironmentStdioTransport implements Transport {
     this.closed = true;
     const process = this.process;
     this.process = undefined;
-    void process?.dispose();
+    if (process !== undefined) {
+      void process.dispose();
+      this.termination = terminate(process, STDIO_SELF_EXIT_GRACE_MS);
+    }
     this.readBuffer.clear();
     const tracked = this.tracked;
     this.tracked = undefined;
     void tracked?.dispose();
     const lease = this.lease;
     this.lease = undefined;
-    lease?.dispose();
+    void this.termination.then(() => lease?.dispose());
     this.onclose?.();
   }
 }
 
-async function terminate(process: IHostProcess): Promise<void> {
+async function terminate(process: IHostProcess, selfExitGraceMs: number): Promise<void> {
   try {
-    await process.kill();
-    let graceTimer: ReturnType<typeof setTimeout> | undefined;
-    const exited = await Promise.race([
-      process.wait().then(
-        () => true,
-        () => true,
-      ),
-      new Promise<false>((resolve) => {
-        graceTimer = setTimeout(() => {
-          resolve(false);
-        }, STDIO_TERMINATION_GRACE_MS);
-        graceTimer.unref?.();
-      }),
-    ]);
-    if (graceTimer !== undefined) clearTimeout(graceTimer);
-    if (!exited && process.exitCode === null) {
-      await process.kill('SIGKILL');
-      await process.wait();
+    if (!(await stopsWithin(process, selfExitGraceMs))) {
+      await process.kill();
+      if (!(await stopsWithin(process, STDIO_TERMINATION_GRACE_MS))) {
+        await process.kill('SIGKILL');
+        await stopsWithin(process, STDIO_TERMINATION_GRACE_MS);
+      }
     }
   } catch {}
   void process.dispose();
+}
+
+async function stopsWithin(process: IHostProcess, ms: number): Promise<boolean> {
+  const deadline = Date.now() + ms;
+  let graceTimer: ReturnType<typeof setTimeout> | undefined;
+  const exited = await Promise.race([
+    process.wait().then(
+      () => true,
+      () => true,
+    ),
+    new Promise<false>((resolve) => {
+      graceTimer = setTimeout(() => {
+        resolve(false);
+      }, ms);
+      graceTimer.unref?.();
+    }),
+  ]);
+  clearTimeout(graceTimer);
+  if (!exited) return false;
+  while (process.isProcessGroupAlive?.() === true) {
+    if (Date.now() >= deadline) return false;
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, PROCESS_GROUP_POLL_MS).unref?.();
+    });
+  }
+  return true;
 }
 
 class BoundedTail {

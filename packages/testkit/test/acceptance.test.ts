@@ -1,0 +1,299 @@
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { acceptanceProblems } from '#/model/acceptance/check';
+import { createFakeModel, type FakeModel, type FakeModelOptions } from '#/model/fake-model';
+import { call, reply, say, thinkSigned } from '#/model/steps';
+
+const models: FakeModel[] = [];
+
+afterEach(async () => {
+  await Promise.all(models.splice(0).map((model) => model.close()));
+});
+
+function fakeModel(options: FakeModelOptions = {}): FakeModel {
+  const model = createFakeModel(options);
+  models.push(model);
+  return model;
+}
+
+function post(model: FakeModel, path: string, body: unknown, headers: Record<string, string> = {}): Promise<Response> {
+  return model.fetch(`http://testkit.invalid${path}`, { method: 'POST', headers, body: JSON.stringify(body) });
+}
+
+const OBJECT = { type: 'object', properties: {} };
+
+function chatTool(name: string, parameters?: unknown): Record<string, unknown> {
+  return { type: 'function', function: { name, ...(parameters === undefined ? {} : { parameters }) } };
+}
+
+function kimiParameters(property: unknown, extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return { tools: [chatTool('Probe', { type: 'object', properties: { value: property }, ...extra })], messages: [{ role: 'user', content: 'hi' }] };
+}
+
+const USER = { role: 'user', content: 'hi' };
+
+const ANTHROPIC_TOOLS = [{ name: 'Bash', input_schema: OBJECT }];
+
+describe('Kimi requests', () => {
+  it.each([
+    ['a tool name that starts with a digit', { tools: [chatTool('1tool', OBJECT)], messages: [USER] }, /^tools\[0\] has the name "1tool", which Kimi rejects/],
+    ['a tool without parameters', { tools: [chatTool('Probe')], messages: [USER] }, /"Probe" has no parameters, which Kimi rejects$/],
+    ['parameters whose root is a union', { tools: [chatTool('Probe', { anyOf: [OBJECT] })], messages: [USER] }, /root is not an object schema, which Kimi rejects/],
+    ['a type array', kimiParameters({ type: ['string', 'null'] }), /parameters\.properties\.value: type is the array \["string","null"\]/],
+    ['an enum that mixes strings and numbers', kimiParameters({ enum: ['auto', 0] }), /enum \["auto",0\] mixes strings and numbers/],
+    ['an enum holding a boolean', kimiParameters({ enum: [true] }), /holds a value that is neither a string nor a number/],
+    ['an enum that contradicts its type', kimiParameters({ type: 'object', enum: ['circle'] }), /enum \["circle"\] does not match type "object"/],
+    ['a type next to anyOf', kimiParameters({ type: 'string', anyOf: [{ minLength: 1 }] }), /type "string" sits next to anyOf/],
+    ['a required name that properties does not define', kimiParameters({ type: 'string' }, { required: ['missing'] }), /required names "missing", which properties does not define/],
+    ['a dynamic tool message with content', { messages: [USER, { role: 'system', content: '', tools: [chatTool('Load', OBJECT)] }] }, /carries content next to its tool declarations/],
+    ['unloading a tool nothing declares', { messages: [USER, { role: 'system', unload_tools: ['Ghost'] }] }, /unloads tool "Ghost", which no earlier part of the request declares/],
+    ['a tool declared twice', { tools: [chatTool('Read', OBJECT)], messages: [USER, { role: 'system', tools: [chatTool('Read', OBJECT)] }] }, /declares tool "Read" while tools\[0\] still declares it/],
+    ['blank user content', { messages: [{ role: 'user', content: '  ' }] }, /^messages\[0\] \(user\) has blank content/],
+    ['an empty content array', { messages: [{ role: 'user', content: [] }] }, /^messages\[0\] \(user\) has an empty content array/],
+    ['a blank text part', { messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }, { type: 'text', text: ' ' }] }] }, /^messages\[0\] \(user\) content\[1\] is a blank text part/],
+    ['an assistant message with nothing in it', { messages: [USER, { role: 'assistant' }] }, /^messages\[1\] \(assistant\) has no content/],
+  ])('rejects %s', (_case, body, problem) => {
+    expect(acceptanceProblems('openai', body, { dialect: 'kimi' })).toEqual([expect.stringMatching(problem)]);
+  });
+
+  it('accepts what the Kimi rules allow', () => {
+    const body = {
+      tools: [
+        { type: 'builtin_function', function: { name: '$web_search' } },
+        chatTool('Composite', { allOf: [{ type: 'object', properties: { a: { type: 'integer', enum: [1, 2] } } }] }),
+        chatTool('Recursive', { type: 'object', properties: { child: { $ref: '#' } }, required: ['child'] }),
+      ],
+      messages: [
+        USER,
+        { role: 'system', tools: [chatTool('Load', OBJECT)] },
+        { role: 'assistant', content: '', tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'Load', arguments: '{}' } }] },
+        { role: 'tool', tool_call_id: 'call_1', content: 'loaded' },
+        { role: 'assistant', content: '', reasoning_content: 'Thinking it over' },
+        { role: 'system', unload_tools: ['Load'] },
+        { role: 'system', tools: [chatTool('Load', OBJECT)] },
+        { role: 'user', content: 'again' },
+      ],
+    };
+    expect(acceptanceProblems('openai', body, { dialect: 'kimi' })).toEqual([]);
+  });
+
+  it('applies the Kimi rules to a request with dynamic tool messages even without the Kimi metadata', () => {
+    expect(acceptanceProblems('openai', { messages: [USER, { role: 'system', content: 'tools', tools: [chatTool('Load', OBJECT)] }] })).toEqual([
+      expect.stringMatching(/carries content next to its tool declarations/),
+    ]);
+  });
+});
+
+describe('OpenAI chat requests', () => {
+  it.each([
+    ['a tool name with a dot', { tools: [chatTool('docs.search', OBJECT)], messages: [USER] }, /has the name "docs\.search", which OpenAI rejects/],
+    ['a tool name longer than 64 characters', { tools: [chatTool('t'.repeat(65), OBJECT)], messages: [USER] }, /which OpenAI rejects: tool names must match/],
+    ['parameters whose root is a union', { tools: [chatTool('Probe', { anyOf: [OBJECT] })], messages: [USER] }, /root is not \{ "type": "object" \}, which an OpenAI-compatible service rejects/],
+    ['an assistant message with null content and no tool calls', { messages: [USER, { role: 'assistant', content: null }] }, /has neither content nor tool_calls/],
+  ])('rejects %s', (_case, body, problem) => {
+    expect(acceptanceProblems('openai', body)).toEqual([expect.stringMatching(problem)]);
+  });
+
+  it('accepts custom tools, a tool without parameters, call-only assistants and content Kimi would reject', () => {
+    const body = {
+      tools: [chatTool('NoArgs'), { type: 'custom', custom: { name: 'code exec', format: { type: 'text' } } }],
+      messages: [
+        { role: 'user', content: '  ' },
+        { role: 'assistant', content: null, tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'NoArgs', arguments: '{}' } }] },
+        { role: 'tool', tool_call_id: 'call_1', content: '' },
+        { role: 'assistant', content: null, function_call: { name: 'NoArgs', arguments: '{}' } },
+        { role: 'function', name: 'NoArgs', content: 'done' },
+      ],
+    };
+    expect(acceptanceProblems('openai', body)).toEqual([]);
+  });
+});
+
+describe('OpenAI Responses requests', () => {
+  it.each([
+    ['an empty call_id', '', /input\[0\] \(function_call_output\) has call_id "", which OpenAI rejects: it must be 1 to 64 characters/],
+    ['a call_id longer than 64 characters', 'c'.repeat(65), /must be 1 to 64 characters/],
+  ])('rejects a function_call_output with %s', (_case, id, problem) => {
+    expect(acceptanceProblems('openai-responses', { input: [{ type: 'function_call_output', call_id: id, output: 'done' }] })).toEqual([expect.stringMatching(problem)]);
+  });
+
+  it('accepts a call_id of 64 characters', () => {
+    expect(acceptanceProblems('openai-responses', { input: [{ type: 'function_call_output', call_id: 'c'.repeat(64), output: 'done' }] })).toEqual([]);
+  });
+});
+
+describe('Anthropic requests', () => {
+  const tool = { name: 'Bash', input_schema: OBJECT };
+  const text = (value: string, cached = false) => ({ type: 'text', text: value, ...(cached ? { cache_control: { type: 'ephemeral' } } : {}) });
+
+  it.each([
+    ['a tool name with a space', { tools: [{ ...tool, name: 'run bash' }], messages: [USER] }, /has the name "run bash", which Anthropic rejects/],
+    ['an input_schema whose root is not an object', { tools: [{ ...tool, input_schema: { type: 'string' } }], messages: [USER] }, /root is not \{ "type": "object" \}, which Anthropic rejects/],
+    ['a tool_use id with a colon', { messages: [USER, { role: 'assistant', content: [{ type: 'tool_use', id: 'functions.Bash:0', name: 'Bash', input: {} }] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_1', content: 'ok' }] }] }, /has tool_use id "functions\.Bash:0", which Anthropic rejects/],
+    ['a tool_use_id with a dot', { messages: [USER, { role: 'assistant', content: [{ type: 'tool_use', id: 'call_1', name: 'Bash', input: {} }] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call.1', content: 'ok' }] }] }, /has tool_use_id "call\.1", which Anthropic rejects/],
+    ['a whitespace-only text block', { messages: [{ role: 'user', content: [text('hi'), text(' \n')] }] }, /^messages\[0\] \(user\) content\[1\] is a text block without non-whitespace text/],
+    ['five cache breakpoints', { system: [text('system', true)], tools: [{ ...tool, cache_control: { type: 'ephemeral' } }], messages: [{ role: 'user', content: [text('a', true), text('b', true), text('c', true)] }] }, /sets cache_control on 5 blocks, which Anthropic rejects: at most 4/],
+  ])('rejects %s', (_case, body, problem) => {
+    expect(acceptanceProblems('anthropic', body)).toEqual([expect.stringMatching(problem)]);
+  });
+
+  it('accepts server tools without an input_schema and four cache breakpoints next to null cache_control fields', () => {
+    const body = {
+      system: [text('system', true)],
+      tools: [{ type: 'web_search_20250305', name: 'web_search' }, { ...tool, cache_control: { type: 'ephemeral' } }],
+      messages: [{ role: 'user', content: [text('a', true), text('b', true), { ...text('c'), cache_control: null }] }],
+    };
+    expect(acceptanceProblems('anthropic', body)).toEqual([]);
+  });
+});
+
+describe('Google requests', () => {
+  it.each([
+    ['a function name with a space', { name: 'run bash' }, /has the name "run bash", which Gemini rejects/],
+    ['both parameters and parametersJsonSchema', { name: 'Bash', parameters: OBJECT, parametersJsonSchema: OBJECT }, /"Bash" sets both parameters and parametersJsonSchema, which Gemini rejects/],
+  ])('rejects a declaration with %s', (_case, declaration, problem) => {
+    expect(acceptanceProblems('google', { tools: [{ functionDeclarations: [declaration] }], contents: [] })).toEqual([expect.stringMatching(problem)]);
+  });
+
+  it('accepts dots and colons in function names and a null parameters field next to parametersJsonSchema', () => {
+    expect(acceptanceProblems('google', { tools: [{ functionDeclarations: [{ name: 'mcp:docs.search', parameters: null, parametersJsonSchema: OBJECT }] }], contents: [] })).toEqual([]);
+  });
+});
+
+describe('what the fake model returned', () => {
+  const KIMI_METADATA = { 'X-Msh-Client-Metadata': JSON.stringify({ agent_role: 'main' }) };
+
+  const rejected = { model: 'testkit-model', tools: [chatTool('docs.search', OBJECT)], messages: [USER] };
+
+  it('reports a request the real provider would reject through verify()', async () => {
+    const model = fakeModel();
+    model.script(say('ok'));
+    await post(model, '/v1/chat/completions', rejected);
+    expect(() => model.verify()).toThrow(/request #0 \(main\): tools\[0\] has the name "docs\.search", which OpenAI rejects/);
+  });
+
+  it('skips the provider checks when checkRequests is false', async () => {
+    const model = fakeModel({ checkRequests: false });
+    model.script(say('ok'));
+    await post(model, '/v1/chat/completions', rejected);
+    expect(() => model.verify()).not.toThrow();
+  });
+
+  it('returns OpenAI tool call extension fields and requires the next request to the same model to send them back', async () => {
+    const extensions = { extra_content: { google: { thought_signature: 'c2ln' } } };
+    const model = fakeModel();
+    model.script(reply(call('Bash', {}, { id: 'call_1', invalid: true, extensions })), say('done'), say('again'));
+    const first = await (await post(model, '/v1/chat/completions', { model: 'testkit-model', tools: [chatTool('Bash', OBJECT)], messages: [USER] })).json() as { choices: [{ message: { tool_calls: Record<string, unknown>[] } }] };
+    const returned = first.choices[0].message.tool_calls[0]!;
+    expect(returned).toMatchObject({ id: 'call_1', ...extensions });
+    const history = (toolCall: Record<string, unknown>) => ({
+      model: 'testkit-model',
+      tools: [chatTool('Bash', OBJECT)],
+      messages: [USER, { role: 'assistant', content: null, tool_calls: [toolCall] }, { role: 'tool', tool_call_id: 'call_1', content: 'ok' }],
+    });
+    await post(model, '/v1/chat/completions', history(returned));
+    await post(model, '/v1/chat/completions', history({ id: 'call_1', type: 'function', function: returned['function'] }));
+    expect(model.problems()).toEqual([
+      expect.stringMatching(/^request #2 \(main\): messages\[1\]\.tool_calls\[0\] "call_1" does not send back the extension fields extra_content/),
+    ]);
+  });
+
+  it('keeps what each model returned under a reused call id and stops checking an id one model returned twice', async () => {
+    const model = fakeModel();
+    const returnedBy = (name: string) => ({ model: name, tools: [chatTool('Bash', OBJECT)], messages: [USER] });
+    const replayTo = (name: string, extensions: Record<string, unknown>) => ({
+      ...returnedBy(name),
+      messages: [USER, { role: 'assistant', content: null, tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'Bash', arguments: '{}' }, ...extensions }] }, { role: 'tool', tool_call_id: 'call_1', content: 'ok' }],
+    });
+    model.script(
+      reply(call('Bash', {}, { id: 'call_1', invalid: true, extensions: { state: 'a' } })),
+      reply(call('Bash', {}, { id: 'call_1', invalid: true, extensions: { state: 'b' } })),
+      say('a again'),
+      reply(call('Bash', {}, { id: 'call_1', invalid: true, extensions: { state: 'b2' } })),
+      say('b again'),
+    );
+    await post(model, '/v1/chat/completions', returnedBy('model-a'));
+    await post(model, '/v1/chat/completions', returnedBy('model-b'));
+    await post(model, '/v1/chat/completions', replayTo('model-a', {}));
+    await post(model, '/v1/chat/completions', returnedBy('model-b'));
+    await post(model, '/v1/chat/completions', replayTo('model-b', { state: 'b' }));
+    expect(model.problems()).toEqual([
+      expect.stringMatching(/^request #2 \(main\): messages\[1\]\.tool_calls\[0\] "call_1" does not send back the extension fields state/),
+    ]);
+  });
+
+  it('requires the text of a signed Anthropic thinking block back unchanged', async () => {
+    const model = fakeModel();
+    model.script(thinkSigned('Plan it.\n', 'signature-1', say('first')), say('second'), say('third'));
+    const ask = { model: 'testkit-model', max_tokens: 10, tools: ANTHROPIC_TOOLS, messages: [USER] };
+    await post(model, '/v1/messages', ask);
+    const replay = (thinking: string) => ({
+      ...ask,
+      messages: [USER, { role: 'assistant', content: [{ type: 'thinking', thinking, signature: 'signature-1' }, { type: 'text', text: 'first' }] }, { role: 'user', content: 'next' }],
+    });
+    await post(model, '/v1/messages', replay('Plan it.\n'));
+    await post(model, '/v1/messages', replay('Plan it.'));
+    expect(model.problems()).toEqual([
+      expect.stringMatching(/^request #2 \(main\): messages\[1\] \(assistant\) content\[0\] changes the text of a thinking block the model returned/),
+    ]);
+  });
+
+  it('requires the thoughtSignature of a Google function call back', async () => {
+    const model = fakeModel();
+    model.script(reply(call('Bash', {}, { id: 'call_1', invalid: true, extras: { thought_signature_b64: 'c2ln' } })), say('done'), say('again'));
+    const tools = [{ functionDeclarations: [{ name: 'Bash', parametersJsonSchema: OBJECT }] }];
+    const path = '/v1beta/models/testkit-model:generateContent';
+    await post(model, path, { tools, contents: [{ role: 'user', parts: [{ text: 'hi' }] }] });
+    const replay = (signature: Record<string, string>) => ({
+      tools,
+      contents: [
+        { role: 'user', parts: [{ text: 'hi' }] },
+        { role: 'model', parts: [{ functionCall: { id: 'call_1', name: 'Bash', args: {} }, ...signature }] },
+        { role: 'user', parts: [{ functionResponse: { id: 'call_1', name: 'Bash', response: { output: 'ok' } } }] },
+      ],
+    });
+    await post(model, path, replay({ thoughtSignature: 'c2ln' }));
+    await post(model, path, replay({}));
+    expect(model.problems()).toEqual([
+      expect.stringMatching(/^request #2 \(main\): contents\[1\]\.parts\[0\] replays function call "call_1" of the current turn without the thoughtSignature the model returned with it/),
+    ]);
+  });
+
+  it('checks the thoughtSignature only on the first function call of each step in the current turn', async () => {
+    const model = fakeModel();
+    const signed = { invalid: true, extras: { thought_signature_b64: 'c2ln' } } as const;
+    model.script(reply(call('Bash', {}, { ...signed, id: 'call_1' }), call('Bash', {}, { ...signed, id: 'call_2' })), say('done'), say('again'));
+    const tools = [{ functionDeclarations: [{ name: 'Bash', parametersJsonSchema: OBJECT }] }];
+    const path = '/v1beta/models/testkit-model:generateContent';
+    const calls = { role: 'model', parts: [{ functionCall: { id: 'call_1', name: 'Bash', args: {} }, thoughtSignature: 'c2ln' }, { functionCall: { id: 'call_2', name: 'Bash', args: {} } }] };
+    const results = { role: 'user', parts: ['call_1', 'call_2'].map((id) => ({ functionResponse: { id, name: 'Bash', response: { output: 'ok' } } })) };
+    await post(model, path, { tools, contents: [{ role: 'user', parts: [{ text: 'hi' }] }] });
+    await post(model, path, { tools, contents: [{ role: 'user', parts: [{ text: 'hi' }] }, calls, results] });
+    const unsigned = { ...calls, parts: calls.parts.map(({ functionCall }) => ({ functionCall })) };
+    await post(model, path, {
+      tools,
+      contents: [{ role: 'user', parts: [{ text: 'hi' }] }, unsigned, results, { role: 'model', parts: [{ text: 'done' }] }, { role: 'user', parts: [{ text: 'next' }] }],
+    });
+    expect(model.problems()).toEqual([]);
+  });
+
+  it('checks the replay only against the model that returned it', async () => {
+    const model = fakeModel();
+    model.script(thinkSigned('Plan it.', 'signature-1', say('first')), say('second'));
+    await post(model, '/v1/messages', { model: 'model-a', max_tokens: 10, tools: ANTHROPIC_TOOLS, messages: [USER] });
+    await post(model, '/v1/messages', {
+      model: 'model-b',
+      max_tokens: 10,
+      tools: ANTHROPIC_TOOLS,
+      messages: [USER, { role: 'assistant', content: [{ type: 'thinking', thinking: 'Rewritten', signature: 'signature-1' }, { type: 'text', text: 'first' }] }, { role: 'user', content: 'next' }],
+    });
+    expect(model.problems()).toEqual([]);
+  });
+
+  it('keeps Kimi metadata requests on the Kimi rules', async () => {
+    const model = fakeModel();
+    model.script(say('ok'));
+    await post(model, '/v1/chat/completions', { model: 'testkit-model', tools: [chatTool('Probe')], messages: [USER] }, KIMI_METADATA);
+    expect(model.problems()).toEqual([expect.stringMatching(/^request #0 \(main\): tools\[0\] "Probe" has no parameters, which Kimi rejects$/)]);
+  });
+});

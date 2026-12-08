@@ -220,6 +220,27 @@ describe('sessions across devices', () => {
     expect(requests.filter((path) => path.startsWith('/api/v1/sessions'))).toEqual([]);
   });
 
+  it('leaves the client kind of remote workspace and session queries to the device', async () => {
+    const seenHeaders: Array<Record<string, unknown>> = [];
+    const session: DeviceSession = {
+      request: async (req: DeviceHttpRequest) => {
+        seenHeaders.push(req.headers);
+        const { pathname, query } = parseQuery(req.path);
+        const data = pathname === '/api/v1/workspaces' ? { items: projects } : serve(remote, query);
+        return { status: 200, headers: {}, body: Buffer.from(JSON.stringify({ code: 0, msg: 'success', data })) };
+      },
+      openWebSocket: () => { throw new Error('unexpected websocket'); },
+    };
+    const outcome = await listSessionsAcrossDevices(
+      { devices: 'include', page_size: 5 } as ListSessionsQuery,
+      sourcesOf([{ id: 'dev', session }]),
+      localList(local),
+    );
+    expect(outcome.ok).toBe(true);
+    expect(seenHeaders).toHaveLength(2);
+    expect(seenHeaders.some((h) => 'x-kimi-caller-client-kind' in h)).toBe(false);
+  });
+
   it('forwards the text query to the local listing and every device', async () => {
     const requests: string[] = [];
     const localQueries: Array<Omit<ListSessionsQuery, 'devices'>> = [];

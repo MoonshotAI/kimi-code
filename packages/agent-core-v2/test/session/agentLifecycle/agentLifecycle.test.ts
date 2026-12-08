@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { appendContext } from '../../agent/contextMemory/stubs';
 
 import { SyncDescriptor } from '#/_base/di/descriptors';
-import { Disposable, DisposableStore } from '#/_base/di/lifecycle';
+import { Disposable, DisposableStore, toDisposable } from '#/_base/di/lifecycle';
 import { IInstantiationService } from '#/_base/di/instantiation';
 import { InstantiationService } from '#/_base/di/instantiationService';
 import { LifecycleScope } from '#/app/scopes';
@@ -11,6 +11,9 @@ import { TestInstantiationService } from '#/_base/di/test';
 import { Event } from '#/_base/event';
 import { IAgentProfileService } from '#/agent/profile/profile';
 import '#/agent/profile/profileService';
+import { ORGANIZATION_INSTRUCTIONS_HINT } from '#/app/agentProfileCatalog/organizationInstructions';
+import { ISessionSnapshotService } from '#/session/sessionSnapshot/sessionSnapshot';
+import { SessionSnapshotService } from '#/session/sessionSnapshot/sessionSnapshotService';
 import { ProfileBind } from '#/agent/profile/profileOps';
 import type { ProfileBindingSnapshot } from '#/agent/profile/profile';
 import { TOWER_WORKER_PROFILE } from '#/features/tower/tower';
@@ -22,7 +25,7 @@ import { SessionMediaStoreService } from '#/agent/media/sessionMediaStoreService
 import { McpConnectionManager } from '#/mcpCore/connection-manager';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
-import { IKosongConfigService } from '#/app/kosongConfig/kosongConfig';
+import { IKosongConfigService } from '#/features/providerCatalog/config/kosongConfig';
 import { stubManagedPolicyService } from '../../app/managedPolicy/stubs';
 import '#/agent/permissionMode/permissionModeService';
 import { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
@@ -45,12 +48,12 @@ import { agentContextOf, IAgentScopeContext } from '#/agent/scopeContext/scopeCo
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
 import { IBuiltinAgentProfileLoader } from '#/app/agentProfileCatalog/builtinAgentProfileLoader';
 import { DEFAULT_AGENT_PROFILE_NAME } from '#/app/agentProfileCatalog/agentProfileCatalog';
-import { UNKNOWN_CAPABILITY } from '#/provider-catalog/capability';
+import { UNKNOWN_CAPABILITY } from '#/features/providerCatalog/catalog/capability';
 import type { ToolCall } from '#human/message';
 import { IHostClock } from '#/os/interface/hostClock';
 import { ISessionStateService } from '#/session/state/sessionState';
 import { SessionStateService } from '#/session/state/sessionStateService';
-import { ISessionTokenCountingService } from '#/session/tokenCounting/sessionTokenCounting';
+import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { InMemorySessionLockService } from '#/persistence/backends/memory/sessionLockService';
 import { ISessionLockService } from '#/persistence/interface/sessionLock';
@@ -58,7 +61,7 @@ import { AgentLifecycleService } from '#/session/agentLifecycle/agentLifecycleSe
 import {
   cancelInteractionsForTurn,
   detachInteractionAgent,
-} from '#/agent/interaction/interactionWiring';
+} from '#/features/interaction/interactionWiring';
 import { interactions } from '#/human/interaction/facade';
 import { ensureMainAgent } from '#/session/agentLifecycle/mainAgent';
 import { getOrRestoreAgent } from '#/session/agentLifecycle/getOrRestoreAgent';
@@ -81,7 +84,6 @@ import { ICronDeleteTool } from '#/features/cron/tools/cron-delete/cron-delete';
 import { ICronListTool } from '#/features/cron/tools/cron-list/cron-list';
 import { CRON_SECTION } from '#/features/cron/configSection';
 import { Ledger } from '#/_base/lifecycle/ledger';
-import { BugIndicatingError } from '#/_base/errors/errors';
 import { AgentTodoService, IAgentTodoService } from '#/features/todo/todoService';
 import '#/agent/toolDedupe/toolDedupeService';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
@@ -90,11 +92,11 @@ import { IFlagService } from '#/app/flag/flag';
 import { ISessionNotify } from '#/features/notify/sessionNotify';
 import { ISessionEventBus } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
-import { TurnStarted } from '#/agent/loop/turnEvents';
+import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IAgentPluginService } from '#/agent/plugin/agentPlugin';
 import { ILogService } from '#/_base/log/log';
 import { IPluginService } from '#/app/plugin/plugin';
-import { IProviderDiscoveryService } from '#/app/kosongConfig/discovery';
+import { IProviderDiscoveryService } from '#/features/providerCatalog/config/discovery';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { BlobStoreService } from '#/persistence/backends/node-fs/blobStoreService';
@@ -104,7 +106,7 @@ import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStor
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionWorkdir } from '#/session/workdir/workdir';
 import { IProjectTrust } from '#/project/projectTrust/projectTrust';
-import { ISessionMetadata, type AgentMeta } from '#/session/sessionMetadata/sessionMetadata';
+import { ISessionMetadata, type AgentMeta, type SessionMeta } from '#/session/sessionMetadata/sessionMetadata';
 import { createWireMetadataRecord, type WireRecord } from '#/wire/record';
 import { IWireService } from '#/wire/wire';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
@@ -135,7 +137,7 @@ import type { OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
 import { stubAgentContext } from '../../agent/agentContext/stubs';
 import { stubProviderDiscovery } from '../../stubs';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 const noopLog = {
   _serviceBrand: undefined,
@@ -228,7 +230,7 @@ describe('AgentLifecycleService', () => {
   let loopPendingPromptIds: string[];
   let loopCancel: ReturnType<typeof vi.fn<IAgentLoopService['cancel']>>;
   let loopSettled: ReturnType<typeof vi.fn<IAgentLoopService['settled']>>;
-  let loopStart: ReturnType<typeof vi.fn<IAgentLoopService['start']>>;
+  let loopReady: ReturnType<typeof vi.fn<IAgentLoopService['ready']>>;
   let loopClose: ReturnType<typeof vi.fn<IAgentLoopService['close']>>;
   let loopSetProfile: ReturnType<typeof vi.fn<IAgentLoopService['setProfile']>>;
   let loopProfileSequence: ProfileBindingSnapshot[];
@@ -305,16 +307,25 @@ describe('AgentLifecycleService', () => {
       onDidChange: () => ({ dispose: () => {} }),
       get: () => undefined,
     });
+    let sessionMeta: SessionMeta = { id: 'sess_test', createdAt: 0, updatedAt: 0, archived: false };
     ix.stub(ISessionMetadata, {
       _serviceBrand: undefined,
       ready: Promise.resolve(),
       onDidChangeMetadata: () => ({ dispose: () => {} }),
-      read: () => Promise.resolve({ id: 'sess_test', createdAt: 0, updatedAt: 0, archived: false }),
-      update: () => Promise.resolve(),
+      read: () => Promise.resolve(sessionMeta),
+      update: (patch) => {
+        sessionMeta = { ...sessionMeta, ...patch };
+        return Promise.resolve();
+      },
+      updateSnapshot: (snapshot) => {
+        sessionMeta = { ...sessionMeta, snapshot };
+        return Promise.resolve();
+      },
       setTitle: () => Promise.resolve(),
       setArchived: () => Promise.resolve(),
       registerAgent,
     });
+    ix.set(ISessionSnapshotService, new SyncDescriptor(SessionSnapshotService));
     ix.stub(IBootstrapService, {
       _serviceBrand: undefined,
       homeDir: '/tmp/kimi-agentLifecycle-home',
@@ -425,8 +436,8 @@ describe('AgentLifecycleService', () => {
     loopProfileSequence = [];
     const loopStub = {
       _serviceBrand: undefined,
-      start: vi.fn(async () => {}),
-      started: false,
+      ready: vi.fn(async () => {}),
+      beforeStart: () => toDisposable(() => {}),
       get hasPersistedState() { return loopHasPersistedState; },
       baselineTools: () => [],
       data: () => ({
@@ -489,14 +500,21 @@ describe('AgentLifecycleService', () => {
       }),
       cancel: loopCancel,
       settled: loopSettled,
-      tryAcquireQuiescence: vi.fn(() => ({ dispose: vi.fn() })),
+      loop: { tryAcquireHold: vi.fn(() => ({ dispose: vi.fn() })) },
+      tryAcquireHold: vi.fn(() => ({ dispose: vi.fn() })),
+      quiesceAndClose: vi.fn(async (options) => {
+        for (const promptId of [...loopPendingPromptIds]) loopCancel({ promptId }, options?.reason);
+        loopCancel(undefined, options?.reason);
+        await loopSettled();
+        await loopStub.close();
+      }),
       close: vi.fn(() => closePromise ??= (async () => {
         for (const handler of ix.get(IAgentToolExecutorService).handlers()) {
           await handler.stop('Session closed');
         }
       })()),
     };
-    loopStart = loopStub.start;
+    loopReady = loopStub.ready;
     loopClose = loopStub.close;
     loopSetProfile = loopStub.setProfile;
     ix.stub(IAgentLoopService, loopStub as unknown as IAgentLoopService);
@@ -668,7 +686,7 @@ describe('AgentLifecycleService', () => {
     expect(main.agentId).toBe('main');
     expect(svc.get('main')).toBe(main);
     expect(svc.handleOf('main')).toBeDefined();
-    expect(loopStart).not.toHaveBeenCalled();
+    expect(loopReady).not.toHaveBeenCalled();
     expect(svc.list()).toEqual([main]);
     await svc.remove(main);
     expect(svc.get('main')).toBeUndefined();
@@ -684,16 +702,20 @@ describe('AgentLifecycleService', () => {
 
     const svc = ix.get(IAgentLifecycleService);
     const creating = svc.create({ agentId: 'main' });
-    await Promise.resolve();
-    await Promise.resolve();
+    try {
+      await vi.waitFor(() => {
+        expect(svc.handleOf('main')?.accessor.get(IEventDispatcher).restorePhase).toBe('new');
+      });
+      expect(loopReady).not.toHaveBeenCalled();
 
-    expect(svc.handleOf('main')?.accessor.get(IEventDispatcher).restorePhase).toBe('new');
-    expect(loopStart).not.toHaveBeenCalled();
-
-    release();
-    const main = await creating;
-    expect(main.agentId).toBe('main');
-    expect(svc.handleOf('main')?.accessor.get(IEventDispatcher).restorePhase).toBe('ready');
+      release();
+      const main = await creating;
+      expect(main.agentId).toBe('main');
+      expect(svc.handleOf('main')?.accessor.get(IEventDispatcher).restorePhase).toBe('ready');
+    } finally {
+      release();
+      await creating.catch(() => {});
+    }
   });
 
   it('remove flushes the agent wire journal before disposal', async () => {
@@ -714,7 +736,7 @@ describe('AgentLifecycleService', () => {
     const bus = ix.get(ISessionEventBus);
     const main = await svc.create({ agentId: 'main' });
     const seen: string[] = [];
-    disposables.add(bus.subscribe(TurnStarted, () => seen.push('delivered')));
+    disposables.add(bus.subscribe(CoreLoopEvent, () => seen.push('delivered')));
     const agentScope = ix.children.find((child) => child.debugLabel === 'main');
     expect(agentScope).toBeDefined();
     let releaseDrain!: () => void;
@@ -736,13 +758,13 @@ describe('AgentLifecycleService', () => {
     try {
       const removal = svc.remove(main);
       await entered;
-      bus.publish(new TurnStarted({ agentId: 'main', turnId: 1, origin: { kind: 'user' } }), main);
+      bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.resumed', turnId: 1, step: 1 } }), main);
       expect(seen).toEqual(['delivered']);
       releaseDrain();
       await removal;
       expect(() =>
-        bus.publish(new TurnStarted({ agentId: 'main', turnId: 2, origin: { kind: 'user' } }), main),
-      ).toThrow("Agent event 'turn.started' has no active lifecycle context");
+        bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.resumed', turnId: 2, step: 1 } }), main),
+      ).toThrow("Agent event 'core.loop.event' has no active lifecycle context");
       expect(unhandled).toEqual([]);
     } finally {
       process.off('unhandledRejection', onUnhandled);
@@ -773,7 +795,7 @@ describe('AgentLifecycleService', () => {
 
   function publishDisposed(eventBus: ISessionEventBus, scope: IAgentScopeContext): void {
     eventBus.publish(
-      new TurnStarted({ agentId: scope.agentId, turnId: 1, origin: { kind: 'user' } }),
+      new CoreLoopEvent({ agentId: scope.agentId, event: { type: 'turn.resumed', turnId: 1, step: 1 } }),
       scope.agentContext,
     );
   }
@@ -782,7 +804,7 @@ describe('AgentLifecycleService', () => {
     const svc = ix.get(IAgentLifecycleService);
     const bus = ix.get(ISessionEventBus);
     const seen: string[] = [];
-    disposables.add(bus.subscribe(TurnStarted, () => seen.push('delivered')));
+    disposables.add(bus.subscribe(CoreLoopEvent, () => seen.push('delivered')));
 
     contributeDisposeBeacon(publishDisposed);
 
@@ -804,12 +826,12 @@ describe('AgentLifecycleService', () => {
   it('create and close failures after scope creation keep the context active through async teardown', async () => {
     const failure = new Error('boom');
     loopHasPersistedState = true;
-    loopStart.mockRejectedValueOnce(failure);
+    loopReady.mockRejectedValueOnce(failure);
     loopClose.mockRejectedValueOnce(failure);
     const svc = ix.get(IAgentLifecycleService);
     const bus = ix.get(ISessionEventBus);
     const seen: string[] = [];
-    disposables.add(bus.subscribe(TurnStarted, () => seen.push('delivered')));
+    disposables.add(bus.subscribe(CoreLoopEvent, () => seen.push('delivered')));
 
     class GatedBeacon {
       constructor(
@@ -853,7 +875,7 @@ describe('AgentLifecycleService', () => {
     const svc = ix.get(IAgentLifecycleService);
     const bus = ix.get(ISessionEventBus);
     const seen: string[] = [];
-    disposables.add(bus.subscribe(TurnStarted, () => seen.push('delivered')));
+    disposables.add(bus.subscribe(CoreLoopEvent, () => seen.push('delivered')));
 
     contributeDisposeBeacon(async (eventBus, scope) => {
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -935,19 +957,54 @@ describe('AgentLifecycleService', () => {
     expect(disposed).toEqual(['main']);
   });
 
-  it('remove finishes once the quiesce deadline passes even if the agent loop never settles', async () => {
+  it('remove delegates the quiesce deadline to quiesceAndClose even if the agent loop never settles', async () => {
     const svc = ix.get(IAgentLifecycleService);
     const main = await svc.create({ agentId: 'main' });
     const disposed: string[] = [];
     disposables.add(svc.onDidClose((agent) => disposed.push(agent.agentId)));
+    const loop = svc.handleOf('main')!.accessor.get(IAgentLoopService);
+    let releaseClose!: () => void;
+    const closing = new Promise<void>((resolve) => {
+      releaseClose = resolve;
+    });
+    vi.mocked(loop.quiesceAndClose).mockImplementation(async () => closing);
     loopSettled.mockImplementation(() => new Promise<undefined>(() => {}));
+
+    const removal = svc.remove(main);
+    await vi.waitFor(() => {
+      expect(loop.quiesceAndClose).toHaveBeenCalledWith(expect.objectContaining({ timeoutMs: 3_000 }));
+    });
+    expect(disposed).toEqual([]);
+
+    releaseClose();
+    await removal;
+    expect(disposed).toEqual(['main']);
+  });
+
+  it('remove waits for forced loop cleanup after the quiesce deadline before disposing the agent scope', async () => {
+    const svc = ix.get(IAgentLifecycleService);
+    const main = await svc.create({ agentId: 'main' });
+    const order: string[] = [];
+    disposables.add(svc.onDidClose(() => order.push('scope disposed')));
+    const loop = svc.handleOf('main')!.accessor.get(IAgentLoopService);
+    let finishForcedCleanup!: () => void;
+    const forcedCleanup = new Promise<void>((resolve) => {
+      finishForcedCleanup = resolve;
+    });
+    vi.mocked(loop.quiesceAndClose).mockImplementation(async () => {
+      await forcedCleanup;
+      order.push('quiesceAndClose finished');
+    });
     vi.useFakeTimers();
     try {
       const removal = svc.remove(main);
-      await vi.advanceTimersByTimeAsync(3_000);
+      await vi.advanceTimersByTimeAsync(3_100);
 
-      expect(disposed).toEqual(['main']);
+      expect(order).toEqual([]);
+
+      finishForcedCleanup();
       await removal;
+      expect(order).toEqual(['quiesceAndClose finished', 'scope disposed']);
     } finally {
       vi.useRealTimers();
     }
@@ -1114,14 +1171,14 @@ describe('AgentLifecycleService', () => {
     });
     expect(log.appended.filter((record) => record.type === 'profile.bind')).toHaveLength(1);
     expect(loopSetProfile).toHaveBeenCalledOnce();
-    expect(loopStart).toHaveBeenCalledOnce();
+    expect(loopReady).toHaveBeenCalledOnce();
     expect(loopSetProfile.mock.invocationCallOrder[0]).toBeLessThan(
-      loopStart.mock.invocationCallOrder[0]!,
+      loopReady.mock.invocationCallOrder[0]!,
     );
-    loopStart.mockClear();
+    loopReady.mockClear();
     loopHasPersistedState = true;
     await svc.create({ agentId: 'restored' });
-    expect(loopStart).toHaveBeenCalledOnce();
+    expect(loopReady).toHaveBeenCalledOnce();
   });
 
   it('does not re-seal a wire log that already has records', async () => {
@@ -1141,7 +1198,7 @@ describe('AgentLifecycleService', () => {
     expect(log.appended.some((record) => record.type === 'metadata')).toBe(false);
     expect(log.appended.some((record) => record.type === 'profile.bind')).toBe(false);
     expect(loopSetProfile).not.toHaveBeenCalled();
-    expect(loopStart).not.toHaveBeenCalled();
+    expect(loopReady).not.toHaveBeenCalled();
   });
 
   it('leaves permission mode at the default when permissionMode is omitted', async () => {
@@ -1761,6 +1818,48 @@ describe('AgentLifecycleService', () => {
     });
   });
 
+  it('fork reads session organization instructions when overriding the profile', async () => {
+    await ix.get(ISessionSnapshotService).initializeOnce(
+      'organizationInstructions',
+      async () => 'ORGANIZATION',
+    );
+    ix.stub(IProviderCatalogService, {
+      _serviceBrand: undefined,
+      get: () => ({
+        id: 'kimi-test',
+        aliases: [],
+        protocol: 'openai',
+        spec: {
+          provider: 'stub',
+          name: 'stub',
+          capability: {},
+          thinking: { alwaysThinking: false },
+          maxContextSize: 1_000,
+        },
+        endpoint: { headers: {} },
+      }),
+    } as unknown as IProviderCatalogService);
+    const svc = ix.get(IAgentLifecycleService);
+    const source = await svc.create({ agentId: 'main' });
+    await svc.handleOf('main')!.accessor.get(IAgentLoopService).setProfile({
+      profileName: 'agent',
+      modelAlias: 'kimi-test',
+      thinkingLevel: 'off',
+      systemPrompt: 'original prompt',
+      disallowedTools: [],
+    });
+
+    const child = await svc.fork(source, {
+      agentId: 'forked-profile',
+      binding: { profile: DEFAULT_AGENT_PROFILE_NAME },
+    });
+
+    const forkedProfile = svc.handleOf(child.agentId)!.accessor.get(IAgentLoopService).data();
+    expect(forkedProfile.profileName).toBe(DEFAULT_AGENT_PROFILE_NAME);
+    expect(forkedProfile.systemPrompt).toContain(ORGANIZATION_INSTRUCTIONS_HINT);
+    expect(forkedProfile.systemPrompt).toContain('ORGANIZATION');
+  });
+
   it('fork snapshots the source environment and remains independent', async () => {
     const svc = ix.get(IAgentLifecycleService);
     const source = await svc.create({ agentId: 'main' });
@@ -1970,21 +2069,21 @@ describe('AgentLifecycleService', () => {
     expect(svc.handleOf('main')).toBeUndefined();
   });
 
-  it('rejects a durable participant attached after restore started', async () => {
+  it('accepts a durable participant attached after restore completed', async () => {
     const svc = ix.get(IAgentLifecycleService);
     await svc.create({ agentId: 'main' });
     const dispatcher = svc.handleOf('main')!.accessor.get(IEventDispatcher);
 
-    expect(() =>
-      dispatcher.attach({
-        id: 'late-environment',
-        events: [],
-        undoable: false,
-        transition: () => undefined,
-        getState: () => ({}),
-        commit: () => {},
-      }),
-    ).toThrow(BugIndicatingError);
+    const attachment = dispatcher.attach({
+      id: 'late-environment',
+      events: [],
+      undoable: false,
+      transition: () => undefined,
+      getState: () => ({}),
+      commit: () => {},
+    });
+    expect(attachment).toBeDefined();
+    attachment.dispose();
   });
 
   it('de-dupes concurrent create calls for the same agent id', async () => {

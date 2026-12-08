@@ -1,13 +1,15 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { Command } from 'commander';
+import { createModelCatalog, serviceError, type ModelCatalog, type ServiceFailure } from '@moonshot-ai/testkit/services';
 import type { KimiConfig, KimiHarness } from '@moonshot-ai/kimi-code-sdk';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   resetModelsDevUpstreamForTest,
   setModelsDevUpstreamForTest,
-} from '@moonshot-ai/agent-core-v2/app/kosongConfig/modelsDevUpstream';
+} from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/modelsDevUpstream';
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 
 import {
   handleCatalogAdd,
@@ -144,7 +146,8 @@ async function tryRun<T>(fn: () => Promise<T>): Promise<T | undefined> {
   }
 }
 
-const REGISTRY_URL = 'https://registry.example.test/v1/models/api.json';
+const REGISTRY_PATH = '/v1/models/api.json';
+const REGISTRY_URL = `https://registry.example.test${REGISTRY_PATH}`;
 const REGISTRY_BODY = {
   kohub: {
     id: 'kohub',
@@ -167,9 +170,13 @@ const REGISTRY_BODY = {
 };
 
 let originalFetch: typeof globalThis.fetch;
+let catalog: ModelCatalog;
+let requestedUrls: string[];
 
 beforeEach(() => {
   originalFetch = globalThis.fetch;
+  catalog = createModelCatalog();
+  requestedUrls = [];
 });
 
 const registryHarnesses: KimiHarness[] = [];
@@ -191,24 +198,27 @@ async function makeRegistryHarness(initial: KimiConfig) {
 afterEach(async () => {
   for (const harness of registryHarnesses.splice(0)) {
     await harness.close();
-    await rm(harness.homeDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 });
+    await removeDirectory(harness.homeDir);
   }
   resetModelsDevUpstreamForTest();
   globalThis.fetch = originalFetch;
   vi.restoreAllMocks();
+  catalog.verify();
 });
 
-function mockRegistryFetch(body: unknown = REGISTRY_BODY, status = 200): ReturnType<typeof vi.fn> {
-  const fetchMock = vi.fn(
-    async () =>
-      new Response(JSON.stringify(body), {
-        status,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-  );
-  globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch;
-  setModelsDevUpstreamForTest({ fetchImpl: globalThis.fetch });
-  return fetchMock;
+function routeFetchToCatalog(): void {
+  const recordingFetch: typeof fetch = (input, init) => {
+    requestedUrls.push(input instanceof Request ? input.url : String(input));
+    return catalog.fetch(input, init);
+  };
+  globalThis.fetch = recordingFetch;
+  setModelsDevUpstreamForTest({ fetchImpl: recordingFetch });
+}
+
+function serveCatalog(reply: Readonly<Record<string, unknown>> | ServiceFailure = REGISTRY_BODY): ModelCatalog {
+  catalog.providers(reply);
+  routeFetchToCatalog();
+  return catalog;
 }
 
 const CATALOG_BODY = {
@@ -257,7 +267,7 @@ const CATALOG_BODY = {
 
 describe('kimi provider add', () => {
   it('imports providers and models from a custom registry, persisting source on each provider', async () => {
-    const fetchMock = mockRegistryFetch();
+    serveCatalog();
     const { harness, current } = await makeRegistryHarness({ providers: {} } as KimiConfig);
     const { deps, stdout, stderr, exitCodes } = makeDeps(harness);
 
@@ -267,12 +277,8 @@ describe('kimi provider add', () => {
 
     expect(exitCodes).toEqual([]);
     expect(stderr.join('')).toBe('');
-    expect(fetchMock).toHaveBeenCalledWith(
-      REGISTRY_URL,
-      expect.objectContaining({
-        headers: expect.objectContaining({ Authorization: 'Bearer sk-test-token' }),
-      }),
-    );
+    expect(requestedUrls).toEqual([REGISTRY_URL]);
+    expect(catalog.requests()).toMatchObject([{ path: REGISTRY_PATH, authorization: 'Bearer sk-test-token' }]);
 
     const finalConfig = (await current());
     expect(Object.keys(finalConfig.providers).toSorted()).toEqual(['kohub', 'kohub-responses']);
@@ -302,7 +308,7 @@ describe('kimi provider add', () => {
   });
 
   it('persists registry removals and clears dangling defaults', async () => {
-    mockRegistryFetch();
+    serveCatalog();
     const initial: KimiConfig = {
       providers: {
         kohub: {
@@ -337,7 +343,7 @@ describe('kimi provider add', () => {
   });
 
   it('reads the api key from KIMI_REGISTRY_API_KEY when --api-key is omitted', async () => {
-    const fetchMock = mockRegistryFetch();
+    serveCatalog();
     const { harness } = await makeRegistryHarness({ providers: {} } as KimiConfig);
     const { deps, exitCodes } = makeDeps(harness, {
       env: { KIMI_REGISTRY_API_KEY: 'sk-env-token' },
@@ -346,16 +352,12 @@ describe('kimi provider add', () => {
     await tryRun(() => handleProviderAdd(deps, REGISTRY_URL, {}));
 
     expect(exitCodes).toEqual([]);
-    expect(fetchMock).toHaveBeenCalledWith(
-      REGISTRY_URL,
-      expect.objectContaining({
-        headers: expect.objectContaining({ Authorization: 'Bearer sk-env-token' }),
-      }),
-    );
+    expect(requestedUrls).toEqual([REGISTRY_URL]);
+    expect(catalog.requests()).toMatchObject([{ path: REGISTRY_PATH, authorization: 'Bearer sk-env-token' }]);
   });
 
   it('does not change the config when the registry has no usable providers', async () => {
-    mockRegistryFetch({});
+    serveCatalog({});
     const initial: KimiConfig = {
       providers: {
         kohub: {
@@ -380,7 +382,7 @@ describe('kimi provider add', () => {
   });
 
   it('exits 1 when the registry fetch fails with an HTTP error', async () => {
-    mockRegistryFetch({ message: 'invalid token' }, 401);
+    serveCatalog(serviceError(401, 'invalid token'));
     const { harness } = await makeRegistryHarness({ providers: {} } as KimiConfig);
     const { deps, stderr, exitCodes } = makeDeps(harness);
 
@@ -393,7 +395,7 @@ describe('kimi provider add', () => {
   });
 
   it('reuses the stored registry key when a re-import passes no key', async () => {
-    const fetchMock = mockRegistryFetch();
+    serveCatalog();
     const initial: KimiConfig = {
       providers: {
         kohub: {
@@ -411,12 +413,8 @@ describe('kimi provider add', () => {
 
     expect(exitCodes).toEqual([]);
     expect(stderr.join('')).toBe('');
-    expect(fetchMock).toHaveBeenCalledWith(
-      REGISTRY_URL,
-      expect.objectContaining({
-        headers: expect.objectContaining({ Authorization: 'Bearer sk-stored' }),
-      }),
-    );
+    expect(requestedUrls).toEqual([REGISTRY_URL]);
+    expect(catalog.requests()).toMatchObject([{ path: REGISTRY_PATH, authorization: 'Bearer sk-stored' }]);
   });
 });
 
@@ -539,7 +537,7 @@ describe('kimi provider list', () => {
 
 describe('registerProviderCommand', () => {
   it('describes the user-facing subcommand and routes flags through commander', async () => {
-    const fetchMock = mockRegistryFetch();
+    serveCatalog();
     const { harness, current } = await makeRegistryHarness({ providers: {} } as KimiConfig);
     const { deps, exitCodes, stdout } = makeDeps(harness);
 
@@ -557,12 +555,8 @@ describe('registerProviderCommand', () => {
     );
 
     expect(exitCodes).toEqual([]);
-    expect(fetchMock).toHaveBeenCalledWith(
-      REGISTRY_URL,
-      expect.objectContaining({
-        headers: expect.objectContaining({ Authorization: 'Bearer sk-cli' }),
-      }),
-    );
+    expect(requestedUrls).toEqual([REGISTRY_URL]);
+    expect(catalog.requests()).toMatchObject([{ path: REGISTRY_PATH, authorization: 'Bearer sk-cli' }]);
     expect(Object.keys((await current()).providers).toSorted()).toEqual(['kohub', 'kohub-responses']);
     expect(stdout.join('')).toContain('Imported 2 providers');
   });
@@ -593,7 +587,7 @@ describe('registerProviderCommand', () => {
 
 describe('kimi provider catalog list', () => {
   it('lists catalog providers with wire/model counts, sorted by id', async () => {
-    mockRegistryFetch(CATALOG_BODY);
+    serveCatalog(CATALOG_BODY);
     const { harness } = makeHarness({ providers: {} } as KimiConfig);
     const { deps, stdout, exitCodes } = makeDeps(harness);
 
@@ -607,7 +601,7 @@ describe('kimi provider catalog list', () => {
   });
 
   it('filters case-insensitively by id and name substring', async () => {
-    mockRegistryFetch(CATALOG_BODY);
+    serveCatalog(CATALOG_BODY);
     const { harness } = makeHarness({ providers: {} } as KimiConfig);
     const { deps, stdout } = makeDeps(harness);
 
@@ -619,7 +613,7 @@ describe('kimi provider catalog list', () => {
   });
 
   it('drills into a specific providerId and lists its models with capabilities', async () => {
-    mockRegistryFetch(CATALOG_BODY);
+    serveCatalog(CATALOG_BODY);
     const { harness } = makeHarness({ providers: {} } as KimiConfig);
     const { deps, stdout } = makeDeps(harness);
 
@@ -632,7 +626,7 @@ describe('kimi provider catalog list', () => {
   });
 
   it('exits 1 when the requested providerId is missing from the catalog', async () => {
-    mockRegistryFetch(CATALOG_BODY);
+    serveCatalog(CATALOG_BODY);
     const { harness } = makeHarness({ providers: {} } as KimiConfig);
     const { deps, stderr, exitCodes } = makeDeps(harness);
 
@@ -643,7 +637,7 @@ describe('kimi provider catalog list', () => {
   });
 
   it('emits parseable JSON for the providerId view', async () => {
-    mockRegistryFetch(CATALOG_BODY);
+    serveCatalog(CATALOG_BODY);
     const { harness } = makeHarness({ providers: {} } as KimiConfig);
     const { deps, stdout } = makeDeps(harness);
 
@@ -658,7 +652,7 @@ describe('kimi provider catalog list', () => {
   });
 
   it('honors --url override when supplied', async () => {
-    const fetchMock = mockRegistryFetch(CATALOG_BODY);
+    serveCatalog(CATALOG_BODY);
     const { harness } = makeHarness({ providers: {} } as KimiConfig);
     const { deps } = makeDeps(harness);
 
@@ -666,13 +660,14 @@ describe('kimi provider catalog list', () => {
       handleCatalogList(deps, undefined, { json: true, url: 'https://example.test/catalog.json' }),
     );
 
-    expect(fetchMock).toHaveBeenCalledWith('https://example.test/catalog.json', expect.any(Object));
+    expect(requestedUrls).toEqual(['https://example.test/catalog.json']);
+    expect(catalog.requests().map((request) => request.path)).toEqual(['/catalog.json']);
   });
 });
 
 describe('kimi provider catalog add', () => {
   it('imports a provider from the catalog without changing the default model', async () => {
-    mockRegistryFetch(CATALOG_BODY);
+    serveCatalog(CATALOG_BODY);
     const initial: KimiConfig = {
       providers: {
         other: { type: 'kimi', baseUrl: 'https://x', apiKey: 'k' },
@@ -714,7 +709,7 @@ describe('kimi provider catalog add', () => {
   });
 
   it('sets default_model when --default-model is supplied and the model exists', async () => {
-    mockRegistryFetch(CATALOG_BODY);
+    serveCatalog(CATALOG_BODY);
     const { harness, current, setConfigCalls } = makeHarness({
       providers: {},
     } as KimiConfig);
@@ -734,7 +729,7 @@ describe('kimi provider catalog add', () => {
   });
 
   it('rejects an unknown --default-model with a helpful hint', async () => {
-    mockRegistryFetch(CATALOG_BODY);
+    serveCatalog(CATALOG_BODY);
     const { harness } = makeHarness({ providers: {} } as KimiConfig);
     const { deps, stderr, exitCodes } = makeDeps(harness);
 
@@ -752,7 +747,7 @@ describe('kimi provider catalog add', () => {
   });
 
   it('preserves an existing default_model when re-importing the same provider without --default-model', async () => {
-    mockRegistryFetch(CATALOG_BODY);
+    serveCatalog(CATALOG_BODY);
     const initial: KimiConfig = {
       providers: {
         anthropic: {
@@ -786,7 +781,7 @@ describe('kimi provider catalog add', () => {
   });
 
   it('preserves thinking.enabled when --default-model is supplied to a thinking-capable model', async () => {
-    mockRegistryFetch(CATALOG_BODY);
+    serveCatalog(CATALOG_BODY);
     const initial: KimiConfig = {
       providers: {},
       thinking: { enabled: true },
@@ -808,7 +803,7 @@ describe('kimi provider catalog add', () => {
   });
 
   it('does not persist thinking.enabled=false for first-time setup with --default-model', async () => {
-    mockRegistryFetch(CATALOG_BODY);
+    serveCatalog(CATALOG_BODY);
     const { harness, current, setConfigCalls } = makeHarness({
       providers: {},
     } as KimiConfig);
@@ -828,7 +823,7 @@ describe('kimi provider catalog add', () => {
   });
 
   it('drops a stale default_model when the catalog refresh no longer contains it', async () => {
-    mockRegistryFetch(CATALOG_BODY);
+    serveCatalog(CATALOG_BODY);
     const initial: KimiConfig = {
       providers: {
         anthropic: {
@@ -861,7 +856,7 @@ describe('kimi provider catalog add', () => {
   });
 
   it('falls back to KIMI_REGISTRY_API_KEY when --api-key is omitted', async () => {
-    mockRegistryFetch(CATALOG_BODY);
+    serveCatalog(CATALOG_BODY);
     const { harness, current } = makeHarness({ providers: {} } as KimiConfig);
     const { deps, exitCodes } = makeDeps(harness, {
       env: { KIMI_REGISTRY_API_KEY: 'sk-env' },
@@ -874,7 +869,7 @@ describe('kimi provider catalog add', () => {
   });
 
   it('lets --base-url override the catalog-declared endpoint', async () => {
-    mockRegistryFetch(CATALOG_BODY);
+    serveCatalog(CATALOG_BODY);
     const { harness, current } = makeHarness({ providers: {} } as KimiConfig);
     const { deps, exitCodes } = makeDeps(harness);
 
@@ -893,7 +888,7 @@ describe('kimi provider catalog add', () => {
   });
 
   it('strips a trailing /v1 from --base-url for Anthropic-wire imports', async () => {
-    mockRegistryFetch({
+    serveCatalog({
       'claude-gateway': {
         id: 'claude-gateway',
         name: 'Claude Gateway',
@@ -919,7 +914,7 @@ describe('kimi provider catalog add', () => {
   });
 
   it('rejects an empty --base-url instead of persisting a blank endpoint', async () => {
-    mockRegistryFetch(CATALOG_BODY);
+    serveCatalog(CATALOG_BODY);
     const { harness } = makeHarness({ providers: {} } as KimiConfig);
     const { deps, stderr, exitCodes } = makeDeps(harness);
 
@@ -931,7 +926,7 @@ describe('kimi provider catalog add', () => {
   });
 
   it('requires --base-url for a non-official Anthropic-compatible vendor without one', async () => {
-    mockRegistryFetch({
+    serveCatalog({
       'claude-gateway': {
         id: 'claude-gateway',
         name: 'Claude Gateway',
@@ -959,7 +954,7 @@ describe('kimi provider catalog add', () => {
   });
 
   it('exits 1 when the api key is missing and skips the network', async () => {
-    const fetchMock = mockRegistryFetch(CATALOG_BODY);
+    routeFetchToCatalog();
     const { harness } = makeHarness({ providers: {} } as KimiConfig);
     const { deps, stderr, exitCodes } = makeDeps(harness);
 
@@ -967,11 +962,12 @@ describe('kimi provider catalog add', () => {
 
     expect(exitCodes).toEqual([1]);
     expect(stderr.join('')).toMatch(/missing api key/i);
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(requestedUrls).toEqual([]);
+    expect(catalog.requests()).toEqual([]);
   });
 
   it('exits 1 when the providerId is missing from the catalog', async () => {
-    mockRegistryFetch(CATALOG_BODY);
+    serveCatalog(CATALOG_BODY);
     const { harness } = makeHarness({ providers: {} } as KimiConfig);
     const { deps, stderr, exitCodes } = makeDeps(harness);
 
@@ -1014,7 +1010,7 @@ describe('kimi provider catalog add', () => {
   };
 
   it('guesses openai for a vendor-specific SDK and requires --base-url', async () => {
-    mockRegistryFetch(GUESS_CATALOG_BODY);
+    serveCatalog(GUESS_CATALOG_BODY);
     const { harness } = makeHarness({ providers: {} } as KimiConfig);
     const { deps, stderr, exitCodes } = makeDeps(harness);
 
@@ -1026,7 +1022,7 @@ describe('kimi provider catalog add', () => {
   });
 
   it('imports a guessed vendor with --base-url, carrying off_effort and a guess note', async () => {
-    mockRegistryFetch(GUESS_CATALOG_BODY);
+    serveCatalog(GUESS_CATALOG_BODY);
     const { harness, current } = makeHarness({ providers: {} } as KimiConfig);
     const { deps, stdout, exitCodes } = makeDeps(harness);
 
@@ -1048,7 +1044,7 @@ describe('kimi provider catalog add', () => {
   });
 
   it('refuses a proprietary SDK (bedrock) instead of guessing', async () => {
-    mockRegistryFetch(GUESS_CATALOG_BODY);
+    serveCatalog(GUESS_CATALOG_BODY);
     const { harness } = makeHarness({ providers: {} } as KimiConfig);
     const { deps, stderr, exitCodes } = makeDeps(harness);
 
@@ -1059,7 +1055,7 @@ describe('kimi provider catalog add', () => {
   });
 
   it('requires --base-url for a vendor with no catalog endpoint (azure shape)', async () => {
-    mockRegistryFetch(GUESS_CATALOG_BODY);
+    serveCatalog(GUESS_CATALOG_BODY);
     const { harness, current } = makeHarness({ providers: {} } as KimiConfig);
     const { deps, stderr, exitCodes } = makeDeps(harness);
 
@@ -1081,10 +1077,6 @@ describe('kimi provider engine routing', () => {
   beforeEach(() => {
     harnessRouting.kimiHarnessConstructor.mockClear();
     harnessRouting.harness = makeHarness({ providers: {} } as KimiConfig).harness;
-  });
-
-  afterEach(() => {
-    vi.unstubAllEnvs();
   });
 
   function registerWithDefaultHarness(program: Command): void {

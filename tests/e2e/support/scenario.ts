@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -9,8 +9,11 @@ import {
   createTestHome,
   directoryChanges,
   mergeKimiConfig,
+  productRecords,
   snapshotDirectory,
   startFakeMcpHttpServer,
+  startBrowserSite,
+  type BrowserSite,
   writeKimiConfig,
   writeMcpConfig,
   type DirectorySnapshot,
@@ -22,7 +25,8 @@ import {
   type TestHome,
   until,
 } from '@moonshot-ai/testkit/fixtures';
-import { fakeModelConfig, startFakeModel, type FakeModel, type FakeProviderOptions } from '@moonshot-ai/testkit/model';
+import { fakeModelConfig, historyFeatures, startFakeModel, type FakeModel, type FakeProviderOptions } from '@moonshot-ai/testkit/model';
+import { startKimiServices, type KimiServices } from '@moonshot-ai/testkit/services';
 import { expect, test as base, type TestInfo } from '@playwright/test';
 
 import { startAcp } from '../surfaces/acp';
@@ -30,9 +34,12 @@ import { startDesktop } from '../surfaces/desktop';
 import { clockFileOf } from '../surfaces/environment';
 import { startTui } from '../surfaces/tui';
 import { startWeb } from '../surfaces/web';
+import { REBUILD_COVERAGE, rebuildCoverage, uncomparedRebuilds, type Rebuild } from './rebuilds';
 import { CLOCK_TITLE, CONFIG_TITLE, DISK_TITLES, GIT_TITLE, MCP_TITLES, STEP_TITLES } from './steps';
 import {
+  type FeedbackOptions,
   absenceReason,
+  changedLinesOf,
   StartupFailure,
   SURFACES,
   unavailableReason,
@@ -50,15 +57,26 @@ import {
   type Frame,
   type ProductOn,
   type Surface,
+  type SubagentConversation,
+  type SubagentExpectation,
+  type TaskPanelExpectation,
   type SurfaceDriver,
   type EditorMcpServer,
+  type FileChange,
+  type GitChanges,
   type SurfaceLaunch,
   type SurfacesOf,
   type ToolExpectation,
+  type TodoItem,
+  type TurnChanges,
   type Verb,
 } from './verbs';
 
 export { expect };
+
+export { solidPng } from '@moonshot-ai/testkit/fixtures';
+export { offersPluginSkill, publishPlugin, type MarketplacePlugin } from './plugins';
+export { BROWSER_PERMISSION, browse, browserTab, browserElement, browserDialog, lastBrowserText, openBrowserPage, showsBrowserPage, uploadBrowserFile } from './browser';
 
 export interface SurfaceOptions {
   surface: Surface | undefined;
@@ -86,32 +104,47 @@ export interface ScenarioGit {
 }
 
 export interface ScenarioOptions {
-  readonly workspace?: Readonly<Record<string, string>>;
+  readonly browserSite?: true;
+  readonly workspace?: Readonly<Record<string, string | Uint8Array>>;
   readonly homeFiles?: Readonly<Record<string, string>>;
+  readonly outsideFiles?: Readonly<Record<string, string>>;
   readonly git?: ScenarioGit;
   readonly clock?: string;
   readonly provider?: ScenarioProvider;
   readonly config?: KimiConfig;
   readonly mcp?: Readonly<Record<string, ScenarioMcpServer>>;
+  readonly kimiAccount?: true | 'only';
   readonly workspaceTrust?: SurfaceLaunch['workspaceTrust'];
+  readonly args?: readonly string[];
   readonly except?: Readonly<Partial<Record<Surface, string>>>;
   readonly onlyOn?: readonly Surface[];
   readonly reason?: string;
   readonly exceptPlatforms?: Readonly<Partial<Record<Platform, string>>>;
   readonly exceptVariants?: Readonly<Partial<Record<Variant, string>>>;
+  readonly noRequestAfterRebuild?: string;
+}
+
+export interface WorktreeCheckout {
+  readonly path: string;
+  read(file: string): Promise<string>;
 }
 
 export interface Workspace {
+  path(path: string): string;
   read(path: string): Promise<string>;
   write(path: string, content: string): Promise<void>;
   expectFile(path: string, content: string): Promise<void>;
   expectMissing(path: string): Promise<void>;
   git(args: readonly string[]): Promise<void>;
+  worktrees(): Promise<readonly WorktreeCheckout[]>;
 }
 
 export interface ScenarioContext<S extends Surface> {
+  readonly site: BrowserSite;
+  readonly outsideFile: (path: string) => string;
   readonly product: ProductOn<S>;
   readonly model: FakeModel;
+  readonly kimi: KimiServices;
   readonly workspace: Workspace;
   readonly mcp: (name: string) => McpServerHandle;
   readonly clock: (time: string) => Promise<void>;
@@ -121,8 +154,11 @@ export interface ScenarioContext<S extends Surface> {
 export type ScenarioBody<S extends Surface> = (context: ScenarioContext<S>) => Promise<void>;
 
 interface RunningContext {
+  readonly site: BrowserSite;
+  readonly outsideFile: (path: string) => string;
   readonly product: Actions;
   readonly model: FakeModel;
+  readonly kimi: KimiServices;
   readonly workspace: Workspace;
   readonly mcp: (name: string) => McpServerHandle;
   readonly clock: (time: string) => Promise<void>;
@@ -150,7 +186,21 @@ export interface SelfTestSuite<S extends Surface> {
 
 type FramePolicy = 'every-step' | 'on-failure';
 
+type CaseKind = 'scenario' | 'self-test';
+
+const REBUILDS: ReadonlySet<Verb> = new Set<Verb>(['restart', 'restartDuringTurn', 'reopenOnAnotherPort', 'reload', 'reloadPage', 'startServer', 'openSession', 'searchSession', 'fork']);
+
+const TRUST_PROMPTS: Readonly<Record<NonNullable<SurfaceLaunch['workspaceTrust']>, { readonly on: readonly Surface[]; readonly elsewhere: string }>> = {
+  trust: { on: ['tui', 'desktop', 'web'], elsewhere: 'kimi acp never asks whether to trust the folder an editor opens.' },
+  exit: { on: ['tui'], elsewhere: 'only the terminal UI quits when the user declines; Desktop and Web keep the window open and block sending instead.' },
+};
+
+const DRIVER_ARGS: ReadonlySet<string> = new Set(['-c', '--continue', '-C', '-S', '--session', '-r', '--resume', '-p', '--prompt', '--output-format']);
+
 const SELF_TEST_KINDS = ['positive', 'negative'] as const;
+const SIGNED_IN_TOKEN = 'e2e-signed-in-token';
+const NO_AUTO_TITLES: KimiConfig = { extra: { auto_session_title: false } };
+const GOAL_SUBCOMMANDS: ReadonlySet<string> = new Set(['status', 'next', 'replace', 'pause', 'resume', 'cancel', '--']);
 const SELF_TEST_DIRECTORY = fileURLToPath(new URL('../self-test/', import.meta.url));
 
 function startSurface(surface: Surface, launch: SurfaceLaunch): Promise<SurfaceDriver<Surface>> {
@@ -187,7 +237,9 @@ function workspaceKey(path: string): string {
   return normalized.split(sep).join('/');
 }
 
-async function seedFiles(root: string, files: Readonly<Record<string, string>>): Promise<void> {
+const OUTSIDE_FOLDER = 'outside';
+
+async function seedFiles(root: string, files: Readonly<Record<string, string | Uint8Array>>): Promise<void> {
   for (const [path, content] of Object.entries(files)) {
     const target = join(root, workspaceKey(path));
     await mkdir(dirname(target), { recursive: true });
@@ -204,9 +256,16 @@ async function readIfPresent(path: string): Promise<string | undefined> {
   }
 }
 
-function promptCheck(verb: 'send' | 'queue' | 'steer' | 'openSession' | 'btw'): (text: string) => void {
+function promptCheck(verb: 'send' | 'mention' | 'attach' | 'pasteImage' | 'queue' | 'steer' | 'openSession' | 'searchSession' | 'btw' | 'startGoal' | 'quoteTerminalOutput' | 'rateReply'): (text: string) => void {
   return (text) => {
-    if (!/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u.test(text) || text !== text.trim()) {
+    const lines = text.split('\n');
+    if (verb === 'send' && lines.length > 1) {
+      if (text !== text.trim() || lines.some((line) => !/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]*$/u.test(line) || line !== line.trimEnd())) {
+        throw new Error(
+          `send() takes printable text without surrounding spaces; its lines are joined by "\\n", may be blank or indented, and end without spaces. Got ${JSON.stringify(text)}`,
+        );
+      }
+    } else if (!/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u.test(text) || text !== text.trim()) {
       throw new Error(`${verb}() takes one line of printable text without surrounding spaces, got ${JSON.stringify(text)}`);
     }
     if (text.endsWith('\\')) {
@@ -246,7 +305,7 @@ function assertToolExpectation(expectation: ToolExpectation): void {
   }
 }
 
-function lineCheck(verb: 'expectError' | 'expectAbsent' | 'rejectWithFeedback' | 'answer' | 'answerOther' | 'switchModel' | 'btw'): (text: string) => void {
+function lineCheck(verb: 'expectError' | 'expectAbsent' | 'rejectWithFeedback' | 'revisePlan' | 'expectPlanReview' | 'approvePlan' | 'answer' | 'answerOther' | 'switchModel' | 'setSubagentModel' | 'installPlugin' | 'setPluginEnabled' | 'uninstallPlugin' | 'btw' | 'searchSession' | 'runInTerminal' | 'expectTerminal' | 'quoteTerminalOutput' | 'runShell' | 'expectShellOutput' | 'expectPageDialog' | 'answerPageDialog' | 'closeBrowserTab' | 'setSitePermission' | 'expectSubagents' | 'expectSubagentConversation' | 'openTask' | 'expectTaskPanel'): (text: string) => void {
   return (text) => {
     if (!/^[ -~]+$/.test(text) || text !== text.trim()) {
       throw new Error(`${verb}() takes one line of printable ASCII without surrounding spaces, got ${JSON.stringify(text)}`);
@@ -255,8 +314,8 @@ function lineCheck(verb: 'expectError' | 'expectAbsent' | 'rejectWithFeedback' |
 }
 
 function assertSkillName(name: string): void {
-  if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) {
-    throw new Error(`useSkill() takes the name of a skill in lowercase letters, digits and dashes, like "release-notes", got ${JSON.stringify(name)}`);
+  if (!/^(?:[a-z0-9][a-z0-9-]*:)?[a-z0-9][a-z0-9-]*$/.test(name)) {
+    throw new Error(`useSkill() takes the name of a skill in lowercase letters, digits and dashes, like "release-notes", or a plugin skill after its plugin, like "release-kit:release-notes", got ${JSON.stringify(name)}`);
   }
 }
 
@@ -282,6 +341,111 @@ function assertApprovalExpectation(expectation: ApprovalExpectation): void {
   }
 }
 
+function assertObjective(objective: string): void {
+  promptCheck('startGoal')(objective);
+  const first = objective.split(/\s+/)[0] ?? '';
+  if (GOAL_SUBCOMMANDS.has(first)) {
+    throw new Error(`startGoal() cannot take an objective that starts with ${JSON.stringify(first)}: the terminal UI reads /goal ${first} as a subcommand. Got ${JSON.stringify(objective)}`);
+  }
+}
+
+function workspaceFileCheck(verb: 'mention' | 'attach' | 'pasteImage' | 'addAttachment' | 'removeAttachment' | 'sendFeedback' | 'expectTurnChanges' | 'expectGitChanges'): (path: string) => void {
+  return (path) => {
+    if (!/^[!-~]+$/.test(path) || workspaceKey(path) !== path || path.endsWith('/')) {
+      throw new Error(`${verb}() takes a file as a normalized path relative to the workspace, without spaces, like "src/app.ts", got ${JSON.stringify(path)}`);
+    }
+  };
+}
+
+const MOST_FILES_ON_A_TURN_CARD = 3;
+
+function assertChangedFiles(verb: 'expectTurnChanges' | 'expectGitChanges', files: Readonly<Record<string, FileChange>>): void {
+  for (const [path, change] of Object.entries(files)) {
+    workspaceFileCheck(verb)(path);
+    const { added, removed } = changedLinesOf(change);
+    if (added.length + removed.length === 0) {
+      throw new Error(`${verb}() needs at least one added or removed line for each file, got none for ${JSON.stringify(path)}`);
+    }
+    for (const line of [...added, ...removed]) {
+      if (!/^[ -~]+$/.test(line) || line !== line.trim()) {
+        throw new Error(`${verb}() takes each changed line as one line of printable ASCII without surrounding spaces, got ${JSON.stringify(line)}`);
+      }
+    }
+  }
+}
+
+function assertTurnChanges(files: TurnChanges): void {
+  assertChangedFiles('expectTurnChanges', files);
+  if (Object.keys(files).length > MOST_FILES_ON_A_TURN_CARD) {
+    throw new Error(`expectTurnChanges() reads at most ${MOST_FILES_ON_A_TURN_CARD} files: the card lists that many and hides the rest behind a "more" button. Got ${JSON.stringify(Object.keys(files))}`);
+  }
+}
+
+function assertGitChanges(files: GitChanges): void {
+  assertChangedFiles('expectGitChanges', files);
+  for (const [path, change] of Object.entries(files)) {
+    const { added, removed } = changedLinesOf(change);
+    if (change.status === 'added' && removed.length > 0) throw new Error(`expectGitChanges() cannot show removed lines in the added file ${JSON.stringify(path)}`);
+    if (change.status === 'deleted' && added.length > 0) throw new Error(`expectGitChanges() cannot show added lines in the deleted file ${JSON.stringify(path)}`);
+  }
+}
+
+function assertTaskPanel({ description, output }: TaskPanelExpectation): void {
+  lineCheck('expectTaskPanel')(description);
+  if (output.length === 0) throw new Error('expectTaskPanel() needs the lines the task printed; an open task shows its whole output.');
+  for (const line of output) lineCheck('expectTaskPanel')(line);
+}
+
+function assertSubagents(agents: readonly SubagentExpectation[]): void {
+  for (const { description } of agents) lineCheck('expectSubagents')(description);
+  if (new Set(agents.map(({ description }) => description)).size !== agents.length) {
+    throw new Error(`expectSubagents() needs distinct descriptions, so each one names a single sub agent. Got ${JSON.stringify(agents.map(({ description }) => description))}`);
+  }
+}
+
+function assertSubagentConversation(description: string, { replies }: SubagentConversation): void {
+  lineCheck('expectSubagentConversation')(description);
+  if (replies.length === 0) throw new Error('expectSubagentConversation() needs the replies the sub agent gave; every sub agent conversation ends with one.');
+  for (const reply of replies) lineCheck('expectSubagentConversation')(reply);
+}
+
+const MOST_TODOS_ON_A_CARD = 3;
+
+function assertTodos(todos: readonly TodoItem[]): void {
+  if (todos.length > MOST_TODOS_ON_A_CARD) {
+    throw new Error(`expectTodos() reads at most ${MOST_TODOS_ON_A_CARD} items: the terminal UI folds a longer to-do list behind ctrl+o. Got ${todos.length}`);
+  }
+  for (const { title } of todos) {
+    if (!/^[ -~]+$/.test(title) || title !== title.trim()) {
+      throw new Error(`expectTodos() takes each title as one line of printable ASCII without surrounding spaces, got ${JSON.stringify(title)}`);
+    }
+  }
+  if (new Set(todos.map(({ title }) => title)).size !== todos.length) {
+    throw new Error(`expectTodos() needs distinct titles, so each one names a single item. Got ${JSON.stringify(todos.map(({ title }) => title))}`);
+  }
+}
+
+function imageFileCheck(verb: 'pasteImage' | 'addAttachment' | 'removeAttachment' | 'sendFeedback', action: string): (path: string) => void {
+  return (path) => {
+    workspaceFileCheck(verb)(path);
+    if (!/\.(?:png|jpe?g|gif|webp)$/i.test(path)) {
+      throw new Error(`${verb}() ${action} an image file (.png, .jpg, .jpeg, .gif or .webp), got ${JSON.stringify(path)}`);
+    }
+  };
+}
+
+function assertFeedbackOptions(_text: string, options?: FeedbackOptions): void {
+  const media = options?.media ?? [];
+  for (const path of media) imageFileCheck('sendFeedback', 'attaches')(path);
+  const names = media.map((path) => path.slice(path.lastIndexOf('/') + 1));
+  if (new Set(names).size !== names.length) throw new Error(`sendFeedback() needs media with distinct file names, so each one names a single picked file. Got ${JSON.stringify(media)}`);
+}
+
+function assertPastedImage(path: string, text: string): void {
+  imageFileCheck('pasteImage', 'pastes')(path);
+  promptCheck('pasteImage')(text);
+}
+
 function assertWorkspaceDirectory(path: string): void {
   if (!/^[!-~]+$/.test(path) || workspaceKey(path) !== path) {
     throw new Error(`addDir() takes a directory as a normalized path relative to the workspace, without spaces, like "docs", got ${JSON.stringify(path)}`);
@@ -292,25 +456,85 @@ function assertWorkspaceDirectory(path: string): void {
 }
 
 const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => void } = {
+  rateReply: (reply, rating, feedback) => {
+    promptCheck('rateReply')(reply);
+    if (feedback === undefined) return;
+    if (rating !== 'down') throw new Error(`rateReply() takes reasons and details only for a 'down' rating; the product asks for them only when the user dislikes a reply, got ${JSON.stringify(rating)}`);
+    if (feedback.reasons.length === 0 || new Set(feedback.reasons).size !== feedback.reasons.length) {
+      throw new Error(`rateReply() needs one or more distinct reasons: the product does not submit details without a reason, got ${JSON.stringify(feedback.reasons)}`);
+    }
+    if (feedback.text !== undefined) promptCheck('rateReply')(feedback.text);
+  },
   send: promptCheck('send'),
+  pasteImage: assertPastedImage,
+  mention: (path, text) => {
+    workspaceFileCheck('mention')(path);
+    promptCheck('mention')(text);
+  },
+  attach: (path, text) => {
+    workspaceFileCheck('attach')(path);
+    promptCheck('attach')(text);
+  },
+  addAttachment: imageFileCheck('addAttachment', 'adds'),
+  removeAttachment: imageFileCheck('removeAttachment', 'takes away'),
   queue: promptCheck('queue'),
   steer: promptCheck('steer'),
   expectTool: assertToolExpectation,
   rejectWithFeedback: lineCheck('rejectWithFeedback'),
+  approvePlan: (approach) => {
+    if (approach !== undefined) lineCheck('approvePlan')(approach);
+  },
+  revisePlan: lineCheck('revisePlan'),
+  expectPlanReview: lineCheck('expectPlanReview'),
   answer: lineCheck('answer'),
   answerOther: lineCheck('answerOther'),
   expectApproval: assertApprovalExpectation,
+  expectTurnChanges: assertTurnChanges,
+  expectGitChanges: assertGitChanges,
+  expectTodos: assertTodos,
+  openTask: lineCheck('openTask'),
+  sendFeedback: assertFeedbackOptions,
+  expectTaskPanel: assertTaskPanel,
+  expectSubagents: assertSubagents,
+  expectSubagentConversation: assertSubagentConversation,
+  expectPageDialog: lineCheck('expectPageDialog'),
+  answerPageDialog: (message, button) => {
+    lineCheck('answerPageDialog')(message);
+    lineCheck('answerPageDialog')(button);
+  },
+  closeBrowserTab: lineCheck('closeBrowserTab'),
+  setSitePermission: lineCheck('setSitePermission'),
+  runInTerminal: lineCheck('runInTerminal'),
+  expectTerminal: lineCheck('expectTerminal'),
+  runShell: lineCheck('runShell'),
+  expectShellOutput: (command, line) => {
+    lineCheck('expectShellOutput')(command);
+    lineCheck('expectShellOutput')(line);
+  },
+  quoteTerminalOutput: (line, text) => {
+    lineCheck('quoteTerminalOutput')(line);
+    promptCheck('quoteTerminalOutput')(text);
+  },
   expectError: lineCheck('expectError'),
   expectAbsent: lineCheck('expectAbsent'),
   openSession: promptCheck('openSession'),
+  searchSession: (query, title) => {
+    lineCheck('searchSession')(query);
+    promptCheck('searchSession')(title);
+  },
   useSkill: assertSkillName,
   switchModel: lineCheck('switchModel'),
+  setSubagentModel: lineCheck('setSubagentModel'),
   setThinkingEffort: assertEffort,
+  installPlugin: lineCheck('installPlugin'),
+  setPluginEnabled: (name) => lineCheck('setPluginEnabled')(name),
+  uninstallPlugin: lineCheck('uninstallPlugin'),
   addDir: assertWorkspaceDirectory,
   btw: (question, reply) => {
     promptCheck('btw')(question);
     lineCheck('btw')(reply);
   },
+  startGoal: assertObjective,
 };
 
 
@@ -340,6 +564,9 @@ class ScenarioSession {
   private readonly declared = new Map<string, string | undefined>();
   private home: TestHome | undefined;
   private model: FakeModel | undefined;
+  private kimi: KimiServices | undefined;
+  private site: BrowserSite | undefined;
+  private kimiOnly = false;
   private readonly mcpServers = new Map<string, FakeMcpHttpServer>();
   private readonly editorMcpServers: EditorMcpServer[] = [];
   private driver: SurfaceDriver<Surface> | undefined;
@@ -356,6 +583,9 @@ class ScenarioSession {
   private workspaceTrust: SurfaceLaunch['workspaceTrust'];
   private readonly earlierDiagnostics: Diagnostic[] = [];
   private readonly performed = new Set<Verb>();
+  private readonly rebuilds: Rebuild[] = [];
+  private kind: CaseKind = 'self-test';
+  private noRequestAfterRebuild: string | undefined;
   private exceptPlatforms: readonly string[] = [];
 
   constructor(surface: Surface, variant: Variant | undefined) {
@@ -363,35 +593,57 @@ class ScenarioSession {
     this.variant = variant;
   }
 
-  async start(options: ScenarioOptions, frames: FramePolicy, testInfo: TestInfo): Promise<RunningContext> {
+  async start(options: ScenarioOptions, frames: FramePolicy, kind: CaseKind, testInfo: TestInfo): Promise<RunningContext> {
     this.frames = frames;
+    this.kind = kind;
+    this.noRequestAfterRebuild = options.noRequestAfterRebuild;
     this.exceptPlatforms = Object.keys(options.exceptPlatforms ?? {});
     this.testInfo = testInfo;
     this.workspaceTrust = options.workspaceTrust;
     const home = await createTestHome(`e2e-${this.surface}`);
     this.home = home;
+    const site = options.browserSite === true ? await startBrowserSite() : undefined;
+    this.site = site;
     assertOutsideGitWorkTree(home.workspace);
     await Promise.all([
       seedFiles(home.workspace, options.workspace ?? {}),
       seedFiles(home.home, options.homeFiles ?? {}),
+      seedFiles(join(home.root, OUTSIDE_FOLDER), options.outsideFiles ?? {}),
     ]);
     if (options.git !== undefined) await createGitRepository(home.workspace, { branches: options.git.branches });
     this.gitWorkspace = options.git !== undefined;
-    const model = await startFakeModel();
+    const model = await startFakeModel({ requirePromptCacheKey: true });
     this.model = model;
-    let config = mergeKimiConfig(fakeModelConfig(model, options.provider), options.config ?? {});
+    const kimi = options.kimiAccount === undefined ? undefined : await startKimiServices({ accessToken: SIGNED_IN_TOKEN, model });
+    this.kimi = kimi;
+    this.kimiOnly = options.kimiAccount === 'only';
+    const defaults = mergeKimiConfig(this.kimiOnly ? {} : fakeModelConfig(model, options.provider), kimi === undefined ? {} : NO_AUTO_TITLES);
+    let config = mergeKimiConfig(defaults, options.config ?? {});
     await writeKimiConfig(home.dataDir, config);
     await this.startMcpServers(home, options.mcp);
     if (options.clock !== undefined) await writeFile(clockFileOf(home), timeOf(options.clock));
     const startupStep = this.workspaceTrust === undefined ? '启动产品，等到可以输入' : '启动产品，处理工作区信任提示';
     await base.step(startupStep, async () => {
-      this.driver = await this.launch({ home, model, workspaceTrust: this.workspaceTrust, ...this.launchOptions() });
+      this.driver = await this.launch({ home, model, workspaceTrust: this.workspaceTrust, ...(options.args === undefined ? {} : { args: options.args }), ...this.launchOptions() });
       this.baseline = await this.workTreeSnapshot(home.workspace);
       if (frames === 'every-step') await this.show('00 启动完成');
     });
     return {
+      get site(): BrowserSite {
+        if (site === undefined) throw new Error('site needs the browserSite scenario option.');
+        return site;
+      },
+      outsideFile: (path) => {
+        const key = workspaceKey(path);
+        if (!Object.hasOwn(options.outsideFiles ?? {}, key)) throw new Error(`outsideFile() needs a file declared in outsideFiles, got ${JSON.stringify(path)}`);
+        return join(home.root, OUTSIDE_FOLDER, key);
+      },
       product: this.userActions(),
       model,
+      get kimi(): KimiServices {
+        if (kimi === undefined) throw new Error('kimi is the fake Kimi account the product signs in to; give the scenario the kimiAccount option to start it.');
+        return kimi;
+      },
       workspace: this.workspace(home.workspace),
       mcp: (name) => this.mcpServer(name),
       clock: (time) =>
@@ -461,12 +713,15 @@ class ScenarioSession {
       if (!passed) await this.show(this.failedStep === undefined ? `${this.nextStep()} 失败时的画面` : `${this.failedStep}：失败时的画面`);
       const problems = passed ? await this.closingProblems() : [];
       if (!passed || problems.length > 0) await this.attachDiagnostics(testInfo);
+      else if (this.kind === 'scenario' && model !== undefined) await this.attachRebuildCoverage(testInfo, model);
       if (problems.length > 0) throw new Error(`The scenario body passed, but the closing checks failed:\n\n${problems.join('\n\n')}`);
       clean = passed;
     } finally {
       await this.driver?.kill();
       await model?.close();
+      await this.kimi?.close();
       for (const server of this.mcpServers.values()) await server.close();
+      await this.site?.close();
       if (clean) await home.remove();
       else testInfo.annotations.push({ type: 'test home', description: home.root });
     }
@@ -482,16 +737,25 @@ class ScenarioSession {
     const title = (STEP_TITLES[verb] as (...values: readonly unknown[]) => string)(...args);
     this.failedStep = undefined;
     await base.step(title, async () => {
+      const before = this.requestCount();
       try {
         (PRECHECKS[verb] as ((...values: readonly unknown[]) => void) | undefined)?.(...args);
+        if ((verb === 'signIn' || verb === 'signOut') && this.kimi === undefined) {
+          throw new Error(`${verb}() signs in to or out of the fake Kimi account; give the scenario the kimiAccount option.`);
+        }
         await this.dispatch(verb, args);
       } catch (error) {
         this.failedStep = `${number} ${title}`;
         throw error;
       }
+      if (REBUILDS.has(verb)) this.rebuilds.push({ step: `${number} ${title}`, before, after: this.requestCount() });
       if (verbSpec(verb).checksInterface) this.interfaceChecks += 1;
       if (this.frames === 'every-step') await this.show(`${number} ${title}之后`);
     });
+  }
+
+  private requestCount(): number {
+    return this.model?.requests().length ?? 0;
   }
 
   private async dispatch(verb: Verb, args: readonly unknown[]): Promise<void> {
@@ -521,13 +785,14 @@ class ScenarioSession {
     const method: unknown = Reflect.get(driver, verb);
     if (typeof method !== 'function') throw new Error(`The ${this.surface} driver does not implement ${verb}().`);
     await Reflect.apply(method, driver, args);
-    if (verb === 'send' || verb === 'queue' || verb === 'steer' || verb === 'submit') {
+    if (verb === 'send' || verb === 'queue' || verb === 'steer' || verb === 'submit' || verb === 'startGoal') {
       const prompt = String(args[0]);
       this.conversation.title ??= prompt;
       this.conversation.lastPrompt = prompt;
     }
+    if (verb === 'mention' || verb === 'attach' || verb === 'pasteImage') this.conversation.lastPrompt = String(args[1]);
     if (verb === 'undo') this.conversation.lastPrompt = undefined;
-    if (verb === 'newSession' || verb === 'addWorkspace') {
+    if (verb === 'newSession' || verb === 'newWorktreeSession' || verb === 'addWorkspace') {
       this.conversation = {};
       this.conversations.push(this.conversation);
     }
@@ -537,8 +802,8 @@ class ScenarioSession {
       this.conversation = { ...(title === undefined ? {} : { title: `Fork: ${title}` }), ...(lastPrompt === undefined ? {} : { lastPrompt }) };
       this.conversations.push(this.conversation);
     }
-    if (verb === 'openSession') {
-      const title = String(args[0]);
+    if (verb === 'openSession' || verb === 'searchSession') {
+      const title = String(args[verb === 'openSession' ? 0 : 1]);
       this.conversation = this.conversations.find((conversation) => conversation.title === title) ?? { title };
     }
   }
@@ -554,9 +819,13 @@ class ScenarioSession {
     }
   }
 
-  private launchOptions(): Pick<SurfaceLaunch, 'variant' | 'editorMcpServers'> {
+  private launchOptions(): Pick<SurfaceLaunch, 'variant' | 'editorMcpServers' | 'kimiAccount'> {
+    const kimi = this.kimi;
     return {
       ...(this.variant === undefined ? {} : { variant: this.variant }),
+      ...(kimi === undefined
+        ? {}
+        : { kimiAccount: { baseUrl: kimi.baseUrl, oauthHost: kimi.origin, modelName: kimi.modelName, modelDisplayName: kimi.modelDisplayName, nickname: kimi.nickname, only: this.kimiOnly, signIns: () => kimi.signIns() } }),
       ...(this.editorMcpServers.length === 0 ? {} : { editorMcpServers: this.editorMcpServers }),
     };
   }
@@ -652,6 +921,7 @@ class ScenarioSession {
 
   private workspace(root: string): Workspace {
     return {
+      path: (path) => join(root, workspaceKey(path)),
       read: (path) => readFile(join(root, workspaceKey(path)), 'utf8'),
       write: (path, content) =>
         base.step(DISK_TITLES.write(path, content), async () => {
@@ -679,6 +949,20 @@ class ScenarioSession {
           const after = await this.workTreeSnapshot(root);
           for (const { path } of directoryChanges(before, after)) this.declared.set(path, Object.hasOwn(after, path) ? after[path] : undefined);
         }),
+      worktrees: () =>
+        base.step(DISK_TITLES.worktrees(), async () => {
+          if (!this.gitWorkspace) throw new Error('workspace.worktrees() runs git in the workspace like the user in a terminal; make the workspace a repository with the git option.');
+          const listed = await runGit(root, ['worktree', 'list', '--porcelain', '-z']);
+          return listed.split('\0\0').filter((record) => record !== '').slice(1).map((record): WorktreeCheckout => {
+            const fields = record.split('\0');
+            const path = fields.find((field) => field.startsWith('worktree '))?.slice('worktree '.length);
+            if (path === undefined) throw new Error(`git worktree list returned a checkout without a path: ${JSON.stringify(record)}`);
+            return {
+              path,
+              read: (file) => base.step(DISK_TITLES.worktreeRead(path, file), () => readFile(join(path, workspaceKey(file)), 'utf8')),
+            };
+          });
+        }),
     };
   }
 
@@ -705,6 +989,11 @@ class ScenarioSession {
     } catch (error) {
       problems.push(`The fake model reported problems:\n${problemOf(error)}`);
     }
+    try {
+      this.kimi?.verify();
+    } catch (error) {
+      problems.push(`The fake Kimi services reported problems:\n${problemOf(error)}`);
+    }
     const keys = [...new Set(model.promptCache().filter((entry) => entry.role === 'main' && !entry.rejected).map((entry) => entry.cacheKey))];
     if (keys.length > this.conversations.length) {
       problems.push(
@@ -712,6 +1001,7 @@ class ScenarioSession {
           'A provider reuses a cached prefix only under the same key, so every request of a session must keep its key, also after a restart.',
       );
     }
+    problems.push(...this.rebuildProblems(model));
     const changes = directoryChanges(this.expectedWorkspace(baseline), await this.workTreeSnapshot(home.workspace));
     if (changes.length > 0) {
       problems.push(
@@ -723,6 +1013,26 @@ class ScenarioSession {
       );
     }
     return problems;
+  }
+
+  private rebuildProblems(model: FakeModel): string[] {
+    if (this.kind !== 'scenario') return [];
+    const uncompared = uncomparedRebuilds(model.promptCache(), this.rebuilds);
+    if (this.noRequestAfterRebuild !== undefined) {
+      return uncompared.length > 0
+        ? []
+        : ['The scenario gives noRequestAfterRebuild, but after every rebuild of the history a later main request extended one sent before it. Remove the option.'];
+    }
+    return uncompared.map(
+      (rebuild) =>
+        `After step ${rebuild.step}, no main request extended a main request sent before it, so the prompt cache ledger never compared the rebuilt history with the history sent before. ` +
+        'Send another message after the rebuild and let its turn finish, or give the scenario noRequestAfterRebuild with the reason it cannot.',
+    );
+  }
+
+  private async attachRebuildCoverage(testInfo: TestInfo, model: FakeModel): Promise<void> {
+    const coverage = rebuildCoverage(model.promptCache(), this.rebuilds, (request) => historyFeatures(model.request(request).view.messages));
+    await testInfo.attach(REBUILD_COVERAGE, { body: JSON.stringify(coverage), contentType: 'application/json' });
   }
 
   private expectedWorkspace(baseline: DirectorySnapshot): DirectorySnapshot {
@@ -757,9 +1067,9 @@ class ScenarioSession {
       await testInfo.attach('network-guard', { body: violations.join('\n'), contentType: 'text/plain' });
     }
     if (home === undefined) return;
-    const logs = join(home.dataDir, 'logs');
-    for (const entry of await readdir(logs, { withFileTypes: true }).catch(() => [])) {
-      if (entry.isFile()) await testInfo.attach(`product-log-${entry.name}`, { path: join(logs, entry.name), contentType: 'text/plain' });
+    for (const record of await productRecords(home)) {
+      if ('path' in record) await testInfo.attach(record.name, { path: record.path, contentType: 'text/plain' });
+      else await testInfo.attach(record.name, { body: record.body, contentType: 'text/plain' });
     }
   }
 }
@@ -784,8 +1094,21 @@ function assertScenarioOptions(title: string, options: ScenarioOptions): void {
   if (fromEditor.some(([, server]) => server.deferred !== undefined)) {
     throw new Error(`Scenario "${title}" sets deferred on an MCP server the editor passes; an ACP editor cannot mark a server as deferred.`);
   }
-  if (options.workspaceTrust !== undefined && (options.onlyOn?.length !== 1 || options.onlyOn[0] !== 'tui')) {
-    throw new Error(`Scenario "${title}" sets workspaceTrust without limiting the scenario to TUI.`);
+  if (options.args !== undefined) {
+    if (options.onlyOn?.length !== 1 || options.onlyOn[0] !== 'tui') {
+      throw new Error(`Scenario "${title}" passes command-line arguments, which only the terminal UI takes from the user; limit the scenario to TUI.`);
+    }
+    const owned = options.args.filter((arg) => DRIVER_ARGS.has(arg.split('=')[0] ?? arg));
+    if (owned.length > 0) {
+      throw new Error(`Scenario "${title}" passes ${owned.join(', ')}: the driver starts the product interactively and reopens it with --continue, so it owns these arguments.`);
+    }
+  }
+  if (options.workspaceTrust !== undefined) {
+    const { on, elsewhere } = TRUST_PROMPTS[options.workspaceTrust];
+    const outside = SURFACES.filter((surface) => notApplicableReason(options, surface) === undefined && !on.includes(surface));
+    if (outside.length > 0) {
+      throw new Error(`Scenario "${title}" sets workspaceTrust: '${options.workspaceTrust}' but runs on ${outside.join(', ')}: ${elsewhere} Leave them out with except or onlyOn.`);
+    }
   }
   for (const [surface, reason] of Object.entries(options.except ?? {})) {
     if (reason.trim() === '') throw new Error(`Scenario "${title}" excludes ${surface} without a reason.`);
@@ -802,6 +1125,12 @@ function assertScenarioOptions(title: string, options: ScenarioOptions): void {
   if (options.onlyOn === undefined && options.reason !== undefined) {
     throw new Error(`Scenario "${title}" gives a reason without onlyOn; put per-surface reasons in except.`);
   }
+  if (options.kimiAccount === 'only' && options.provider !== undefined) {
+    throw new Error(`Scenario "${title}" makes the Kimi account the only provider, so the product has no configured provider; the account's model takes the place of provider.`);
+  }
+  if (options.noRequestAfterRebuild?.trim() === '') {
+    throw new Error(`Scenario "${title}" gives noRequestAfterRebuild without a reason.`);
+  }
 }
 
 function notApplicableReason(options: ScenarioOptions, surface: Surface): string | undefined {
@@ -815,7 +1144,7 @@ function platformExclusion(options: ScenarioOptions): string | undefined {
   return reasons[process.platform];
 }
 
-function register(title: string, options: ScenarioOptions, body: RunningBody, frames: FramePolicy): void {
+function register(title: string, options: ScenarioOptions, body: RunningBody, frames: FramePolicy, kind: CaseKind): void {
   assertScenarioOptions(title, options);
   test(title, async ({ surface, variant, session }, testInfo) => {
     const reason = surface === undefined ? undefined : notApplicableReason(options, surface);
@@ -824,12 +1153,12 @@ function register(title: string, options: ScenarioOptions, body: RunningBody, fr
     testInfo.skip(platformReason !== undefined, `not applicable on ${process.platform}: ${String(platformReason)}`);
     const variantReason = variant === undefined ? undefined : options.exceptVariants?.[variant];
     testInfo.skip(variantReason !== undefined, `not applicable on ${String(variant)}: ${String(variantReason)}`);
-    await body(await session.start(options, frames, testInfo));
+    await body(await session.start(options, frames, kind, testInfo));
   });
 }
 
 export function scenario<const O extends ScenarioOptions>(title: string, options: O, body: ScenarioBody<RunsOn<O>>): void {
-  register(title, options, body as unknown as RunningBody, 'every-step');
+  register(title, options, body as unknown as RunningBody, 'every-step', 'scenario');
 }
 
 function selfTestFile(verb: Verb): string {
@@ -850,8 +1179,8 @@ function withinVerb(verb: Verb, title: string, given: ScenarioOptions): Scenario
   return { ...options, except: { ...Object.fromEntries(reasons), ...options.except } };
 }
 
-export function selfTestCase<const O extends ScenarioOptions>(options: O, run: ScenarioBody<RunsOn<O>>): SelfTestCase<Surface> {
-  return { ...options, run: run as unknown as ScenarioBody<Surface> };
+export function selfTestCase<const O extends ScenarioOptions, S extends Surface = Surface>(options: O, run: ScenarioBody<RunsOn<O>>): SelfTestCase<S> {
+  return { ...options, run: run as unknown as ScenarioBody<S> };
 }
 
 export function selfTest<V extends Verb>(verb: V, suite: SelfTestSuite<SurfacesOf<V>>): void {
@@ -866,7 +1195,7 @@ export function selfTest<V extends Verb>(verb: V, suite: SelfTestSuite<SurfacesO
     if (uncovered.length > 0) {
       throw new Error(`The ${verb} self-test has no ${kind} case on: ${uncovered.join(', ')}. Every user action needs both kinds on every surface where it exists.`);
     }
-    for (const { name, run, options } of cases) register(name, options, run as unknown as RunningBody, 'on-failure');
+    for (const { name, run, options } of cases) register(name, options, run as unknown as RunningBody, 'on-failure', 'self-test');
   }
 }
 

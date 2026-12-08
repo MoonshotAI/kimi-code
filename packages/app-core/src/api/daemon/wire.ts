@@ -1,3 +1,4 @@
+import type { AppClientKind, AppVisibilityClientKind } from '../types';
 
 export interface WireEnvelope<T> {
   code: number;
@@ -84,6 +85,8 @@ export interface WireSession {
   metadata?: Record<string, unknown>;
   git?: WireSessionGit;
   worktree?: WireSessionWorktree;
+  client_kind?: AppClientKind;
+  visibility?: readonly AppVisibilityClientKind[];
 }
 
 export interface WireWorktreeBase {
@@ -196,12 +199,21 @@ export interface WireGitBranch {
   remote_source?: 'upstream' | 'same_name';
 }
 
+export type WireWorktreeUnavailableReason =
+  | 'not_git_repo'
+  | 'repo_subdirectory'
+  | 'invalid_git_metadata'
+  | 'empty_repo'
+  | 'git_unavailable'
+  | 'git_check_failed';
+
 export interface WireWorkspaceGitBranches {
   is_repo: boolean;
   head_branch?: string;
   dirty: boolean;
   remotes: string[];
   branches: WireGitBranch[];
+  worktree_unavailable_reason?: WireWorktreeUnavailableReason;
 }
 
 export interface WireListWorktreesResponse {
@@ -330,6 +342,8 @@ export interface WireWorkspace {
   last_opened_at?: string;
   session_count: number;
   device_id?: string;
+  client_kind?: AppClientKind;
+  visibility?: readonly AppVisibilityClientKind[];
 }
 
 export interface WireFsBrowseEntry {
@@ -502,8 +516,7 @@ interface WireAgentFrameBase {
   event_created_at: string;
 }
 
-export interface WireAgentStateFrame extends WireAgentFrameBase {
-  type: 'agent';
+export interface WireAgentState {
   status: 'idle' | 'running' | 'ended';
   compacting: boolean;
   model?: string;
@@ -512,6 +525,11 @@ export interface WireAgentStateFrame extends WireAgentFrameBase {
   plan_mode: boolean;
   swarm_mode: boolean;
   tower_mode: boolean;
+  profile_revision?: number;
+}
+
+export interface WireAgentStateFrame extends WireAgentFrameBase, WireAgentState {
+  type: 'agent';
 }
 
 export interface WireContextFrame extends WireAgentFrameBase {
@@ -705,6 +723,7 @@ export interface WireConfig {
   };
   telemetry?: boolean;
   disable_feedback_survey?: boolean;
+  update_channel?: 'latest' | 'canary' | 'stable';
   raw?: Record<string, unknown>;
   warnings?: readonly { domain?: string; message: string }[];
 }
@@ -821,6 +840,42 @@ export interface WireLogoutResult {
 export interface WireOAuthRegionResult {
   region: 'mainland-cn' | 'global';
 }
+
+export type WireManagedWorkspace =
+  | {
+      kind: 'personal';
+      key: string;
+      name: string;
+      current: boolean;
+      disabled: boolean;
+      switchable: boolean;
+      roles: string[];
+    }
+  | {
+      kind: 'business';
+      key: string;
+      business_id: string;
+      name: string;
+      status: string;
+      current: boolean;
+      disabled: boolean;
+      switchable: boolean;
+      nickname?: string;
+      roles: string[];
+    };
+
+export type WireManagedWorkspacesResult =
+  | { kind: 'ok'; workspaces: WireManagedWorkspace[] }
+  | { kind: 'error'; message: string; status?: number; error_code?: string };
+
+export type WireWorkspaceSwitchResult =
+  | {
+      kind: 'ok';
+      provider: string;
+      target: { kind: 'personal' } | { kind: 'business'; business_id: string };
+      warning?: string;
+    }
+  | { kind: 'error'; message: string; status?: number; error_code?: string };
 
 export interface WireFileMeta {
   id: string;

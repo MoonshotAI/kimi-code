@@ -16,16 +16,22 @@ import { describe, expect, it } from 'vitest';
 const useSignalPreload = process.platform === 'win32';
 const signalPreloads = useSignalPreload
   ? [`data:text/javascript,${encodeURIComponent(
-      "process.stdin.once('data', (signal) => process.emit(signal.toString()));",
+      "process.stdin.on('data', (chunk) => { for (const signal of chunk.toString().split('\\n').filter(Boolean)) process.emit(signal); });",
     )}`]
   : [];
+
+function sendSignal(server: TestProcess, signal: NodeJS.Signals): void {
+  if (useSignalPreload) server.stdin.write(`${signal}\n`);
+  else process.kill(server.pid, signal);
+}
 
 describe('kimi web foreground shutdown', () => {
   it.each([
     { failure: 'none', signal: 'SIGTERM', code: 0, stderr: /^$/ },
+    { failure: 'none', signal: 'SIGHUP', code: 0, stderr: /^$/ },
     { failure: 'server', signal: 'SIGINT', code: 1, stderr: /Kimi web: server shutdown failed: .*unlink/ },
   ] as const)(
-    'reports the child exit status for the $failure failure case',
+    'reports the child exit status for the $failure failure case on $signal',
     async ({ failure, signal, code, stderr }) => {
       const home = await createTestHome('web-shutdown');
       let server: TestProcess | undefined;
@@ -54,8 +60,7 @@ describe('kimi web foreground shutdown', () => {
           await rename(replacement, instances);
         }
 
-        if (useSignalPreload) server.stdin.end(signal);
-        else process.kill(server.pid, signal);
+        sendSignal(server, signal);
         const exit = await until('kimi web to exit', () => server?.exit());
         expect(exit, server.describe()).toEqual({ code, signal: null });
         expect(server.stderrTail()).toMatch(stderr);

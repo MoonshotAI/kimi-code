@@ -1,11 +1,15 @@
-import { aroundEach, type TestContext } from 'vitest';
+import { afterAll, afterEach, beforeAll, type TestContext } from 'vitest';
 
 import { createTestHome, type TestHome } from '#/fixtures/home';
-import { installNetworkGuard, type NetworkGuardOptions } from '#/fixtures/network';
 import { startKap, type KapHarness, type KapLaunchOptions, type KapRunningServer, type StartKapOptions } from '#/kap/harness';
 import { verifyKapInvariants } from '#/kap/invariants';
+import { verifyKapRestart } from '#/kap/restart-check';
 import { verifyKapSchemas } from '#/kap/schemas';
 import { createFakeModel, type FakeModel, type FakeModelOptions } from '#/model/fake-model';
+import { startKimiServices, type KimiServices, type KimiServicesOptions } from '#/services/kimi-services';
+
+export * from '#/vitest/preset';
+export * from '#/vitest/timers';
 
 export type Use<T> = (value: T) => Promise<void>;
 
@@ -116,6 +120,7 @@ export function kapFixtures<O extends KapLaunchOptions, S extends KapRunningServ
           await verifyKapInvariants(kap);
           await verifyKapSchemas(kap);
           model.verify();
+          await verifyKapRestart(kap, model);
         }
       } finally {
         modelBeforeShutdown = describeModel(model);
@@ -139,16 +144,36 @@ function summarizeLog(line: string): string {
   }
 }
 
-export function useNetworkGuard(options: NetworkGuardOptions = {}): void {
-  aroundEach(async (runTest, { onTestFinished }) => {
-    const guard = installNetworkGuard(options);
+export function useKimiServices(options: KimiServicesOptions = {}): () => KimiServices {
+  let services: KimiServices | undefined;
+  let previousBaseUrl: string | undefined;
+  beforeAll(async () => {
+    services = await startKimiServices(options);
+    previousBaseUrl = process.env['KIMI_CODE_BASE_URL'];
+    process.env['KIMI_CODE_BASE_URL'] = services.baseUrl;
+  });
+  afterEach(async () => {
+    if (services === undefined) return;
     try {
-      onTestFinished(() => guard.assertNoViolations());
-      await runTest();
+      services.verify();
     } finally {
-      guard.uninstall();
+      await services.reset();
     }
   });
+  afterAll(async () => {
+    if (previousBaseUrl === undefined) delete process.env['KIMI_CODE_BASE_URL'];
+    else process.env['KIMI_CODE_BASE_URL'] = previousBaseUrl;
+    if (services === undefined) return;
+    try {
+      services.verify();
+    } finally {
+      await services.close();
+    }
+  });
+  return () => {
+    if (services === undefined) throw new Error('useKimiServices() is only ready inside tests, after its beforeAll hook started the fake services.');
+    return services;
+  };
 }
 
 export function describeModel(model: FakeModel): string {

@@ -14,6 +14,7 @@ import {
   ISessionIndexMirror,
   ISessionManager,
   IProjectService,
+  SESSION_INDEX_STORE_FILE,
 } from '@moonshot-ai/agent-core-v2';
 
 import { createKimiHarness, SDKRpcClientV2 } from '#/index';
@@ -224,7 +225,7 @@ describe('KimiHarness.listSessions', () => {
 
       const [found] = await client.listSessions({ sessionId: 'ses_managed' });
 
-      expect(found).toMatchObject({ id: 'ses_managed', workDir: managedRoot });
+      expect(found).toMatchObject({ id: 'ses_managed', workDir: slashPathOf(managedRoot) });
       expect(await client.listSessions({ workDir: managedRoot })).toEqual([]);
       expect(await client.listSessions({ workDir: elsewhere, sessionId: 'ses_managed' })).toEqual([found]);
       expect(await client.listSessionsPage({ workDir: elsewhere, sessionId: 'ses_managed', limit: 1 })).toEqual({ items: [found] });
@@ -276,8 +277,8 @@ describe('KimiHarness.listSessions', () => {
       await workspaces.setPrimary(workspaceId, moved);
 
       const workDirOf = async (sessionId: string) => (await client.listSessions({ sessionId }))[0]?.workDir;
-      expect(await workDirOf('ses_root')).toBe(moved);
-      expect(await workDirOf('ses_worktree')).toBe(worktree);
+      expect(await workDirOf('ses_root')).toBe(slashPathOf(moved));
+      expect(await workDirOf('ses_worktree')).toBe(slashPathOf(worktree));
     } finally {
       await client.close();
     }
@@ -439,7 +440,6 @@ describe('SDKRpcClientV2.listSessionsPage', () => {
       expect(pagedIds).toEqual(full.map((item) => item.id));
     } finally {
       await client.close();
-      vi.unstubAllEnvs();
     }
   });
 
@@ -459,7 +459,6 @@ describe('SDKRpcClientV2.listSessionsPage', () => {
       ).resolves.toEqual({ items: [], nextCursor: undefined });
     } finally {
       await client.close();
-      vi.unstubAllEnvs();
     }
   });
 
@@ -502,13 +501,12 @@ describe('SDKRpcClientV2.listSessionsPage', () => {
       await client.close();
       await drainSessionIndexMirror();
       await drainQueryStoreDisposals();
-      vi.unstubAllEnvs();
     }
   });
 });
 
-describe('SDKRpcClientV2 search-index separation', () => {
-  it('listSessions / resumeSession never open the global search index (read model off)', async () => {
+describe('SDKRpcClientV2 session index read model', () => {
+  it('listSessions / resumeSession never open the search index or SQLite store (read model off)', async () => {
     vi.stubEnv('KIMI_CODE_EXPERIMENTAL_FLAG', '0');
     vi.stubEnv('KIMI_CODE_PERSISTENCE_MINIDB_READMODEL', '0');
     const homeDir = await makeTempDir();
@@ -526,13 +524,14 @@ describe('SDKRpcClientV2 search-index separation', () => {
 
       expect(existsSync(join(homeDir, 'search-index'))).toBe(false);
       expect(existsSync(join(homeDir, 'cache', 'query-store'))).toBe(false);
+      expect(existsSync(join(homeDir, 'cache', 'session-index-v1.sqlite'))).toBe(false);
+      expect(existsSync(join(homeDir, 'database', SESSION_INDEX_STORE_FILE))).toBe(false);
     } finally {
       await client.close();
-      vi.unstubAllEnvs();
     }
   });
 
-  it('listSessions / resumeSession never open the global search index (read model on)', async () => {
+  it('listSessions / resumeSession use node:sqlite without opening legacy stores (read model on)', async () => {
     vi.stubEnv('KIMI_CODE_EXPERIMENTAL_FLAG', '0');
     vi.stubEnv('KIMI_CODE_PERSISTENCE_MINIDB_READMODEL', '1');
     const homeDir = await makeTempDir();
@@ -552,13 +551,15 @@ describe('SDKRpcClientV2 search-index separation', () => {
 
       const status = await client.engineAccessor.get(ISessionIndex).prepare();
       expect(status.state).toBe('ready');
-      expect(existsSync(join(homeDir, 'cache', 'query-store'))).toBe(true);
+      expect(existsSync(join(homeDir, 'database', SESSION_INDEX_STORE_FILE))).toBe(true);
+      expect(existsSync(join(homeDir, 'cache', 'session-index-v1.sqlite'))).toBe(false);
+      expect(existsSync(join(homeDir, 'cache', 'query-store'))).toBe(false);
+      expect(existsSync(join(homeDir, 'cache', 'query-store.sqlite'))).toBe(false);
       expect(existsSync(join(homeDir, 'search-index'))).toBe(false);
     } finally {
       await client.close();
       await drainSessionIndexMirror();
       await drainQueryStoreDisposals();
-      vi.unstubAllEnvs();
     }
   });
 });

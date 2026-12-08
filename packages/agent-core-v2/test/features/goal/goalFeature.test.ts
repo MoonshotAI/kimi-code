@@ -28,7 +28,7 @@ import {
   registerFeature,
 } from '#/features/featureRegistry';
 import { GoalFeature } from '#/features/goal/goalFeature';
-import { ISessionUsageService } from '#/session/usage/sessionUsage';
+import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 
 describe('GoalFeature', () => {

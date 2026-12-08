@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
 
 const clientState = vi.hoisted(() => ({
   activeSessionId: null as null | { value: string | null },
@@ -110,13 +111,12 @@ afterEach(() => {
   app?.unmount();
   app = undefined;
   host.remove();
-  vi.unstubAllGlobals();
   vi.resetModules();
 });
 
 async function mountFreshComposer(locale: 'zh' | 'en' = 'zh') {
   const { initClientApi } = await import('@moonshot-ai/app-client/client');
-  initClientApi({} as never);
+  initClientApi(createFakeKimiWebApi());
   const [{ default: Composer }, { useAppDialogs, useRunningSendMode }] = await Promise.all([
     import('../src/composer/Composer.vue'),
     import('@moonshot-ai/app-client/composables'),

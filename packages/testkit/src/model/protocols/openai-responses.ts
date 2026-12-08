@@ -1,3 +1,4 @@
+import { openaiResponsesRequestProblems } from '#/model/acceptance/openai-responses';
 import { emissionsOf, type Emission } from '#/model/emission';
 import { jsonResponse, SSE_HEADERS, type EncodeContext, type ProtocolCodec, type ResolvedUsage } from '#/model/protocols/codec';
 import { pickedFields, promptSegment, type PromptPrefix } from '#/model/prompt-cache';
@@ -33,6 +34,7 @@ export const openaiResponsesCodec: ProtocolCodec = {
   name: 'openai-responses',
   matches: (path) => path.endsWith('/responses'),
   parseRequest,
+  requestProblems: openaiResponsesRequestProblems,
   promptPrefix,
   encodeStream(step, context) {
     const writer = new EventWriter(context);
@@ -278,9 +280,15 @@ function promptPrefix(body: unknown): PromptPrefix {
       ...(instructions === undefined ? [] : [promptSegment('system', 'instructions', instructions)]),
       ...items.slice(0, systemCount).map((item, index) => promptSegment('system', labelOf(item, index), item)),
       ...asArray(record['tools']).map((tool, index) => promptSegment('tools', `tools[${index}] ${stringOf(asRecord(tool)['name'])}`, tool)),
-      ...items.slice(systemCount).map((item, offset) => promptSegment('messages', labelOf(item, systemCount + offset), item)),
+      ...items.slice(systemCount).map((item, offset) => promptSegment('messages', labelOf(item, systemCount + offset), item, isModelOutput(item))),
     ],
   };
+}
+
+function isModelOutput(item: unknown): boolean {
+  const entry = asRecord(item);
+  const type = stringOf(entry['type']);
+  return entry['role'] === 'assistant' || type === 'reasoning' || type.endsWith('_call');
 }
 
 function parseRequest(body: unknown): RequestView {

@@ -55,6 +55,8 @@ function client(workspaces: AppWorkspace[], overrides: Record<string, unknown> =
       listCapabilities: vi.fn(async () => []),
       getAuth: vi.fn(async () => ({})),
       getUserInfo: vi.fn(async () => ({})),
+      listManagedWorkspaces: vi.fn(async () => ({ kind: 'ok', workspaces: [] })),
+      switchManagedWorkspace: vi.fn(async () => ({ kind: 'ok', provider: 'kimi-code', target: { kind: 'personal' } })),
       getUsage: vi.fn(async () => ({})),
       deleteWorkspace: vi.fn(async () => undefined),
       openInApp: vi.fn(async () => undefined),
@@ -434,6 +436,22 @@ describe('DeviceRouter', () => {
     deviceHandlers.onConnectionChange(true);
     expect(handlers.onConnectionChange).toHaveBeenCalledTimes(2);
     expect(handlers.onConnectionChange).not.toHaveBeenCalledWith(false);
+  });
+
+  it('names the device whose stream connected and leaves the local stream unnamed', async () => {
+    const { api, local, remote } = await setup();
+    await api.listWorkspaces();
+    const handlers = { onEvent: vi.fn(), onError: vi.fn(), onConnectionChange: vi.fn() } as unknown as KimiEventHandlers;
+
+    api.connectEvents(handlers);
+    const deviceHandlers = (remote.api.connectEvents.mock.calls as unknown as [KimiEventHandlers][])[0]![0];
+    deviceHandlers.onConnectionChange(false);
+    deviceHandlers.onConnectionChange(true);
+    expect(handlers.onConnectionChange).toHaveBeenLastCalledWith(true, 'dev');
+
+    const localHandlers = (local.api.connectEvents.mock.calls as unknown as [KimiEventHandlers][])[0]![0];
+    localHandlers.onConnectionChange(true);
+    expect(handlers.onConnectionChange).toHaveBeenLastCalledWith(true, undefined);
   });
 
   it('dispatches conversation subscriptions to the stream of the session device', async () => {

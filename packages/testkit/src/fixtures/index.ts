@@ -1,4 +1,5 @@
 export { TestkitError, WaitTimeoutError } from '#/errors';
+export { startBrowserSite, type BrowserSite } from '#/fixtures/browser-site';
 export {
   kimiConfigToml,
   mergeKimiConfig,
@@ -13,10 +14,15 @@ export { isolateProcessEnv, TEST_ENV_DEFAULTS, testEnv, UNIT_TEST_SWITCHES, type
 export {
   bashPathOf,
   createGitRepository,
+  createGitRepositoryTemplate,
   createGitWorktree,
+  gitOutput,
   runGit,
+  startHangingGitRemote,
   type GitRepositoryOptions,
+  type GitRepositoryTemplate,
   type GitWorktreeLayout,
+  type HangingGitRemote,
 } from '#/fixtures/git';
 export {
   describeDifferences,
@@ -28,12 +34,23 @@ export {
   type GoldenOptions,
   type JsonDifference,
 } from '#/fixtures/golden';
-export { createTestHome, osHomeEnv, removeDirectory, type TestHome } from '#/fixtures/home';
+export {
+  createTestHome,
+  osHomeEnv,
+  PRODUCT_RECORD_MAX_BYTES,
+  productRecords,
+  removeDirectory,
+  shortPathOf,
+  UNUSUAL_PATH_PART,
+  type ProductRecord,
+  type TestHome,
+} from '#/fixtures/home';
 export {
   FAKE_MCP_SERVER,
   fakeMcpServer,
   fakeMcpServerName,
   readMcpCalls,
+  readMcpLeftChildren,
   readMcpStarts,
   writeMcpConfig,
   type FakeMcpCatalog,
@@ -67,6 +84,7 @@ export {
 } from '#/fixtures/network';
 export {
   killProcessTree,
+  nodeShellCommand,
   readNetworkViolations,
   TestProcess,
   type LineWaitOptions,
@@ -74,9 +92,11 @@ export {
   type ProcessExit,
   type StartTestProcessOptions,
 } from '#/fixtures/process';
+export { powerShellBrowserStandIn } from '#/fixtures/powershell-browser-stand-in';
 export { repoPath } from '#/fixtures/repo';
 export { createNormalizer, FIXED_TIME, normalize, slashPathOf, type NormalizeOptions, type Normalizer } from '#/fixtures/normalize';
 export { contentDigest, directoryChanges, snapshotDirectory, type DirectoryChange, type DirectorySnapshot } from '#/fixtures/snapshot';
+export { ELECTRON_BROWSER_PRELOAD, SYSTEM_BROWSER_LOG_ENV, systemBrowserEnv } from '#/fixtures/system-browser';
 export { TIMEOUTS } from '#/fixtures/timeouts';
 export {
   deferred,
@@ -90,3 +110,4 @@ export {
   type Subscribe,
   type UntilOptions,
 } from '#/fixtures/wait';
+export { zipArchive, zipDirectory, type ZipEntries } from '#/fixtures/zip';

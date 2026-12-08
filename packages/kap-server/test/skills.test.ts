@@ -1,6 +1,6 @@
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 
 import {
   Error2,
@@ -15,12 +15,11 @@ import {
   closeSessionById,
   getLiveSessionById,
 } from '@moonshot-ai/agent-core-v2';
-import { toProtocolMessage } from '../src/services/messages/messageProjection';
 import {
   activateSkillResultSchema,
   listSkillsResponseSchema,
 } from '../src/protocol/rest-skill';
-import { createGitWorktree } from '@moonshot-ai/testkit/fixtures';
+import { createGitWorktree, removeDirectory, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { type RunningServer, startServer } from '../src/start';
@@ -61,7 +60,7 @@ describe('server-v2 /api/v1 skills', () => {
       server = undefined;
     }
     if (home !== undefined) {
-      await rm(home, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 } as never);
+      await removeDirectory(home);
       home = undefined;
     }
   });
@@ -100,23 +99,16 @@ describe('server-v2 /api/v1 skills', () => {
     if (agents.handleOf('main') === undefined) await agents.create({ agentId: 'main' });
   }
 
-  function readMainMessages(id: string): Array<{
+  function readMainMessages(id: string): ReadonlyArray<{
     role: string;
-    content: Array<{ type: string; text?: string }>;
-    metadata?: { origin?: { clientMetadata?: unknown } };
+    content: ReadonlyArray<{ type: string; text?: string }>;
+    origin?: { kind: string; clientMetadata?: unknown };
   }> {
     const session = getLiveSessionById((server as RunningServer).core.accessor, id);
     if (session === undefined) throw new Error(`expected live session ${id}`);
     const main = session.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
     if (main === undefined) throw new Error(`expected main agent on session ${id}`);
-    return main.accessor
-      .get(IAgentLoopService)
-      .history()
-      .map((message, index) => toProtocolMessage(id, index, message, 0)) as Array<{
-      role: string;
-      content: Array<{ type: string; text?: string }>;
-      metadata?: { origin?: { clientMetadata?: unknown } };
-    }>;
+    return main.accessor.get(IAgentLoopService).history();
   }
 
   async function registerWorkspace(
@@ -320,7 +312,7 @@ describe('server-v2 /api/v1 skills', () => {
       const modelText = input?.content.map((part) => part.text ?? '').join('\n') ?? '';
       expect(modelText).toContain('Captured page evidence');
       expect(modelText.indexOf('Image association')).toBeGreaterThan(modelText.indexOf('Captured page evidence'));
-      expect(input?.metadata?.origin?.clientMetadata).toEqual([metadata]);
+      expect(input?.origin?.clientMetadata).toEqual([metadata]);
       expect(JSON.stringify(input?.content)).not.toContain('client-only literal');
       await closeSessionById(server!.core.accessor, id);
       const page = await getJson<{ turns: { items: { type: string; metadata?: unknown }[] }[] }>(`/api/v1/sessions/${id}/agents/main/turns`);
@@ -498,7 +490,7 @@ describe('server-v2 /api/v1 skills', () => {
       expect(notice?.text).toContain(`${noteBytes.length} bytes`);
       const attachedPath = /bytes\): (.+) — open it with the Read tool$/.exec(notice?.text ?? '')?.[1];
       expect(attachedPath).toBeDefined();
-      expect(attachedPath).toContain('/attachments/');
+      expect(attachedPath).toContain(`${sep}attachments${sep}`);
       expect(await readFile(attachedPath!)).toEqual(noteBytes);
     });
 
@@ -691,14 +683,14 @@ describe('server-v2 /api/v1 skills', () => {
       const workspaceSkills = listSkillsResponseSchema.parse(workspaceResponse.body.data).skills;
       expect(workspaceSkills.some((skill) => skill.name === 'e2e-primary')).toBe(true);
       expect(workspaceSkills.some((skill) => skill.name === 'e2e-secondary')).toBe(true);
-      expect(workspaceSkills.find((skill) => skill.name === 'e2e-shared')?.path).toContain(primary);
+      expect(workspaceSkills.find((skill) => skill.name === 'e2e-shared')?.path).toContain(slashPathOf(primary));
       const sharedVariants = workspaceSkills.filter((skill) => skill.name === 'e2e-shared');
       expect(sharedVariants).toHaveLength(2);
       expect(sharedVariants.map((skill) => skill.workspace_dir)).toEqual([
-        await realpath(primary),
-        await realpath(secondary),
+        slashPathOf(await realpath(primary)),
+        slashPathOf(await realpath(secondary)),
       ]);
-      const secondaryShared = sharedVariants.find((skill) => skill.path.includes(secondary))!;
+      const secondaryShared = sharedVariants.find((skill) => skill.path.includes(slashPathOf(secondary)))!;
 
       const created = await postJson<{ id: string }>('/api/v1/sessions', { workspace_id: wid });
       expect(created.body.code).toBe(0);
@@ -743,7 +735,7 @@ describe('server-v2 /api/v1 skills', () => {
       await createMainAgent(sid);
       const listed = await getJson<{ skills: SkillWire[] }>(`/api/v1/sessions/${sid}/skills`);
       const variants = listSkillsResponseSchema.parse(listed.body.data).skills;
-      const selected = variants.find((skill) => skill.name === 'e2e-preflight' && skill.path.includes(secondary))!;
+      const selected = variants.find((skill) => skill.name === 'e2e-preflight' && skill.path.includes(slashPathOf(secondary)))!;
 
       const submitted = await postJson<{ prompt_id: string }>(`/api/v1/sessions/${sid}/prompts`, {
         content: [{ type: 'text', text: 'Use the secondary variant.' }],

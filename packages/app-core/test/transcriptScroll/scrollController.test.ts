@@ -368,6 +368,18 @@ describe('mode transitions from input', () => {
     expect(s.scrollTop).toBe(top);
   });
 
+  it('moves once when an upward wheel arrives after the browser already scrolled', () => {
+    const s = setup();
+    const writes = s.writes.length;
+    const target = s.scrollTop - 40;
+    s.userScroll(target);
+    s.controller.onInput(wheel(-40));
+    s.frame();
+    expect(s.scrollTop).toBe(target);
+    expect(s.controller.state.mode.kind).toBe('anchored');
+    expect(s.writes.length).toBe(writes);
+  });
+
   it('keeps following when a nested scroller consumes an upward wheel', () => {
     const s = setup();
     const nested = document.createElement('pre');
@@ -709,6 +721,22 @@ describe('navigate', () => {
     const writes = s.writes.length;
     for (let i = 0; i < 20; i++) s.frame();
     expect(s.writes.length).toBe(writes);
+  });
+
+  it('moves once when a wheel during the animation arrives after the browser already scrolled', async () => {
+    const s = setup();
+    const done = s.controller.navigate({ row: 'r2' }, { smooth: true });
+    s.frame();
+    s.frame();
+    const target = s.scrollTop - 30;
+    s.userScroll(target);
+    s.controller.onInput(wheel(-30));
+    await done;
+    const writes = s.writes.length;
+    for (let i = 0; i < 20; i++) s.frame();
+    expect(s.scrollTop).toBe(target);
+    expect(s.writes.length).toBe(writes);
+    expect(s.controller.state.mode.kind).toBe('anchored');
   });
 
   it('jumps without animation when reduced motion is preferred', async () => {

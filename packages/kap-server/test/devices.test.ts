@@ -141,6 +141,18 @@ describe('device proxy path', () => {
       'x-kimi-client-id': 'client',
     });
   });
+
+  it('drops a caller client kind so the device lists sessions as its own clients see them', () => {
+    expect(
+      upstreamHeaders({
+        'x-kimi-caller-client-kind': 'acp',
+        'x-kimi-access-channel': 'rc',
+      }),
+    ).toEqual({
+      host: '127.0.0.1',
+      'x-kimi-access-channel': 'rc',
+    });
+  });
 });
 
 describe('device configuration', () => {

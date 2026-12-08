@@ -1,5 +1,7 @@
 import type { IncomingHttpHeaders, OutgoingHttpHeaders } from 'node:http';
 
+import { CALLER_CLIENT_KIND_HEADER } from '../../lib/requestClientKind';
+
 export interface DeviceHttpRequest {
   readonly method: string;
   readonly path: string;
@@ -22,7 +24,14 @@ export const HOP_BY_HOP_HEADERS: ReadonlySet<string> = new Set([
   'upgrade',
 ]);
 
-export const STRIPPED_REQUEST_HEADERS: ReadonlySet<string> = new Set(['host', 'origin', 'referer', 'authorization', 'cookie']);
+export const STRIPPED_REQUEST_HEADERS: ReadonlySet<string> = new Set([
+  'host',
+  'origin',
+  'referer',
+  'authorization',
+  'cookie',
+  CALLER_CLIENT_KIND_HEADER,
+]);
 
 export interface DeviceHttpResponse {
   readonly status: number;

@@ -675,6 +675,11 @@ onMounted(() => {
     onCompositionStart: handleCompositionStart,
     onCompositionEnd: handleCompositionEnd,
     pastedTextMeta: (lineCount) => t('composer.pastedTextLines', { n: lineCount }, lineCount),
+    sessionLinks: {
+      enabled: () => client.sessionMentionsAvailable.value,
+      title: client.sessionLinkTitle,
+      loadTitle: client.loadSessionLinkTitle,
+    },
     recognizeSlashCommands: !isSideChat.value,
     slashCommands: highlightCommands.value,
     attachments: {
@@ -2743,14 +2748,15 @@ const currentModel = computed(() =>
   models.value?.find((m) => m.id === status.value?.modelId),
 );
 const thinkingLevel = computed(() => effectiveThinkingLevel(currentModel.value, thinking.value));
-const thinkingOn = computed(() => isThinkingOn(thinkingLevel.value));
-const thinkingSuffix = computed(() => {
-  if (!thinkingOn.value) return '';
-  const hasEfforts = (currentModel.value?.supportEfforts?.length ?? 0) > 0;
-  const level = thinkingLevel.value;
+
+function formatThinkingSuffix(model: AppModel | undefined, level: ThinkingLevel): string {
+  if (!isThinkingOn(level)) return '';
+  const hasEfforts = (model?.supportEfforts?.length ?? 0) > 0;
   if (hasEfforts && level !== 'on') return t('composer.thinkingSuffixEffort', { level: effortLabel(level) });
   return t('composer.thinkingSuffix');
-});
+}
+
+const thinkingSuffix = computed(() => formatThinkingSuffix(currentModel.value, thinkingLevel.value));
 
 const planOn = computed(() => planArmed.value === true || planMode.value === true);
 const swarmOn = computed(() => swarmMode.value === true);
@@ -3001,13 +3007,63 @@ function openDeviceSetup(): void {
   if (deviceId !== undefined) openDeviceSettings(deviceId);
 }
 
+const currentProvider = computed(() => currentModel.value?.provider ?? '');
+const menuProvider = ref('');
+const recentModelsSnapshot = ref<AppModel[]>([]);
+const providerModelsSnapshot = ref<AppModel[]>([]);
+const webModelMenuMaxHeight = ref(480);
+const modelDropdownRef = ref<InstanceType<typeof ModelQuickMenu> | null>(null);
+const menuDraftModelId = ref<string | undefined>(status.value?.modelId);
+const menuDraftEffortSegment = ref<string>();
+let menuSelectionPicked = false;
+let menuOpenedSessionId: string | null | undefined;
+let menuTargetSessionId: string | null | undefined;
+let menuAnchorModelId: string | undefined;
+let menuOpenedInSheet = false;
+let discardMenuDraftOnClose = false;
+
+const menuModel = computed(() =>
+  models.value?.find((model) => model.id === menuDraftModelId.value) ?? currentModel.value,
+);
+const menuDefaultThinkingLevel = computed(() =>
+  effectiveThinkingLevel(
+    menuModel.value,
+    thinkingLevelForModelSwitch(
+      menuModel.value,
+      menuTargetSessionId === sessionId.value ? thinking.value : undefined,
+      menuTargetSessionId !== sessionId.value || menuModel.value?.id !== currentModel.value?.id,
+    ),
+  ),
+);
+const menuThinkingLevel = computed(() =>
+  menuDraftEffortSegment.value === undefined
+    ? menuDefaultThinkingLevel.value
+    : commitLevel(menuModel.value, menuDraftEffortSegment.value),
+);
+
+const previewingCurrentSession = computed(
+  () => dropdownOpen.value && menuOpenedSessionId === sessionId.value && menuTargetSessionId === sessionId.value,
+);
+const pillModelLabel = computed(() => {
+  if (previewingCurrentSession.value && menuModel.value !== undefined) {
+    return menuModel.value.displayName || menuModel.value.model;
+  }
+  return status.value?.model ?? '';
+});
+const pillThinkingSuffix = computed(() =>
+  previewingCurrentSession.value
+    ? formatThinkingSuffix(menuModel.value, menuThinkingLevel.value)
+    : thinkingSuffix.value,
+);
+const modelIconLabel = computed(() => `${pillModelLabel.value}${pillThinkingSuffix.value}`);
+
 watch(
   [
     permLabel,
     swarmOn,
     towerOn,
-    thinkingSuffix,
-    () => status.value?.model,
+    pillThinkingSuffix,
+    pillModelLabel,
     () => stopButtonVisible.value,
     gateVerdict,
     deviceSetupId,
@@ -3025,42 +3081,6 @@ watch(
 onMounted(() => {
   void document.fonts?.ready.then(measureToolbarCollapse);
 });
-
-const modelIconLabel = computed(() => `${status.value?.model ?? ''}${thinkingSuffix.value}`);
-
-const currentProvider = computed(() => currentModel.value?.provider ?? '');
-const menuProvider = ref('');
-const recentModelsSnapshot = ref<AppModel[]>([]);
-const providerModelsSnapshot = ref<AppModel[]>([]);
-const webModelMenuMaxHeight = ref(480);
-const modelDropdownRef = ref<InstanceType<typeof ModelQuickMenu> | null>(null);
-const menuDraftModelId = ref<string | undefined>(status.value?.modelId);
-const menuDraftEffortSegment = ref<string>();
-let menuOpenedSessionId: string | null | undefined;
-let menuTargetSessionId: string | null | undefined;
-let menuAnchorModelId: string | undefined;
-let menuOpenedInSheet = false;
-let discardMenuDraftOnClose = false;
-
-const menuModel = computed(() =>
-  models.value?.find((model) => model.id === menuDraftModelId.value) ?? currentModel.value,
-);
-const menuDefaultThinkingLevel = computed(() =>
-  effectiveThinkingLevel(
-    menuModel.value,
-    thinkingLevelForModelSwitch(
-      menuModel.value,
-      menuTargetSessionId === sessionId.value ? thinking.value : undefined,
-      menuTargetSessionId !== sessionId.value || menuModel.value?.id !== currentModel.value?.id,
-      sessionId.value === null || sessionId.value === undefined ? client.config.value?.thinking : undefined,
-    ),
-  ),
-);
-const menuThinkingLevel = computed(() =>
-  menuDraftEffortSegment.value === undefined
-    ? menuDefaultThinkingLevel.value
-    : commitLevel(menuModel.value, menuDraftEffortSegment.value),
-);
 
 const menuProviders = computed(() =>
   orderedModelProviders(models.value ?? []).map((id) => ({ id, label: providerDisplayName(id, t, providerCatalog.activeProviders) })),
@@ -3088,6 +3108,7 @@ function prepareModelMenu(targetSid?: string): void {
   menuAnchorModelId = initialModelId;
   menuDraftModelId.value = initialModelId;
   menuDraftEffortSegment.value = undefined;
+  menuSelectionPicked = false;
   menuProvider.value = initialModel?.provider || currentProvider.value || orderedModelProviders(catalog)[0] || '';
   syncModelMenuSnapshots(catalog, initialModelId);
 }
@@ -3156,10 +3177,12 @@ function onQuickModelAction(action: QuickModelMenuAction): void {
   if (action.type === 'select-effort') {
     if (!levelDeclaredBy(menuModel.value, action.effort)) return;
     menuDraftEffortSegment.value = action.effort;
+    menuSelectionPicked = true;
     return;
   }
   const selected = catalog.find((model) => model.id === action.modelId);
   if (selected === undefined) return;
+  menuSelectionPicked = true;
   if (selected.id !== menuDraftModelId.value) menuDraftEffortSegment.value = undefined;
   menuDraftModelId.value = selected.id;
   if (action.effort !== undefined) {
@@ -3188,7 +3211,7 @@ function commitModelMenuDraft(): void {
       ? menuThinkingLevel.value
       : undefined;
   void applyModelMenuDraft(
-    { modelId, ...(effort === undefined ? {} : { effort }) },
+    { modelId, ...(effort === undefined ? {} : { effort }), picked: menuSelectionPicked },
     {
       currentModelId: status.value?.modelId,
       currentSessionId: sessionId.value,
@@ -3196,6 +3219,7 @@ function commitModelMenuDraft(): void {
       getCurrentSessionId: () => sessionId.value,
       selectModel: (id) => client.selectModel(id),
       setThinking: (level) => client.setThinking(level),
+      saveSelection: (id) => client.saveModelSelection(id),
     },
   );
 }
@@ -3359,9 +3383,9 @@ watch(permDropdownOpen, async (open) => {
 
 watch(
   [
-    thinkingSuffix,
+    pillThinkingSuffix,
     permissionDescriptionWidth,
-    () => status.value?.model,
+    pillModelLabel,
     () => models.value?.length,
     () => recentModelsSnapshot.value.length,
     locale,
@@ -3708,8 +3732,8 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
           >
             <Icon v-if="modelPillCollapsed" name="model" size="md" />
             <template v-else>
-              <span ref="mpNameRef" class="mp-name">{{ status.model }}</span>
-              <span v-if="thinkingSuffix" class="think-suffix">{{ thinkingSuffix }}</span>
+              <span ref="mpNameRef" class="mp-name">{{ pillModelLabel }}</span>
+              <span v-if="pillThinkingSuffix" class="think-suffix">{{ pillThinkingSuffix }}</span>
               <Icon class="cv" name="chevron-down" size="sm" />
             </template>
           </button>

@@ -54,7 +54,8 @@ const noopLog: IAppendLogStore = {
 
 const noopBlob: IAgentBlobService = {
   _serviceBrand: undefined,
-  offloadParts: async (parts) => parts,
+  dehydrateParts: (parts) => ({ parts, blobs: [] }),
+  writeBlobs: async () => {},
   loadParts: async (parts) => parts,
   isBlobRef: () => false,
 };
@@ -175,6 +176,7 @@ export async function restoreTestEventDispatcher(
   records: readonly WireRecord[],
 ): Promise<void> {
   await log.rewrite(scope, AGENT_WIRE_RECORD_KEY, records);
+  await (dispatcher as unknown as { wire?: IWireService }).wire?.open();
   await dispatcher.restore();
 }
 
@@ -184,10 +186,13 @@ export function stubAgentWire(
   return {
     _serviceBrand: undefined,
     seal: async () => {},
+    open: async () => {},
+    ensureOpened: async () => {},
     appendRecord: () => {},
     readJournal: async function* () {},
-    readRestorable: async function* () {},
-    readRestoreChains: async () => ({ restorable: [], journal: [] }),
+    readRestoreChains: () => ({ restorable: [], journal: [] }),
+    readRestorableChain: () => [],
+    readJournalChain: () => [],
     readTaskRestore: async () => ({ restorable: [], journal: [] }),
     readHumanChain: () => [],
     readLoopChain: () => [],
@@ -223,10 +228,9 @@ export function stubWireJournal(journal: WireRecord[]): AgentWire {
     readJournal: async function* () {
       for (const record of journal) yield record;
     },
-    readRestorable: async function* () {
-      for (const record of journal) yield record;
-    },
-    readRestoreChains: async () => ({ restorable: [...journal], journal: [...journal] }),
+    readRestoreChains: () => ({ restorable: [...journal], journal: [...journal] }),
+    readRestorableChain: () => [...journal],
+    readJournalChain: () => [...journal],
     readTaskRestore: async () => {
       const tasks = journal.filter((record) => record.type.startsWith('task.'));
       return { restorable: tasks, journal: tasks };

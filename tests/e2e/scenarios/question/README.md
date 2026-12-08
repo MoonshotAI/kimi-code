@@ -1,0 +1,24 @@
+# 模型向用户提问
+
+模型用 AskUserQuestion 提问时，用户选的、填的或者关掉问题的结果，原样交给模型；问答在重启之后还显示在对话里。
+
+三类断言（契约、现状、造景）的含义见 [`tests/e2e/README.md`](../../README.md)。
+
+## 用例
+
+| 场景 | 保障什么 | 来源 | 改动须知 |
+|---|---|---|---|
+| `chosen-option-reaches-the-model` | 模型收到用户选的那一项，不含没选的 | #5373 | 契约：工具结果的 JSON 形状 `{"answers":{"<问题>":"<答案>"}}` 是发给模型的格式 |
+| `other-answer-reaches-the-model` | 用户不选选项、自己填的文字原样到达模型 | #5373 | 契约，形状同上。ACP 排除是协议如此：权限请求只带选项 id |
+| `dismissed-question-tells-the-model` | 用户关掉问题时，模型被告知没有回答 | #5373 | 契约：`{"answers":{},"note":"User dismissed the question without answering."}` 是发给模型的文字 |
+| `answered-question-stays-after-restart` | 重启后，回答过的问题仍显示在对话里 | #5623，迁自旧 Desktop journey | 契约 |
+| `dismissed-question-stays-after-restart` | 重启后，被关掉的问题仍显示在对话里 | #5623 | 契约。TUI 排除是现状：TUI 关掉的问题只显示「已关闭」，不显示问题本身 |
+
+## 不在这里
+
+- 多选问题：没有场景。`tests/e2e/AGENTS.md` 规定场景只用单选，因为只有 TUI 的驱动能发现多选。
+- 问题面板的样式和选项数量上限：不进 E2E。
+
+## 红了先看
+
+- 工具结果的 JSON 变了：这是发给模型的格式，先确认是不是有意改的，再同步改这里和 `tests/e2e/AGENTS.md` 里写的形状。

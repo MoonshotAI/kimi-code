@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ModuleKind, transpileModule } from 'typescript';
 import { createKimiWebApi, type KimiWebApi } from '@moonshot-ai/app-core/api';
 import desktopBootstrap from '../../src/renderer/api/bootstrap.ts?raw';
@@ -42,8 +42,6 @@ function envelope(data: unknown): Response {
 }
 
 describe.each(bootstraps)('$name API bootstrap', ({ name, source }) => {
-  afterEach(() => vi.unstubAllGlobals());
-
   it('keeps one usable production API without exposing the DEV bridge', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(envelope({ status: 'ok', uptime_sec: 5 })));
     const bootstrap = loadBootstrap(source, false);

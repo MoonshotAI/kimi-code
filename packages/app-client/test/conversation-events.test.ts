@@ -17,6 +17,7 @@ import type {
   UserMessageItem,
 } from '@moonshot-ai/app-core/conversation';
 import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { agentState } from './agentFrames';
 import { networkError } from './daemonErrors';
@@ -63,7 +64,7 @@ async function compileClientModules(): Promise<void> {
 await compileClientModules();
 
 beforeEach(() => {
-  initClientApi(clientApiMock as never);
+  initClientApi(createFakeKimiWebApi(clientApiMock as never));
   setKimiClientDeps({ t: (key) => key });
 });
 
@@ -71,7 +72,6 @@ afterEach(() => {
   vi.useRealTimers();
   resetClientApi();
   resetKimiClientDeps();
-  vi.unstubAllGlobals();
 });
 
 function session(id: string): AppSession {
@@ -105,7 +105,7 @@ async function boot(opts: { deferPages?: boolean; sessionIds?: string[]; promptP
   vi.stubGlobal('WebSocket', class {});
   vi.resetModules();
   const { initClientApi: initFreshClientApi } = await import('../src/client/api');
-  initFreshClientApi(clientApiMock as never);
+  initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
   const sessions = (opts.sessionIds ?? ['s1']).map(session);
   let handlers: KimiEventHandlers | undefined;
   const connection: KimiEventConnection = {
@@ -417,6 +417,77 @@ describe('conversation events in the client', () => {
     expect(userTexts()).toEqual(['hello there']);
   });
 
+  it('keeps working from the echo of a sent prompt until both the conversation and the agent say the turn ended', async () => {
+    const h = await boot();
+    h.agentStatus('s1', 'idle');
+    await expect(h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'hello there' }))).resolves.toBe('ok');
+    expect(h.client.inFlight.value).toBe(false);
+    expect(h.client.working.value).toBe(true);
+
+    const running: ConversationTurnHeader = {
+      turn_id: 't0',
+      ordinal: 0,
+      turn_number: 1,
+      kind: 'agent',
+      status: 'running',
+      started_at: AT,
+      steps: [],
+    };
+    h.frame('s1', { type: 'turn.started', turn: running });
+    h.frame('s1', { type: 'item.ended', turn_id: 't0', item: opener(h.sentPromptId(0), 'hello there') });
+    expect(h.client.working.value).toBe(true);
+    expect(h.client.activity.value).toBe('running');
+
+    h.agentStatus('s1', 'running');
+    h.agentStatus('s1', 'idle');
+    expect(h.client.working.value).toBe(true);
+
+    h.frame('s1', { type: 'turn.ended', turn: { ...running, status: 'ended', outcome: 'completed' } });
+    await vi.waitFor(() => expect(h.client.working.value).toBe(false));
+    expect(h.client.activity.value).toBe('idle');
+  });
+
+  it('stops counting a running conversation turn once the conversation failed to load and the agent is idle', async () => {
+    const h = await boot();
+    h.startTurn('s1', 0, 'msg_before_restart', 'work');
+    await vi.waitFor(() => expect(h.client.turns.value.some((turn) => turn.role === 'user')).toBe(true));
+    expect(h.client.working.value).toBe(true);
+
+    h.frame('s1', { type: 'turns.failed', code: 'internal', msg: 'conversation unavailable' });
+    h.agentStatus('s1', 'idle');
+    await vi.waitFor(() => expect(h.client.working.value).toBe(false));
+    expect(h.client.activity.value).toBe('idle');
+  });
+
+  it('holds a message queued while the echoed turn starts until the conversation shows the turn ended', async () => {
+    const h = await boot();
+    h.agentStatus('s1', 'idle');
+    await expect(h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'first' }))).resolves.toBe('ok');
+    const running: ConversationTurnHeader = {
+      turn_id: 't0',
+      ordinal: 0,
+      turn_number: 1,
+      kind: 'agent',
+      status: 'running',
+      started_at: AT,
+      steps: [],
+    };
+    h.frame('s1', { type: 'turn.started', turn: running });
+    h.frame('s1', { type: 'item.ended', turn_id: 't0', item: opener(h.sentPromptId(0), 'first') });
+    await vi.waitFor(() => expect(h.client.turns.value[0]?.id).toBe(h.sentPromptId(0)));
+
+    await expect(h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'second' }))).resolves.toBe('queued');
+    expect(h.client.queued.value.map((entry) => entry.text)).toEqual(['second']);
+    h.agentStatus('s1', 'running');
+    h.agentStatus('s1', 'idle');
+    expect(h.client.queued.value.map((entry) => entry.text)).toEqual(['second']);
+    expect(h.submitPrompt).toHaveBeenCalledTimes(1);
+
+    h.frame('s1', { type: 'turn.ended', turn: { ...running, status: 'ended', outcome: 'completed' } });
+    await vi.waitFor(() => expect(h.submitPrompt).toHaveBeenCalledTimes(2));
+    expect(h.submitPrompt.mock.calls[1]![1].content).toEqual([{ type: 'text', text: 'second' }]);
+  });
+
   it('reads the main turn state and drives the prompt prediction lifecycle after a normal turn', async () => {
     vi.stubGlobal('document', {
       visibilityState: 'visible',
@@ -425,6 +496,7 @@ describe('conversation events in the client', () => {
       title: '',
     });
     const h = await boot({ promptPrediction: true });
+    clientApiMock['updateSession'] = vi.fn(async () => ({ id: 's1' }));
     const hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
     const predict = clientApiMock['predictNextPrompt'] as ReturnType<typeof vi.fn>;
     const cancel = clientApiMock['cancelPromptPrediction'] as ReturnType<typeof vi.fn>;
@@ -908,6 +980,7 @@ describe('model availability notices', () => {
     const h = await boot();
     h.frame('s1', { type: 'notice', level: 'warning', code: 'model.not_configured', title: 'old-model' });
     clientApiMock['updateSession'] = vi.fn(async () => ({ id: 's1' }));
+    clientApiMock['setConfig'] = vi.fn(async (patch) => patch);
     await h.client.selectModel('stub');
     expect(h.client.unavailableModelBySession.value['s1']).toBeUndefined();
 

@@ -2766,6 +2766,14 @@
                 "type": "boolean"
               },
               "thinking": {},
+              "update_channel": {
+                "enum": [
+                  "latest",
+                  "canary",
+                  "stable"
+                ],
+                "type": "string"
+              },
               "warnings": {
                 "items": {
                   "additionalProperties": false,
@@ -3075,6 +3083,9 @@
       "GetOauthUsageResponse": {
         "additionalProperties": false,
         "properties": {
+          "errorCode": {
+            "type": "string"
+          },
           "kind": {
             "enum": [
               "error"
@@ -3108,6 +3119,33 @@
         },
         "required": [
           "usedRatio"
+        ],
+        "type": "object"
+      },
+      "GetOauthWorkspacesResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "error_code": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "error"
+            ],
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "message"
         ],
         "type": "object"
       },
@@ -3444,6 +3482,9 @@
             "type": "string"
           },
           "name": {
+            "type": "string"
+          },
+          "provider_error_code": {
             "type": "string"
           },
           "request_id": {
@@ -4010,6 +4051,30 @@
         ],
         "type": "object"
       },
+      "GetWorkspacesResponseItemClientKind": {
+        "enum": [
+          "desktop",
+          "desktop/rc",
+          "cli",
+          "cli/web",
+          "cli/rc",
+          "vscode",
+          "acp"
+        ],
+        "type": "string"
+      },
+      "GetWorkspacesResponseItemVisibility": {
+        "items": {
+          "enum": [
+            "desktop",
+            "cli",
+            "vscode",
+            "acp"
+          ],
+          "type": "string"
+        },
+        "type": "array"
+      },
       "GetWorkspacesTrustResponse": {
         "oneOf": [
           {
@@ -4470,6 +4535,25 @@
           },
           {
             "$ref": "#/components/schemas/ErrorInternalError"
+          }
+        ]
+      },
+      "PostCapabilitiesInstallResponse": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/GetCapabilitiesResponseOk"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorValidationFailed"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorCapabilityNotFound"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorCapabilityInstallInProgress"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorCapabilityUnsupported"
           }
         ]
       },
@@ -6351,6 +6435,9 @@
             },
             "type": "array"
           },
+          "client_kind": {
+            "$ref": "#/components/schemas/GetWorkspacesResponseItemClientKind"
+          },
           "created_at": {},
           "id": {
             "pattern": "^wd_[a-z0-9._-]+_[0-9a-f]{12}$|^wm_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
@@ -6377,6 +6464,9 @@
             "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/GetWorkspacesResponseItemVisibility"
           }
         },
         "required": [
@@ -6459,6 +6549,9 @@
             "type": "boolean"
           },
           "archived_at": {},
+          "client_kind": {
+            "$ref": "#/components/schemas/GetWorkspacesResponseItemClientKind"
+          },
           "created_at": {},
           "cwd": {
             "deprecated": true,
@@ -6540,6 +6633,9 @@
             "type": "string"
           },
           "updated_at": {},
+          "visibility": {
+            "$ref": "#/components/schemas/GetWorkspacesResponseItemVisibility"
+          },
           "workspace_id": {
             "pattern": "^wd_[a-z0-9._-]+_[0-9a-f]{12}$|^wm_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
             "type": "string"
@@ -7010,14 +7106,14 @@
         ]
       }
     },
-    "/api/v1/capabilities/{tail}": {
+    "/api/v1/capabilities/{capability_id}:install": {
       "post": {
         "description": "Start an idempotent capability install (poll GET for progress)",
         "operationId": "installCapability",
         "parameters": [
           {
             "in": "path",
-            "name": "tail",
+            "name": "capability_id",
             "required": true,
             "schema": {
               "minLength": 1,
@@ -7045,23 +7141,39 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "oneOf": [
-                    {
-                      "$ref": "#/components/schemas/GetCapabilitiesResponseOk"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ErrorValidationFailed"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ErrorCapabilityNotFound"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ErrorCapabilityInstallInProgress"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ErrorCapabilityUnsupported"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/PostCapabilitiesInstallResponse"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "capabilities"
+        ]
+      }
+    },
+    "/api/v1/capabilities/{capability_id}:request-permissions": {
+      "post": {
+        "description": "Request system permissions for an installed capability and return its refreshed status",
+        "operationId": "requestCapabilityPermissions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "capability_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostCapabilitiesInstallResponse"
                 }
               }
             },
@@ -7313,6 +7425,14 @@
                     "type": "boolean"
                   },
                   "thinking": {},
+                  "update_channel": {
+                    "enum": [
+                      "latest",
+                      "canary",
+                      "stable"
+                    ],
+                    "type": "string"
+                  },
                   "yolo": {
                     "type": "boolean"
                   }
@@ -11438,6 +11558,12 @@
                   "provider": {
                     "minLength": 1,
                     "type": "string"
+                  },
+                  "reason": {
+                    "enum": [
+                      "revoked"
+                    ],
+                    "type": "string"
                   }
                 },
                 "type": "object"
@@ -11825,6 +11951,9 @@
                                 },
                                 "username": {
                                   "type": "string"
+                                },
+                                "workspaceName": {
+                                  "type": "string"
                                 }
                               },
                               "required": [
@@ -11866,6 +11995,364 @@
                     "request_id"
                   ],
                   "type": "object"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/oauth/workspaces": {
+      "get": {
+        "description": "List managed personal and business workspaces for the signed-in account",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "provider",
+            "required": false,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        0
+                      ],
+                      "type": "number"
+                    },
+                    "data": {
+                      "oneOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "kind": {
+                              "enum": [
+                                "ok"
+                              ],
+                              "type": "string"
+                            },
+                            "workspaces": {
+                              "items": {
+                                "oneOf": [
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "current": {
+                                        "type": "boolean"
+                                      },
+                                      "disabled": {
+                                        "type": "boolean"
+                                      },
+                                      "key": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "kind": {
+                                        "enum": [
+                                          "personal"
+                                        ],
+                                        "type": "string"
+                                      },
+                                      "name": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "roles": {
+                                        "items": {
+                                          "type": "string"
+                                        },
+                                        "type": "array"
+                                      },
+                                      "switchable": {
+                                        "type": "boolean"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "key",
+                                      "name",
+                                      "current",
+                                      "disabled",
+                                      "switchable",
+                                      "roles"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "business_id": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "current": {
+                                        "type": "boolean"
+                                      },
+                                      "disabled": {
+                                        "type": "boolean"
+                                      },
+                                      "key": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "kind": {
+                                        "enum": [
+                                          "business"
+                                        ],
+                                        "type": "string"
+                                      },
+                                      "name": {
+                                        "type": "string"
+                                      },
+                                      "nickname": {
+                                        "type": "string"
+                                      },
+                                      "roles": {
+                                        "items": {
+                                          "type": "string"
+                                        },
+                                        "type": "array"
+                                      },
+                                      "status": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "switchable": {
+                                        "type": "boolean"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "key",
+                                      "business_id",
+                                      "name",
+                                      "status",
+                                      "current",
+                                      "disabled",
+                                      "switchable",
+                                      "roles"
+                                    ],
+                                    "type": "object"
+                                  }
+                                ]
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "workspaces"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "$ref": "#/components/schemas/GetOauthWorkspacesResponse"
+                        }
+                      ]
+                    },
+                    "details": {},
+                    "msg": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "msg",
+                    "data",
+                    "request_id"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/oauth/workspaces/switch": {
+      "post": {
+        "description": "Switch the active managed workspace without restarting OAuth login",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "provider": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "target": {
+                    "oneOf": [
+                      {
+                        "properties": {
+                          "kind": {
+                            "enum": [
+                              "personal"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "properties": {
+                          "business_id": {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "kind": {
+                            "enum": [
+                              "business"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "business_id"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "target"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "oneOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "kind": {
+                                  "enum": [
+                                    "ok"
+                                  ],
+                                  "type": "string"
+                                },
+                                "provider": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "target": {
+                                  "oneOf": [
+                                    {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "kind": {
+                                          "enum": [
+                                            "personal"
+                                          ],
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "kind"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "business_id": {
+                                          "minLength": 1,
+                                          "type": "string"
+                                        },
+                                        "kind": {
+                                          "enum": [
+                                            "business"
+                                          ],
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "business_id"
+                                      ],
+                                      "type": "object"
+                                    }
+                                  ]
+                                },
+                                "warning": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "provider",
+                                "target"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "$ref": "#/components/schemas/GetOauthWorkspacesResponse"
+                            }
+                          ]
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    }
+                  ]
                 }
               }
             },
@@ -13640,252 +14127,6 @@
         },
         "tags": [
           "remote-control"
-        ]
-      }
-    },
-    "/api/v1/search": {
-      "post": {
-        "description": "Global full-text search over user messages, assistant replies and session titles across all sessions",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "properties": {
-                  "container": {
-                    "properties": {
-                      "agent_id": {
-                        "minLength": 1,
-                        "type": "string"
-                      },
-                      "session_id": {
-                        "minLength": 1,
-                        "type": "string"
-                      }
-                    },
-                    "type": "object"
-                  },
-                  "end_time": {
-                    "maximum": 9007199254740991,
-                    "minimum": 0,
-                    "type": "integer"
-                  },
-                  "mode": {
-                    "enum": [
-                      "terms",
-                      "literal"
-                    ],
-                    "type": "string"
-                  },
-                  "op": {
-                    "enum": [
-                      "AND",
-                      "OR"
-                    ],
-                    "type": "string"
-                  },
-                  "page_size": {
-                    "maximum": 50,
-                    "minimum": 1,
-                    "type": "integer"
-                  },
-                  "page_token": {
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  "query": {
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  "role": {
-                    "enum": [
-                      "user",
-                      "assistant",
-                      "title"
-                    ],
-                    "type": "string"
-                  },
-                  "sort": {
-                    "enum": [
-                      "score",
-                      "time_desc",
-                      "time_asc"
-                    ],
-                    "type": "string"
-                  },
-                  "start_time": {
-                    "maximum": 9007199254740991,
-                    "minimum": 0,
-                    "type": "integer"
-                  }
-                },
-                "required": [
-                  "query"
-                ],
-                "type": "object"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "oneOf": [
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "enum": [
-                            0
-                          ],
-                          "type": "number"
-                        },
-                        "data": {
-                          "additionalProperties": false,
-                          "properties": {
-                            "has_more": {
-                              "type": "boolean"
-                            },
-                            "incomplete": {
-                              "enum": [
-                                "candidate_cap",
-                                "postings_budget",
-                                "deadline"
-                              ],
-                              "type": "string"
-                            },
-                            "index_state": {
-                              "additionalProperties": false,
-                              "properties": {
-                                "degraded": {
-                                  "type": "string"
-                                },
-                                "documents": {
-                                  "type": "number"
-                                },
-                                "indexed_sessions": {
-                                  "type": "number"
-                                },
-                                "stale": {
-                                  "type": "boolean"
-                                },
-                                "state": {
-                                  "enum": [
-                                    "building",
-                                    "ready",
-                                    "readonly"
-                                  ],
-                                  "type": "string"
-                                },
-                                "total_sessions": {
-                                  "type": "number"
-                                }
-                              },
-                              "required": [
-                                "state",
-                                "indexed_sessions",
-                                "total_sessions",
-                                "documents"
-                              ],
-                              "type": "object"
-                            },
-                            "items": {
-                              "items": {
-                                "additionalProperties": false,
-                                "properties": {
-                                  "agent_id": {
-                                    "type": "string"
-                                  },
-                                  "role": {
-                                    "enum": [
-                                      "user",
-                                      "assistant",
-                                      "title"
-                                    ],
-                                    "type": "string"
-                                  },
-                                  "score": {
-                                    "type": "number"
-                                  },
-                                  "session_id": {
-                                    "type": "string"
-                                  },
-                                  "session_title": {
-                                    "type": "string"
-                                  },
-                                  "snippet": {
-                                    "type": "string"
-                                  },
-                                  "step_id": {
-                                    "type": "string"
-                                  },
-                                  "time": {
-                                    "type": "number"
-                                  },
-                                  "turn": {
-                                    "maximum": 9007199254740991,
-                                    "minimum": 0,
-                                    "type": "integer"
-                                  },
-                                  "workspace_id": {
-                                    "type": "string"
-                                  }
-                                },
-                                "required": [
-                                  "session_id",
-                                  "workspace_id",
-                                  "session_title",
-                                  "agent_id",
-                                  "role",
-                                  "snippet",
-                                  "time",
-                                  "score"
-                                ],
-                                "type": "object"
-                              },
-                              "type": "array"
-                            },
-                            "page_token": {
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "items",
-                            "has_more",
-                            "index_state"
-                          ],
-                          "type": "object"
-                        },
-                        "details": {},
-                        "msg": {
-                          "type": "string"
-                        },
-                        "request_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "msg",
-                        "data",
-                        "request_id"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ErrorValidationFailedWithDetails"
-                    }
-                  ]
-                }
-              }
-            },
-            "description": "Default Response"
-          }
-        },
-        "tags": [
-          "search"
         ]
       }
     },
@@ -22317,6 +22558,9 @@
                                 },
                                 "type": "array"
                               },
+                              "client_kind": {
+                                "$ref": "#/components/schemas/GetWorkspacesResponseItemClientKind"
+                              },
                               "created_at": {},
                               "device_id": {
                                 "type": "string"
@@ -22346,6 +22590,9 @@
                                 "maximum": 9007199254740991,
                                 "minimum": 0,
                                 "type": "integer"
+                              },
+                              "visibility": {
+                                "$ref": "#/components/schemas/GetWorkspacesResponseItemVisibility"
                               }
                             },
                             "required": [
@@ -22722,6 +22969,17 @@
                                 "type": "string"
                               },
                               "type": "array"
+                            },
+                            "worktree_unavailable_reason": {
+                              "enum": [
+                                "not_git_repo",
+                                "repo_subdirectory",
+                                "invalid_git_metadata",
+                                "empty_repo",
+                                "git_unavailable",
+                                "git_check_failed"
+                              ],
+                              "type": "string"
                             }
                           },
                           "required": [
@@ -23305,6 +23563,11 @@
             "application/json": {
               "schema": {
                 "properties": {
+                  "batch_count": {
+                    "maximum": 256,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
                   "delete_branch": {
                     "type": "boolean"
                   },
@@ -23494,10 +23757,6 @@
     {
       "description": "Message history",
       "name": "messages"
-    },
-    {
-      "description": "Global message search",
-      "name": "search"
     },
     {
       "description": "Prompt submission & abort",

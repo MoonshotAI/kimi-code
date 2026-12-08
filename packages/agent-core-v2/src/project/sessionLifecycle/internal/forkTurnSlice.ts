@@ -16,13 +16,36 @@ import {
   promptMetadataTextFromSkill,
   skillCommandLabel,
 } from '#/features/skill/prompt';
+import { normalizeLegacyTurnSteerRecords } from '#/wire/human';
 import type { WireRecord } from '#/wire/record';
+import { WireTurnClock } from '#/wire/turnClock';
 
 export interface MainTurnSlice {
   readonly records: readonly WireRecord[];
   readonly cutoffTime?: number;
   readonly lastPrompt?: string;
   readonly lastTurnReason?: 'completed' | 'cancelled' | 'failed';
+}
+
+export interface PendingMainWork {
+  readonly activeTurnId?: number;
+  readonly queuedPromptIds: readonly string[];
+}
+
+export function sliceMainRecordsForFork(
+  records: readonly WireRecord[],
+  sourceSessionId: string,
+  turnIndex: number | undefined,
+  pending: PendingMainWork | undefined,
+): MainTurnSlice {
+  const mainRecords = normalizeLegacyTurnSteerRecords(records);
+  if (turnIndex === undefined) {
+    return sliceMainRecordsForRunningFork(mainRecords, sourceSessionId, pending?.activeTurnId, pending?.queuedPromptIds ?? []);
+  }
+  const completed = pending === undefined
+    ? mainRecords
+    : sliceRecordsBeforePendingWork(mainRecords, pending.activeTurnId, pending.queuedPromptIds);
+  return sliceMainRecordsAtTurn(completed, sourceSessionId, turnIndex);
 }
 
 export function assertForkTurnIndex(turnIndex: number | undefined): void {
@@ -80,7 +103,7 @@ export function sliceMainRecordsAtLatestTurn(
     return sliceMainRecordsAtLegacyTurn(records, sourceSessionId, latestLegacy.turnIndex);
   }
   if (latest !== undefined) return sliceMainRecordsAtTurn(records, sourceSessionId, latest.id);
-  return { records: [] };
+  return { records: records.filter((record) => !record.type.startsWith(FILE_HISTORY_RECORD_PREFIX)) };
 }
 
 export function sliceMainRecordsForRunningFork(
@@ -253,8 +276,7 @@ function persistentTurnStarts(records: readonly WireRecord[]): PersistentTurnSta
   const turns: (PersistentTurnStart & { start: number })[] = [];
   const humanStarts = new Map<number, number>();
   const terminalTurnIds = new Set<number>();
-  const cancelledTurnIds = new Set<number>();
-  let nextTurnId = 0;
+  const clock = new WireTurnClock();
   for (let index = 0; index < records.length; index += 1) {
     const record = records[index]!;
     if (record.type === 'agent.turn.started') {
@@ -273,17 +295,12 @@ function persistentTurnStarts(records: readonly WireRecord[]): PersistentTurnSta
     }
     if (record.type === 'turn.cancel') {
       const turnId = record['turnId'];
-      if (record['target'] !== undefined && typeof turnId === 'number' && turnId >= nextTurnId) {
-        cancelledTurnIds.add(turnId);
-        while (cancelledTurnIds.delete(nextTurnId)) nextTurnId += 1;
-      }
+      if (record['target'] !== undefined && typeof turnId === 'number') clock.cancelQueued(turnId);
       continue;
     }
     if (record.type !== 'turn.prompt') continue;
     const explicitTurnId = record['turnId'];
-    const id = typeof explicitTurnId === 'number' ? explicitTurnId : nextTurnId;
-    nextTurnId = Math.max(nextTurnId, id + 1);
-    while (cancelledTurnIds.delete(nextTurnId)) nextTurnId += 1;
+    const id = clock.assignPrompt(typeof explicitTurnId === 'number' ? explicitTurnId : undefined);
     turns.push({ id, start: Math.min(index, humanStarts.get(id) ?? index), promptIndex: index });
   }
   const retainedTurnInputs = turnInputIndicesThrough(records, Number.MAX_SAFE_INTEGER);
