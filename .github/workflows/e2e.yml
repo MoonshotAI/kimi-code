@@ -350,9 +350,9 @@ jobs:
           path: apps/kimi-code
       - name: Install the browser the Web scenarios run in
         run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium
-      - name: Run the scenarios and driver self-tests on the Web interface
+      - name: Run the scenarios and driver self-tests on the Web interface, and the smoke set over an insecure origin
         id: suite
-        run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=web --shard=${{ matrix.shard }}/4
+        run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=web --project=web-insecure --shard=${{ matrix.shard }}/4
         env:
           TESTKIT_CLI_BUILD: dist
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json

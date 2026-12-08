@@ -9,23 +9,27 @@ import { RendererSurface, WELCOME_DIALOG, type MenuPage } from './renderer';
 
 const TRUST_DIALOG = 'Trust this project';
 
-export const OFFLINE_NAMES = '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1';
+const OFFLINE_RULES = 'MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1';
+export const OFFLINE_NAMES = `--host-resolver-rules=${OFFLINE_RULES}`;
+export const LAN_HOSTNAME = 'kimi-host.test';
+export const OFFLINE_NAMES_WITH_LAN_HOST = [`--host-resolver-rules=MAP ${LAN_HOSTNAME} 127.0.0.1, ${OFFLINE_RULES}`, '--proxy-server=direct://'];
 
 const LOCAL_SCHEMES = new Set(['app:', 'file:', 'data:', 'blob:', 'about:', 'devtools:', 'chrome:']);
-const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
+const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(['127.0.0.1', 'localhost', '[::1]']);
+export const LOOPBACK_AND_LAN_HOSTS: ReadonlySet<string> = new Set([...LOOPBACK_HOSTS, LAN_HOSTNAME]);
 
 export function reasonOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function reachesBeyondThisMachine(url: string): boolean {
+function reachesBeyondThisMachine(url: string, localHosts: ReadonlySet<string>): boolean {
   let target: URL;
   try {
     target = new URL(url);
   } catch {
     return true;
   }
-  return !LOCAL_SCHEMES.has(target.protocol) && !LOOPBACK_HOSTS.has(target.hostname);
+  return !LOCAL_SCHEMES.has(target.protocol) && !localHosts.has(target.hostname);
 }
 
 export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
@@ -40,15 +44,17 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
   private page: Page | undefined;
   private lastPage = 'The page never became ready.';
   private readonly signInAccount: KimiAccount | undefined;
+  private readonly localHosts: ReadonlySet<string>;
   private unfinishedSetup: (() => Promise<void>) | undefined;
 
-  protected constructor(context: BrowserContext, root: string, name: string, launch: number, account: KimiAccount | undefined) {
+  protected constructor(context: BrowserContext, root: string, name: string, launch: number, account: KimiAccount | undefined, localHosts = LOOPBACK_HOSTS) {
     this.context = context;
     this.name = name;
     this.signInAccount = account;
+    this.localHosts = localHosts;
     this.trace = join(root, `${name}-${launch}-trace.zip`);
     context.on('request', (request) => {
-      if (reachesBeyondThisMachine(request.url())) this.beyond.push(`${request.method()} ${request.url()}`);
+      if (reachesBeyondThisMachine(request.url(), this.localHosts)) this.beyond.push(`${request.method()} ${request.url()}`);
     });
     context.on('weberror', (event) => {
       const error = event.error();
@@ -536,7 +542,7 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   private watchSockets(page: Page): void {
     page.on('websocket', (socket) => {
-      if (reachesBeyondThisMachine(socket.url())) this.beyond.push(`socket ${socket.url()}`);
+      if (reachesBeyondThisMachine(socket.url(), this.localHosts)) this.beyond.push(`socket ${socket.url()}`);
     });
   }
 }
