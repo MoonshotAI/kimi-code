@@ -15,7 +15,7 @@
 
 ## 不在这里
 
-- 旧 Desktop 旅程 `desktop-feedback` 里的其余行为还在那条旧用例里：反馈对话框里的图片、视频附件和 Desktop 独有的「Submit diagnostic logs」，提交失败后 Resubmit、点踩说明提交失败后 Retry、上传失败后 Retry submission，换到新会话后反馈仍指向原来的会话，反馈服务拒绝访问时保留草稿，回合进行中不显示评价按钮。失败类的行为要 Kimi 服务替身能让一次反馈请求失败，旧用例靠拦截请求做到，新 E2E 不许拦截；这些逻辑有单测：`apps/desktop/tests/renderer/useDesktopFeedback.test.ts`、`turnFeedbackPopover.test.ts`、`globalFeedbackDialog.test.ts`。
+- 旧 Desktop 旅程 `desktop-feedback` 里组件层就能精确造出来的行为放在单测里。反馈对话框的草稿（取消后换个入口重开还在、换到别的会话后仍归原会话、上传会话的同意不带到别的会话）、提交失败和反馈服务拒绝访问（40112）时保留表单且不弹登录、空图片和空视频报错、默认选项和说明链接：`apps/desktop/tests/renderer/globalFeedbackDialog.test.ts`；点踩说明没选原因不能提交、超长不能提交且文字不丢、提交失败后改了再提交、40112 时赞踩按钮恢复：`turnFeedbackPopover.test.ts`；诊断日志上传失败后 Retry submission 只重传日志，不重发反馈和已传的图片：`useDesktopFeedback.test.ts`；回答还在流式输出时不显示赞踩：`packages/app-components/test/chatPaneTranscriptList.test.ts`。失败类的行为不进新 E2E：新 E2E 不许拦截请求，Kimi 服务替身也还不能让一次反馈请求失败。
 - 菜单图标颜色、对话框尺寸、勾选框像素这类外观断言不迁。
 - 服务端把反馈和附件转给 Kimi 服务：`packages/kap-server/test/feedback.e2e.test.ts`。
 

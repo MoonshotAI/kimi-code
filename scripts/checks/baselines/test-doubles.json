@@ -1,8 +1,5 @@
 {
   "desktop-stub-model": {
-    "apps/desktop/e2e/agents-subagents.spec.ts": 2,
-    "apps/desktop/e2e/agents-tasks-todos.spec.ts": 2,
-    "apps/desktop/e2e/bash-background.spec.ts": 2,
     "apps/desktop/e2e/downloads-and-print.spec.ts": 2,
     "apps/desktop/tests/main/e2e-stub-model.test.ts": 1
   },

@@ -21,6 +21,8 @@
 
 - 命令的审批：`approval/`。运行中停止命令：`turn/stop-running-command`。
 - 命令输出里的终端控制序列：`terminal/`。
+- 任务列表里两个任务各自的状态、只停掉点了停止的那个、运行数跟着变：`apps/desktop/tests/renderer/chat-dock-tasks.test.ts`。任务详情里复制命令、复制输出，输出到达后不再显示等待提示：`packages/app-components/test/bashTaskPanel.test.ts`。
+- 转后台的工具结果只带交接前的输出（命令卡片显示的就是这份结果）：`packages/agent-core-v2/test/os/backends/node-local/tools/bash.test.ts` 的 `can detach a foreground command through the background service`。
 
 ## 红了先看
 

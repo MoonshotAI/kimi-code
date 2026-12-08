@@ -18,6 +18,7 @@
 - 后台子 agent 的通知不挤掉上一回合的回复：`turn/background-subagent-notification-keeps-the-earlier-reply`。
 - 重启时还有后台任务在跑：`conversation/reopening-with-an-unfinished-background-task-waits-for-the-user`。
 - 子 agent 的请求走自己的通道、后台子 agent 的任务帧和完成通知：`tests/scenarios/conversation.test.ts`。
+- 子 agent 发起的审批卡片标出是哪个子 agent 发起的：`apps/desktop/tests/renderer/chat-dock-approval.test.ts`。
 
 ## 红了先看
 
