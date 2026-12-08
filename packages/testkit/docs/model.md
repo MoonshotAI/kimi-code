@@ -123,6 +123,8 @@ test('reuses the first request as the cached prefix of the second', async ({ mod
 
 `historyFeatures(messages)` 把一个请求历史里的每一项归成种类，例如 `user: text`、`reminder: Today's date is`、`assistant: thinking`、`assistant: call Bash`、`assistant: parallel calls`、`tool result: Bash in several text parts`。新 E2E 用它统计哪些种类在重启、重载或切换会话之后被账本比较过。[用例](../test/model.test.ts)
 
+`requestCost(request)` 量一个请求有多大：整个请求体的字节数，以及按协议拆出的系统提示词、工具定义、消息三段各自的字节数和条数（OpenAI 的 system、developer 消息和 Responses 的 `instructions` 算系统提示词，Google 的工具按 `functionDeclarations` 一个个算）。KAP 场景用它和入库的基线比较，挡住发给模型的内容悄悄变大。[用例](../test/model.test.ts) · [请求代价基线](../../../tests/scenarios/request-cost.test.ts)
+
 ## 检查客户端是否依赖整齐的分块
 
 默认每个步骤按完整的 SSE 事件写出。真实 provider 和网络会把字节流切在任意位置，包括多字节字符和 JSON 的中间。创建模型时传 `chunking: { seed, maxBytes }`（例如 `createFakeModel({ chunking: { seed: 7, maxBytes: 3 } })`，KAP 场景用 `scenarioFixtures({ modelOptions: { chunking } })`），回复和 JSON 响应体会被切成 1 到 `maxBytes` 字节的小块逐块写出。挂起点仍落在原来的位置，流内错误仍整块写出。同一个种子每次切法相同，失败可以复现。
