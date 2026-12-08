@@ -38,7 +38,7 @@ import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachm
 import { FetchTurnFileChangesKey, ModelDisplayKey, ResolveAgentModelKey, ResolveAgentTaskIdKey, ResolveAgentTaskStateKey, ResolveDetachableTaskKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
 import { sessionObservationOptions, toast, turnFileChangesFetcher } from '@moonshot-ai/app-client/client';
 import { track } from '../../lib/track';
-import { useComposerAutoFocus, useEscInterrupt, useWorkspaceTrust } from '@moonshot-ai/app-client/composables';
+import { useComposerAutoFocus, useDebugContextOverlay, useEscInterrupt, useWorkspaceTrust } from '@moonshot-ai/app-client/composables';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { workspacesStore, sessionRuntimeStore } from '@moonshot-ai/app-client/stores';
 import { useAppDialogs } from '@moonshot-ai/app-client/composables';
@@ -120,6 +120,7 @@ const screenshotProps = computed(() => ({
 
 const client = useKimiWebClient();
 const { anyOverlayOpen } = useAppDialogs();
+const { debugModeEnabled, showDebugContext, hiddenCueCount, toggleDebugContext } = useDebugContextOverlay();
 
 const turns = client.turns;
 const approvals = client.pendingApprovals;
@@ -853,10 +854,14 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
       v-if="!mobile && !(turns.length === 0 && !sessionLoading)"
       :session-info-enabled="sessionInfoPanelVisible"
       :session-info-disabled="wideTableActive"
+      :debug-context-enabled="debugModeEnabled && Boolean(sessionId)"
+      :debug-context-active="showDebugContext"
+      :debug-context-count="hiddenCueCount"
       @copy-all="(onCopied) => chatPaneRef?.copyConversation(onCopied)"
       @copy-final-summary="(onCopied) => chatPaneRef?.copyFinalSummary(onCopied)"
       @toggle-pin="(id) => emit('togglePin', id)"
       @toggle-session-info="toggleSessionInfo"
+      @toggle-debug-context="toggleDebugContext"
     />
     <div
       v-else-if="!mobile"

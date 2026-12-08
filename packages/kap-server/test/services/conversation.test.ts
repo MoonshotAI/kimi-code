@@ -1489,6 +1489,7 @@ describe('conversation feed', () => {
       { type: 'turn.updated', step: undefined, retry: undefined },
       'item.started:s1:0',
       'item.ended:s1:0',
+      'item.updated',
       { type: 'turn.updated', step: { index: 1, outcome: 'completed' }, retry: undefined },
       'turn.ended',
     ]);

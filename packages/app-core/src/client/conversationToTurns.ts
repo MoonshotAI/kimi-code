@@ -617,6 +617,7 @@ function toolCallOf(item: ToolCallItem, options: ConversationProjectionOptions):
     startedAt: isNotifyUserTool(item.name) ? item.started_at : undefined,
     output,
     resultText: ended ? toolResultText(result) : undefined,
+    note: item.note,
     media: ended && completed
       ? normalizeToolMedia(item.name, result, options.sessionId, options.getSessionMediaUrl) ??
         withReadMediaDetails(item.name, toolMediaOf(item.media?.[0], options), item.output ?? '', item.note)

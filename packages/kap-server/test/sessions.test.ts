@@ -5152,6 +5152,7 @@ kapTest('streams live conversation deltas from core loop events across backoff a
     { type: 'turn.updated', step: undefined, retry: undefined },
     'item.started:assistant_message:recovered after backoff',
     'item.ended:assistant_message:recovered after backoff',
+    'item.updated',
     { type: 'turn.updated', step: 'completed', retry: undefined },
     'turn.ended',
   ]);
@@ -5160,6 +5161,7 @@ kapTest('streams live conversation deltas from core loop events across backoff a
     'item.ended:user_message',
     'item.started:assistant_message:recovered after structure recovery',
     'item.ended:assistant_message:recovered after structure recovery',
+    'item.updated',
     { type: 'turn.updated', step: 'completed', retry: undefined },
     'turn.ended',
   ]);

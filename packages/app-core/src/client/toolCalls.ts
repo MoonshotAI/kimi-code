@@ -4,11 +4,10 @@ import type { AgentMember, ApprovalBlock, DiffViewLine, ToolMedia } from './type
 import { buildDiffLines, buildVerbatimDiffLines, buildWholeFileDiffLines } from './diffLines';
 import { normalizeToolName } from '../lib/normalizeToolName';
 import { BROWSER_TOOL_NAME } from '../lib/browserToolName';
+import { MEDIA_PATH_IN_TEXT_RE, MEDIA_PATH_TAG_RE } from '../lib/mediaMime';
 
 const READ_MEDIA_TOOL_RE = /^read(?:[_-]?media(?:file)?)?$/i;
 const DATA_URL_RE = /^data:([^;]+);base64,(.*)$/s;
-const MEDIA_PATH_TAG_RE = /^<(image|video|audio)\s+path="([^"]+)">$/;
-const MEDIA_PATH_IN_TEXT_RE = /<(?:image|video|audio)\s+path="([^"]+)">/;
 const SYSTEM_MIME_RE = /Mime type:\s*([^.\s]+)/i;
 const SYSTEM_SIZE_RE = /Size:\s*(\d+)\s*bytes/i;
 const SYSTEM_DIMENSIONS_RE = /Original dimensions:\s*(\d+)x(\d+)\s*pixels/i;

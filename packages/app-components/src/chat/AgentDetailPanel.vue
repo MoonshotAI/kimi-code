@@ -271,6 +271,7 @@ const metaLabel = computed(() => {
           </div>
           <ChatPane
             v-else
+            :agent-id="member.id"
             :turns="transcriptTurns"
             :turn-active="running"
             :session-loading="loading && transcriptTurns.length === 0"

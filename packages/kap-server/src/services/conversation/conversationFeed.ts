@@ -134,7 +134,7 @@ export class ConversationFeed implements IDisposable {
     private readonly handle: IAgentScopeHandle,
     fork?: ConversationFork,
   ) {
-    this.state = createConversationState(handle.id, fork, process.env['KIMI_CODE_DEBUG'] === '1');
+    this.state = createConversationState(handle.id, fork, true);
     this.ready = this.start().then(
       () => this,
       (error: unknown) => {
@@ -417,7 +417,17 @@ export class ConversationFeed implements IDisposable {
 
   private emitItemChange(turnId: string, before: ConversationItem | undefined, after: ConversationItem): void {
     if (after.status === 'ended') {
-      if (before?.status !== 'ended' || !sameJson(before, after)) this.emit({ type: 'item.ended', turn_id: turnId, item: after });
+      if (before?.status !== 'ended') {
+        this.emit({ type: 'item.ended', turn_id: turnId, item: after });
+        return;
+      }
+      if (!sameJson(before, after)) {
+        if (sameJson({ ...before, debug: undefined }, { ...after, debug: undefined })) {
+          this.emit({ type: 'item.updated', turn_id: turnId, item_id: after.item_id, set: { debug: after.debug } });
+        } else {
+          this.emit({ type: 'item.ended', turn_id: turnId, item: after });
+        }
+      }
       return;
     }
     if (before === undefined) {

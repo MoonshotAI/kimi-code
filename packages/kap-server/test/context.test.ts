@@ -9,12 +9,15 @@ import {
   getLiveSessionById,
   IAgentLifecycleService,
   IAgentLoopService,
+  IAgentToolRegistryService,
   IEventDispatcher,
   ISessionTokenCountingService,
   IWireService,
   type ContextMessage,
+  type ExecutableTool,
   type IAgentScopeHandle,
   type ScopeSeed,
+  type ToolExecution,
 } from '@moonshot-ai/agent-core-v2';
 import { historyEntryFromContext } from '@moonshot-ai/agent-core-v2/agent/loop/history';
 import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
@@ -562,5 +565,59 @@ describe('context routes on restored sessions and dynamic tools', () => {
     expect(after.items.find((entry) => entry.id === 'system')?.tokens).toBe(
       3 * before.items.find((entry) => entry.id === 'system')!.tokens,
     );
+  });
+
+  it('includes initial loadable_tools system-reminder when deferred tools exist', async () => {
+    const sid = await createSession();
+    const lifecycle = getLiveSessionById(server!.core.accessor, sid)!.accessor.get(IAgentLifecycleService);
+    await lifecycle.create({ agentId: 'main' });
+    const main = lifecycle.handleOf('main')!;
+    const deferredTool: ExecutableTool<Record<string, unknown>> = {
+      name: 'mcp__demo__search',
+      description: 'Search demo documentation',
+      parameters: { type: 'object', properties: { q: { type: 'string' } }, additionalProperties: false },
+      resolveExecution(): ToolExecution {
+        return {
+          description: 'Search demo documentation',
+          approvalRule: 'mcp__demo__search',
+          execute: async () => ({ output: 'ok' }),
+        };
+      },
+    };
+    const reg = main.accessor
+      .get(IAgentToolRegistryService)
+      .register(deferredTool, { source: 'mcp', disclosure: 'deferred' });
+    try {
+      const loop = main.accessor.get(IAgentLoopService);
+      await loop.setProfile({
+        modelAlias: 'kimi-code/k3',
+        profileName: 'agent',
+        thinkingLevel: 'high',
+        systemPrompt: 'You are Kimi Code.',
+      });
+      await loop.initializeHistory([{ role: 'user', content: [{ type: 'text', text: 'find docs' }] }]);
+      await main.accessor.get(IEventDispatcher).flush();
+
+      const page = await getJson<ContextItemsResponse>(`/api/v1/sessions/${sid}/context/items`);
+      expect(page.tools.map((entry) => entry.name)).toContain('select_tools');
+      expect(page.tools.map((entry) => entry.name)).not.toContain('mcp__demo__search');
+      expect(page.items[0]).toMatchObject({ id: 'system', role: 'system' });
+      expect(page.items[1]).toMatchObject({
+        id: 'message-0',
+        role: 'reminder',
+        name: 'loadable-tools',
+        sequence: 1,
+      });
+      expect(page.items[1]?.preview).toContain('mcp__demo__search');
+
+      const reminderDetail = await getJson<ContextItemDetail>(
+        `/api/v1/sessions/${sid}/context/items/message-0`,
+      );
+      expect(reminderDetail.parts[0]).toMatchObject({ kind: 'text' });
+      expect(reminderDetail.parts[0]?.text).toContain('<system-reminder>');
+      expect(reminderDetail.parts[0]?.text).toContain('mcp__demo__search');
+    } finally {
+      reg.dispose();
+    }
   });
 });

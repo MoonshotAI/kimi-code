@@ -34,7 +34,7 @@ import { useVibrancy } from '../../composables/useVibrancy';
 import { usePreventSystemSleep } from '../../composables/usePreventSystemSleep';
 import { useTerminalScreenReader } from '../../composables/useTerminalScreenReader';
 import { isSleepPreventionMode } from '../../../shared/prevent-sleep';
-import { downloadTraceLog, isTraceEnabled, setTraceEnabled } from '@moonshot-ai/app-client/trace';
+import { debugModeLockSource, downloadTraceLog, isDebugModeEnabled, setDebugModeEnabled } from '@moonshot-ai/app-client/trace';
 import { useUpdateStatus, type UpdateCheckResult } from '@moonshot-ai/app-client/composables';
 import type { ColorScheme, FontScale } from '@moonshot-ai/app-client/client';
 import type { AppConfig, AppModel, ManagedQuotaResult, ManagedUserInfo } from '../../api/types';
@@ -1339,11 +1339,18 @@ defineExpose({ confirmDiscard });
               <span class="rlabel">
                 {{ t('settings.debugMode') }}
                 <span class="hint">{{ t('settings.debugModeHint') }}</span>
+                <span v-if="debugModeLockSource() === 'KIMI_CODE_DEBUG'" class="hint">
+                  {{ t('settings.lab.lockedByEnv', { env: 'KIMI_CODE_DEBUG' }) }}
+                </span>
+                <span v-else-if="debugModeLockSource() === '?debug=1'" class="hint">
+                  {{ t('settings.debugModeLockedByUrl') }}
+                </span>
               </span>
               <Switch
-                :model-value="isTraceEnabled()"
+                :model-value="isDebugModeEnabled()"
+                :disabled="debugModeLockSource() !== null"
                 :label="t('settings.debugMode')"
-                @update:model-value="setTraceEnabled"
+                @update:model-value="setDebugModeEnabled"
               />
             </div>
             <div class="row">

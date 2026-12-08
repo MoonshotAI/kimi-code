@@ -11,6 +11,11 @@ import {
   type PromptOrigin,
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
+import {
+  contextFromHistoryEntry,
+  historyEntryFromContext,
+} from '@moonshot-ai/agent-core-v2/agent/loop/history';
+import { IAgentToolSelectService } from '@moonshot-ai/agent-core-v2/features/toolSelect/toolSelect';
 import type { ContentPart, Message } from '@moonshot-ai/core/llm/message';
 import { z } from 'zod';
 
@@ -350,13 +355,19 @@ function readAgentContextSources(agent: IAgentScopeHandle) {
   const loop = agent.accessor.get(IAgentLoopService);
   const profile = agent.accessor.get(IAgentProfileService);
   const tokenCounting = agent.accessor.get(ISessionTokenCountingService);
+  const toolSelect = agent.accessor.get(IAgentToolSelectService);
   const legacyStatus = readLegacyStatus(agent);
   const request = loop.previewRequestContent();
   const systemPrompt = request.systemPrompt || profile.getSystemPrompt();
-  const tools = request.tools.filter((tool) => tool.deferred !== true);
-  const outlines = outlineMessages(request.messages, tokenCounting);
+  const shaped = toolSelect.previewRequest(
+    request.tools,
+    request.messages.map((entry) => contextFromHistoryEntry(entry)),
+  );
+  const tools = shaped.tools;
+  const messages = shaped.messages.map((entry) => historyEntryFromContext(entry));
+  const outlines = outlineMessages(messages, tokenCounting);
   const segments = outlines.map((outline, index) =>
-    messageSegments(request.messages[index]!, index, outline, tokenCounting),
+    messageSegments(messages[index]!, index, outline, tokenCounting),
   );
   const systemTokens = tokenCounting.estimateText(systemPrompt);
   const toolTokens = tools.map((tool) => tokenCounting.estimateTools([tool]));
@@ -370,7 +381,7 @@ function readAgentContextSources(agent: IAgentScopeHandle) {
   return {
     systemPrompt,
     tools,
-    messages: request.messages,
+    messages,
     outlines: outlines.map((outline) => ({ ...outline, tokens: allocate(outline.tokens) })),
     segments: segments.map((list) => list.map((segment) => ({ ...segment, tokens: allocate(segment.tokens) }))),
     systemTokens: allocate(systemTokens),
