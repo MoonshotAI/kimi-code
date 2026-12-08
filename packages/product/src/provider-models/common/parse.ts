@@ -91,7 +91,7 @@ export function describeModelsNetworkError(err: unknown, apiKey?: string): strin
   if (parts.length === 0 && err instanceof Error && err.message !== '') parts.push(err.message);
   if (parts.length === 0 && typeof err === 'string' && err !== '') parts.push(err);
   const detail = parts.length > 0 ? [...new Set(parts)].slice(0, 2).join('; ') : 'Network request failed';
-  return redactApiKey(detail.slice(0, 512), apiKey);
+  return redactApiKey(detail, apiKey).slice(0, 512);
 }
 
 export function classifyModelsResponse(
@@ -109,7 +109,7 @@ export function classifyModelsResponse(
   }
   if (status === 404 || status === 405) return NEXT_MODELS_CANDIDATE;
   if (status < 200 || status >= 300) {
-    const detail = redactApiKey(body.slice(0, 512), apiKey);
+    const detail = redactApiKey(body, apiKey).slice(0, 512);
     return { ok: false, kind: 'http', status, ...(detail !== '' ? { detail } : {}) };
   }
   const models = parseModelsResponseBody(body);

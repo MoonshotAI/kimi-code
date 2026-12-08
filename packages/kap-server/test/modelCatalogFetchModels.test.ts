@@ -156,6 +156,47 @@ describe('POST /api/v1/providers:fetch_models', () => {
     expect(paths).toEqual(['/anthropic/v1/models', '/v1/models']);
   });
 
+  it('falls back through candidates when 404 and 405 bodies exceed 64 KiB', async () => {
+    await boot();
+    const paths: string[] = [];
+    const html = `<html>${'x'.repeat(70 * 1024)}</html>`;
+    const url = await upstream((req, res) => {
+      paths.push(req.url ?? '');
+      if (req.url === '/anthropic/v1/models') {
+        res.writeHead(404, { 'content-type': 'text/html', 'content-length': String(Buffer.byteLength(html)) });
+        res.end(html);
+        return;
+      }
+      if (req.url === '/v1/models') {
+        res.writeHead(405, { 'content-type': 'text/html' });
+        res.write(html.slice(0, 40 * 1024));
+        res.end(html.slice(40 * 1024));
+        return;
+      }
+      json(res, 200, { data: [{ id: 'example-chat' }] });
+    });
+
+    const { body } = await postModels({ type: 'anthropic', base_url: `${url}/anthropic` });
+    expect(body.data).toEqual({ ok: true, models: [{ id: 'example-chat' }] });
+    expect(paths).toEqual(['/anthropic/v1/models', '/v1/models', '/models']);
+  });
+
+  it('reports the 64 KiB diagnostic limit when a non-fallback error body is too large', async () => {
+    await boot();
+    const url = await upstream((_req, res) => {
+      res.writeHead(500, { 'content-type': 'text/html' });
+      res.end(`<html>${'x'.repeat(70 * 1024)}</html>`);
+    });
+
+    const { body } = await postModels({ type: 'openai', base_url: url });
+    expect(body.data).toEqual({
+      ok: false,
+      kind: 'too_large',
+      status: 500,
+      detail: `Model list response exceeded the ${64 * 1024} byte limit`,
+    });
+  });
+
   it('resolves stored api_key_env and custom_headers for provider_id while filtering dangerous headers', async () => {
     vi.stubEnv('KIMI_TEST_FETCH_MODELS_KEY', 'sk-from-env');
     await boot(
@@ -376,5 +417,68 @@ describe('POST /api/v1/providers:fetch_models', () => {
     const same = await postModels({ type: 'openai', base_url: `${url}/local`, api_key: 'sk-redirect-secret' });
     expect(same.body.data).toEqual({ ok: true, models: [{ id: 'same-origin' }] });
     expect(sameAuth).toBe('Bearer sk-redirect-secret');
+  });
+
+  it('strips configured and caller custom headers on cross-origin redirects while keeping them on same-origin redirects', async () => {
+    vi.stubEnv('KIMI_CODE_CUSTOM_HEADERS', 'X-Env-Gateway: env-secret');
+    await boot(
+      [
+        '[providers.gateway]',
+        'type = "anthropic"',
+        'api_key = "sk-ant-redirect"',
+        'custom_headers = { "CF-Access-Client-Id" = "cf-client-id", "CF-Access-Client-Secret" = "cf-super-secret", "X-Org" = "acme" }',
+        '',
+      ].join('\n'),
+    );
+    let crossSeen: Record<string, string | string[] | undefined> = {};
+    const other = await upstream((req, res) => {
+      crossSeen = req.headers;
+      json(res, 200, { data: [{ id: 'cross-origin' }] });
+    });
+    let sameSeen: Record<string, string | string[] | undefined> = {};
+    const url = await upstream((req, res) => {
+      if (req.url === '/cross/v1/models') {
+        res.writeHead(302, { location: `${other}/v1/models` });
+        res.end();
+        return;
+      }
+      if (req.url === '/local/v1/models') {
+        res.writeHead(307, { location: '/same/v1/models' });
+        res.end();
+        return;
+      }
+      sameSeen = req.headers;
+      json(res, 200, { data: [{ id: 'same-origin' }] });
+    });
+
+    const cross = await postModels({
+      type: 'anthropic',
+      base_url: `${url}/cross`,
+      provider_id: 'gateway',
+      headers: { 'X-Caller-Secret': 'caller-secret' },
+    });
+    expect(cross.body.data).toEqual({ ok: true, models: [{ id: 'cross-origin' }] });
+    expect(crossSeen['x-api-key']).toBeUndefined();
+    expect(crossSeen['cf-access-client-id']).toBeUndefined();
+    expect(crossSeen['cf-access-client-secret']).toBeUndefined();
+    expect(crossSeen['x-org']).toBeUndefined();
+    expect(crossSeen['x-env-gateway']).toBeUndefined();
+    expect(crossSeen['x-caller-secret']).toBeUndefined();
+    expect(crossSeen['accept']).toBe('application/json');
+    expect(crossSeen['anthropic-version']).toBe('2023-06-01');
+
+    const same = await postModels({
+      type: 'anthropic',
+      base_url: `${url}/local`,
+      provider_id: 'gateway',
+      headers: { 'X-Caller-Secret': 'caller-secret' },
+    });
+    expect(same.body.data).toEqual({ ok: true, models: [{ id: 'same-origin' }] });
+    expect(sameSeen['x-api-key']).toBe('sk-ant-redirect');
+    expect(sameSeen['cf-access-client-id']).toBe('cf-client-id');
+    expect(sameSeen['cf-access-client-secret']).toBe('cf-super-secret');
+    expect(sameSeen['x-org']).toBe('acme');
+    expect(sameSeen['x-env-gateway']).toBe('env-secret');
+    expect(sameSeen['x-caller-secret']).toBe('caller-secret');
   });
 });

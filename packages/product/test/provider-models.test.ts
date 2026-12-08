@@ -159,16 +159,26 @@ describe('sanitizeModelsHeaders', () => {
 });
 
 describe('withoutCredentialHeaders', () => {
-  it('removes credential headers case-insensitively while keeping trace headers', () => {
+  it('keeps only protocol-safe headers and strips credentials and custom headers on cross-origin redirects', () => {
     expect(
       withoutCredentialHeaders({
+        accept: 'application/json',
+        'anthropic-version': '2023-06-01',
+        'anthropic-dangerous-direct-browser-access': 'true',
         Authorization: 'Bearer sk-test',
         'X-Api-Key': 'sk-ant',
         'x-goog-api-key': 'g-key',
         'Api-Key': 'azure-key',
-        'X-Request-Tag': 'keep',
+        'CF-Access-Client-Id': 'cf-id',
+        'CF-Access-Client-Secret': 'cf-secret',
+        'X-Org': 'acme',
+        'X-Request-Tag': 'custom-tag',
       }),
-    ).toEqual({ 'X-Request-Tag': 'keep' });
+    ).toEqual({
+      accept: 'application/json',
+      'anthropic-version': '2023-06-01',
+      'anthropic-dangerous-direct-browser-access': 'true',
+    });
   });
 });
 
@@ -318,6 +328,15 @@ describe('describeModelsNetworkError', () => {
       describeModelsNetworkError(new Error('TLS failure for sk-secret-value'), 'sk-secret-value'),
     ).toBe('TLS failure for [REDACTED]');
   });
+
+  it('redacts api keys straddling the 512-character boundary before truncating network details', () => {
+    const key = 'sk-boundary-secret-key-123456';
+    const message = `${'a'.repeat(500)}${key}${'b'.repeat(100)}`;
+    const detail = describeModelsNetworkError(new Error(message), key);
+    expect(detail).toBe(`${'a'.repeat(500)}[REDACTED]${'b'.repeat(100)}`.slice(0, 512));
+    expect(detail).not.toContain(key.slice(0, 12));
+    expect(detail.length).toBeLessThanOrEqual(512);
+  });
 });
 
 describe('classifyModelsResponse', () => {
@@ -341,7 +360,18 @@ describe('classifyModelsResponse', () => {
       ok: false,
       kind: 'http',
       status: 500,
-      detail: `upstream rejected [REDACTED] ${'x'.repeat(512 - 'upstream rejected sk-test '.length)}`,
+      detail: `upstream rejected [REDACTED] ${'x'.repeat(512 - 'upstream rejected [REDACTED] '.length)}`,
+    });
+  });
+
+  it('redacts api keys straddling the 512-character boundary before truncating error bodies', () => {
+    const key = 'sk-boundary-secret-key-123456';
+    const body = `${'a'.repeat(500)}${key}${'b'.repeat(100)}`;
+    expect(classifyModelsResponse(500, body, key)).toEqual({
+      ok: false,
+      kind: 'http',
+      status: 500,
+      detail: `${'a'.repeat(500)}[REDACTED]${'b'.repeat(100)}`.slice(0, 512),
     });
   });
 

@@ -141,12 +141,14 @@ async function requestCandidate(
       current = next;
       continue;
     }
+    if (response.status === 404 || response.status === 405) {
+      await response.body?.cancel().catch(() => {});
+      return NEXT_MODELS_CANDIDATE;
+    }
     const isSuccess = response.status >= 200 && response.status < 300;
+    const maxBodyBytes = isSuccess ? FETCH_MODELS_MAX_BODY_BYTES : ERROR_BODY_LIMIT_BYTES;
     try {
-      const body = await readBodyWithLimit(
-        response,
-        isSuccess ? FETCH_MODELS_MAX_BODY_BYTES : ERROR_BODY_LIMIT_BYTES,
-      );
+      const body = await readBodyWithLimit(response, maxBodyBytes);
       return classifyModelsResponse(response.status, body, apiKey);
     } catch (error) {
       if (error instanceof ModelsBodyTooLargeError) {
@@ -154,7 +156,7 @@ async function requestCandidate(
           ok: false,
           kind: 'tooLarge',
           status: response.status,
-          detail: `Model list response exceeded the ${FETCH_MODELS_MAX_BODY_BYTES} byte limit`,
+          detail: `Model list response exceeded the ${maxBodyBytes} byte limit`,
         };
       }
       throw error;

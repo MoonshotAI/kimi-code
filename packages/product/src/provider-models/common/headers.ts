@@ -14,11 +14,10 @@ const BLOCKED_REQUEST_HEADERS = new Set([
 
 const HEADER_NAME_PATTERN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 
-export const MODELS_CREDENTIAL_HEADERS = new Set([
-  'authorization',
-  'x-api-key',
-  'x-goog-api-key',
-  'api-key',
+const CROSS_ORIGIN_SAFE_HEADERS = new Set([
+  'accept',
+  'anthropic-version',
+  'anthropic-dangerous-direct-browser-access',
 ]);
 
 export function buildModelsRequestHeaders(
@@ -64,6 +63,6 @@ export function withoutCredentialHeaders(
   headers: Readonly<Record<string, string>>,
 ): Record<string, string> {
   return Object.fromEntries(
-    Object.entries(headers).filter(([name]) => !MODELS_CREDENTIAL_HEADERS.has(name.toLowerCase())),
+    Object.entries(headers).filter(([name]) => CROSS_ORIGIN_SAFE_HEADERS.has(name.toLowerCase())),
   );
 }
