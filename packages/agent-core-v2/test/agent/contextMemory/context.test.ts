@@ -33,6 +33,7 @@ describe('Agent context', () => {
 
   beforeEach(async () => {
     ctx = createTestAgent({ model: model() });
+    await ctx.open();
     context = ctx.get(IAgentLoopService);
     tokenCounting = ctx.tokenCounting;
     profile = ctx.get(IAgentLoopService);

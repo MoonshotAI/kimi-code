@@ -21,7 +21,7 @@ import type { ContextMessage } from '#/agent/contextMemory/types';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { PromptSubmitted } from '#/agent/prompt/promptEvents';
-import { isUserCancellation } from '#/_base/utils/abort';
+import { isUserCancellation, userCancellationReason } from '#/_base/utils/abort';
 import { runWillBeginStepHooks, stubLoopWithHooks, type StubLoop } from '../../agent/loop/stubs';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -85,6 +85,7 @@ import { stubLog } from '../../_base/log/stubs';
 import {
   appService,
   createTestAgent,
+  openTestAgent,
   testkitAgentFixtures,
   useTestkitModel,
   type TestAgentContext,
@@ -3537,6 +3538,167 @@ describe('AgentTowerService', () => {
       }
     });
 
+    it('wakes the idle tower immediately on abnormal worker death, but not on user cancellation', async () => {
+      const repo = await mkdtemp(join(tmpdir(), 'tower-wake-death-'));
+      try {
+        await initGitRepo(repo);
+        await writeFile(join(repo, 'README.md'), '# fixture\n');
+        await execFileAsync('git', ['add', 'README.md'], { cwd: repo });
+        await execFileAsync('git', ['commit', '-m', 'initial'], { cwd: repo });
+        const store = new TowerStore(repo);
+        await store.init('session-main');
+        const [mTimeout, mStopped] = await store.plan([
+          { title: 'worker times out', scope: ['src/a/**'] },
+          { title: 'worker stopped by user', scope: ['src/b/**'] },
+        ]);
+        for (const [mission, name] of [
+          [mTimeout!, 'w-timeout'],
+          [mStopped!, 'w-stopped'],
+        ] as const) {
+          await store.registerAgent({
+            name,
+            kind: 'worker',
+            agentId: `agent-${name}`,
+            sessionId: 'session-main',
+            missionId: mission.id,
+            branch: mission.branch,
+            worktree: mission.worktree,
+            spawnedAt: new Date().toISOString(),
+          });
+          await store.updateMission('tower', mission.id, { status: 'active', owner: name }, { silent: true });
+        }
+        ix.stub(ISessionContext, { cwd: repo, sessionId: 'session-main' } as unknown as ISessionContext);
+        const tower = ix.get(IAgentTowerService);
+        await tower.enter();
+        const recorded: string[] = [];
+        const originalMarkDied = TowerStore.prototype.markAgentDied;
+        const markSpy = vi
+          .spyOn(TowerStore.prototype, 'markAgentDied')
+          .mockImplementation(async function (this: TowerStore, agentId, status, reason, sessionId) {
+            const entry = await originalMarkDied.call(this, agentId, status, reason, sessionId);
+            recorded.push(agentId);
+            return entry;
+          });
+        const deathTask = (name: string, status: 'timed_out' | 'killed', stopReason: string) => ({
+          taskId: `task-${name}`,
+          kind: 'agent' as const,
+          description: `tower worker ${name}`,
+          status,
+          stopReason,
+          startedAt: 1,
+          endedAt: 2,
+          agentId: `agent-${name}`,
+          subagentType: 'tower-worker',
+        });
+        try {
+          publishAsMain(ix, new TaskTerminatedNotice({
+            agentId: 'main',
+            info: deathTask('w-stopped', 'killed', userCancellationReason().message),
+          }));
+          await vi.waitFor(() => expect(recorded).toContain('agent-w-stopped'));
+          await flushWake();
+          expect(drainWakeMessages()).toHaveLength(0);
+
+          publishAsMain(ix, new TaskTerminatedNotice({
+            agentId: 'main',
+            info: deathTask('w-timeout', 'timed_out', 'Timed out'),
+          }));
+          await flushWake();
+          const messages = drainWakeMessages();
+          expect(messages).toHaveLength(1);
+          const text = wakeText(messages[0]!);
+          expect(text).toContain('tower-reconcile');
+          expect(text).toContain(`w-timeout ${mTimeout!.id} died (timed_out)`);
+          expect(text).toContain('tower.worker.transcript({agent_id:"agent-w-timeout"})');
+          expect(text).not.toContain('w-stopped');
+        } finally {
+          markSpy.mockRestore();
+          await tower.exit();
+        }
+      } finally {
+        await rm(repo, { recursive: true, force: true });
+      }
+    });
+
+    it('reconciles unannounced abnormal worker and reviewer deaths once, skipping user-stopped agents', async () => {
+      const repo = await mkdtemp(join(tmpdir(), 'tower-reconcile-dead-'));
+      try {
+        await initGitRepo(repo);
+        await writeFile(join(repo, 'README.md'), '# fixture\n');
+        await execFileAsync('git', ['add', 'README.md'], { cwd: repo });
+        await execFileAsync('git', ['commit', '-m', 'initial'], { cwd: repo });
+        const store = new TowerStore(repo);
+        await store.init('session-main');
+        const [mWorker, mUser, mReview] = await store.plan([
+          { title: 'dead worker', scope: ['src/a/**'] },
+          { title: 'user stopped worker', scope: ['src/b/**'] },
+          { title: 'dead reviewer', scope: ['src/c/**'] },
+        ]);
+        for (const [mission, name] of [
+          [mWorker!, 'w-dead'],
+          [mUser!, 'w-user'],
+        ] as const) {
+          await store.registerAgent({
+            name,
+            kind: 'worker',
+            agentId: `agent-${name}`,
+            sessionId: 'session-main',
+            missionId: mission.id,
+            branch: mission.branch,
+            worktree: mission.worktree,
+            spawnedAt: new Date().toISOString(),
+          });
+          await store.updateMission('tower', mission.id, { status: 'active', owner: name }, { silent: true });
+        }
+        await store.addWorktree(mReview!.worktree, mReview!.branch, 'main');
+        const wt = store.abs(join('.tower/worktrees', mReview!.worktree));
+        await writeFile(join(wt, 'review.txt'), 'work\n');
+        await execFileAsync('git', ['add', 'review.txt'], { cwd: wt });
+        await execFileAsync('git', ['commit', '-m', 'review work'], { cwd: wt });
+        await store.updateMission('tower', mReview!.id, { status: 'completed' }, { silent: true });
+        await store.registerAgent({
+          name: 'r-dead',
+          kind: 'reviewer',
+          agentId: 'agent-r-dead',
+          sessionId: 'session-main',
+          reviewTarget: mReview!.branch,
+          reviewMissionId: mReview!.id,
+          spawnedAt: new Date().toISOString(),
+        });
+        await store.markAgentDied('agent-w-dead', 'timed_out', 'Timed out', 'session-main');
+        await store.markAgentDied('agent-w-user', 'killed', userCancellationReason().message, 'session-main');
+        await store.markAgentDied('agent-r-dead', 'failed', 'provider blew up', 'session-main');
+
+        ix.stub(IAgentLifecycleService, { handleOf: () => undefined } as unknown as IAgentLifecycleService);
+        ix.stub(ISessionContext, { cwd: repo, sessionId: 'session-main' } as unknown as ISessionContext);
+        const tower = ix.get(IAgentTowerService);
+        await tower.enter();
+        const internals = tower as unknown as { reconcileTick(): Promise<void> };
+
+        await internals.reconcileTick();
+        await Promise.resolve();
+        expect(loop.queue.hasPendingRequests()).toBe(false);
+
+        await internals.reconcileTick();
+        await flushWake();
+        const messages = drainWakeMessages();
+        expect(messages).toHaveLength(1);
+        const text = wakeText(messages[0]!);
+        expect(text).toContain('tower-reconcile');
+        expect(text).toContain(`w-dead ${mWorker!.id} died (timed_out)`);
+        expect(text).toContain(`r-dead ${mReview!.id} died (failed)`);
+        expect(text).not.toContain('w-user');
+
+        await internals.reconcileTick();
+        await internals.reconcileTick();
+        await Promise.resolve();
+        expect(loop.queue.hasPendingRequests()).toBe(false);
+        await tower.exit();
+      } finally {
+        await rm(repo, { recursive: true, force: true });
+      }
+    });
+
     it('starts the reconcile watcher when restoring an already-active tower session', async () => {
       const tower = ix.get(IAgentTowerService);
       let active = true;
@@ -3863,7 +4025,7 @@ describe('AgentTowerService', () => {
     });
 
     it('does not deliver a pending wake when tower mode exits before rendering completes', async () => {
-      const realCtx = createTestAgent(appService(IFlagService, stubFlag((id) => id === TOWER_FLAG_ID)));
+      const realCtx = await openTestAgent(appService(IFlagService, stubFlag((id) => id === TOWER_FLAG_ID)));
       const realTower = realCtx.get(IAgentTowerService);
       await realTower.enter();
       await realCtx.restorePersisted();
@@ -3896,7 +4058,7 @@ describe('AgentTowerService', () => {
     });
 
     it('keeps a materialized wake when tower mode exits', async () => {
-      const realCtx = createTestAgent({ model: model() }, appService(IFlagService, stubFlag((id) => id === TOWER_FLAG_ID)));
+      const realCtx = await openTestAgent({ model: model() }, appService(IFlagService, stubFlag((id) => id === TOWER_FLAG_ID)));
       const realTower = realCtx.get(IAgentTowerService);
       await realTower.enter();
       await realCtx.restorePersisted();
@@ -4092,7 +4254,7 @@ describe('AgentTowerService', () => {
     });
 
     it('re-arms the inbox wake after the interrupting user turn ends', async () => {
-      const realCtx = createTestAgent({ model: model() }, appService(IFlagService, stubFlag((id) => id === TOWER_FLAG_ID)));
+      const realCtx = await openTestAgent({ model: model() }, appService(IFlagService, stubFlag((id) => id === TOWER_FLAG_ID)));
       const realTower = realCtx.get(IAgentTowerService);
       await realTower.enter();
       await realCtx.restorePersisted();
@@ -4700,6 +4862,7 @@ describe('TowerModeInjection', () => {
       { cwd },
       appService(IFlagService, stubFlag((id) => towerFlagOn && id === TOWER_FLAG_ID)),
     );
+    await ctx.open();
     context = ctx.get(IAgentLoopService);
     tower = ctx.get(IAgentTowerService);
     await tower.enter();

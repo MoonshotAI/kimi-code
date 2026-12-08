@@ -9,7 +9,7 @@ import { IPluginService } from '#/app/plugin/plugin';
 import type { EnabledPluginSessionStart } from '#/app/plugin/types';
 import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
 import type { SkillDefinition } from '#/features/skill/catalog/types';
-import { appService, logServices, skillServices, testAgent } from '../../../harness';
+import { appService, logServices, openTestAgent, skillServices, type TestAgentContext } from '../../../harness';
 import { stubPluginService } from '../../../app/plugin/stubs';
 import { stubSkill } from './stubs';
 
@@ -66,7 +66,7 @@ async function sessionStartRuntime(input: {
   readonly history?: readonly ContextMessage[];
   readonly skipRestore?: boolean;
 }): Promise<{
-  readonly ctx: ReturnType<typeof testAgent>;
+  readonly ctx: TestAgentContext;
   readonly warnings: readonly CapturedWarn[];
 }> {
   const warnings: CapturedWarn[] = [];
@@ -74,7 +74,7 @@ async function sessionStartRuntime(input: {
   for (const skill of input.skills) {
     skills.register(skill);
   }
-  const ctx = testAgent(
+  const ctx = await openTestAgent(
     appService(IPluginService, stubPluginService({ sessionStarts: input.sessionStarts })),
     skillServices(skills),
     logServices(recordingLogger(warnings)),
@@ -86,17 +86,17 @@ async function sessionStartRuntime(input: {
   return { ctx, warnings };
 }
 
-async function injectDynamic(ctx: ReturnType<typeof testAgent>): Promise<void> {
+async function injectDynamic(ctx: TestAgentContext): Promise<void> {
   await ctx.restorePersisted();
   await runWillBeginStepHooks(ctx.get(IAgentLoopService) as StubLoop, false);
 }
 
-function lastReminder(ctx: ReturnType<typeof testAgent>): string {
+function lastReminder(ctx: TestAgentContext): string {
   const last = ctx.context.history().findLast((message) => message.role === 'user');
   return last?.content.map((part) => (part.type === 'text' ? part.text : '')).join('') ?? '';
 }
 
-function pluginSessionStartMessages(ctx: ReturnType<typeof testAgent>) {
+function pluginSessionStartMessages(ctx: TestAgentContext) {
   return ctx.context.history().filter(
     (message) =>
       message.origin?.kind === 'injection' && message.origin.variant === 'plugin_session_start',

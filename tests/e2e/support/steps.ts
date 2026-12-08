@@ -66,6 +66,14 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   steerQueued: () => '用户把排队的那条消息改成插进当前回合（Ctrl+S）',
   background: () => '用户把正在跑的命令转到后台',
   expectTask: ({ description, status, output }) => `检查后台任务：${quote(description)}${TASK_STATUS_WORDS[status]}${output === undefined ? '' : `，输出里有${quote(output)}`}`,
+  openTask: (description) => `用户在任务列表里点开${quote(description)}，详情面板一直开着`,
+  expectTaskPanel: ({ description, output }) => `检查详情面板里${quote(description)}的输出依次是${output.map(quote).join('、')}`,
+  expectSubagents: (agents) =>
+    agents.length === 0
+      ? '检查输入框上方没有后台子 agent 的按钮'
+      : `打开后台子 agent 列表，检查只有${agents.map(({ description, status }) => `${quote(description)}${TASK_STATUS_WORDS[status]}`).join('、')}`,
+  expectSubagentConversation: (description, { from, replies }) =>
+    `用户从${from === 'dock' ? '后台子 agent 列表' : '对话里的子 agent 卡片'}打开${quote(description)}的对话，检查它的回复依次是${replies.map(quote).join('、')}`,
   expectComposerLayout: () => '检查后台任务条下方的插话提示和输入框的间距',
   expectTurnChanges: (files) =>
     Object.keys(files).length === 0
@@ -171,7 +179,8 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
     const text = feedback.text === undefined ? '' : `，写下${quote(feedback.text)}`;
     return `用户给回复${quote(reply)}点踩，选原因 ${feedback.reasons.join('、')}${text}，${feedback.conversation === true ? '勾选附上这段对话' : '不附对话'}并提交`;
   },
-  sendFeedback: (text, options) => `用户用 /feedback 提交反馈${quote(text)}，${options?.conversation === true ? '勾选附上这段对话' : '不附对话'}`,
+  sendFeedback: (text, options) =>
+    `用户用 /feedback 提交反馈${quote(text)}，${options?.conversation === true ? '勾选附上这段对话' : '不附对话'}${options?.media === undefined || options.media.length === 0 ? '' : `，选上${options.media.map(quote).join('、')}`}${options?.diagnostics === true ? '，勾选附上诊断日志' : ''}`,
 };
 
 export const DISK_TITLES = {

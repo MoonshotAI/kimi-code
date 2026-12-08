@@ -119,7 +119,7 @@ async function agentOf(session: Session, agentId = 'main', dynamic = true): Prom
 
 async function runReminderStep(agent: Agent): Promise<void> {
   const loop = agent.accessor.get(IAgentLoopService);
-  await loop.start();
+  await loop.ready();
   const entries = Reflect.get(loop.hooks.onWillBeginStep, 'entries') as readonly {
     readonly id: string;
     readonly handler: (
@@ -285,7 +285,7 @@ it('keeps the built-in browser for chats that already used it when agent control
   const harness = await startBrowserTestServer('desktop-browser-tool-keep-', control);
   const useTool = async (agent: Agent, toolName: string, args: string) => {
     const loop = agent.accessor.get(IAgentLoopService);
-    await loop.start();
+    await loop.ready();
     loop.remind(historyEntryFromContext(
       { role: 'assistant', content: [], toolCalls: [{ type: 'function', id: `call-${toolName}`, name: toolName, arguments: args }] },
     ));
@@ -305,7 +305,7 @@ it('keeps the built-in browser for chats that already used it when agent control
     await useTool(used!, NAME, '{}');
     await useTool(past!, 'select_tools', JSON.stringify({ names: [NAME] }));
     const schemaLoop = schema!.accessor.get(IAgentLoopService);
-    await schemaLoop.start();
+    await schemaLoop.ready();
     schemaLoop.remind(historyEntryFromContext({
       role: 'system',
       content: [],
@@ -359,7 +359,7 @@ it('does not keep the built-in browser for chats whose only browser attempts wer
   const harness = await startBrowserTestServer('desktop-browser-tool-refused-', control);
   const settle = async (agent: Agent, toolName: string, args: string, output: string) => {
     const loop = agent.accessor.get(IAgentLoopService);
-    await loop.start();
+    await loop.ready();
     const id = `call-${toolName}`;
     loop.remind(
       historyEntryFromContext({ role: 'assistant', content: [], toolCalls: [{ type: 'function', id, name: toolName, arguments: args }] }),

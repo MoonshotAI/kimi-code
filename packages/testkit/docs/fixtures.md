@@ -93,6 +93,8 @@ KAP 场景把配置交给 `scenarioFixtures({ mcpServers: { docs: fakeMcpServer(
 
 引擎、KAP 和 SDK 对外报告的本机路径统一用 `/` 分隔，Windows 上是 `C:/Users/me/app`。期望值来自 `mkdtemp`、`join` 这类返回原生路径的 API 时，用 `slashPathOf(path)` 换成这种写法再比较；已经用 `/` 分隔的路径原样返回。只换期望值，传给被测程序的输入保持原生路径。
 
+测 Windows 上用 8.3 短名写的路径（例如 `C:\Users\RUNNER~1\…`）时，用 `shortPathOf(path)` 取一个已存在目录的短名写法，只在 Windows 上调用。拿不到不同于原路径的短名时它直接报错，而不是原样返回，免得在不生成短名的卷上测成长名路径还照样通过，所以传入的路径里至少要有一段不符合 8.3 的名字（测试临时目录名里的 `UNUSUAL_PATH_PART` 就满足）。[短名用例](../test/fixtures.test.ts)
+
 时间字段默认换成 `<time>`。数据还要交给会解析时间的代码（例如客户端 reducer）时，传 `timePlaceholder: 'fixed'`：时间字符串换成固定的 `FIXED_TIME`，`timeKeys` 里的数字（例如 `duration_ms`）换成 0，字段类型不变。
 
 ## 把预期数据入库：golden

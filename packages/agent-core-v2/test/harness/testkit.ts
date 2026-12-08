@@ -6,7 +6,7 @@ import { requestMetadataHeaders } from '#/agent/loop/requestMetadata';
 import { createFakeModel, type FakeModel, type FakeModelOptions } from '@moonshot-ai/testkit/model';
 import { describeModel, modelFixtures, verifyModelOnce, type ModelFixtures, type ModelFixtureDefinitions, type Use } from '@moonshot-ai/testkit/vitest';
 
-import { createTestAgent, type AgentTestContext, type TestAgentInput } from './agent';
+import { openTestAgent, type AgentTestContext, type TestAgentInput } from './agent';
 
 export interface TestkitAgentFixtures extends ModelFixtures {
   agent: AgentTestContext;
@@ -20,7 +20,7 @@ export function testkitAgentFixtures(...inputs: readonly TestAgentInput[]): Test
   return {
     ...modelFixtures(),
     agent: async ({ model }, use) => {
-      const agent = createTestAgent(...inputs, { model });
+      const agent = await openTestAgent(...inputs, { model });
       try {
         await use(agent);
         verifyModelOnce(model);

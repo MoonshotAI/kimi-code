@@ -7,6 +7,7 @@ import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
+import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolExecutorService, type AgentToolExecutionHandler } from '#/agent/toolExecutor/toolExecutor';
 import { IWireService } from '#/wire/wire';
 import type { WireRecord } from '#/wire/record';
@@ -117,10 +118,12 @@ export class AgentTaskHistoryService extends Service implements IAgentTaskHistor
     @IFlagService flags: IFlagService,
     @IAgentToolRegistryService tools: IAgentToolRegistryService,
     @IAgentToolPolicyService policy: IAgentToolPolicyService,
+    @IAgentLoopService loop: IAgentLoopService,
   ) {
     super();
     this.restored = new AgentTaskService(scopeContext.agentId);
     this.states.contributeState(taskKey);
+    this._register(loop.beforeStart('taskHistory', () => this.reconcile()));
     this._register(dispatcher.hooks.onDidRestore.register('task.history', async (_ctx, next) => {
       await this.reconcile();
       await next();

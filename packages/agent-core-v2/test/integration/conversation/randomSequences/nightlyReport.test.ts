@@ -28,6 +28,7 @@ const FAILED: NightlyOutcome = {
   notes: [],
   failure: {
     seed: 4_205_136,
+    foundAfterSeconds: 754,
     path: '0:3:1',
     provider: 'openai_responses',
     status: 'failed',
@@ -74,6 +75,7 @@ describe('nightly results of the random operation sequences', () => {
 
     expect(summary).toContain('### 引擎随机序列 · openai and openai_responses：没通过');
     expect(summary).toContain('request #5 (turn 2) breaks the prompt cache of request #4: input[3] changed');
+    expect(summary).toContain('开跑 754 秒时找到');
     expect(summary).toContain('2. restart');
     expect(summary).toContain(FAILED.failure!.replay);
     expect(nightlySummary(PASSED)).toContain('### 引擎随机序列 · kimi：通过');

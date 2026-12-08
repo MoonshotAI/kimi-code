@@ -223,6 +223,61 @@ describe('feedback account ownership', () => {
     expect(api.uploadFeedbackAttachment).toHaveBeenLastCalledWith(1, { kind: 'media', file: second, fileName: second.name }, expect.any(AbortSignal));
     expect(api.createFeedback).toHaveBeenCalledOnce();
   });
+
+  it('retries failed diagnostics without resubmitting feedback or successful media and keeps the original receipt', async () => {
+    const collect = vi.fn(async () => ({ fileName: 'diagnostics.zip', bytes: new Uint8Array([80, 75, 3, 4]).buffer }));
+    vi.stubGlobal('window', { kimiDesktop: { collectFeedbackDiagnostics: collect } });
+    try {
+      const { feedback } = setup();
+      let finishRetry!: (value: { upload_id: number }) => void;
+      api.uploadFeedbackAttachment
+        .mockResolvedValueOnce({ upload_id: 11 })
+        .mockRejectedValueOnce(new Error('Offline'))
+        .mockImplementationOnce(() => new Promise(resolve => { finishRetry = resolve; }));
+      const media = new File(['image-bytes'], 'screen.png', { type: 'image/png' });
+      await expect(feedback.submitGlobal({
+        kind: 'global', source: 'user_menu', category: 'bug', content: 'Issue with an attachment',
+      }, [{ kind: 'media', file: media }, { kind: 'diagnostics' }])).resolves.toBe(1);
+      await vi.waitFor(() => expect(shown()).toHaveLength(2));
+      const [receipt, failure] = shown();
+      expect(receipt?.options).toMatchObject({
+        title: 'Feedback submitted · ID 1', copyLink: { url: '1', label: 'Copy ID' },
+      });
+      expect(failure?.options?.title).toBe('Couldn’t submit diagnostic logs');
+      expect(api.uploadFeedbackAttachment).toHaveBeenNthCalledWith(1, 1, {
+        kind: 'media', file: media, fileName: 'screen.png',
+      }, expect.any(AbortSignal));
+      const archive = api.uploadFeedbackAttachment.mock.calls[1]?.[1].file as File;
+      expect(archive.name).toBe('diagnostics.zip');
+      expect(new Uint8Array(await archive.arrayBuffer())).toEqual(new Uint8Array([80, 75, 3, 4]));
+      const retry = failure?.options?.actions?.[0];
+      expect(retry?.label).toBe('Retry submission');
+      const pending = retry!.onClick({ dismiss: vi.fn() });
+      await vi.waitFor(() => expect(api.uploadFeedbackAttachment).toHaveBeenCalledTimes(3));
+      expect(events).toContainEqual({ type: 'dismiss', key: failure?.key });
+      const progress = shown()[2];
+      expect(progress?.options).toMatchObject({ title: 'Submitting…', running: true });
+      expect(events).not.toContainEqual({ type: 'dismiss', key: progress?.key });
+      expect(api.uploadFeedbackAttachment).toHaveBeenNthCalledWith(3, 1, {
+        kind: 'diagnostics', file: archive, fileName: 'diagnostics.zip',
+      }, expect.any(AbortSignal));
+      expect(events).not.toContainEqual({ type: 'dismiss', key: receipt?.key });
+      finishRetry({ upload_id: 12 });
+      await pending;
+      expect(events).toContainEqual({ type: 'dismiss', key: progress?.key });
+      expect(shown()[3]?.options).toMatchObject({ variant: 'success', title: 'Submitted diagnostic logs' });
+      expect(api.createFeedback).toHaveBeenCalledExactlyOnceWith({
+        kind: 'global', source: 'user_menu', category: 'bug', content: 'Issue with an attachment',
+        client: 'web', upload_session: false, upload_logs: true,
+      });
+      expect(api.uploadFeedbackAttachment.mock.calls.map(call => call[1].kind)).toEqual(['media', 'diagnostics', 'diagnostics']);
+      expect(api.uploadFeedbackSession).not.toHaveBeenCalled();
+      expect(collect).toHaveBeenCalledOnce();
+      expect(events).not.toContainEqual({ type: 'dismiss', key: receipt?.key });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe('feedback submission and upload telemetry', () => {
