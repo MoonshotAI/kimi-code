@@ -5,8 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 import { commitsBetween, recentRuns } from './main-history.mjs';
-import { crossNight, downloadHistory, EARLIER_NIGHTS, ghDownload, markText, MOST_NIGHTS, nightIndex, nightRecord } from './nightly-history.mjs';
-import { readMetricDocuments, REPEAT_JOB, resultPart, scorecard, scorecardMarkdown } from './nightly-scorecard.mjs';
+import { crossNight, downloadHistory, EARLIER_NIGHTS, ghDownload, markText, MOST_NIGHTS, nightIndex, nightRecord, resultPart } from './nightly-history.mjs';
+import { readMetricDocuments, REPEAT_JOB, scorecard, scorecardMarkdown } from './nightly-scorecard.mjs';
 
 const MOST_CASES = 15;
 const MOST_COMMITS = 20;

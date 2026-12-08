@@ -119,6 +119,33 @@ await test('counts a night as failed when any repeat of the case failed that nig
   assert.equal(statusOn(earlier[0], tonight, failureOf(tonight, 'racy')), 'failed');
 });
 
+function installed(result) {
+  return { ...result, source: 'e2e-results-artifacts-linux' };
+}
+
+await test('compares a case the release artifact jobs ran on the installed package apart from the same case on the repository build, and a repeat run with the suite run', () => {
+  const tonight = e2e('linux', [entry('packaging', 'failed'), entry('racy', 'failed')]);
+  const tonightInstalled = installed(e2e('linux', [entry('packaging', 'failed')]));
+  const repeated = { ...e2e('linux', [entry('racy', 'passed', 'tui', 0), entry('racy', 'failed', 'tui', 1), entry('racy', 'passed', 'tui', 2)]), repeatEach: 3 };
+  const earlier = [
+    night(3, '2026-12-07T20:07:00Z', [e2e('linux', [entry('packaging', 'passed'), entry('racy', 'passed')]), installed(e2e('linux', [entry('packaging', 'failed')])), repeated]),
+    night(2, '2026-12-06T20:07:00Z', [e2e('linux', [entry('packaging', 'passed'), entry('racy', 'passed')]), installed(e2e('linux', [entry('packaging', 'failed')]))]),
+  ].map(nightIndex);
+  assert.deepEqual(crossNight(earlier, tonight, failureOf(tonight, 'packaging')), { kind: 'new', streak: 1, failedNights: 1, ranNights: 3 });
+  assert.deepEqual(crossNight(earlier, tonightInstalled, failureOf(tonightInstalled, 'packaging')), { kind: 'persistent', streak: 3, failedNights: 3, ranNights: 3 });
+  assert.deepEqual(crossNight(earlier, tonight, failureOf(tonight, 'racy')), { kind: 'persistent', streak: 2, failedNights: 2, ranNights: 3 });
+});
+
+await test('compares a unit test file the release artifact jobs ran on the installed package apart from the same file in the unit test jobs', () => {
+  const failing = { project: 'scenarios', file: 'tests/scenarios/released-sessions.test.ts', title: 'tests/scenarios/released-sessions.test.ts > continues a released session', status: 'failed', note: 'boom' };
+  const unit = (failures, counts) => ({ schema: 2, suite: 'unit', platform: 'linux', shard: null, status: failures.length === 0 ? 'passed' : 'failed', errors: [], failures, files: [{ project: 'scenarios', file: failing.file, ...counts }] });
+  const tonight = unit([failing], { passed: 6, failed: 1, skipped: 0 });
+  const tonightInstalled = installed(unit([failing], { passed: 6, failed: 1, skipped: 0 }));
+  const earlier = [night(3, '2026-12-07T20:07:00Z', [unit([], { passed: 7, failed: 0, skipped: 0 }), installed(unit([failing], { passed: 6, failed: 1, skipped: 0 }))])].map(nightIndex);
+  assert.deepEqual(crossNight(earlier, tonight, failing), { kind: 'new', streak: 1, failedNights: 1, ranNights: 2 });
+  assert.deepEqual(crossNight(earlier, tonightInstalled, failing), { kind: 'persistent', streak: 2, failedNights: 2, ranNights: 2 });
+});
+
 await test('reads a unit test as passed on a night whose results list its file without failing it', () => {
   const unit = (failures, files) => ({ schema: 2, suite: 'unit', platform: 'win32', shard: { current: 1, total: 6 }, status: 'failed', errors: [], failures, files });
   const failing = { project: 'agent-core-v2', file: 'test/a.test.ts', title: 'test/a.test.ts > works', status: 'failed', note: 'boom' };

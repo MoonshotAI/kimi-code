@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { unknownNight } from './nightly-history.mjs';
-import { FINDER_JOBS, greenNight, readMetricDocuments, resultPart, scorecard, scorecardMarkdown } from './nightly-scorecard.mjs';
+import { resultPart, unknownNight } from './nightly-history.mjs';
+import { FINDER_JOBS, greenNight, readMetricDocuments, scorecard, scorecardMarkdown } from './nightly-scorecard.mjs';
 
 const FILE = 'scenarios/conversation/example.spec.ts';
 

@@ -7,25 +7,33 @@ export const RECORD_FILE = 'night.json';
 export const MOST_NIGHTS = 14;
 export const EARLIER_NIGHTS = MOST_NIGHTS - 1;
 const DOWNLOAD_TIMEOUT = 20_000;
+const ARTIFACT_RESULTS = 'e2e-results-artifacts-';
 
 function identity(parts) {
   return parts.join('\u0000');
 }
 
-function suiteOf(result) {
-  return result.suite === 'unit' ? 'unit' : 'e2e';
+export function resultPart(result) {
+  if (result.suite === 'artifacts' || result.source?.startsWith(ARTIFACT_RESULTS)) return 'artifacts';
+  if (result.suite === 'unit') return 'unit';
+  return (result.repeatEach ?? 1) > 1 ? 'repeat' : 'e2e';
+}
+
+function comparedAs(result) {
+  const part = resultPart(result);
+  return part === 'repeat' ? 'e2e' : part;
 }
 
 function failureIdentity(result, failure) {
-  return identity([result.platform, suiteOf(result), failure.projectName ?? failure.project, failure.file ?? '', failure.title]);
+  return identity([result.platform, comparedAs(result), failure.projectName ?? failure.project, failure.file ?? '', failure.title]);
 }
 
 function caseIdentity(result, entry) {
-  return identity([result.platform, 'e2e', entry.projectName, entry.file, entry.title]);
+  return identity([result.platform, comparedAs(result), entry.projectName, entry.file, entry.title]);
 }
 
 function fileIdentity(result, entry) {
-  return identity([result.platform, 'unit', entry.project, entry.file]);
+  return identity([result.platform, comparedAs(result), entry.project, entry.file]);
 }
 
 export function nightRecord({ run, jobs, results }) {
@@ -57,7 +65,7 @@ export function nightIndex(record) {
 export function statusOn(index, result, failure) {
   if (index.missing) return 'unknown';
   if (index.failed.has(failureIdentity(result, failure))) return 'failed';
-  if (suiteOf(result) === 'unit') return index.files.has(identity([result.platform, 'unit', failure.project, failure.file ?? ''])) ? 'passed' : 'absent';
+  if (result.suite === 'unit') return index.files.has(fileIdentity(result, failure)) ? 'passed' : 'absent';
   return index.passed.has(failureIdentity(result, failure)) ? 'passed' : 'absent';
 }
 

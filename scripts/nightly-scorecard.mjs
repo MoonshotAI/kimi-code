@@ -1,13 +1,12 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
-import { crossNight, EARLIER_NIGHTS, nightIndex } from './nightly-history.mjs';
+import { crossNight, EARLIER_NIGHTS, nightIndex, resultPart } from './nightly-history.mjs';
 
 export const METRICS_SCHEMA = 1;
 export const GREEN_RATE_TARGET = 0.8;
 export const REPEAT_JOB = 'Repeat cases three times';
 export const FINDER_JOBS = ['Engine random sequences', REPEAT_JOB];
-const ARTIFACT_RESULTS = 'e2e-results-artifacts-';
 
 const KINDS = ['count', 'ratio', 'wallclock'];
 const METRIC_NAME = /^[a-z][a-z0-9_]*(?:\.[a-z0-9_]+)*$/;
@@ -68,12 +67,6 @@ export function readMetricDocuments(dir) {
     }
   }
   return { documents, problems };
-}
-
-export function resultPart(result) {
-  if (result.suite === 'artifacts' || result.source?.startsWith(ARTIFACT_RESULTS)) return 'artifacts';
-  if (result.suite === 'unit') return 'unit';
-  return (result.repeatEach ?? 1) > 1 ? 'repeat' : 'e2e';
 }
 
 function caseResults(results, part) {
