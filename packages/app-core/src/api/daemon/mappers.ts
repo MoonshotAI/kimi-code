@@ -290,6 +290,9 @@ export function toWorkspaceGitBranches(wire: WireWorkspaceGitBranches): Workspac
       remote: branch.remote,
       remoteSource: branch.remote_source,
     })),
+    ...(wire.worktree_unavailable_reason === undefined
+      ? {}
+      : { worktreeUnavailableReason: wire.worktree_unavailable_reason }),
   };
 }
 

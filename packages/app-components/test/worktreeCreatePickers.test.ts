@@ -275,6 +275,33 @@ describe('CreateEnvironmentPicker', () => {
         availability: 'check_failed',
         unavailable_reason: 'repo_check_failed',
       },
+      {
+        name: 'backendSubdirectory',
+        workspaceId: 'ws1',
+        setup: () =>
+          api.getWorkspaceGitBranches.mockResolvedValue({
+            ...notRepo,
+            worktreeUnavailableReason: 'repo_subdirectory',
+          }),
+        settleBranches: true,
+        availability: 'not_git_repo',
+        unavailable_reason: 'repo_subdirectory',
+      },
+      {
+        name: 'backendEmptyRepo',
+        workspaceId: 'ws1',
+        setup: () =>
+          api.getWorkspaceGitBranches.mockResolvedValue({
+            isRepo: true,
+            dirty: false,
+            remotes: [],
+            branches: [],
+            worktreeUnavailableReason: 'empty_repo',
+          }),
+        settleBranches: true,
+        availability: 'check_failed',
+        unavailable_reason: 'empty_repo',
+      },
     ] as const;
 
     for (const item of cases) {
