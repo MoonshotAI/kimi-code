@@ -1487,7 +1487,7 @@ describe('subagent models reminder', () => {
     ]);
   });
 
-  it('renders the pool in config order with descriptions, and updates live when secondary_model changes without mutating tool definitions', async () => {
+  it('renders the pool in catalog order with descriptions, and updates live when secondary_model changes without mutating tool definitions', async () => {
     ctx = createTestAgent(
       { model: model() },
       modelProviderServices(modelCatalogResolving('mock-model', 'provider/fast', 'provider/smart')),
@@ -1512,8 +1512,8 @@ describe('subagent models reminder', () => {
       [
         '<system-reminder>',
         'Available subagent models (pass one via model for every new subagent):',
-        '- provider/fast: fast and cheap',
         '- mock-model: the main model, great at hard things',
+        '- provider/fast: fast and cheap',
         '- provider/smart',
         '</system-reminder>',
       ].join('\n'),
@@ -1553,6 +1553,56 @@ describe('subagent models reminder', () => {
 
     await runTurn('turn 4');
     expect(subagentModelReminders()).toHaveLength(3);
+  });
+
+  it('stays silent when a model leaves and rejoins the catalog in a new position, and lists the new order at the next real change', async () => {
+    ctx = createTestAgent(
+      { model: model() },
+      modelProviderServices(modelCatalogResolving('mock-model', 'provider/fast', 'provider/smart')),
+      {
+        initialConfig: {
+          secondaryModel: {
+            models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' },
+          },
+          models: POOL_MODEL_ENTRIES,
+        },
+      },
+    );
+    await ctx.get(IAgentLoopService).bindProfile({ profile: 'agent', model: 'mock-model' });
+
+    await runTurn('turn 1');
+    expect(subagentModelReminders()).toEqual([
+      [
+        '<system-reminder>',
+        'Available subagent models (pass one via model for every new subagent):',
+        '- provider/fast: fast and cheap',
+        '- provider/smart: hard tasks',
+        '</system-reminder>',
+      ].join('\n'),
+    ]);
+
+    const config = ctx.get(IConfigService) as StubConfigService;
+    const mainRecord = ctx.get(IProviderCatalogService).getModelRecord('mock-model')!;
+    const withoutFast = {
+      'mock-model': mainRecord,
+      'provider/smart': POOL_MODEL_ENTRIES['provider/smart'],
+    };
+    await config.replace(MODELS_SECTION, withoutFast);
+    await config.replace(MODELS_SECTION, {
+      ...withoutFast,
+      'provider/fast': POOL_MODEL_ENTRIES['provider/fast'],
+    });
+    await runTurn('turn 2');
+    expect(subagentModelReminders()).toHaveLength(1);
+
+    await config.replace(SECONDARY_MODEL_SECTION, {
+      models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hardest tasks' },
+    });
+    await runTurn('turn 3');
+    expect(subagentModelReminders()).toHaveLength(2);
+    expect(subagentModelReminders()[1]).toContain(
+      '- provider/smart: hardest tasks\n- provider/fast: fast and cheap\n',
+    );
   });
 
   it('skips leaf profiles that have no active subagent-spawning tools', async () => {
@@ -1628,7 +1678,7 @@ describe('subagent models reminder', () => {
     });
     await runTurn('turn 4');
     expect(subagentModelReminders()[2]).toContain(
-      '- inherit: inherits your model and thinking effort\n- provider/smart [effort: high]: deep\n- provider/fast: fast and cheap',
+      '- inherit: inherits your model and thinking effort\n- provider/fast: fast and cheap\n- provider/smart [effort: high]: deep',
     );
 
     await config.replace(SECONDARY_MODEL_SECTION, {
@@ -1640,7 +1690,7 @@ describe('subagent models reminder', () => {
     });
     await runTurn('turn 5');
     expect(subagentModelReminders()[3]).toContain(
-      '- inherit: inherits your model and thinking effort\n- provider/smart [effort: off]: deep',
+      '- inherit: inherits your model and thinking effort\n- provider/fast: fast and cheap\n- provider/smart [effort: off]: deep',
     );
 
     await ctx.get(IAgentLoopService).setModel('mock-model');

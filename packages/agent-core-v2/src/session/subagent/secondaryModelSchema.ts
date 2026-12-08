@@ -90,8 +90,6 @@ export function mergeSecondaryModelPatch(
   return out as SecondaryModelConfig;
 }
 
-export const SECONDARY_MODEL_INLINE_ENTRY_TABLES = ['models'] as const;
-
 const KNOWN_SECONDARY_MODEL_TOML_KEYS = [
   'default_model',
   'model',

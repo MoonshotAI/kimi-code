@@ -2682,52 +2682,50 @@ describe('subagent config section', () => {
     disposables.dispose();
   });
 
-  it('keeps secondary_model candidate order across effort edits and reloads', async () => {
-    const { config, storage, disposables } = await createConfig(
+  it('orders secondary_model candidates by the catalog, whatever the order or layout of the config file', async () => {
+    const { config, disposables } = await createConfig(
       {},
-      '[secondary_model]\nfollow_main = true\n\n[secondary_model.models]\n"provider/fast" = "fast and cheap"\n"provider/smart" = "hard tasks"\n"provider/mid" = "balanced"\n',
+      [
+        '[secondary_model]',
+        'default_model = "provider/legacy"',
+        '',
+        '[secondary_model.models]',
+        '"provider/mid" = "balanced"',
+        '"gone/missing" = "no longer in the catalog"',
+        '"provider/fast" = "fast and cheap"',
+        '',
+        '[secondary_model.models."provider/smart"]',
+        'description = "hard tasks"',
+        'effort = "high"',
+        '',
+      ].join('\n'),
     );
-    const readToml = async () => new TextDecoder().decode(await storage.read('', 'config.toml'));
-    const candidateOrder = () =>
-      Object.keys(resolveSubagentModelPool(config, EMPTY_CATALOG)?.models ?? {});
+    const catalog = catalogOf('provider/fast', 'provider/legacy', 'provider/smart', 'provider/mid');
+    const candidateOrder = () => Object.keys(resolveSubagentModelPool(config, catalog)?.models ?? {});
+    const catalogOrderThenUnknown = [
+      'provider/fast',
+      'provider/legacy',
+      'provider/smart',
+      'provider/mid',
+      'gone/missing',
+    ];
 
-    await config.set(SECONDARY_MODEL_SECTION, {
-      models: { 'provider/fast': { description: 'fast and cheap', effort: 'low' } },
-    });
-    expect(await readToml()).toContain(
-      '"provider/fast" = { description = "fast and cheap", effort = "low" }\n"provider/smart" = "hard tasks"\n"provider/mid" = "balanced"',
-    );
-    await config.reload();
-    expect(candidateOrder()).toEqual(['provider/fast', 'provider/smart', 'provider/mid']);
-
-    await config.set(SECONDARY_MODEL_SECTION, {
-      models: { 'provider/fast': { description: 'fast and cheap', effort: 'medium' } },
-    });
-    await config.reload();
-    expect(candidateOrder()).toEqual(['provider/fast', 'provider/smart', 'provider/mid']);
+    expect(candidateOrder()).toEqual(catalogOrderThenUnknown);
 
     await config.set(SECONDARY_MODEL_SECTION, {
       models: {
-        'provider/fast': 'fast and cheap',
-        'provider/smart': { description: 'hard tasks', effort: 'high' },
+        'provider/fast': { description: 'fast and cheap', effort: 'low' },
+        'provider/smart': 'hard tasks',
+        'provider/new': { effort: 'low' },
       },
     });
     await config.reload();
-    expect(candidateOrder()).toEqual(['provider/fast', 'provider/smart', 'provider/mid']);
-
-    await config.set(SECONDARY_MODEL_SECTION, { models: { 'provider/new': { effort: 'low' } } });
-    await config.set(SECONDARY_MODEL_SECTION, { models: { 'provider/last': '' } });
-    expect(await readToml()).toContain(
-      '"provider/mid" = "balanced"\n"provider/new" = { effort = "low" }\n"provider/last" = ""\n',
-    );
-    await config.reload();
-    expect(candidateOrder()).toEqual([
-      'provider/fast',
-      'provider/smart',
-      'provider/mid',
-      'provider/new',
-      'provider/last',
-    ]);
+    expect(resolveSubagentModelPool(config, catalog)?.models).toMatchObject({
+      'provider/fast': { description: 'fast and cheap', effort: 'low' },
+      'provider/smart': { description: 'hard tasks' },
+      'provider/new': { description: '', effort: 'low' },
+    });
+    expect(candidateOrder()).toEqual([...catalogOrderThenUnknown, 'provider/new']);
 
     disposables.dispose();
   });
@@ -2878,20 +2876,20 @@ describe('subagent config section', () => {
     disposables.dispose();
   });
 
-  it('expands secondary_model.providers from the catalog in catalog order, letting explicit entries win without moving them', async () => {
+  it('lists explicit entries and secondary_model.providers models together in catalog order, letting explicit entries set description and effort', async () => {
     const own = { modelAlias: 'acme/main', thinkingLevel: 'medium' };
     const { config, disposables } = await createConfig(
       {},
       '[secondary_model]\nfollow_main = true\nproviders = ["acme", "other"]\nrule = "Prefer fast."\n\n[secondary_model.models]\n"acme/smart" = { description = "hard", effort = "high" }\n"solo/extra" = "standalone"\n',
     );
-    const catalog = catalogOf('acme/fast', 'other/plus', 'acme/smart');
+    const catalog = catalogOf('acme/fast', 'solo/extra', 'other/plus', 'acme/smart');
 
     expect(resolveSubagentModelPool(config, catalog)).toEqual({
       followMain: true,
       rule: 'Prefer fast.',
       models: {
-        'solo/extra': { description: 'standalone' },
         'acme/fast': { description: '' },
+        'solo/extra': { description: 'standalone' },
         'other/plus': { description: '' },
         'acme/smart': { description: 'hard', effort: 'high' },
       },
@@ -2906,7 +2904,7 @@ describe('subagent config section', () => {
       thinking: 'high',
     });
     expect(() => resolveSubagentBinding(config, catalog, own, 'missing/nope')).toThrow(
-      'Available models: inherit, solo/extra, acme/fast, other/plus, acme/smart.',
+      'Available models: inherit, acme/fast, solo/extra, other/plus, acme/smart.',
     );
 
     disposables.dispose();

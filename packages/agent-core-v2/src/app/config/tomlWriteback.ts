@@ -11,7 +11,6 @@ export interface DomainUpdate {
   readonly snakeKey: string;
   readonly previousValue: unknown;
   readonly nextValue: unknown;
-  readonly inlineEntryTables?: readonly string[];
 }
 
 interface TextEdit {
@@ -128,41 +127,6 @@ function serializeInlineTableText(value: Record<string, unknown>, eol: string): 
   return entries.length === 0 ? '{}' : `{ ${entries.join(', ')} }`;
 }
 
-function serializeEntryTableBlock(
-  path: Path,
-  entries: Record<string, unknown>,
-  eol: string,
-): string | undefined {
-  const lines = [`[${path.map((segment) => formatKeySegment(String(segment))).join('.')}]`];
-  for (const [key, entry] of Object.entries(entries)) {
-    const rendered = serializeInlineValueText(entry, eol);
-    if (rendered === undefined) return undefined;
-    lines.push(`${formatKeySegment(key)} = ${rendered}`);
-  }
-  return `${lines.join(eol)}${eol}`;
-}
-
-function valueAt(value: unknown, path: Path): unknown {
-  let current = value;
-  for (const segment of path) {
-    if (!isTableRecord(current)) return undefined;
-    current = current[String(segment)];
-  }
-  return current;
-}
-
-function withoutPath(value: Record<string, unknown>, path: Path): Record<string, unknown> {
-  const [head, ...rest] = path;
-  const copy = { ...value };
-  const key = String(head);
-  if (rest.length === 0) {
-    delete copy[key];
-  } else if (isTableRecord(copy[key])) {
-    copy[key] = withoutPath(copy[key], rest);
-  }
-  return copy;
-}
-
 function isArrayOfTablesValue(value: unknown): boolean {
   return Array.isArray(value) && value.length > 0 && value.every((entry) => isTableRecord(entry));
 }
@@ -243,7 +207,6 @@ class TomlWritebackPlanner {
   private readonly eol: string;
   private readonly rootKvs: AST.TOMLKeyValue[];
   private readonly tables: AST.TOMLTable[];
-  private readonly inlineEntryPaths: Path[] = [];
 
   constructor(
     private readonly text: string,
@@ -266,9 +229,6 @@ class TomlWritebackPlanner {
 
   planDomain(update: DomainUpdate): boolean {
     if (tomlEqual(update.previousValue, update.nextValue)) return true;
-    for (const key of update.inlineEntryTables ?? []) {
-      this.inlineEntryPaths.push([update.snakeKey, key]);
-    }
     const previous =
       update.previousValue === undefined ? {} : { [update.snakeKey]: update.previousValue };
     const next = update.nextValue === undefined ? {} : { [update.snakeKey]: update.nextValue };
@@ -313,7 +273,11 @@ class TomlWritebackPlanner {
     previous: Record<string, unknown>,
     next: Record<string, unknown>,
   ): boolean {
-    const keys = [...new Set([...Object.keys(previous), ...Object.keys(next)])];
+    const writtenAsBlock = (key: string) =>
+      isTableRecord(next[key]) || isArrayOfTablesValue(next[key]);
+    const keys = [...new Set([...Object.keys(previous), ...Object.keys(next)])].toSorted(
+      (a, b) => Number(writtenAsBlock(a)) - Number(writtenAsBlock(b)),
+    );
     for (const key of keys) {
       const prev = previous[key];
       const nextValue = next[key];
@@ -321,16 +285,6 @@ class TomlWritebackPlanner {
       const childPath = [...path, key];
       if (nextValue === undefined) {
         this.removePath(childPath);
-        continue;
-      }
-      if (
-        prev !== undefined &&
-        isTableRecord(nextValue) &&
-        this.isInlineEntryTable(childPath) &&
-        !this.holdsInlineEntries(childPath)
-      ) {
-        this.removePath(childPath);
-        if (!this.insertPath(childPath, nextValue)) return false;
         continue;
       }
       if (prev === undefined) {
@@ -420,11 +374,8 @@ class TomlWritebackPlanner {
   }
 
   private insertPath(path: Path, value: unknown): boolean {
-    const entryText = this.isInlineEntryTable(path.slice(0, -1))
-      ? serializeInlineValueText(value, this.eol)
-      : undefined;
-    if (entryText === undefined && (isTableRecord(value) || isArrayOfTablesValue(value))) {
-      const block = this.serializeBlock(path, value);
+    if (isTableRecord(value) || isArrayOfTablesValue(value)) {
+      const block = serializeTableBlock(path, value, this.eol);
       const offset = this.tableInsertionOffset(path);
       this.edits.push({ start: offset, end: offset, text: block });
       return true;
@@ -437,7 +388,7 @@ class TomlWritebackPlanner {
     }
     const parentPath = path.slice(0, -1);
     const key = String(path[path.length - 1]);
-    const valueText = entryText ?? serializeValueText(value, this.eol);
+    const valueText = serializeValueText(value, this.eol);
     if (valueText === undefined) return false;
     const parentTable = this.standardTableAt(parentPath);
     if (parentTable !== undefined) {
@@ -460,42 +411,12 @@ class TomlWritebackPlanner {
       this.edits.push({ start: offset, end: offset, text: `${dottedKey} = ${valueText}${this.eol}` });
       return true;
     }
-    const block = this.serializeBlock(parentPath, { [key]: value });
+    const block = serializeTableBlock(parentPath, { [key]: value }, this.eol);
     const firstNested = this.tablesUnder(parentPath)[0];
     const offset =
       firstNested === undefined ? this.text.length : this.attachedCommentStart(firstNested.range[0]);
     this.edits.push({ start: offset, end: offset, text: block });
     return true;
-  }
-
-  private isInlineEntryTable(path: Path): boolean {
-    return this.inlineEntryPaths.some((entryPath) => pathsEqual(entryPath, path));
-  }
-
-  private holdsInlineEntries(path: Path): boolean {
-    if (this.findLeafKv(path) !== undefined) return true;
-    const table = this.standardTableAt(path);
-    return (
-      table !== undefined &&
-      this.tablesUnder(path).length === 1 &&
-      table.body.every((kv) => kv.key.keys.length === 1)
-    );
-  }
-
-  private serializeBlock(path: Path, value: unknown): string {
-    for (const entryPath of this.inlineEntryPaths) {
-      if (!pathStartsWith(entryPath, path) || !isTableRecord(value)) continue;
-      const relative = entryPath.slice(path.length);
-      const entries = valueAt(value, relative);
-      if (!isTableRecord(entries)) continue;
-      const entryBlock = serializeEntryTableBlock(entryPath, entries, this.eol);
-      if (entryBlock === undefined) continue;
-      if (relative.length === 0) return entryBlock;
-      const rest = withoutPath(value, relative);
-      if (Object.keys(rest).length === 0) return entryBlock;
-      return `${this.serializeBlock(path, rest)}${this.eol}${entryBlock}`;
-    }
-    return serializeTableBlock(path, value, this.eol);
   }
 
   private standardTableAt(path: Path): AST.TOMLTable | undefined {

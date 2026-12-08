@@ -22,7 +22,6 @@ import { drivesThinkingThroughTraits } from '#/features/providerCatalog/catalog/
 
 import {
   mergeSecondaryModelPatch,
-  SECONDARY_MODEL_INLINE_ENTRY_TABLES,
   SecondaryModelConfigSchema,
   SecondaryModelEntryObjectSchema,
   SecondaryModelEntrySchema,
@@ -33,7 +32,6 @@ import {
 } from './secondaryModelSchema';
 
 export {
-  SECONDARY_MODEL_INLINE_ENTRY_TABLES,
   SecondaryModelConfigSchema,
   SecondaryModelEntryObjectSchema,
   SecondaryModelEntrySchema,
@@ -120,7 +118,6 @@ registerConfigSection(SECONDARY_MODEL_SECTION, SecondaryModelConfigSchema, {
   merge: mergeSecondaryModelPatch,
   collectDiagnostics: collectRemovedSecondaryModelKeys,
   toToml: secondaryModelToToml,
-  inlineEntryTables: SECONDARY_MODEL_INLINE_ENTRY_TABLES,
 });
 
 export function resolveSubagentTimeoutMs(config: IConfigService): number {
@@ -176,37 +173,27 @@ function sectionDefaultModel(section: SecondaryModelConfig): string | undefined 
   return section.model;
 }
 
-function providerModelAliases(
-  modelCatalog: IProviderCatalogService,
-  providers: readonly string[],
-): string[] {
-  if (providers.length === 0) return [];
-  const wanted = new Set(providers);
-  const out: string[] = [];
-  for (const alias of modelCatalog.aliases()) {
-    const bucket = modelCatalog.lookup(alias)?.spec.provider;
-    if (bucket !== undefined && wanted.has(bucket)) out.push(alias);
-  }
-  return out;
-}
-
 function expandSectionModels(
   section: SecondaryModelConfig,
   modelCatalog: IProviderCatalogService,
 ): Record<string, NormalizedSubagentModelEntry> {
-  const explicit = normalizeSecondaryModelEntries(section.models);
-  const expanded = providerModelAliases(modelCatalog, section.providers ?? []);
-  const expandedSet = new Set(expanded);
-  const models: Record<string, NormalizedSubagentModelEntry> = {};
-  for (const [alias, entry] of Object.entries(explicit)) {
-    if (!expandedSet.has(alias)) models[alias] = entry;
-  }
-  for (const alias of expanded) {
-    models[alias] = explicit[alias] ?? UNANNOTATED_ENTRY;
-  }
+  const listed = normalizeSecondaryModelEntries(section.models);
   const defaultModel = sectionDefaultModel(section);
-  if (defaultModel !== undefined && !Object.hasOwn(models, defaultModel)) {
-    models[defaultModel] = UNANNOTATED_ENTRY;
+  if (defaultModel !== undefined && !Object.hasOwn(listed, defaultModel)) {
+    listed[defaultModel] = UNANNOTATED_ENTRY;
+  }
+  const providers = new Set(section.providers ?? []);
+  const models: Record<string, NormalizedSubagentModelEntry> = {};
+  for (const alias of modelCatalog.aliases()) {
+    if (Object.hasOwn(listed, alias)) {
+      models[alias] = listed[alias]!;
+    } else if (providers.size > 0) {
+      const provider = modelCatalog.lookup(alias)?.spec.provider;
+      if (provider !== undefined && providers.has(provider)) models[alias] = UNANNOTATED_ENTRY;
+    }
+  }
+  for (const [alias, entry] of Object.entries(listed)) {
+    if (!Object.hasOwn(models, alias)) models[alias] = entry;
   }
   return models;
 }

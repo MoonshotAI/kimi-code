@@ -217,6 +217,7 @@ describe('TowerSpawnOp', () => {
               : undefined) as IConfigService['get'],
     });
     ix.stub(IProviderCatalogService, {
+      aliases: () => [],
       get: (alias: string) =>
         ({ id: alias, spec: { provider: 'test', name: alias }, ...modelMeta[alias] }) as Model,
     } as unknown as IProviderCatalogService);

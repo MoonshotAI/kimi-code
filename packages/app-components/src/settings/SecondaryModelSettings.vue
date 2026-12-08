@@ -189,9 +189,7 @@ function syncFromConfig(next: AppConfig['secondaryModel']): void {
   const nextSig = signatureOf(next);
   if (lastEmitted !== null) {
     if (nextSig === lastEmitted.sig) lastEmitted = null;
-    if (allProviders.value.length > 0) {
-      items.value = arrangeProviderModels(items.value, props.groups, allProviders.value);
-    }
+    items.value = arrangeProviderModels(items.value, props.groups, allProviders.value);
     return;
   }
 
@@ -245,7 +243,11 @@ function onToggleModel(alias: string): void {
     removeModel(alias);
     return;
   }
-  items.value = [...items.value, { alias, description: '', effort: '' }];
+  items.value = arrangeProviderModels(
+    [...items.value, { alias, description: '', effort: '' }],
+    props.groups,
+    allProviders.value,
+  );
   emitSelection();
 }
 

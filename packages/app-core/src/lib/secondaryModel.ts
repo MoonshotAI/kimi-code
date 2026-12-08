@@ -34,11 +34,11 @@ export function readSecondaryModelSelection(
   const listed: SecondaryModelSelectionItem[] = Object.entries(config.models ?? {}).map(
     ([alias, raw]) => ({ alias, ...readSecondaryModelEntry(raw) }),
   );
-  const items = arrangeProviderModels(listed, groups, allProviders);
   const lone = config.defaultModel ?? (config.models === undefined ? config.model : undefined);
-  if (lone !== undefined && !items.some((item) => item.alias === lone)) {
-    items.push({ alias: lone, description: '', effort: '' });
+  if (lone !== undefined && !listed.some((item) => item.alias === lone)) {
+    listed.push({ alias: lone, description: '', effort: '' });
   }
+  const items = arrangeProviderModels(listed, groups, allProviders);
   return {
     followMain: (items.length === 0 && allProviders.length === 0) || config.followMain === true,
     allProviders,
@@ -53,17 +53,25 @@ export function arrangeProviderModels(
   allProviders: readonly string[],
 ): SecondaryModelSelectionItem[] {
   const providers = new Set(allProviders);
-  const providerAliases = groups
-    .filter((group) => providers.has(group.provider))
-    .flatMap((group) => group.options.map((option) => option.id));
-  const locked = new Set(providerAliases);
   const byAlias = new Map(items.map((item) => [item.alias, item]));
+  const grouped = new Map<string, SecondaryModelSelectionItem>();
+  for (const group of groups) {
+    const locked = providers.has(group.provider);
+    for (const { id } of group.options) {
+      const item = byAlias.get(id);
+      if (locked) {
+        grouped.set(id, {
+          ...(item ?? { alias: id, description: '', effort: '' }),
+          providerLocked: true,
+        });
+      } else if (item !== undefined && !item.providerLocked) {
+        grouped.set(id, item);
+      }
+    }
+  }
   return [
-    ...items.filter((item) => !item.providerLocked && !locked.has(item.alias)),
-    ...providerAliases.map((alias) => ({
-      ...(byAlias.get(alias) ?? { alias, description: '', effort: '' }),
-      providerLocked: true,
-    })),
+    ...grouped.values(),
+    ...items.filter((item) => !item.providerLocked && !grouped.has(item.alias)),
   ];
 }
 

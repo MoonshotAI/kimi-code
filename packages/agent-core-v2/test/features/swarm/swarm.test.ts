@@ -247,6 +247,7 @@ function realSubagents(
   } as unknown as IAgentLifecycleService;
   const modelCatalog = {
     _serviceBrand: undefined,
+    aliases: () => [...SWARM_MODEL_ALIASES],
     get: (alias: string) => {
       if (!SWARM_MODEL_ALIASES.has(alias)) {
         throw new Error2(

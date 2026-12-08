@@ -109,10 +109,11 @@ function sameDisclosure(
 ): boolean {
   if (left.rule !== right.rule) return false;
   const leftKeys = Object.keys(left.models);
-  const rightKeys = Object.keys(right.models);
   return (
-    leftKeys.length === rightKeys.length &&
-    leftKeys.every((key, index) => rightKeys[index] === key && sameEntry(left.models[key], right.models[key]))
+    leftKeys.length === Object.keys(right.models).length &&
+    leftKeys.every(
+      (key) => Object.hasOwn(right.models, key) && sameEntry(left.models[key], right.models[key]),
+    )
   );
 }
 

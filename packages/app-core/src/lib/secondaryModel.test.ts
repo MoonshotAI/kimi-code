@@ -62,28 +62,49 @@ describe('readSecondaryModelSelection', () => {
     expect(readSecondaryModelSelection(config)).toEqual(expected);
   });
 
-  it('expands providers from groups in group order, locking covered items and keeping overrides in place', () => {
+  it('lists every row in group order whatever the config order, locking provider-covered items and putting models outside every group last', () => {
     expect(
       readSecondaryModelSelection(
         {
           providers: ['acme', 'missing-provider'],
-          models: { 'acme/smart': { description: 'hard', effort: 'high' }, solo: 'standalone' },
+          models: {
+            solo: 'standalone',
+            'acme/smart': { description: 'hard', effort: 'high' },
+            'other/extra': 'spare',
+            'other/plain': '',
+          },
         },
         [
+          {
+            provider: 'other',
+            options: [{ id: 'other/plain' }, { id: 'other/unpicked' }, { id: 'other/extra' }],
+          },
           { provider: 'acme', options: [{ id: 'acme/fast' }, { id: 'acme/smart' }] },
-          { provider: 'other', options: [{ id: 'other/plain' }] },
         ],
       ),
     ).toEqual({
       followMain: false,
       allProviders: ['acme', 'missing-provider'],
       items: [
-        { alias: 'solo', description: 'standalone', effort: '' },
+        { alias: 'other/plain', description: '', effort: '' },
+        { alias: 'other/extra', description: 'spare', effort: '' },
         { alias: 'acme/fast', description: '', effort: '', providerLocked: true },
         { alias: 'acme/smart', description: 'hard', effort: 'high', providerLocked: true },
+        { alias: 'solo', description: 'standalone', effort: '' },
       ],
       rule: '',
     });
+  });
+
+  it('places a legacy default_model that models does not list at its group position', () => {
+    expect(
+      readSecondaryModelSelection({ defaultModel: 'acme/fast', models: { 'acme/smart': 'hard' } }, [
+        { provider: 'acme', options: [{ id: 'acme/fast' }, { id: 'acme/smart' }] },
+      ]).items,
+    ).toEqual([
+      { alias: 'acme/fast', description: '', effort: '' },
+      { alias: 'acme/smart', description: 'hard', effort: '' },
+    ]);
   });
 });
 

@@ -229,17 +229,17 @@ describe('SecondaryModelSettings', () => {
     expect(host.querySelector('.sm-scope-hint')?.textContent?.trim()).toBe('子智能体设置仅对本机项目生效');
   });
 
-  it('supports mixed follow-main + concrete models in check order and unchecking follow', async () => {
+  it('supports mixed follow-main + concrete models, listing them in group order whatever the check order, and unchecking follow', async () => {
     mount(undefined);
     await openDropdown();
-    menuOption('Kimi Highspeed').click();
+    menuOption('Kimi K2').click();
     await nextTick();
 
-    expect(updates.at(-1)).toEqual({ followMain: true, models: { 'kimi/highspeed': '' } });
+    expect(updates.at(-1)).toEqual({ followMain: true, models: { 'kimi/k2': '' } });
     expect(trigger().textContent?.trim()).toBe('已选 2 个');
     expect(host.textContent).toContain('主智能体根据模型描述与选择规则，为每个子智能体挑选模型');
 
-    menuOption('Kimi K2').click();
+    menuOption('Kimi Highspeed').click();
     await nextTick();
     expect(trigger().textContent?.trim()).toBe('已选 3 个');
     const names = [...host.querySelectorAll('.sm-model-row .sm-name')].map((el) => el.textContent?.trim());
@@ -592,22 +592,28 @@ describe('SecondaryModelSettings', () => {
     expect(updates.at(-1)).toEqual({ models: { 'acme/plain': '' } });
   });
 
-  it('keeps provider rows in group order after annotating one and reopening, with explicit picks first', async () => {
+  it('keeps picked and provider rows in group order across description and effort edits and after reopening', async () => {
     const rowNames = () =>
       [...host.querySelectorAll('.sm-model-row .sm-name')].map((el) => el.textContent?.trim());
     mount({ models: { 'acme/plain': '备用', 'kimi/k2': '' } });
+    expect(rowNames()).toEqual(['Kimi K2', 'Plain Model']);
+
     await openDropdown();
     menuOption('全部模型', 0).click();
     await nextTick();
-    expect(rowNames()).toEqual(['Plain Model', 'Kimi Highspeed', 'Kimi K2']);
+    expect(rowNames()).toEqual(['Kimi Highspeed', 'Kimi K2', 'Plain Model']);
 
     trigger().click();
     await nextTick();
     await editDescription('Kimi K2', '复杂推理');
-    expect(rowNames()).toEqual(['Plain Model', 'Kimi Highspeed', 'Kimi K2']);
+    expect(rowNames()).toEqual(['Kimi Highspeed', 'Kimi K2', 'Plain Model']);
+
+    await pickEffort('Kimi K2', 'Max');
+    expect(updates.at(-1)?.models?.['kimi/k2']).toEqual({ description: '复杂推理', effort: 'max' });
+    expect(rowNames()).toEqual(['Kimi Highspeed', 'Kimi K2', 'Plain Model']);
 
     mount(updates.at(-1));
-    expect(rowNames()).toEqual(['Plain Model', 'Kimi Highspeed', 'Kimi K2']);
+    expect(rowNames()).toEqual(['Kimi Highspeed', 'Kimi K2', 'Plain Model']);
   });
 
   it('flags a selected empty provider without follow-main as an error state and lets the user uncheck it', async () => {
