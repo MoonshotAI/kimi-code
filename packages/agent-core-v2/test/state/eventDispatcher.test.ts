@@ -1105,6 +1105,42 @@ describe('EventDispatcherService', () => {
     expect(state.items).toEqual(['history', 'before-attach', 'live']);
   });
 
+  it('replays a long journal without copying accumulated state per record: one working copy and one commit per participant, at restore and when attached late', async () => {
+    const length = 300;
+    for (let index = 0; index < length; index++) journal.push(new ItemAdd({ item: `item-${index}` }).serialize());
+    const watch = (id: string) => {
+      let state: CheckpointedState = { items: [] };
+      const workingCopies = new Set<unknown>();
+      let commits = 0;
+      return {
+        participant: {
+          id,
+          events: [ItemAdd],
+          undoable: false,
+          transition: (draft: CheckpointedState, event: unknown) => {
+            workingCopies.add(draft);
+            if (event instanceof ItemAdd) draft.items.push(event.item);
+          },
+          getState: () => state,
+          commit: (next: CheckpointedState) => {
+            commits++;
+            state = next;
+          },
+        },
+        replay: () => ({ items: state.items.length, workingCopies: workingCopies.size, commits }),
+      };
+    };
+    const atRestore = watch('runtime.test.long.restore');
+    const attachedLate = watch('runtime.test.long.late');
+
+    dispatcher.attach(atRestore.participant);
+    await dispatcher.restore();
+    dispatcher.attach(attachedLate.participant);
+
+    expect(atRestore.replay()).toEqual({ items: length, workingCopies: 1, commits: 1 });
+    expect(attachedLate.replay()).toEqual({ items: length, workingCopies: 1, commits: 1 });
+  });
+
   it('attaches participants before, during, and after restore with identical state, and rejects attach after dispose', async () => {
     journal.push(new ItemAdd({ item: 'a' }).serialize(), new ItemAdd({ item: 'b' }).serialize());
     const makeParticipant = (id: string) => {

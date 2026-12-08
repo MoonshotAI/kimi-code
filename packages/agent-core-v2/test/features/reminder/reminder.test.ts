@@ -10,7 +10,7 @@ import { ReminderFeature } from '#/features/reminder/reminderFeature';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { IEventBus } from '#/app/event/eventBus';
 import { IFeatureManager } from '#/app/feature/featureManager';
-import { createTestAgent, type TestAgentContext } from '../../harness';
+import { createTestAgent, openTestAgent, type TestAgentContext } from '../../harness';
 import {
   runWillBeginStepHooks,
   type StubLoop,
@@ -46,6 +46,7 @@ describe('AgentReminderService', () => {
 
   beforeEach(async () => {
     ctx = createTestAgent();
+    await ctx.open();
     context = ctx.get(IAgentLoopService);
     loop = ctx.get(IAgentLoopService) as StubLoop;
     await ctx.restorePersisted();
@@ -416,7 +417,7 @@ describe('AgentReminderService', () => {
   });
 
   it('installs effects only after restore and only once', async () => {
-    const local = createTestAgent();
+    const local = await openTestAgent();
     const localLoop = local.get(IAgentLoopService) as StubLoop;
     const localReminder = local.get(IAgentReminderService);
     let calls = 0;
@@ -467,7 +468,7 @@ describe('AgentReminderService', () => {
       return undefined;
     });
     loop = ctx.get(IAgentLoopService) as StubLoop;
-    await loop.start();
+    await loop.ready();
     await vi.waitFor(async () => {
       await runInjectionStep();
       expect(calls).toBeGreaterThan(0);

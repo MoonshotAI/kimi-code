@@ -52,10 +52,12 @@ packages/agent-core-v2/src/features/providerCatalog/catalog/
 
 packages/agent-core-v2/src/agent/loop/
 ├── mediaPolicy.ts             Loop 媒体工具与媒体解析 policy
-├── toolSelectPolicy.ts        Loop ToolSelect resolver
 ├── requestMetadata.ts         请求归因追踪与 metadata 请求头 resolver
 ├── loopService.ts             Loop 接线、policy 注册与 syncRequester
 └── requestObservation.ts      每次运行的观测器（request trace、usage、事件与 telemetry）
+
+packages/agent-core-v2/src/features/toolSelect/
+└── toolSelectPolicy.ts        Loop ToolSelect resolver
 ```
 
 宿主组合位于 `agent/loop/` 与 `features/providerCatalog/catalog/`：`loopService.ts`、`projector.ts` 和 `projection.ts` 是随 Loop 构造的普通对象，不是 scoped Service。唯一的 App 作用域 `ProviderCatalogService` 负责模型与供应商配置 CRUD 及变更事件、catalog 查询与 runtime 投影、协议 capability/identity/base-id/supported-protocol 元数据，并通过 `createRequester` 统一初始化 core requester。`AgentLoopService.syncRequester` 把同一个 Service 与 Profile、model、completion budget 和 execution 组合起来，在配置、目录或 Profile 变更时调用 `loop.setRequester`（下一 Turn 生效）。Agent 策略（ToolSelect、媒体工具、结构、媒体解析、请求归因请求头、凭据/结构/媒体恢复）直接注册在 `loop.policy` 上。profile、Loop 和 klient 直接传递 `LlmRequestPart`、完整 `LlmRequest`、`LlmRunEvent` 和 `LlmOutcome`，不经过翻译层。

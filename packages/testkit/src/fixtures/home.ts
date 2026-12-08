@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, open, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, sep } from 'node:path';
@@ -8,6 +9,23 @@ import { TestkitError } from '#/errors';
 export const PRODUCT_RECORD_MAX_BYTES = 16 * 1024 * 1024;
 
 export const UNUSUAL_PATH_PART = ' 测';
+
+export function shortPathOf(longPath: string): string {
+  if (process.platform !== 'win32') throw new TestkitError(`8.3 short names exist only on Windows, so ${longPath} has none here`);
+  const result = spawnSync('cmd.exe', ['/d', '/u', '/v:off', '/s', '/c', '"for %I in ("%TESTKIT_LONG_PATH%") do @echo %~sI"'], {
+    env: { ...process.env, TESTKIT_LONG_PATH: longPath },
+    windowsVerbatimArguments: true,
+  });
+  const stderr = result.stderr.toString('utf16le').trim();
+  if (result.status !== 0 || stderr !== '') {
+    throw new TestkitError(`cmd.exe could not give the 8.3 short name of ${longPath} (exit ${result.status}): ${stderr}`, { cause: result.error });
+  }
+  const shortPath = result.stdout.toString('utf16le').trim();
+  if (shortPath === longPath) {
+    throw new TestkitError(`${longPath} has no 8.3 short name: every part already fits 8.3, or the volume does not create short names`);
+  }
+  return shortPath;
+}
 
 const SESSION_FOLDERS_LEFT_OUT = new Set(['file-history', 'presence']);
 

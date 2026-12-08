@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { Disposable, toDisposable, type IDisposable } from '#/_base/di/lifecycle';
-import { IInstantiationService } from '#/_base/di/instantiation';
+import { IInstantiationService, ref, type LiveRef } from '#/_base/di/instantiation';
 import { ILogService } from '#/_base/log/log';
 import { LifecycleScope } from '#/app/scopes';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
@@ -14,18 +14,18 @@ import {
 } from '#/agent/prompt/promptEvents';
 import { toErrorMessage } from '#/_base/errors/errorMessage';
 import { parseBooleanEnv } from '#/_base/utils/env';
-import { timeoutOutcome } from '#/_base/utils/promise';
 import { AgentLoopRequestObserver } from './requestObservation';
 import { registerAgentMediaPolicy, registerAgentMediaTools } from './mediaPolicy';
 import type { RequestConfigSnapshot } from './requesterContract';
 import { AgentLoopProjector } from './projector';
 import { createStructureRecovery, createStructureResolver } from './projectionPolicy';
-import { createToolSelectResolver } from './toolSelectPolicy';
 import { createManagedInstructionsResolver } from './managedInstructionsPolicy';
 import { RequestMetadataTracker, createRequestMetadataResolver } from './requestMetadata';
 import { IAgentMediaResolverService } from '#/agent/media/mediaResolver';
 import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
 import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
+import { createToolSelectResolver } from '#/features/toolSelect/toolSelectPolicy';
+import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 
 import { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
@@ -38,14 +38,12 @@ import { credentialRecovery } from '@moonshot-ai/core/llm/policy/credentials';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { agentTaskInfo } from '#/agent/task/handler';
 import { IAgentTaskHistoryService } from '#/agent/task/taskService';
-import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { TaskStarted, TaskTerminated } from '#/agent/task/taskOps';
 import { TERMINAL_STATUSES } from '#/agent/task/types';
 import { IAgentTaskOutputService, taskNotificationId } from '#/agent/task/taskOutput';
 import { restoreTaskCompletions } from '#/agent/task/completionRestore';
 import { completionMessage as coreCompletionMessage, type ToolCompletionInput } from '@moonshot-ai/core/loop/tool/outcome';
 import { IConfigService } from '#/app/config/config';
-import { DEFAULT_MCP_STARTUP_WAIT_MS, MCP_SECTION, type McpSection } from '#/app/mcpConfig/configSection';
 import {
   createUserMessage,
   type ContentPart,
@@ -102,7 +100,6 @@ import { IEventService } from '#/app/event/event';
 import { IPluginService } from '#/app/plugin/plugin';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionRunGate } from '#/session/sessionActivity/sessionRunGate';
-import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 import { applyPromptMetadataUpdate } from '#/session/sessionMetadata/promptMetadata';
@@ -114,6 +111,7 @@ import { IWireService } from '#/wire/wire';
 import { LOOP_CONTROL_SECTION } from './configSection';
 import type { LoopControl } from './loopControlConfig';
 import {
+  IAgentLoopSeed,
   IAgentLoopService,
   type LoopCancelOptions,
   type LoopCancelTarget,
@@ -203,8 +201,10 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   private taskReconciliation: Promise<void> | undefined;
   readonly loop: Loop;
   private startupGate: LoopGate | undefined;
-  private initialized = false;
-  private startPromise: Promise<void> | undefined;
+  private released = false;
+  private readonly beforeStartTasks = new Map<string, () => Promise<void> | void>();
+  private beforeStartClosed = false;
+  private readyPromise: Promise<void> | undefined;
   private closePromise: Promise<void> | undefined;
   private quiesceClosePromise: Promise<void> | undefined;
   private readonly loopHooks = createLoopHookRegistry();
@@ -216,7 +216,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
 
   constructor(
     @IAgentToolExecutorService private readonly toolExecutor: IAgentToolExecutorService,
-    @IAgentToolRegistryService _toolRegistry: IAgentToolRegistryService,
+    @ref(IAgentLoopSeed) private readonly seed: LiveRef<IAgentLoopSeed>,
     @IConfigService private readonly config: IConfigService,
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
     @IEventBus private readonly eventBus: IEventBus,
@@ -266,6 +266,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     this._register(this.providerCatalog.onChanged(() => this.syncRequester()));
     this.journal = new LoopJournal(wire, scopeContext.agentId, dispatcher, { events: eventBus, attribution });
     this._register(this.journal);
+    const snapshot = this.journal.snapshot();
     this.prompts = new AgentPromptProjection(
       dispatcher,
       scopeContext.agentId,
@@ -313,10 +314,15 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       catalog,
       telemetry,
       (value) => {
-        if (this.initialized) this.loop.setSystemPrompt(value);
+        if (!this.released) {
+          this.loop.seedProfile({ ...this.loop.state.profile, systemPrompt: value });
+          return;
+        }
+        this.loop.setSystemPrompt(value);
       },
       () => this.syncRequester(),
     );
+    this.profileAdapter.restore(snapshot);
     const loop = createLoop({
       llmObserver: this.observer,
       shouldQueueTaskNotification: (taskId) => !this.suppressedTaskNotifications.has(taskId),
@@ -335,8 +341,22 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
         remind: (message: SystemMessage | UserMessage) => this.remind(historyEntryFromContext(message)),
       }),
       hook: this.loopHooks.hook,
+      input: snapshot.input,
     });
     this.loop = loop;
+    loop.policy.addRecovery(credentialRecovery);
+    loop.policy.addRecovery(createStructureRecovery(this.projector));
+    loop.policy.addResolver(createToolSelectResolver(() => this.toolSelect));
+    registerAgentMediaTools(loop.policy);
+    loop.policy.addResolver(createStructureResolver(this.projector));
+    registerAgentMediaPolicy(loop.policy, this.mediaResolver);
+    loop.policy.addResolver(createRequestMetadataResolver(
+      this.requestMetadata,
+      (request) => this.wantsRequestMetadata(request),
+    ));
+    loop.policy.addResolver(
+      createManagedInstructionsResolver(() => this.managedPolicy?.instructions ?? ''),
+    );
     this.startupGate = loop.acquireGate();
     loop.subscribe((event) => {
       const enriched = this.turns.enrich(event, this.toolExecutor);
@@ -370,7 +390,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   }
 
   get requester(): FullLoopLlmRequester {
-    if (!this.initialized || this.loop.baseRequester === undefined) {
+    if (!this.released || this.loop.baseRequester === undefined) {
       throw new BugIndicatingError('Agent loop is not started');
     }
     return this.loop.requester;
@@ -382,10 +402,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
 
   private set disposing(value: boolean) {
     this.states.set(loopDisposingKey, value);
-  }
-
-  get started(): boolean {
-    return this.initialized || this.startPromise !== undefined;
   }
 
   get hasPersistedState(): boolean {
@@ -402,21 +418,35 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     );
   }
 
-  async start(tools?: readonly Tool[]): Promise<void> {
-    if (this.initialized) return;
-    this.startPromise ??= this.initializeLoop(undefined, tools).finally(() => {
-      this.startPromise = undefined;
+  beforeStart(id: string, task: () => Promise<void> | void): IDisposable {
+    if (this.beforeStartClosed) {
+      throw new BugIndicatingError(`beforeStart("${id}") must be registered before loop start`);
+    }
+    if (this.beforeStartTasks.has(id)) {
+      throw new BugIndicatingError(`duplicate beforeStart registration "${id}"`);
+    }
+    this.beforeStartTasks.set(id, task);
+    return toDisposable(() => {
+      if (!this.beforeStartClosed) this.beforeStartTasks.delete(id);
     });
-    return this.startPromise;
+  }
+
+  ready(): Promise<void> {
+    if (this.released) return Promise.resolve();
+    this.readyPromise ??= this.startLoop();
+    return this.readyPromise;
   }
 
   baselineTools(): readonly Tool[] {
-    return this.settledTools() ?? this.toolSelect.initialTools();
+    return this.settledTools() ?? this.activeToolDescriptions();
   }
 
   settledTools(): readonly Tool[] | undefined {
-    const live = this.initialized ? this.loop.state.profile.tools : undefined;
-    return live ?? this.journal.snapshot().input.profile?.tools;
+    return this.loop.state.profile.tools;
+  }
+
+  private activeToolDescriptions(): readonly Tool[] {
+    return this.instantiation.invokeFunction((accessor) => accessor.get(IAgentToolActivationService).activeToolDescriptions());
   }
 
   private get toolSelect(): IAgentToolSelectService {
@@ -524,7 +554,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   }
 
   private syncRequester(): void {
-    if (!this.initialized) return;
+    if (!this.released) return;
     const loop = this.loop;
     try {
       const config = this.requestConfigSnapshot();
@@ -611,27 +641,26 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   }
 
   history(): readonly ContextMessage[] {
-    return this.turns.history(this.rawHistory(), this.initialized ? this.loop.state.danglingToolCallIds : undefined);
+    return this.turns.history(this.rawHistory(), this.loop.state.danglingToolCallIds);
   }
 
   rawHistory(): readonly Message[] {
-    if (this.initialized) return this.loop.state.messages;
-    return this.journal.snapshot().input.messages ?? [];
+    return this.loop.state.messages;
   }
 
   previewRequestContent(): LoopRequestContent {
     return {
       systemPrompt: withManagedInstructions(
-        (this.initialized ? this.loop.state.profile.systemPrompt : undefined) || this.getSystemPrompt(),
+        this.loop.state.profile.systemPrompt || this.getSystemPrompt(),
         this.managedPolicy?.instructions ?? '',
       ),
       tools: this.baselineTools(),
-      messages: pairedRequestMessages(this.rawHistory(), this.initialized ? this.loop.state.danglingToolCallIds : undefined),
+      messages: pairedRequestMessages(this.rawHistory(), this.loop.state.danglingToolCallIds),
     };
   }
 
   historyRevision(): number {
-    return this.initialized ? this.loop.historyRevision : 0;
+    return this.loop.historyRevision;
   }
 
   replaceHistory(messages: readonly Message[], reason?: string, onAccepted?: () => void): boolean {
@@ -648,70 +677,41 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     return true;
   }
 
-  private async initializeLoop(
-    seededMessages?: readonly Message[],
-    initialTools?: readonly Tool[],
-  ): Promise<void> {
-    if (this.initialized) return;
+  private async startLoop(): Promise<void> {
+    if (this.released || this.disposing) return;
     const lease = this.runGate.tryAcquire();
+    this.beforeStartClosed = true;
+    const tasks = [...this.beforeStartTasks.values()];
+    this.beforeStartTasks.clear();
+    let completions: readonly UserMessage[] = [];
+    if (lease !== undefined) {
+      tasks.push(async () => {
+        completions = await this.restorePendingTaskCompletions();
+      });
+    }
     try {
-      const snapshot = this.journal.snapshot();
-      this.profileAdapter.restore(snapshot);
-      const waitMs =
-        this.config.get<McpSection | undefined>(MCP_SECTION)?.startupWaitMs ?? DEFAULT_MCP_STARTUP_WAIT_MS;
-      if (waitMs > 0) {
-        const ready = this.instantiation.invokeFunction((accessor) => accessor.get(ISessionMcpHandle).ready);
-        const deadline = timeoutOutcome(waitMs, undefined);
+      const runBarrierTask = (task: () => Promise<void> | void): Promise<void> => {
         try {
-          await Promise.race([ready, deadline]);
-        } finally {
-          deadline.clear();
+          return Promise.resolve(task());
+        } catch (error) {
+          return Promise.reject(error instanceof Error ? error : new Error(String(error)));
         }
+      };
+      const settled = await Promise.allSettled(tasks.map(runBarrierTask));
+      for (const result of settled) {
+        if (result.status === 'rejected') throw result.reason;
       }
       if (this.disposing) return;
-      let tools: readonly Tool[];
-      const restoredTools = snapshot.input.profile?.tools;
-      if (initialTools !== undefined) {
-        tools = [...initialTools];
-      } else if (restoredTools !== undefined) {
-        tools = [...restoredTools];
-      } else {
-        // Non-negotiable product decision: a new loop freezes its top-level tool baseline once,
-        // after waiting at most startup_wait_ms for initial MCP discovery. Tools of servers that
-        // are still connecting at the deadline stay out of the baseline (without cancelling the
-        // connection); they are only announced later and are never appended to top-level tools.
-        tools = this.toolSelect.initialTools();
-      }
-      if (this.disposing) return;
-      const taskHistory = this.instantiation.invokeFunction((accessor) => accessor.get(IAgentTaskHistoryService));
-      await taskHistory.reconcile();
       const loop = this.loop;
-      const completions = lease === undefined ? [] : await this.restorePendingTaskCompletions(seededMessages);
+      const initialTools = this.seed.current?.initialTools;
+      const tools = initialTools ?? loop.state.profile.tools ?? this.activeToolDescriptions();
       if (this.disposing) return;
-      loop.policy.addRecovery(credentialRecovery);
-      loop.policy.addRecovery(createStructureRecovery(this.projector));
-      loop.policy.addResolver(createToolSelectResolver(this.toolSelect));
-      registerAgentMediaTools(loop.policy);
-      loop.policy.addResolver(createStructureResolver(this.projector));
-      registerAgentMediaPolicy(loop.policy, this.mediaResolver);
-      loop.policy.addResolver(createRequestMetadataResolver(
-        this.requestMetadata,
-        (request) => this.wantsRequestMetadata(request),
-      ));
-      loop.policy.addResolver(
-        createManagedInstructionsResolver(() => this.managedPolicy?.instructions ?? ''),
-      );
-      this.initialized = true;
+      this.released = true;
       this.syncRequester();
-      await loop.reset(async () => ({
-        ...snapshot.input,
-        profile: {
-          ...snapshot.input.profile,
-          systemPrompt: this.getSystemPrompt(),
-          tools,
-        },
-        messages: seededMessages === undefined ? snapshot.input.messages : [...seededMessages],
-      }));
+      loop.seedProfile({
+        systemPrompt: this.getSystemPrompt(),
+        tools: [...tools],
+      });
       this.startupGate?.dispose();
       this.startupGate = undefined;
       for (const completion of completions) loop.recordNotification(completion);
@@ -754,19 +754,13 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   }
 
   private async restorePendingTaskCompletions(seededMessages?: readonly Message[]): Promise<readonly UserMessage[]> {
-    const snapshot = this.journal.snapshot();
     const inbox = this.loop.state.inbox;
     return restoreTaskCompletions({
       wire: this.wire,
       agentId: this.scopeContext.agentId,
       taskOutputs: this.taskOutputs,
-      messages: seededMessages ?? snapshot.input.messages ?? [],
-      pending: [
-        ...(snapshot.input.inbox?.notify ?? []),
-        ...(snapshot.input.inbox?.remind ?? []),
-        ...inbox.notify,
-        ...inbox.remind,
-      ],
+      messages: seededMessages ?? this.loop.state.messages,
+      pending: [...inbox.notify, ...inbox.remind],
       isLive: (taskId) => this.toolExecutor.handler(taskId)?.snapshot().status === 'running',
     });
   }
@@ -817,11 +811,18 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   async resetLoop(seededMessages?: readonly Message[]): Promise<void> {
     if (this.disposing) return;
     const loop = this.loop;
-    if (!this.initialized) {
-      this.startPromise ??= this.initializeLoop(seededMessages).finally(() => {
-        this.startPromise = undefined;
-      });
-      await this.startPromise;
+    if (!this.released) {
+      const snapshot = this.journal.snapshot();
+      this.profileAdapter.restore(snapshot);
+      await loop.reset(async () => ({
+        ...snapshot.input,
+        profile: {
+          systemPrompt: this.getSystemPrompt(),
+          ...(snapshot.input.profile?.tools === undefined ? {} : { tools: [...snapshot.input.profile.tools] }),
+        },
+        messages: seededMessages === undefined ? snapshot.input.messages : [...seededMessages],
+      }));
+      await this.ready();
       this.requesterExecution.recoveries.clear();
       return;
     }
@@ -865,7 +866,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     this.turns.close(reason);
     this.closePromise = (async () => {
       try {
-        await this.startPromise?.catch(() => undefined);
+        await this.readyPromise?.catch(() => undefined);
         await this.taskReconciliation;
       } finally {
         this.loop.flushReminders();
@@ -1023,7 +1024,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   private admit(input: UserMessage): { readonly id: string; readonly entry: UserMessage } {
     if (this.disposing) throw abortError('Agent loop disposed');
     if (this.dispatcher.restorePhase === 'ready') {
-      void this.start().catch(() => this.close().catch(() => undefined));
+      void this.ready().catch(() => this.close().catch(() => undefined));
     }
     this.runGate.begin();
     const snapshot = this.snapshot();
@@ -1194,7 +1195,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   }
 
   flushReminders(): void {
-    if (!this.initialized) return;
+    if (!this.released) return;
     this.loop.flushReminders();
   }
 
@@ -1380,13 +1381,11 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
 
   private hasPendingRequests(): boolean {
     if (this.disposing) return false;
-    if (this.initialized) return this.loop.state.hasPendingWork;
-    const inbox = this.loop.state.inbox;
-    return inbox.normal.length > 0 || inbox.notify.length > 0 || (!this.loop.state.held && inbox.remind.length > 0);
+    return this.loop.state.hasPendingWork;
   }
 
   async settled(): Promise<TurnResult | undefined> {
-    await this.startPromise;
+    await this.readyPromise;
     await this.taskReconciliation;
     await this.loop.waitForIdle();
     await this.turns.drain();
@@ -1405,7 +1404,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     }
     this.runGate.begin();
     const loop = this.loop;
-    if (!this.initialized) return;
+    if (!this.released) return;
     if (reminders.length > 0) loop.remind(...reminders);
     loop.continue({ force: true });
   }

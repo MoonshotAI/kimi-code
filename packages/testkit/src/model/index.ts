@@ -1,4 +1,6 @@
 export { FakeModelClosedError, FakeModelVerificationError, TestkitError, WaitTimeoutError } from '#/errors';
+export { acceptanceProblems, type AcceptanceOptions } from '#/model/acceptance/check';
+export type { ChatDialect } from '#/model/acceptance/shared';
 export { callProblems, messageProblems } from '#/model/checks';
 export type { ChunkingOptions } from '#/model/chunking';
 export { createFakeModel, startFakeModel, type FakeModel, type FakeModelOptions, type RequestTarget } from '#/model/fake-model';

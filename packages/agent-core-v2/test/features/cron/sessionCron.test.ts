@@ -11,14 +11,14 @@ import { CronCursor } from '#/features/cron/cronOps';
 import type { WireRecord } from '#/wire/record';
 
 import {
-  createTestAgent,
   InMemoryWireRecordPersistence,
+  openTestAgent,
   type TestAgentContext,
   type TestAgentOptions,
 } from '../../harness';
 
 async function bootCronContext(options: TestAgentOptions = {}): Promise<TestAgentContext> {
-  const ctx = createTestAgent(options);
+  const ctx = await openTestAgent(options);
   ctx.kimiConfig = {
     ...ctx.kimiConfig,
     cron: { debug: false, noJitter: true, noStale: false, disabled: false, manualTick: true },
@@ -171,7 +171,7 @@ describe('session cron wire persistence', () => {
       unhandled.push(reason);
     };
     process.on('unhandledRejection', onUnhandled);
-    const ctx = createTestAgent();
+    const ctx = await openTestAgent();
     ctx.kimiConfig = {
       ...ctx.kimiConfig,
       cron: {

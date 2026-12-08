@@ -513,6 +513,7 @@ export * from '#/project/sessionLifecycle/sessionLifecycle';
 export * from '#/project/sessionLifecycle/sessionLifecycleEvents';
 export * from '#/project/sessionLifecycle/sessionLifecycleService';
 export * from '#/project/sessionLifecycle/coldSessionArchive';
+export * from '#/project/sessionLifecycle/importSessions';
 export * from '#/project/sessionLifecycle/sessionMetadataPatch';
 export * from '#/project/sessionLifecycle/internal/addressing';
 import '#/features/sessionExport/errors';

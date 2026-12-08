@@ -9,6 +9,9 @@ import { Service } from "#/_base/di/service";
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { ErrorCodes, makeErrorPayload } from "#/errors";
 import { abortable } from '#/_base/utils/abort';
+import { timeoutOutcome } from '#/_base/utils/promise';
+import { IConfigService } from '#/app/config/config';
+import { DEFAULT_MCP_STARTUP_WAIT_MS, MCP_SECTION, type McpSection } from '#/app/mcpConfig/configSection';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { environmentTempTarget, IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
@@ -62,6 +65,7 @@ export class AgentMcpService extends Service implements IAgentMcpService {
     @ISessionMcpHandle private readonly mcpHandle: ISessionMcpHandle,
     @IAgentToolRegistryService private readonly registry: IAgentToolRegistryService,
     @IAgentLoopService private readonly loop: IAgentLoopService,
+    @IConfigService private readonly configService: IConfigService,
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
@@ -75,6 +79,19 @@ export class AgentMcpService extends Service implements IAgentMcpService {
     this.states.contributeState(mcpMcpToolsByServerKey);
     this.states.contributeState(mcpDiscoveryWritesReadyKey);
     this.attachMcpTools();
+    this._register(
+      this.loop.beforeStart('mcp', async () => {
+        const waitMs =
+          this.configService.get<McpSection | undefined>(MCP_SECTION)?.startupWaitMs ?? DEFAULT_MCP_STARTUP_WAIT_MS;
+        if (waitMs <= 0) return;
+        const deadline = timeoutOutcome(waitMs, undefined);
+        try {
+          await Promise.race([this.mcpHandle.ready, deadline]);
+        } finally {
+          deadline.clear();
+        }
+      }),
+    );
     this._register(
       this.dispatcher.hooks.onDidRestore.register('mcp', async (_ctx, next) => {
         await this.flushPendingDiscoveries();

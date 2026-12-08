@@ -9,14 +9,42 @@ import { IFlagService } from '#/app/flag/flag';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import { isToolActive } from '#/agent/toolPolicy/evaluate';
+import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { SELECT_TOOLS_TOOL_NAME } from '#/features/toolSelect/toolSelect';
+import { toolSelectKey } from '#/features/toolSelect/toolSelectOps';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolContribution } from '#/agent/toolRegistry/toolContribution';
+import { IAgentStateService } from '#/agent/state/agentState';
 import { ISessionToolPolicyGate } from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
+import type { ToolDescription as Tool } from '@moonshot-ai/core/llm/message';
+import type { ToolInfo } from '#/tool/toolContract';
 
 import { IAgentToolActivationService } from './toolActivation';
 import { isToolAvailable } from './toolAvailability';
+
+const EMPTY_TOOL_PARAMETERS: Record<string, unknown> = {
+  type: 'object',
+  properties: {},
+};
+
+export function toActiveToolDescriptions(
+  entries: readonly ToolInfo[],
+  policy: Pick<IAgentToolPolicyService, 'isToolActive' | 'isToolActiveForDisclosure'>,
+): readonly Tool[] {
+  return entries
+    .toSorted((left, right) => left.name.localeCompare(right.name))
+    .filter((info) =>
+      policy.isToolActive(info.name, info.source) ||
+      (info.name === SELECT_TOOLS_TOOL_NAME && policy.isToolActiveForDisclosure(info.name, info.source)),
+    )
+    .map((info) => ({
+      name: info.name,
+      description: info.description,
+      parameters: structuredClone(info.parameters ?? EMPTY_TOOL_PARAMETERS),
+      deferred: info.disclosure === 'deferred' ? true : undefined,
+    }));
+}
 
 export class AgentToolActivationService extends Service implements IAgentToolActivationService {
   declare readonly _serviceBrand: undefined;
@@ -27,6 +55,8 @@ export class AgentToolActivationService extends Service implements IAgentToolAct
     @IInstantiationService private readonly instantiationService: IInstantiationService,
     @IAgentToolRegistryService private readonly toolRegistry: IAgentToolRegistryService,
     @IAgentLoopService private readonly profile: IAgentLoopService,
+    @IAgentToolPolicyService private readonly toolPolicy: IAgentToolPolicyService,
+    @IAgentStateService private readonly states: IAgentStateService,
     @ISessionToolPolicyGate private readonly toolPolicyGate: ISessionToolPolicyGate,
     @IAgentEnvironmentService private readonly environment: IAgentEnvironmentService,
     @IEventBus eventBus: IEventBus,
@@ -70,6 +100,11 @@ export class AgentToolActivationService extends Service implements IAgentToolAct
   activate(): Promise<void> {
     this.activateRecords(this.contributions.items);
     return Promise.resolve();
+  }
+
+  activeToolDescriptions(): readonly Tool[] {
+    const restored = this.states.get(toolSelectKey).initial;
+    return toActiveToolDescriptions(restored ?? this.toolRegistry.list(), this.toolPolicy);
   }
 
   private activateRecords(records: readonly AgentToolContribution[]): void {

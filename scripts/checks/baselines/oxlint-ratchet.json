@@ -149,7 +149,7 @@
     "packages/agent-core-v2/test/features/tower/store.test.ts": 1,
     "packages/agent-core-v2/test/features/web/web-fetch-service.test.ts": 1,
     "packages/agent-core-v2/test/harness/agent.ts": 12,
-    "packages/agent-core-v2/test/index.test.ts": 3,
+    "packages/agent-core-v2/test/index.test.ts": 2,
     "packages/agent-core-v2/test/mcpCore/client-stdio.test.ts": 1,
     "packages/agent-core-v2/test/mcpCore/connection-manager.test.ts": 3,
     "packages/agent-core-v2/test/os/backends/node-local/hostFsService.test.ts": 1,
@@ -305,7 +305,6 @@
     "packages/agent-core-v2/src/os/backends/remote/remoteProcess.ts": 2
   },
   "promise/no-promise-in-callback": {
-    "apps/desktop/e2e/fixtures/model.ts": 1,
     "apps/vis/server/src/lib/zip-import.ts": 3
   },
   "react/exhaustive-deps": {
@@ -468,7 +467,6 @@
     "packages/app-markdown/src/lib/markdownWorkers.test.ts": 3
   },
   "typescript/no-floating-promises": {
-    "apps/desktop/e2e/focus-watch/steal-control.cjs": 1,
     "apps/desktop/src/main/ipc/handlers/systemTerminalIpc.ts": 1,
     "packages/app-client/test/useUpdateStatus.test.ts": 2,
     "scripts/canary-linux.test.mjs": 1,
@@ -500,8 +498,6 @@
     "packages/agent-core-v2/src/_base/event.ts": 1
   },
   "typescript/no-require-imports": {
-    "apps/desktop/e2e/fixtures/main-shim.cjs": 2,
-    "apps/desktop/e2e/focus-watch/steal-control.cjs": 2,
     "apps/desktop/electron-builder.config.cjs": 4,
     "apps/desktop/tests/main/fixtures/local-file-probe.cjs": 6,
     "apps/desktop/tests/main/fixtures/screenshot-frame-decode.cjs": 1,
@@ -772,7 +768,6 @@
     "packages/node-sdk/src/image.ts": 1
   },
   "typescript/only-throw-error": {
-    "apps/desktop/e2e/fixtures/app.ts": 1,
     "apps/desktop/src/main/browser/browser-input.ts": 1,
     "apps/desktop/tests/renderer/remoteControl.test.ts": 2
   },
@@ -1039,7 +1034,6 @@
     "packages/app-components/test/sessionRatingRow.test.ts": 1
   },
   "unicorn/no-useless-spread": {
-    "apps/desktop/e2e/fixtures/model.ts": 1,
     "apps/desktop/src/main/browser/browser-view.ts": 2,
     "apps/desktop/src/renderer/lib/browserAnnotationHost.ts": 1,
     "packages/app-client/src/client/turnFileHistory.ts": 2,

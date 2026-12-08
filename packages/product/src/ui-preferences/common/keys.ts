@@ -24,6 +24,7 @@ export const UI_PREFERENCE_KEYS = {
   sidebarPinnedSessionDisplayMode: 'sidebar.pinned_session_display_mode',
   sidebarViewMode: 'sidebar.view_mode',
   onboardingCompleted: 'onboarding.completed',
+  cliSessionImportNoticeDismissed: 'notice.cli_session_import_dismissed',
 } as const;
 
 export type UiPreferenceKey = (typeof UI_PREFERENCE_KEYS)[keyof typeof UI_PREFERENCE_KEYS];
@@ -42,6 +43,7 @@ export const UI_PREFERENCE_DEFINITIONS: Readonly<Record<UiPreferenceKey, UiPrefe
   'sidebar.pinned_session_display_mode': { merge: 'scalar' },
   'sidebar.view_mode': { merge: 'scalar' },
   'onboarding.completed': { merge: 'flag' },
+  'notice.cli_session_import_dismissed': { merge: 'flag' },
 };
 
 const SCALAR: UiPreferenceDefinition = { merge: 'scalar' };

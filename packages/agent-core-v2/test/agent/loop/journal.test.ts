@@ -377,6 +377,7 @@ describe('loop journal restore', () => {
     const ix = new TestInstantiationService();
     try {
       const wire = registerTestAgentWire(ix, 'wire/loop-journal', { log: recordingWireLog(persisted), agentId: 'main' });
+      await wire.open();
       const dispatcher = registerTestEventDispatcher(ix);
       const journal = new LoopJournal(wire, 'main', dispatcher);
       const entry: UserMessage = {

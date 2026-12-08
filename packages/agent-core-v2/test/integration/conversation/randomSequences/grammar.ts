@@ -82,7 +82,7 @@ export interface RetryPlan {
 
 export type SequenceOps = 'pr' | 'nightly';
 
-export type Interruption = 'steer' | 'queue' | 'stop' | 'background task';
+export type Interruption = 'steer' | 'queue' | 'stop' | 'fork' | 'background task' | 'queue behind a notice';
 
 export interface HoldPlan {
   readonly interruption: Interruption;
@@ -180,7 +180,7 @@ export function replyPlan(config: SequenceConfig, ops: SequenceOps = 'pr'): fc.A
 }
 
 export function holdPlan(ops: SequenceOps = 'pr'): fc.Arbitrary<HoldPlan> {
-  const interruptions: Interruption[] = ops === 'pr' ? ['steer', 'queue', 'stop'] : ['steer', 'queue', 'stop', 'background task'];
+  const interruptions: Interruption[] = ops === 'pr' ? ['steer', 'queue', 'stop', 'fork'] : ['steer', 'queue', 'stop', 'fork', 'background task', 'queue behind a notice'];
   return fc.record({
     interruption: fc.constantFrom(...interruptions),
     step: fc.nat({ max: 3 }),
@@ -208,6 +208,7 @@ export function sequenceCommands(config: SequenceConfig, ops: SequenceOps = 'pr'
       { arbitrary: mcpEvents(), weight: 1 },
       { arbitrary: fc.tuple(reply, holdPlan(ops)).map(([plan, hold]): SequenceCommand => new InterruptedPromptCommand(plan, hold)), weight: 4 },
       { arbitrary: fc.constant<SequenceCommand>(new RestartCommand()), weight: 2 },
+      { arbitrary: fc.tuple(fc.boolean(), fc.nat({ max: 15 })).map(([whole, pick]): SequenceCommand => new ForkCommand(whole, pick)), weight: 2 },
       { arbitrary: fc.constant<SequenceCommand>(new UndoCommand()), weight: 2 },
       { arbitrary: fc.constant<SequenceCommand>(new UndoResubmitCommand()), weight: 3 },
       { arbitrary: fc.boolean().map((rejected): SequenceCommand => new CompactCommand(rejected)), weight: 1 },
@@ -343,7 +344,7 @@ function todosOf(turn: number): { readonly title: string; readonly status: 'pend
 function checkStep(state: SequenceState, conversation: Conversation, step: string, problems: readonly string[] = [], finished?: FinishedTurn): void {
   state.lastTurn = finished;
   state.backgroundTasks = conversation.processes.count;
-  const undoable = conversation.check(step, state.turnPrompts.length, problems);
+  const undoable = conversation.check(step, state.turnPrompts, problems);
   state.turnPrompts.splice(0, state.turnPrompts.length - undoable);
 }
 
@@ -418,6 +419,7 @@ export class ShellCommand implements SequenceCommand {
   async run(state: SequenceState, conversation: Conversation): Promise<void> {
     state.shellCommands += 1;
     const command = `ls shapes-${String(state.shellCommands)}`;
+    conversation.ledger.act();
     const result = await conversation.agent.rpc.runShellCommand({ command });
     const problems = result.isError === true ? [`the shell command ${command} failed: ${result.stderr}`] : [];
     checkStep(state, conversation, this.toString(command), problems);
@@ -493,15 +495,15 @@ export class InterruptedPromptCommand implements SequenceCommand {
     state.turnPrompts.push(text);
     const hold = conversation.model.hold(holdName);
     const request = (await conversation.untilHeld(hold)) ? await hold.reached() : undefined;
-    if (request !== undefined) await this.interrupt(state, conversation, { turn, text, hold, request, retriesToolCalls: retriedCalls.length > 0 });
+    const interrupted = request === undefined ? [] : await this.interrupt(state, conversation, { turn, text, hold, request, retriesToolCalls: retriedCalls.length > 0 });
     await conversation.settle();
     await syncPlan(state, conversation);
-    const problems = request === undefined ? [] : steerMissedRetry(conversation, request.index, retriedCalls);
+    const problems = request === undefined ? [] : [...interrupted, ...steerMissedRetry(conversation, request.index, retriedCalls)];
     checkStep(state, conversation, request === undefined ? `${this.toString()} (the turn ended before it reached the hold)` : this.toString(), problems);
   }
 
   toString(): string {
-    const interruption = { steer: 'steer', queue: 'queue another prompt', stop: 'stop', 'background task': 'let a background task finish' }[this.hold.interruption];
+    const interruption = { steer: 'steer', queue: 'queue another prompt', stop: 'stop', fork: 'fork the session', 'background task': 'let a background task finish', 'queue behind a notice': 'let a background task finish, then queue another prompt' }[this.hold.interruption];
     const where = `${this.hold.partial ? 'partway through' : 'at the start of'} reply step ${String(this.hold.step + 1)}`;
     return `prompt and ${interruption} ${where}: ${describePlan(this.plan)}`;
   }
@@ -510,15 +512,17 @@ export class InterruptedPromptCommand implements SequenceCommand {
     return Math.min(this.hold.step, steps.length - 1);
   }
 
-  private async interrupt(state: SequenceState, conversation: Conversation, { turn, text, hold, request, retriesToolCalls }: HeldTurn): Promise<void> {
+  private async interrupt(state: SequenceState, conversation: Conversation, { turn, text, hold, request, retriesToolCalls }: HeldTurn): Promise<readonly string[]> {
     switch (this.hold.interruption) {
       case 'steer': {
         const steer = turnText(turn, 'Also look at the error shapes.');
         state.turnPrompts.push(steer);
+        conversation.ledger.act();
+        conversation.sending(steer);
         if (!retriesToolCalls) {
           conversation.expectSteerMergedIntoResults(request);
           await conversation.agent.rpc.steer({ input: [{ type: 'text', text: steer }] });
-          return;
+          return [];
         }
         const steered = conversation.agent.onceAny(['prompt.steered']);
         const sent = conversation.agent.rpc.steer({ input: [{ type: 'text', text: steer }] });
@@ -526,24 +530,32 @@ export class InterruptedPromptCommand implements SequenceCommand {
         hold.release();
         await conversation.settle();
         await sent;
-        return;
+        return [];
       }
-      case 'queue': {
+      case 'queue':
+      case 'queue behind a notice': {
+        if (this.hold.interruption === 'queue behind a notice') await conversation.finishBackgroundTaskWhileHeld(hold, false);
         const queuedTurn = state.nextTurn;
         state.nextTurn += 1;
         const queued = turnText(queuedTurn, 'Then summarize.');
         await conversation.prompt({ turn: queuedTurn, text: queued, steps: [say(`Turn ${String(queuedTurn)} is done.`)], answers: [] });
         hold.release();
         state.turnPrompts.push(queued);
-        return;
+        return [];
       }
       case 'stop':
+        conversation.ledger.cancel();
         await conversation.agent.rpc.cancel({});
         conversation.expectNextMessageMergedIntoResults(request, text);
-        return;
+        return [];
+      case 'fork': {
+        const { problems } = await conversation.fork(undefined, text);
+        hold.release();
+        return problems;
+      }
       case 'background task':
         await conversation.finishBackgroundTaskWhileHeld(hold);
-        return;
+        return [];
     }
   }
 }
@@ -577,6 +589,26 @@ export class RestartCommand implements SequenceCommand {
 
   toString(): string {
     return 'restart';
+  }
+}
+
+export class ForkCommand implements SequenceCommand {
+  constructor(
+    readonly whole: boolean,
+    readonly pick: number,
+  ) {}
+
+  check(state: Readonly<SequenceState>): boolean {
+    return state.nextTurn > 1;
+  }
+
+  async run(state: SequenceState, conversation: Conversation): Promise<void> {
+    const { step, problems } = await conversation.fork(this.whole ? undefined : this.pick);
+    checkStep(state, conversation, step, problems);
+  }
+
+  toString(): string {
+    return this.whole ? 'fork the session' : `fork at finished turn ${String(this.pick)} (modulo the turns on the wire)`;
   }
 }
 
@@ -791,6 +823,7 @@ const COMMAND_TYPES = {
   SwarmCommand,
   InterruptedPromptCommand,
   RestartCommand,
+  ForkCommand,
   UndoCommand,
   UndoResubmitCommand,
   CompactCommand,

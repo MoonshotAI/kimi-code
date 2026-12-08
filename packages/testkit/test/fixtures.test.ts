@@ -17,7 +17,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
 import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { WaitTimeoutError } from '#/errors';
+import { TestkitError, WaitTimeoutError } from '#/errors';
 import { startBrowserSite } from '#/fixtures/browser-site';
 import { CLI_BUILD_ENV, KIMI_SERVICE_URL, kimiCliBuild, kimiCliCommand, kimiCliEnv, kimiServiceStubs } from '#/fixtures/cli';
 import { kimiConfigToml, mergeKimiConfig } from '#/fixtures/config';
@@ -32,7 +32,16 @@ import {
   runGit,
   startHangingGitRemote,
 } from '#/fixtures/git';
-import { createTestHome, osHomeEnv, PRODUCT_RECORD_MAX_BYTES, productRecords, removeDirectory, UNUSUAL_PATH_PART, type TestHome } from '#/fixtures/home';
+import {
+  createTestHome,
+  osHomeEnv,
+  PRODUCT_RECORD_MAX_BYTES,
+  productRecords,
+  removeDirectory,
+  shortPathOf,
+  UNUSUAL_PATH_PART,
+  type TestHome,
+} from '#/fixtures/home';
 import { fakeMcpServer, readMcpCalls, readMcpStarts, writeMcpConfig, type McpServerEntry } from '#/fixtures/mcp';
 import { startFakeMcpHttpServer } from '#/fixtures/mcp-http';
 import { BROKEN_DATA_URLS, dataUrl, mp4Header, ONE_PIXEL_PNG_BASE64, solidPng } from '#/fixtures/media';
@@ -646,6 +655,20 @@ describe('useIsolatedTestProcess', () => {
     expect(realpathSync.native(temp)).toBe(temp);
   });
 
+  it.runIf(process.platform === 'win32')('spells a folder named with spaces, %TEMP% and non-ASCII characters in 8.3 form that opens the same folder', async () => {
+    const folder = await mkdtemp(join(tmpdir(), `long folder %TEMP%${UNUSUAL_PATH_PART}-`));
+    await writeFile(join(folder, 'probe.txt'), 'same folder');
+    const shortPath = shortPathOf(folder);
+    expect(basename(shortPath)).toMatch(/~\d/);
+    expect(shortPath.includes(UNUSUAL_PATH_PART)).toBe(false);
+    expect(realpathSync.native(shortPath)).toBe(folder);
+    expect(await readFile(join(shortPath, 'probe.txt'), 'utf8')).toBe('same folder');
+  });
+
+  it.runIf(process.platform !== 'win32')('refuses to give an 8.3 short name off Windows', () => {
+    expect(() => shortPathOf(tmpdir())).toThrow(TestkitError);
+  });
+
   it('names every test home with a space and a non-ASCII character, also outside the preset temp folder', async () => {
     expect(UNUSUAL_PATH_PART).toContain(' ');
     expect(UNUSUAL_PATH_PART).toMatch(/[^\x00-\x7f]/);
@@ -667,6 +690,21 @@ describe('useIsolatedTestProcess', () => {
     } finally {
       await rm(systemTemp, { recursive: true, force: true });
     }
+  });
+
+  it('fails a test that passes only on a retry and keeps a first-attempt pass green', async () => {
+    const { code, report, stderr } = await runFixtureFile('retry-guard.test.ts');
+    expect(code, stderr).toBe(1);
+    expect(report.testResults[0]?.assertionResults).toMatchObject([
+      {
+        status: 'failed',
+        failureMessages: [
+          expect.stringContaining('expected 1 to be 2'),
+          expect.stringContaining('"fails on the first attempt and passes on the retry" failed and then passed on retry, so it is flaky'),
+        ],
+      },
+      { status: 'passed' },
+    ]);
   });
 
   it('keeps a Unix socket in a folder made in the temp folder under the 104-byte macOS path limit', async () => {

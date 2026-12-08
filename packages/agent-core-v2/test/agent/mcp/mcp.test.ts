@@ -41,8 +41,10 @@ import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryServi
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';
+import { IConfigService } from '#/app/config/config';
+import { stubConfigService } from '../../app/config/stubs';
 
-import { createTestAgent, mcpServices, type TestAgentContext } from '../../harness';
+import { mcpServices, openTestAgent, type TestAgentContext } from '../../harness';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
 import { stubLoopWithHooks } from '../loop/stubs';
 import { stubToolResultTruncationService } from '../toolResultTruncation/stubs';
@@ -256,6 +258,7 @@ describe('AgentMcpService', () => {
     ix.stub(IAgentTaskOutputService, { open: memoryOutputStore().open } as unknown as IAgentTaskOutputService);
     ix.stub(IAgentToolResultTruncationService, stubToolResultTruncationService());
     ix.stub(IAgentLoopService, stubLoopWithHooks());
+    ix.stub(IConfigService, stubConfigService());
     ix.set(IAgentStateService, new AgentStateService());
     wire = registerTestAgentWire(ix, 'mcp-test', {
       eventBus: ix.get(IEventBus),
@@ -287,6 +290,64 @@ describe('AgentMcpService', () => {
     ix.set(IAgentMcpService, new SyncDescriptor(AgentMcpService));
     return ix.get(IAgentMcpService);
   }
+
+  it('waits for initial MCP discovery in beforeStart up to startupWaitMs', async () => {
+    const tasks = new Map<string, () => Promise<void> | void>();
+    ix.stub(IAgentLoopService, {
+      ...stubLoopWithHooks(),
+      beforeStart: (id: string, task: () => Promise<void> | void) => {
+        tasks.set(id, task);
+        return toDisposable(() => { tasks.delete(id); });
+      },
+    });
+    ix.stub(IConfigService, stubConfigService({ mcp: { startupWaitMs: 20 } }));
+    let releaseReady!: () => void;
+    const ready = new Promise<void>((resolve) => { releaseReady = resolve; });
+    createService(new FakeMcpManager(), ready);
+    expect([...tasks.keys()]).toEqual(['mcp']);
+
+    let settled = false;
+    const waiting = Promise.resolve(tasks.get('mcp')!()).then(() => { settled = true; });
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    releaseReady();
+    await waiting;
+    expect(settled).toBe(true);
+  });
+
+  it('releases the beforeStart MCP wait at the startupWaitMs deadline when discovery is still pending', async () => {
+    const tasks = new Map<string, () => Promise<void> | void>();
+    ix.stub(IAgentLoopService, {
+      ...stubLoopWithHooks(),
+      beforeStart: (id: string, task: () => Promise<void> | void) => {
+        tasks.set(id, task);
+        return toDisposable(() => { tasks.delete(id); });
+      },
+    });
+    ix.stub(IConfigService, stubConfigService({ mcp: { startupWaitMs: 20 } }));
+    createService(new FakeMcpManager(), new Promise<void>(() => {}));
+    expect([...tasks.keys()]).toEqual(['mcp']);
+    let completed = false;
+    await Promise.resolve(tasks.get('mcp')!()).then(() => { completed = true; });
+    expect(completed).toBe(true);
+  });
+
+  it('skips the beforeStart MCP wait when startupWaitMs is zero', async () => {
+    const tasks = new Map<string, () => Promise<void> | void>();
+    ix.stub(IAgentLoopService, {
+      ...stubLoopWithHooks(),
+      beforeStart: (id: string, task: () => Promise<void> | void) => {
+        tasks.set(id, task);
+        return toDisposable(() => { tasks.delete(id); });
+      },
+    });
+    ix.stub(IConfigService, stubConfigService({ mcp: { startupWaitMs: 0 } }));
+    createService(new FakeMcpManager(), new Promise<void>(() => {}));
+    expect([...tasks.keys()]).toEqual(['mcp']);
+    let completed = false;
+    await Promise.resolve(tasks.get('mcp')!()).then(() => { completed = true; });
+    expect(completed).toBe(true);
+  });
 
   it('delegates list / status events to the connection manager', async () => {
     const manager = new FakeMcpManager();
@@ -1611,9 +1672,9 @@ describe('AgentMcpService + AgentProfileService', () => {
   let manager: FakeMcpManager;
   let profile: IAgentLoopService;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     manager = new FakeMcpManager();
-    ctx = createTestAgent(mcpServices({ manager: manager as unknown as McpConnectionManager }));
+    ctx = await openTestAgent(mcpServices({ manager: manager as unknown as McpConnectionManager }));
     const mcp = ctx.get(IAgentMcpService);
     mcp.list();
     profile = ctx.get(IAgentLoopService);
