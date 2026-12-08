@@ -73,7 +73,7 @@ test('reads a reply from the side lane', async ({ model }) => {
 
 三个协议都要求同时等待结果的工具调用各有自己的 ID。若 `verify()` 报 `repeats pending tool call ID`，检查出错消息里的调用列表和之前尚未配对的调用。等前一次调用收到匹配结果后，后续调用可以重新使用这个 ID。
 
-假模型还按协议检查请求体会不会被真实服务以 HTTP 400 拒绝：工具名不合规、参数 schema 的根不是对象、Kimi 消息内容为空、Anthropic 文本块只有空白，以及下一次请求没有原样带回模型返回的签名思考、`thoughtSignature` 或工具调用扩展字段等。`/chat/completions` 请求带 `X-Msh-Client-Metadata` 头或 Kimi 动态工具消息时按 Kimi 的规则检查，否则按 OpenAI 的规则。完整规则见 [README](../README.md#provider-acceptance)。这类问题说明产品发出了真实服务会拒绝的请求，应当修产品；只有用例本身就在测服务端如何拒绝时，才给这个模型传 `checkRequests: false`。要检查编码器产出的请求体而不经过假模型，用 `acceptanceProblems(protocol, body, { dialect })`。
+假模型还按协议检查请求体会不会被真实服务以 HTTP 400 拒绝：工具名不合规、参数 schema 的根不是对象、Kimi 消息内容为空、Anthropic 文本块只有空白，以及下一次请求没有原样带回模型返回的签名思考、工具调用扩展字段或当前回合里每一步首个函数调用的 `thoughtSignature` 等。`/chat/completions` 请求带 `X-Msh-Client-Metadata` 头或 Kimi 动态工具消息时按 Kimi 的规则检查，否则按 OpenAI 的规则。完整规则见 [README](../README.md#provider-acceptance)。这类问题说明产品发出了真实服务会拒绝的请求，应当修产品；只有用例本身就在测服务端如何拒绝时，才给这个模型传 `checkRequests: false`。要检查编码器产出的请求体而不经过假模型，用 `acceptanceProblems(protocol, body, { dialect })`。
 
 `model.problems()` 返回处理请求时已记录的问题。`verify()` 还会检查所有通道的剩余步骤和仍在等待处置的命名挂起点。手动用 `createFakeModel()` 时，在断言后调用 `verify()`，并用 `finally` 执行 `await model.close()`。有意发送的 `httpError(503)` 可以和成功通过的 `verify()` 同时出现。用例仍需断言客户端如何处理了错误。[校验实现](../src/model/fake-model.ts) · [未放行挂起点的场景](../../../tests/scenarios/verification.test.ts)
 

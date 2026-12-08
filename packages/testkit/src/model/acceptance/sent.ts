@@ -1,35 +1,43 @@
 import type { ReplyStep, ToolCallSpec } from '#/model/types';
 
-interface Returned<T> {
-  readonly model: string | undefined;
-  readonly value: T;
-}
-
 export class SentReplies {
-  private readonly calls = new Map<string, Returned<ToolCallSpec>>();
-  private readonly thinking = new Map<string, Returned<string>>();
+  private readonly calls = new ReturnedValues<ToolCallSpec>();
+  private readonly thinking = new ReturnedValues<string>();
 
   record(model: string | undefined, step: ReplyStep, callId: (callIndex: number, call: ToolCallSpec) => string): void {
     let callIndex = 0;
     for (const part of step.parts) {
-      if (part.type === 'think' && part.signature !== undefined) this.thinking.set(part.signature, { model, value: part.text });
+      if (part.type === 'think' && part.signature !== undefined) this.thinking.set(model, part.signature, part.text);
       if (part.type !== 'call') continue;
-      this.calls.set(callId(callIndex, part.call), { model, value: part.call });
+      this.calls.set(model, callId(callIndex, part.call), part.call);
       callIndex += 1;
     }
   }
 
   call(id: unknown, model: string | undefined): ToolCallSpec | undefined {
-    return typeof id === 'string' ? sameModel(this.calls.get(id), model) : undefined;
+    return this.calls.get(model, id);
   }
 
   thinkingSignedWith(signature: unknown, model: string | undefined): string | undefined {
-    return typeof signature === 'string' ? sameModel(this.thinking.get(signature), model) : undefined;
+    return this.thinking.get(model, signature);
   }
 }
 
-function sameModel<T>(returned: Returned<T> | undefined, model: string | undefined): T | undefined {
-  return returned !== undefined && returned.model === model ? returned.value : undefined;
+class ReturnedValues<T> {
+  private readonly values = new Map<string, T | undefined>();
+
+  set(model: string | undefined, key: string, value: T): void {
+    const slot = keyOf(model, key);
+    this.values.set(slot, this.values.has(slot) && !sameJson(this.values.get(slot), value) ? undefined : value);
+  }
+
+  get(model: string | undefined, key: unknown): T | undefined {
+    return typeof key === 'string' ? this.values.get(keyOf(model, key)) : undefined;
+  }
+}
+
+function keyOf(model: string | undefined, key: string): string {
+  return JSON.stringify([model ?? null, key]);
 }
 
 export function sameJson(left: unknown, right: unknown): boolean {

@@ -53,7 +53,7 @@ function blockProblems(message: Json, index: number, input: AcceptanceInput): st
 
 function cacheProblems(record: Json, messages: readonly Json[]): string[] {
   const blocks = [...asArray(record['system']), ...asArray(record['tools']), ...messages.flatMap(blocksOf)];
-  const count = blocks.filter((block) => asRecord(block)['cache_control'] !== undefined).length;
+  const count = blocks.filter((block) => typeof asRecord(block)['cache_control'] === 'object' && asRecord(block)['cache_control'] !== null).length;
   if (count <= MAX_CACHE_BREAKPOINTS) return [];
   return [`the request sets cache_control on ${count} blocks, which Anthropic rejects: at most ${MAX_CACHE_BREAKPOINTS} cache breakpoints are allowed`];
 }

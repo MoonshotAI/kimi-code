@@ -94,13 +94,15 @@ describe('OpenAI chat requests', () => {
     expect(acceptanceProblems('openai', body)).toEqual([expect.stringMatching(problem)]);
   });
 
-  it('accepts a tool without parameters, a tool-call-only assistant and content Kimi would reject', () => {
+  it('accepts custom tools, a tool without parameters, call-only assistants and content Kimi would reject', () => {
     const body = {
-      tools: [chatTool('NoArgs')],
+      tools: [chatTool('NoArgs'), { type: 'custom', custom: { name: 'code exec', format: { type: 'text' } } }],
       messages: [
         { role: 'user', content: '  ' },
         { role: 'assistant', content: null, tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'NoArgs', arguments: '{}' } }] },
         { role: 'tool', tool_call_id: 'call_1', content: '' },
+        { role: 'assistant', content: null, function_call: { name: 'NoArgs', arguments: '{}' } },
+        { role: 'function', name: 'NoArgs', content: 'done' },
       ],
     };
     expect(acceptanceProblems('openai', body)).toEqual([]);
@@ -135,11 +137,11 @@ describe('Anthropic requests', () => {
     expect(acceptanceProblems('anthropic', body)).toEqual([expect.stringMatching(problem)]);
   });
 
-  it('accepts server tools without an input_schema and four cache breakpoints', () => {
+  it('accepts server tools without an input_schema and four cache breakpoints next to null cache_control fields', () => {
     const body = {
       system: [text('system', true)],
       tools: [{ type: 'web_search_20250305', name: 'web_search' }, { ...tool, cache_control: { type: 'ephemeral' } }],
-      messages: [{ role: 'user', content: [text('a', true), text('b', true)] }],
+      messages: [{ role: 'user', content: [text('a', true), text('b', true), { ...text('c'), cache_control: null }] }],
     };
     expect(acceptanceProblems('anthropic', body)).toEqual([]);
   });
@@ -153,8 +155,8 @@ describe('Google requests', () => {
     expect(acceptanceProblems('google', { tools: [{ functionDeclarations: [declaration] }], contents: [] })).toEqual([expect.stringMatching(problem)]);
   });
 
-  it('accepts dots and colons in function names', () => {
-    expect(acceptanceProblems('google', { tools: [{ functionDeclarations: [{ name: 'mcp:docs.search', parametersJsonSchema: OBJECT }] }], contents: [] })).toEqual([]);
+  it('accepts dots and colons in function names and a null parameters field next to parametersJsonSchema', () => {
+    expect(acceptanceProblems('google', { tools: [{ functionDeclarations: [{ name: 'mcp:docs.search', parameters: null, parametersJsonSchema: OBJECT }] }], contents: [] })).toEqual([]);
   });
 });
 
@@ -194,8 +196,30 @@ describe('what the fake model returned', () => {
     expect(model.problems()).toEqual([
       expect.stringMatching(/^request #2 \(main\): messages\[1\]\.tool_calls\[0\] "call_1" does not send back the extension fields extra_content/),
     ]);
-    expect(model.problems()).toHaveLength(1);
-    model.lane('main').clear();
+  });
+
+  it('keeps what each model returned under a reused call id and stops checking an id one model returned twice', async () => {
+    const model = fakeModel();
+    const returnedBy = (name: string) => ({ model: name, tools: [chatTool('Bash', OBJECT)], messages: [USER] });
+    const replayTo = (name: string, extensions: Record<string, unknown>) => ({
+      ...returnedBy(name),
+      messages: [USER, { role: 'assistant', content: null, tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'Bash', arguments: '{}' }, ...extensions }] }, { role: 'tool', tool_call_id: 'call_1', content: 'ok' }],
+    });
+    model.script(
+      reply(call('Bash', {}, { id: 'call_1', invalid: true, extensions: { state: 'a' } })),
+      reply(call('Bash', {}, { id: 'call_1', invalid: true, extensions: { state: 'b' } })),
+      say('a again'),
+      reply(call('Bash', {}, { id: 'call_1', invalid: true, extensions: { state: 'b2' } })),
+      say('b again'),
+    );
+    await post(model, '/v1/chat/completions', returnedBy('model-a'));
+    await post(model, '/v1/chat/completions', returnedBy('model-b'));
+    await post(model, '/v1/chat/completions', replayTo('model-a', {}));
+    await post(model, '/v1/chat/completions', returnedBy('model-b'));
+    await post(model, '/v1/chat/completions', replayTo('model-b', { state: 'b' }));
+    expect(model.problems()).toEqual([
+      expect.stringMatching(/^request #2 \(main\): messages\[1\]\.tool_calls\[0\] "call_1" does not send back the extension fields state/),
+    ]);
   });
 
   it('requires the text of a signed Anthropic thinking block back unchanged', async () => {
@@ -231,8 +255,26 @@ describe('what the fake model returned', () => {
     await post(model, path, replay({ thoughtSignature: 'c2ln' }));
     await post(model, path, replay({}));
     expect(model.problems()).toEqual([
-      expect.stringMatching(/^request #2 \(main\): contents\[1\]\.parts\[0\] replays function call "call_1" without the thoughtSignature the model returned with it/),
+      expect.stringMatching(/^request #2 \(main\): contents\[1\]\.parts\[0\] replays function call "call_1" of the current turn without the thoughtSignature the model returned with it/),
     ]);
+  });
+
+  it('checks the thoughtSignature only on the first function call of each step in the current turn', async () => {
+    const model = fakeModel();
+    const signed = { invalid: true, extras: { thought_signature_b64: 'c2ln' } } as const;
+    model.script(reply(call('Bash', {}, { ...signed, id: 'call_1' }), call('Bash', {}, { ...signed, id: 'call_2' })), say('done'), say('again'));
+    const tools = [{ functionDeclarations: [{ name: 'Bash', parametersJsonSchema: OBJECT }] }];
+    const path = '/v1beta/models/testkit-model:generateContent';
+    const calls = { role: 'model', parts: [{ functionCall: { id: 'call_1', name: 'Bash', args: {} }, thoughtSignature: 'c2ln' }, { functionCall: { id: 'call_2', name: 'Bash', args: {} } }] };
+    const results = { role: 'user', parts: ['call_1', 'call_2'].map((id) => ({ functionResponse: { id, name: 'Bash', response: { output: 'ok' } } })) };
+    await post(model, path, { tools, contents: [{ role: 'user', parts: [{ text: 'hi' }] }] });
+    await post(model, path, { tools, contents: [{ role: 'user', parts: [{ text: 'hi' }] }, calls, results] });
+    const unsigned = { ...calls, parts: calls.parts.map(({ functionCall }) => ({ functionCall })) };
+    await post(model, path, {
+      tools,
+      contents: [{ role: 'user', parts: [{ text: 'hi' }] }, unsigned, results, { role: 'model', parts: [{ text: 'done' }] }, { role: 'user', parts: [{ text: 'next' }] }],
+    });
+    expect(model.problems()).toEqual([]);
   });
 
   it('checks the replay only against the model that returned it', async () => {

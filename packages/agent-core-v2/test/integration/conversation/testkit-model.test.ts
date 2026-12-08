@@ -334,12 +334,12 @@ function providerServices(type: (typeof PROVIDERS)[number]['type'], baseUrl: str
 const REPLAYED_CALL = { id: 'call_replayed', invalid: true } as const;
 
 const REPLAY_CASES = [
-  { ...PROVIDERS[1], returned: 'extension fields', step: call('LookupTool', {}, { ...REPLAYED_CALL, extensions: { provider_state: { turn: 1 } } }) },
-  { ...PROVIDERS[2], returned: 'signed thinking', step: thinkSigned('Plan the lookup.\n', 'signature-1', call('LookupTool', {}, REPLAYED_CALL)) },
-  { ...PROVIDERS[3], returned: 'thought signature', step: call('LookupTool', {}, { ...REPLAYED_CALL, extras: { thought_signature_b64: 'c2lnbmF0dXJl' } }) },
+  { ...PROVIDERS[1], returned: 'extension fields', marker: 'provider_state', step: call('LookupTool', {}, { ...REPLAYED_CALL, extensions: { provider_state: { turn: 1 } } }) },
+  { ...PROVIDERS[2], returned: 'signed thinking', marker: 'signature-1', step: thinkSigned('Plan the lookup.\n', 'signature-1', call('LookupTool', {}, REPLAYED_CALL)) },
+  { ...PROVIDERS[3], returned: 'thought signature', marker: 'c2lnbmF0dXJl', step: call('LookupTool', {}, { ...REPLAYED_CALL, extras: { thought_signature_b64: 'c2lnbmF0dXJl' } }) },
 ];
 
-base.for(REPLAY_CASES)('sends back the $returned the $type model returned with a tool call', async ({ type, baseUrl, step }) => {
+base.for(REPLAY_CASES)('sends back the $returned the $type model returned with a tool call', async ({ type, baseUrl, marker, step }) => {
   const model = createFakeModel();
   const agent = createTestAgent({ model }, providerServices(type, baseUrl), permissionModeServices('yolo'));
   try {
@@ -348,6 +348,7 @@ base.for(REPLAY_CASES)('sends back the $returned the $type model returned with a
     expect(await agent.untilTurnEnd()).toContainEqual(completed);
     expect(model.requests('main')[1]!.view.messages.filter(({ role }) => role === 'tool').map(({ callId }) => callId)).toEqual(['call_replayed']);
     verifyModelOnce(model);
+    expect(JSON.stringify(model.requests('main')[1]!.body)).toContain(marker);
   } finally {
     await agent.dispose();
     await model.close();

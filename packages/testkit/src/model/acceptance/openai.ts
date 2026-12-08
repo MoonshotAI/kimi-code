@@ -29,7 +29,7 @@ function echoProblems(messages: readonly Json[], input: AcceptanceInput): string
 
 function openaiProblems(record: Json): string[] {
   const contentless = asArray(record['messages']).map(asRecord).flatMap((message, index) =>
-    message['role'] === 'assistant' && (message['content'] ?? undefined) === undefined && asArray(message['tool_calls']).length === 0
+    message['role'] === 'assistant' && (message['content'] ?? undefined) === undefined && asArray(message['tool_calls']).length === 0 && message['function_call'] === undefined
       ? [`messages[${index}] (assistant) has neither content nor tool_calls, which OpenAI-compatible services reject`]
       : [],
   );
@@ -39,6 +39,7 @@ function openaiProblems(record: Json): string[] {
 function toolProblems(record: Json): string[] {
   return asArray(record['tools']).flatMap((raw, index) => {
     const tool = asRecord(raw);
+    if (tool['type'] !== 'function') return [];
     const fn = asRecord(tool['function']);
     const where = `tools[${index}]`;
     return [

@@ -8,16 +8,18 @@ export function googleRequestProblems(input: AcceptanceInput): string[] {
 }
 
 function signatureProblems(input: AcceptanceInput): string[] {
-  return asArray(asRecord(input.body)['contents']).flatMap((rawContent, index) => {
-    const content = asRecord(rawContent);
-    if (content['role'] !== 'model') return [];
-    return asArray(content['parts']).flatMap((rawPart, partIndex) => {
-      const part = asRecord(rawPart);
-      const id = asRecord(part['functionCall'])['id'];
-      const signature = input.sent.call(id, input.model)?.extras?.['thought_signature_b64'];
-      if (typeof signature !== 'string' || part['thoughtSignature'] === signature) return [];
-      return [`contents[${index}].parts[${partIndex}] replays function call ${JSON.stringify(id)} without the thoughtSignature the model returned with it, which Gemini rejects`];
-    });
+  const contents = asArray(asRecord(input.body)['contents']).map(asRecord);
+  const turnStart = contents.findLastIndex((content) => content['role'] !== 'model' && asArray(content['parts']).some((part) => asRecord(part)['functionResponse'] === undefined));
+  return contents.flatMap((content, index) => {
+    if (index < turnStart || content['role'] !== 'model') return [];
+    const parts = asArray(content['parts']).map(asRecord);
+    const partIndex = parts.findIndex((part) => part['functionCall'] !== undefined);
+    if (partIndex === -1) return [];
+    const part = parts[partIndex]!;
+    const id = asRecord(part['functionCall'])['id'];
+    const signature = input.sent.call(id, input.model)?.extras?.['thought_signature_b64'];
+    if (typeof signature !== 'string' || part['thoughtSignature'] === signature) return [];
+    return [`contents[${index}].parts[${partIndex}] replays function call ${JSON.stringify(id)} of the current turn without the thoughtSignature the model returned with it, which Gemini rejects`];
   });
 }
 
@@ -28,10 +30,14 @@ function declarationProblems(input: AcceptanceInput): string[] {
       const where = `tools[${toolIndex}].functionDeclarations[${index}]`;
       return [
         nameProblem(where, declaration['name'], FUNCTION_NAME, 'Gemini'),
-        declaration['parameters'] !== undefined && declaration['parametersJsonSchema'] !== undefined
+        isSet(declaration['parameters']) && isSet(declaration['parametersJsonSchema'])
           ? `${where} ${JSON.stringify(declaration['name'])} sets both parameters and parametersJsonSchema, which Gemini rejects: they are mutually exclusive`
           : undefined,
       ].filter((problem) => problem !== undefined);
     }),
   );
+}
+
+function isSet(value: unknown): boolean {
+  return value !== undefined && value !== null;
 }
