@@ -1,6 +1,5 @@
 {
   "promise-timer": {
-    "apps/desktop/e2e/fixtures/snapshot.ts": 1,
     "apps/desktop/tests/main/app/failure-dialog.test.ts": 1,
     "apps/desktop/tests/main/app/lifecycle.test.ts": 1,
     "apps/desktop/tests/main/browser/browser-automation.test.ts": 2,
@@ -9,7 +8,6 @@
     "apps/desktop/tests/main/browser/browser-page.test.ts": 3,
     "apps/desktop/tests/main/browser/browser-receipts.test.ts": 4,
     "apps/desktop/tests/main/browser/browser-view.test.ts": 23,
-    "apps/desktop/tests/main/e2e-stub-model.test.ts": 2,
     "apps/desktop/tests/main/fixtures/screenshot-pin-window.cjs": 7,
     "apps/desktop/tests/main/ipc/register.test.ts": 6,
     "apps/desktop/tests/main/release/updater.test.ts": 1,
