@@ -137,6 +137,10 @@ describe('FooterComponent status_line items', () => {
 });
 
 describe('runStatusLineCommand', () => {
+  it.runIf(process.platform === 'win32')('expands Windows environment variables through cmd.exe', async () => {
+    await expect(runStatusLineCommand('echo %OS%', payload)).resolves.toBe('Windows_NT');
+  });
+
   it('passes the payload as JSON on stdin and returns the first stdout line', async () => {
     const line = await runStatusLineCommand(nodeShellCommand('process.stdin.pipe(process.stdout)'), payload);
 

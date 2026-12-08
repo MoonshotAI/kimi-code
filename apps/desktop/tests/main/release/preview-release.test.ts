@@ -13,6 +13,8 @@ const mocks = vi.hoisted(() => ({
   startCrashReporter: vi.fn(),
   importSettings: vi.fn(),
   main: vi.fn(),
+  restorePowerSettingsForUninstall: vi.fn(async () => {}),
+  startShellEnvProbe: vi.fn(),
   registerSchemes: vi.fn(),
   appendSwitch: vi.fn(),
   updater: { on: vi.fn(), setFeedURL: vi.fn(), checkForUpdates: vi.fn() },
@@ -35,7 +37,8 @@ vi.mock('../../../src/main/diagnostics/log', () => ({
 }));
 vi.mock('../../../src/main/diagnostics/crash-reporter', () => ({ startCrashReporter: mocks.startCrashReporter }));
 vi.mock('../../../src/main/release/stable-settings-import', () => ({ consumePendingStableImport: mocks.importSettings }));
-vi.mock('../../../src/main/system/shell-env', () => ({ startShellEnvProbe: vi.fn() }));
+vi.mock('../../../src/main/system/shell-env', () => ({ startShellEnvProbe: mocks.startShellEnvProbe }));
+vi.mock('../../../src/main/system/uninstall-power-settings', () => ({ restorePowerSettingsForUninstall: mocks.restorePowerSettingsForUninstall }));
 vi.mock('../../../src/main/app/lifecycle', () => ({ main: mocks.main }));
 vi.mock('electron-updater', () => ({ autoUpdater: mocks.updater }));
 vi.mock('../../../src/main/window/window-registry', () => ({ sendToRenderer: vi.fn(), markQuitting: vi.fn() }));
@@ -53,6 +56,23 @@ afterEach(() => {
 });
 
 describe('Preview distribution', () => {
+  it('only restores power settings when launched for Windows uninstall', async () => {
+    vi.stubGlobal('process', {
+      ...process,
+      platform: 'win32',
+      argv: [...process.argv, '--restore-lid-sleep-on-uninstall'],
+    });
+    await import('../../../src/main/app/index');
+    await vi.waitFor(() => expect(mocks.restorePowerSettingsForUninstall).toHaveBeenCalledOnce());
+    expect(mocks.main).not.toHaveBeenCalled();
+    expect(mocks.initMainLogging).not.toHaveBeenCalled();
+    expect(mocks.logLaunchBanner).not.toHaveBeenCalled();
+    expect(mocks.startCrashReporter).not.toHaveBeenCalled();
+    expect(mocks.registerSchemes).not.toHaveBeenCalled();
+    expect(mocks.startShellEnvProbe).not.toHaveBeenCalled();
+    expect(mocks.appendSwitch).not.toHaveBeenCalled();
+  });
+
   it('selects its own user-data name before logging and does not import stable settings', async () => {
     await import('../../../src/main/app/index');
     await vi.waitFor(() => expect(mocks.main).toHaveBeenCalledOnce());
