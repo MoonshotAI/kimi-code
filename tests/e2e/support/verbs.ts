@@ -104,6 +104,10 @@ const ONLY_THE_APP_SHOWS_SUBAGENTS = {
   tui: 'The terminal UI has no dock of background agents and no view of a sub agent conversation; its /tasks browser lists sub agents with the other tasks and shows their recent activity.',
   acp: 'ACP has no request that lists the background agents or opens the conversation of one.',
 };
+const ONLY_THE_APP_KEEPS_A_TASK_OPEN = {
+  tui: "The terminal UI shows a task's output only in its /tasks dialog, which the user closes before going on with the conversation; nothing stays open beside the conversation or comes back after a restart.",
+  acp: 'ACP has no request that opens the output of a background task.',
+};
 const ONLY_THE_DOCK_HAS_WORK_PILLS = 'Only Desktop and Web show background task pills above the message input; the terminal UI lists tasks elsewhere and an ACP editor draws its own input.';
 const NO_PLAN_FEEDBACK_OVER_ACP = 'ACP permission options carry only an option id, so an editor can choose Revise on a plan review but cannot send what to change.';
 const NO_REJECT_AND_EXIT_IN_THE_TERMINAL = "Product gap: the terminal UI's plan review offers Approve, Reject and Revise; its Reject keeps plan mode on, and it has no Reject and Exit.";
@@ -155,6 +159,8 @@ export const VERBS = {
   steerQueued: { on: ['tui', 'desktop', 'web'], absentBecause: ONE_PROMPT_AT_A_TIME_OVER_ACP, checksInterface: false },
   background: { on: ['tui', 'desktop', 'web'], absentBecause: NO_BACKGROUNDING_OVER_ACP, checksInterface: false },
   expectTask: { on: ['tui', 'desktop', 'web'], absentBecause: TASK_LIST_OVER_ACP, checksInterface: true },
+  openTask: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_KEEPS_A_TASK_OPEN, checksInterface: false },
+  expectTaskPanel: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_KEEPS_A_TASK_OPEN, checksInterface: true },
   expectSubagents: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_SUBAGENTS, checksInterface: true },
   expectSubagentConversation: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_SUBAGENTS, checksInterface: true },
   expectComposerLayout: { on: ['desktop', 'web'], absentBecause: ONLY_THE_DOCK_HAS_WORK_PILLS, checksInterface: true },
@@ -391,6 +397,11 @@ export interface TaskExpectation {
   readonly output?: string;
 }
 
+export interface TaskPanelExpectation {
+  readonly description: string;
+  readonly output: readonly string[];
+}
+
 export interface SubagentExpectation {
   readonly description: string;
   readonly status: TaskStatus;
@@ -539,6 +550,8 @@ interface VerbSignatures {
   steerQueued(): Promise<void>;
   background(): Promise<void>;
   expectTask(expectation: TaskExpectation): Promise<void>;
+  openTask(description: string): Promise<void>;
+  expectTaskPanel(expectation: TaskPanelExpectation): Promise<void>;
   expectSubagents(agents: readonly SubagentExpectation[]): Promise<void>;
   expectSubagentConversation(description: string, conversation: SubagentConversation): Promise<void>;
   expectComposerLayout(): Promise<void>;

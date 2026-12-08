@@ -58,6 +58,7 @@ import {
   type Surface,
   type SubagentConversation,
   type SubagentExpectation,
+  type TaskPanelExpectation,
   type SurfaceDriver,
   type EditorMcpServer,
   type FileChange,
@@ -303,7 +304,7 @@ function assertToolExpectation(expectation: ToolExpectation): void {
   }
 }
 
-function lineCheck(verb: 'expectError' | 'expectAbsent' | 'rejectWithFeedback' | 'revisePlan' | 'expectPlanReview' | 'approvePlan' | 'answer' | 'answerOther' | 'switchModel' | 'setSubagentModel' | 'installPlugin' | 'setPluginEnabled' | 'uninstallPlugin' | 'btw' | 'searchSession' | 'runInTerminal' | 'expectTerminal' | 'quoteTerminalOutput' | 'runShell' | 'expectShellOutput' | 'expectPageDialog' | 'answerPageDialog' | 'closeBrowserTab' | 'setSitePermission' | 'expectSubagents' | 'expectSubagentConversation'): (text: string) => void {
+function lineCheck(verb: 'expectError' | 'expectAbsent' | 'rejectWithFeedback' | 'revisePlan' | 'expectPlanReview' | 'approvePlan' | 'answer' | 'answerOther' | 'switchModel' | 'setSubagentModel' | 'installPlugin' | 'setPluginEnabled' | 'uninstallPlugin' | 'btw' | 'searchSession' | 'runInTerminal' | 'expectTerminal' | 'quoteTerminalOutput' | 'runShell' | 'expectShellOutput' | 'expectPageDialog' | 'answerPageDialog' | 'closeBrowserTab' | 'setSitePermission' | 'expectSubagents' | 'expectSubagentConversation' | 'openTask' | 'expectTaskPanel'): (text: string) => void {
   return (text) => {
     if (!/^[ -~]+$/.test(text) || text !== text.trim()) {
       throw new Error(`${verb}() takes one line of printable ASCII without surrounding spaces, got ${JSON.stringify(text)}`);
@@ -386,6 +387,12 @@ function assertGitChanges(files: GitChanges): void {
     if (change.status === 'added' && removed.length > 0) throw new Error(`expectGitChanges() cannot show removed lines in the added file ${JSON.stringify(path)}`);
     if (change.status === 'deleted' && added.length > 0) throw new Error(`expectGitChanges() cannot show added lines in the deleted file ${JSON.stringify(path)}`);
   }
+}
+
+function assertTaskPanel({ description, output }: TaskPanelExpectation): void {
+  lineCheck('expectTaskPanel')(description);
+  if (output.length === 0) throw new Error('expectTaskPanel() needs the lines the task printed; an open task shows its whole output.');
+  for (const line of output) lineCheck('expectTaskPanel')(line);
 }
 
 function assertSubagents(agents: readonly SubagentExpectation[]): void {
@@ -477,6 +484,8 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
   expectTurnChanges: assertTurnChanges,
   expectGitChanges: assertGitChanges,
   expectTodos: assertTodos,
+  openTask: lineCheck('openTask'),
+  expectTaskPanel: assertTaskPanel,
   expectSubagents: assertSubagents,
   expectSubagentConversation: assertSubagentConversation,
   expectPageDialog: lineCheck('expectPageDialog'),

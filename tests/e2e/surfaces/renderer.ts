@@ -25,6 +25,7 @@ import {
   type SubagentConversation,
   type SubagentExpectation,
   type TaskExpectation,
+  type TaskPanelExpectation,
   type WaitExpectation,
   type WaitOutcome,
   type TaskStatus,
@@ -106,6 +107,9 @@ const DETAIL_PANEL = 'Detail panel';
 const STOP_TASK = 'stop';
 const RENDERER_TASK_STATUS: { readonly [S in TaskStatus]: string } = { running: 'running', done: 'Done', failed: 'Failed', stopped: 'Stopped' };
 const TASKS_PILL = /^(?:Bash|Background tasks)\b/;
+const TASK_NAMES = '.tp-name';
+const TASK_OUTPUT = '.bp-output-inner';
+const TASK_OUTPUT_PLACEHOLDER = '.bp-empty';
 const SUBAGENT_PILL = /^Background Agent\b/;
 const SUBAGENT_CARDS = '.sg-card';
 const OPEN_SUBAGENT = 'Open';
@@ -939,6 +943,54 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       if (output !== undefined) await this.expectTaskOutput(description, entry, output);
     } finally {
       if (!opened && (await pill.getAttribute('aria-pressed')) === 'true') await this.press('expectTask()', 'the background tasks, to close them', pill);
+    }
+  }
+
+  async openTask(description: string): Promise<void> {
+    const verb = `openTask(${JSON.stringify(description)})`;
+    const pill = this.page.getByRole('button', { name: TASKS_PILL }).first();
+    if ((await pill.count()) === 0) throw new Error(`${verb} found no background tasks: the conversation shows no tasks button.\n${await this.describe()}`);
+    const opened = (await pill.getAttribute('aria-pressed')) === 'true';
+    if (!opened) await this.press(verb, 'the background tasks', pill);
+    const entry = this.page.locator(`.dock-work-panel${SHOWN}`).getByRole('button', { name: description, exact: true });
+    const count = await entry.count();
+    if (count !== 1) {
+      const names = await this.page.locator(`.dock-work-panel${SHOWN} ${TASK_NAMES}`).allTextContents();
+      if (!opened) await this.press(verb, 'the background tasks, to close them', pill);
+      throw new Error(`${verb} found ${count} tasks it can open as ${JSON.stringify(description)}; the task list shows ${JSON.stringify(names.map((name) => name.trim()))}.\n${await this.describe()}`);
+    }
+    await this.press(verb, description, entry);
+    if (!opened && (await pill.getAttribute('aria-pressed')) === 'true') await this.press(verb, 'the background tasks, to close them', pill);
+    const tab = this.page.getByRole('complementary', { name: DETAIL_PANEL }).getByRole('tab', { name: containing(description) });
+    await this.wait(`the tab of ${JSON.stringify(description)} to open in the detail panel`, async () => ((await tab.getAttribute('aria-selected')) === 'true' ? true : undefined));
+  }
+
+  async expectTaskPanel({ description, output }: TaskPanelExpectation): Promise<void> {
+    const verb = `expectTaskPanel(${JSON.stringify(description)})`;
+    const panel = this.page.getByRole('complementary', { name: DETAIL_PANEL });
+    const tab = panel.getByRole('tab', { name: containing(description) });
+    const selected = async (): Promise<boolean> => (await tab.count()) === 1 && (await tab.getAttribute('aria-selected')) === 'true';
+    if ((await this.settle(`the open tab of ${JSON.stringify(description)} in the detail panel`, selected)) === 'over' && !(await selected())) {
+      const tabs = await panel.getByRole('tab').allTextContents();
+      throw new Error(`${verb} found no open tab of the task in the detail panel; its tabs are ${JSON.stringify(tabs.map((name) => name.trim()))}.\n${await this.describe()}`);
+    }
+    const content = panel.locator(`[data-panel-content]${SHOWN} ${TASK_OUTPUT}`);
+    const wanted = output.map((line) => line.trim());
+    let shown: readonly string[] = [];
+    let placeholder: readonly string[] = [];
+    try {
+      await until(
+        `the open tab of ${JSON.stringify(description)} to show its whole output`,
+        async () => {
+          shown = (await content.locator(`> :not(${TASK_OUTPUT_PLACEHOLDER})`).allTextContents()).map((line) => line.trim());
+          placeholder = (await content.locator(TASK_OUTPUT_PLACEHOLDER).allTextContents()).map((text) => text.trim());
+          return placeholder.length === 0 && JSON.stringify(shown) === JSON.stringify(wanted) ? true : undefined;
+        },
+        { timeoutMs: TIMEOUTS.wait },
+      );
+    } catch (cause) {
+      if (!(cause instanceof WaitTimeoutError)) throw cause;
+      throw new Error(`${verb} wanted the output ${JSON.stringify(wanted)}, but the open tab shows ${JSON.stringify(shown)}${placeholder.length === 0 ? '' : ` and ${JSON.stringify(placeholder)}`}.\n${await this.describe()}`, { cause });
     }
   }
 

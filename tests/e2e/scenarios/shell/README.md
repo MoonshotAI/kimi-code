@@ -15,6 +15,7 @@
 | `command-card-survives-restart` | 重启后，成功和失败的命令卡片都在，状态和输出不变 | #5423，迁自 P0 journey | 契约 |
 | `backgrounded-command-reports-back-when-it-finishes` | 用户把运行中的命令转到后台，回合照常结束；命令跑完时产品自动开一个回合告诉模型；重启后不重复通知 | #5623，迁自旧 Desktop journey | 契约：`detached_by_user: true` 和完成通知是发给模型的文字。ACP 排除是协议如此 |
 | `stopping-the-turn-leaves-background-commands-running` | 停止回合时后台命令继续跑；用户单独停掉这个命令时，模型收到 `task.killed` 通知 | #5623 | 契约：停止回合不杀后台命令。ACP 排除是协议如此：编辑器只能取消整个回合 |
+| `an-open-task-keeps-showing-its-whole-output-and-comes-back-after-restart` | 用户把运行中的命令转到后台后从任务列表点开它，详情面板先显示交接前的输出，命令跑完时不用重新打开就补全后面的输出；重启后这个标签恢复、选中，输出完整，任务列表里它是 `Done`；会话照常继续 | #5079，迁自旧 Desktop 用例 `bash-background`、`agents-tasks-todos` | 契约：打开着的面板跟得上输出，交接前后的输出都在；重启后标签和完整输出还在。现状：重启后任务列表里有这条任务，是因为它的标签开着；没开标签的已结束任务重启后不在列表里。只在 Desktop、Web |
 
 ## 不在这里
 

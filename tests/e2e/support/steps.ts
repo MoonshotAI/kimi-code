@@ -66,6 +66,8 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   steerQueued: () => '用户把排队的那条消息改成插进当前回合（Ctrl+S）',
   background: () => '用户把正在跑的命令转到后台',
   expectTask: ({ description, status, output }) => `检查后台任务：${quote(description)}${TASK_STATUS_WORDS[status]}${output === undefined ? '' : `，输出里有${quote(output)}`}`,
+  openTask: (description) => `用户在任务列表里点开${quote(description)}，详情面板一直开着`,
+  expectTaskPanel: ({ description, output }) => `检查详情面板里${quote(description)}的输出依次是${output.map(quote).join('、')}`,
   expectSubagents: (agents) =>
     agents.length === 0
       ? '检查输入框上方没有后台子 agent 的按钮'
