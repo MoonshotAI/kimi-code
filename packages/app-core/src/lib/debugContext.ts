@@ -1004,6 +1004,21 @@ export function mergeDebugContextIntoTurns(
     return undefined;
   };
 
+  const continuesAssistantTurn = (fromSeqIdx: number, assistantIdx: number): boolean => {
+    for (let i = fromSeqIdx; i < sequenceItems.length; i += 1) {
+      const later = sequenceItems[i]!;
+      const laterMeta = extractDebugItemMeta(later, input.details.get(later.id));
+      if (laterMeta.originKind === 'task_notification') continue;
+      if (later.role === 'assistant' || later.role === 'tool') {
+        const callId = laterMeta.callId ?? laterMeta.toolCallId;
+        if (callId) return toolIdToAnchor.get(callId)?.turnIdx === assistantIdx;
+        return true;
+      }
+      if (!isStandaloneHiddenContextItem(later, laterMeta)) return false;
+    }
+    return false;
+  };
+
   const ensureAssistantTurnFromCursor = (): number | undefined => {
     if (currentAssistantIdx !== undefined) return currentAssistantIdx;
     for (let i = cursorTurnIdx; i < states.length; i += 1) {
@@ -1104,21 +1119,7 @@ export function mergeDebugContextIntoTurns(
 
     if (isStandaloneHiddenContextItem(item, meta)) {
       const cue = cueFromStandaloneItem(item, detail, meta, loading);
-      const continuesCurrentAssistant =
-        currentAssistantIdx !== undefined &&
-        sequenceItems.slice(seqIdx + 1).some((later) => {
-          const laterDetail = input.details.get(later.id);
-          const laterMeta = extractDebugItemMeta(later, laterDetail);
-          if (later.role === 'assistant' || later.role === 'tool') {
-            const callId = laterMeta.callId ?? laterMeta.toolCallId;
-            if (callId) return toolIdToAnchor.get(callId)?.turnIdx === currentAssistantIdx;
-            return true;
-          }
-          if (isStandaloneHiddenContextItem(later, laterMeta)) return false;
-          return false;
-        });
-
-      if (continuesCurrentAssistant && currentAssistantIdx !== undefined) {
+      if (currentAssistantIdx !== undefined && continuesAssistantTurn(seqIdx + 1, currentAssistantIdx)) {
         pushBlockAtCursor(currentAssistantIdx, currentBlockCursor, { kind: 'context', cue });
       } else {
         pendingLeadingCues.push(cue);

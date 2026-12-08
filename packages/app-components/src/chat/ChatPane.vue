@@ -189,6 +189,7 @@ const {
   sessionId: () => props.sessionId ?? client.activeSessionId.value,
   agentId: () => props.agentId,
   turns: () => props.turns,
+  working: () => props.working,
 });
 provide(DebugContextEnsureDetailKey, ensureItemDetailById);
 

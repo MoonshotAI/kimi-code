@@ -1602,6 +1602,7 @@ export interface KimiWebApi {
     sessionId: string,
     itemId: string,
     agentId?: string,
+    options?: ReadRequestOptions,
   ): Promise<SessionContextItemDetail>;
 }
 

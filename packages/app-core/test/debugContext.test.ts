@@ -487,4 +487,96 @@ describe('mergeDebugContextIntoTurns', () => {
       'Background task t_1 finished.',
     );
   });
+
+  it('keeps a reminder injected between rounds as leading context of the next prompt', () => {
+    const turns: ChatTurn[] = [
+      { id: 'u-1', role: 'user', no: 1, text: 'First question', promptIds: ['p_1'] },
+      {
+        id: 'a-1',
+        role: 'assistant',
+        no: 2,
+        text: 'First answer',
+        blocks: [{ kind: 'text', text: 'First answer', final: true }],
+      },
+      { id: 'u-2', role: 'user', no: 3, text: 'Second question', promptIds: ['p_2'] },
+      {
+        id: 'a-2',
+        role: 'assistant',
+        no: 4,
+        text: 'Second answer',
+        blocks: [{ kind: 'text', text: 'Second answer', final: true }],
+      },
+    ];
+    const items: SessionContextItemSummary[] = [
+      { id: 'message-0', role: 'user', sequence: 1, preview: 'First question', tokens: 10, has_media: false },
+      {
+        id: 'message-1-part-0',
+        role: 'assistant',
+        segment: 'reply',
+        sequence: 2,
+        preview: 'First answer',
+        tokens: 10,
+        has_media: false,
+      },
+      {
+        id: 'message-2',
+        role: 'reminder',
+        name: 'permission_mode',
+        sequence: 3,
+        preview: 'Plan mode is active.',
+        tokens: 10,
+        has_media: false,
+      },
+      { id: 'message-3', role: 'user', sequence: 4, preview: 'Second question', tokens: 10, has_media: false },
+      {
+        id: 'message-4-part-0',
+        role: 'assistant',
+        segment: 'reply',
+        sequence: 5,
+        preview: 'Second answer',
+        tokens: 10,
+        has_media: false,
+      },
+    ];
+    const details = new Map<string, SessionContextItemDetail>([
+      [
+        'message-0',
+        {
+          ...items[0]!,
+          parts: [{ kind: 'text', text: 'First question' }],
+          raw: { role: 'user', attributes: { promptId: 'p_1', origin: { kind: 'user' } } },
+        },
+      ],
+      [
+        'message-1-part-0',
+        { ...items[1]!, parts: [{ kind: 'text', text: 'First answer' }], raw: { type: 'text', text: 'First answer' } },
+      ],
+      [
+        'message-2',
+        {
+          ...items[2]!,
+          parts: [{ kind: 'text', text: '<system-reminder>Plan mode is active.</system-reminder>' }],
+          raw: { role: 'user', attributes: { origin: { kind: 'injection', variant: 'permission_mode' } } },
+        },
+      ],
+      [
+        'message-3',
+        {
+          ...items[3]!,
+          parts: [{ kind: 'text', text: 'Second question' }],
+          raw: { role: 'user', attributes: { promptId: 'p_2', origin: { kind: 'user' } } },
+        },
+      ],
+      [
+        'message-4-part-0',
+        { ...items[4]!, parts: [{ kind: 'text', text: 'Second answer' }], raw: { type: 'text', text: 'Second answer' } },
+      ],
+    ]);
+
+    const merged = mergeDebugContextIntoTurns({ turns, summary: null, tools: [], items, details });
+
+    expect(merged.turns[1]?.blocks?.map((blk) => blk.kind)).toEqual(['text']);
+    expect(merged.turns[2]?.debugLeadingCues?.map((cue) => cue.badge)).toEqual(['permission_mode']);
+    expect(merged.turns[3]?.blocks?.map((blk) => blk.kind)).toEqual(['text']);
+  });
 });

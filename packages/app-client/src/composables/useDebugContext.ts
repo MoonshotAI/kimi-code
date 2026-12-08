@@ -34,33 +34,44 @@ const DETAIL_CONCURRENCY = 6;
 const REFRESH_DEBOUNCE_MS = 120;
 const MAX_SIGNATURE_CACHE_ENTRIES = 500;
 
+interface ContextHistoryMark {
+  readonly epoch: number;
+  readonly length: number;
+  readonly head?: string;
+  readonly latestPromptId?: string;
+}
+
 const sharedSignatureCache = new Map<string, SessionContextItemDetail>();
+const historyMarks = new Map<string, ContextHistoryMark>();
 
 watch(isDebugModeEnabled, (enabled) => {
   if (!enabled) {
     sharedSignatureCache.clear();
+    historyMarks.clear();
     inlineOverlayVisible.value = true;
     activeMainHiddenCount.value = 0;
   }
 });
 
+function setRecent<V>(map: Map<string, V>, key: string, value: V): string | undefined {
+  map.delete(key);
+  let evicted: string | undefined;
+  if (map.size >= MAX_SIGNATURE_CACHE_ENTRIES) {
+    evicted = map.keys().next().value;
+    if (evicted !== undefined) map.delete(evicted);
+  }
+  map.set(key, value);
+  return evicted;
+}
+
 function getCachedDetail(key: string): SessionContextItemDetail | undefined {
   const cached = sharedSignatureCache.get(key);
-  if (cached !== undefined) {
-    sharedSignatureCache.delete(key);
-    sharedSignatureCache.set(key, cached);
-  }
+  if (cached !== undefined) setRecent(sharedSignatureCache, key, cached);
   return cached;
 }
 
 function setCachedDetail(key: string, detail: SessionContextItemDetail): void {
-  if (sharedSignatureCache.has(key)) {
-    sharedSignatureCache.delete(key);
-  } else if (sharedSignatureCache.size >= MAX_SIGNATURE_CACHE_ENTRIES) {
-    const oldest = sharedSignatureCache.keys().next().value;
-    if (oldest !== undefined) sharedSignatureCache.delete(oldest);
-  }
-  sharedSignatureCache.set(key, detail);
+  setRecent(sharedSignatureCache, key, detail);
 }
 
 export function useDebugContextOverlay() {
@@ -85,14 +96,12 @@ export function useDebugContextOverlay() {
   };
 }
 
-function itemCacheKey(
-  sessionId: string,
-  agentId: string,
-  item: SessionContextItemSummary,
-): string {
+function scopeKeyOf(sessionId: string, agentId: string): string {
+  return `${sessionId}\0${agentId}`;
+}
+
+function itemSignature(item: SessionContextItemSummary): string {
   return [
-    sessionId,
-    agentId,
     item.id,
     item.role,
     item.segment ?? '',
@@ -100,6 +109,67 @@ function itemCacheKey(
     item.preview,
     item.has_media ? '1' : '0',
   ].join('\0');
+}
+
+function itemCacheKey(
+  sessionId: string,
+  agentId: string,
+  item: SessionContextItemSummary,
+): string {
+  const scope = scopeKeyOf(sessionId, agentId);
+  return `${scope}\0${historyMarks.get(scope)?.epoch ?? 0}\0${itemSignature(item)}`;
+}
+
+function latestPromptIdOf(turns: readonly ChatTurn[]): string | undefined {
+  for (let index = turns.length - 1; index >= 0; index -= 1) {
+    const promptId = turns[index]!.promptIds?.at(-1);
+    if (promptId !== undefined) return promptId;
+  }
+  return undefined;
+}
+
+function historyRewritten(
+  mark: ContextHistoryMark,
+  items: readonly SessionContextItemSummary[],
+  head: string | undefined,
+  turns: readonly ChatTurn[],
+): boolean {
+  if (items.length < mark.length) return true;
+  if (mark.head !== undefined && head !== mark.head) return true;
+  const promptId = mark.latestPromptId;
+  return (
+    promptId !== undefined &&
+    turns.length > 0 &&
+    !turns.some((turn) => turn.promptIds?.includes(promptId) === true)
+  );
+}
+
+function forgetCachedScope(scope: string): void {
+  const prefix = `${scope}\0`;
+  for (const key of sharedSignatureCache.keys()) {
+    if (key.startsWith(prefix)) sharedSignatureCache.delete(key);
+  }
+}
+
+function trackContextHistory(
+  sessionId: string,
+  agentId: string,
+  items: readonly SessionContextItemSummary[],
+  turns: readonly ChatTurn[],
+): void {
+  const scope = scopeKeyOf(sessionId, agentId);
+  const mark = historyMarks.get(scope);
+  const headItem = items.find((item) => item.id !== 'system');
+  const head = headItem === undefined ? undefined : itemSignature(headItem);
+  const rewritten = mark !== undefined && historyRewritten(mark, items, head, turns);
+  if (rewritten) forgetCachedScope(scope);
+  const evicted = setRecent(historyMarks, scope, {
+    epoch: (mark?.epoch ?? 0) + (rewritten ? 1 : 0),
+    length: items.length,
+    head,
+    latestPromptId: latestPromptIdOf(turns),
+  });
+  if (evicted !== undefined) forgetCachedScope(evicted);
 }
 
 function isAbortError(error: unknown): boolean {
@@ -110,6 +180,7 @@ export interface InlineDebugContextOptions {
   readonly sessionId: () => string | null | undefined;
   readonly agentId?: () => string | undefined;
   readonly turns: () => readonly ChatTurn[];
+  readonly working?: () => boolean;
 }
 
 export function useInlineDebugContext(options: InlineDebugContextOptions) {
@@ -124,13 +195,17 @@ export function useInlineDebugContext(options: InlineDebugContextOptions) {
   const loading = ref(false);
 
   const inflightKeys = new Map<string, Promise<SessionContextItemDetail | undefined>>();
+  const lifetime = new AbortController();
   let requestSeq = 0;
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 
   const sessionId = computed(() => options.sessionId() ?? '');
   const agentId = computed(() => options.agentId?.() || 'main');
+  const isMainAgent = computed(() => agentId.value === 'main');
 
   onBeforeUnmount(() => {
+    requestSeq += 1;
+    lifetime.abort();
     clearTimeout(refreshTimer);
     if (agentId.value === 'main') activeMainHiddenCount.value = 0;
   });
@@ -165,8 +240,9 @@ export function useInlineDebugContext(options: InlineDebugContextOptions) {
 
     markDetailLoading(item.id, true);
     const promise = getClientApi()
-      .getSessionContextItem(sid, item.id, aid)
+      .getSessionContextItem(sid, item.id, aid, { signal: lifetime.signal })
       .then((detail) => {
+        if (itemCacheKey(sid, aid, item) !== key) return undefined;
         setCachedDetail(key, detail);
         if (sessionId.value === sid && agentId.value === aid) {
           setDetail(item.id, detail);
@@ -176,7 +252,11 @@ export function useInlineDebugContext(options: InlineDebugContextOptions) {
       .catch(() => undefined)
       .finally(() => {
         inflightKeys.delete(key);
-        if (sessionId.value === sid && agentId.value === aid) {
+        if (
+          sessionId.value === sid &&
+          agentId.value === aid &&
+          !inflightKeys.has(itemCacheKey(sid, aid, item))
+        ) {
           markDetailLoading(item.id, false);
         }
       });
@@ -269,8 +349,13 @@ export function useInlineDebugContext(options: InlineDebugContextOptions) {
 
     loading.value = true;
     try {
-      const result = await fetchAllPages(sid, aid, reqOptions);
+      const observed = reqOptions?.signal;
+      const result = await fetchAllPages(sid, aid, {
+        ...reqOptions,
+        signal: observed === undefined ? lifetime.signal : AbortSignal.any([observed, lifetime.signal]),
+      });
       if (seq !== requestSeq || sessionId.value !== sid || agentId.value !== aid) return;
+      trackContextHistory(sid, aid, result.items, options.turns());
       summary.value = result.summary;
       tools.value = result.tools;
       items.value = result.items;
@@ -321,15 +406,17 @@ export function useInlineDebugContext(options: InlineDebugContextOptions) {
 
   watch(
     [
-      () => client.status?.value?.ctxUsed,
-      () => client.status?.value?.modelId,
-      () => client.activity?.value,
+      () => (isMainAgent.value ? client.status?.value?.ctxUsed : undefined),
+      () => (isMainAgent.value ? client.status?.value?.modelId : undefined),
+      () => (isMainAgent.value ? client.activity?.value : undefined),
       () => options.turns().length,
-      () => client.compaction?.value?.status,
+      () => (isMainAgent.value ? client.compaction?.value?.status : undefined),
+      () => options.turns().at(-1)?.blocks?.length ?? 0,
+      () => options.working?.() ?? false,
     ],
     (
-      [used, model, activity, turnCount, compactStatus],
-      [prevUsed, prevModel, prevActivity, prevTurnCount, prevCompactStatus],
+      [used, model, activity, turnCount, compactStatus, lastTurnBlocks, working],
+      [prevUsed, prevModel, prevActivity, prevTurnCount, prevCompactStatus, prevLastTurnBlocks, prevWorking],
     ) => {
       const sid = sessionId.value;
       if (!sid || !showDebugContext.value) return;
@@ -339,6 +426,8 @@ export function useInlineDebugContext(options: InlineDebugContextOptions) {
         model !== prevModel ||
         activity !== prevActivity ||
         turnCount !== prevTurnCount ||
+        lastTurnBlocks !== prevLastTurnBlocks ||
+        working !== prevWorking ||
         settled
       ) {
         scheduleRefresh(sid);
