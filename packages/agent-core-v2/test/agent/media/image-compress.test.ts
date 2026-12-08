@@ -52,6 +52,29 @@ async function solidJpeg(width: number, height: number, color = 0x3366ccff): Pro
   return new Uint8Array(await image.getBuffer('image/jpeg', { quality: 90 }));
 }
 
+const QUADRANT_COLORS = [
+  [0xff, 0x00, 0x00],
+  [0x00, 0xff, 0x00],
+  [0x00, 0x00, 0xff],
+  [0xff, 0xff, 0x00],
+] as const;
+
+async function quadrantJpeg(width: number, height: number): Promise<Uint8Array> {
+  const image = new Jimp({ width, height, color: 0x000000ff });
+  const data = image.bitmap.data;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const offset = (y * width + x) * 4;
+      const color = QUADRANT_COLORS[(y >= height / 2 ? 2 : 0) + (x >= width / 2 ? 1 : 0)]!;
+      data[offset] = color[0];
+      data[offset + 1] = color[1];
+      data[offset + 2] = color[2];
+      data[offset + 3] = 0xff;
+    }
+  }
+  return new Uint8Array(await image.getBuffer('image/jpeg', { quality: 95 }));
+}
+
 async function translucentPng(width: number, height: number): Promise<Uint8Array> {
   const image = new Jimp({ width, height, color: 0x33_66_cc_80 });
   return new Uint8Array(await image.getBuffer('image/png'));
@@ -842,6 +865,51 @@ describe('compressImageForModel — EXIF orientation', () => {
     expect(result.width).toBe(80);
     expect(result.height).toBe(120);
   });
+
+  const displayToStored: Record<number, (u: number, v: number) => readonly [number, number]> = {
+    1: (u, v) => [u, v],
+    2: (u, v) => [1 - u, v],
+    3: (u, v) => [1 - u, 1 - v],
+    4: (u, v) => [u, 1 - v],
+    5: (u, v) => [v, u],
+    6: (u, v) => [v, 1 - u],
+    7: (u, v) => [1 - v, 1 - u],
+    8: (u, v) => [1 - v, u],
+  };
+
+  it.each([1, 2, 3, 4, 5, 6, 7, 8])(
+    'bakes EXIF orientation %i into pixels and strips EXIF when re-encoding',
+    async (orientation) => {
+      const jpeg = withExifOrientation(await quadrantJpeg(120, 80), orientation);
+      const result = await compressImageForModel(jpeg, 'image/jpeg', { maxEdge: 60 });
+      expect(result.changed).toBe(true);
+      expect(Buffer.from(result.data).includes(Buffer.from('Exif\0\0', 'latin1'))).toBe(false);
+
+      const decoded = await Jimp.fromBuffer(Buffer.from(result.data));
+      const transposed = orientation >= 5;
+      expect(decoded.width).toBe(transposed ? 40 : 60);
+      expect(decoded.height).toBe(transposed ? 60 : 40);
+
+      const toStored = displayToStored[orientation]!;
+      const samples = [
+        [0.25, 0.25],
+        [0.75, 0.25],
+        [0.25, 0.75],
+        [0.75, 0.75],
+      ] as const;
+      for (const [u, v] of samples) {
+        const [su, sv] = toStored(u, v);
+        const expected = QUADRANT_COLORS[(sv >= 0.5 ? 2 : 0) + (su >= 0.5 ? 1 : 0)]!;
+        const offset =
+          (Math.floor(v * decoded.height) * decoded.width + Math.floor(u * decoded.width)) * 4;
+        for (let channel = 0; channel < 3; channel++) {
+          expect(
+            Math.abs(decoded.bitmap.data[offset + channel]! - expected[channel]!),
+          ).toBeLessThan(40);
+        }
+      }
+    },
+  );
 });
 
 describe('compressImageForModel — original dimensions metadata', () => {
