@@ -30,6 +30,7 @@ import { useSessionMentions, useSidebarTabs } from '@moonshot-ai/app-core/compos
 import { resolvedBindingKeys, shortcutTooltip } from '../composables/useShortcuts';
 import { canOpenDirectoryInNative, openDirectoryInNative } from '../lib/nativeOpenIn';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
+import { useWorkspaceViews } from '@moonshot-ai/app-client/composables';
 import { sessionViewsStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { track } from '@moonshot-ai/app-client/contracts';
 import type { SessionCreatedSource } from '../../shared/track-events';
@@ -101,7 +102,7 @@ const sessions = computed(() => sessionViews.sessionsForView);
 const pinnedSessions = computed(() => sessionViews.pinnedSessions);
 const pendingBySession = computed(() => sessionViews.pendingBySession);
 const unreadBySession = computed(() => sessionViews.unreadBySession);
-const activeWorkspaceId = computed(() => workspaces.activeWorkspaceId);
+const { activeWorkspaceId } = useWorkspaceViews();
 const activeId = computed(() => sessionStore.activeSessionId ?? '');
 const flatSessions = client.flatSessions;
 const doneSessions = client.doneSessions;

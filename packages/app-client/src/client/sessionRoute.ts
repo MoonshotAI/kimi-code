@@ -9,6 +9,7 @@ import {
 } from '@moonshot-ai/app-core/lib';
 import { v4 as randomUUID } from 'uuid';
 import { createRouter, createWebHistory, parseQuery, type RouteLocationNormalized, type Router } from 'vue-router';
+import { useWorkspaceViews } from '../composables/useWorkspaceViews';
 import { filesStore } from '../stores/files';
 import { hostsStore } from '../stores/hosts';
 import { promptStore } from '../stores/prompt';
@@ -26,7 +27,8 @@ interface DraftHistoryState {
 }
 
 function currentDraftState(): DraftHistoryState | undefined {
-  const workspaceId = workspacesStore().activeWorkspaceId;
+  const { activeWorkspaceId } = useWorkspaceViews();
+  const workspaceId = activeWorkspaceId.value;
   return typeof workspaceId === 'string'
     ? { draftWorkspaceId: workspaceId, draftEntry: promptStore().draftEntry, draftKey: randomUUID() }
     : undefined;
@@ -177,7 +179,8 @@ export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDe
   function restoreDraft(): void {
     const { draftWorkspaceId, draftEntry } = landedDraftState();
     if (draftWorkspaceId === undefined) return;
-    if (draftWorkspaceId !== workspacesStore().activeWorkspaceId) {
+    const { activeWorkspaceId } = useWorkspaceViews();
+    if (draftWorkspaceId !== activeWorkspaceId.value) {
       const workspace = workspacesStore().mergedWorkspaces.find((candidate) => candidate.id === draftWorkspaceId);
       if (workspace === undefined || hostsStore().blocked(workspace.hostId)) return;
       workspacesStore().selectWorkspace(draftWorkspaceId);

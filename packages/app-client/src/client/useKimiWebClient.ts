@@ -551,7 +551,7 @@ const {
 } = useWorkspaceTrustActions(t);
 const { loadWorkspaces, observeUnseenWorkspaces } = useWorkspaceLoader();
 const { browseFs, getFsHome, mkdirFs } = useDeviceFs();
-const { visibleWorkspace } = useWorkspaceViews();
+const { activeWorkspaceId, visibleWorkspace } = useWorkspaceViews();
 observeSessionMoves();
 observeUnseenWorkspaces();
 const {
@@ -2401,7 +2401,7 @@ function resolveGateChatModel(
 function chatHostId(sessionId = rawState.activeSessionId): string | undefined {
   const session = rawState.sessions.find((row) => row.id === sessionId);
   const workspaces = workspacesStore();
-  const workspaceId = session === undefined ? workspaces.activeWorkspaceId : workspaces.workspaceIdForSession(session);
+  const workspaceId = session === undefined ? activeWorkspaceId.value : workspaces.workspaceIdForSession(session);
   return session?.hostId ?? (workspaceId === null ? undefined : workspaces.workspaceById.get(workspaceId)?.hostId);
 }
 
@@ -2773,7 +2773,6 @@ const changesByPath = computed<Record<string, string>>(() => {
 
 const workspacesView = computed<WorkspaceView[]>(() => workspacesStore().workspacesView);
 
-const activeWorkspaceId = computed<string | null>(() => workspacesStore().activeWorkspaceId);
 
 const SESSION_MENTION_SEARCH_PAGE_SIZE = 50;
 
@@ -2821,20 +2820,20 @@ async function searchSessionMentions(query: string, options: { signal: AbortSign
 
 const activeWorkspaceTrust = computed<boolean | undefined>(() => {
   const store = workspacesStore();
-  const id = store.activeWorkspaceId;
+  const id = activeWorkspaceId.value;
   if (!id || !Object.prototype.hasOwnProperty.call(store.trustByWorkspaceId, id)) return undefined;
   return store.trustByWorkspaceId[id];
 });
 
 const activeWorkspaceTrustError = computed(() => {
   const store = workspacesStore();
-  const id = store.activeWorkspaceId;
+  const id = activeWorkspaceId.value;
   return id === null ? undefined : store.trustErrorByWorkspaceId[id];
 });
 
 const activeWorkspaceTrustLoading = computed<boolean>(() => {
   const store = workspacesStore();
-  const id = store.activeWorkspaceId;
+  const id = activeWorkspaceId.value;
   return id !== null && store.trustLoadingByWorkspaceId[id] === true;
 });
 
@@ -3309,7 +3308,7 @@ watch(
 async function sendTowerPrompt(text: string, editText?: string): Promise<void> {
   const sid = rawState.activeSessionId;
   if (!sid) {
-    const wsId = workspacesStore().activeWorkspaceId;
+    const wsId = activeWorkspaceId.value;
     if (!wsId) return;
     await promptPipeline.startSessionAndSendPrompt(wsId, promptPipeline.createPromptEnvelope({ text }));
     return;

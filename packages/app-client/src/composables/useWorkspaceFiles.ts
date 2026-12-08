@@ -70,7 +70,7 @@ function workspaceMachineApi(workspaceId: string | null | undefined) {
 export function useWorkspaceFiles() {
   const store = filesStore();
   const { pushOperationFailure } = useWarningActions();
-  const { visibleWorkspace } = useWorkspaceViews();
+  const { activeWorkspaceId, visibleWorkspace } = useWorkspaceViews();
 
   async function loadGitStatus(sessionId: string, options?: ReadRequestOptions & { root?: string }): Promise<void> {
     if (options?.signal?.aborted) return;
@@ -187,7 +187,7 @@ export function useWorkspaceFiles() {
   }
 
   async function readHostFileContent(path: string) {
-    return workspaceMachineApi(workspacesStore().activeWorkspaceId).readHostFileContent(path);
+    return workspaceMachineApi(activeWorkspaceId.value).readHostFileContent(path);
   }
 
   async function probeWorkspacePath(path: string, kind: 'file' | 'folder'): Promise<boolean> {
@@ -195,7 +195,7 @@ export function useWorkspaceFiles() {
     if (!sid) {
       let abs = path;
       if (!isAbsoluteLocalPath(path)) {
-        const wid = workspacesStore().activeWorkspaceId;
+        const wid = activeWorkspaceId.value;
         const root = wid ? workspacesStore().mergedWorkspaces.find((w) => w.id === wid)?.root : undefined;
         if (!root) return true;
         abs = `${root.replace(/[\\/]+$/, '')}/${path}`;
@@ -302,7 +302,7 @@ export function useWorkspaceFiles() {
     const root = options?.root;
     const workspaceId =
       session === undefined
-        ? workspacesStore().activeWorkspaceId
+        ? activeWorkspaceId.value
         : workspacesStore().workspaceIdForSession(session);
     if (!(root ?? workspaceId)) return [];
     const roots = root === undefined ? (session === undefined ? [] : rootsUnlessInPrimary(session)) : [root];

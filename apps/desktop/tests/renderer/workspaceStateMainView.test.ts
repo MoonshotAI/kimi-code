@@ -9,6 +9,7 @@ import {
   setKimiClientDeps, initClientApi, resetClientApi, getClientApi,
 } from '@moonshot-ai/app-client/client';
 import { createFakeKimiWebApi, createWorkspaceRig } from '@moonshot-ai/app-client/testing';
+import { useWorkspaceViews } from '@moonshot-ai/app-client/composables';
 
 
 beforeEach(() => {
@@ -605,7 +606,8 @@ describe('back and forward between sessions', () => {
     await goBack();
 
     await vi.waitFor(() => expect(rawState.activeSessionId).toBeUndefined());
-    expect(workspacesStore().activeWorkspaceId).toBe('ws2');
+    const { activeWorkspaceId } = useWorkspaceViews();
+    expect(activeWorkspaceId.value).toBe('ws2');
     expect(promptStore().draftEntry).toBe('newChat');
   });
 });

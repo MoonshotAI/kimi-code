@@ -308,13 +308,13 @@ describe('workspace pinnedWorkspaceIds', () => {
 });
 
 describe('active workspace resolution', () => {
-  const { visibleWorkspace, isLocalWorkspace, activePanelRoots, activePanelRoot, defaultCreateHostId } = useWorkspaceViews();
+  const { activeWorkspaceId, visibleWorkspace, isLocalWorkspace, activePanelRoots, activePanelRoot, defaultCreateHostId } = useWorkspaceViews();
 
   it('keeps a valid stored selection', () => {
     const store = workspacesStore();
     store.workspaces = [makeWorkspace('a', '/a'), makeWorkspace('b', '/b')];
     store.storedActiveWorkspaceId = 'b';
-    expect(store.activeWorkspaceId).toBe('b');
+    expect(activeWorkspaceId.value).toBe('b');
     expect(visibleWorkspace.value?.root).toBe('/b');
   });
 
@@ -323,11 +323,11 @@ describe('active workspace resolution', () => {
     store.workspaces = [makeWorkspace('a', '/a'), makeWorkspace('b', '/b')];
     store.workspaceOrder = ['b', 'a'];
     store.storedActiveWorkspaceId = 'gone';
-    expect(store.activeWorkspaceId).toBe('b');
+    expect(activeWorkspaceId.value).toBe('b');
   });
 
   it('resolves to null when no workspace exists', () => {
-    expect(workspacesStore().activeWorkspaceId).toBeNull();
+    expect(activeWorkspaceId.value).toBeNull();
     expect(visibleWorkspace.value).toBeNull();
   });
 
@@ -469,21 +469,23 @@ describe('registry lifecycle', () => {
     expect(store.workspaces.map((w) => w.id)).toEqual(['b', 'c']);
   });
 
-  it('migrateActiveWorkspaceAfterRemoval falls back to the first visible workspace', () => {
+  it('moves the selection to the first visible workspace after a removal and persists it', () => {
     const store = workspacesStore();
+    const { firstAvailableWorkspaceId } = useWorkspaceViews();
     store.workspaces = [makeWorkspace('a', '/a'), makeWorkspace('b', '/b')];
     store.workspaceOrder = ['b', 'a'];
     store.storedActiveWorkspaceId = 'gone';
-    store.migrateActiveWorkspaceAfterRemoval();
+    store.setStoredActiveWorkspaceId(firstAvailableWorkspaceId());
     expect(store.storedActiveWorkspaceId).toBe('b');
     expect(loadActiveWorkspace()).toBe('b');
   });
 
-  it('migrateActiveWorkspaceAfterRemoval clears storage when nothing remains', () => {
+  it('clears the persisted selection after a removal when nothing remains', () => {
     const store = workspacesStore();
+    const { firstAvailableWorkspaceId } = useWorkspaceViews();
     memStorage.set(STORAGE_KEYS.activeWorkspace, 'gone');
     store.storedActiveWorkspaceId = 'gone';
-    store.migrateActiveWorkspaceAfterRemoval();
+    store.setStoredActiveWorkspaceId(firstAvailableWorkspaceId());
     expect(store.storedActiveWorkspaceId).toBeNull();
     expect(loadActiveWorkspace()).toBeNull();
   });
@@ -1050,6 +1052,7 @@ describe('workspace navigation and lifecycle', () => {
     useWorkspaceNavigation(createWorkspaceNavigationStub(navigation));
   const { applyWorkspaceEvent, deleteWorkspace, handleUnavailableHosts, removeHostWorkspaces } =
     useWorkspaceLifecycle(createWorkspaceNavigationStub(navigation));
+  const { activeWorkspaceId } = useWorkspaceViews();
 
   beforeEach(() => {
     for (const mock of Object.values(apiMock)) mock.mockReset();
@@ -1252,13 +1255,13 @@ describe('workspace navigation and lifecycle', () => {
     store.setSessionCursor('wd_remote', 's_remote');
     store.setSessionHasMore('wd_remote', true);
     hostsStore().applySnapshot([{ id: 'devbox', host: 'dev.test', status: 'ready' }]);
-    expect(store.activeWorkspaceId).toBe('wd_remote');
+    expect(activeWorkspaceId.value).toBe('wd_remote');
 
     hostsStore().applySnapshot([]);
     expect(removeHostWorkspaces(['devbox'])).toEqual(['wd_remote']);
     expect(store.workspaces).toEqual([]);
     expect(store.storedActiveWorkspaceId).toBeNull();
-    expect(store.activeWorkspaceId).toBeNull();
+    expect(activeWorkspaceId.value).toBeNull();
     expect(store.trustByWorkspaceId.wd_remote).toBeUndefined();
     expect(store.trustErrorByWorkspaceId.wd_remote).toBeUndefined();
     expect(store.sessionsCursorByWorkspace.wd_remote).toBeUndefined();
@@ -1274,12 +1277,12 @@ describe('workspace navigation and lifecycle', () => {
     };
     store.trustLoadingByWorkspaceId = { wd_other: true };
     hostsStore().applySnapshot([{ id: 'otherbox', host: 'other.test', status: 'ready' }]);
-    expect(store.activeWorkspaceId).toBe('wd_local');
+    expect(activeWorkspaceId.value).toBe('wd_local');
 
     hostsStore().applySnapshot([]);
     expect(removeHostWorkspaces(['otherbox'])).toEqual(['wd_other']);
     expect(store.workspaces.map((w) => w.id)).toEqual(['wd_local']);
-    expect(store.activeWorkspaceId).toBe('wd_local');
+    expect(activeWorkspaceId.value).toBe('wd_local');
     expect(store.trustErrorByWorkspaceId.wd_other).toBeUndefined();
     expect(store.trustLoadingByWorkspaceId.wd_other).toBe(false);
     hostsStore().byId = {};
@@ -1775,7 +1778,8 @@ describe('saveWorkspace', () => {
     hostsStore().byId = {};
     workspacesStore().workspaces = [makeWorkspace('wm_gone', '/srv/app', { name: 'trainer', hostId: 'host-a1b2c3d4' })];
     const tr = (key: string, params?: Record<string, unknown>) => key === 'workspace.deletedHost' ? 'Removed host' : `${key}:${String(params?.device)}`;
-    expect(workspacesStore().removeWorkspaceMessage('wm_gone', tr)).toBe('workspace.removeWorkspaceConfirmHostOffline:Removed host');
+    const { removeWorkspaceMessage } = useWorkspaceViews();
+    expect(removeWorkspaceMessage('wm_gone', tr)).toBe('workspace.removeWorkspaceConfirmHostOffline:Removed host');
     hostsStore().loaded = false;
   });
 });
