@@ -22,6 +22,10 @@
       "types": "./src/client-configs/node/index.ts",
       "default": "./src/client-configs/node/index.ts"
     },
+    "./provider-models": {
+      "types": "./src/provider-models/common/index.ts",
+      "default": "./src/provider-models/common/index.ts"
+    },
     "./session-rating": {
       "types": "./src/session-rating/common/index.ts",
       "default": "./src/session-rating/common/index.ts"

@@ -1,0 +1,69 @@
+const BLOCKED_REQUEST_HEADERS = new Set([
+  'connection',
+  'content-length',
+  'cookie',
+  'host',
+  'keep-alive',
+  'origin',
+  'referer',
+  'te',
+  'trailer',
+  'transfer-encoding',
+  'upgrade',
+]);
+
+const HEADER_NAME_PATTERN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
+
+export const MODELS_CREDENTIAL_HEADERS = new Set([
+  'authorization',
+  'x-api-key',
+  'x-goog-api-key',
+  'api-key',
+]);
+
+export function buildModelsRequestHeaders(
+  type: string,
+  apiKey: string,
+): Record<string, string> {
+  const key = apiKey.trim();
+  if (type === 'anthropic') {
+    return {
+      ...(key === '' ? {} : { 'x-api-key': key }),
+      'anthropic-version': '2023-06-01',
+      'anthropic-dangerous-direct-browser-access': 'true',
+    };
+  }
+  if (type === 'google-genai') {
+    return key === '' ? {} : { 'x-goog-api-key': key };
+  }
+  return key === '' ? {} : { authorization: `Bearer ${key}` };
+}
+
+export function sanitizeModelsHeaders(
+  headers: Readonly<Record<string, string>> | undefined,
+): Record<string, string> {
+  if (headers === undefined) return {};
+  const out: Record<string, string> = {};
+  for (const [rawName, rawValue] of Object.entries(headers)) {
+    const name = rawName.trim().toLowerCase();
+    if (!HEADER_NAME_PATTERN.test(name)) continue;
+    if (
+      BLOCKED_REQUEST_HEADERS.has(name) ||
+      name.startsWith('sec-') ||
+      name.startsWith('proxy-')
+    ) {
+      continue;
+    }
+    if (/[\r\n\0]/.test(rawValue)) continue;
+    out[name] = rawValue.trim();
+  }
+  return out;
+}
+
+export function withoutCredentialHeaders(
+  headers: Readonly<Record<string, string>>,
+): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(headers).filter(([name]) => !MODELS_CREDENTIAL_HEADERS.has(name.toLowerCase())),
+  );
+}

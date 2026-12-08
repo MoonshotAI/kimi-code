@@ -5,6 +5,12 @@ import { buildRestUrl, buildWsUrl } from '../config';
 import { noopTracer } from '../../contracts';
 import type { ClientIdentity, CredentialStore, Tracer } from '../../contracts';
 import type { UiPreferenceOperation } from '@moonshot-ai/kimi-code-product/ui-preferences';
+import {
+  FETCH_MODELS_MAX_TIMEOUT_MS,
+  FETCH_MODELS_TIMEOUT_MS,
+  type FetchProviderModelsInput,
+  type FetchProviderModelsResult,
+} from '@moonshot-ai/kimi-code-product/provider-models';
 import type {
   AddProviderInput,
   AddProviderModelInput,
@@ -197,6 +203,7 @@ import type {
   WireFsEntry,
   WireFsHomeResult,
   WireFsMkdirResult,
+  WireFetchProviderModelsResult,
   WireImportCatalogProviderRequest,
   WireImportCatalogProviderResult,
   WireImportCustomRegistryRequest,
@@ -1971,6 +1978,27 @@ export class DaemonKimiWebApi implements KimiWebApi {
     };
   }
 
+  async fetchProviderModels(input: FetchProviderModelsInput): Promise<FetchProviderModelsResult> {
+    const timeoutMs = input.timeoutMs ?? FETCH_MODELS_TIMEOUT_MS;
+    const body: Record<string, unknown> = {
+      type: input.type,
+      base_url: input.baseUrl,
+    };
+    if (input.apiKey !== undefined && input.apiKey.trim() !== '') body.api_key = input.apiKey;
+    if (input.providerId !== undefined) body.provider_id = input.providerId;
+    if (input.headers !== undefined) body.headers = input.headers;
+    if (input.timeoutMs !== undefined) body.timeout_ms = input.timeoutMs;
+    const data = await this.http.post<WireFetchProviderModelsResult>(
+      '/providers:fetch_models',
+      body,
+      {
+        sensitive: true,
+        timeoutMs: Math.min(timeoutMs, FETCH_MODELS_MAX_TIMEOUT_MS) + 5_000,
+      },
+    );
+    return toFetchProviderModelsResult(data);
+  }
+
   async refreshProvider(id: string): Promise<ProviderRefreshResult> {
     const data = await this.http.post<WireProviderRefreshResult>(
       `/providers/${encodeURIComponent(id)}:refresh`,
@@ -2445,6 +2473,36 @@ function toProviderRefreshResult(data: WireProviderRefreshResult): ProviderRefre
     })),
     unchanged: data.unchanged,
     failed: data.failed,
+  };
+}
+
+const WIRE_FETCH_MODELS_ERROR_KINDS = {
+  auth: 'auth',
+  not_found: 'notFound',
+  network: 'network',
+  timeout: 'timeout',
+  parse: 'parse',
+  http: 'http',
+  too_large: 'tooLarge',
+} as const;
+
+function toFetchProviderModelsResult(
+  data: WireFetchProviderModelsResult,
+): FetchProviderModelsResult {
+  if (data.ok) {
+    return {
+      ok: true,
+      models: data.models.map((model) => ({
+        id: model.id,
+        ...(model.owned_by !== undefined ? { ownedBy: model.owned_by } : {}),
+      })),
+    };
+  }
+  return {
+    ok: false,
+    kind: WIRE_FETCH_MODELS_ERROR_KINDS[data.kind],
+    ...(data.status !== undefined ? { status: data.status } : {}),
+    ...(data.detail !== undefined ? { detail: data.detail } : {}),
   };
 }
 

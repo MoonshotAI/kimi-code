@@ -142,6 +142,7 @@ const ROUTES = {
   getCatalogProvider: 'local',
   importCatalogProvider: 'local',
   importCustomRegistry: 'local',
+  fetchProviderModels: 'local',
   uploadFile: 'custom',
   getFileUrl: 'file',
   getFileBlob: 'file',
