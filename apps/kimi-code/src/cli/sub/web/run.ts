@@ -14,7 +14,6 @@ import chalk from 'chalk';
 import { type Command, Option } from 'commander';
 
 import { drainStdio } from '#/cli/headless-exit';
-import { signalExitCode } from '#/cli/run-prompt';
 import { CLI_CLIENT_KIND, CLI_SHUTDOWN_TIMEOUT_MS, WEB_USER_AGENT_SUFFIX } from '#/constant/app';
 import { getNativeWebAssetsDir } from '#/native/web-assets';
 import { darkColors } from '#/tui/theme/colors';
@@ -49,6 +48,7 @@ import {
   DEFAULT_LAN_HOST,
   DEFAULT_SERVER_HOST,
   DEFAULT_SERVER_PORT,
+  onTerminationSignal,
   parseServerOptions,
   tryResolveServerToken,
   VALID_LOG_LEVELS,
@@ -391,14 +391,9 @@ async function runServerInProcess(
 
   running = await startServerInProcess(options);
 
-  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
-    process.on(signal, () => {
-      if (stopping) {
-        process.exit(signalExitCode(signal));
-      }
-      void shutdown(signal);
-    });
-  }
+  onTerminationSignal((signal) => {
+    void shutdown(signal);
+  });
 
   running.logger.info({ address: running.address }, 'server ready');
 

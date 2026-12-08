@@ -28,6 +28,7 @@ import {
   type AttachedDaemon,
   type DaemonExit,
 } from './ensure-daemon';
+import { onTerminationSignal } from './shared';
 
 export {
   acquireRemoteControlLock,
@@ -128,14 +129,7 @@ export async function attachBackgroundServer(
 
 export const DEFAULT_REMOTE_CONTROL_RUN_DEPS: Omit<RemoteControlRunDeps, 'attachServer'> = {
   startRemoteControl,
-  onTerminate: (listener) => {
-    process.once('SIGINT', listener);
-    process.once('SIGTERM', listener);
-    return () => {
-      process.off('SIGINT', listener);
-      process.off('SIGTERM', listener);
-    };
-  },
+  onTerminate: (listener) => onTerminationSignal(() => listener()),
   wait: async (ms, signal) => {
     try {
       await sleep(ms, undefined, { signal });

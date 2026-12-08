@@ -939,6 +939,43 @@ describe('shared parsers stay strict', () => {
   });
 });
 
+describe('termination signals', () => {
+  it.each([
+    { first: 'SIGTERM', second: 'SIGINT', code: 130 },
+    { first: 'SIGHUP', second: 'SIGTERM', code: 143 },
+    { first: 'SIGINT', second: 'SIGHUP', code: 129 },
+  ] as const)(
+    'shuts down on $first and exits $code at once on a $second during shutdown',
+    async ({ first, second, code }) => {
+      const { onTerminationSignal } = await import('#/cli/sub/web/shared');
+      const exit = vi.spyOn(process, 'exit').mockImplementation(() => undefined as never);
+      const listener = vi.fn();
+      const stop = onTerminationSignal(listener);
+      try {
+        process.emit(first);
+        expect(listener).toHaveBeenCalledExactlyOnceWith(first);
+        expect(exit).not.toHaveBeenCalled();
+
+        process.emit(second);
+        expect(exit).toHaveBeenCalledExactlyOnceWith(code);
+        expect(listener).toHaveBeenCalledOnce();
+      } finally {
+        stop();
+        exit.mockRestore();
+      }
+    },
+  );
+
+  it('stops listening once released', async () => {
+    const { onTerminationSignal } = await import('#/cli/sub/web/shared');
+    const before = process.listenerCount('SIGHUP');
+    const stop = onTerminationSignal(vi.fn());
+    expect(process.listenerCount('SIGHUP')).toBe(before + 1);
+    stop();
+    expect(process.listenerCount('SIGHUP')).toBe(before);
+  });
+});
+
 describe('server web asset directory resolution', () => {
   it('uses extracted SEA web assets when available', async () => {
     const { resolveServerWebAssetsDir } = await import('#/cli/sub/web/run');

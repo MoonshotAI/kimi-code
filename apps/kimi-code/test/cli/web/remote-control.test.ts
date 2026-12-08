@@ -11,6 +11,7 @@ import { DaemonBusyError, kimiArgv, type DaemonExit, type DaemonLease } from '#/
 import {
   attachBackgroundServer,
   DAEMON_BUSY_RETRY_MS,
+  DEFAULT_REMOTE_CONTROL_RUN_DEPS,
   formatRemoteControlOutput,
   formatRemoteControlStatus,
   relaunchKimi,
@@ -380,6 +381,26 @@ describe('runRemoteControl', () => {
 
     run.terminate();
     await running;
+  });
+});
+
+describe('Remote Control foreground termination', () => {
+  it('stops on SIGHUP and exits at once on a second signal while it is stopping', () => {
+    const exit = vi.spyOn(process, 'exit').mockImplementation(() => undefined as never);
+    const listener = vi.fn();
+    const stop = DEFAULT_REMOTE_CONTROL_RUN_DEPS.onTerminate(listener);
+    try {
+      process.emit('SIGHUP');
+      expect(listener).toHaveBeenCalledOnce();
+      expect(exit).not.toHaveBeenCalled();
+
+      process.emit('SIGINT');
+      expect(exit).toHaveBeenCalledExactlyOnceWith(130);
+      expect(listener).toHaveBeenCalledOnce();
+    } finally {
+      stop();
+      exit.mockRestore();
+    }
   });
 });
 

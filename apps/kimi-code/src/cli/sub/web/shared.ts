@@ -6,6 +6,8 @@ import type {
   ServerLogLevel,
 } from '@moonshot-ai/kap-server';
 
+import { signalExitCode } from '#/cli/run-prompt';
+
 export const LOCAL_SERVER_HOST = '127.0.0.1';
 export const DEFAULT_LAN_HOST = '0.0.0.0';
 export const DEFAULT_SERVER_HOST = LOCAL_SERVER_HOST;
@@ -141,4 +143,25 @@ export function tryResolveServerToken(homeDir: string): string | undefined {
 
 export function authHeaders(token: string): { Authorization: string } {
   return { Authorization: `Bearer ${token}` };
+}
+
+const TERMINATION_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
+
+export function onTerminationSignal(listener: (signal: NodeJS.Signals) => void): () => void {
+  let terminating = false;
+  const handlers = TERMINATION_SIGNALS.map((signal) => {
+    const handler = (): void => {
+      if (terminating) {
+        process.exit(signalExitCode(signal));
+      } else {
+        terminating = true;
+        listener(signal);
+      }
+    };
+    process.on(signal, handler);
+    return [signal, handler] as const;
+  });
+  return () => {
+    for (const [signal, handler] of handlers) process.off(signal, handler);
+  };
 }
