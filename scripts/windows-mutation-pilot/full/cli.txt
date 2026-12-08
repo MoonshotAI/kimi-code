@@ -1,0 +1,8 @@
+apps/kimi-code/src/migration/legacy-source.ts:25
+apps/kimi-code/src/tui/kimi-tui.ts:1534
+apps/kimi-code/src/tui/kimi-tui.ts:1566
+apps/kimi-code/src/tui/components/editor/custom-editor.ts:387
+apps/kimi-code/src/utils/shell-quote.ts:2
+apps/kimi-code/src/tui/commands/session.ts:88
+apps/kimi-code/src/tui/controllers/program-resume.ts:208
+apps/kimi-code/src/tui/controllers/clipboard-image-hint.ts:17

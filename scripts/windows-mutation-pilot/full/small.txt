@@ -1,0 +1,8 @@
+apps/vscode/src/migration/legacy-migration.manager.ts:677
+apps/vscode/src/managers/baseline.manager.ts:670
+packages/oauth/src/oauth-manager.ts:168
+packages/node-sdk/src/sdk-rpc-client-v2.ts:612
+packages/kap-server/src/services/worktrees/worktreeInventory.ts:100
+packages/kap-server/src/services/auth/tokenStore.ts:33
+packages/kap-server/src/services/auth/privateFiles.ts:57
+packages/migration-legacy/src/marker.ts:128

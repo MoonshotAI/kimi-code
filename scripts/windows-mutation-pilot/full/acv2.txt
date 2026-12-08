@@ -1,0 +1,11 @@
+packages/agent-core-v2/src/os/backends/node-local/tools/fdLocator.ts:94
+packages/agent-core-v2/src/os/backends/node-local/tools/fdLocator.ts:227
+packages/agent-core-v2/src/os/backends/node-local/tools/rgLocator.ts:79
+packages/agent-core-v2/src/os/backends/node-local/tools/rgLocator.ts:308
+packages/agent-core-v2/src/os/backends/node-local/tools/rgLocator.ts:330
+packages/agent-core-v2/src/environment/shareBinRg.ts:35
+packages/agent-core-v2/src/remote/client/sshAskpass.ts:83
+packages/agent-core-v2/src/features/cron/cronService.ts:333
+packages/agent-core-v2/src/remote/server/environment.ts:17
+packages/agent-core-v2/src/_base/log/fileLog.ts:28
+packages/agent-core-v2/src/app/flag/flagService.ts:95

@@ -1,0 +1,17 @@
+apps/desktop/src/main/system/prevent-lid-sleep.ts:309
+apps/desktop/src/main/system/prevent-lid-sleep.ts:316
+apps/desktop/src/main/system/prevent-lid-sleep.ts:331
+apps/desktop/src/main/system/prevent-lid-sleep.ts:341
+apps/desktop/src/main/system/prevent-lid-sleep.ts:346
+apps/desktop/src/main/system/prevent-lid-sleep.ts:361
+apps/desktop/src/main/system/prevent-lid-sleep.ts:374
+apps/desktop/src/main/system/prevent-lid-sleep.ts:378
+apps/desktop/src/main/system/prevent-lid-sleep.ts:404
+apps/desktop/src/main/system/shell-env.ts:180
+apps/desktop/src/main/server/windows-bash-runtime.ts:178
+apps/desktop/src/main/screenshot/screenshot-diagnostics.ts:66
+apps/desktop/src/main/screenshot/screenshot-diagnostics.ts:68
+apps/desktop/src/main/screenshot/screenshot-diagnostics.ts:102
+apps/desktop/src/main/screenshot/screenshot-native.ts:59
+apps/desktop/src/main/screenshot/screenshot-windows.ts:31
+apps/desktop/src/main/screenshot/screenshot-windows.ts:78

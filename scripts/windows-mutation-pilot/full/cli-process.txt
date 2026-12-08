@@ -1,0 +1,7 @@
+apps/kimi-code/src/cli/run-shell.ts:193
+apps/kimi-code/src/cli/update/native-swap.ts:65
+apps/kimi-code/src/utils/clipboard/clipboard-text.ts:86
+apps/kimi-code/src/utils/process/fd-detect.ts:84
+apps/kimi-code/src/utils/open-url.ts:9
+apps/kimi-code/src/tui/utils/status-line-command.ts:33
+apps/kimi-code/src/tui/config.ts:42

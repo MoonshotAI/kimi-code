@@ -83,7 +83,7 @@ function unquote(quoted) {
   return Buffer.from(bytes).toString('utf8');
 }
 
-export function mutationTargets(changes, exists = path => existsSync(join(root, path)), read = path => readFileSync(join(root, path), 'utf8')) {
+export function mutationTargets(changes, exists = path => existsSync(join(root, path)), read = path => readFileSync(join(root, path), 'utf8'), { allowProcessControl = false } = {}) {
   const packages = new Map();
   const skipped = [];
   for (const [file, ranges] of changes) {
@@ -97,7 +97,7 @@ export function mutationTargets(changes, exists = path => existsSync(join(root, 
       skipped.push({ subject: file, reason: `${packageDir} has no Vitest config, so nothing runs its tests under Stryker` });
       continue;
     }
-    if (PROCESS_CONTROL.test(read(file))) {
+    if (!allowProcessControl && PROCESS_CONTROL.test(read(file))) {
       skipped.push({ subject: file, reason: PROCESS_CONTROL_REASON });
       continue;
     }
@@ -336,6 +336,7 @@ async function main() {
       'budget-minutes': { type: 'string' },
       ranges: { type: 'string' },
       here: { type: 'boolean', default: false },
+      'allow-process-control': { type: 'boolean', default: false },
     },
   });
   const budgetMinutes = values['budget-minutes'] === undefined ? undefined : Number(values['budget-minutes']);
@@ -350,7 +351,7 @@ async function main() {
       '--src-prefix=a/', '--dst-prefix=b/', '--diff-filter=ACMR', base, 'HEAD',
     ]))
     : listedRanges(readFileSync(values.ranges, 'utf8'));
-  const { packages, skipped } = mutationTargets(changes);
+  const { packages, skipped } = mutationTargets(changes, undefined, undefined, { allowProcessControl: values['allow-process-control'] });
   for (const [packageDir, target] of packages) process.stdout.write(`${packageDir}: ${target.mutate.join(' ')}\n`);
   if (values['dry-run']) return 0;
   rmSync(reportsDir, { recursive: true, force: true });

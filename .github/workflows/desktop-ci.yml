@@ -72,7 +72,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [narrow, wide]
+        group: [acv2, acv2-process, cli, cli-process, desktop, desktop-process, small]
     steps:
       - uses: actions/checkout@v6
 
@@ -84,8 +84,10 @@ jobs:
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter kimi-code-app run build:native:screenshot
+      - run: pnpm --filter kimi-code-app exec electron tests/main/fixtures/screenshot-windows-native.cjs
       - run: node scripts/windows-mutation-pilot/use-forks.mjs
-      - run: node scripts/mutation-diff.mjs --here --ranges scripts/windows-mutation-pilot/${{ matrix.group }}.txt --budget-minutes 210
+      - run: node scripts/mutation-diff.mjs --here --allow-process-control --ranges scripts/windows-mutation-pilot/full/${{ matrix.group }}.txt --budget-minutes 210
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
