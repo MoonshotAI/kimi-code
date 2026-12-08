@@ -69,6 +69,30 @@ function contentOf(chunks: readonly ChatCompletionChunk[]): string {
 }
 
 describe('replies', () => {
+  it('records when each complete request starts being handled', async () => {
+    const model = fakeModel();
+    model.script(say('first'), say('second'));
+    const messages: ChatCompletionMessageParam[] = [];
+    const before = performance.now();
+    for (const prompt of ['first', 'second']) {
+      messages.push({ role: 'user', content: prompt });
+      const response = await model.fetch('http://testkit.invalid/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ model: 'testkit-model', messages, tools: TOOLS }),
+      });
+      await response.text();
+      messages.push({ role: 'assistant', content: prompt });
+    }
+    const after = performance.now();
+    const first = model.request(0);
+    const second = model.request(1);
+    expect(first.receivedAt).toBeGreaterThanOrEqual(before);
+    expect(second.receivedAt).toBeGreaterThanOrEqual(first.receivedAt);
+    expect(after).toBeGreaterThanOrEqual(second.receivedAt);
+    model.verify();
+  });
+
   it('streams text chunks with a stop finish reason and usage', async () => {
     const model = fakeModel();
     model.script(withUsage({ input: 7, output: 3, cacheRead: 5 }, say(['Hel', 'lo'])));

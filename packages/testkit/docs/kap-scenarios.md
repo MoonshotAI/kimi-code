@@ -83,6 +83,18 @@ REST 响应和 WebSocket 帧可能以任意顺序到达：服务端把订阅帧�
 
 `waitIdle` 会核对会话活动、prompt 队列和待答交互。如果仍有待答交互，默认会抛出带有交互类型和 ID 的错误。若一个用例可能连续触发多次审批，可调用 `kap.waitIdle(session.id, { onInteraction })`，在回调中逐个核对并答复。回合空闲后，还可以从 `last_turn_outcome` 区分成功、失败和中断。[批准与拒绝的完整用例](../../../tests/scenarios/conversation.test.ts#L55)
 
+## 构造长会话
+
+`runTurns(kap, model, { sessionId, from, to, turn? })` 在 `startKap` 或 `KapProcess` 的会话上一轮接一轮地跑回合，轮次从 `from` 到 `to`，两端都算。默认每轮让模型读一遍工作区里的 `LONG_SESSION_NOTES`（先用 `longSessionNotes()` 写入），再说出下一轮的编号；传 `turn` 可以换成别的提示词和步骤。每轮返回 `requestMs`（发起回合到假模型收到第一个完整请求）、`turnMs`（发起回合到会话空闲）和这一轮的主通道请求数。一轮的请求数和脚本步数对不上，或者有请求没有正常结束，报错会带上轮次。[三轮的场景测试](../../../tests/scenarios/long-session.test.ts)
+
+```ts
+await writeFile(join(kap.home.workspace, LONG_SESSION_NOTES), longSessionNotes());
+const { id } = await kap.createSession();
+const timings = await runTurns(kap, model, { sessionId: id, from: 1, to: 120 });
+```
+
+会话够长时引擎会自动压缩，请求随之变小；要比较不同长度的会话，先用 `fakeModelConfig(model, { maxContextSize: 8_000_000 })` 把上下文窗口调大。报告耗时时一并写明轮数和会话大小（主 agent 的 `wire.jsonl` 行数和字节数），不同规模的耗时不直接比较。墙钟比值的告警只在夜跑里执行，见[性能套件](../../../tests/scenarios/perf/README.md)。
+
 ## 重启、清理与失败诊断
 
 - **测试重启时**，`await kap.restart()` 会关闭当前 WebSocket 和服务，再用同一份 home 和 token 启动。重启后重新读取 `kap.turns(session.id)` 可以检验历史是否恢复。要继续观察实时事件，重新 `connect()` 并订阅。用例使用进程级 `HOME`，同一 worker 内的 KAP 场景应顺序运行。[重启后继续会话](../../../tests/scenarios/conversation.test.ts#L203)

@@ -197,7 +197,7 @@ const request = await model.hold('slow').reached();
 model.hold('slow').release();
 ```
 
-A hold can also `fail(status)` before the headers or `cut()` the connection. `model.releaseHeld()` releases every hold a request is waiting at, and leaves holds that no request has reached yet. After parsing and routing, `model.requests(lane?)` and `model.request(index)` expose the raw body, parsed body, headers, metadata, state (`pending`, `streaming`, `held`, `finished`, `aborted`, `cut`, `failed`) and a normalized `view` of system text, tools and messages. Earlier failures such as invalid JSON or a wrong API key appear in `model.problems()`. Helpers include `firstUserText`, `userTextsSinceReply`, `remindersSinceReply` and `texts(role)`. `model.waitForRequest(index | predicate)` waits for a matching record.
+A hold can also `fail(status)` before the headers or `cut()` the connection. `model.releaseHeld()` releases every hold a request is waiting at, and leaves holds that no request has reached yet. After parsing and routing, `model.requests(lane?)` and `model.request(index)` expose the raw body, parsed body, headers, metadata, state (`pending`, `streaming`, `held`, `finished`, `aborted`, `cut`, `failed`) and a normalized `view` of system text, tools and messages. Earlier failures such as invalid JSON or a wrong API key appear in `model.problems()`. Helpers include `firstUserText`, `userTextsSinceReply`, `remindersSinceReply` and `texts(role)`. `model.waitForRequest(index | predicate)` waits for a matching record. Each record's `receivedAt` is the test process's `performance.now()` when the fake model started handling the complete request: subtract a start taken in the same process to time how long a request took to reach the model.
 
 For OpenAI chat completions, `request.texts('system')` returns the individual system and developer messages in request order, including empty entries. Use `request.view.system` for the combined prompt across providers.
 
@@ -269,6 +269,8 @@ For OpenAI chat completions, `request.texts('system')` returns the individual sy
 `socket.subscribe(sessionId, { agentIds })` waits for each agent's initial snapshot. Repeating a subscription reuses snapshots on that connection. A `turns.failed` snapshot raises a `KapCommandError` carrying the server’s code, message, session and agent. Set `waitForSnapshot: false` to wait for the command acknowledgement alone.
 
 `socket.turns(sessionId)` rebuilds turns from the live frames. After `turn.ended` has arrived it equals `kap.turns(sessionId)`, which is how a test checks that streaming and persistence agree.
+
+`runTurns(kap, model, { sessionId, from, to, turn? })` runs numbered turns one after another on a session of `startKap` or `KapProcess` and returns, for each turn, how long the first model request took to arrive, how long the turn took to go idle, and how many main requests it made. By default each turn reads `LONG_SESSION_NOTES`, which `longSessionNotes()` writes, and answers with the next turn's number; see [building a long session](docs/kap-scenarios.md#构造长会话).
 
 ## Engine behaviors worth knowing
 
