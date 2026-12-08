@@ -120,7 +120,13 @@ describe('handleSecondaryModelCommand', () => {
     await pick(host, 'k2');
 
     expect(host.harness.setConfig).toHaveBeenCalledWith({
-      secondaryModel: { models: { k2: '' } },
+      secondaryModel: {
+        defaultModel: null,
+        model: null,
+        followMain: null,
+        providers: null,
+        models: { k2: '' },
+      },
     });
     expect(host.showStatus.mock.calls[0]![0]).toBe(
       'Subagents now run only on k2. Run /secondary-model follow to reset.',

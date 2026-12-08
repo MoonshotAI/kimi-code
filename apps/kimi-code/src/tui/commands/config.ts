@@ -769,10 +769,10 @@ async function performSecondaryModelSave(host: SlashCommandHost, alias: string):
     replacedPool = currentSecondarySelection(secondary).isPool;
     await host.harness.setConfig({
       secondaryModel: {
-        ...(secondary?.defaultModel !== undefined ? { defaultModel: null } : {}),
-        ...(secondary?.model !== undefined ? { model: null } : {}),
-        ...(secondary?.followMain !== undefined ? { followMain: null } : {}),
-        ...(secondary?.providers !== undefined ? { providers: null } : {}),
+        defaultModel: null,
+        model: null,
+        followMain: null,
+        providers: null,
         models,
       },
     });
