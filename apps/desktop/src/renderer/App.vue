@@ -269,6 +269,8 @@ const {
   loadMoreFlatSessions,
   createWorkspace,
   saveWorkspace,
+  openNewSessionDraft,
+  openMostRecentWorkspaceByRoot,
   getUsage,
 } = client;
 watchStartupMilestones(initialized, bootStage);
@@ -2441,7 +2443,7 @@ async function openWorkspaceByRoot(root: string, newChat = false): Promise<void>
     handleCloseAddWorkspace();
     await nextTick();
   }
-  const existing = workspaces.openMostRecentWorkspaceByRoot(root, newChat);
+  const existing = openMostRecentWorkspaceByRoot(root, newChat);
   if (existing) {
     if (newChat) focusComposerAfterDraft();
     return;
@@ -2483,7 +2485,7 @@ function setFontScaleFromSettings(
 }
 
 function handleCreateSession(): void {
-  if (workspaces.openNewSessionDraft()) focusComposerAfterDraft();
+  if (openNewSessionDraft()) focusComposerAfterDraft();
 }
 
 function handleCreateSessionInWorkspace(workspaceId: string): void {

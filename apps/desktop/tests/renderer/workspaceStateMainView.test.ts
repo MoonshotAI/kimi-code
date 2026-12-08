@@ -540,7 +540,7 @@ describe('back and forward between sessions', () => {
     ['a newer step', async () => goForward(), 's2'],
     ['opening another session', async (ws: ReturnType<typeof createState>['ws']) => ws.selectSession('s2'), 's2'],
     ['selecting the session on screen', async (ws: ReturnType<typeof createState>['ws']) => ws.selectSession('s1'), 's1'],
-    ['opening the project of the session on screen', async () => workspacesStore().openWorkspace('ws1'), 's1'],
+    ['opening the project of the session on screen', async (ws: ReturnType<typeof createState>['ws']) => ws.openWorkspace('ws1'), 's1'],
   ])('drops a step that is still loading its session when %s takes over', async (_name, takeOver, landed) => {
     const { rawState, url, ws } = await createBoundState({
       initialPath: '/sessions/s1',
@@ -612,13 +612,13 @@ describe('back and forward between sessions', () => {
 
 describe('leaving the current session', () => {
   it.each([
-    ['its project is deleted elsewhere', () => workspacesStore().applyWorkspaceEvent({ type: 'workspaceDeleted', workspaceId: 'ws1', root: '/repo/ws1' }), 0],
+    ['its project is deleted elsewhere', async (ws: ReturnType<typeof createState>['ws']) => ws.applyWorkspaceEvent({ type: 'workspaceDeleted', workspaceId: 'ws1', root: '/repo/ws1' }), 0],
     ['it is gone and no other session is left', async (ws: ReturnType<typeof createState>['ws']) => {
       sessionsStore().setSessions([]);
       await ws.leaveSession();
     }, 0],
-    ['a project without sessions is opened', () => workspacesStore().openWorkspace('ws2'), 1],
-    ['a new chat is opened', () => workspacesStore().openNewSessionDraft(), 1],
+    ['a project without sessions is opened', async (ws: ReturnType<typeof createState>['ws']) => ws.openWorkspace('ws2'), 1],
+    ['a new chat is opened', async (ws: ReturnType<typeof createState>['ws']) => { ws.openNewSessionDraft(); }, 1],
   ])('when %s, it ends the session load, closes its file diff and shows the draft', async (_name, leave, added) => {
     useWorkspaces('ws1', 'ws2');
     const { rawState, url, ws } = createState({

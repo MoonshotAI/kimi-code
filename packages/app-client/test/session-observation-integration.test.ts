@@ -1146,6 +1146,53 @@ it('refreshes skills once when a workspace event precedes a local primary respon
   expect(h.api.listSkills).toHaveBeenCalledTimes(1);
 });
 
+it('leaves the open chat when another client removes its project', async () => {
+  const h = await setup();
+  const { workspacesStore } = await import('../src/stores/workspaces');
+  workspacesStore().workspaces = [
+    ...workspacesStore().workspaces,
+    { id: 'ws2', root: '/other', name: 'other', sessionCount: 1 },
+  ];
+  await h.client.selectSession('a');
+  await vi.waitFor(() => expect(h.client.sessionLoading.value).toBe(false));
+  h.filesStore().selectedDiffPath = 'a.ts';
+
+  h.event('', { type: 'workspaceDeleted', workspaceId: 'ws1', root: '/workspace' });
+
+  expect(h.sessionsStore().activeSessionId).toBeUndefined();
+  expect(h.client.sessionLoading.value).toBe(false);
+  expect(h.filesStore().selectedDiffPath).toBeNull();
+  expect(workspacesStore().storedActiveWorkspaceId).toBe('ws2');
+  expect(workspacesStore().workspaces.map((workspace) => workspace.id)).toEqual(['ws2']);
+});
+
+it('drops the projects of a removed host and moves off its draft', async () => {
+  const h = await setup();
+  const store = await addRemoteWorkspace();
+  const { hostsStore } = await import('../src/stores/hosts');
+  expect(h.client.openWorkspaceDraft('remote-ws')).toBe(true);
+  expect(store.storedActiveWorkspaceId).toBe('remote-ws');
+
+  hostsStore().applySnapshot([]);
+
+  expect(store.workspaces.map((workspace) => workspace.id)).toEqual(['ws1']);
+  expect(store.storedActiveWorkspaceId).toBe('ws1');
+});
+
+it('opens new chat drafts and existing projects through the client', async () => {
+  const h = await setup();
+  await h.client.selectSession('a');
+  await vi.waitFor(() => expect(h.client.sessionLoading.value).toBe(false));
+
+  expect(h.client.openNewSessionDraft()).toBe(true);
+  expect(h.sessionsStore().activeSessionId).toBeUndefined();
+
+  expect(h.client.openMostRecentWorkspaceByRoot('/workspace')?.id).toBe('ws1');
+  await vi.waitFor(() => expect(h.sessionsStore().activeSessionId).toBe('a'));
+  expect(h.client.mainView.value).toBe('chat');
+  expect(h.client.openMostRecentWorkspaceByRoot('/missing')).toBeUndefined();
+});
+
 it('reloads stale workspace and session skills when revisiting a background workspace', async () => {
   const h = await setup();
   const { workspacesStore } = await import('../src/stores/workspaces');

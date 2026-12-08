@@ -19,6 +19,8 @@ import type {
 import type { UseSideChat } from '../client/useSideChat';
 import { useGoalActions } from '../composables/useGoalActions';
 import { useWarningActions } from '../composables/useWarningActions';
+import { useWorkspaceLifecycle } from '../composables/useWorkspaceLifecycle';
+import { useWorkspaceNavigation, type WorkspaceNavigation } from '../composables/useWorkspaceNavigation';
 import { authStore } from '../stores/auth';
 import { modeStore } from '../stores/mode';
 import { permissionsStore } from '../stores/permissions';
@@ -26,7 +28,7 @@ import { promptStore } from '../stores/prompt';
 import { sessionListStore } from '../stores/sessionList';
 import { sessionsStore } from '../stores/sessions';
 import { warningsStore } from '../stores/warnings';
-import { setWorkspacesHooks, workspacesStore } from '../stores/workspaces';
+import { workspacesStore } from '../stores/workspaces';
 
 export interface WorkspaceRigDeps {
   sideChat: UseSideChat;
@@ -115,11 +117,13 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
     unpinSessions: deps.unpinSessions,
     sessionSelection,
   });
-  setWorkspacesHooks({
+  const navigation: WorkspaceNavigation = {
     selectSession: (sid, opts) => sessionSelection.selectSession(sid, opts),
     openDraft: sessionRoute.openDraft,
     leaveToDraft: sessionRoute.leaveToDraft,
-  });
+  };
+  const { openWorkspace, openWorkspaceDraft, openNewSessionDraft } = useWorkspaceNavigation(navigation);
+  const { applyWorkspaceEvent } = useWorkspaceLifecycle(navigation);
   configureWorkspaceHooks(deps.persistSessionProfile);
   const { createGoalObjective, createGoal, controlGoal, editGoalObjective } = useGoalActions({ t, promptPipeline });
   const { refreshSessionWarnings } = useWarningActions();
@@ -162,6 +166,10 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
     openDraft: sessionRoute.openDraft,
     leaveToDraft: sessionRoute.leaveToDraft,
     leaveSession: sessionRoute.leaveSession,
+    openWorkspace,
+    openWorkspaceDraft,
+    openNewSessionDraft,
+    applyWorkspaceEvent,
     openSessionAdmin: sessionRoute.openSessionAdmin,
     closeSessionAdmin: sessionRoute.closeSessionAdmin,
     fetchSessionIntoList: sessionSelection.fetchSessionIntoList,
