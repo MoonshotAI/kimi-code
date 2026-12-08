@@ -1,0 +1,330 @@
+// @vitest-environment jsdom
+import { createApp, h, nextTick, ref, type App } from 'vue';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
+import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
+
+type UploadResult = { fileId: string; name: string; mediaType: string } | null;
+
+const clientState = vi.hoisted(() => ({
+  activeSessionId: null as null | { value: string | null },
+  activity: null as null | { value: string },
+  working: null as null | { value: boolean },
+  uploadImage: vi.fn<
+    (file: Blob, name?: string, onProgress?: (loaded: number, total: number) => void, signal?: AbortSignal) => Promise<UploadResult>
+  >(),
+}));
+
+vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const vue = await import('vue');
+  clientState.activeSessionId = vue.ref<string | null>('sess-1');
+  clientState.activity = vue.ref('idle');
+  clientState.working = vue.ref(false);
+  return {
+    ...actual,
+    useKimiWebClient: () => ({
+      activeSessionId: clientState.activeSessionId!,
+      activeWorkspaceId: vue.ref('ws-1'),
+      visibleWorkspace: vue.ref(null),
+      activity: clientState.activity!,
+      working: clientState.working!,
+      activeSessionEnvironment: vue.ref('local'),
+      isStartingFirstPrompt: vue.ref(false),
+      queued: vue.ref([]),
+      searchFiles: vi.fn(async () => []),
+      sessionMentionCandidates: vue.ref([]),
+      searchSessionMentions: vi.fn(async () => []),
+      uploadImage: clientState.uploadImage,
+      status: vue.ref({}),
+      thinking: vue.ref('high'),
+      planMode: vue.ref(false),
+      planArmed: vue.ref(false),
+      swarmMode: vue.ref(false),
+      towerMode: vue.ref(false),
+      goalMode: vue.ref(false),
+      goal: vue.ref(null),
+      activationBadges: vue.ref([]),
+      models: vue.ref([]),
+      recentModelIds: vue.ref([]),
+      skills: vue.ref([]),
+      skillsLoaded: vue.ref(true),
+      chatGateVerdict: vue.ref(null),
+      experimentalFlags: vue.ref({}),
+      promptPrediction: vue.ref(null),
+      acceptPromptPrediction: vi.fn(() => null),
+      handlePromptPredictionInput: vi.fn(),
+      handlePromptPredictionSubmit: vi.fn(),
+      notify: vi.fn(),
+      toggleGoalMode: vi.fn(),
+      togglePlanMode: vi.fn(),
+      toggleSwarmMode: vi.fn(),
+      toggleTowerMode: vi.fn(),
+      setThinking: vi.fn(),
+      setPermission: vi.fn(),
+      selectModel: vi.fn(),
+    }),
+  };
+});
+
+import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createComposerSnapshot, textToDoc } from '@moonshot-ai/app-composer/model';
+import AppToasts from '../src/AppToasts.vue';
+
+let app: App | undefined;
+let host: HTMLDivElement;
+let storage: Map<string, string>;
+
+beforeAll(async () => {
+  await import('../src/composer/Composer.vue');
+  vi.resetModules();
+});
+
+beforeEach(() => {
+  storage = new Map<string, string>();
+  clientState.uploadImage.mockReset();
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => { storage.set(key, value); },
+    removeItem: (key: string) => { storage.delete(key); },
+    clear: () => storage.clear(),
+    key: (index: number) => [...storage.keys()][index] ?? null,
+    get length() { return storage.size; },
+  });
+  vi.stubGlobal('ResizeObserver', class {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+  });
+  URL.createObjectURL = vi.fn(() => 'blob:preview-mock');
+  URL.revokeObjectURL = vi.fn();
+  Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
+    configurable: true,
+    value: () => ({ font: '', measureText: (text: string) => ({ width: text.length * 8 }) }),
+  });
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: false,
+    media: query,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  host = document.createElement('div');
+  document.body.append(host);
+});
+
+afterEach(() => {
+  app?.unmount();
+  app = undefined;
+  host.remove();
+  
+  clientState.activity!.value = 'idle';
+  clientState.working!.value = false;
+  vi.resetModules();
+});
+
+async function mountComposer(locale: 'zh' | 'en' = 'zh') {
+  const { initClientApi } = await import('@moonshot-ai/app-client/client');
+  const { useAppDialogs } = await import('@moonshot-ai/app-client/composables');
+  initClientApi(createFakeKimiWebApi({
+    getFileBlob: async () => new Blob(['png-bytes'], { type: 'image/png' }),
+    getFileUrl: (fileId: string) => `/api/v1/files/${fileId}`,
+  }));
+  const [{ default: Composer }, { composerAttachmentStore }] = await Promise.all([
+    import('../src/composer/Composer.vue'),
+    import('@moonshot-ai/app-client/lib'),
+  ]);
+  let composerRef!: InstanceType<typeof Composer>;
+  const submits: Array<Record<string, unknown>> = [];
+  const steers: Array<Record<string, unknown>> = [];
+  const interruptArmed = ref(false);
+  app = createApp({
+    setup() {
+      useAppDialogs();
+      return () => h('div', [
+        h(Composer, {
+          ref: (value) => { composerRef = value as InstanceType<typeof Composer>; },
+          interruptArmed: interruptArmed.value,
+          onSubmit: (payload: Record<string, unknown>) => submits.push(payload),
+          onSteer: (payload: Record<string, unknown>) => steers.push(payload),
+        }),
+        h(AppToasts),
+      ]);
+    },
+  });
+  app.use(createKimiI18n({ locale }));
+  app.mount(host);
+  await nextTick();
+  return {
+    composer: () => composerRef,
+    setDraft: (value: string) => {
+      composerRef.loadForEdit(value, createComposerSnapshot(textToDoc(value), [], []));
+    },
+    addImage: (name = 'shot.png') => {
+      composerRef.addFiles([new File(['png-bytes'], name, { type: 'image/png' })]);
+    },
+    input: () => host.querySelector('.ProseMirror')!,
+    submits,
+    steers,
+    store: composerAttachmentStore,
+    toastTexts: () => Array.from(host.querySelectorAll('.ui-toast, .ui-toast-bar')).map((el) => el.textContent ?? ''),
+  };
+}
+
+function pressKey(el: Element, init: KeyboardEventInit): void {
+  el.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }));
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+describe('Composer attachment submit guard', () => {
+  it('keeps the draft and shows an uploading toast when Enter is pressed before the image upload finishes', async () => {
+    const pending = deferred<UploadResult>();
+    clientState.uploadImage.mockReturnValue(pending.promise);
+    const view = await mountComposer('zh');
+    view.setDraft('解释这张图');
+    view.addImage('diagram.png');
+    await nextTick();
+
+    expect(host.querySelector('.media-thumb.uploading')).not.toBeNull();
+    pressKey(view.input(), { key: 'Enter' });
+    await nextTick();
+
+    expect(view.submits).toHaveLength(0);
+    expect(view.input().textContent).toBe('解释这张图');
+    expect(view.toastTexts().join(' ')).toContain('附件正在上传，请稍候');
+
+    const sendButton = host.querySelector<HTMLButtonElement>('button.send')!;
+    expect(sendButton.disabled).toBe(false);
+    sendButton.click();
+    await nextTick();
+    expect(view.submits).toHaveLength(0);
+    expect(view.input().textContent).toBe('解释这张图');
+
+    pending.resolve({ fileId: 'f_diagram', name: 'diagram.png', mediaType: 'image/png' });
+    await vi.waitFor(() => expect(host.querySelector('.media-thumb.uploading')).toBeNull());
+
+    pressKey(view.input(), { key: 'Enter' });
+    await nextTick();
+
+    expect(view.submits).toHaveLength(1);
+    expect(view.submits[0]).toMatchObject({
+      text: '解释这张图',
+      attachments: [{ fileId: 'f_diagram', kind: 'image', name: 'diagram.png' }],
+    });
+  });
+
+  it('blocks steer and Cmd+Enter queue with feedback while an image is still uploading in a running session', async () => {
+    const pending = deferred<UploadResult>();
+    clientState.uploadImage.mockReturnValue(pending.promise);
+    const view = await mountComposer('zh');
+    clientState.activity!.value = 'running';
+    clientState.working!.value = true;
+    await nextTick();
+    view.setDraft('排队看这张图');
+    view.addImage('queued-shot.png');
+    await nextTick();
+
+    pressKey(view.input(), { key: 'Enter' });
+    await nextTick();
+    expect(view.steers).toHaveLength(0);
+    expect(view.submits).toHaveLength(0);
+    expect(view.toastTexts().join(' ')).toContain('附件正在上传，请稍候');
+
+    pressKey(view.input(), { key: 'Enter', metaKey: true });
+    await nextTick();
+    expect(view.steers).toHaveLength(0);
+    expect(view.submits).toHaveLength(0);
+    expect(view.input().textContent).toBe('排队看这张图');
+    await vi.waitFor(() => expect(view.toastTexts()).toHaveLength(1));
+
+    pending.resolve({ fileId: 'f_queued', name: 'queued-shot.png', mediaType: 'image/png' });
+    await vi.waitFor(() => expect(host.querySelector('.media-thumb.uploading')).toBeNull());
+
+    pressKey(view.input(), { key: 'Enter', metaKey: true });
+    await nextTick();
+    expect(view.submits).toHaveLength(1);
+    expect(view.submits[0]).toMatchObject({
+      text: '排队看这张图',
+      forceQueue: true,
+      attachments: [{ fileId: 'f_queued', kind: 'image' }],
+    });
+  });
+
+  it('marks an upload that settles without a fileId as failed and blocks Enter instead of sending text only', async () => {
+    clientState.uploadImage.mockResolvedValue({ fileId: '', name: 'blank.png', mediaType: 'image/png' });
+    const view = await mountComposer('zh');
+    view.setDraft('这张图里写了什么');
+    view.addImage('blank.png');
+    await vi.waitFor(() => expect(host.querySelector('.media-thumb.is-error')).not.toBeNull());
+    pressKey(view.input(), { key: 'Enter' });
+    await nextTick();
+
+    expect(view.submits).toHaveLength(0);
+    expect(view.input().textContent).toBe('这张图里写了什么');
+    expect(view.toastTexts().join(' ')).toContain('上传失败');
+  });
+
+  it('blocks Enter for a restored attachment entry missing fileId instead of silently stripping the image', async () => {
+    clientState.uploadImage.mockResolvedValue({ fileId: 'f_ok', name: 'unused.png', mediaType: 'image/png' });
+    const view = await mountComposer('zh');
+    const broken: AttachmentEntry = {
+      attId: 'img00001',
+      key: 'blob:img00001',
+      kind: 'image',
+      name: 'restored.png',
+      mediaOrdinal: 1,
+      refCount: 0,
+      uploading: false,
+    };
+    view.composer().loadForEdit(
+      '分析这张图',
+      createComposerSnapshot(textToDoc('分析这张图'), [broken], ['img00001']),
+    );
+    await nextTick();
+
+    pressKey(view.input(), { key: 'Enter' });
+    await nextTick();
+
+    expect(view.submits).toHaveLength(0);
+    expect(view.input().textContent).toBe('分析这张图');
+    expect(view.toastTexts().join(' ')).toContain('图片 1');
+    expect(view.toastTexts().join(' ')).toContain('上传失败');
+  });
+
+  it('blocks Enter for an active inventory attachment whose store entry disappeared', async () => {
+    const view = await mountComposer('en');
+    const broken: AttachmentEntry = {
+      attId: 'img00002',
+      key: 'blob:img00002',
+      kind: 'image',
+      name: 'gone.png',
+      mediaOrdinal: 1,
+      refCount: 0,
+      uploading: false,
+      fileId: 'f_gone',
+    };
+    view.composer().loadForEdit(
+      'Describe this image',
+      createComposerSnapshot(textToDoc('Describe this image'), [broken], ['img00002']),
+    );
+    await nextTick();
+    expect(view.store.entries('sess-1').map((entry) => entry.attId)).toEqual(['img00002']);
+    view.store.remove('sess-1', 'img00002');
+    expect(view.store.entries('sess-1')).toEqual([]);
+    await nextTick();
+
+    pressKey(view.input(), { key: 'Enter' });
+    await nextTick();
+
+    expect(view.submits).toHaveLength(0);
+    expect(view.toastTexts().join(' ')).toContain('no longer available');
+  });
+});

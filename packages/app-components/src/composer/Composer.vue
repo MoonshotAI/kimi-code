@@ -132,7 +132,7 @@ import {
   type SubmitDecision,
   type AttachmentInputSource,
 } from '@moonshot-ai/app-client/lib';
-import { getClientApi, sessionObservationOptions } from '@moonshot-ai/app-client/client';
+import { getClientApi, sessionObservationOptions, toast } from '@moonshot-ai/app-client/client';
 import { composerSessionScope } from '@moonshot-ai/app-core/lib';
 import {
   ContextRing,
@@ -1199,7 +1199,7 @@ function drivePillUpload(
   };
   void upload(file, name, onProgress, task.signal).then((result) => {
     if (!isCurrent()) return;
-    patchPillEntry(sid, attId, result ? { fileId: result.fileId, mediaType: result.mediaType, uploading: false, error: undefined, uploadProgress: undefined } : { uploading: false, error: 'upload-failed', uploadProgress: undefined });
+    patchPillEntry(sid, attId, result?.fileId ? { fileId: result.fileId, mediaType: result.mediaType, uploading: false, error: undefined, uploadProgress: undefined } : { uploading: false, error: 'upload-failed', uploadProgress: undefined });
     composerAttachmentStore.settleUpload(scope, attId, task.generation);
   }).catch(() => {
     if (!isCurrent()) return;
@@ -1717,10 +1717,38 @@ const pillGate = computed(() => {
   void text.value;
   return pillSubmitBlockers(
     activeAttachmentEntries.value,
-    editor?.getOrderedAttachmentIds() ?? [],
+    attachmentInventoryState.value.orderedIds,
     { sessionId: sessionId.value },
   );
 });
+
+const attachmentGateBlocked = computed(() =>
+  pillGate.value.uploading || pillGate.value.errored || pillGate.value.missing,
+);
+
+function notifyAttachmentSubmitBlocked(): void {
+  if (props.submitDisabled === true || props.sessionSubmitBlockedReason !== undefined) return;
+  if (text.value.trim() === '' && attachmentInventoryState.value.orderedIds.length === 0) return;
+  if (pillGate.value.uploading) {
+    toast({ mode: 'replace', variant: 'info', title: t('composer.submitWhileUploading'), duration: 3000 });
+    return;
+  }
+  if (!pillGate.value.errored && !pillGate.value.missing) return;
+  const failed = activeAttachmentEntries.value.find(
+    (entry) =>
+      entry.kind !== 'folder' &&
+      !entry.uploading &&
+      (entry.error !== undefined || !entry.fileId || (entry.sessionId !== undefined && entry.sessionId !== sessionId.value)),
+  );
+  toast({
+    mode: 'replace',
+    variant: 'warning',
+    title: failed === undefined
+      ? t('composer.submitAttachmentMissing')
+      : t('composer.submitAttachmentFailed', { name: referenceNameForAttachment(failed) }),
+    duration: 4000,
+  });
+}
 
 function submitAssembly(): { promptAttachments: PromptAttachment[]; fileAttIds: string[]; mediaAttIds: string[] } {
   const submit = buildSubmitPayload(
@@ -1808,7 +1836,7 @@ function currentSubmitDecision(): SubmitDecision {
   const assembly = submitAssembly();
   if (isSideChat.value) {
     if (!trimmed && assembly.promptAttachments.length === 0) return { kind: 'noop' };
-    if (pillGate.value.uploading || pillGate.value.errored || pillGate.value.missing) return { kind: 'noop' };
+    if (attachmentGateBlocked.value) return { kind: 'noop' };
     const rewritten = rewriteForSubmit(trimmed, assembly);
     const historyText = trimmed !== '' && removeAttachmentLinks(trimmed).trim() === '' ? '' : stripAttachmentLinks(rewritten);
     return { kind: 'submit', text: rewriteInlineLinksForSubmit(rewritten).trim(), restoreText: trimmed, editText: rewritten, attachments: assembly.promptAttachments, historyText };
@@ -1816,7 +1844,7 @@ function currentSubmitDecision(): SubmitDecision {
   return decideComposerSubmit({
     text: trimmed,
     rewritten: rewriteForSubmit(trimmed, assembly),
-    blocked: pillGate.value.uploading || pillGate.value.errored || pillGate.value.missing,
+    blocked: attachmentGateBlocked.value,
     assembly,
     ...submitCommandContext(),
   });
@@ -1836,11 +1864,11 @@ const canSend = computed(() => {
   }
   const trimmed = text.value.trim();
   const assembly = submitAssembly();
-  const blocked = pillGate.value.uploading || pillGate.value.errored || pillGate.value.missing;
-  if (isSideChat.value) return (trimmed !== '' || assembly.promptAttachments.length > 0) && !blocked;
+  if (attachmentGateBlocked.value && (trimmed !== '' || attachmentInventoryState.value.orderedIds.length > 0)) return true;
+  if (isSideChat.value) return trimmed !== '' || assembly.promptAttachments.length > 0;
   return decideSubmitKind({
     text: trimmed,
-    blocked,
+    blocked: false,
     assembly,
     ...submitCommandContext(),
   }).kind !== 'noop';
@@ -1903,6 +1931,7 @@ function handleRunningSend(delivery: 'steer' | 'queue'): void {
     decision.kind !== 'multi-skill-activation' &&
     !(decision.kind === 'prompt-command' && decision.target === 'main')
   ) {
+    if (decision.kind === 'noop') notifyAttachmentSubmitBlocked();
     return;
   }
   if (!passSubmitGate()) return;
@@ -1932,7 +1961,11 @@ function handleQueue(): void {
 
 function handleSubmit(): void {
   const decision = currentSubmitDecision();
-  if (decision.kind === 'noop' || isBlockedByProjectTrust(decision)) return;
+  if (decision.kind === 'noop') {
+    notifyAttachmentSubmitBlocked();
+    return;
+  }
+  if (isBlockedByProjectTrust(decision)) return;
   if (decision.kind === 'invalid-command') {
     client.notify({ severity: 'warning', title: t('composer.noArgCommand', { cmd: decision.cmd }) });
     return;
