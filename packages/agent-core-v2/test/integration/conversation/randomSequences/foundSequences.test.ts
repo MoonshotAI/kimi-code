@@ -266,6 +266,15 @@ const FOUND: readonly { readonly finding: string; readonly sequence: SavedSequen
       ],
     },
   },
+  {
+    finding: 'a fork taken while the first turn runs keeps the records written before that turn, so the fork still has the model and answers its next prompt',
+    sequence: {
+      config: { provider: 'kimi', images: false, thinking: false, smallWindow: false, toolLoading: false, hooks: true },
+      commands: [
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [['text+noNote']], thinking: false, answers: [] }, hold: { interruption: 'fork', step: 1, partial: false } } },
+      ],
+    },
+  },
 ];
 
 describe('sequences that nightly exploration found keep the prompt cache', () => {
