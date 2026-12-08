@@ -116,7 +116,7 @@ export const oauthManagedWorkspaceSchema = z.discriminatedUnion('kind', [
     kind: z.literal('business'),
     key: z.string().min(1),
     business_id: z.string().min(1),
-    name: z.string().min(1),
+    name: z.string(),
     status: z.string().min(1),
     current: z.boolean(),
     disabled: z.boolean(),

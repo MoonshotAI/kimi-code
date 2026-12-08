@@ -34,24 +34,34 @@
 
 | 目录 | 保障什么 |
 |---|---|
+| [`account/`](scenarios/account/README.md) | 用 Kimi 账号登录后用账号的模型聊天，重启、令牌过期、退出再登录之后对话接得上 |
 | [`agents/`](scenarios/agents/README.md) | 后台子 agent 并行、等审批、各自交回结果 |
 | [`approval/`](scenarios/approval/README.md) | 审批前看得到要做什么，批准、拒绝、停止的结果和用户选的一样，权限模式生效且保留 |
+| [`browser/`](scenarios/browser/README.md) | 用户接管后 agent 的下一步被拒绝，工作区外文件上传须经用户批准，拒绝时页面收不到文件 |
 | [`cache/`](scenarios/cache/README.md) | 用户操作之后，请求仍然延续 prompt 缓存前缀 |
+| [`changes/`](scenarios/changes/README.md) | 回复下的改动卡片和 Changes 视图列出的文件、每个文件的改动行和磁盘上一致，重启、撤销、提交之后跟着变 |
 | [`config/`](scenarios/config/README.md) | 用户配置在四个面上都生效，写错时不挡会话、看得到哪里错 |
 | [`conversation/`](scenarios/conversation/README.md) | 重启、压缩、撤销之后对话接得上，模型收到的上下文对 |
 | [`errors/`](scenarios/errors/README.md) | 模型服务出错时重试或明确失败，失败后能接着用 |
 | [`feedback/`](scenarios/feedback/README.md) | 反馈只在用户勾选时才带上这段对话 |
-| [`files/`](scenarios/files/README.md) | 读写文件的内容进了请求、落到了磁盘，卡片重启后还在 |
+| [`files/`](scenarios/files/README.md) | 读写文件的内容进了请求、落到了磁盘，卡片重启后还在；提到、附上、粘贴进提示的文件和图片，模型收到的就是用户选的那个 |
+| [`flags/`](scenarios/flags/README.md) | 用户启动 TUI 时给的参数在会话里真的生效 |
 | [`goal/`](scenarios/goal/README.md) | 目标一轮接一轮续跑到完成，暂停、恢复、取消的结果和界面一致 |
 | [`layout/`](scenarios/layout/README.md) | 窄窗口里内容不丢、不重复 |
 | [`model/`](scenarios/model/README.md) | 切换的模型和思考强度进了请求 |
+| [`plugins/`](scenarios/plugins/README.md) | 从插件市场装的插件，它的技能在之后的新会话里给到模型，关掉、卸载之后不再给 |
+| [`plan/`](scenarios/plan/README.md) | 批准、修改、拒绝计划和选方案的结果跟用户的选择一致，计划模式该关就关、该留就留 |
 | [`question/`](scenarios/question/README.md) | 模型提问时用户的回答原样交给模型 |
 | [`sessions/`](scenarios/sessions/README.md) | 对一个会话的操作不影响其他会话 |
+| [`shell-mode/`](scenarios/shell-mode/README.md) | TUI 里用 `!` 运行的命令在工作区里执行，命令和输出随下一条消息到达模型，重启后还在 |
 | [`shell/`](scenarios/shell/README.md) | 命令只跑一次、输出和退出码交给模型，后台命令跑完会报告 |
 | [`sidebar/`](scenarios/sidebar/README.md) | 侧栏整理换了 Web 地址也还在 |
+| [`terminal-panel/`](scenarios/terminal-panel/README.md) | Desktop 终端面板里的命令在工作区里跑，关掉还在跑程序的终端前先问，引用进消息的终端输出送到模型 |
 | [`terminal/`](scenarios/terminal/README.md) | TUI 退出后用户的终端正常 |
+| [`todos/`](scenarios/todos/README.md) | agent 记下的待办清单在各面上跟着更新，重启、撤销之后对得上，新会话里没有旧清单 |
 | [`turn/`](scenarios/turn/README.md) | 回合进行中的停止、排队、插话，以及产品自己开的回合 |
 | [`workspace/`](scenarios/workspace/README.md) | 信任文件夹之后才读它的项目指令 |
+| [`worktrees/`](scenarios/worktrees/README.md) | 删除 worktree 之前说清会丢多少未提交的文件，取消时一个不丢，删掉之后主检出和两个会话都还在 |
 
 `self-test/`（驱动自测）、`surfaces/`（各个面的驱动）、`support/` 是基建，不写 README，规则见 [`AGENTS.md`](AGENTS.md)。
 

@@ -4,10 +4,11 @@ import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
-import { commitsBetween, lastPassingRun } from './main-history.mjs';
+import { commitsBetween, recentRuns } from './main-history.mjs';
 
 const MOST_CASES = 15;
 const MOST_COMMITS = 20;
+const MOST_NIGHTS = 14;
 const LONGEST_NOTE = 120;
 const BEIJING_OFFSET = 8 * 60 * 60 * 1000;
 const TRIAGE_NAME = /^[\p{L}\p{N}_.-]+$/u;
@@ -23,9 +24,10 @@ const CONCLUSIONS = { failure: '失败', cancelled: '被取消', timed_out: '超
 const CASE_STATUSES = { failed: '', timedOut: '（超时）', interrupted: '（被中断）' };
 
 const VERDICTS = ['每次都复现', '时有时无', '复跑都通过', '没有复跑'];
-const PLATFORMS_NOT_ON_PUSH = [
-  ['Windows', /windows/i],
-  ['macOS', /macos/i],
+export const UNIT_JOB = 'Windows unit tests';
+const PARTS = [
+  { key: 'e2e', title: 'E2E', fullResults: '运行页的摘要里' },
+  { key: 'unit', title: 'Windows 单元测试', fullResults: '各片作业的日志里' },
 ];
 const PULL_REQUEST = /^(.*?)\s*\(#(\d+)\)$/;
 
@@ -108,17 +110,13 @@ function groupedCases(results) {
   const groups = new Map();
   const add = (place, line) => groups.set(place, [...(groups.get(place) ?? []), line]);
   for (const result of results) {
-    if (result.unreadable !== undefined) {
-      add('结果文件没读全，有些用例没有列出', `· ${shortened(result.unreadable)}`);
-      continue;
-    }
     for (const error of result.errors) add(placeOf(result, '用例以外的错误'), `· ${shortened(error)}`);
     for (const failure of result.failures) add(placeOf(result, failure.project), caseLine(failure, result.rerun));
   }
   return [...groups].toSorted(([left], [right]) => left.localeCompare(right));
 }
 
-function caseLines(groups) {
+function caseLines(groups, fullResults) {
   const lines = [];
   let listed = 0;
   let left = 0;
@@ -128,7 +126,7 @@ function caseLines(groups) {
     listed += Math.min(room, cases.length);
     left += Math.max(0, cases.length - room);
   }
-  if (left > 0) lines.push(`……另有 ${left} 条没列出，完整的结果在运行页的摘要里`);
+  if (left > 0) lines.push(`……另有 ${left} 条没列出，完整的结果在${fullResults}`);
   return lines;
 }
 
@@ -165,21 +163,27 @@ function runLink(base) {
   return `[${EVENTS[base.event] ?? base.event} · ${base.sha.slice(0, 9)}](${base.url})`;
 }
 
-function candidateSection(run, candidates) {
-  const title = '上次全绿以来的提交';
-  if (candidates.error !== undefined) return { elements: [heading(title), plain([`没能读到候选提交：${shortened(candidates.error)}`])] };
-  const { notOnPush, base } = candidates;
-  if (base === undefined) return { elements: [heading(title), plain([`main 上找不到更早的全绿${notOnPush.length > 0 ? '每晚运行' : '运行'}，列不出候选提交`])] };
-  if (candidates.status === 'identical') return { elements: [heading(title), lark(`上次全绿的${runLink(base)}测的就是这个提交，之后没有新提交。`)] };
-  if (candidates.status === 'behind' || candidates.status === 'diverged') return { elements: [heading(title), lark(`上次全绿的${runLink(base)}不在这个提交之前，列不出候选提交。`)] };
-  const lines = candidates.commits.slice(0, MOST_COMMITS).map(commitLine);
-  if (candidates.total > lines.length) lines.push(`……另有 ${candidates.total - lines.length} 个提交，完整的列表点「查看这些提交」`);
-  const platforms = notOnPush.join('、');
-  const since = `从上次全绿的${runLink(base)}算起${notOnPush.length > 0 ? `。有 ${platforms} 作业没通过，合并后运行不跑 ${platforms}，所以只看每晚运行` : ''}`;
-  return {
-    elements: [heading(`${title}（${candidates.total} 个）`), lark(since), plain(lines)],
-    compare: `${run.repository.html_url}/compare/${base.sha}...${run.head_sha}`,
-  };
+function candidateLines(run, { jobs, base, status, total, commits }, listed) {
+  const names = jobs.join('、');
+  if (base === undefined) return [plain([`${names}：最近 ${MOST_NIGHTS} 次每晚运行和上次全绿的合并后运行里都没有通过的记录，列不出候选提交`])];
+  if (status === 'identical') return [lark(`${names}：上次通过的${runLink(base)}测的就是这个提交，之后没有新提交。`)];
+  if (status === 'behind' || status === 'diverged') return [lark(`${names}：上次通过的${runLink(base)}不在这个提交之前，列不出候选提交。`)];
+  const fresh = commits.filter(({ sha }) => !listed.has(sha));
+  const shown = fresh.slice(0, Math.max(0, MOST_COMMITS - listed.size));
+  for (const { sha } of shown) listed.add(sha);
+  const repeated = commits.length - fresh.length;
+  const left = total - repeated - shown.length;
+  const lines = [...(repeated > 0 ? [`上面已列出的 ${repeated} 个不再重复`] : []), ...shown.map(commitLine), ...(left > 0 ? [`……另有 ${left} 个提交，完整的列表点「查看全部」`] : [])];
+  const since = lark(`${names}：从上次通过的${runLink(base)}算起 ${total} 个提交，[查看全部](${run.repository.html_url}/compare/${base.sha}...${run.head_sha})`);
+  return lines.length === 0 ? [since] : [since, plain(lines)];
+}
+
+function candidateSection(run, candidates, inPart) {
+  const title = heading('上次通过以来的提交');
+  if (candidates.error !== undefined) return [title, plain([`没能读到候选提交：${shortened(candidates.error)}`])];
+  const groups = candidates.groups.map(group => ({ ...group, jobs: group.jobs.filter(inPart) })).filter(group => group.jobs.length > 0);
+  const listed = new Set();
+  return groups.length === 0 ? [] : [title, ...groups.flatMap(group => candidateLines(run, group, listed))];
 }
 
 export function triageUser(value) {
@@ -192,42 +196,67 @@ function triageRequest(user, url) {
     tag: 'div',
     text: {
       tag: 'lark_md',
-      content: `@${triageUser(user)} 看到这条消息后，请立刻打开这次 E2E 运行 [${url}](${url})，分析报错的根因是哪个 PR 引入的，然后 @ 提这个 PR 的人，让对方去修。`,
+      content: `@${triageUser(user)} 看到这条消息后，请立刻打开这次运行 [${url}](${url})，分析报错的根因是哪个 PR 引入的，然后 @ 提这个 PR 的人，让对方去修。`,
     },
   };
 }
 
-function somethingFailed(jobs, results) {
-  return jobReport(jobs).broken.length > 0 || groupedCases(results).length > 0;
+function partOf(name) {
+  return name.startsWith(`${UNIT_JOB} / `) ? 'unit' : 'e2e';
 }
 
-export function failureCard({ run, jobs, results, triage, rehearsal = false, candidates }) {
-  if (!somethingFailed(jobs, results)) return undefined;
-  const { broken, skipped } = jobReport(jobs);
+function resultPart(result) {
+  return result.suite === 'unit' ? 'unit' : 'e2e';
+}
+
+function somethingFailed(jobs, results) {
+  return jobReport(jobs).broken.length > 0 || results.some(result => result.unreadable !== undefined || result.errors.length > 0 || result.failures.length > 0);
+}
+
+function caseSection(results, fullResults) {
   const groups = groupedCases(results);
-  const failures = results.flatMap(result => result.failures ?? []);
-  const elements = [plain([`${run.head_branch}@${run.head_sha.slice(0, 9)} · ${EVENTS[run.event] ?? run.event}`])];
+  if (groups.length === 0) return [];
+  const failures = results.flatMap(result => result.failures);
+  const lines = caseLines(groups, fullResults);
+  const reran = failures.length > 0 && results.some(result => result.rerun !== undefined);
+  return [heading(failures.length > 0 ? `没通过的用例（${failures.length} 条）` : '用例以外的错误'), plain(reran ? [verdictLine(failures), ...lines] : lines)];
+}
+
+function partSection(run, part, jobs, results, candidates) {
+  const ran = jobs.filter(job => job.status === 'completed' && job.conclusion !== 'skipped');
+  const { broken, skipped } = jobReport(jobs);
+  const cases = caseSection(results, part.fullResults);
+  if (broken.length === 0 && cases.length === 0) return ran.length === 0 ? [] : [{ tag: 'hr' }, lark(`**【${part.title}】**${ran.length} 个作业全部通过`)];
+  const elements = [{ tag: 'hr' }, lark(`**【${part.title}】**`)];
   if (broken.length > 0) {
     const lines = broken.map(jobLine);
     if (skipped > 0) lines.push(`另有 ${skipped} 个作业被跳过，没有运行`);
     elements.push(heading(`没通过的作业（${broken.length} 个）`), plain(lines));
   }
-  if (groups.length > 0) {
-    const lines = caseLines(groups);
-    const reran = failures.length > 0 && results.some(result => result.rerun !== undefined);
-    elements.push(heading(failures.length > 0 ? `没通过的用例（${failures.length} 条）` : '用例以外的错误'), plain(reran ? [verdictLine(failures), ...lines] : lines));
+  elements.push(...cases);
+  if (candidates !== undefined) elements.push(...candidateSection(run, candidates, name => partOf(name) === part.key));
+  return elements;
+}
+
+export function failureCard({ run, jobs, results, triage, rehearsal = false, candidates }) {
+  if (!somethingFailed(jobs, results)) return undefined;
+  const readable = results.filter(result => result.unreadable === undefined);
+  const unreadable = results.filter(result => result.unreadable !== undefined);
+  const elements = [plain([`${run.head_branch}@${run.head_sha.slice(0, 9)} · ${EVENTS[run.event] ?? run.event}`])];
+  for (const part of PARTS) {
+    const partJobs = jobs.filter(job => partOf(job.name) === part.key);
+    elements.push(...partSection(run, part, partJobs, readable.filter(result => resultPart(result) === part.key), candidates));
   }
-  const range = candidates === undefined ? undefined : candidateSection(run, candidates);
-  if (range !== undefined) elements.push(...range.elements);
+  if (unreadable.length > 0) elements.push({ tag: 'hr' }, plain(['结果文件没读全，有些用例没有列出', ...unreadable.map(result => `· ${shortened(result.unreadable)}`)]));
   elements.push(
     { tag: 'hr' },
-    { tag: 'note', elements: [{ tag: 'plain_text', content: '每个面的报告和失败附件在运行页的 Artifacts 里' }] },
-    { tag: 'action', actions: [button('查看这次运行', run.html_url, 'primary'), ...(range?.compare === undefined ? [] : [button('查看这些提交', range.compare)])] },
+    { tag: 'note', elements: [{ tag: 'plain_text', content: '各作业的报告和失败附件在运行页的 Artifacts 里' }] },
+    { tag: 'action', actions: [button('查看这次运行', run.html_url, 'primary')] },
   );
   if (triage !== undefined) elements.push(triageRequest(triage, run.html_url));
   return {
     config: { wide_screen_mode: true },
-    header: { template: 'red', title: { tag: 'plain_text', content: `${rehearsal ? REHEARSAL : ''}每晚 E2E 没通过 · ${beijingDate(run.run_started_at ?? run.created_at)}` } },
+    header: { template: 'red', title: { tag: 'plain_text', content: `${rehearsal ? REHEARSAL : ''}每晚测试没通过 · ${beijingDate(run.run_started_at ?? run.created_at)}` } },
     elements,
   };
 }
@@ -264,7 +293,7 @@ export function githubClient({ token, repo, apiUrl = 'https://api.github.com', f
   return {
     run: runId => get(`repos/${repo}/actions/runs/${runId}`),
     jobs: async (runId, attempt) => (await get(`repos/${repo}/actions/runs/${runId}/attempts/${attempt}/jobs?per_page=100`)).jobs,
-    lastPassingRun: options => lastPassingRun({ get, repo, ...options }),
+    recentRuns: options => recentRuns({ get, repo, ...options }),
     commitsBetween: (base, head) => commitsBetween({ get, repo, base, head }),
   };
 }
@@ -276,21 +305,38 @@ export function unknownOutcomeCard({ runUrl, reason, triage, rehearsal = false }
     { tag: 'action', actions: [button('查看这次运行', runUrl, 'primary')] },
   ];
   if (triage !== undefined) elements.push(triageRequest(triage, runUrl));
-  return { config: { wide_screen_mode: true }, header: { template: 'orange', title: { tag: 'plain_text', content: `${rehearsal ? REHEARSAL : ''}每晚 E2E：没能读到结果` } }, elements };
+  return { config: { wide_screen_mode: true }, header: { template: 'orange', title: { tag: 'plain_text', content: `${rehearsal ? REHEARSAL : ''}每晚测试：没能读到结果` } }, elements };
 }
 
-function failedPlatformsNotOnPush(jobs) {
-  const failed = jobs.filter(job => job.status === 'completed' && !settled(job.conclusion));
-  return PLATFORMS_NOT_ON_PUSH.filter(([, label]) => failed.some(job => (job.labels ?? []).some(name => label.test(name)))).map(([platform]) => platform);
+async function basesFor(github, run, names) {
+  const window = { workflow: run.workflow_id, currentRunId: run.id, createdBefore: run.created_at };
+  const pushes = await github.recentRuns({ ...window, event: 'push', status: 'success', most: 1 });
+  const nights = await github.recentRuns({ ...window, event: 'schedule', most: MOST_NIGHTS });
+  const bases = new Map();
+  for (const candidate of [...pushes, ...nights].toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))) {
+    const pending = names.filter(name => !bases.has(name));
+    if (pending.length === 0) break;
+    const passed = new Set((await github.jobs(candidate.id, candidate.attempt)).filter(job => job.conclusion === 'success').map(job => job.name));
+    for (const name of pending) if (passed.has(name)) bases.set(name, candidate);
+  }
+  return bases;
 }
 
 async function candidatesFor(github, run, jobs) {
-  const notOnPush = failedPlatformsNotOnPush(jobs);
+  const names = jobReport(jobs).broken.map(job => job.name);
   try {
-    const base = await github.lastPassingRun({ workflow: run.workflow_id, events: notOnPush.length > 0 ? ['schedule'] : ['push', 'schedule'], currentRunId: run.id, createdBefore: run.created_at });
-    return base === undefined ? { notOnPush } : { notOnPush, base, ...(await github.commitsBetween(base.sha, run.head_sha)) };
+    const bases = await basesFor(github, run, names);
+    const groups = [];
+    for (const name of names) {
+      const base = bases.get(name);
+      const group = groups.find(entry => entry.base?.id === base?.id);
+      if (group === undefined) groups.push({ jobs: [name], base });
+      else group.jobs.push(name);
+    }
+    const ordered = groups.toSorted((a, b) => (b.base?.createdAt ?? '').localeCompare(a.base?.createdAt ?? ''));
+    return { groups: await Promise.all(ordered.map(async group => (group.base === undefined ? group : { ...group, ...(await github.commitsBetween(group.base.sha, run.head_sha)) }))) };
   } catch (error) {
-    return { notOnPush, error: error.message };
+    return { error: error.message };
   }
 }
 

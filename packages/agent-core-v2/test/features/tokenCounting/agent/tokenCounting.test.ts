@@ -328,7 +328,7 @@ describe('Agent token counting', () => {
 
   it('keeps the measured size across a close → resume round trip', async () => {
     const persistence = new InMemoryWireRecordPersistence();
-    const live = createTestAgent({ persistence });
+    const live = createTestAgent({ persistence, autoStart: false });
     try {
       live.appendTurnExchange('u1', 'a1', 1_000);
       live.appendTurnExchange('u2', 'a2', 2_000);

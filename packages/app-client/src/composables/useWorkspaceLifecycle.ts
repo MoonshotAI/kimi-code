@@ -3,7 +3,7 @@ import { getClientApi } from '../client/api';
 import { track } from '../contracts';
 import { sessionsStore } from '../stores/sessions';
 import { workspacesStore, type WorkspaceLifecycleEvent } from '../stores/workspaces';
-import { useWorkspaceNavigation, type WorkspaceNavigation } from './useWorkspaceNavigation';
+import type { WorkspaceNavigation } from './useWorkspaceNavigation';
 import { useWorkspaceViews } from './useWorkspaceViews';
 
 interface HostSelection {
@@ -13,7 +13,6 @@ interface HostSelection {
 
 export function useWorkspaceLifecycle(navigation: WorkspaceNavigation) {
   const store = workspacesStore();
-  const { leaveActiveSession } = useWorkspaceNavigation(navigation);
   const { firstAvailableWorkspaceId, mergedWorkspaces, workspaceById, workspacesView } = useWorkspaceViews();
 
   function migrateActiveWorkspaceAfterRemoval(excludedIds?: ReadonlySet<string>): void {
@@ -57,9 +56,7 @@ export function useWorkspaceLifecycle(navigation: WorkspaceNavigation) {
 
   function applyHostSelectionExit(selection: HostSelection, excludedWorkspaceIds: ReadonlySet<string>): void {
     if (selection.workspaceAffected) migrateActiveWorkspaceAfterRemoval(excludedWorkspaceIds);
-    if ((selection.sessionAffected || selection.workspaceAffected) && sessionsStore().activeSessionId !== undefined) {
-      leaveActiveSession();
-    }
+    if (selection.sessionAffected || selection.workspaceAffected) navigation.leaveToDraft();
   }
 
   function handleUnavailableHosts(hostIds: readonly string[]): void {
@@ -94,7 +91,7 @@ export function useWorkspaceLifecycle(navigation: WorkspaceNavigation) {
     store.removeWorkspaceEntries(event.workspaceId);
     if (isStoredActiveWorkspace(event.workspaceId, root)) {
       migrateActiveWorkspaceAfterRemoval();
-      leaveActiveSession();
+      navigation.leaveToDraft();
     }
   }
 
@@ -126,7 +123,7 @@ export function useWorkspaceLifecycle(navigation: WorkspaceNavigation) {
     }
     if (removingActiveWorkspace || activeSessionInRemovedWorkspace) {
       migrateActiveWorkspaceAfterRemoval();
-      leaveActiveSession();
+      navigation.leaveToDraft();
     }
   }
 
