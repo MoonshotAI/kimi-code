@@ -1893,11 +1893,13 @@ export class DaemonKimiWebApi implements KimiWebApi {
   }
 
   async addProvider(input: AddProviderInput): Promise<AppProvider> {
+    const { default_model: defaultModel, ...fields } = toWireProviderFields(input);
     const body: WireCreateProviderRequest = {
       id: input.id ?? '',
       type: input.type,
       models: (input.models ?? []).map(toWireProviderModel),
-      ...toWireProviderFields(input),
+      ...fields,
+      ...(typeof defaultModel === 'string' ? { default_model: defaultModel } : {}),
     };
     const data = await this.http.post<WireProvider>('/providers', body);
     return toAppProvider(data);
@@ -2010,6 +2012,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
       experimental: 'experimental',
       promptOptimizer: 'prompt_optimizer',
       advisor: 'advisor',
+      github: 'github',
       telemetry: 'telemetry',
       disableFeedbackSurvey: 'disable_feedback_survey',
       warnings: 'warnings',
@@ -2921,14 +2924,29 @@ export class DaemonKimiWebApi implements KimiWebApi {
 }
 
 function toWireProviderFields(
-  input: Pick<UpdateProviderInput, 'displayName' | 'apiKey' | 'baseUrl' | 'defaultModel'>,
-): Pick<WireUpdateProviderRequest, 'display_name' | 'api_key' | 'base_url' | 'default_model'> {
+  input: Pick<
+    UpdateProviderInput,
+    'displayName' | 'apiKey' | 'apiKeyEnv' | 'customHeaders' | 'env' | 'baseUrl' | 'defaultModel'
+  >,
+): Pick<
+  WireUpdateProviderRequest,
+  | 'display_name'
+  | 'api_key'
+  | 'api_key_env'
+  | 'custom_headers'
+  | 'env'
+  | 'base_url'
+  | 'default_model'
+> {
   const fields: Pick<
     WireUpdateProviderRequest,
     'display_name' | 'api_key' | 'base_url' | 'default_model'
   > = {};
   if (input.displayName !== undefined) fields.display_name = input.displayName;
   if (input.apiKey !== undefined) fields.api_key = input.apiKey;
+  if (input.apiKeyEnv !== undefined) fields.api_key_env = input.apiKeyEnv;
+  if (input.customHeaders !== undefined) fields.custom_headers = input.customHeaders;
+  if (input.env !== undefined) fields.env = input.env;
   if (input.baseUrl !== undefined) fields.base_url = input.baseUrl;
   if (input.defaultModel !== undefined) fields.default_model = input.defaultModel;
   return fields;
@@ -2942,8 +2960,11 @@ function toWireProviderModel(model: AddProviderModelInput): WireCreateProviderMo
   if (model.displayName !== undefined) wire.display_name = model.displayName;
   if (model.capabilities !== undefined) wire.capabilities = model.capabilities;
   if (model.protocol !== undefined) wire.protocol = model.protocol;
+  if (model.maxInputSize !== undefined) wire.max_input_size = model.maxInputSize;
   if (model.maxOutputSize !== undefined) wire.max_output_size = model.maxOutputSize;
   if (model.supportEfforts !== undefined) wire.support_efforts = model.supportEfforts;
+  if (model.defaultEffort !== undefined) wire.default_effort = model.defaultEffort;
+  if (model.offEffort !== undefined) wire.off_effort = model.offEffort;
   if (model.adaptiveThinking !== undefined) wire.adaptive_thinking = model.adaptiveThinking;
   return wire;
 }

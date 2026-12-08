@@ -161,6 +161,7 @@ export default {
   effort: {
     desc: 'Set or cycle thinking effort: /effort [off|on|low|medium|high|max|auto]',
     updated: 'Thinking level set to "{level}".',
+    unsupported: 'The current model does not support "{level}". Available: {levels}.',
   },
   provider: { desc: 'Open model provider configuration' },
   permission: {

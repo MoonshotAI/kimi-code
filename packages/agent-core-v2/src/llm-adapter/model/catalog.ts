@@ -78,6 +78,8 @@ export const providerCatalogItemSchema = z.object({
   base_url: z.string().min(1).optional(),
   default_model: z.string().min(1).optional(),
   api_key_env: z.string().optional(),
+  custom_headers: z.record(z.string(), z.string()).optional(),
+  env: z.record(z.string(), z.string()).optional(),
   has_api_key: z.boolean(),
   status: providerCatalogStatusSchema,
   models: z.array(z.string().min(1)).optional(),
@@ -158,6 +160,14 @@ export function toProtocolProvider(
     base_url: provider.baseUrl,
     default_model: defaultModel,
     api_key_env: provider.apiKeyEnv,
+    custom_headers:
+      provider.customHeaders === undefined || Object.keys(provider.customHeaders).length === 0
+        ? undefined
+        : { ...provider.customHeaders },
+    env:
+      provider.env === undefined || Object.keys(provider.env).length === 0
+        ? undefined
+        : { ...provider.env },
     has_api_key: credential.hasApiKey,
     status: credential.hasCredentialConflict
       ? 'error'

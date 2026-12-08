@@ -3,7 +3,9 @@ import {
   buildAddProviderInput,
   buildUpdateProviderInput,
   emptyModelRow,
+  formatKeyValueLines,
   importedProviderDisplayName,
+  parseKeyValueLines,
   isManagedOAuthProvider,
   PROVIDER_TYPES,
   providerIdFromName,
@@ -74,6 +76,13 @@ describe('validateProviderForm', () => {
     expect(validateProviderForm(validForm({ id: 'bad!id' }), { editing: true })).toBeNull();
   });
 
+  it('rejects an API key and an API key environment variable together', () => {
+    expect(validateProviderForm(validForm({ apiKeyEnv: 'OPENAI_API_KEY' }))).toBe(
+      'credentialConflict',
+    );
+    expect(validateProviderForm(validForm({ apiKey: ' ', apiKeyEnv: 'OPENAI_API_KEY' }))).toBeNull();
+  });
+
   it('requires the api key and base url only when the caller asks (add path)', () => {
     expect(
       validateProviderForm(validForm({ apiKey: '  ' }), { requireApiKey: true, requireBaseUrl: true }),
@@ -89,6 +98,13 @@ describe('validateProviderForm', () => {
     expect(
       validateProviderForm(validForm({ models: [modelRow({ model: ' ', maxContextSize: '128000' })] })),
     ).toBe('modelRequired');
+  });
+
+  it('rejects a default model that is not one of the model rows', () => {
+    expect(validateProviderForm(validForm({ defaultModel: 'gpt-4.1' }))).toBeNull();
+    expect(validateProviderForm(validForm({ defaultModel: 'missing' }))).toBe(
+      'defaultModelUnknown',
+    );
   });
 
   it('requires a positive integer max context size', () => {
@@ -128,6 +144,107 @@ describe('buildAddProviderInput', () => {
           adaptiveThinking: true,
         },
       ],
+    });
+  });
+});
+
+describe('provider credentials and advanced model fields', () => {
+  it('round-trips key=value lines and ignores blank or malformed lines', () => {
+    expect(formatKeyValueLines({ 'X-A': '1', REGION: 'eu' })).toBe('X-A=1\nREGION=eu');
+    expect(parseKeyValueLines('X-A=1\n\n malformed \nREGION = eu ')).toEqual({
+      'X-A': '1',
+      REGION: 'eu',
+    });
+    expect(parseKeyValueLines('')).toBeUndefined();
+    expect(formatKeyValueLines(undefined)).toBe('');
+  });
+
+  it('sends the api key env, custom headers, env, and advanced model fields', () => {
+    const input = buildAddProviderInput(
+      validForm({
+        apiKeyEnv: ' OPENAI_API_KEY ',
+        customHeaders: 'X-A=1',
+        env: 'REGION=eu',
+        models: [
+          modelRow({
+            maxInputSize: 120000,
+            maxOutputSize: 16000,
+            defaultEffort: 'medium',
+            offEffort: 'none',
+            protocol: 'anthropic',
+          }),
+        ],
+      }),
+    );
+    expect(input).toMatchObject({
+      apiKeyEnv: 'OPENAI_API_KEY',
+      customHeaders: { 'X-A': '1' },
+      env: { REGION: 'eu' },
+      models: [
+        {
+          maxInputSize: 120000,
+          maxOutputSize: 16000,
+          defaultEffort: 'medium',
+          offEffort: 'none',
+          protocol: 'anthropic',
+        },
+      ],
+    });
+  });
+
+  it('clears stored headers and env only after they were loaded and emptied', () => {
+    const withExtras = {
+      id: 'p',
+      type: 'openai',
+      hasApiKey: true,
+      status: 'connected' as const,
+      customHeaders: { 'X-A': '1' },
+      env: { REGION: 'eu' },
+    };
+    expect(
+      buildUpdateProviderInput(
+        { id: 'p', displayName: 'p', type: 'openai', apiKey: '', baseUrl: '', models: [modelRow()] },
+        withExtras,
+      ),
+    ).toMatchObject({ customHeaders: {}, env: {} });
+    expect(
+      buildUpdateProviderInput(
+        { id: 'p', displayName: 'p', type: 'openai', apiKey: '', baseUrl: '', models: [modelRow()] },
+        { id: 'p', type: 'openai', hasApiKey: true, status: 'connected' },
+      ),
+    ).not.toHaveProperty('customHeaders');
+  });
+
+  it('keeps the advanced model fields through a provider save', () => {
+    const rows = providerModelRows(
+      { id: 'p', type: 'anthropic', hasApiKey: true, status: 'connected' },
+      {
+        'p/m': {
+          provider: 'p',
+          model: 'm',
+          maxContextSize: 1000,
+          maxInputSize: 800,
+          maxOutputSize: 200,
+          defaultEffort: 'high',
+          offEffort: 'none',
+        },
+      },
+    );
+    expect(rows[0]).toMatchObject({
+      maxInputSize: 800,
+      maxOutputSize: 200,
+      defaultEffort: 'high',
+      offEffort: 'none',
+    });
+    const input = buildUpdateProviderInput(
+      { id: 'p', displayName: 'p', type: 'anthropic', apiKey: '', baseUrl: '', models: rows },
+      { id: 'p', type: 'anthropic', hasApiKey: true, status: 'connected' },
+    );
+    expect(input.models[0]).toMatchObject({
+      maxInputSize: 800,
+      maxOutputSize: 200,
+      defaultEffort: 'high',
+      offEffort: 'none',
     });
   });
 });
@@ -214,29 +331,23 @@ describe('buildUpdateProviderInput', () => {
     expect(buildUpdateProviderInput(validForm({ displayName: 'my-openai' }), existing).displayName).toBe('');
   });
 
-  it('preserves the configured default model only while it matches a model row', () => {
+  it('sends the explicit default model and clears it when the field is emptied', () => {
     expect(
-      buildUpdateProviderInput(validForm(), existing, {
+      buildUpdateProviderInput(validForm({ defaultModel: 'gpt-4.1' }), existing, {
         existingDefaultModel: 'my-openai/gpt-4.1',
       }).defaultModel,
     ).toBe('gpt-4.1');
     expect(
+      buildUpdateProviderInput(validForm(), existing, {
+        existingDefaultModel: 'my-openai/gpt-4.1',
+      }).defaultModel,
+    ).toBeNull();
+    expect(buildUpdateProviderInput(validForm(), existing).defaultModel).toBeUndefined();
+    expect(
       buildUpdateProviderInput(
-        validForm({ models: [modelRow({ model: 'gpt-4.1-mini' })] }),
+        validForm({ defaultModel: 'openai/gpt-4o', models: [modelRow({ model: 'openai/gpt-4o' })] }),
         existing,
-        { existingDefaultModel: 'my-openai/gpt-4.1' },
       ).defaultModel,
-    ).toBeUndefined();
-    expect(
-      buildUpdateProviderInput(validForm(), {
-        ...existing,
-        defaultModel: 'my-openai/gpt-4.1',
-      }).defaultModel,
-    ).toBeUndefined();
-    expect(
-      buildUpdateProviderInput(validForm({ models: [modelRow({ model: 'openai/gpt-4o' })] }), existing, {
-        existingDefaultModel: 'openrouter/openai/gpt-4o',
-      }).defaultModel,
     ).toBe('openai/gpt-4o');
   });
 });

@@ -769,7 +769,7 @@ GET /api/v1/plugins/{tail}: operation
 GET /api/v1/plugins: operation
 GET /api/v1/providers response 200.code: enum 0
 GET /api/v1/providers response 200.data.items: array
-GET /api/v1/providers response 200.data.items[]: shape 3a3d3703
+GET /api/v1/providers response 200.data.items[]: shape 9c2e856c
 GET /api/v1/providers response 200.data: object closed
 GET /api/v1/providers response 200.details: any optional
 GET /api/v1/providers response 200.msg: string
@@ -781,8 +781,12 @@ GET /api/v1/providers/{provider_id} response 200<code=0>.code: enum 0
 GET /api/v1/providers/{provider_id} response 200<code=0>.data.api_key: string optional
 GET /api/v1/providers/{provider_id} response 200<code=0>.data.api_key_env: string optional
 GET /api/v1/providers/{provider_id} response 200<code=0>.data.base_url: string minLength=1 optional
+GET /api/v1/providers/{provider_id} response 200<code=0>.data.custom_headers: object optional
+GET /api/v1/providers/{provider_id} response 200<code=0>.data.custom_headers{*}: string optional
 GET /api/v1/providers/{provider_id} response 200<code=0>.data.default_model: string minLength=1 optional
 GET /api/v1/providers/{provider_id} response 200<code=0>.data.display_name: string minLength=1 optional
+GET /api/v1/providers/{provider_id} response 200<code=0>.data.env: object optional
+GET /api/v1/providers/{provider_id} response 200<code=0>.data.env{*}: string optional
 GET /api/v1/providers/{provider_id} response 200<code=0>.data.has_api_key: boolean
 GET /api/v1/providers/{provider_id} response 200<code=0>.data.id: string minLength=1
 GET /api/v1/providers/{provider_id} response 200<code=0>.data.models: array optional
@@ -1715,6 +1719,16 @@ GET /api/v1/sessions/{session_id}/spec param path:session_id: string minLength=1
 GET /api/v1/sessions/{session_id}/spec response 200: oneOf
 GET /api/v1/sessions/{session_id}/spec response 200<code=0>.code: enum 0
 GET /api/v1/sessions/{session_id}/spec response 200<code=0>.data.active: boolean
+GET /api/v1/sessions/{session_id}/spec response 200<code=0>.data.run.blockedKind: enum "budget"|"contract_tamper"|"impossible"|"other"|"spec_defect"|"verifier_error" optional
+GET /api/v1/sessions/{session_id}/spec response 200<code=0>.data.run.blockedReason: string optional
+GET /api/v1/sessions/{session_id}/spec response 200<code=0>.data.run.lastVerdict.missing: array
+GET /api/v1/sessions/{session_id}/spec response 200<code=0>.data.run.lastVerdict.missing[]: string
+GET /api/v1/sessions/{session_id}/spec response 200<code=0>.data.run.lastVerdict.ok: boolean
+GET /api/v1/sessions/{session_id}/spec response 200<code=0>.data.run.lastVerdict.reason: string
+GET /api/v1/sessions/{session_id}/spec response 200<code=0>.data.run.lastVerdict: object closed optional
+GET /api/v1/sessions/{session_id}/spec response 200<code=0>.data.run.phase: enum "blocked"|"cancelled"|"complete"|"implementing"|"verifying"
+GET /api/v1/sessions/{session_id}/spec response 200<code=0>.data.run.round: number
+GET /api/v1/sessions/{session_id}/spec response 200<code=0>.data.run: object nullable closed
 GET /api/v1/sessions/{session_id}/spec response 200<code=0>.data.spec.complete: boolean
 GET /api/v1/sessions/{session_id}/spec response 200<code=0>.data.spec.dir: string
 GET /api/v1/sessions/{session_id}/spec response 200<code=0>.data.spec.files: object
@@ -3545,17 +3559,24 @@ POST /api/v1/plugins: operation
 POST /api/v1/providers request.api_key: string optional
 POST /api/v1/providers request.api_key_env: string optional
 POST /api/v1/providers request.base_url: string optional
+POST /api/v1/providers request.custom_headers: object optional
+POST /api/v1/providers request.custom_headers{*}: string optional
 POST /api/v1/providers request.default_model: string minLength=1 optional
 POST /api/v1/providers request.display_name: string optional
+POST /api/v1/providers request.env: object optional
+POST /api/v1/providers request.env{*}: string optional
 POST /api/v1/providers request.id: string pattern="^[\\p{L}\\p{N}][\\p{L}\\p{N}\\-_ ]*$"
 POST /api/v1/providers request.models: array minItems=1
 POST /api/v1/providers request.models[].adaptive_thinking: boolean optional
 POST /api/v1/providers request.models[].capabilities: array optional
 POST /api/v1/providers request.models[].capabilities[]: string
+POST /api/v1/providers request.models[].default_effort: string minLength=1 optional
 POST /api/v1/providers request.models[].display_name: string minLength=1 optional
 POST /api/v1/providers request.models[].max_context_size: integer minimum=1 maximum=9007199254740991
+POST /api/v1/providers request.models[].max_input_size: integer minimum=1 maximum=9007199254740991 optional
 POST /api/v1/providers request.models[].max_output_size: integer minimum=1 maximum=9007199254740991 optional
 POST /api/v1/providers request.models[].model: string minLength=1
+POST /api/v1/providers request.models[].off_effort: string minLength=1 optional
 POST /api/v1/providers request.models[].protocol: enum "anthropic"|"antigravity"|"google-genai"|"openai"|"openai_responses" optional
 POST /api/v1/providers request.models[].support_efforts: array optional
 POST /api/v1/providers request.models[].support_efforts[]: string minLength=1
@@ -3564,7 +3585,7 @@ POST /api/v1/providers request.type: enum "anthropic"|"bedrock"|"google-genai"|"
 POST /api/v1/providers request: object closed
 POST /api/v1/providers response 200: oneOf
 POST /api/v1/providers response 200<code=0>.code: enum 0
-POST /api/v1/providers response 200<code=0>.data: shape 3a3d3703
+POST /api/v1/providers response 200<code=0>.data: shape 9c2e856c
 POST /api/v1/providers response 200<code=0>.details: any optional
 POST /api/v1/providers response 200<code=0>.msg: string
 POST /api/v1/providers response 200<code=0>.request_id: string
@@ -3633,13 +3654,13 @@ POST /api/v1/providers{action} response 200<code=0>.data<#0>.unchanged: array
 POST /api/v1/providers{action} response 200<code=0>.data<#0>.unchanged[]: string minLength=1
 POST /api/v1/providers{action} response 200<code=0>.data<#0>: object closed
 POST /api/v1/providers{action} response 200<code=0>.data<#1>.models_imported: integer minimum=0 maximum=9007199254740991
-POST /api/v1/providers{action} response 200<code=0>.data<#1>.provider: shape 3a3d3703
+POST /api/v1/providers{action} response 200<code=0>.data<#1>.provider: shape 9c2e856c
 POST /api/v1/providers{action} response 200<code=0>.data<#1>: object closed
 POST /api/v1/providers{action} response 200<code=0>.data<#2>.credential_env: object optional
 POST /api/v1/providers{action} response 200<code=0>.data<#2>.credential_env{*}: string optional
 POST /api/v1/providers{action} response 200<code=0>.data<#2>.models_imported: integer minimum=0 maximum=9007199254740991
 POST /api/v1/providers{action} response 200<code=0>.data<#2>.providers: array
-POST /api/v1/providers{action} response 200<code=0>.data<#2>.providers[]: shape 3a3d3703
+POST /api/v1/providers{action} response 200<code=0>.data<#2>.providers[]: shape 9c2e856c
 POST /api/v1/providers{action} response 200<code=0>.data<#2>: object closed
 POST /api/v1/providers{action} response 200<code=0>.details: any optional
 POST /api/v1/providers{action} response 200<code=0>.msg: string
@@ -4312,6 +4333,38 @@ POST /api/v1/sessions/{session_id}/skills/{tail} response 200<code=40931>: shape
 POST /api/v1/sessions/{session_id}/skills/{tail} response 200<code=40932>: shape e9b3b59d
 POST /api/v1/sessions/{session_id}/skills/{tail} response 200<code=40940>: shape b0ef3a47
 POST /api/v1/sessions/{session_id}/skills/{tail}: operation
+POST /api/v1/sessions/{session_id}/spec:resume param path:session_id: string minLength=1
+POST /api/v1/sessions/{session_id}/spec:resume response 200: oneOf
+POST /api/v1/sessions/{session_id}/spec:resume response 200<code=0>.code: enum 0
+POST /api/v1/sessions/{session_id}/spec:resume response 200<code=0>.data.active: boolean
+POST /api/v1/sessions/{session_id}/spec:resume response 200<code=0>.data.run.blockedKind: enum "budget"|"contract_tamper"|"impossible"|"other"|"spec_defect"|"verifier_error" optional
+POST /api/v1/sessions/{session_id}/spec:resume response 200<code=0>.data.run.blockedReason: string optional
+POST /api/v1/sessions/{session_id}/spec:resume response 200<code=0>.data.run.lastVerdict.missing: array
+POST /api/v1/sessions/{session_id}/spec:resume response 200<code=0>.data.run.lastVerdict.missing[]: string
+POST /api/v1/sessions/{session_id}/spec:resume response 200<code=0>.data.run.lastVerdict.ok: boolean
+POST /api/v1/sessions/{session_id}/spec:resume response 200<code=0>.data.run.lastVerdict.reason: string
+POST /api/v1/sessions/{session_id}/spec:resume response 200<code=0>.data.run.lastVerdict: object closed optional
+POST /api/v1/sessions/{session_id}/spec:resume response 200<code=0>.data.run.phase: enum "blocked"|"cancelled"|"complete"|"implementing"|"verifying"
+POST /api/v1/sessions/{session_id}/spec:resume response 200<code=0>.data.run.round: number
+POST /api/v1/sessions/{session_id}/spec:resume response 200<code=0>.data.run: object nullable closed
+POST /api/v1/sessions/{session_id}/spec:resume response 200<code=0>.data.spec.complete: boolean
+POST /api/v1/sessions/{session_id}/spec:resume response 200<code=0>.data.spec.dir: string
+POST /api/v1/sessions/{session_id}/spec:resume response 200<code=0>.data.spec.files: object
+POST /api/v1/sessions/{session_id}/spec:resume response 200<code=0>.data.spec.files{*}: string optional
+POST /api/v1/sessions/{session_id}/spec:resume response 200<code=0>.data.spec.id: string
+POST /api/v1/sessions/{session_id}/spec:resume response 200<code=0>.data.spec.missing: array
+POST /api/v1/sessions/{session_id}/spec:resume response 200<code=0>.data.spec.missing[]: enum "design.md"|"requirements.md"|"tasks.md"
+POST /api/v1/sessions/{session_id}/spec:resume response 200<code=0>.data.spec.progress: string
+POST /api/v1/sessions/{session_id}/spec:resume response 200<code=0>.data.spec.stage: enum "implement"|"plan"|"specify"|"tasks"
+POST /api/v1/sessions/{session_id}/spec:resume response 200<code=0>.data.spec: object nullable closed
+POST /api/v1/sessions/{session_id}/spec:resume response 200<code=0>.data: object closed
+POST /api/v1/sessions/{session_id}/spec:resume response 200<code=0>.details: any optional
+POST /api/v1/sessions/{session_id}/spec:resume response 200<code=0>.msg: string
+POST /api/v1/sessions/{session_id}/spec:resume response 200<code=0>.request_id: string
+POST /api/v1/sessions/{session_id}/spec:resume response 200<code=0>: object closed
+POST /api/v1/sessions/{session_id}/spec:resume response 200<code=40001>: shape d4845858
+POST /api/v1/sessions/{session_id}/spec:resume response 200<code=40401>: shape 2bda561c
+POST /api/v1/sessions/{session_id}/spec:resume: operation
 POST /api/v1/sessions/{session_id}/steer param path:session_id: string minLength=1
 POST /api/v1/sessions/{session_id}/steer request.agent_id: string minLength=1 optional
 POST /api/v1/sessions/{session_id}/steer request.content: array minItems=1
@@ -5508,18 +5561,25 @@ PUT /api/v1/providers/{provider_id} request.api_key_env: string optional
 PUT /api/v1/providers/{provider_id} request.base_url: anyOf optional
 PUT /api/v1/providers/{provider_id} request.base_url<#0>: string
 PUT /api/v1/providers/{provider_id} request.base_url<#1>: null
+PUT /api/v1/providers/{provider_id} request.custom_headers: object optional
+PUT /api/v1/providers/{provider_id} request.custom_headers{*}: string optional
 PUT /api/v1/providers/{provider_id} request.default_model: anyOf optional
 PUT /api/v1/providers/{provider_id} request.default_model<#0>: string minLength=1
 PUT /api/v1/providers/{provider_id} request.default_model<#1>: null
 PUT /api/v1/providers/{provider_id} request.display_name: string optional
+PUT /api/v1/providers/{provider_id} request.env: object optional
+PUT /api/v1/providers/{provider_id} request.env{*}: string optional
 PUT /api/v1/providers/{provider_id} request.models: array minItems=1
 PUT /api/v1/providers/{provider_id} request.models[].adaptive_thinking: boolean optional
 PUT /api/v1/providers/{provider_id} request.models[].capabilities: array optional
 PUT /api/v1/providers/{provider_id} request.models[].capabilities[]: string
+PUT /api/v1/providers/{provider_id} request.models[].default_effort: string minLength=1 optional
 PUT /api/v1/providers/{provider_id} request.models[].display_name: string minLength=1 optional
 PUT /api/v1/providers/{provider_id} request.models[].max_context_size: integer minimum=1 maximum=9007199254740991
+PUT /api/v1/providers/{provider_id} request.models[].max_input_size: integer minimum=1 maximum=9007199254740991 optional
 PUT /api/v1/providers/{provider_id} request.models[].max_output_size: integer minimum=1 maximum=9007199254740991 optional
 PUT /api/v1/providers/{provider_id} request.models[].model: string minLength=1
+PUT /api/v1/providers/{provider_id} request.models[].off_effort: string minLength=1 optional
 PUT /api/v1/providers/{provider_id} request.models[].protocol: enum "anthropic"|"antigravity"|"google-genai"|"openai"|"openai_responses" optional
 PUT /api/v1/providers/{provider_id} request.models[].support_efforts: array optional
 PUT /api/v1/providers/{provider_id} request.models[].support_efforts[]: string minLength=1
@@ -5529,7 +5589,7 @@ PUT /api/v1/providers/{provider_id} request.type: enum "anthropic"|"bedrock"|"go
 PUT /api/v1/providers/{provider_id} request: object closed
 PUT /api/v1/providers/{provider_id} response 200: oneOf
 PUT /api/v1/providers/{provider_id} response 200<code=0>.code: enum 0
-PUT /api/v1/providers/{provider_id} response 200<code=0>.data.provider: shape 3a3d3703
+PUT /api/v1/providers/{provider_id} response 200<code=0>.data.provider: shape 9c2e856c
 PUT /api/v1/providers/{provider_id} response 200<code=0>.data: object closed
 PUT /api/v1/providers/{provider_id} response 200<code=0>.details: any optional
 PUT /api/v1/providers/{provider_id} response 200<code=0>.msg: string
@@ -5601,6 +5661,9 @@ ws server message agent.plan_mode: boolean
 ws server message agent.plan_mode_available: boolean
 ws server message agent.profile_revision: integer minimum=0 maximum=9007199254740991 optional
 ws server message agent.session_id: string minLength=1
+ws server message agent.spec_goal.phase: enum "blocked"|"complete"|"implementing"|"verifying"
+ws server message agent.spec_goal.round: integer minimum=0 maximum=9007199254740991
+ws server message agent.spec_goal: object optional
 ws server message agent.spec_mode: boolean optional
 ws server message agent.status: enum "idle"|"running"
 ws server message agent.swarm_mode: boolean
@@ -6225,16 +6288,6 @@ shape 39405093.failedAttempt: number
 shape 39405093.maxAttempts: number
 shape 39405093.nextAttempt: number
 shape 39405093.statusCode: number optional
-shape 3a3d3703.api_key_env: string optional
-shape 3a3d3703.base_url: string minLength=1 optional
-shape 3a3d3703.default_model: string minLength=1 optional
-shape 3a3d3703.display_name: string minLength=1 optional
-shape 3a3d3703.has_api_key: boolean
-shape 3a3d3703.id: string minLength=1
-shape 3a3d3703.models: array optional
-shape 3a3d3703.models[]: string minLength=1
-shape 3a3d3703.status: enum "connected"|"error"|"unconfigured"
-shape 3a3d3703.type: string minLength=1
 shape 3c3e0d22.data: string minLength=1
 shape 3c3e0d22.kind: enum "base64"
 shape 3c3e0d22.media_type: string minLength=1
@@ -6591,6 +6644,20 @@ shape 9bd41b04.data: enum null nullable
 shape 9bd41b04.details: any optional
 shape 9bd41b04.msg: string
 shape 9bd41b04.request_id: string
+shape 9c2e856c.api_key_env: string optional
+shape 9c2e856c.base_url: string minLength=1 optional
+shape 9c2e856c.custom_headers: object optional
+shape 9c2e856c.custom_headers{*}: string optional
+shape 9c2e856c.default_model: string minLength=1 optional
+shape 9c2e856c.display_name: string minLength=1 optional
+shape 9c2e856c.env: object optional
+shape 9c2e856c.env{*}: string optional
+shape 9c2e856c.has_api_key: boolean
+shape 9c2e856c.id: string minLength=1
+shape 9c2e856c.models: array optional
+shape 9c2e856c.models[]: string minLength=1
+shape 9c2e856c.status: enum "connected"|"error"|"unconfigured"
+shape 9c2e856c.type: string minLength=1
 shape 9c4557ff.code: enum 40422
 shape 9c4557ff.data: enum null nullable
 shape 9c4557ff.details: any optional

@@ -3729,6 +3729,9 @@ export function useKimiWebClient() {
     colorScheme: appearance.colorScheme,
     setColorScheme: appearance.setColorScheme,
 
+    mermaidEnabled: appearance.mermaidEnabled,
+    setMermaidEnabled: appearance.setMermaidEnabled,
+
     onboarded,
     setOnboarded,
 

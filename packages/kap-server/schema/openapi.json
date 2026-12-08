@@ -4791,6 +4791,170 @@
         ],
         "type": "object"
       },
+      "GetSessionsSpecResponse": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "code": {
+                "enum": [
+                  0
+                ],
+                "type": "number"
+              },
+              "data": {
+                "additionalProperties": false,
+                "properties": {
+                  "active": {
+                    "type": "boolean"
+                  },
+                  "run": {
+                    "additionalProperties": false,
+                    "nullable": true,
+                    "properties": {
+                      "blockedKind": {
+                        "enum": [
+                          "budget",
+                          "verifier_error",
+                          "contract_tamper",
+                          "spec_defect",
+                          "impossible",
+                          "other"
+                        ],
+                        "type": "string"
+                      },
+                      "blockedReason": {
+                        "type": "string"
+                      },
+                      "lastVerdict": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "missing": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "ok": {
+                            "type": "boolean"
+                          },
+                          "reason": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "ok",
+                          "reason",
+                          "missing"
+                        ],
+                        "type": "object"
+                      },
+                      "phase": {
+                        "enum": [
+                          "implementing",
+                          "verifying",
+                          "complete",
+                          "blocked",
+                          "cancelled"
+                        ],
+                        "type": "string"
+                      },
+                      "round": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "phase",
+                      "round"
+                    ],
+                    "type": "object"
+                  },
+                  "spec": {
+                    "additionalProperties": false,
+                    "nullable": true,
+                    "properties": {
+                      "complete": {
+                        "type": "boolean"
+                      },
+                      "dir": {
+                        "type": "string"
+                      },
+                      "files": {
+                        "additionalProperties": {
+                          "type": "string"
+                        },
+                        "type": "object"
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "missing": {
+                        "items": {
+                          "enum": [
+                            "requirements.md",
+                            "design.md",
+                            "tasks.md"
+                          ],
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "progress": {
+                        "type": "string"
+                      },
+                      "stage": {
+                        "enum": [
+                          "specify",
+                          "plan",
+                          "tasks",
+                          "implement"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "dir",
+                      "files",
+                      "progress",
+                      "missing",
+                      "complete",
+                      "stage"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "active",
+                  "spec",
+                  "run"
+                ],
+                "type": "object"
+              },
+              "details": {},
+              "msg": {
+                "type": "string"
+              },
+              "request_id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "msg",
+              "data",
+              "request_id"
+            ],
+            "type": "object"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorValidationFailedWithDetails"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorSessionNotFound"
+          }
+        ]
+      },
       "GetSessionsTranscriptOpsResponseOkBatcheOpAttachment": {
         "additionalProperties": false,
         "properties": {
@@ -7727,11 +7891,20 @@
               },
               "type": "array"
             },
+            "default_effort": {
+              "minLength": 1,
+              "type": "string"
+            },
             "display_name": {
               "minLength": 1,
               "type": "string"
             },
             "max_context_size": {
+              "maximum": 9007199254740991,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "max_input_size": {
               "maximum": 9007199254740991,
               "minimum": 1,
               "type": "integer"
@@ -7742,6 +7915,10 @@
               "type": "integer"
             },
             "model": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "off_effort": {
               "minLength": 1,
               "type": "string"
             },
@@ -7794,6 +7971,12 @@
             "minLength": 1,
             "type": "string"
           },
+          "custom_headers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
           "default_model": {
             "minLength": 1,
             "type": "string"
@@ -7801,6 +7984,12 @@
           "display_name": {
             "minLength": 1,
             "type": "string"
+          },
+          "env": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
           },
           "has_api_key": {
             "type": "boolean"
@@ -16033,12 +16222,30 @@
                   "base_url": {
                     "type": "string"
                   },
+                  "custom_headers": {
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
                   "default_model": {
                     "minLength": 1,
                     "type": "string"
                   },
                   "display_name": {
                     "type": "string"
+                  },
+                  "env": {
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "type": "object"
                   },
                   "id": {
                     "pattern": "^[\\p{L}\\p{N}][\\p{L}\\p{N}\\-_ ]*$",
@@ -16209,6 +16416,12 @@
                               "minLength": 1,
                               "type": "string"
                             },
+                            "custom_headers": {
+                              "additionalProperties": {
+                                "type": "string"
+                              },
+                              "type": "object"
+                            },
                             "default_model": {
                               "minLength": 1,
                               "type": "string"
@@ -16216,6 +16429,12 @@
                             "display_name": {
                               "minLength": 1,
                               "type": "string"
+                            },
+                            "env": {
+                              "additionalProperties": {
+                                "type": "string"
+                              },
+                              "type": "object"
                             },
                             "has_api_key": {
                               "type": "boolean"
@@ -16321,6 +16540,15 @@
                       }
                     ]
                   },
+                  "custom_headers": {
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
                   "default_model": {
                     "anyOf": [
                       {
@@ -16334,6 +16562,15 @@
                   },
                   "display_name": {
                     "type": "string"
+                  },
+                  "env": {
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "type": "object"
                   },
                   "models": {
                     "$ref": "#/components/schemas/PostProvidersRequestModels"
@@ -23843,106 +24080,38 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "oneOf": [
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "enum": [
-                            0
-                          ],
-                          "type": "number"
-                        },
-                        "data": {
-                          "additionalProperties": false,
-                          "properties": {
-                            "active": {
-                              "type": "boolean"
-                            },
-                            "spec": {
-                              "additionalProperties": false,
-                              "nullable": true,
-                              "properties": {
-                                "complete": {
-                                  "type": "boolean"
-                                },
-                                "dir": {
-                                  "type": "string"
-                                },
-                                "files": {
-                                  "additionalProperties": {
-                                    "type": "string"
-                                  },
-                                  "type": "object"
-                                },
-                                "id": {
-                                  "type": "string"
-                                },
-                                "missing": {
-                                  "items": {
-                                    "enum": [
-                                      "requirements.md",
-                                      "design.md",
-                                      "tasks.md"
-                                    ],
-                                    "type": "string"
-                                  },
-                                  "type": "array"
-                                },
-                                "progress": {
-                                  "type": "string"
-                                },
-                                "stage": {
-                                  "enum": [
-                                    "specify",
-                                    "plan",
-                                    "tasks",
-                                    "implement"
-                                  ],
-                                  "type": "string"
-                                }
-                              },
-                              "required": [
-                                "id",
-                                "dir",
-                                "files",
-                                "progress",
-                                "missing",
-                                "complete",
-                                "stage"
-                              ],
-                              "type": "object"
-                            }
-                          },
-                          "required": [
-                            "active",
-                            "spec"
-                          ],
-                          "type": "object"
-                        },
-                        "details": {},
-                        "msg": {
-                          "type": "string"
-                        },
-                        "request_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "msg",
-                        "data",
-                        "request_id"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ErrorValidationFailedWithDetails"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ErrorSessionNotFound"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/GetSessionsSpecResponse"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "sessions"
+        ]
+      }
+    },
+    "/api/v1/sessions/{session_id}/spec:resume": {
+      "post": {
+        "description": "Resume a blocked spec-goal run for a session",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GetSessionsSpecResponse"
                 }
               }
             },

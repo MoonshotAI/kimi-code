@@ -118,6 +118,29 @@
               "minLength": 1,
               "type": "string"
             },
+            "spec_goal": {
+              "properties": {
+                "phase": {
+                  "enum": [
+                    "implementing",
+                    "verifying",
+                    "blocked",
+                    "complete"
+                  ],
+                  "type": "string"
+                },
+                "round": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "phase",
+                "round"
+              ],
+              "type": "object"
+            },
             "spec_mode": {
               "type": "boolean"
             },

@@ -36,8 +36,11 @@ export const createProviderModelSchema = z.object({
   max_context_size: z.number().int().min(1),
   display_name: z.string().min(1).optional(),
   capabilities: z.array(z.string()).optional(),
+  max_input_size: z.number().int().min(1).optional(),
   max_output_size: z.number().int().min(1).optional(),
   support_efforts: z.array(z.string().min(1)).optional(),
+  default_effort: z.string().min(1).optional(),
+  off_effort: z.string().min(1).optional(),
   adaptive_thinking: z.boolean().optional(),
   protocol: z.enum(ProtocolSchema.options).optional(),
 });
@@ -95,6 +98,8 @@ const providerFormFields = {
   type: providerWireTypeSchema,
   api_key: z.string().optional(),
   api_key_env: z.string().optional(),
+  custom_headers: z.record(z.string(), z.string()).optional(),
+  env: z.record(z.string(), z.string()).optional(),
   models: z.array(createProviderModelSchema).min(1),
 };
 

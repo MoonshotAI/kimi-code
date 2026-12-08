@@ -8,6 +8,7 @@ import {
   buildAddProviderInput,
   buildUpdateProviderInput,
   catalogModelToRow,
+  formatKeyValueLines,
   emptyModelRow,
   fetchProviderModels,
   importedProviderDisplayName,
@@ -27,7 +28,7 @@ import {
   type ProviderFormState,
   type ProviderPreset,
 } from '@moonshot-ai/app-core/lib';
-import { Badge, Banner, Button, Icon, IconButton, Input, Select, Spinner } from '@moonshot-ai/app-ui';
+import { Badge, Banner, Button, Icon, IconButton, Input, Select, Spinner, Textarea } from '@moonshot-ai/app-ui';
 import ProviderBrandIcon from './ProviderBrandIcon.vue';
 import ProviderIdField from './ProviderIdField.vue';
 import ProviderModelTable from './ProviderModelTable.vue';
@@ -91,7 +92,11 @@ const form = reactive<ProviderFormState>({
   displayName: '',
   type: 'openai',
   apiKey: '',
+  apiKeyEnv: '',
+  customHeaders: '',
+  env: '',
   baseUrl: '',
+  defaultModel: '',
   models: [emptyModelRow()],
 });
 
@@ -134,6 +139,10 @@ function fill(): void {
     form.type = override?.type ?? entry?.wireType ?? 'openai';
     form.baseUrl = override?.baseUrl ?? entry?.baseUrl ?? '';
     form.apiKey = '';
+    form.apiKeyEnv = '';
+    form.customHeaders = '';
+    form.env = '';
+    form.defaultModel = '';
     form.models = entry !== undefined && entry.models.length > 0
       ? entry.models.map(catalogModelToRow)
       : [emptyModelRow()];
@@ -143,7 +152,15 @@ function fill(): void {
     form.displayName = p.displayName ?? p.id;
     form.type = p.type;
     form.apiKey = '';
+    form.apiKeyEnv = p.apiKeyEnv ?? '';
+    form.customHeaders = formatKeyValueLines(p.customHeaders);
+    form.env = formatKeyValueLines(p.env);
     form.baseUrl = p.baseUrl ?? '';
+    const providerDefault = client.config.value?.providers?.[p.id]?.defaultModel ?? '';
+    const prefix = `${p.id}/`;
+    form.defaultModel = providerDefault.startsWith(prefix)
+      ? providerDefault.slice(prefix.length)
+      : providerDefault;
     const rows = providerModelRows(p, client.config.value?.models);
     form.models = rows.length > 0 ? rows : [emptyModelRow()];
   } else {
@@ -151,7 +168,11 @@ function fill(): void {
     form.displayName = '';
     form.type = 'openai';
     form.apiKey = '';
+    form.apiKeyEnv = '';
+    form.customHeaders = '';
+    form.env = '';
     form.baseUrl = '';
+    form.defaultModel = '';
     form.models = [emptyModelRow()];
   }
   contentTouched.value = false;
@@ -224,7 +245,7 @@ const canFetchModels = computed(
 );
 
 watch(
-  () => [form.type, form.baseUrl, form.apiKey],
+  () => [form.type, form.baseUrl, form.apiKey, form.apiKeyEnv],
   () => {
     fetchSeq += 1;
     fetchingModels.value = false;
@@ -482,6 +503,19 @@ const persistedModelCount = computed(() => {
     </div>
 
     <div class="pf-field">
+      <label class="pf-label">{{ t('providers.fieldApiKeyEnv') }}</label>
+      <Input
+        v-model="form.apiKeyEnv"
+        size="sm"
+        :placeholder="t('providers.apiKeyEnvPlaceholder')"
+        :disabled="managed"
+        autocomplete="off"
+        spellcheck="false"
+      />
+      <span class="pf-hint-inline">{{ t('providers.apiKeyEnvHint') }}</span>
+    </div>
+
+    <div class="pf-field">
       <label class="pf-label">{{ t('providers.fieldBaseUrl') }}<span class="req"> *</span></label>
       <Input
         v-model="form.baseUrl"
@@ -492,6 +526,43 @@ const persistedModelCount = computed(() => {
         spellcheck="false"
         @input="contentTouched = true"
       />
+    </div>
+
+    <div class="pf-field">
+      <label class="pf-label">{{ t('providers.fieldDefaultModel') }}</label>
+      <Input
+        v-model="form.defaultModel"
+        size="sm"
+        :placeholder="t('providers.defaultModelPlaceholder')"
+        :disabled="managed"
+        autocomplete="off"
+        spellcheck="false"
+      />
+      <span class="pf-hint-inline">{{ t('providers.defaultModelHint') }}</span>
+    </div>
+
+    <div class="pf-field">
+      <label class="pf-label">{{ t('providers.fieldCustomHeaders') }}</label>
+      <Textarea
+        v-model="form.customHeaders"
+        size="sm"
+        :rows="2"
+        :placeholder="t('providers.customHeadersPlaceholder')"
+        :disabled="managed"
+      />
+      <span class="pf-hint-inline">{{ t('providers.customHeadersHint') }}</span>
+    </div>
+
+    <div class="pf-field">
+      <label class="pf-label">{{ t('providers.fieldEnv') }}</label>
+      <Textarea
+        v-model="form.env"
+        size="sm"
+        :rows="2"
+        :placeholder="t('providers.envPlaceholder')"
+        :disabled="managed"
+      />
+      <span class="pf-hint-inline">{{ t('providers.envHint') }}</span>
     </div>
 
     <div class="pf-field">

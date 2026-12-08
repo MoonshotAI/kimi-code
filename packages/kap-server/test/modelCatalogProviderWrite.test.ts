@@ -683,6 +683,50 @@ describe('server-v2 /api/v1 provider write endpoints', () => {
     });
   });
 
+  it('persists custom headers, env, and advanced model fields', async () => {
+    await boot('');
+    const created = await postJson<unknown>('/api/v1/providers', {
+      type: 'openai',
+      id: 'advanced-openai',
+      api_key: 'sk-advanced',
+      base_url: 'https://api.openai.example/v1',
+      custom_headers: { 'X-Tenant': 'kimi' },
+      env: { REGION: 'eu' },
+      models: [
+        {
+          model: 'gpt-advanced',
+          max_context_size: 200000,
+          max_input_size: 180000,
+          max_output_size: 16000,
+          capabilities: ['tool_use', 'thinking'],
+          support_efforts: ['low', 'medium', 'high'],
+          default_effort: 'medium',
+          off_effort: 'none',
+          adaptive_thinking: true,
+        },
+      ],
+    });
+    expect(created.status).toBe(201);
+    expect(created.body.code).toBe(0);
+
+    const onDisk = await readConfigToml();
+    expect(onDisk['providers']).toMatchObject({
+      'advanced-openai': {
+        custom_headers: { 'X-Tenant': 'kimi' },
+        env: { REGION: 'eu' },
+      },
+    });
+    expect(onDisk['models']).toMatchObject({
+      'advanced-openai/gpt-advanced': {
+        max_input_size: 180000,
+        max_output_size: 16000,
+        default_effort: 'medium',
+        off_effort: 'none',
+        support_efforts: ['low', 'medium', 'high'],
+      },
+    });
+  });
+
   it('merges onto existing model records: unknown fields preserved, form fields authoritative', async () => {
     const RICH_TOML = [
       '[providers.openai]',

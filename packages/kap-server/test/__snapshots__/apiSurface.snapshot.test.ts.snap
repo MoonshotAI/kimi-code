@@ -834,6 +834,10 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     ],
     [
       "POST",
+      "/api/v1/sessions/{session_id}/spec:resume",
+    ],
+    [
+      "POST",
       "/api/v1/sessions/{session_id}/steer",
     ],
     [

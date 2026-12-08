@@ -25,7 +25,19 @@ const { t } = useI18n();
 const client = useKimiWebClient();
 
 const loading = ref(true);
+const refreshingAll = ref(false);
 const view = ref<PanelView>({ kind: 'list' });
+
+async function refreshAll(): Promise<void> {
+  if (refreshingAll.value) return;
+  refreshingAll.value = true;
+  try {
+    await client.refreshAllProviders();
+    await Promise.all([client.loadProviders(), client.loadModels(), client.loadConfig()]);
+  } finally {
+    refreshingAll.value = false;
+  }
+}
 
 const flashId = ref('');
 let flashTimer = 0;
@@ -102,6 +114,10 @@ function onManagedRow(): void {
     <template v-if="view.kind === 'list'">
       <div class="pp-head">
         <h3 class="pp-title">{{ t('settings.tabs.providers') }}</h3>
+        <Button variant="secondary" size="sm" :disabled="refreshingAll" @click="refreshAll">
+          <Icon name="refresh" size="sm" />
+          {{ refreshingAll ? t('providers.refreshingAll') : t('providers.refreshAll') }}
+        </Button>
         <Button variant="secondary" size="sm" @click="navigate({ kind: 'add' })">
           <Icon name="plus" size="sm" />
           {{ t('providers.addProvider') }}

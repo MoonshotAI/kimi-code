@@ -597,6 +597,16 @@ onUnmounted(() => {
           <div class="mqs-list">
             <div class="mqs-divider" />
             <button
+              v-if="menu.currentModelId !== undefined && menu.currentModelId !== menu.defaultModelId"
+              type="button"
+              class="mqs-row"
+              data-row-key="action:set-default"
+              @click="emit('setDefaultModel', menu.currentModelId)"
+            >
+              <span class="mqs-action-label">{{ t('status.setAsDefault') }}</span>
+              <Icon name="star-outline" size="md" class="mqs-trailing" />
+            </button>
+            <button
               v-if="menu.providers.length > 0"
               :ref="setRowElement('action:provider')"
               type="button"

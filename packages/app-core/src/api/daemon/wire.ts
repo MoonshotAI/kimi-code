@@ -411,6 +411,9 @@ export interface WireProvider {
   type: string;
   base_url?: string;
   default_model?: string;
+  api_key_env?: string;
+  custom_headers?: Record<string, string>;
+  env?: Record<string, string>;
   has_api_key: boolean;
   status: 'connected' | 'error' | 'unconfigured';
   models?: string[];
@@ -437,8 +440,11 @@ export interface WireCreateProviderModel {
   display_name?: string;
   capabilities?: string[];
   protocol?: 'anthropic' | 'openai' | 'openai_responses';
+  max_input_size?: number;
   max_output_size?: number;
   support_efforts?: string[];
+  default_effort?: string;
+  off_effort?: string;
   adaptive_thinking?: boolean;
 }
 
@@ -447,6 +453,9 @@ export interface WireCreateProviderRequest {
   display_name?: string;
   type: string;
   api_key?: string;
+  api_key_env?: string;
+  custom_headers?: Record<string, string>;
+  env?: Record<string, string>;
   base_url?: string;
   default_model?: string;
   models: WireCreateProviderModel[];
@@ -456,8 +465,11 @@ export interface WireUpdateProviderRequest {
   display_name?: string;
   type: string;
   api_key?: string;
+  api_key_env?: string;
+  custom_headers?: Record<string, string>;
+  env?: Record<string, string>;
   base_url?: string;
-  default_model?: string;
+  default_model?: string | null;
   models: WireCreateProviderModel[];
 }
 

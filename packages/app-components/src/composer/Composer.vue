@@ -2871,10 +2871,26 @@ const quickModelMenuPayload = computed<QuickModelMenuPayload>(() => ({
   activeProviderLabel: providerDisplayName(menuProvider.value, t, providerCatalog.activeProviders),
   ...(menuModel.value?.id === undefined ? {} : { currentModelId: menuModel.value.id }),
   ...(menuThinkingLevel.value === undefined ? {} : { currentEffort: menuThinkingLevel.value }),
+  ...(client.config.value?.defaultModel === undefined
+    ? {}
+    : { defaultModelId: client.config.value.defaultModel }),
   effortDescriptions: menuEffortDescriptions.value,
 }));
 
+function setQuickMenuDefaultModel(modelId: string): void {
+  const model = models.value?.find((entry) => entry.id === modelId);
+  const label = model?.displayName ?? model?.model ?? modelId;
+  void client.updateConfig({ defaultModel: modelId }).then((saved) => {
+    if (saved) client.notify({ severity: 'info', title: t('status.defaultModelSet', { model: label }) });
+    return saved;
+  });
+}
+
 function onQuickModelAction(action: QuickModelMenuAction): void {
+  if (action.type === 'set-default-model') {
+    setQuickMenuDefaultModel(action.modelId);
+    return;
+  }
   if (action.type === 'select-provider') {
     menuProvider.value = action.providerId;
     providerModelsSnapshot.value = providerModelsForMenu(models.value ?? [], action.providerId, menuDraftModelId.value);
@@ -3855,12 +3871,14 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
             :active-provider-label="quickModelMenuPayload.activeProviderLabel"
             :current-model-id="quickModelMenuPayload.currentModelId"
             :current-effort="quickModelMenuPayload.currentEffort"
+            :default-model-id="quickModelMenuPayload.defaultModelId"
             :effort-descriptions="quickModelMenuPayload.effortDescriptions"
             :max-height="webModelMenuMaxHeight"
             @click.stop
             @select-model="(modelId, effort, fromSearch) => onQuickModelAction({ type: 'select-model', modelId, ...(effort === undefined ? {} : { effort }), ...(fromSearch === true ? { fromSearch: true } : {}) })"
             @select-effort="(effort) => onQuickModelAction({ type: 'select-effort', effort })"
             @select-provider="(providerId) => onQuickModelAction({ type: 'select-provider', providerId })"
+            @set-default-model="(modelId) => onQuickModelAction({ type: 'set-default-model', modelId })"
             @dismiss="dismissModelMenu"
           />
         </Transition>
@@ -3938,6 +3956,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
       @select-model="(modelId, effort, fromSearch) => onQuickModelAction({ type: 'select-model', modelId, ...(effort === undefined ? {} : { effort }), ...(fromSearch === true ? { fromSearch: true } : {}) })"
       @select-effort="(effort) => onQuickModelAction({ type: 'select-effort', effort })"
       @select-provider="(providerId) => onQuickModelAction({ type: 'select-provider', providerId })"
+      @set-default-model="(modelId) => onQuickModelAction({ type: 'set-default-model', modelId })"
       @dismiss="dismissModelMenu"
     />
   </Teleport>

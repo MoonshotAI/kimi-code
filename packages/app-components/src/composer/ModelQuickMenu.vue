@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import type { AppModel } from '@moonshot-ai/app-core/api';
 import { commitLevel, effectiveThinkingLevel, effortLabel, modelThinkingAvailability, providerDisplayName, segmentsFor } from '@moonshot-ai/app-core/lib';
 import { searchModelsForMenu } from '@moonshot-ai/app-client/lib';
-import { Icon, Tooltip, useImeComposition } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, Tooltip, useImeComposition } from '@moonshot-ai/app-ui';
 import ModelCapabilityInfo from './ModelCapabilityInfo.vue';
 import ModelMenuScrollThumb from './ModelMenuScrollThumb.vue';
 import './model-menu-caption.css';
@@ -45,6 +45,7 @@ const props = defineProps<{
   activeProviderLabel: string;
   currentModelId?: string;
   currentEffort?: string;
+  defaultModelId?: string;
   effortDescriptions?: Record<string, string>;
   maxHeight: number;
   hostFrame?: { x: number; y: number; viewportWidth: number; viewportHeight: number };
@@ -519,6 +520,17 @@ defineExpose({
                 <template v-for="(part, index) in highlightSearchText(entry.providerName, entry.providerRanges)" :key="index"><span v-if="part.matched" class="mqm-match">{{ part.text }}</span><template v-else>{{ part.text }}</template></template>
               </span>
             </span>
+            <IconButton
+              v-if="entry.model.id !== props.defaultModelId"
+              class="mqm-default-btn"
+              size="sm"
+              :label="t('status.setAsDefault')"
+              :tooltip="t('status.setAsDefault')"
+              @click.stop="emit('setDefaultModel', entry.model.id)"
+            >
+              <Icon name="star-outline" size="sm" />
+            </IconButton>
+            <Icon v-else name="star" size="sm" class="mqm-default-mark" :title="t('status.defaultModel')" />
             <Icon v-if="supportsThinkingSubmenu(entry.model)" name="chevron-right" size="sm" class="mqm-trailing-icon" />
           </div>
         </template>
@@ -564,6 +576,17 @@ defineExpose({
               <span class="mqm-provider model-menu-caption">{{ providerLabel(model.provider) }}</span>
             </span>
             <Icon v-if="model.id === props.currentModelId" name="check" size="sm" class="mqm-trailing-icon" />
+            <IconButton
+              v-if="model.id !== props.defaultModelId"
+              class="mqm-default-btn"
+              size="sm"
+              :label="t('status.setAsDefault')"
+              :tooltip="t('status.setAsDefault')"
+              @click.stop="emit('setDefaultModel', model.id)"
+            >
+              <Icon name="star-outline" size="sm" />
+            </IconButton>
+            <Icon v-else name="star" size="sm" class="mqm-default-mark" :title="t('status.defaultModel')" />
           </div>
         </div>
         <div class="mqm-divider" />
@@ -598,6 +621,17 @@ defineExpose({
           >
             <span class="mqm-name">{{ model.displayName ?? model.model }}</span>
             <Icon v-if="model.id === props.currentModelId" name="check" size="sm" class="mqm-trailing-icon" />
+            <IconButton
+              v-if="model.id !== props.defaultModelId"
+              class="mqm-default-btn"
+              size="sm"
+              :label="t('status.setAsDefault')"
+              :tooltip="t('status.setAsDefault')"
+              @click.stop="emit('setDefaultModel', model.id)"
+            >
+              <Icon name="star-outline" size="sm" />
+            </IconButton>
+            <Icon v-else name="star" size="sm" class="mqm-default-mark" :title="t('status.defaultModel')" />
           </div>
         </div>
       </template>
@@ -939,6 +973,17 @@ defineExpose({
 .mqm-trailing-icon {
   flex: none;
   color: var(--color-text-muted);
+}
+.mqm-default-btn {
+  flex: none;
+  opacity: 0;
+}
+.mqm-row:is(:hover, :focus-within, .is-active) .mqm-default-btn {
+  opacity: 1;
+}
+.mqm-default-mark {
+  flex: none;
+  color: var(--star);
 }
 .mqm-match {
   color: var(--color-accent);

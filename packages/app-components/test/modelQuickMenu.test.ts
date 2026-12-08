@@ -61,6 +61,7 @@ function mountMenu(state: QuickModelMenuPayload, maxHeight = 480): void {
         onSelectModel: (modelId, effort, fromSearch) => actions.push({ type: 'select-model', modelId, ...(effort === undefined ? {} : { effort }), ...(fromSearch === true ? { fromSearch: true } : {}) }),
         onSelectEffort: (effort) => actions.push({ type: 'select-effort', effort }),
         onSelectProvider: (providerId) => actions.push({ type: 'select-provider', providerId }),
+        onSetDefaultModel: (modelId) => actions.push({ type: 'set-default-model', modelId }),
         onDismiss: () => { dismissed += 1; },
       }),
   });
@@ -106,7 +107,18 @@ describe('ModelQuickMenu states', () => {
     const providerRows = rows('.mqm-provider-scroll .mqm-row');
     expect(providerRows.every((row) => !row.classList.contains('mqm-row--two-line'))).toBe(true);
     expect(providerRows.every((row) => row.querySelector('.mqm-provider') === null)).toBe(true);
-    expect(host.querySelectorAll('[data-row-key="provider:kimi/k2.5"] svg')).toHaveLength(1);
+    expect(
+      host.querySelectorAll('[data-row-key="provider:kimi/k2.5"] .mqm-trailing-icon'),
+    ).toHaveLength(1);
+    expect(host.querySelector('[data-row-key="provider:kimi/k2.5"] .mqm-default-btn')).not.toBeNull();
+  });
+
+  it('sets a model as the default from its star without selecting it', () => {
+    mountMenu(initialState({ defaultModelId: 'kimi/k2.5' }));
+    const row = host.querySelector<HTMLElement>('[data-row-key="recent:openrouter/sonnet"]');
+    const button = row?.querySelector<HTMLElement>('.mqm-default-btn');
+    button?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(actions).toEqual([{ type: 'set-default-model', modelId: 'openrouter/sonnet' }]);
   });
 
   it('names providers from the supplied labels when the provider catalog is not loaded', async () => {

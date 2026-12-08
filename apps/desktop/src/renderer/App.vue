@@ -86,7 +86,7 @@ import { getCredential, initServerAuth, onAuthRequired, pathRelativeTo } from '@
 import { clearEmbeddedServerCredential } from './lib/embeddedServerAuth';
 import { pickWorkspaceDirectoryWithFallback } from './lib/nativeWorkspacePicker';
 import type { AppConfig, OAuthRegion, ThinkingLevel } from './api/types';
-import { effectiveThinkingLevel } from '@moonshot-ai/app-core/lib';
+import { commitLevel, effectiveThinkingLevel, segmentsFor } from '@moonshot-ai/app-core/lib';
 import { isPurePreviewFile, modelDisplayName, subagentEffortSuffix } from '@moonshot-ai/app-core/lib';
 import { stripSkillPrefix, skillCommandArgs } from '@moonshot-ai/app-core/lib';
 import { TOWER_STATUS_PROMPT, TOWER_TEARDOWN_PROMPT } from '@moonshot-ai/app-core/lib';
@@ -2542,8 +2542,19 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
     return;
   }
   if (cmd === '/effort' || cmd.startsWith('/effort ')) {
-    const levels: ThinkingLevel[] = ['off', 'low', 'medium', 'high', 'max'];
+    const model = client.models.value.find((item) => item.id === client.status.value.modelId);
+    const levels = segmentsFor(model);
     const arg = cmd.slice('/effort'.length).trim().toLowerCase();
+    if (arg && !levels.includes(arg)) {
+      client.notify({
+        severity: 'warning',
+        title: t('commands.effort.unsupported', {
+          level: arg,
+          levels: levels.join(', '),
+        }),
+      });
+      return;
+    }
     let nextLevel: ThinkingLevel;
     if (arg) {
       nextLevel = arg as ThinkingLevel;

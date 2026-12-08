@@ -13,6 +13,7 @@ export interface QuickModelMenuEmits {
   selectModel: [modelId: string, effort?: string, fromSearch?: boolean];
   selectEffort: [effort: string];
   selectProvider: [providerId: string];
+  setDefaultModel: [modelId: string];
   dismiss: [];
 }
 

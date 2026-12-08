@@ -160,6 +160,7 @@ export default {
   effort: {
     desc: '设置或切换思考深度：/effort [off|on|low|medium|high|max|auto]',
     updated: '已将思考深度设为「{level}」。',
+    unsupported: '当前模型不支持「{level}」。可选：{levels}。',
   },
   provider: { desc: '打开模型供应商配置' },
   permission: {

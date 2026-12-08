@@ -14,10 +14,12 @@ export interface QuickModelMenuPayload {
   activeProviderLabel: string;
   currentModelId?: string;
   currentEffort?: string;
+  defaultModelId?: string;
   effortDescriptions?: Record<string, string>;
 }
 
 export type QuickModelMenuAction =
   | { type: 'select-model'; modelId: string; effort?: string; fromSearch?: boolean }
   | { type: 'select-effort'; effort: string }
-  | { type: 'select-provider'; providerId: string };
+  | { type: 'select-provider'; providerId: string }
+  | { type: 'set-default-model'; modelId: string };

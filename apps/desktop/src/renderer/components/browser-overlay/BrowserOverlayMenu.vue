@@ -418,6 +418,7 @@ onUnmounted(() => {
       :active-provider-label="config.modelMenu.activeProviderLabel"
       :current-model-id="config.modelMenu.currentModelId"
       :current-effort="config.modelMenu.currentEffort"
+      :default-model-id="config.modelMenu.defaultModelId"
       :effort-descriptions="config.modelMenu.effortDescriptions"
       :max-height="config.maxHeight ?? 480"
       :host-frame="modelMenuFrame ?? undefined"

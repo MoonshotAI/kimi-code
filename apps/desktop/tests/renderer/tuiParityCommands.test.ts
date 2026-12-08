@@ -168,3 +168,114 @@ describe('App.vue command wiring', () => {
     expect(specBlock).toContain("t('commands.spec.unknownSubcommand', { subcmd: arg })");
   });
 });
+
+describe('advisor and add-dir parity wiring', () => {
+  const appSource = readFileSync('src/renderer/App.vue', 'utf8');
+  const slashSource = readFileSync('../../packages/app-core/src/lib/slashCommands.ts', 'utf8');
+
+  function slice(startMarker: string, endMarker: string): string {
+    const start = appSource.indexOf(startMarker);
+    expect(start).toBeGreaterThan(-1);
+    const end = appSource.indexOf(endMarker, start);
+    expect(end).toBeGreaterThan(start);
+    return appSource.slice(start, end);
+  }
+
+  const advisorBranch = slice("if (cmd === '/advisor'", "if (cmd === '/add-dir'");
+
+  function within(startMarker: string, endMarker: string): string {
+    const start = advisorBranch.indexOf(startMarker);
+    expect(start).toBeGreaterThan(-1);
+    const end = advisorBranch.indexOf(endMarker, start);
+    expect(end).toBeGreaterThan(start);
+    return advisorBranch.slice(start, end);
+  }
+
+  it('registers /advisor with an argument hint', () => {
+    expect(slashSource).toContain("name: '/advisor'");
+    expect(slashSource).toContain("argHint: 'commands.advisor.argHint'");
+  });
+
+  it('opens Settings → Agent for bare /advisor without touching the config', () => {
+    const branch = within("if (!arg) {", "if (lowerArg === 'off'");
+    expect(branch).toContain("openSettingsTab('agent')");
+    expect(branch).not.toContain('setAdvisorConfig');
+  });
+
+  it('writes the advisor config only for the on and off paths', () => {
+    const off = within("if (lowerArg === 'off'", "if (lowerArg === 'status')");
+    expect(off).toContain('setAdvisorConfig({ enabled: false })');
+    const on = within("if (lowerArg === 'on'", "if (resolveModel(arg) === undefined)");
+    expect(on).toContain('setAdvisorConfig({ enabled: true })');
+    expect(on).toContain('setAdvisorConfig({ enabled: true, model: currentModel })');
+    const alias = advisorBranch.slice(advisorBranch.indexOf("if (resolveModel(arg) === undefined)"));
+    expect(alias).not.toContain('setAdvisorConfig');
+  });
+
+  it('resolves the current model, rejects the dash sentinel, and falls back to Settings', () => {
+    const on = within("if (lowerArg === 'on'", "if (resolveModel(arg) === undefined)");
+    expect(on).toContain("currentModelId !== '—'");
+    expect(advisorBranch).toContain('client.models.value.find');
+    expect(advisorBranch).toContain('activeModels.value.find');
+    expect(on).toContain("openSettingsTab('agent')");
+  });
+
+  it('validates /effort against the current model instead of a fixed ladder', () => {
+    const body = slice("if (cmd === '/effort'", "if (cmd === '/permission'");
+    expect(body).toContain('segmentsFor(model)');
+    expect(body).toContain("t('commands.effort.unsupported'");
+    expect(body).not.toContain("const levels: ThinkingLevel[] = ['off', 'low', 'medium', 'high', 'max']");
+  });
+
+  it('warns on an unknown advisor alias instead of opening Settings', () => {
+    const alias = advisorBranch.slice(advisorBranch.indexOf("if (resolveModel(arg) === undefined)"));
+    const warning = alias.slice(0, alias.indexOf('return;'));
+    expect(warning).toContain("t('commands.advisor.unknownModel', { model: arg })");
+    expect(warning).not.toContain("openSettingsTab('agent')");
+  });
+
+  it('lists additional dirs for /add-dir list instead of adding a path', () => {
+    const branch = slice("if (cmd === '/add-dir'", 'const wsId = client.activeWorkspaceId.value');
+    expect(branch).toContain("dirPath.toLowerCase() === 'list'");
+    expect(branch).toContain('visibleWorkspace.value?.additionalDirs');
+    expect(branch).toContain("t('commands.addDir.listTitle')");
+    expect(branch).not.toContain('addWorkspaceDir');
+  });
+});
+
+describe('worktree parity wiring', () => {
+  const appSource = readFileSync('src/renderer/App.vue', 'utf8');
+  const menuSource = readFileSync(
+    '../../packages/app-components/src/sidebar/WorkspaceMenu.vue',
+    'utf8',
+  );
+  const contractsSource = readFileSync('../../packages/app-client/src/contracts.ts', 'utf8');
+  const slashSource = readFileSync('../../packages/app-core/src/lib/slashCommands.ts', 'utf8');
+
+  it('registers /worktree and opens it from an if branch before the switch', () => {
+    expect(slashSource).toContain("name: '/worktree'");
+    expect(appSource).toContain("if (cmd === '/worktree' || cmd.startsWith('/worktree '))");
+    const branch = appSource.slice(
+      appSource.indexOf("if (cmd === '/worktree' || cmd.startsWith('/worktree '))"),
+      appSource.indexOf('switch (cmd)', appSource.indexOf("if (cmd === '/worktree' || cmd.startsWith('/worktree '))")),
+    );
+    expect(branch).toContain('showWorktreeDialog.value = true');
+    expect(branch).toContain("t('commands.worktree.usage')");
+  });
+
+  it('mounts the dialog and hands selection and move results to the client', () => {
+    expect(appSource).toContain('<WorktreeDialog');
+    expect(appSource).toContain(':workspace="worktreeWorkspace"');
+    expect(appSource).toContain('@session-opened="(id) => client.selectSession(id)"');
+    expect(appSource).toContain('@session-moved="(id) => client.reloadSession(id)"');
+  });
+
+  it('opens worktrees from the workspace menu through the contracts opener', () => {
+    expect(contractsSource).toContain('registerWorktreeOpener');
+    expect(contractsSource).toContain('openWorktrees');
+    expect(menuSource).toContain('openWorktrees');
+    expect(menuSource).toContain("t('worktree.menu')");
+    expect(appSource).toContain('registerWorktreeOpener');
+    expect(appSource).toContain('workspaces.workspaceById.get(workspaceId)');
+  });
+});

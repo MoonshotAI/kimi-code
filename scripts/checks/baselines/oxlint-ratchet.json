@@ -6567,7 +6567,7 @@
     "packages/core/src/llm/builtin/protocol/openai/lower.ts": 1,
     "packages/kap-server/src/routes/context.ts": 3,
     "packages/kap-server/src/routes/cron.ts": 1,
-    "packages/kap-server/src/routes/modelCatalog.ts": 4,
+    "packages/kap-server/src/routes/modelCatalog.ts": 1,
     "packages/kap-server/test/files.test.ts": 1,
     "packages/kosong/src/http/undici-agent.ts": 1,
     "packages/minidb/bench/baseline.ts": 2,

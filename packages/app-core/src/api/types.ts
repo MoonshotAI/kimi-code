@@ -688,6 +688,9 @@ export interface AppProvider {
   type: string;
   baseUrl?: string;
   defaultModel?: string;
+  apiKeyEnv?: string;
+  customHeaders?: Record<string, string>;
+  env?: Record<string, string>;
   hasApiKey: boolean;
   status: 'connected' | 'error' | 'unconfigured';
   models?: string[];
@@ -716,8 +719,11 @@ export interface AddProviderModelInput {
   displayName?: string;
   capabilities?: string[];
   protocol?: ProviderModelProtocol;
+  maxInputSize?: number;
   maxOutputSize?: number;
   supportEfforts?: string[];
+  defaultEffort?: string;
+  offEffort?: string;
   adaptiveThinking?: boolean;
 }
 
@@ -726,6 +732,9 @@ export interface AddProviderInput {
   displayName?: string;
   type: string;
   apiKey?: string;
+  apiKeyEnv?: string;
+  customHeaders?: Record<string, string>;
+  env?: Record<string, string>;
   baseUrl?: string;
   defaultModel?: string;
   models?: AddProviderModelInput[];
@@ -739,8 +748,11 @@ export interface UpdateProviderInput {
   displayName?: string;
   type: string;
   apiKey?: string;
+  apiKeyEnv?: string;
+  customHeaders?: Record<string, string>;
+  env?: Record<string, string>;
   baseUrl?: string;
-  defaultModel?: string;
+  defaultModel?: string | null;
   models: AddProviderModelInput[];
 }
 
@@ -893,6 +905,7 @@ export interface AppConfig {
   experimental?: AppExperimentalConfig;
   promptOptimizer?: { timeoutMs?: number; effort?: string };
   advisor?: { enabled?: boolean; model?: string; effort?: string; timeoutMs?: number };
+  github?: { token?: string };
   telemetry?: boolean;
   disableFeedbackSurvey?: boolean;
   raw?: Record<string, unknown>;

@@ -11,6 +11,7 @@ const FONT_SCALE_DEFAULT: FontScale = 'medium';
 
 const KEY_COLOR_SCHEME = 'kimi-web.color-scheme';
 const KEY_FONT_SCALE = 'kimi-web.font-scale';
+const KEY_MERMAID_ENABLED = 'kimi-web.mermaid-enabled';
 const LEGACY_KEY_UI_FONT_SIZE = 'kimi-web.ui-font-size';
 
 function storageGet(key: string): string | null {
@@ -84,8 +85,13 @@ function applyFontScale(scale: FontScale): void {
   document.documentElement.dataset['fontScale'] = scale;
 }
 
+function loadMermaidEnabled(): boolean {
+  return storageGet(KEY_MERMAID_ENABLED) !== '0';
+}
+
 const colorScheme = ref<ColorScheme>(loadColorScheme());
 const fontScale = ref<FontScale>(loadFontScale());
+const mermaidEnabled = ref(loadMermaidEnabled());
 
 let started = false;
 function startDomSync(): void {
@@ -107,6 +113,11 @@ function setFontScale(scale: FontScale): void {
   storageSet(KEY_FONT_SCALE, scale);
 }
 
+function setMermaidEnabled(enabled: boolean): void {
+  mermaidEnabled.value = enabled;
+  storageSet(KEY_MERMAID_ENABLED, enabled ? '1' : '0');
+}
+
 export function useAppearance() {
   startDomSync();
   return {
@@ -114,5 +125,7 @@ export function useAppearance() {
     fontScale,
     setColorScheme,
     setFontScale,
+    mermaidEnabled,
+    setMermaidEnabled,
   };
 }

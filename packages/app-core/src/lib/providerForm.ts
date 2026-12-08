@@ -24,8 +24,11 @@ export interface ModelRow {
   displayName: string;
   capabilities: string[];
   supportEfforts: string[];
+  defaultEffort?: string;
+  offEffort?: string;
   adaptiveThinking?: boolean;
   protocol?: ProviderModelProtocol;
+  maxInputSize?: number;
   maxOutputSize?: number;
 }
 
@@ -36,8 +39,31 @@ export interface ProviderFormState {
   displayName?: string;
   type: string;
   apiKey: string;
+  apiKeyEnv?: string;
+  customHeaders?: string;
+  env?: string;
   baseUrl: string;
+  defaultModel?: string;
   models: ModelRow[];
+}
+
+export function formatKeyValueLines(value: Record<string, string> | undefined): string {
+  if (value === undefined) return '';
+  return Object.entries(value)
+    .map(([key, entry]) => `${key}=${entry}`)
+    .join('\n');
+}
+
+export function parseKeyValueLines(text: string | undefined): Record<string, string> | undefined {
+  const entries: Array<[string, string]> = [];
+  for (const line of (text ?? '').split('\n')) {
+    const separator = line.indexOf('=');
+    if (separator === -1) continue;
+    const key = line.slice(0, separator).trim();
+    if (key === '') continue;
+    entries.push([key, line.slice(separator + 1).trim()]);
+  }
+  return entries.length === 0 ? undefined : Object.fromEntries(entries);
 }
 
 export function emptyModelRow(): ModelRow {
@@ -82,9 +108,16 @@ export function providerModelRows(
         ? { adaptiveThinking: record['adaptiveThinking'] }
         : {}),
       ...(protocol !== undefined ? { protocol } : {}),
+      ...(typeof record['maxInputSize'] === 'number'
+        ? { maxInputSize: record['maxInputSize'] }
+        : {}),
       ...(typeof record['maxOutputSize'] === 'number'
         ? { maxOutputSize: record['maxOutputSize'] }
         : {}),
+      ...(typeof record['defaultEffort'] === 'string'
+        ? { defaultEffort: record['defaultEffort'] }
+        : {}),
+      ...(typeof record['offEffort'] === 'string' ? { offEffort: record['offEffort'] } : {}),
     });
   }
   return rows;
@@ -95,10 +128,12 @@ export type ProviderFormError =
   | 'idRequired'
   | 'idInvalid'
   | 'apiKeyRequired'
+  | 'credentialConflict'
   | 'baseUrlRequired'
   | 'modelRequired'
   | 'contextSizeRequired'
-  | 'contextSizeInvalid';
+  | 'contextSizeInvalid'
+  | 'defaultModelUnknown';
 
 export const PROVIDER_ID_PATTERN = /^[\p{L}\p{N}][\p{L}\p{N}\-_ ]*$/u;
 
@@ -155,6 +190,9 @@ export function validateProviderForm(
     if (!PROVIDER_ID_PATTERN.test(id)) return 'idInvalid';
   }
   if (opts.requireApiKey === true && state.apiKey.trim() === '') return 'apiKeyRequired';
+  if (state.apiKey.trim() !== '' && (state.apiKeyEnv ?? '').trim() !== '') {
+    return 'credentialConflict';
+  }
   if (opts.requireBaseUrl === true && state.baseUrl.trim() === '') return 'baseUrlRequired';
   if (state.models.length === 0) return 'modelRequired';
   for (const row of state.models) {
@@ -162,6 +200,10 @@ export function validateProviderForm(
     const size = row.maxContextSize.trim();
     if (size === '') return 'contextSizeRequired';
     if (!/^\d+$/.test(size) || Number(size) < 1) return 'contextSizeInvalid';
+  }
+  const defaultModel = (state.defaultModel ?? '').trim();
+  if (defaultModel !== '' && !state.models.some((row) => row.model.trim() === defaultModel)) {
+    return 'defaultModelUnknown';
   }
   return null;
 }
@@ -176,7 +218,10 @@ function buildModels(rows: ModelRow[]): AddProviderModelInput[] {
       ...(row.supportEfforts.length > 0 ? { supportEfforts: [...row.supportEfforts] } : {}),
       ...(row.adaptiveThinking !== undefined ? { adaptiveThinking: row.adaptiveThinking } : {}),
       ...(row.protocol !== undefined ? { protocol: row.protocol } : {}),
+      ...(row.maxInputSize !== undefined ? { maxInputSize: row.maxInputSize } : {}),
       ...(row.maxOutputSize !== undefined ? { maxOutputSize: row.maxOutputSize } : {}),
+      ...(row.defaultEffort !== undefined ? { defaultEffort: row.defaultEffort } : {}),
+      ...(row.offEffort !== undefined ? { offEffort: row.offEffort } : {}),
       ...(displayName === '' ? {} : { displayName }),
     };
   });
@@ -186,14 +231,22 @@ export function buildAddProviderInput(state: ProviderFormState): AddProviderInpu
   const id = state.id.trim();
   const displayName = (state.displayName ?? '').trim();
   const apiKey = state.apiKey.trim();
+  const apiKeyEnv = (state.apiKeyEnv ?? '').trim();
+  const customHeaders = parseKeyValueLines(state.customHeaders);
+  const env = parseKeyValueLines(state.env);
   const baseUrl = state.baseUrl.trim();
+  const defaultModel = (state.defaultModel ?? '').trim();
   return {
     id,
     ...(displayName === '' || displayName === id ? {} : { displayName }),
     type: state.type,
     models: buildModels(state.models),
     ...(apiKey === '' ? {} : { apiKey }),
+    ...(apiKeyEnv === '' ? {} : { apiKeyEnv }),
+    ...(customHeaders === undefined ? {} : { customHeaders }),
+    ...(env === undefined ? {} : { env }),
     ...(baseUrl === '' ? {} : { baseUrl }),
+    ...(defaultModel === '' ? {} : { defaultModel }),
   };
 }
 
@@ -205,12 +258,16 @@ export function buildUpdateProviderInput(
   const models = buildModels(state.models);
   const displayName = (state.displayName ?? '').trim();
   const apiKey = state.apiKey.trim();
+  const apiKeyEnv = (state.apiKeyEnv ?? '').trim();
+  const customHeaders = parseKeyValueLines(state.customHeaders);
+  const env = parseKeyValueLines(state.env);
   const baseUrl = state.baseUrl.trim();
   const configuredDefault = opts?.existingDefaultModel?.trim() ?? '';
   const bareDefault =
     configuredDefault.indexOf('/') >= 0
       ? configuredDefault.slice(configuredDefault.indexOf('/') + 1)
       : configuredDefault;
+  const defaultModel = (state.defaultModel ?? '').trim();
   return {
     ...(existing !== undefined && displayName !== ''
       ? { displayName: displayName === existing.id ? '' : displayName }
@@ -218,10 +275,23 @@ export function buildUpdateProviderInput(
     type: state.type,
     models,
     ...(apiKey === '' && opts?.includeBlankApiKey !== true ? {} : { apiKey }),
+    ...(apiKeyEnv === '' ? {} : { apiKeyEnv }),
+    ...(customHeaders !== undefined
+      ? { customHeaders }
+      : existing !== undefined && Object.keys(existing.customHeaders ?? {}).length > 0
+        ? { customHeaders: {} }
+        : {}),
+    ...(env !== undefined
+      ? { env }
+      : existing !== undefined && Object.keys(existing.env ?? {}).length > 0
+        ? { env: {} }
+        : {}),
     ...(baseUrl === '' ? {} : { baseUrl }),
-    ...(bareDefault !== '' && models.some((m) => m.model === bareDefault)
-      ? { defaultModel: bareDefault }
-      : {}),
+    ...(defaultModel !== ''
+      ? { defaultModel }
+      : bareDefault !== ''
+        ? { defaultModel: null }
+        : {}),
   };
 }
 

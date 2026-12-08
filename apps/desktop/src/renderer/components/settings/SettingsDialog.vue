@@ -34,7 +34,7 @@ import { track } from '../../lib/track';
 import DockIconPicker from './DockIconPicker.vue';
 import BrowserSettingsTab from '../browser/BrowserSettingsTab.vue';
 import { copyTextToClipboard, hasDesktopBridge, isLinuxDesktop, isMacosDesktop, isRcLocation, prefersNativeTitleBar, providerDisplayName } from '@moonshot-ai/app-core/lib';
-import { useSessionMentions, useSidebarTabs } from '@moonshot-ai/app-core';
+import { useAppearance, useSessionMentions, useSidebarTabs } from '@moonshot-ai/app-core';
 import { configStore, hostsStore, workspacesStore, modelsStore } from '@moonshot-ai/app-client/stores';
 import { useActivityRunFolding, useExternalSessionSync, useInlineSlashTrigger, usePasteImageAutoMention, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '@moonshot-ai/app-client';
 import { useVibrancy } from '../../composables/useVibrancy';
@@ -48,7 +48,7 @@ import type { AppConfig, AppModel, ManagedQuotaResult, ManagedUserInfo, Thinking
 import PlanUsageCard from './PlanUsageCard.vue';
 import { SecondaryModelPicker } from '@moonshot-ai/app-components';
 import { PlanUpgradeCard } from '@moonshot-ai/app-components';
-import { Badge, Button, Dialog, Field, Icon, IconButton, NumberInput, SegmentedControl, Select, Switch, Tooltip } from '@moonshot-ai/app-ui';
+import { Badge, Button, Dialog, Field, Icon, IconButton, Input, NumberInput, SegmentedControl, Select, Switch, Tooltip } from '@moonshot-ai/app-ui';
 import type { BrowserSettingsSection } from '../../../shared/browser-data';
 import {
   visibleSettingsTabs,
@@ -934,6 +934,29 @@ watch(activeTab, () => {
 });
 
 const client = useKimiWebClient();
+const { mermaidEnabled, setMermaidEnabled } = useAppearance();
+const githubToken = ref('');
+const githubSaving = ref(false);
+
+async function saveGitHubToken(): Promise<void> {
+  const token = githubToken.value.trim();
+  if (token === '') return;
+  githubSaving.value = true;
+  try {
+    await client.updateConfig({ github: { token } });
+    githubToken.value = '';
+    client.notify({ severity: 'info', title: t('settings.githubTokenSaved') });
+  } catch (error) {
+    client.notify({
+      severity: 'warning',
+      title: t('settings.githubTokenFailed', {
+        message: error instanceof Error ? error.message : String(error),
+      }),
+    });
+  } finally {
+    githubSaving.value = false;
+  }
+}
 
 const showPlanUpgrade = computed(() => signedIn.value && client.managedMembership.value === 'free');
 
@@ -1090,6 +1113,17 @@ defineExpose({ confirmDiscard });
                   { value: 'system', label: t('theme.system') },
                 ]"
                 @update:model-value="onColorScheme($event as ColorScheme)"
+              />
+            </div>
+            <div class="row">
+              <span class="rlabel">
+                {{ t('settings.renderMermaid') }}
+                <span class="hint">{{ t('settings.renderMermaidHint') }}</span>
+              </span>
+              <Switch
+                :model-value="mermaidEnabled"
+                :label="t('settings.renderMermaid')"
+                @update:model-value="setMermaidEnabled"
               />
             </div>
             <div class="row language-row">
@@ -1690,6 +1724,30 @@ defineExpose({ confirmDiscard });
           <section class="sec">
             <h3 class="sec-title">{{ t('settings.diagnostics') }}</h3>
             <div class="settings-group">
+            <div class="row">
+              <span class="rlabel">
+                {{ t('settings.githubToken') }}
+                <span class="hint">{{ t('settings.githubTokenHint') }}</span>
+              </span>
+              <div class="rvalue-wrap">
+                <Input
+                  v-model="githubToken"
+                  size="sm"
+                  type="password"
+                  :placeholder="t('settings.githubTokenPlaceholder')"
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  :disabled="githubSaving || githubToken.trim() === ''"
+                  @click="saveGitHubToken"
+                >
+                  {{ githubSaving ? t('settings.githubTokenSaving') : t('settings.githubTokenSave') }}
+                </Button>
+              </div>
+            </div>
             <div class="row">
               <span class="rlabel">
                 {{ t('settings.debugMode') }}

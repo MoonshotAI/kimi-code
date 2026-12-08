@@ -291,6 +291,10 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
         if (credential.apiKey !== undefined) provider.apiKey = credential.apiKey;
         if (credential.apiKeyEnv !== undefined) provider.apiKeyEnv = credential.apiKeyEnv;
         if (req.body.base_url !== undefined) provider.baseUrl = req.body.base_url;
+        if (req.body.custom_headers !== undefined) {
+          provider.customHeaders = { ...req.body.custom_headers };
+        }
+        if (req.body.env !== undefined) provider.env = { ...req.body.env };
         if (req.body.default_model !== undefined) {
           provider.defaultModel = `${id}/${req.body.default_model}`;
         }
@@ -306,9 +310,12 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
           if (entry.display_name !== undefined) alias.displayName = entry.display_name;
           if (entry.capabilities !== undefined) alias.capabilities = [...entry.capabilities];
           if (entry.protocol !== undefined) alias.protocol = entry.protocol;
+          if (entry.max_input_size !== undefined) alias.maxInputSize = entry.max_input_size;
           if (entry.max_output_size !== undefined) alias.maxOutputSize = entry.max_output_size;
           if (entry.support_efforts !== undefined)
             alias.supportEfforts = [...entry.support_efforts];
+          if (entry.default_effort !== undefined) alias.defaultEffort = entry.default_effort;
+          if (entry.off_effort !== undefined) alias.offEffort = entry.off_effort;
           if (entry.adaptive_thinking !== undefined)
             alias.adaptiveThinking = entry.adaptive_thinking;
           aliases[`${id}/${entry.model}`] = alias;
@@ -414,7 +421,19 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
         }
         provider.apiKey = credential.apiKey;
         provider.apiKeyEnv = credential.apiKeyEnv;
-        if (req.body.base_url !== undefined) provider.baseUrl = req.body.base_url || undefined;
+        if (req.body.base_url !== undefined) {
+          provider.baseUrl =
+            req.body.base_url === '' ? undefined : (req.body.base_url ?? undefined);
+        }
+        if (req.body.custom_headers !== undefined) {
+          provider.customHeaders =
+            Object.keys(req.body.custom_headers).length === 0
+              ? undefined
+              : { ...req.body.custom_headers };
+        }
+        if (req.body.env !== undefined) {
+          provider.env = Object.keys(req.body.env).length === 0 ? undefined : { ...req.body.env };
+        }
         if (req.body.display_name !== undefined) {
           provider.displayName = req.body.display_name === '' ? undefined : req.body.display_name;
         }
@@ -503,12 +522,16 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
           alias.capabilities =
             entry.capabilities !== undefined ? [...entry.capabilities] : undefined;
           alias.protocol = entry.protocol !== undefined ? entry.protocol : previous?.protocol;
-          alias.maxOutputSize =
-            entry.max_output_size !== undefined ? entry.max_output_size : previous?.maxOutputSize;
-          alias.supportEfforts =
-            entry.support_efforts !== undefined ? [...entry.support_efforts] : undefined;
-          alias.adaptiveThinking =
-            entry.adaptive_thinking !== undefined ? entry.adaptive_thinking : undefined;
+          alias.maxInputSize = entry.max_input_size ?? previous?.maxInputSize;
+          alias.maxOutputSize = entry.max_output_size ?? previous?.maxOutputSize;
+          if (entry.support_efforts !== undefined) {
+            alias.supportEfforts = [...entry.support_efforts];
+          } else {
+            alias.supportEfforts = undefined;
+          }
+          alias.defaultEffort = entry.default_effort ?? previous?.defaultEffort;
+          alias.offEffort = entry.off_effort ?? previous?.offEffort;
+          alias.adaptiveThinking = entry.adaptive_thinking ?? undefined;
           nextModels[aliasIdFor(entry.model)] = alias;
         }
         const sections: Record<string, unknown> = {
