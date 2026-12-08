@@ -21,7 +21,12 @@ import {
   type FinishReason,
   type TokenUsage,
 } from '#/llm/response';
-import type { StreamedMessagePart, ThinkPart } from '#/llm/message';
+import {
+  mergePassthrough,
+  type PassthroughFields,
+  type StreamedMessagePart,
+  type ThinkPart,
+} from '#/llm/message';
 import type { DecodeSink, Decoder } from '#/llm/protocol/protocol';
 
 export type RawUsage = {
@@ -34,18 +39,27 @@ export type RawUsage = {
 export type RawStreamToolCallDelta = {
   index?: number | string;
   id?: string;
+  type?: string;
   function?: { name?: string; arguments?: string } | null;
   extras?: Record<string, unknown> | null;
-  extra_content?: Record<string, unknown> | null;
+  [extension: string]: unknown;
+};
+
+type RawContentPart = {
+  type?: string;
+  text?: string;
+  [extension: string]: unknown;
 };
 
 export type RawChunk = {
   id?: string;
   choices?: {
     delta?: {
-      content?: string | null;
+      role?: string;
+      content?: string | (RawContentPart | null)[] | null;
       reasoning_content?: string | null;
       tool_calls?: RawStreamToolCallDelta[];
+      [extension: string]: unknown;
     };
     finish_reason?: string | null;
     usage?: RawUsage | null;
@@ -58,16 +72,18 @@ type RawToolCall = {
   type?: string;
   function?: { name?: string; arguments?: string } | null;
   extras?: Record<string, unknown> | null;
-  extra_content?: Record<string, unknown> | null;
+  [extension: string]: unknown;
 };
 
 export type RawResponse = {
   id?: string;
   choices?: {
     message?: {
-      content?: string | null;
+      role?: string;
+      content?: string | (RawContentPart | null)[] | null;
       reasoning_content?: string | null;
       tool_calls?: RawToolCall[];
+      [extension: string]: unknown;
     } | null;
     finish_reason?: string | null;
     usage?: RawUsage | null;
@@ -157,11 +173,50 @@ export function convertReasoningDetails(
   return parts;
 }
 
+const CONTENT_PART_FIELDS = new Set(['type', 'text']);
+const TOOL_CALL_FIELDS = new Set(['index', 'id', 'type', 'function', 'extras']);
+
+function collectPassthrough(
+  source: Record<string, unknown>,
+  knownFields: ReadonlySet<string>,
+  modelKey: string | undefined,
+): PassthroughFields | undefined {
+  if (modelKey === undefined) return undefined;
+  const entries = Object.entries(source).filter(([key]) => !knownFields.has(key));
+  if (entries.length === 0) return undefined;
+  return {
+    [modelKey]: Object.fromEntries(entries.map(([key, value]) => [key, structuredClone(value)])),
+  };
+}
+
+function decodeContent(
+  content: string | (RawContentPart | null)[] | null | undefined,
+  modelKey: string | undefined,
+): StreamedMessagePart[] {
+  if (typeof content === 'string') {
+    return content.length === 0 ? [] : [{ type: 'text', text: content }];
+  }
+  if (!Array.isArray(content)) return [];
+  const parts: StreamedMessagePart[] = [];
+  for (const part of content) {
+    if (part === null || typeof part !== 'object' || part.type !== 'text' || typeof part.text !== 'string') continue;
+    const passthrough = collectPassthrough(part, CONTENT_PART_FIELDS, modelKey);
+    if (part.text.length === 0 && passthrough === undefined) continue;
+    parts.push({
+      type: 'text',
+      text: part.text,
+      ...(passthrough === undefined ? {} : { passthrough }),
+    });
+  }
+  return parts;
+}
+
 interface BufferedStreamToolCall {
   id?: string;
   arguments: string;
   emitted: boolean;
   extras?: Record<string, unknown>;
+  passthrough?: PassthroughFields;
 }
 
 function normalizeFinishReason(raw: string | null | undefined): FinishInfo {
@@ -216,13 +271,7 @@ export function replay(response: RawResponse): RawChunk[] {
                 tool_calls: message.tool_calls?.flatMap((toolCall, index) =>
                   toolCall.type !== undefined && toolCall.type !== 'function'
                     ? []
-                    : [{
-                        index,
-                        id: toolCall.id,
-                        function: toolCall.function,
-                        extras: toolCall.extras,
-                        extra_content: toolCall.extra_content,
-                      }],
+                    : [{ ...toolCall, index }],
                 ),
               },
       })),
@@ -232,6 +281,7 @@ export function replay(response: RawResponse): RawChunk[] {
 
 export function createDecoder(
   sink: DecodeSink,
+  passthroughKey?: string,
   reasoningKey?: string,
   onReasoningKey?: (reasoningKey: string) => void,
 ): Decoder<RawChunk> {
@@ -255,42 +305,51 @@ export function createDecoder(
     toolCall: RawStreamToolCallDelta,
     position: number,
   ): StreamedMessagePart[] {
+    const passthrough = collectPassthrough(toolCall, TOOL_CALL_FIELDS, passthroughKey);
     const streamIndex = toolCall.index;
+    const extras = toolCall.extras !== undefined && toolCall.extras !== null ? toolCall.extras : undefined;
     const functionName = toolCall.function?.name;
     const functionArguments = toolCall.function?.arguments;
-    const rawExtras = toolCall.extras ?? undefined;
-    const extraContent = toolCall.extra_content ?? undefined;
-    const extras = extraContent === undefined
-      ? rawExtras
-      : { ...rawExtras, extra_content: extraContent };
     const hasConcreteName = typeof functionName === 'string' && functionName.length > 0;
     const hasArguments = typeof functionArguments === 'string' && functionArguments.length > 0;
+    if (
+      !hasConcreteName &&
+      !hasArguments &&
+      toolCall.id === undefined &&
+      extras === undefined &&
+      passthrough === undefined
+    ) {
+      return [];
+    }
 
     if (streamIndex === undefined) {
       if (!hasConcreteName) {
         if (openIndexlessPositions.has(position)) {
-          if (hasArguments || extras !== undefined) {
+          if (hasArguments || extras !== undefined || passthrough !== undefined) {
             return [{
               type: 'tool_call_part',
               argumentsPart: hasArguments ? functionArguments : null,
               ...(extras === undefined ? {} : { extras }),
+              ...(passthrough === undefined ? {} : { passthrough }),
             }];
           }
           return [];
         }
-        if (toolCall.id !== undefined || hasArguments || extras !== undefined) {
-          const existing = pendingIndexlessToolCalls.find((entry) => entry.position === position);
-          const pending = existing ?? { position, arguments: '' };
-          if (existing === undefined) pendingIndexlessToolCalls.push(pending);
-          if (toolCall.id !== undefined) pending.id = toolCall.id;
-          if (hasArguments) pending.arguments += functionArguments;
-          if (extras !== undefined) pending.extras = { ...pending.extras, ...extras };
+        const existing = pendingIndexlessToolCalls.find((entry) => entry.position === position);
+        const pending = existing ?? { position, arguments: '' };
+        if (existing === undefined) pendingIndexlessToolCalls.push(pending);
+        if (toolCall.id !== undefined) pending.id = toolCall.id;
+        if (hasArguments) pending.arguments += functionArguments;
+        if (extras !== undefined) pending.extras = { ...pending.extras, ...extras };
+        if (passthrough !== undefined) {
+          pending.passthrough = mergePassthrough(pending.passthrough, passthrough);
         }
         return [];
       }
       openIndexlessPositions.add(position);
       const pendingIndex = pendingIndexlessToolCalls.findIndex((entry) => entry.position === position);
       const [pending] = pendingIndexlessToolCalls.splice(pendingIndex >= 0 ? pendingIndex : 0, 1);
+      const mergedPassthrough = mergePassthrough(pending?.passthrough, passthrough);
       return [
         {
           type: 'function',
@@ -304,6 +363,7 @@ export function createDecoder(
             extras === undefined
               ? pending?.extras
               : { ...pending?.extras, ...extras },
+          ...(mergedPassthrough === undefined ? {} : { passthrough: mergedPassthrough }),
         },
       ];
     }
@@ -315,12 +375,15 @@ export function createDecoder(
     if (extras !== undefined) {
       buffered.extras = { ...buffered.extras, ...extras };
     }
+    if (passthrough !== undefined) {
+      buffered.passthrough = mergePassthrough(buffered.passthrough, passthrough);
+    }
+    bufferedToolCalls.set(streamIndex, buffered);
     if (!buffered.emitted) {
       if (!hasConcreteName) {
         if (hasArguments) {
           buffered.arguments += functionArguments;
         }
-        bufferedToolCalls.set(streamIndex, buffered);
         return [];
       }
       buffered.emitted = true;
@@ -329,7 +392,6 @@ export function createDecoder(
           ? buffered.arguments + (functionArguments ?? '')
           : (functionArguments ?? null);
       buffered.arguments = '';
-      bufferedToolCalls.set(streamIndex, buffered);
       return [
         {
           type: 'function',
@@ -337,11 +399,12 @@ export function createDecoder(
           name: functionName,
           arguments: initialArguments,
           extras: buffered.extras,
+          ...(buffered.passthrough === undefined ? {} : { passthrough: buffered.passthrough }),
           _streamIndex: streamIndex,
         },
       ];
     }
-    if (!hasArguments && extras === undefined) {
+    if (!hasArguments && extras === undefined && passthrough === undefined) {
       return [];
     }
     return [{
@@ -349,6 +412,7 @@ export function createDecoder(
       argumentsPart: hasArguments ? functionArguments : null,
       index: streamIndex,
       ...(extras === undefined ? {} : { extras }),
+      ...(passthrough === undefined ? {} : { passthrough }),
     }];
   }
 
@@ -385,8 +449,8 @@ export function createDecoder(
             sink.onDelta(part);
           }
         }
-        if (typeof delta.content === 'string' && delta.content.length > 0) {
-          sink.onDelta({ type: 'text', text: delta.content });
+        for (const part of decodeContent(delta.content, passthroughKey)) {
+          sink.onDelta(part);
         }
         for (const [position, toolCall] of (delta.tool_calls ?? []).entries()) {
           const streamIndex = toolCall.index;

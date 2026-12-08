@@ -40,6 +40,7 @@ export interface FakeModel {
   readonly origin: string;
   readonly baseUrl: string;
   listen(): Promise<string>;
+  serve(incoming: IncomingRequest, sink: PlaybackSink): Promise<void>;
   script(...steps: readonly Step[]): Lane;
   scriptFor(firstUserTextIncludes: string, ...steps: readonly Step[]): Lane;
   lane(name: string): Lane;
@@ -120,6 +121,10 @@ export class FakeModelImpl implements FakeModel {
     this.starting ??= serveHttp((incoming, sink) => this.handle(incoming, sink));
     this.endpoint = await this.starting;
     return this.baseUrl;
+  }
+
+  serve(incoming: IncomingRequest, sink: PlaybackSink): Promise<void> {
+    return this.handle(incoming, sink);
   }
 
   script(...steps: readonly Step[]): Lane {

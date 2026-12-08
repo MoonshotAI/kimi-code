@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { createMessageAccumulator, fromCorePart, toCorePart } from '#/message';
+import { createMessageAccumulator, fromCoreMessage, fromCorePart, toCoreMessage, toCorePart } from '#/message';
 
 describe('core message conversion', () => {
   it('preserves MIME parameters on media data URLs', () => {
@@ -10,10 +10,33 @@ describe('core message conversion', () => {
     if (legacy.type !== 'video_url') throw new Error('expected a video part');
     expect(legacy.videoUrl.url).toBe(url);
   });
+
+  it('round-trips passthrough fields on content parts and tool calls separately from extras', () => {
+    const key = 'https://relay.example.com/v1#gemini-3-pro';
+    const message = {
+      role: 'assistant' as const,
+      content: [{
+        type: 'text' as const,
+        text: '',
+        passthrough: { [key]: { extra_content: { google: { thought_signature: 'sig-part' } } } },
+      }],
+      toolCalls: [{
+        type: 'function' as const,
+        id: 'call_1',
+        name: 'weather',
+        arguments: '{}',
+        extras: { thought_signature_b64: 'legacy-extras' },
+        passthrough: { [key]: { extra_content: { google: { thought_signature: 'sig-tool' } } } },
+      }],
+    };
+
+    expect(toCoreMessage(message)).toEqual(message);
+    expect(fromCoreMessage(message)).toEqual(message);
+  });
 });
 
 describe('message accumulator', () => {
-  it('merges extras into a pending tool call', () => {
+  it.each(['pending', 'flushed'] as const)('merges extras into a %s tool call', (state) => {
     const accumulator = createMessageAccumulator();
     accumulator.push({
       type: 'function',
@@ -21,38 +44,46 @@ describe('message accumulator', () => {
       name: 'weather',
       arguments: '{}',
       _streamIndex: 0,
+      extras: { existing: 'preserved' },
     });
+    if (state === 'flushed') accumulator.push({ type: 'text', text: 'next' });
     accumulator.push({
       type: 'tool_call_part',
       argumentsPart: null,
       index: 0,
-      extras: { extra_content: { google: { thought_signature: 'sig-tool' } } },
-    });
-    expect(accumulator.finish().toolCalls[0]?.extras).toEqual({
-      extra_content: { google: { thought_signature: 'sig-tool' } },
-    });
-  });
-
-  it('merges extras into a flushed tool call', () => {
-    const accumulator = createMessageAccumulator();
-    accumulator.push({
-      type: 'function',
-      id: 'call_1',
-      name: 'weather',
-      arguments: '{}',
-      _streamIndex: 0,
-    });
-    accumulator.push({ type: 'text', text: 'next' });
-    accumulator.push({
-      type: 'tool_call_part',
-      argumentsPart: null,
-      index: 0,
-      extras: { extra_content: { google: { thought_signature: 'sig-tool' } } },
+      extras: { vendor: 'merged' },
     });
     const message = accumulator.finish();
-    expect(message.toolCalls[0]?.extras).toEqual({
-      extra_content: { google: { thought_signature: 'sig-tool' } },
+    expect(message.toolCalls[0]?.extras).toEqual({ existing: 'preserved', vendor: 'merged' });
+    expect(message.content).toEqual(state === 'flushed' ? [{ type: 'text', text: 'next' }] : []);
+  });
+
+  it.each(['pending', 'flushed'] as const)('merges passthrough into a %s tool call', (state) => {
+    const key = 'https://relay.example.com/v1#gemini-3-pro';
+    const accumulator = createMessageAccumulator();
+    accumulator.push({
+      type: 'function',
+      id: 'call_1',
+      name: 'weather',
+      arguments: '{}',
+      _streamIndex: 0,
+      passthrough: { [key]: { existing: 'preserved' } },
     });
-    expect(message.content).toEqual([{ type: 'text', text: 'next' }]);
+    if (state === 'flushed') accumulator.push({ type: 'text', text: 'next' });
+    accumulator.push({
+      type: 'tool_call_part',
+      argumentsPart: null,
+      index: 0,
+      passthrough: { [key]: { extra_content: { google: { thought_signature: 'sig-tool' } } } },
+    });
+    const message = accumulator.finish();
+    expect(message.toolCalls[0]?.passthrough).toEqual({
+      [key]: {
+        existing: 'preserved',
+        extra_content: { google: { thought_signature: 'sig-tool' } },
+      },
+    });
+    expect(message.toolCalls[0]?.extras).toBeUndefined();
+    expect(message.content).toEqual(state === 'flushed' ? [{ type: 'text', text: 'next' }] : []);
   });
 });

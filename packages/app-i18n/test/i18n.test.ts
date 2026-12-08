@@ -78,11 +78,13 @@ describe('createKimiI18n', () => {
     expect(i18n.global.t('worktreeSession.createdFrom', { ref: 'origin/main' })).toBe('工作树-基于 origin/main 创建');
   });
 
-  it('renders workspace section heading in en and zh', () => {
+  it('renders workspace section heading and unnamed workspace fallback in en and zh', () => {
     const i18n = createKimiI18n({ locale: 'en' });
     expect(i18n.global.t('account.workspaceSection')).toBe('Workspace');
+    expect(i18n.global.t('account.unnamedWorkspace')).toBe('Not set');
     i18n.global.locale.value = 'zh';
     expect(i18n.global.t('account.workspaceSection')).toBe('工作空间');
+    expect(i18n.global.t('account.unnamedWorkspace')).toBe('未设置');
   });
 });
 

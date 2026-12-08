@@ -46,7 +46,6 @@ import { breakpointFindings } from './anthropicBreakpoints';
 import {
   GEMINI_MOVES_TEXT_BEFORE_RESULTS,
   KNOWN_BUGS,
-  THROWN_TOOL_GAINS_WALL_TIME,
   UNDO_DROPS_SETTLED_TOOLS,
   UNDO_KEEPS_TURN_REMINDERS,
   type KnownBug,
@@ -112,6 +111,11 @@ interface PendingBreak {
   readonly goneWithTurn?: string;
 }
 
+interface ThinkingLevelFrom {
+  readonly request: number;
+  readonly level: string;
+}
+
 interface GoogleContents {
   readonly contents?: readonly { readonly parts?: readonly { readonly functionResponse?: { readonly id?: string } }[] }[];
 }
@@ -136,6 +140,7 @@ export const THINKING_LEVEL = 'high';
 const IMAGE_PART: ContentPart = { type: 'image_url', imageUrl: { url: `data:image/png;base64,${ONE_PIXEL_PNG_BASE64}` } };
 
 const TURN_MARKER = /\[turn (\d+)\]/;
+const TURN_MARKERS = new RegExp(TURN_MARKER.source, 'g');
 const TASK_NOTICE = /<notification [^>]*category="task"/;
 const COMPACTION_INSTRUCTION = renderCompactionInstruction({});
 const DUPLICATE_MESSAGE = /^messages\[(\d+)\] \(user\) duplicates the previous user message$/;
@@ -150,9 +155,6 @@ export interface TurnScript {
 }
 
 const RESUMED_AGENT_BREAKS = 'The agent resumed from the wire breaks the prompt cache that the live agent keeps:';
-const TOOL_ERROR_STATUS = '<system>ERROR: Tool execution failed.</system>';
-const WALL_TIME_GAINED_BREAK = `the agent resumed from the wire adds a wall time to the error result of a timed tool that threw (${THROWN_TOOL_GAINS_WALL_TIME.issue} ${THROWN_TOOL_GAINS_WALL_TIME.title})`;
-export const WALL_TIME_ON_RESUMED_ERROR = /changed from …[^…]*"<system>ERROR: Tool execution failed\.<\/system>\\n… to …[^…]*"Wall time: \d+\.\d{3} seconds\\n<system>ERROR: Tool ex…/;
 const SETTLED_TOOLS_LOST_BREAK = `the agent resumed from the wire works out its tool list again and sends another one (${UNDO_DROPS_SETTLED_TOOLS.issue} ${UNDO_DROPS_SETTLED_TOOLS.title})`;
 const UNDO_BREAK = 'undo removes the last turn from the history';
 const RESULTS_MERGE_BREAK = `the next user message merges into the tool results the request ended with and goes first (${GEMINI_MOVES_TEXT_BEFORE_RESULTS.issue} ${GEMINI_MOVES_TEXT_BEFORE_RESULTS.title})`;
@@ -303,8 +305,8 @@ export function turnOfRequest(facts: Pick<RequestFacts, 'metadata' | 'view'>): n
   for (let index = facts.view.messages.length - 1; index >= 0; index -= 1) {
     const message = facts.view.messages[index];
     if (message?.role !== 'user') continue;
-    const match = TURN_MARKER.exec(withoutReminders(message.text));
-    if (match !== null) return Number(match[1]);
+    const marker = [...withoutReminders(message.text).matchAll(TURN_MARKERS)].at(-1);
+    if (marker !== undefined) return Number(marker[1]);
   }
   return undefined;
 }
@@ -504,10 +506,10 @@ export class Conversation {
   private stopAnswers = 0;
   private pendingBreaks: PendingBreak[] = [];
   readonly planFiles = new Set<string>();
-  private readonly thinkingSent = new Map<string, string>();
+  private readonly thinkingLevels: ThinkingLevelFrom[] = [];
+  private readonly declaredThinkingBreaks = new Map<number, Set<string>>();
   private readonly turnsSettlingTools: boolean[] = [];
   private settledToolsUndone = false;
-  private timedToolMayHaveThrown = false;
 
   private constructor(
     readonly model: FakeModel,
@@ -583,7 +585,7 @@ export class Conversation {
     return lane;
   }
 
-  expectUndoBreak(kept: string): void {
+  private expectUndoBreak(kept: string): void {
     const models = new Set(this.model.promptCache().flatMap((entry) => (entry.model === undefined ? [] : [entry.model])));
     const sentTo = new Set([...models].filter((model) => this.lastMainRequest(model)?.view.messages.some((message) => message.text.includes(kept)) === true));
     this.pendingBreaks.push({ reason: UNDO_BREAK, part: 'history', kept, since: this.model.requests().length, sentTo, declaredFor: new Set() });
@@ -615,15 +617,25 @@ export class Conversation {
     await this.agent.rpc.activateSkill({ name: SKILL, args: script.text });
   }
 
-  async undo(prompt: string): Promise<void> {
+  async undo(prompt: string, breaks: boolean): Promise<void> {
     if (this.excludes(UNDO_KEEPS_TURN_REMINDERS)) {
       const reminders = this.model.requests().map((request) => remindersAfterPrompt(request, prompt)).findLast((found) => found !== undefined) ?? [];
       for (const reminder of reminders) this.keptReminders.add(reminder);
     }
     this.pendingBreaks = this.pendingBreaks.filter((pending) => pending.goneWithTurn !== prompt);
     while (this.handleNextEntry());
+    const sent = this.model.requests().length;
     await this.agent.rpc.undoHistory({ count: 1 });
     if (this.turnsSettlingTools.pop() === true) this.settledToolsUndone = true;
+    const answersKeptWork = this.loop().snapshot().hasPendingRequests;
+    if (breaks || answersKeptWork) this.expectUndoBreak(prompt);
+    if (!answersKeptWork) return;
+    if (this.model.requests().length > sent) {
+      throw new Error(`the engine sent request #${String(sent)} for the work it kept for the next prompt before the runner declared the break that the undo makes`);
+    }
+    this.log.push('  the undo let the engine answer the work it kept for the next prompt');
+    this.declarePendingBreaks();
+    await this.settle();
   }
 
   async changeMcpTools(change: (server: FakeMcpHttpServer) => void, done: (tools: McpTools) => boolean): Promise<void> {
@@ -659,9 +671,8 @@ export class Conversation {
     }
   }
 
-  async finishBackgroundTask(): Promise<boolean> {
+  async finishBackgroundTask(): Promise<void> {
     const notices = this.taskNotices();
-    if (this.processes.count === 0) return false;
     this.declarePendingBreaks();
     this.processes.finishOldest();
     try {
@@ -674,7 +685,6 @@ export class Conversation {
     } catch {
       this.log.push(`  the engine had not put the notice of the finished background task into the history ${String(TASK_NOTICE_TIMEOUT_MS)} ms after it finished`);
     }
-    return true;
   }
 
   async finishBackgroundTaskWhileHeld(hold: Hold): Promise<boolean> {
@@ -793,8 +803,8 @@ export class Conversation {
     const model = this.loop().getModel();
     const baseline = this.lastMainRequest(model);
     const thinking = this.loop().bindingSnapshot().thinkingLevel;
-    const sentThinking = this.thinkingSent.get(model);
-    this.thinkingSent.set(model, thinking);
+    this.thinkingLevels.push({ request: this.model.requests().length, level: thinking });
+    const thinkingBreak = baseline === undefined ? undefined : this.thinkingBreakFrom(baseline.index, thinking);
     const due: { readonly pending: PendingBreak; readonly position: number }[] = [];
     this.pendingBreaks = this.pendingBreaks.filter((pending) => {
       if (pending.part === 'history' && this.compactedSince(pending.since)) {
@@ -810,8 +820,8 @@ export class Conversation {
     });
     for (const { pending } of due) pending.declaredFor.add(model);
     const earliest = due.find(({ pending }) => pending.part === 'header')?.pending ?? due.toSorted((left, right) => left.position - right.position)[0]?.pending;
-    if (baseline !== undefined && sentThinking !== undefined && sentThinking !== thinking) {
-      this.model.expectCacheBreak(`the thinking level is part of the request parameters, and ${model} last got ${sentThinking}`, { at: 'header' });
+    if (thinkingBreak !== undefined) {
+      this.model.expectCacheBreak(`the thinking level is part of the request parameters, and ${model} last got ${thinkingBreak}`, { at: 'header' });
     } else if (earliest !== undefined && (earliest.part === 'header' || !dropsOldest)) {
       this.model.expectCacheBreak(earliest.reason, { at: earliest.part, ...(earliest.kept === undefined ? {} : { keepsBefore: earliest.kept }) });
     } else if (dropsOldest && baseline !== undefined) {
@@ -821,6 +831,15 @@ export class Conversation {
         this.model.expectCacheBreak('the provider rejected the compaction as too long, and the retry leaves out the oldest messages', { at: 'history' });
       }
     }
+  }
+
+  private thinkingBreakFrom(baseline: number, thinking: string): string | undefined {
+    const sent = this.thinkingLevels.findLast((recorded) => recorded.request <= baseline)?.level;
+    if (sent === undefined || sent === thinking) return undefined;
+    const declared = this.declaredThinkingBreaks.get(baseline) ?? new Set<string>();
+    if (declared.has(thinking)) return undefined;
+    this.declaredThinkingBreaks.set(baseline, declared.add(thinking));
+    return sent;
   }
 
   private lastMainRequest(model: string): ModelRequest | undefined {
@@ -847,19 +866,6 @@ export class Conversation {
     return this.agent.get(IAgentLoopService);
   }
 
-  noteTimedToolMayThrow(): void {
-    this.timedToolMayHaveThrown = true;
-  }
-
-  private expectWallTimeGainedOnResume(): void {
-    const since = this.model.requests().length;
-    const models = new Set(this.model.promptCache().flatMap((entry) => (entry.model === undefined ? [] : [entry.model])));
-    for (const model of models) {
-      const kept = this.lastMainRequest(model)?.view.messages.find((message) => message.callId !== undefined && message.text.includes(TOOL_ERROR_STATUS))?.callId;
-      if (kept !== undefined) this.pendingBreaks.push({ reason: WALL_TIME_GAINED_BREAK, part: 'history', kept, since, sentTo: new Set([model]), declaredFor: new Set() });
-    }
-  }
-
   private expectSettledToolsLost(liveTools: readonly ToolDescription[]): void {
     const resumedTools = this.loop().baselineTools();
     const announces = this.agent.get(IAgentToolSelectService).enabled();
@@ -882,11 +888,6 @@ export class Conversation {
       if (!found.startsWith(RESUMED_AGENT_BREAKS)) throw error;
       if (this.settledToolsUndone && this.excludes(UNDO_DROPS_SETTLED_TOOLS) && /keeps: tools\[|tools_added/.test(found)) {
         this.log.push(`  ${found.slice(0, 300)}; not reported because of ${UNDO_DROPS_SETTLED_TOOLS.issue}: an undo dropped the tool list its turn settled`);
-        return;
-      }
-      if (this.timedToolMayHaveThrown && this.excludes(THROWN_TOOL_GAINS_WALL_TIME) && WALL_TIME_ON_RESUMED_ERROR.test(found)) {
-        this.expectWallTimeGainedOnResume();
-        this.log.push(`  ${found.slice(0, 300)}; not reported because of ${THROWN_TOOL_GAINS_WALL_TIME.issue} ${THROWN_TOOL_GAINS_WALL_TIME.title}`);
         return;
       }
       if (running > 0 && found.endsWith(RESUMED_AGENT_COMPACTED)) {
@@ -931,13 +932,17 @@ export class Conversation {
       for (const problem of messageProblems(request.view.messages)) {
         if (!this.leftBehindByUndo(request, problem)) problems.push(`request #${String(request.index)} (${request.lane}): ${problem}`);
       }
-      if (request.lane === 'compaction') {
+      if (request.lane === 'compaction' && !this.rejected(request.index)) {
         this.keptReminders.clear();
         this.reportedLeftovers.clear();
       }
     }
     this.requestsChecked = requests.length;
     return problems;
+  }
+
+  private rejected(request: number): boolean {
+    return this.model.promptCache().some((entry) => entry.request === request && entry.rejected);
   }
 
   private breakpointProblems(): readonly string[] {

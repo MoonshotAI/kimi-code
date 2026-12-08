@@ -3,22 +3,15 @@
     "apps/desktop/e2e/agent-confirm.spec.ts": 1,
     "apps/desktop/e2e/agents-subagents.spec.ts": 1,
     "apps/desktop/e2e/agents-tasks-todos.spec.ts": 1,
-    "apps/desktop/e2e/approval-plan-review.spec.ts": 1,
     "apps/desktop/e2e/async-alert-and-user-answer.spec.ts": 1,
     "apps/desktop/e2e/bash-background.spec.ts": 1,
-    "apps/desktop/e2e/browser-agent-control.spec.ts": 1,
     "apps/desktop/e2e/browser-site-settings.spec.ts": 1,
     "apps/desktop/e2e/desktop-feedback.spec.ts": 1,
     "apps/desktop/e2e/downloads-and-print.spec.ts": 1,
-    "apps/desktop/e2e/files-git-changes.spec.ts": 1,
-    "apps/desktop/e2e/files-turn-changes.spec.ts": 1,
     "apps/desktop/e2e/leave-page.spec.ts": 1,
     "apps/desktop/e2e/permissions-and-unsupported-requests.spec.ts": 1,
-    "apps/desktop/e2e/terminal-panel.spec.ts": 1,
-    "apps/desktop/e2e/terminal-quote.spec.ts": 1,
     "apps/desktop/e2e/undelivered-records-and-session-cleanup.spec.ts": 1,
     "apps/desktop/e2e/undetermined-and-history-leave.spec.ts": 1,
-    "apps/desktop/e2e/upload-approval.spec.ts": 1,
     "apps/desktop/e2e/user-answers-and-takeover.spec.ts": 1
   }
 }

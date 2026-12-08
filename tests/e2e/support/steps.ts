@@ -1,4 +1,4 @@
-import { PERMISSION_MODE_NAMES, waitOutcome, wantedChanges, wantedOutput, type Actions, type ApprovalExpectation, type GoalAction, type GoalState, type SessionBadge, type WaitOutcome, type TaskStatus, type ToolExpectation, type ToolStatus, type Verb } from './verbs';
+import { changedLinesOf, PERMISSION_MODE_NAMES, waitOutcome, wantedChanges, wantedOutput, type Actions, type ApprovalExpectation, type FileChange, type GitFileStatus, type GoalAction, type GoalState, type SessionBadge, type WaitOutcome, type TaskStatus, type TodoStatus, type ToolExpectation, type ToolStatus, type Verb } from './verbs';
 
 const LONGEST_QUOTE = 60;
 
@@ -24,6 +24,16 @@ const GOAL_STATE_STEPS: { readonly [S in GoalState]: string } = {
 
 const TASK_STATUS_WORDS: { readonly [S in TaskStatus]: string } = { running: '正在跑', done: '已完成', failed: '失败了', stopped: '已停止' };
 
+const TODO_STATUS_WORDS: { readonly [S in TodoStatus]: string } = { pending: '待办', in_progress: '进行中', done: '已完成' };
+
+const GIT_STATUS_WORDS: { readonly [S in GitFileStatus]: string } = { added: '新增', modified: '修改', deleted: '删除' };
+
+function fileChangeWords(path: string, change: FileChange): string {
+  const { added, removed } = changedLinesOf(change);
+  const counts = [added.length > 0 ? `+${added.length}` : '', removed.length > 0 ? `−${removed.length}` : ''].filter((count) => count !== '');
+  return `${quote(path)}（${counts.join(' ')}）`;
+}
+
 export function quote(text: string): string {
   return `「${text.length > LONGEST_QUOTE ? `${text.slice(0, LONGEST_QUOTE)}…` : text}」`;
 }
@@ -46,7 +56,10 @@ function toolCheck(expectation: ToolExpectation): string {
 
 export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Actions[Name]>) => string } = {
   send: (text) => `用户发送${quote(text)}`,
+  pasteImage: (path, text) => `用户从剪贴板粘贴图片${quote(path)}，发送${quote(text)}`,
   attach: (path, text) => `用户在输入框里用「Add → Files」附上${quote(path)}，接着写${quote(text)}发送`,
+  addAttachment: (path) => `用户在输入框里用「Add → Files」附上图片${quote(path)}，先不发送`,
+  removeAttachment: (path) => `用户把输入框上方的附件${quote(path)}删掉`,
   mention: (path, text) => `用户在输入框里用 @ 提到${quote(path)}，接着写${quote(text)}发送`,
   queue: (text) => `用户趁回合还在进行，把${quote(text)}排进队列`,
   steer: (text) => `用户趁回合还在进行，插话${quote(text)}`,
@@ -54,11 +67,23 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   background: () => '用户把正在跑的命令转到后台',
   expectTask: ({ description, status, output }) => `检查后台任务：${quote(description)}${TASK_STATUS_WORDS[status]}${output === undefined ? '' : `，输出里有${quote(output)}`}`,
   expectComposerLayout: () => '检查后台任务条下方的插话提示和输入框的间距',
+  expectTurnChanges: (files) =>
+    Object.keys(files).length === 0
+      ? '检查对话里没有改动文件的卡片'
+      : `检查最新一张改动文件卡片列出${Object.entries(files).map(([path, change]) => fileChangeWords(path, change)).join('、')}，逐个点开核对改动的行`,
+  expectGitChanges: (files) =>
+    Object.keys(files).length === 0
+      ? '用户打开 Changes 视图（Ctrl+Shift+G），检查工作区没有改动'
+      : `用户打开 Changes 视图（Ctrl+Shift+G），检查列出${Object.entries(files).map(([path, change]) => `${GIT_STATUS_WORDS[change.status]}${fileChangeWords(path, change)}`).join('、')}，逐个点开核对改动的行`,
   stopTask: (description) => `用户在任务列表里停掉${quote(description)}`,
   approve: (options) => (options?.for === 'session' ? '用户批准，本会话内同样的操作不再询问' : '用户批准'),
   reject: () => '用户拒绝',
   rejectWithFeedback: (feedback) => `用户拒绝，并说明理由${quote(feedback)}`,
   expectApproval: approvalCheck,
+  approvePlan: (approach) => (approach === undefined ? '用户批准计划' : `用户选方案${quote(approach)}，批准计划`),
+  revisePlan: (feedback) => `用户要求修改计划，意见是${quote(feedback)}`,
+  rejectPlanAndExit: () => '用户拒绝计划，并退出计划模式',
+  expectPlanReview: (text) => `检查待审阅的计划里有${quote(text)}`,
   answer: (option) => `用户回答问题，选${quote(option)}`,
   answerOther: (text) => `用户回答问题，自己填${quote(text)}`,
   dismissQuestion: () => '用户关掉问题，不回答',
@@ -82,9 +107,12 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   pinSession: () => '用户在对话标题栏的菜单里置顶这个会话',
   expectPinned: () => '检查这个会话已置顶',
   newSession: () => '用户新建一个会话',
+  newWorktreeSession: () => '用户新建一个 worktree，并在里面开启新会话',
+  deleteWorktree: (choice, files) => `用户核对删除 worktree 会丢失 ${files} 个未提交文件，${choice === 'keep' ? '取消并保留' : '只删除 worktree，保留分支'}`,
   fork: () => '用户分叉当前会话，进入分叉出来的会话',
   deleteSession: (title) => `用户删除会话${quote(title)}`,
   archiveSession: (title) => `用户归档会话${quote(title)}`,
+  restoreSession: (title) => `用户从归档里恢复会话${quote(title)}`,
   expectSessionBadge: (title, badge) => `检查侧栏里会话${quote(title)}${SESSION_BADGE_WORDS[badge]}`,
   removeWorkspace: () => '用户把工作区从侧栏的项目里移除',
   addWorkspace: () => '用户把同一个文件夹重新加成项目',
@@ -97,29 +125,53 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   exit: () => '用户退出，回到原来的 shell',
   expectTerminalRestored: () => '检查终端回到了正常的输入模式',
   openSession: (title) => `用户回到之前标题为${quote(title)}的会话`,
+  searchSession: (query, title) => `用户搜索${quote(query)}，打开标题为${quote(title)}的会话`,
   reload: () => '用户重新加载会话（/reload）',
   init: () => '用户用 /init 生成 AGENTS.md',
   useSkill: (name) => `用户使用技能${quote(name)}`,
   switchModel: (name) => `用户把模型换成${quote(name)}`,
+  setSubagentModel: (name) => `用户在设置里把子 agent 的模型换成${quote(name)}`,
   setThinkingEffort: (effort) => `用户把思考强度调成${quote(effort)}`,
+  installPlugin: (name) => `用户从插件市场安装插件${quote(name)}，被问到是否信任第三方来源时选信任`,
+  setPluginEnabled: (name, enabled) => (enabled ? `用户在已安装的插件里重新打开${quote(name)}` : `用户在已安装的插件里关掉${quote(name)}`),
+  uninstallPlugin: (name) => `用户卸载插件${quote(name)}，并在确认框里确认`,
   addDir: (path) => `用户用 /add-dir 把${quote(path)}加进本会话的工作区`,
   setBrowserControl: (state) => (state === 'off' ? '用户在设置里关掉「让 agent 控制内置浏览器」' : '用户在设置里打开「让 agent 控制内置浏览器」'),
+  takeOverBrowser: () => '用户接管内置浏览器，等控制工具栏消失',
+  answerUpload: (choice, file) => `用户核对上传文件${quote(file)}，${choice === 'allow' ? '允许上传一次' : '拒绝上传'}`,
   setPlanMode: (state) => (state === 'on' ? '用户打开计划模式' : '用户关掉计划模式'),
   btw: (question, reply) => `用户用 /btw 问旁路问题${quote(question)}，看到旁路回答${quote(reply)}后回到主对话`,
   startGoal: (objective) => `用户开始一个目标${quote(objective)}`,
   controlGoal: (action) => GOAL_ACTION_STEPS[action],
   expectGoal: (state) => GOAL_STATE_STEPS[state],
+  runInTerminal: (command) => `用户在终端面板里运行${quote(command)}`,
+  expectTerminal: (line) => `检查终端面板里有一行${quote(line)}`,
+  runShell: (command) => `用户在输入框里按 ! 进入 shell 模式，运行${quote(command)}`,
+  expectShellOutput: (command, line) => `检查对话里${quote(command)}的输出有一行${quote(line)}`,
+  closeTerminal: (answer) => (answer === undefined ? '用户关掉当前的终端标签，产品不问就关掉' : answer === 'cancel' ? '用户关当前的终端标签，产品问要不要结束正在跑的程序，用户点「Cancel」，标签还在' : '用户关当前的终端标签，产品问要不要结束正在跑的程序，用户点「Terminate and close」'),
+  quoteTerminalOutput: (line, text) => `用户选中终端里的${quote(line)}，点「Add to chat」，接着输入${quote(text)}发送`,
+  expectTodos: (todos) => (todos.length === 0 ? '检查没有待办清单' : `检查待办清单依次是${todos.map(({ title, status }) => `${quote(title)}（${TODO_STATUS_WORDS[status]}）`).join('、')}`),
   addProvider: (provider) => `用户在设置里添加 OpenAI 兼容的自定义服务商${quote(provider.name)}`,
   deleteProvider: (name) => `用户在设置里删除服务商${quote(name)}`,
   sendWithoutModel: (text) => `用户发送${quote(text)}，产品先要求选择模型、什么也没发`,
   stopServer: () => '用户在终端里按 Ctrl+C 停掉 kimi web，页面开着不关',
   startServer: () => '用户在终端里用同一个端口重新启动 kimi web，页面不刷新，自己连回来',
   sendWithoutServer: (text) => `用户发送${quote(text)}，提示连不上服务，消息没有发出、文字回到输入框`,
-  signIn: () => '用户从账号菜单登录 Kimi 账号，在产品打开的授权页里同意',
+  signIn: () => '用户登录 Kimi 账号，在产品打开的授权页里同意',
+  signOut: () => '用户退出 Kimi 账号',
+  rateReply: (reply, rating, feedback) => {
+    if (rating === 'none') return `用户撤销对回复${quote(reply)}的评价`;
+    if (rating === 'up') return `用户给回复${quote(reply)}点赞`;
+    if (feedback === undefined) return `用户给回复${quote(reply)}点踩，不填原因就关掉弹窗`;
+    const text = feedback.text === undefined ? '' : `，写下${quote(feedback.text)}`;
+    return `用户给回复${quote(reply)}点踩，选原因 ${feedback.reasons.join('、')}${text}，${feedback.conversation === true ? '勾选附上这段对话' : '不附对话'}并提交`;
+  },
   sendFeedback: (text, options) => `用户用 /feedback 提交反馈${quote(text)}，${options?.conversation === true ? '勾选附上这段对话' : '不附对话'}`,
 };
 
 export const DISK_TITLES = {
+  worktrees: () => '用户在终端里列出工作区的其他 worktree',
+  worktreeRead: (path: string, file: string): string => `用户在磁盘上读取 worktree ${quote(path)}里的${quote(file)}`,
   write: (path: string, content: string): string => `用户在磁盘上把${quote(path)}写成${quote(content.replaceAll('\n', String.raw`\n`))}`,
   file: (path: string, content: string): string => `检查磁盘：${quote(path)}的内容是${quote(content.replaceAll('\n', String.raw`\n`))}`,
   missing: (path: string): string => `检查磁盘：${quote(path)}不存在`,

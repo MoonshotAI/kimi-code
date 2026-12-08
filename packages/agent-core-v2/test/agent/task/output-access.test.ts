@@ -22,7 +22,8 @@ import {
   taskHistoryRecords,
   type TaskChannel,
 } from './stubs';
-import { agentService, taskServices, createTestAgent, homeDirServices } from '../../harness';
+import { agentService, taskServices, createTestAgent, homeDirServices, hostEnvironmentServices } from '../../harness';
+import { hostPathClass } from '../../mcpCore/stubs';
 import { executeTool, type TestExecutableToolContext } from '../../tools/fixtures/execute-tool';
 
 interface TaskServiceFixture {
@@ -120,6 +121,7 @@ describe('AgentTaskService — readOutput / getOutputSnapshot', () => {
     const environment = stubPlanEnvironment({ fs: remoteFs, tempDir: '/remote/tmp' });
     const remoteCtx = createTestAgent([
       homeDirServices(join(sessionDir, 'remote-home')),
+      hostEnvironmentServices(join(sessionDir, 'remote-home'), hostPathClass),
       taskServices(),
       agentService(IAgentEnvironmentService, environment),
     ]);

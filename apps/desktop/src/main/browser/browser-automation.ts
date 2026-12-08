@@ -33,6 +33,7 @@ import { browserControlOwnership, BrowserControlError } from './browser-control-
 import type { DesktopBrowserSubagentRun } from './browser-subagent-control';
 import { sameBrowserSubagentRun } from '../../shared/browser-run';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { homedir } from 'node:os';
 import type { WebContents } from 'electron';
 import type { MainWindow } from '../window/main-window';
 
@@ -614,7 +615,7 @@ async function respondPageDialog(request: Extract<BrowserRunRequest, { operation
     const context = requestSession.getStore();
     const validate = validateControl(tab, signal, requirePageTab);
     const decisions = await Promise.all(request.files.map(path => fileUploadNeedsApproval(path, {
-      workspaceRoot: context?.workspaceRoot, downloadsDirectory: browserDownloadsDirectory(), permissionMode: context?.permissionMode,
+      workspaceRoot: context?.workspaceRoot, downloadsDirectory: browserDownloadsDirectory(), homeDirectory: homedir(), permissionMode: context?.permissionMode,
     })));
     const paths: string[] = [];
     for (const decision of decisions) {

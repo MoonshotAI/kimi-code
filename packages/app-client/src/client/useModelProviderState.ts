@@ -247,16 +247,11 @@ export function useModelProviderState(
     const previousModelId = currentModelId();
     const prevThinking = rawState.thinking;
     const isSwitch = previousModelId !== targetModelId;
-    const nextThinking = thinkingLevelForModelSwitch(
-      targetModel,
-      prevThinking,
-      isSwitch,
-      sid ? undefined : rawState.config?.thinking,
-    );
+    const nextThinking = thinkingLevelForModelSwitch(targetModel, prevThinking, isSwitch);
     if (!sid) {
       store.setDraftModel(modelId);
       rawState.thinking = nextThinking;
-      if (isSwitch) rawState.draftThinkingExplicit = false;
+      if (isSwitch) rawState.draftThinkingExplicit = targetModel !== undefined;
       store.noteRecentModel(targetModelId, previousModelId);
       return true;
     }
@@ -274,7 +269,7 @@ export function useModelProviderState(
     const previousModelId = canonicalModelId(sessionEntry.model || store.activeDefaultModel);
     const prevThinking = rawState.thinkingBySession[sessionId];
     const isSwitch = previousModelId !== targetModelId;
-    const nextThinking = thinking ?? thinkingLevelForModelSwitch(targetModel, prevThinking, isSwitch, undefined);
+    const nextThinking = thinking ?? thinkingLevelForModelSwitch(targetModel, prevThinking, isSwitch);
     const switched = await writeSessionModel(
       sessionId,
       modelId,
@@ -297,17 +292,17 @@ export function useModelProviderState(
   ): Promise<boolean> {
     const sid = sessionId ?? rawState.activeSessionId;
     if (!sid) return false;
+    const guarded = activity.value === 'idle' && !promptStore().inFlightBySession[sid];
+    if (guarded) promptStore().setInFlight(sid, true);
     if (args !== undefined && hasUnresolvedSessionReferences(args)) await resolveSessionReferences(args);
     const snapshot = opts?.snapshot === undefined ? undefined : structuredClone(opts.snapshot);
     const activationArgs = snapshot === undefined
       ? (args === undefined ? undefined : withSessionReferences(stripAttachmentLinks(args)))
       : withSessionReferences(stripAttachmentLinks(browserReferenceText(args ?? '', snapshot))) || undefined;
-    const guarded = activity.value === 'idle' && !promptStore().inFlightBySession[sid];
     const tempId = `msg_skill_opt_${Date.now().toString(36)}`;
     const promptId = newPromptId();
 
     if (guarded) {
-      promptStore().setInFlight(sid, true);
       const optimisticMsg: AppMessage = {
         id: tempId,
         sessionId: sid,

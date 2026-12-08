@@ -22,17 +22,18 @@ name: E2E
 # Every night at 04:07 Beijing time the whole suite runs on main. The few
 # minutes past the hour keep it off the top of the hour, when GitHub delays
 # and sometimes drops scheduled runs. If any job does not pass, the notify
-# job posts the failed jobs and cases to the team's Feishu group, with the
-# commits since the last run on main that passed (the last nightly run when
-# a Windows or macOS job failed, as pushes run neither), and asks the person on
-# triage to find the pull request behind them; a passing night posts
-# nothing. On those nights a job whose suite failed reruns its first three
-# failed cases five times each on the same commit and machine, within ten
-# minutes, so the card can say whether a case fails every time or only now
-# and then. The reruns only sort the failures: the job stays failed whatever
-# they show, and retries stay at 0. Those runs give each surface job twenty
-# more minutes for the reruns. A manual run with the notify input does the
-# same. A manual run given notify_run_id skips the suite and posts a card
+# job posts the failed jobs and cases to the team's Feishu group, with, for
+# each job that did not pass, the commits since the last run on main in which
+# that job passed: the last fully passing push run or one of the last fourteen
+# nightly runs, whichever is newer, since pushes run no Windows or macOS jobs.
+# It asks the person on triage to find the pull request behind them; a passing
+# night posts nothing. On those nights a job whose suite failed reruns its
+# first three failed cases five times each on the same commit and machine,
+# within ten minutes, so the card can say whether a case fails every time or
+# only now and then. The reruns only sort the failures: the job stays failed
+# whatever they show, and retries stay at 0. Those runs give each surface job
+# twenty more minutes for the reruns. A manual run with the notify input does
+# the same. A manual run given notify_run_id skips the suite and posts a card
 # marked as a test about that earlier run, which checks the webhook, the
 # signature and the card in a minute.
 # The engine-random job runs only every night and on manual runs, never on
@@ -40,6 +41,12 @@ name: E2E
 # operation sequences on each protocol for twenty minutes, from seeds the run
 # number picks, shrinks the first failure it finds and replays it three times.
 # Its failures reach the same Feishu card as the surface jobs.
+# The windows-unit job runs every night and on manual runs with the notify
+# input. It calls windows-unit-tests.yml, which runs the whole Vitest unit
+# suite on six Windows runners. Other manual runs leave it out and do not take
+# those runners: a manual desktop-ci run starts the same suite on any branch.
+# Each shard writes its failed cases where the notify job reads them, and the
+# card lists them in a part of their own, after the E2E part.
 on:
   workflow_dispatch:
     inputs:
@@ -264,7 +271,7 @@ jobs:
           retention-days: 7
 
   desktop:
-    name: Desktop (optional, ${{ matrix.shard }}/4)
+    name: Desktop (optional, ${{ matrix.shard }}/5)
     needs: build
     runs-on: ubuntu-latest
     env:
@@ -273,7 +280,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v6
@@ -294,7 +301,7 @@ jobs:
         run: pnpm --filter kimi-code-app exec node -e "require('electron')"
       - name: Run the scenarios and driver self-tests on Desktop
         id: suite
-        run: xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop --shard=${{ matrix.shard }}/4
+        run: xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop --shard=${{ matrix.shard }}/5
         env:
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
       - uses: actions/upload-artifact@v7
@@ -380,6 +387,8 @@ jobs:
     needs: build
     runs-on: windows-latest
     timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify) && 60 || 40 }}
+    env:
+      E2E_EXPECT_WINDOWS_BASH: ${{ matrix.surface == 'desktop' && 'fallback' || '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -419,9 +428,35 @@ jobs:
       - name: Download the Electron binary before parallel cases start it
         if: ${{ matrix.surface == 'desktop' }}
         run: pnpm --filter kimi-code-app exec node -e "require('electron')"
+      # With TEMP outside the user's own temp folder, as the step below sets
+      # it, Desktop runs the Bash runtime it bundles instead of Git Bash, and
+      # each case checks that it did. The Linux build job cannot stage that
+      # runtime, so the Desktop jobs prepare it here from the locked MSYS2
+      # packages, which stay cached until the lock file changes.
+      - name: Restore the MSYS2 packages of the bundled Bash runtime
+        if: ${{ matrix.surface == 'desktop' }}
+        uses: actions/cache@v5
+        with:
+          path: apps/desktop/resources-stage/windows-bash-cache
+          key: windows-bash-packages-${{ hashFiles('apps/desktop/build/windows-bash-packages.lock.json') }}
+      - name: Prepare the Bash runtime that Desktop bundles on Windows
+        if: ${{ matrix.surface == 'desktop' }}
+        timeout-minutes: 5
+        run: pnpm --filter kimi-code-app run prepare:windows-bash
       - name: Install the browser the Web scenarios run in
         if: ${{ matrix.surface == 'web' }}
         run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium
+      # TEMP sits on C:, a managed cloud disk whose writes stall for seconds
+      # under the suite's load. Each case keeps its home, workspace and
+      # Chromium profile under TEMP. On C: a fresh profile has taken up to
+      # 18 seconds to open and first pages have timed out after 60 seconds;
+      # neither happened with TEMP on D:, the machine's local NVMe disk,
+      # where runner.temp lives.
+      - name: Keep temporary files on the local disk
+        run: |
+          $tmp = Join-Path $env:RUNNER_TEMP 'tmp'
+          New-Item -ItemType Directory -Force $tmp | Out-Null
+          Add-Content -Path $env:GITHUB_ENV -Value "TEMP=$tmp", "TMP=$tmp"
       - name: Run the scenarios and driver self-tests on Windows
         id: suite
         run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=${{ matrix.surface }} --shard=${{ matrix.shard }}/${{ matrix.shards }}
@@ -556,9 +591,15 @@ jobs:
           path: ${{ runner.temp }}/e2e-results/
           retention-days: 7
 
+  windows-unit:
+    name: Windows unit tests
+    needs: gate
+    if: ${{ needs.gate.outputs.run == 'true' && (github.event_name == 'schedule' || inputs.notify) }}
+    uses: ./.github/workflows/windows-unit-tests.yml
+
   notify:
     name: Notify Feishu about nightly failures
-    needs: [gate, build, tui, acp, desktop, web, windows, macos, engine-random]
+    needs: [gate, build, tui, acp, desktop, web, windows, macos, engine-random, windows-unit]
     if: ${{ always() && (github.event_name == 'schedule' || inputs.notify || inputs.notify_run_id != '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

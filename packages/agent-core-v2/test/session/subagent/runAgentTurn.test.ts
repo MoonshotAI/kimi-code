@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { createControlledPromise } from '@antfu/utils';
 import type { UserMessage } from '@moonshot-ai/core/llm/message';
-import { until } from '@moonshot-ai/testkit/fixtures';
+import { nodeShellCommand, until } from '@moonshot-ai/testkit/fixtures';
 import { bash, held, say, type FakeModel } from '@moonshot-ai/testkit/model';
 import { describe, expect, it, vi, type TestContext } from 'vitest';
 
@@ -29,6 +29,8 @@ import {
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { Error2, ErrorCodes, isError2 } from '#/errors';
+import { HostEnvironmentService } from '#/os/backends/node-local/hostEnvironmentService';
+import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { mirrorAgentRun, SubagentCancelled } from '#/session/subagent/mirrorAgentRun';
 import { runAgentTurn } from '#/session/subagent/runAgentTurn';
@@ -934,7 +936,9 @@ describe('runAgentTurn engine lifecycle', () => {
     context: TestContext,
     body: (env: { readonly agent: TestAgentContext; readonly model: FakeModel; readonly main: IAgentScopeHandle }) => Promise<void>,
   ): Promise<void> {
-    const fixtures = testkitAgentFixtures(appService(IFlagService, stubFlag(true)));
+    const host = new HostEnvironmentService();
+    await host.ready;
+    const fixtures = testkitAgentFixtures(appService(IFlagService, stubFlag(true)), appService(IHostEnvironment, host));
     await fixtures.model(context, async (model) => {
       await fixtures.agent({ model }, async (agent) => {
         agent.configure({ tools: ['Bash', 'TaskList', 'TaskOutput', 'TaskStop'] });
@@ -969,7 +973,7 @@ describe('runAgentTurn engine lifecycle', () => {
       try {
         model.lane('subagent').script(
           bash({
-            command: `${JSON.stringify(process.execPath)} -e ${JSON.stringify('setTimeout(() => console.log("bg-done"), 30)')}`,
+            command: nodeShellCommand('setTimeout(() => console.log("bg-done"), 30)'),
             run_in_background: true,
             description: 'short background probe',
           }),
@@ -996,10 +1000,10 @@ describe('runAgentTurn engine lifecycle', () => {
     try {
       await withEngine(context, async ({ model, main }) => {
         const child = await createChild(main);
-        const taskFinished = new Promise<void>((resolve) => {
-          const sub = child.accessor.get(IEventBus).subscribe(TaskTerminatedNotice, () => {
+        const taskFinished = new Promise<AgentTaskInfo>((resolve) => {
+          const sub = child.accessor.get(IEventBus).subscribe(TaskTerminatedNotice, (event) => {
             sub.dispose();
-            resolve();
+            resolve(event.info);
           });
         });
         const gateScript = [
@@ -1012,7 +1016,7 @@ describe('runAgentTurn engine lifecycle', () => {
         ].join('\n');
         model.lane('subagent').script(
           bash({
-            command: `${JSON.stringify(process.execPath)} -e ${JSON.stringify(gateScript)}`,
+            command: nodeShellCommand(gateScript),
             run_in_background: true,
             description: 'gated background probe',
           }),
@@ -1024,7 +1028,7 @@ describe('runAgentTurn engine lifecycle', () => {
         });
         await model.hold('child-step2').reached();
         await writeFile(releasePath, '1', 'utf8');
-        await taskFinished;
+        await expect(taskFinished).resolves.toMatchObject({ status: 'completed', exitCode: 0 });
         model.hold('child-step2').release();
         await expect(run.completion).resolves.toMatchObject({
           summary: 'Reply after same-turn background handoff.',
@@ -1090,7 +1094,7 @@ describe('runAgentTurn engine lifecycle', () => {
       try {
         model.lane('subagent').script(
           bash({
-            command: `${JSON.stringify(process.execPath)} -e ${JSON.stringify('setInterval(() => {}, 1000)')}`,
+            command: nodeShellCommand('setInterval(() => {}, 1000)'),
             run_in_background: true,
             description: 'long background probe',
           }),

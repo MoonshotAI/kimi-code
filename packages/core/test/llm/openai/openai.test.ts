@@ -3,12 +3,14 @@ import { describe, expect, it } from 'vitest';
 import { openAIProtocol, type OpenAIRawChunk } from '#/llm/builtin/protocol/openai/index';
 import type { StreamedMessagePart } from '#/llm/message';
 import type { DecodeSink } from '#/llm/protocol/protocol';
+import { passthroughKey } from '#/llm/request';
 
 import {
   accumulatedMessage,
   runDecodeFixtures,
   runEncodeFixtures,
   runTransportFixtures,
+  TEST_MODEL,
   testModule,
 } from '../harness';
 import { openAIDecodeFixtures } from './fixtures/decode';
@@ -28,6 +30,8 @@ describe('OpenAI transport fixtures', () => {
 });
 
 describe('OpenAI Gemini tool-call context', () => {
+  const key = passthroughKey(TEST_MODEL.spec, undefined);
+
   function decodeParts(chunks: Iterable<OpenAIRawChunk>): StreamedMessagePart[] {
     const parts: StreamedMessagePart[] = [];
     const sink: DecodeSink = {
@@ -46,9 +50,9 @@ describe('OpenAI Gemini tool-call context', () => {
 
   function expectThoughtSignatureRoundTrip(chunks: Iterable<OpenAIRawChunk>): void {
     const assistant = accumulatedMessage(decodeParts(chunks));
-    expect(assistant.toolCalls[0]?.extras).toEqual({
-      existing: 'preserved',
-      extra_content: { google: { thought_signature: 'sig-tool' } },
+    expect(assistant.toolCalls[0]?.extras).toEqual({ existing: 'preserved' });
+    expect(assistant.toolCalls[0]?.passthrough).toEqual({
+      [key]: { extra_content: { google: { thought_signature: 'sig-tool' } } },
     });
 
     const nextRequest = openAIProtocol.encode(testModule({
@@ -66,9 +70,16 @@ describe('OpenAI Gemini tool-call context', () => {
       role: 'assistant',
       tool_calls: [{
         id: 'call_1',
+        type: 'function',
+        function: { name: 'weather', arguments: '{"city":"sf"}' },
         extra_content: { google: { thought_signature: 'sig-tool' } },
       }],
     });
+    const assistantParam = nextRequest.params.messages[1];
+    if (assistantParam?.role !== 'assistant' || !Array.isArray(assistantParam.tool_calls)) {
+      throw new Error('expected assistant tool_calls');
+    }
+    expect(Object.keys(assistantParam.tool_calls[0]!).toSorted()).toEqual(['extra_content', 'function', 'id', 'type']);
   }
 
   it.each(['stream', 'non-stream'] as const)(
@@ -309,14 +320,14 @@ describe('OpenAI Gemini tool-call context', () => {
         id: 'call_1',
         name: 'first',
         arguments: '{}',
-        extras: { extra_content: { google: { thought_signature: 'sig-first' } } },
+        passthrough: { [key]: { extra_content: { google: { thought_signature: 'sig-first' } } } },
       },
       {
         type: 'function',
         id: 'call_2',
         name: 'second',
         arguments: '{}',
-        extras: { extra_content: { google: { thought_signature: 'sig-second' } } },
+        passthrough: { [key]: { extra_content: { google: { thought_signature: 'sig-second' } } } },
       },
     ]);
   });
@@ -366,35 +377,42 @@ describe('OpenAI Gemini tool-call context', () => {
         id: 'call_1',
         name: 'first',
         arguments: '{}',
-        extras: { extra_content: { google: { thought_signature: expectedFirstSignature } } },
+        passthrough: { [key]: { extra_content: { google: { thought_signature: expectedFirstSignature } } } },
       },
       {
         type: 'function',
         id: 'call_2',
         name: 'second',
         arguments: '{}',
-        extras: { extra_content: { google: { thought_signature: 'sig-second' } } },
+        passthrough: { [key]: { extra_content: { google: { thought_signature: 'sig-second' } } } },
       },
     ]);
   });
 
-  it('replays extra_content only within the originating provider', () => {
+  it('replays multi-chunk extra_content only for the originating passthrough key', () => {
     const assistant = accumulatedMessage(decodeParts([
       {
         choices: [{
           delta: {
             tool_calls: [{
-              index: 0,
+              extra_content: { google: { thought_signature: 'sig-tool' } },
+            }],
+          },
+        }],
+      },
+      {
+        choices: [{
+          delta: {
+            tool_calls: [{
               id: 'call_1',
               function: { name: 'weather', arguments: '{}' },
-              extra_content: { google: { thought_signature: 'sig-tool' } },
             }],
           },
         }],
       },
       { choices: [{ delta: {}, finish_reason: 'tool_calls' }] },
     ]));
-    assistant.attributes = { model: { provider: 'gemini-openai', model: 'gemini-test' } };
+    expect(assistant.toolCalls[0]?.extras).toBeUndefined();
     const messages = [
       { role: 'user' as const, content: [{ type: 'text' as const, text: 'weather?' }] },
       assistant,
@@ -404,19 +422,26 @@ describe('OpenAI Gemini tool-call context', () => {
         content: [{ type: 'text' as const, text: 'sunny' }],
       },
     ];
-    const sameProvider = openAIProtocol.encode(testModule({
+    const sameEndpoint = openAIProtocol.encode(testModule({
       model: { spec: { provider: 'gemini-openai', name: 'gemini-test' } },
+      passthroughKey: key,
       messages,
     }));
-    expect(sameProvider.params.messages[1]).toMatchObject({
+    expect(sameEndpoint.params.messages[1]).toMatchObject({
       tool_calls: [{ extra_content: { google: { thought_signature: 'sig-tool' } } }],
     });
 
-    const otherProvider = openAIProtocol.encode(testModule({
+    const otherModel = openAIProtocol.encode(testModule({
       model: { spec: { provider: 'openai', name: 'gpt-test' } },
       messages,
     }));
-    expect(otherProvider.params.messages[1]).not.toHaveProperty('tool_calls[0].extra_content');
+    expect(otherModel.params.messages[1]).not.toHaveProperty('tool_calls[0].extra_content');
+
+    const otherBaseUrl = openAIProtocol.encode(testModule({
+      passthroughKey: 'https://other.example.com/v1#test-model',
+      messages,
+    }));
+    expect(otherBaseUrl.params.messages[1]).not.toHaveProperty('tool_calls[0].extra_content');
   });
 
   it('does not create empty extras from null provider metadata', () => {

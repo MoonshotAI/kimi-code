@@ -282,6 +282,86 @@ describe('UserMenu enterprise workspace behavior', () => {
     expect(el.querySelector('.user-menu-trigger')?.getAttribute('aria-expanded')).toBe('false');
   });
 
+  it.each([
+    {
+      locale: 'zh' as const,
+      fallback: '未设置',
+      moreLabel: '更多工作空间',
+      toastTitle: '当前身份已切换为「未设置」，后续用量计入对应空间',
+    },
+    {
+      locale: 'en' as const,
+      fallback: 'Not set',
+      moreLabel: 'More workspaces',
+      toastTitle: 'Switched to Not set. Usage will be billed accordingly.',
+    },
+  ])(
+    'renders $fallback for unnamed business workspaces in $locale and matches the fallback in search',
+    async ({ locale, fallback, moreLabel, toastTitle }) => {
+      const unnamed: ManagedWorkspace = {
+        kind: 'business',
+        key: 'business:biz_unnamed',
+        businessId: 'biz_unnamed',
+        name: '',
+        status: 'STATUS_ACTIVE',
+        current: false,
+        disabled: false,
+        switchable: true,
+        roles: ['ROLE_OWNER'],
+      };
+      const blankNamed: ManagedWorkspace = {
+        ...unnamed,
+        key: 'business:biz_blank',
+        businessId: 'biz_blank',
+        name: '   ',
+      };
+      mockManagedWorkspaces.value = [personalWorkspace, businessWorkspace, unnamed, blankNamed];
+      mockSwitchManagedWorkspace.mockResolvedValue({ ok: true });
+
+      const { el } = mountUserMenu(locale);
+      const menu = await openMenu(el);
+
+      const inlineItems = [...menu.querySelectorAll<HTMLElement>('.user-menu-ws-item')];
+      expect(inlineItems).toHaveLength(3);
+      expect(inlineItems[1]?.querySelector('.user-menu-ws-name')?.textContent).toBe('Acme Studio');
+      expect(inlineItems[2]?.querySelector('.user-menu-ws-name')?.textContent).toBe(fallback);
+      expect(inlineItems[2]?.getAttribute('title')).toContain(`${fallback} · `);
+
+      const moreRow = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"], button')].find(
+        (row) => row.textContent?.includes(moreLabel),
+      );
+      if (!moreRow) throw new Error('Expected overflow workspaces trigger row');
+      moreRow.click();
+      await nextTick();
+      await nextTick();
+
+      const submenu = document.body.querySelector<HTMLElement>('.user-submenu--workspaces');
+      const searchInput = submenu?.querySelector<HTMLInputElement>('input');
+      if (!searchInput) throw new Error('Expected workspace search input');
+      searchInput.value = fallback;
+      searchInput.dispatchEvent(new Event('input'));
+      await nextTick();
+
+      const matches = [...submenu!.querySelectorAll<HTMLButtonElement>('.user-menu-ws-item')];
+      expect(matches).toHaveLength(1);
+      expect(matches[0]?.querySelector('.user-menu-ws-name')?.textContent).toBe(fallback);
+
+      matches[0]!.click();
+      await Promise.resolve();
+      await nextTick();
+
+      expect(mockSwitchManagedWorkspace).toHaveBeenCalledExactlyOnceWith(
+        { kind: 'business', businessId: 'biz_blank' },
+        '   ',
+      );
+      expect(mockToast).toHaveBeenCalledExactlyOnceWith({
+        variant: 'success',
+        position: 'bottom-right',
+        title: toastTitle,
+      });
+    },
+  );
+
   it('keeps showing the error notice and retry button when an enterprise workspace user fails to load workspaces', async () => {
     mockManagedUserInfo.value = {
       ...baseUserInfo,

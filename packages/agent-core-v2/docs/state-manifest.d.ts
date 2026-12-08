@@ -1017,6 +1017,9 @@ export interface AgentStateSnapshot {
       readonly kind?: string;
       [key: string]: unknown;
     };
+    passthrough?: /* PassthroughFields — packages/core/src/llm/message.ts */ {
+      [key: string]: Record<string, unknown>;
+    };
   } | /* ThinkPart — packages/core/src/llm/message.ts */ {
     type: 'think';
     think: string;
@@ -1028,6 +1031,9 @@ export interface AgentStateSnapshot {
     meta?: /* ContentPartMeta — packages/core/src/llm/message.ts */ {
       readonly kind?: string;
       [key: string]: unknown;
+    };
+    passthrough?: /* PassthroughFields — packages/core/src/llm/message.ts */ {
+      [key: string]: Record<string, unknown>;
     };
   } | /* ImageURLPart — packages/core/src/llm/message.ts */ {
     type: 'image_url';

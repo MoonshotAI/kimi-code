@@ -75,6 +75,16 @@ const MAIN_READ_METHODS = [
   'inbox.ack',
 ] as const;
 const WORKER_READ_METHODS = ['status', 'missions', 'inbox.list', 'inbox.ack'] as const;
+const PROGRESS_ACTIONS: ReadonlySet<string> = new Set([
+  'plan',
+  'spawn',
+  'merge',
+  'rebase',
+  'teardown',
+  'send',
+  'review',
+  'finding',
+]);
 const PASSIVE_READ_METHODS: ReadonlySet<string> = new Set([
   'status',
   'missions',
@@ -198,7 +208,8 @@ export class TowerExecTool implements ITowerExecTool {
       return { output: TOWER_MODE_USER_ENABLED_ONLY, isError: true };
     }
     const inflight = new Set<AgentToolExecutionHandler>();
-    const step = (ctx as ExecutableToolContext & { readonly step?: number }).step;
+    const callerStep = (ctx as ExecutableToolContext & { readonly step?: number }).step;
+    const step = callerStep === undefined ? -1 : -(callerStep + 1);
     let ops = 0;
     let sequence = 0;
 
@@ -228,6 +239,17 @@ export class TowerExecTool implements ITowerExecTool {
           return `${ctx.toolCallId}:${String(sequence)}`;
         },
       );
+      if (
+        !this.isWorker &&
+        outcome.ok &&
+        (PROGRESS_ACTIONS.has(method) ||
+          (method === 'mission' &&
+            typeof payload === 'object' &&
+            payload !== null &&
+            Object.keys(payload).some((key) => key !== 'id')))
+      ) {
+        this.tower.noteProgress();
+      }
       return JSON.stringify(outcome);
     };
 
@@ -318,6 +340,7 @@ export class TowerExecTool implements ITowerExecTool {
     }
     const options = parseTowerInput(method, TowerInboxAckInputSchema, input);
     const remaining = await store.ackInbox(caller, options.message_ids);
+    if (!this.isWorker && options.message_ids.length > 0) this.tower.noteProgress();
     return { remaining };
   }
 
