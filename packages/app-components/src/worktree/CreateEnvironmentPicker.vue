@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { NewSessionEnvironment } from '@moonshot-ai/app-core/lib';
+import { worktreeAvailabilityId, type NewSessionEnvironment } from '@moonshot-ai/app-core/lib';
 import { toastWithManage, useIsMobile, useNewSessionEnvironment } from '@moonshot-ai/app-client/composables';
 import { track } from '@moonshot-ai/app-client/contracts';
 import { formatWorktreeSize } from '@moonshot-ai/app-client/lib';
@@ -67,6 +67,14 @@ const rowId = `${useId()}-option`;
 
 watch(open, async (isOpen) => {
   if (!isOpen) return;
+  const reason = view.value.unavailableReason;
+  track('worktree_entry_selector_opened', {
+    current_environment: view.value.effective,
+    worktree_available: view.value.availability === 'available',
+    availability: worktreeAvailabilityId(view.value.availability),
+    ...(reason === undefined ? {} : { unavailable_reason: reason }),
+    has_cached_check: view.value.hasCachedCheck,
+  });
   void store.refreshBranches(props.workspaceId);
   activeIndex.value = Math.max(0, options.value.findIndex((option) => option.id === view.value.effective));
   await nextTick();
@@ -117,12 +125,19 @@ async function remindDiskUsage(): Promise<void> {
   toastWithManage(t('worktreeCreate.disk.reminder', { size: formatWorktreeSize(bytes) }), { replace: false });
 }
 
+function trackSelected(available: boolean): void {
+  const reason = view.value.unavailableReason;
+  track('worktree_entry_selected', {
+    source: 'new_session_picker',
+    available,
+    availability: worktreeAvailabilityId(view.value.availability),
+    ...(available || reason === undefined ? {} : { unavailable_reason: reason }),
+  });
+}
+
 function select(option: EnvironmentOption): void {
   if (option.id === 'worktree') {
-    track('worktree_entry_selected', {
-      source: 'new_session_picker',
-      available: !option.disabled && !option.loading,
-    });
+    trackSelected(!option.disabled && !option.loading);
   }
   if (option.disabled) return;
   store.selectEnvironment(option.id);
@@ -132,7 +147,7 @@ function select(option: EnvironmentOption): void {
 
 function onOptionPointerCapture(option: EnvironmentOption): void {
   if (option.id === 'worktree' && option.disabled) {
-    track('worktree_entry_selected', { source: 'new_session_picker', available: false });
+    trackSelected(false);
   }
 }
 
