@@ -9,6 +9,9 @@ name: Unit test coverage
 # unit-coverage-report（json-summary 报告和「没有任何测试加载过的文件」清单，保留 30 天）。
 on:
   workflow_call:
+  # 临时：只为在这个 PR 上量一次耗时和内存，转为可评审前删掉。
+  pull_request:
+    paths: [.github/workflows/unit-coverage.yml]
 
 permissions:
   contents: read
