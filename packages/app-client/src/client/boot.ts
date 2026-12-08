@@ -14,6 +14,7 @@ import { sessionViewsStore } from '../stores/sessionViews';
 import { sessionsStore } from '../stores/sessions';
 import { workspacesStore } from '../stores/workspaces';
 import { useWarningActions } from '../composables/useWarningActions';
+import { useWorkspaceLoader } from '../composables/useWorkspaceLoader';
 import type { UseModelProviderState } from './useModelProviderState';
 import type { ExtendedState } from './types';
 import type { UseSessionSelection } from './sessionSelection';
@@ -91,16 +92,16 @@ async function traceBootStep<T>(
 export interface WorkspaceBootDeps {
   connectEventsIfNeeded?: () => void;
   modelProvider: UseModelProviderState;
-  bindSessionRoute: () => void;
-  writeSessionUrl: (sessionId: string | undefined, mode: 'push' | 'replace') => void;
+  bindSessionRoute: () => Promise<void>;
+  leaveToDraft: () => void;
   unpinSessions: (ids: string[]) => void;
-  setActiveSessionId: (id: string | undefined) => void;
   sessionSelection: UseSessionSelection;
   resumeObservationReads?: () => void;
 }
 
 export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBootDeps) {
   const { pushOperationFailure } = useWarningActions();
+  const { loadWorkspaces } = useWorkspaceLoader();
   const initialized = ref(false);
   const bootStage = ref<BootStage>('auth');
   const bootRetries = ref(0);
@@ -207,7 +208,7 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
         return firedGroups.firstPage;
       });
       options.signal = firedGroups.signal;
-      await workspacesStore().loadWorkspaces((step, request) => trace('sessions', `workspaces.${step}`, request));
+      await loadWorkspaces((step, request) => trace('sessions', `workspaces.${step}`, request));
       options.signal.throwIfAborted();
       const initialLoad = await trace('sessions', 'initial', (reportError) =>
         sessionListStore().loadInitialSessionsByWorkspace({ ...firedGroups, firstPage }, reportError));
@@ -234,8 +235,7 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
         const outcome = await trace(bootStage.value, 'fetch', () => deps.sessionSelection.fetchSessionIntoList(missingActiveId, options));
         options.signal.throwIfAborted();
         if (outcome === 'not-found' && sessionsStore().activeSessionId === missingActiveId) {
-          deps.setActiveSessionId(undefined);
-          deps.writeSessionUrl(undefined, 'replace');
+          deps.leaveToDraft();
         }
       }
       const statusActiveId = sessionsStore().activeSessionId;
@@ -253,7 +253,7 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
         workspacesStore().selectWorkspace(workspacesStore().workspaceIdForSession(mostRecent));
       }
 
-      deps.bindSessionRoute();
+      await deps.bindSessionRoute();
       const sessionAdminDeepLink =
         typeof window !== 'undefined' && isSessionAdminLocation(routeLocation());
       if (sessionAdminDeepLink) rawState.mainView = 'sessionAdmin';

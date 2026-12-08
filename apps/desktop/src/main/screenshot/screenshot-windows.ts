@@ -5,6 +5,7 @@ import { promisify } from 'node:util';
 import { app, screen } from 'electron';
 import type { DisplayLike, RegionRect } from './controller';
 import { log } from '../diagnostics/log';
+import { resolvePrPreviewNativeResource } from '../release/pr-preview-runtime';
 
 const execFileAsync = promisify(execFile);
 
@@ -31,7 +32,9 @@ function executableName(): string | null {
   return null;
 }
 
-function executablePath(name: string): string {
+export function screenshotWindowListExecutablePath(name: string): string {
+  const previewExecutable = resolvePrPreviewNativeResource('screenshot-window-list', name);
+  if (previewExecutable !== null) return previewExecutable;
   return app.isPackaged
     ? join(process.resourcesPath, 'screenshot-window-list', name)
     : join(app.getAppPath(), 'native', 'screenshot-window-list', 'dist', name);
@@ -128,7 +131,7 @@ export async function listScreenshotWindows(
 ): Promise<Map<string, ScreenshotWindowCandidate[]>> {
   const name = executableName();
   if (name === null) return new Map();
-  const path = executablePath(name);
+  const path = screenshotWindowListExecutablePath(name);
   try {
     await access(path);
     const args = [...excludedWindowIds];

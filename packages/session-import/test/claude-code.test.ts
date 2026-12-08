@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import type { EffectiveHistory } from '#/types';
 import { mkdtemp, writeFile, readFile, readdir, rm } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { readClaudeSession as readSession } from '#/claude-code';
 
 const user = (uuid: string, parentUuid: string | null, content: unknown, extra: Record<string, unknown> = {}) => ({ type: 'user', uuid, parentUuid, sessionId: 'example-session', cwd: '/example/project', message: { role: 'user', content }, ...extra });
@@ -505,10 +505,10 @@ test('embedded user images are saved byte-for-byte between their neighboring tex
     const reference = value.imageReferences[0]!;
     const bytes = await readFile(reference.path!);
     expect(bytes).toEqual(Buffer.from(png, 'base64'));
-    expect((await readFile(value.imageReferenceIndexPath!, 'utf8')).includes(reference.path!)).toBeTruthy();
+    expect((await readFile(value.imageReferenceIndexPath!, 'utf8')).includes(JSON.stringify(reference.path!))).toBeTruthy();
     expect(reference.sha256).toBe(createHash('sha256').update(bytes).digest('hex'));
-    expect(value.turns[0]!.user.indexOf('before image') < value.turns[0]!.user.indexOf(reference.path!)).toBeTruthy();
-    expect(value.turns[0]!.user.indexOf(reference.path!) < value.turns[0]!.user.indexOf('after image')).toBeTruthy();
+    expect(value.turns[0]!.user.indexOf('before image') < value.turns[0]!.user.indexOf(JSON.stringify(reference.path!))).toBeTruthy();
+    expect(value.turns[0]!.user.indexOf(JSON.stringify(reference.path!)) < value.turns[0]!.user.indexOf('after image')).toBeTruthy();
   });
   expect(session.turns.length).toBe(1);
   expect(session.stats['imageBlocks']).toBe(1);
@@ -522,9 +522,9 @@ test('relative image paths use each source working directory and remote URLs sta
     user('u', null, [txt('inspect'), image({ type: 'file', path: 'screens/one.png' }), image({ type: 'url', url: 'https://example.test/picture.png' })]),
     user('next', 'u', [image({ type: 'file', path: '../two.png' })], { cwd: '/example/project/nested' }),
   ]);
-  expect(session.turns[0]!.user.includes('/example/project/screens/one.png')).toBeTruthy();
+  expect(session.turns[0]!.user.includes(JSON.stringify(resolve('/example/project/screens/one.png')))).toBeTruthy();
   expect(session.turns[0]!.user.includes('https://example.test/picture.png')).toBeTruthy();
-  expect(session.turns[1]!.user.includes('/example/project/two.png')).toBeTruthy();
+  expect(session.turns[1]!.user.includes(JSON.stringify(resolve('/example/project/two.png')))).toBeTruthy();
   expect(session.stats['imageReferences']).toMatchObject({ pathReferences: 2, urlReferences: 1, savedFiles: 0 });
 });
 
@@ -542,7 +542,7 @@ test('parallel image results preserve order and reuse the same attachment withou
   expect(session.stats['supplementedToolResults']).toBe(1);
   expect(session.stats['imageBlocks']).toBe(3);
   const outputs = steps(session).filter((step) => step.kind === 'tool_result');
-  const path = session.imageReferences[0]!.path!;
+  const path = JSON.stringify(session.imageReferences[0]!.path!);
   expect(outputs.length).toBe(2);
   expect(outputs[0]!.text.indexOf('before first') < outputs[0]!.text.indexOf(path)).toBeTruthy();
   expect(outputs[0]!.text.indexOf(path) < outputs[0]!.text.indexOf('after first')).toBeTruthy();

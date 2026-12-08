@@ -17,8 +17,8 @@ import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle'
 import type { ILogger as Logger, LogPayload } from '#/_base/log/log';
 import {
   configServices,
-  createTestAgent,
   logServices,
+  openTestAgent,
   telemetryServices,
   useTestkitModel,
   type TestAgentContext,
@@ -87,9 +87,9 @@ describe('LLMRequester service migration coverage', () => {
       },
     ];
 
-    beforeEach(() => {
+    beforeEach(async () => {
       shouldVerifyResume = true;
-      ctx = createTestAgent({ model: model() });
+      ctx = await openTestAgent({ model: model() });
       llmRequester = ctx.get(IAgentLoopService);
     });
 
@@ -169,7 +169,7 @@ describe('LLMRequester service migration coverage', () => {
 
     it('sends the resolved Kimi thinking keep default to the provider when thinking is enabled', async () => {
       await ctx.dispose();
-      ctx = createTestAgent({ model: model() });
+      ctx = await openTestAgent({ model: model() });
       model().script(say('ok'));
       llmRequester = ctx.get(IAgentLoopService);
       ctx.configure({
@@ -192,7 +192,7 @@ describe('LLMRequester service migration coverage', () => {
     it('sends the env-forced Kimi effort to the provider', async () => {
       await ctx.dispose();
       vi.stubEnv('KIMI_MODEL_THINKING_EFFORT', 'max');
-      ctx = createTestAgent({ model: model() });
+      ctx = await openTestAgent({ model: model() });
       model().script(say('ok'));
       llmRequester = ctx.get(IAgentLoopService);
       ctx.configure({
@@ -217,13 +217,33 @@ describe('LLMRequester service migration coverage', () => {
 
     it('records strict projection resends as separate outbound requests', async () => {
       await ctx.dispose();
-      ctx = createTestAgent({ model: model() });
+      ctx = await openTestAgent({ model: model() });
       model().script(httpError(400, { message: 'tool_use ids must be unique' }), say('strict ok'));
       llmRequester = ctx.get(IAgentLoopService);
 
       await requestCore(llmRequester);
 
       expect(model().requests()).toHaveLength(2);
+    });
+
+    it('keeps the prompt cache prefix when the model service rejects the message structure and the strict retry resends a well-formed history', async () => {
+      model().script(
+        say('turn one'),
+        httpError(400, { message: 'roles must alternate between user and assistant' }),
+        say('turn two'),
+        say('turn three'),
+      );
+
+      for (const text of ['first', 'second', 'third']) {
+        await ctx.rpc.prompt({ input: [{ type: 'text', text }] });
+        await ctx.untilTurnEnd();
+      }
+
+      const requests = model().requests();
+      expect(requests).toHaveLength(4);
+      const [, rejected, retried, next] = requests;
+      expect(retried!.view).toEqual(rejected!.view);
+      expect(next!.view.messages.slice(0, retried!.view.messages.length)).toEqual(retried!.view.messages);
     });
 
     it('emits cache break with loop-assigned identifiers and per-agent baselines', async () => {
@@ -237,7 +257,7 @@ describe('LLMRequester service migration coverage', () => {
       });
       model().script(...[0, 1, 2, 5].map(usageReply));
       model().lane('subagent').script(...[3, 4].map(usageReply));
-      ctx = createTestAgent(
+      ctx = await openTestAgent(
         { model: model() },
         telemetryServices(recordingTelemetry(records)),
       );
@@ -265,10 +285,6 @@ describe('LLMRequester service migration coverage', () => {
         });
         expect((await childLoop.waitPrompt(id, 'settled')).state).toBe('completed');
       };
-      model().expectCacheBreak(
-        'the test harness keeps the wire records of every agent in one log, so the subagent restores the main conversation and sends it under its own system prompt',
-        { at: 'header' },
-      );
       await runChildTurn('child first turn');
       await runChildTurn('child second turn');
 
@@ -295,10 +311,10 @@ describe('LLMRequester service migration coverage', () => {
       });
       expect(events[1]?.properties).toMatchObject({
         agent_id: 'agent-child',
-        turn_id: 4,
+        turn_id: 1,
         step_no: 1,
         trace_id: 'trace-5',
-        prev_turn_id: 3,
+        prev_turn_id: 0,
         prev_step_no: 1,
         prev_trace_id: 'trace-4',
         prev_input_cache_read: 5000,
@@ -323,8 +339,8 @@ describe('LLMRequester service migration coverage', () => {
     let ctx: TestAgentContext;
     let profile: IAgentLoopService;
 
-    beforeEach(() => {
-      ctx = createTestAgent({ model: model() });
+    beforeEach(async () => {
+      ctx = await openTestAgent({ model: model() });
       profile = ctx.get(IAgentLoopService);
       profile.update({ activeToolNames: ['Lookup'] });
     });
@@ -411,7 +427,7 @@ describe('LLMRequester service migration coverage', () => {
         debug: () => undefined,
         child: () => logger,
       };
-      ctx = createTestAgent(
+      ctx = await openTestAgent(
         { model: model() },
         logServices(logger),
       );
@@ -442,7 +458,7 @@ describe('LLMRequester service migration coverage', () => {
     });
 
     it('fails a retryable provider error on the first attempt — retries are the loop\u2019s concern', async () => {
-      ctx = createTestAgent({ model: model() });
+      ctx = await openTestAgent({ model: model() });
       model().script(networkError());
       const llmRequester = ctx.get(IAgentLoopService);
 
@@ -455,7 +471,7 @@ describe('LLMRequester service migration coverage', () => {
     it('tracks api_error with the v1 wire shape (model id, alias, protocol, status code)', async () => {
       const records: TelemetryRecord[] = [];
       model().script(httpError(429, { message: 'rate limited' }));
-      ctx = createTestAgent(
+      ctx = await openTestAgent(
         { model: model() },
         telemetryServices(recordingTelemetry(records)),
       );
@@ -483,7 +499,7 @@ describe('LLMRequester service migration coverage', () => {
 
     it('tags api_error with turn_id and request_kind from the request source', async () => {
       const records: TelemetryRecord[] = [];
-      ctx = createTestAgent(
+      ctx = await openTestAgent(
         { model: model() },
         telemetryServices(recordingTelemetry(records)),
       );
@@ -525,10 +541,10 @@ describe('LLMRequester service migration coverage', () => {
     let profile: IAgentLoopService;
     let logEntries: CapturedLogEntry[];
 
-    beforeEach(() => {
+    beforeEach(async () => {
       const { logger, entries } = captureLogs();
       logEntries = entries;
-      ctx = createTestAgent(
+      ctx = await openTestAgent(
         { model: model() },
         configServices(() => ({
           defaultModel: 'deepseek/deepseek-v4-flash',
@@ -645,8 +661,8 @@ describe('LLMRequester service migration coverage', () => {
     let ctx: TestAgentContext;
     let llmRequester: IAgentLoopService;
 
-    beforeEach(() => {
-      ctx = createTestAgent({ model: model() });
+    beforeEach(async () => {
+      ctx = await openTestAgent({ model: model() });
       model().script(say('intent'));
       llmRequester = ctx.get(IAgentLoopService);
     });
@@ -687,7 +703,7 @@ describe('LLMRequester service migration coverage', () => {
     ])(
       'starts the next turn as a prefix extension of the $recovery request the previous turn settled on',
       async ({ response, keptMedia }) => {
-        const ctx = createTestAgent({ model: model() });
+        const ctx = await openTestAgent({ model: model() });
         try {
           ctx.configure({
             provider: {
@@ -811,7 +827,7 @@ async function requestCore(
   signal = new AbortController().signal,
 ) {
   const source: AgentLLMRequestSource = overrides.source ?? { type: 'operation' };
-  await loop.start();
+  await loop.ready();
   const maxOutputTokens = overrides.maxOutputSize === undefined
     ? undefined
     : loop.resolveMaxOutputTokens(overrides.maxOutputSize);

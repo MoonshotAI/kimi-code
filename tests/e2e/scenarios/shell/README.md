@@ -15,11 +15,14 @@
 | `command-card-survives-restart` | 重启后，成功和失败的命令卡片都在，状态和输出不变 | #5423，迁自 P0 journey | 契约 |
 | `backgrounded-command-reports-back-when-it-finishes` | 用户把运行中的命令转到后台，回合照常结束；命令跑完时产品自动开一个回合告诉模型；重启后不重复通知 | #5623，迁自旧 Desktop journey | 契约：`detached_by_user: true` 和完成通知是发给模型的文字。ACP 排除是协议如此 |
 | `stopping-the-turn-leaves-background-commands-running` | 停止回合时后台命令继续跑；用户单独停掉这个命令时，模型收到 `task.killed` 通知 | #5623 | 契约：停止回合不杀后台命令。ACP 排除是协议如此：编辑器只能取消整个回合 |
+| `an-open-task-keeps-showing-its-whole-output-and-comes-back-after-restart` | 用户把运行中的命令转到后台后从任务列表点开它，详情面板先显示交接前的输出，命令跑完时不用重新打开就补全后面的输出；重启后这个标签恢复、选中，输出完整，任务列表里它是 `Done`；会话照常继续 | #5079，迁自旧 Desktop 用例 `bash-background`、`agents-tasks-todos` | 契约：打开着的面板跟得上输出，交接前后的输出都在；重启后标签和完整输出还在。现状：重启后任务列表里有这条任务，是因为它的标签开着；没开标签的已结束任务重启后不在列表里。只在 Desktop、Web |
 
 ## 不在这里
 
 - 命令的审批：`approval/`。运行中停止命令：`turn/stop-running-command`。
 - 命令输出里的终端控制序列：`terminal/`。
+- 任务列表里两个任务各自的状态、只停掉点了停止的那个、运行数跟着变：`apps/desktop/tests/renderer/chat-dock-tasks.test.ts`。任务详情里复制命令、复制输出，输出到达后不再显示等待提示：`packages/app-components/test/bashTaskPanel.test.ts`。
+- 转后台之后原来的命令卡片：卡片只显示工具项的结果（`packages/app-core/src/client/conversationToTurns.ts` 的 `toolCallOf`），不接任务后来的输出。工具项的结果停在交接时、命令跑完和重启后都不变，完成通知指向的输出文件里是完整输出：`tests/scenarios/conversation.test.ts` 的 `moves a running command to the background on request, keeps its tool item at the hand-off and points the completion notice at a file with its whole output`。工具返回值的写法（只带交接前的输出、告诉模型不要等）：`packages/agent-core-v2/test/os/backends/node-local/tools/bash.test.ts` 的 `can detach a foreground command through the background service`。
 
 ## 红了先看
 

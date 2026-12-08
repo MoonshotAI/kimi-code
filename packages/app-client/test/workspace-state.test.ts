@@ -29,13 +29,14 @@ import { goalStore } from '../src/stores/goal';
 import { tasksStore } from '../src/stores/tasks';
 import { configStore } from '../src/stores/config';
 import { warningsStore } from '../src/stores/warnings';
-import { setWorkspacesHooks, workspacesStore } from '../src/stores/workspaces';
+import { workspacesStore } from '../src/stores/workspaces';
 import type { ExtendedState } from '../src/client/types';
 import type { PersistSessionProfilePatch } from '../src/client/useModelProviderState';
 import { createWorkspaceRig, type WorkspaceRig, type WorkspaceRigDeps } from '../src/testing/workspaceRig';
 import { useApprovalActions } from '../src/composables/useApprovalActions';
 import { useConfirmDialog } from '../src/composables/useConfirmDialog';
 import { useWorkspaceFiles } from '../src/composables/useWorkspaceFiles';
+import { useWorkspaceActions } from '../src/composables/useWorkspaceActions';
 
 const { resetFilesSearch, searchFiles } = useWorkspaceFiles();
 const apiMock = {
@@ -86,6 +87,7 @@ function sentPromptId(index = 0): string {
 
 const i18n = createKimiI18n({ locale: 'en' });
 const t: Translator = (key, params) => (params === undefined ? i18n.global.t(key) : i18n.global.t(key, params));
+const { addWorkspaceByPath, createWorkspace, renameWorkspace } = useWorkspaceActions({ t, refreshWorkspaceSkills: vi.fn() });
 
 const EXPORT_TRACE_INFO_KEYS = [
   'sessionId',
@@ -528,6 +530,102 @@ describe('useWorkspaceState — abortCurrentPrompt', () => {
     expect(apiMock.cancelSession).not.toHaveBeenCalled();
     expect(promptStore().optimisticMessagesBySession.sess_1?.map((message) => message.id)).toEqual(['m2']);
   });
+
+  it('stops a prompt before the client sends it, so the server never receives it', async () => {
+    apiMock.submitPrompt.mockReset();
+    let settle: ((ok: boolean) => void) | undefined;
+    const workspace = createWorkspaceRig(createState(), {
+      ...createDeps(),
+      activity: computed(() => 'idle'),
+      whenSessionProfileSettled: () => new Promise<boolean>((done) => { settle = done; }),
+      promptIdToAbort: (sid: string) => {
+        const pending = promptStore().optimisticMessagesBySession[sid]?.at(-1);
+        return pending?.metadata?.['kimiWeb.promptId'] as string | undefined;
+      },
+    });
+
+    const sent = workspace.sendPrompt(workspace.createPromptEnvelope({ text: 'Delete every log file.' }));
+    await vi.waitFor(() => expect(settle).toBeDefined());
+    expect(promptStore().optimisticMessagesBySession.sess_1).toHaveLength(1);
+
+    expect(await workspace.abortCurrentPrompt()).toBe(true);
+    expect(promptStore().optimisticMessagesBySession.sess_1 ?? []).toEqual([]);
+    settle?.(true);
+
+    expect(await sent).toBe('ok');
+    expect(apiMock.submitPrompt).not.toHaveBeenCalled();
+    expect(apiMock.abortPrompt).not.toHaveBeenCalled();
+    expect(apiMock.cancelSession).not.toHaveBeenCalled();
+    expect(promptStore().inFlightBySession.sess_1).toBe(false);
+  });
+
+  it('keeps a queued prompt dropped when it is stopped and its settings write then fails', async () => {
+    apiMock.submitPrompt.mockReset();
+    apiMock.submitPrompt.mockResolvedValue({ promptId: 'p', userMessageId: 'p', status: 'queued' });
+    const settles: ((ok: boolean) => void)[] = [];
+    const workspace = createWorkspaceRig(createState(), {
+      ...createDeps(),
+      activity: computed(() => 'idle'),
+      whenSessionProfileSettled: () => (settles.length === 0 ? new Promise<boolean>((done) => { settles.push(done); }) : Promise.resolve(true)),
+      promptIdToAbort: (sid: string) => {
+        const pending = promptStore().optimisticMessagesBySession[sid]?.at(-1);
+        return pending?.metadata?.['kimiWeb.promptId'] as string | undefined;
+      },
+    });
+    promptStore().queuedBySession = {
+      sess_1: [
+        { text: 'stopped head', attachments: undefined },
+        { text: 'next in line', attachments: undefined },
+      ],
+    };
+
+    workspace.resumeQueueIfIdle('sess_1');
+    await vi.waitFor(() => expect(settles).toHaveLength(1));
+    expect(await workspace.abortCurrentPrompt()).toBe(true);
+    settles[0]?.(false);
+
+    await vi.waitFor(() => expect(apiMock.submitPrompt).toHaveBeenCalledTimes(1));
+    expect(apiMock.submitPrompt).toHaveBeenCalledWith(
+      'sess_1',
+      expect.objectContaining({ content: [{ type: 'text', text: 'next in line' }] }),
+    );
+    expect(promptStore().queuedBySession.sess_1 ?? []).toEqual([]);
+    expect(promptStore().queueFlushFailureFor('sess_1')).toBeUndefined();
+  });
+
+  it('drops a queued prompt stopped before the client sends it and sends the next one instead', async () => {
+    apiMock.submitPrompt.mockReset();
+    apiMock.submitPrompt.mockResolvedValue({ promptId: 'p', userMessageId: 'p', status: 'queued' });
+    const settles: ((ok: boolean) => void)[] = [];
+    const workspace = createWorkspaceRig(createState(), {
+      ...createDeps(),
+      activity: computed(() => 'idle'),
+      whenSessionProfileSettled: () => (settles.length === 0 ? new Promise<boolean>((done) => { settles.push(done); }) : Promise.resolve(true)),
+      promptIdToAbort: (sid: string) => {
+        const pending = promptStore().optimisticMessagesBySession[sid]?.at(-1);
+        return pending?.metadata?.['kimiWeb.promptId'] as string | undefined;
+      },
+    });
+    promptStore().queuedBySession = {
+      sess_1: [
+        { text: 'stopped head', attachments: undefined },
+        { text: 'next in line', attachments: undefined },
+      ],
+    };
+
+    workspace.resumeQueueIfIdle('sess_1');
+    await vi.waitFor(() => expect(settles).toHaveLength(1));
+    expect(await workspace.abortCurrentPrompt()).toBe(true);
+    settles[0]?.(true);
+
+    await vi.waitFor(() => expect(apiMock.submitPrompt).toHaveBeenCalledTimes(1));
+    expect(apiMock.submitPrompt).toHaveBeenCalledWith(
+      'sess_1',
+      expect.objectContaining({ content: [{ type: 'text', text: 'next in line' }] }),
+    );
+    expect(promptStore().queuedBySession.sess_1 ?? []).toEqual([]);
+    expect(promptStore().queueFlushFailureFor('sess_1')).toBeUndefined();
+  });
 });
 
 describe('useWorkspaceState — exportSession', () => {
@@ -761,11 +859,9 @@ describe('kimi.workspaces — renameWorkspace', () => {
   beforeEach(() => {
     apiMock.updateWorkspace.mockReset();
     installStorage(createMemoryStorage());
-    setWorkspacesHooks({ pushOperationFailure: (...args) => pushFailureSpy(...args) } as never);
   });
 
   afterEach(() => {
-    setWorkspacesHooks(null);
     installStorage(createMemoryStorage());
   });
 
@@ -774,7 +870,7 @@ describe('kimi.workspaces — renameWorkspace', () => {
     createState();
     workspacesStore().workspaces = [workspace('wd_1', '/abs/path', 'Old')];
 
-    await workspacesStore().renameWorkspace('wd_1', 'New');
+    await renameWorkspace('wd_1', 'New');
 
     expect(apiMock.updateWorkspace).toHaveBeenCalledWith('wd_1', { name: 'New' });
     expect(workspacesStore().workspaces[0]?.name).toBe('New');
@@ -789,7 +885,7 @@ describe('kimi.workspaces — renameWorkspace', () => {
     createState();
     workspacesStore().workspaces = [workspace('wd_1', '/abs/path', 'Old')];
 
-    await workspacesStore().renameWorkspace('wd_1', 'New');
+    await renameWorkspace('wd_1', 'New');
 
     expect(workspacesStore().workspaces[0]?.name).toBe('New');
     expect(loadWorkspaceNameOverridesById()).toEqual({ wd_1: 'New' });
@@ -803,7 +899,7 @@ describe('kimi.workspaces — renameWorkspace', () => {
     createState();
     workspacesStore().workspaces = [workspace('wd_1', '/abs/path', 'Old')];
 
-    await workspacesStore().renameWorkspace('wd_1', 'New');
+    await renameWorkspace('wd_1', 'New');
 
     expect(workspacesStore().workspaces[0]?.name).toBe('Old');
     expect(loadWorkspaceNameOverridesById()).toEqual({});
@@ -830,7 +926,7 @@ describe('kimi.workspaces — addWorkspaceByPath', () => {
     apiMock.addWorkspace.mockResolvedValue(registered);
     createState();
 
-    const ok = await workspacesStore().addWorkspaceByPath('  /abs/path  ');
+    const ok = await addWorkspaceByPath('  /abs/path  ');
 
     expect(ok).toBe(true);
     expect(apiMock.addWorkspace).toHaveBeenCalledWith({
@@ -847,7 +943,7 @@ describe('kimi.workspaces — addWorkspaceByPath', () => {
     apiMock.addWorkspace.mockResolvedValue(registered);
     createState();
 
-    const ok = await workspacesStore().addWorkspaceByPath('"D:\\Extensions"');
+    const ok = await addWorkspaceByPath('"D:\\Extensions"');
 
     expect(ok).toBe(true);
     expect(apiMock.addWorkspace).toHaveBeenCalledWith({
@@ -861,7 +957,7 @@ describe('kimi.workspaces — addWorkspaceByPath', () => {
     apiMock.addWorkspace.mockResolvedValue(registered);
     createState();
 
-    const ok = await workspacesStore().addWorkspaceByPath("  '/abs/path with spaces'  ");
+    const ok = await addWorkspaceByPath("  '/abs/path with spaces'  ");
 
     expect(ok).toBe(true);
     expect(apiMock.addWorkspace).toHaveBeenCalledWith({
@@ -875,7 +971,7 @@ describe('kimi.workspaces — addWorkspaceByPath', () => {
     apiMock.addWorkspace.mockResolvedValue(registered);
     createState();
 
-    const ok = await workspacesStore().addWorkspaceByPath('"/abs/quoted');
+    const ok = await addWorkspaceByPath('"/abs/quoted');
 
     expect(ok).toBe(true);
     expect(apiMock.addWorkspace).toHaveBeenCalledWith({
@@ -887,7 +983,7 @@ describe('kimi.workspaces — addWorkspaceByPath', () => {
   it('returns false for a pair of quotes with nothing inside', async () => {
     createState();
 
-    const ok = await workspacesStore().addWorkspaceByPath('""');
+    const ok = await addWorkspaceByPath('""');
 
     expect(ok).toBe(false);
     expect(apiMock.addWorkspace).not.toHaveBeenCalled();
@@ -898,7 +994,7 @@ describe('kimi.workspaces — addWorkspaceByPath', () => {
     apiMock.addWorkspace.mockRejectedValue(err);
     createState();
 
-    const ok = await workspacesStore().addWorkspaceByPath('/abs/missing');
+    const ok = await addWorkspaceByPath('/abs/missing');
 
     expect(ok).toBe(false);
     expect(pushFailureSpy).not.toHaveBeenCalled();
@@ -912,10 +1008,10 @@ describe('kimi.workspaces — addWorkspaceByPath', () => {
       .mockImplementation(async (input: { root: string }) => workspace('wd_retry', input.root, 'retry'));
     createState();
 
-    expect(await workspacesStore().addWorkspaceByPath('/abs/path')).toBe(false);
-    expect(await workspacesStore().addWorkspaceByPath('/abs/path')).toBe(true);
-    expect(await workspacesStore().addWorkspaceByPath('/other')).toBe(true);
-    expect(await workspacesStore().addWorkspaceByPath('/abs/path')).toBe(true);
+    expect(await addWorkspaceByPath('/abs/path')).toBe(false);
+    expect(await addWorkspaceByPath('/abs/path')).toBe(true);
+    expect(await addWorkspaceByPath('/other')).toBe(true);
+    expect(await addWorkspaceByPath('/abs/path')).toBe(true);
 
     const keys = apiMock.addWorkspace.mock.calls.map((call) => call[0].idempotencyKey);
     expect(keys).toHaveLength(4);
@@ -944,7 +1040,7 @@ describe('workspace creation without randomUUID', () => {
     apiMock.addWorkspace.mockResolvedValue(created);
     createState();
 
-    await expect(workspacesStore().createWorkspace({ paths: ['/abs/path'] })).resolves.toEqual(created);
+    await expect(createWorkspace({ paths: ['/abs/path'] })).resolves.toEqual(created);
 
     expect(apiMock.addWorkspace).toHaveBeenCalledWith({
       root: '/abs/path',
@@ -957,7 +1053,7 @@ describe('workspace creation without randomUUID', () => {
     apiMock.addWorkspace.mockResolvedValue(registered);
     createState();
 
-    await expect(workspacesStore().addWorkspaceByPath('/abs/path')).resolves.toBe(true);
+    await expect(addWorkspaceByPath('/abs/path')).resolves.toBe(true);
 
     expect(apiMock.addWorkspace).toHaveBeenCalledWith({
       root: '/abs/path',

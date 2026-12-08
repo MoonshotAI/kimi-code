@@ -12,6 +12,7 @@ import { configStore } from '../src/stores/config';
 import { sessionListStore, setSessionListHooks } from '../src/stores/sessionList';
 import { sessionsStore } from '../src/stores/sessions';
 import { useWorkspaceFiles } from '../src/composables/useWorkspaceFiles';
+import { useWorkspaceActions } from '../src/composables/useWorkspaceActions';
 
 const { loadFileTreeChildren, observeSessionMoves } = useWorkspaceFiles();
 
@@ -529,6 +530,7 @@ describe('session directories after a project moves', () => {
   const listDirectory = vi.fn();
   const getGitStatus = vi.fn();
   const setWorkspacePrimary = vi.fn();
+  const { setWorkspacePrimary: promoteWorkspacePrimary } = useWorkspaceActions({ t: (key) => key, refreshWorkspaceSkills: vi.fn() });
   let stopObserving: (() => void) | undefined;
 
   function project(root: string, extra: Partial<AppWorkspace> = {}): AppWorkspace {
@@ -608,7 +610,7 @@ describe('session directories after a project moves', () => {
   });
 
   it.each([
-    ['the project primary is changed', () => workspacesStore().setWorkspacePrimary({ id: 'wm_m', path: '/m2' })],
+    ['the project primary is changed', () => promoteWorkspacePrimary({ id: 'wm_m', path: '/m2' })],
     ['the session gets a new directory', () => Promise.resolve(sessionsStore().updateSession('follows', (session) => ({ ...session, cwd: '/m2' })))],
   ])('lists the new directory when %s while the old one is still being read', async (_source, move) => {
     let serverDir = '/m1';

@@ -11905,7 +11905,6 @@
                                         "type": "string"
                                       },
                                       "name": {
-                                        "minLength": 1,
                                         "type": "string"
                                       },
                                       "nickname": {
@@ -22627,6 +22626,17 @@
                                 "type": "string"
                               },
                               "type": "array"
+                            },
+                            "worktree_unavailable_reason": {
+                              "enum": [
+                                "not_git_repo",
+                                "repo_subdirectory",
+                                "invalid_git_metadata",
+                                "empty_repo",
+                                "git_unavailable",
+                                "git_check_failed"
+                              ],
+                              "type": "string"
                             }
                           },
                           "required": [

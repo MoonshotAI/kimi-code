@@ -89,6 +89,7 @@ function makeHost() {
 describe('WorktreeExitController', () => {
   beforeEach(() => {
     vi.stubEnv('HOME', '/home/me');
+    vi.stubEnv('USERPROFILE', '/home/me');
   });
 
   it('exits right away outside a Kimi worktree', async () => {
@@ -211,6 +212,7 @@ describe('WorktreeExitController', () => {
 
   it('shell-quotes the full path in the retained-worktree git command when home has spaces or quotes', () => {
     vi.stubEnv('HOME', "/Users/Example User's");
+    vi.stubEnv('USERPROFILE', "/Users/Example User's");
     const spacedPath = "/Users/Example User's/.kimi-code/worktrees/wd_repo/fix-login";
     expect(
       formatWorktreeExit({

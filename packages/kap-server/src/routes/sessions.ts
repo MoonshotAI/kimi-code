@@ -1033,7 +1033,7 @@ async function continueSessionAction(ctx: SessionActionCtx): Promise<void> {
     }
     const agent = await ensureMainAgent(session);
     const loop = agent.accessor.get(IAgentLoopService);
-    await loop.start();
+    await loop.ready();
 
     const assertIdle = (): void => {
       const snap = loop.snapshot();

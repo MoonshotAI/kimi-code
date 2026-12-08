@@ -533,7 +533,33 @@ describe('ReadMediaFileTool', () => {
     expect(noteText(result)).toMatch(/native resolution/);
   });
 
-  it('returns the configured full_resolution limit error before loading an over-budget image', async () => {
+  it('serves full_resolution above the read byte budget without compressing it', async () => {
+    const data = Buffer.concat([pngBuffer(), Buffer.alloc(1024 * 1024, 1)]);
+    const store = testMediaStore();
+    const result = await execute(
+      makeTool({ '/workspace/screenshot.png': { data } }, undefined, store),
+      { path: '/workspace/screenshot.png', full_resolution: true },
+    );
+
+    const stored = await store.get(mediaUrl(outputParts(result)[1]));
+    expect(Buffer.from(stored!.bytes).equals(data)).toBe(true);
+    expect(noteText(result)).toMatch(/native resolution/);
+  });
+
+  it('serves full_resolution up to a read byte budget configured above the per-image limit', async () => {
+    setConfiguredReadImageByteBudget(8 * 1024 * 1024);
+    const data = Buffer.concat([pngBuffer(), Buffer.alloc(4 * 1024 * 1024, 1)]);
+    const store = testMediaStore();
+    const result = await execute(
+      makeTool({ '/workspace/huge.png': { data } }, undefined, store),
+      { path: '/workspace/huge.png', full_resolution: true },
+    );
+
+    const stored = await store.get(mediaUrl(outputParts(result)[1]));
+    expect(Buffer.from(stored!.bytes).equals(data)).toBe(true);
+  });
+
+  it('returns the per-image full_resolution limit error before loading an over-budget image', async () => {
     const data = Buffer.concat([pngBuffer(), Buffer.alloc(4 * 1024 * 1024, 1)]);
     const fs = createTestFs({ '/workspace/huge.png': { data } });
     const tool = new ReadMediaFileTool(environmentFor(fs), WORKSPACE, testMediaStore());
@@ -545,7 +571,7 @@ describe('ReadMediaFileTool', () => {
     expect(result).toEqual({
       isError: true,
       output:
-        '"/workspace/huge.png" is 4194328 bytes (4.0 MB), over the 262144-byte (256 KB) ' +
+        '"/workspace/huge.png" is 4194328 bytes (4.0 MB), over the 3932160-byte (3.8 MB) ' +
         'per-image limit, so full_resolution cannot be honored. ' +
         'Use region to view a crop at full fidelity instead.',
     });
