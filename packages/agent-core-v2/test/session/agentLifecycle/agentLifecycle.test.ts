@@ -87,6 +87,7 @@ import { Ledger } from '#/_base/lifecycle/ledger';
 import { AgentTodoService, IAgentTodoService } from '#/features/todo/todoService';
 import '#/agent/toolDedupe/toolDedupeService';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { IClientIdentity } from '#/app/clientIdentity/clientIdentity';
 import { IConfigService } from '#/app/config/config';
 import { IFlagService } from '#/app/flag/flag';
 import { ISessionNotify } from '#/features/notify/sessionNotify';
@@ -333,6 +334,13 @@ describe('AgentLifecycleService', () => {
       args: {},
       getEnv: () => undefined,
     } as unknown as IBootstrapService);
+    ix.stub(IClientIdentity, {
+      _serviceBrand: undefined,
+      productName: 'kimi-code-test',
+      version: '0.0.0',
+      platform: 'test',
+      requestHeaders: {},
+    } as unknown as IClientIdentity);
     ix.stub(IFlagService, {
       _serviceBrand: undefined,
       enabled: () => false,
