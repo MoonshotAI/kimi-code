@@ -115,7 +115,7 @@ export class PathSecurityError extends Error {
   }
 }
 
-const DEFAULT_PATH_CLASS: PathClass = process.platform === 'win32' ? 'win32' : 'posix';
+const DEFAULT_PATH_CLASS: PathClass = 'posix';
 
 function isWin32DriveRelative(path: string): boolean {
   return /^[A-Za-z]:(?:$|[^\\/])/.test(path);
