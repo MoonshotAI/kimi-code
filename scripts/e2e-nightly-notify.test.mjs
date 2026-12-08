@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { COVERAGE_JOB, failureCard, githubClient, jobReport, notify, readResults, send, signature, triageUser, UNIT_JOB, unknownOutcomeCard } from './e2e-nightly-notify.mjs';
+import { ARTIFACT_JOB, COVERAGE_JOB, failureCard, githubClient, jobReport, notify, readResults, send, signature, triageUser, UNIT_JOBS, unknownOutcomeCard } from './e2e-nightly-notify.mjs';
 import { unknownNight } from './nightly-history.mjs';
 
 const run = {
@@ -363,6 +363,7 @@ await test('tags each failed case with how often its reruns on the same commit r
   ]);
 });
 
+const [UNIT_JOB] = UNIT_JOBS;
 const UNIT = `${UNIT_JOB} / shard 3/6`;
 
 function commit(index, subject = `fix: change number ${index} (#${5600 + index})`) {
@@ -461,13 +462,14 @@ await test('says so instead of listing commits when there is no range to show', 
   ]);
 });
 
-await test('puts the unit test jobs, the Windows shards and the coverage run, and their cases in a part of their own after E2E, and says when the other part passed', () => {
+await test('puts the unit test jobs of every system and the coverage run, and their cases in a part of their own after E2E, and says when the other part passed', () => {
   const coverage = `${COVERAGE_JOB} / Linux`;
   const jobs = [
     job('Decide whether E2E runs', 'success'),
     job('TUI (optional)', 'success'),
     job(UNIT, 'failure', [['Run tests', 'failure']], ['windows-latest']),
     job(`${UNIT_JOB} / shard 1/6`, 'success', [], ['windows-latest']),
+    ...UNIT_JOBS.slice(1).map(name => job(`${name} / shard 1/2`, 'success')),
     job(coverage, 'failure', [['Summarize coverage per package and list the files no test ever loaded', 'failure']]),
     notifyJob,
   ];
@@ -501,10 +503,57 @@ await test('puts the unit test jobs, the Windows shards and the coverage run, an
   ]);
 });
 
-await test('matches the names the E2E workflow gives the jobs that call the Windows unit tests and the coverage run', () => {
+await test('puts the release artifact jobs and every result they wrote in a part of their own after the unit tests', () => {
+  const artifactJob = `${ARTIFACT_JOB} (Windows) / checks`;
+  const jobs = [...greenJobs.slice(0, 3), job(`${UNIT_JOB} / shard 1/6`, 'success', [], ['windows-latest']), job(`${ARTIFACT_JOB} (Linux) / checks`, 'success'), job(artifactJob, 'failure', [['Install the newest Desktop canary and check that it starts and quits', 'failure']], ['windows-latest']), notifyJob];
+  const desktop = { suite: 'artifacts', platform: 'win32', shard: null, status: 'failed', artifact: { kind: 'desktop' }, errors: [], failures: [{ project: 'desktop-packaged', file: 'kimi-code-desktop@1.7.0-canary.20261208135902-08327d6', title: 'reaches ui-ready', status: 'failed', note: 'timed out: no startup step was logged' }] };
+  const scenarios = { ...results('win32', null, [failure('tui', 'shows the reply')]), suite: 'e2e', source: 'e2e-results-artifacts-windows' };
+  const card = failureCard({ run, jobs, results: [results('linux', null, []), desktop, scenarios] });
+  assert.deepEqual(texts(card), [
+    'main@d5263af02 · 定时运行',
+    'hr',
+    '**【E2E】**3 个作业全部通过',
+    'hr',
+    '**【单元测试】**1 个作业全部通过',
+    'hr',
+    '**【发布产物】**',
+    '**没通过的作业（1 个）**',
+    `· ${artifactJob}：失败，在「Install the newest Desktop canary and check that it starts and quits」这一步`,
+    '**没通过的用例（2 条）**',
+    [
+      'Windows · desktop-packaged',
+      '· [没有复跑] reaches ui-ready：timed out: no startup step was logged',
+      'Windows · tui',
+      '· [没有复跑] shows the reply：expect(received).toBe(expected)',
+    ].join('\n'),
+    'hr',
+    '各作业的报告和失败附件在运行页的 Artifacts 里',
+    run.html_url,
+  ]);
+});
+
+await test('reads results from a release artifacts folder as release artifact results', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'e2e-nightly-notify-'));
+  try {
+    mkdirSync(join(dir, 'e2e-results-artifacts-linux'));
+    mkdirSync(join(dir, 'e2e-results-tui'));
+    writeFileSync(join(dir, 'e2e-results-artifacts-linux', 'e2e.json'), JSON.stringify(results('linux', null, [failure('tui', 'installed')])));
+    writeFileSync(join(dir, 'e2e-results-tui', 'e2e-results.json'), JSON.stringify(results('linux', null, [failure('tui', 'repository')])));
+    const card = failureCard({ run, jobs: greenJobs, results: readResults(dir) });
+    const shown = texts(card);
+    assert.ok(shown.indexOf('**【E2E】**') < shown.findIndex(text => text.includes('repository')));
+    assert.ok(shown.indexOf('**【发布产物】**') < shown.findIndex(text => text.includes('installed')));
+    assert.ok(shown.findIndex(text => text.includes('repository')) < shown.indexOf('**【发布产物】**'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+await test('matches the names the E2E workflow gives the jobs that call the unit tests, the coverage run and the release artifact checks', () => {
   const workflow = readFileSync(new URL('../.github/workflows/e2e.yml', import.meta.url), 'utf8');
-  assert.match(workflow, new RegExp(`\n  windows-unit:\n    name: ${UNIT_JOB}\n`));
-  assert.match(workflow, new RegExp(`\n  unit-coverage:\n    name: ${COVERAGE_JOB}\n`));
+  const names = [...workflow.matchAll(/\n {4}name: (.+)\n/g)].map(([, name]) => name);
+  for (const name of [...UNIT_JOBS, COVERAGE_JOB]) assert.ok(names.includes(name), `no E2E job is named ${name}`);
+  assert.deepEqual(names.filter(name => name.startsWith(ARTIFACT_JOB)), [`${ARTIFACT_JOB} (\${{ matrix.label }})`, `${ARTIFACT_JOB} (macOS)`]);
 });
 
 function history({ runs, jobsOf, asked }) {

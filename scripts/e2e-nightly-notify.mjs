@@ -25,12 +25,14 @@ const CONCLUSIONS = { failure: '失败', cancelled: '被取消', timed_out: '超
 const CASE_STATUSES = { failed: '', timedOut: '（超时）', interrupted: '（被中断）' };
 
 const VERDICTS = ['每次都复现', '时有时无', '复跑都通过', '没有复跑'];
-export const UNIT_JOB = 'Windows unit tests';
+export const UNIT_JOBS = ['Windows unit tests', 'macOS unit tests', 'Linux unit tests on the latest LTS Node'];
 export const COVERAGE_JOB = 'Unit test coverage';
+export const ARTIFACT_JOB = 'Release artifacts';
 const PARTS = [
   { key: 'e2e', title: 'E2E', fullResults: '运行页的摘要里', candidates: true },
   { key: 'repeat', title: '每条用例重复跑三遍（找竞态，每晚轮到七分之一的场景文件）', fullResults: '运行页的摘要里', candidates: false },
   { key: 'unit', title: '单元测试', fullResults: '各片作业的日志里', candidates: true },
+  { key: 'artifacts', title: '发布产物', fullResults: '各作业的日志里', candidates: true },
 ];
 const MARK_ORDER = ['new', 'persistent', 'flaky', 'gap', 'unknown'];
 const MARK_NAMES = { new: '新出现', persistent: '连红', flaky: '偶发', gap: '中间缺记录', unknown: '之前几晚没有记录' };
@@ -73,7 +75,9 @@ function resultsIn(path, name) {
     return { unreadable: `${name}：${error.message}` };
   }
   const shaped = typeof parsed?.platform === 'string' && Array.isArray(parsed.errors) && Array.isArray(parsed.failures) && (parsed.shard === null || typeof parsed.shard?.total === 'number');
-  return shaped ? parsed : { unreadable: `${name}：不是 run-summary 写出的结果格式` };
+  if (!shaped) return { unreadable: `${name}：不是 run-summary 写出的结果格式` };
+  const [folder, ...inside] = name.split(/[\\/]/);
+  return inside.length === 0 ? parsed : { ...parsed, source: folder };
 }
 
 function placeOf(result, label) {
@@ -228,7 +232,8 @@ function triageRequest(user, url) {
 }
 
 function partOf(name) {
-  if ([UNIT_JOB, COVERAGE_JOB].some(job => name.startsWith(`${job} / `))) return 'unit';
+  if ([...UNIT_JOBS, COVERAGE_JOB].some(job => name.startsWith(`${job} / `))) return 'unit';
+  if (name.startsWith(`${ARTIFACT_JOB} (`)) return 'artifacts';
   return name.startsWith(REPEAT_JOB) ? 'repeat' : 'e2e';
 }
 
