@@ -66,7 +66,7 @@ jobs:
 
   windows-mutation:
     name: Windows mutation pilot (${{ matrix.group }})
-    if: github.event_name == 'workflow_dispatch' && inputs.mutation
+    if: github.event_name == 'workflow_dispatch' && inputs.mutation && inputs.tests != 'manual'
     runs-on: windows-latest
     timeout-minutes: 240
     strategy:
@@ -92,5 +92,45 @@ jobs:
           name: mutation-${{ matrix.group }}
           path: .tmp/mutation/
           if-no-files-found: ignore
+          retention-days: 14
+
+  windows-manual-mutants:
+    name: Windows manual mutant (${{ matrix.mutant }})
+    if: github.event_name == 'workflow_dispatch' && inputs.mutation && inputs.tests == 'manual'
+    runs-on: windows-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        mutant: [baseline, default-path-class, host-path-class, watch-long-path, watch-kimi-dir-case, watch-same-path-case]
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter kimi-code-app run build:native:screenshot
+      - run: pnpm --filter kimi-code-app exec electron tests/main/fixtures/screenshot-windows-native.cjs
+      - name: Run related tests against the mutant
+        env:
+          MUTANT: ${{ matrix.mutant }}
+        run: |
+          New-Item -ItemType Directory -Force .tmp/manual-mutants | Out-Null
+          $files = @(node scripts/windows-mutation-pilot/manual-mutants.mjs $env:MUTANT)
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm exec vitest related --run @files --testTimeout=30000 --reporter=default --reporter=json "--outputFile.json=.tmp/manual-mutants/$env:MUTANT.json"
+          "$LASTEXITCODE" | Out-File -Encoding ascii ".tmp/manual-mutants/$env:MUTANT.exit"
+          exit 0
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: manual-mutant-${{ matrix.mutant }}
+          path: .tmp/manual-mutants/
+          if-no-files-found: warn
           retention-days: 14
 
