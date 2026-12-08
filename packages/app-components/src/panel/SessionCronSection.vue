@@ -12,6 +12,12 @@ import { Icon, IconButton, Tooltip } from '@moonshot-ai/app-ui';
 
 const STALE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 const STALE_RETRY_MS = 30 * 1000;
+const OVERDUE_RETRY_DELAYS_MS = [5_000, 15_000, 60_000, 5 * 60_000, 15 * 60_000] as const;
+
+interface OverdueRetryState {
+  attempts: number;
+  nextRetryAt: number | undefined;
+}
 
 const props = defineProps<{
   sessionId: string;
@@ -27,7 +33,7 @@ const loadError = computed(() => (props.sessionId === '' ? null : store.errorOf(
 const sectionRef = ref<HTMLElement | null>(null);
 const actionError = ref<string | null>(null);
 const confirmingDeleteId = ref<string | null>(null);
-const settledOverdueKeys = new Set<string>();
+const overdueRetries = new Map<string, OverdueRetryState>();
 let staleTimer: ReturnType<typeof setTimeout> | undefined;
 let unmounted = false;
 
@@ -57,8 +63,15 @@ function scheduleStaleTimer(id: string, list: readonly AppCronJob[]): void {
     if (!Number.isFinite(createdAt)) continue;
     const remaining = createdAt + STALE_AFTER_MS - now;
     if (remaining <= 0) {
-      if (settledOverdueKeys.has(overdueKey(id, job)) || store.isLoading(id)) continue;
-      earliest = 0;
+      if (store.isLoading(id)) continue;
+      const retry = overdueRetries.get(overdueKey(id, job));
+      if (retry === undefined) {
+        earliest = 0;
+        continue;
+      }
+      if (retry.nextRetryAt === undefined) continue;
+      const retryIn = Math.max(0, retry.nextRetryAt - now);
+      if (earliest === undefined || retryIn < earliest) earliest = retryIn;
       continue;
     }
     if (earliest === undefined || remaining < earliest) earliest = remaining;
@@ -86,12 +99,33 @@ async function loadAndTrack(id: string, retryOnError: boolean): Promise<void> {
     }, STALE_RETRY_MS);
     return;
   }
-  for (const job of store.jobsOf(id)) {
-    if (isOverdueRecurring(job, startedAt)) {
-      settledOverdueKeys.add(overdueKey(id, job));
+  const completedAt = Date.now();
+  const currentJobs = store.jobsOf(id);
+  const activeOverdueKeys = new Set<string>();
+  for (const job of currentJobs) {
+    if (!isOverdueRecurring(job, startedAt)) continue;
+    const key = overdueKey(id, job);
+    activeOverdueKeys.add(key);
+    const existing = overdueRetries.get(key);
+    if (
+      existing !== undefined &&
+      (existing.nextRetryAt === undefined || startedAt < existing.nextRetryAt)
+    ) {
+      continue;
+    }
+    const attempts = (existing?.attempts ?? 0) + 1;
+    const delay = OVERDUE_RETRY_DELAYS_MS[attempts - 1];
+    overdueRetries.set(key, {
+      attempts,
+      nextRetryAt: delay === undefined ? undefined : completedAt + delay,
+    });
+  }
+  for (const key of overdueRetries.keys()) {
+    if (!activeOverdueKeys.has(key)) {
+      overdueRetries.delete(key);
     }
   }
-  scheduleStaleTimer(id, store.jobsOf(id));
+  scheduleStaleTimer(id, currentJobs);
 }
 
 async function refreshOverdue(id: string): Promise<void> {
@@ -102,7 +136,7 @@ watch(
   () => props.sessionId,
   (id) => {
     clearStaleTimer();
-    settledOverdueKeys.clear();
+    overdueRetries.clear();
     confirmingDeleteId.value = null;
     actionError.value = null;
     if (id === '') return;
@@ -129,7 +163,7 @@ watch(
 onBeforeUnmount(() => {
   unmounted = true;
   clearStaleTimer();
-  settledOverdueKeys.clear();
+  overdueRetries.clear();
 });
 
 function isBusy(jobId: string): boolean {
