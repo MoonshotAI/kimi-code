@@ -7,7 +7,7 @@
 ## 怎么读一个场景
 
 - **标题就是行为。** `scenario()` 的第一个参数用英文写一个用户行为，文件名是它的缩写。
-- **本体里的断言只是一部分。** 收尾时还有几项每个场景都查、不写在本体里的检查：工作区快照（没声明的磁盘改动算失败）、`model.verify()`（剧本用完、没有多出的请求）、缓存账本（请求要延续前一个，见 [`scenarios/cache/README.md`](scenarios/cache/README.md)）、产品空闲且能正常退出、除了假模型不连别的地址。驱动的动作本身也带检查，例如 Desktop 和 Web 的 `steer()` 会查输入框附近的像素间距（见 [`scenarios/layout/README.md`](scenarios/layout/README.md)）。
+- **本体里的断言只是一部分。** 收尾时还有几项每个场景都查、不写在本体里的检查：工作区快照（没声明的磁盘改动算失败）、`model.verify()`（剧本用完、没有多出的请求）、缓存账本（请求要延续前一个，见 [`scenarios/cache/README.md`](scenarios/cache/README.md)）、产品空闲且能正常退出、退出后它拉起的进程都退出了（重启前的关闭也查）、除了假模型不连别的地址。驱动的动作本身也带检查，例如 Desktop 和 Web 的 `steer()` 会查输入框附近的像素间距（见 [`scenarios/layout/README.md`](scenarios/layout/README.md)）。
 - **哪些面不跑写在代码里。** `except`、`onlyOn`、`exceptVariants`、`exceptPlatforms` 都带理由，README 只在理由属于「现状」时提一句。
 
 ## 三类断言：什么时候能改
@@ -56,6 +56,7 @@
 | [`shell-mode/`](scenarios/shell-mode/README.md) | TUI 里用 `!` 运行的命令在工作区里执行，命令和输出随下一条消息到达模型，重启后还在 |
 | [`shell/`](scenarios/shell/README.md) | 命令只跑一次、输出和退出码交给模型，后台命令跑完会报告 |
 | [`sidebar/`](scenarios/sidebar/README.md) | 侧栏整理换了 Web 地址也还在 |
+| [`startup/`](scenarios/startup/README.md) | MCP 服务、Kimi 账号服务一直不响应时，产品照样启动、答完消息、正常退出 |
 | [`terminal-panel/`](scenarios/terminal-panel/README.md) | Desktop 终端面板里的命令在工作区里跑，关掉还在跑程序的终端前先问，引用进消息的终端输出送到模型 |
 | [`terminal/`](scenarios/terminal/README.md) | TUI 退出后用户的终端正常 |
 | [`todos/`](scenarios/todos/README.md) | agent 记下的待办清单在各面上跟着更新，重启、撤销之后对得上，新会话里没有旧清单 |

@@ -1151,6 +1151,10 @@ class AcpDriver implements SurfaceDriver<'acp'> {
     if (this.proc.exit() === undefined) await this.proc.forceKill();
   }
 
+  processId(): number | undefined {
+    return this.proc.exited ? undefined : this.proc.pid;
+  }
+
   async networkViolations(): Promise<readonly string[]> {
     return (await Promise.all([this.proc, ...this.signInTerminals].map((child) => child.networkViolations()))).flat();
   }

@@ -3236,6 +3236,10 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     }
   }
 
+  processId(): number | undefined {
+    return this.released ? undefined : this.pty.pid;
+  }
+
   networkViolations(): Promise<readonly string[]> {
     return readNetworkViolations(this.networkLog, 'The CLI in a pseudo-terminal');
   }
