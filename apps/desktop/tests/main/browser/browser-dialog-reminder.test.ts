@@ -109,6 +109,14 @@ it('formats tab, dialog, outcome and who answered', () => {
   expect(text).toContain('- confirm "Leave?" from https://shop.test (dialogId dialog-1) is still waiting for an answer; the user can answer it in the browser panel.');
 });
 
+it('tells the agent where the app saved a download on its own', () => {
+  const text = formatBrowserDialogReminder({
+    ...accepted,
+    handledDialogs: [{ id: 'record-2', tabId: 'tab-1', kind: 'download', origin: 'https://shop.test', message: 'report.csv', outcome: 'saved', answerer: 'auto', openedAt: 1, settledAt: 2, files: ['/agent/report (1).csv'] }],
+  });
+  expect(text).toContain('- download "report.csv" from https://shop.test: saved by the app automatically (files: "/agent/report (1).csv").');
+});
+
 it('injects undelivered dialogs once at the start of a main agent turn, per session, and cleans up on delete and quit', async () => {
   vi.stubEnv('KIMI_CODE_EXPERIMENTAL_PERSISTENCE_MINIDB_READMODEL', 'false');
   vi.stubEnv('KIMI_CODE_EXPERIMENTAL_SEARCH_WORKER', 'false');
