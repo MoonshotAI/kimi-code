@@ -291,7 +291,7 @@ describe('conversation-time checkpoint registration', () => {
     const violations: string[] = [];
     let entries = 0;
     const undoable = new Set(BUILTIN_REPLAYABLE_STATE_KEYS.filter(
-      (key) => key.replayable.undoable !== undefined,
+      (key) => key.replayable.undoable,
     ));
     for (const key of BUILTIN_REPLAYABLE_STATE_KEYS) {
       if (key.name === CONTEXT_OWNER_STATE) continue;

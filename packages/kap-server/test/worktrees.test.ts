@@ -10,6 +10,7 @@ import {
   IAgentEnvironmentService,
   IAgentLoopService,
   IProjectTrust,
+  ISessionIndex,
   ISessionManager,
   IWorktreeService,
   closeSessionById,
@@ -656,6 +657,41 @@ describe('server-v2 session worktrees', () => {
 
     expect(aborted).toMatchObject({ code: 0, data: { aborted: true } });
     await writeStoredWorktree(fixture.server.core, created.id, () => before);
+    expect((await get<Session>(`/sessions/${created.id}`)).data.worktree?.held_prompt).toBeUndefined();
+    await post<Session>(`/sessions/${created.id}/worktree:cancel`);
+    expect((await post<Session>(`/sessions/${created.id}/worktree:use_local`)).code).toBe(0);
+    expect(await sentTexts(created.id)).toEqual([]);
+  });
+
+  it('never holds or sends a prompt that is stopped before setup holds it', async () => {
+    const { root, workspaceId } = await project('held-stopped-early');
+    hangingRemote.addTo(root);
+    const created = await createWorktreeSession(workspaceId, { use_remote: true });
+    await untilStep(created.id, 'fetch', 'running');
+    const index = fixture.server.core.accessor.get(ISessionIndex);
+    const read = index.get.bind(index);
+    const holdChecking = withResolvers();
+    const releaseHold = withResolvers();
+    const gate = vi.spyOn(index, 'get').mockImplementationOnce(async (sessionId) => {
+      holdChecking.resolve();
+      await releaseHold.promise;
+      return read(sessionId);
+    });
+    onTestFinished(() => {
+      releaseHold.resolve();
+      gate.mockRestore();
+    });
+
+    const submitted = post<{ status: string }>(`/sessions/${created.id}/prompts`, {
+      content: [{ type: 'text', text: 'stopped before it is held' }],
+      prompt_id: 'msg_stopped_before_hold',
+    });
+    await holdChecking.promise;
+    const aborted = await post(`/sessions/${created.id}/prompts/msg_stopped_before_hold:abort`);
+    releaseHold.resolve();
+
+    expect(aborted).toMatchObject({ code: 0, data: { aborted: true } });
+    expect(await submitted).toMatchObject({ code: 0, data: { status: 'queued' } });
     expect((await get<Session>(`/sessions/${created.id}`)).data.worktree?.held_prompt).toBeUndefined();
     await post<Session>(`/sessions/${created.id}/worktree:cancel`);
     expect((await post<Session>(`/sessions/${created.id}/worktree:use_local`)).code).toBe(0);

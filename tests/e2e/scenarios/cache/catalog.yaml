@@ -122,7 +122,10 @@ entries:
     break:
       at: history
       reason: the user cleared the context, so the history starts again
-    gap: No test clears the context and compares the next request. The new E2E has no VS Code surface, and Desktop, Web and the TUI run /clear as a new session; a test of the SDK clearContext would cover it.
+    coverage:
+      - kind: engine
+        test: packages/node-sdk/test/session-prompt-events.test.ts
+        case: starts the history again after clearContext and keeps the cleared history across turns and a resume
 
   - id: B1
     operation: Switch the permission mode between two turns
@@ -207,6 +210,38 @@ entries:
         test: tests/scenarios/prompt-cache.test.ts
         case: turning an experimental feature off and reloading the session
 
+  - id: B10
+    operation: Change the subagent model with /secondary-model between two turns
+    promise: keeps
+    coverage:
+      - kind: engine
+        test: packages/agent-core-v2/test/agent/loop/dynamicActiveTools.verify.test.ts
+        case: keeps the tool list when the subagent model pool changes between turns, and sends the new Agent description in a reminder
+    gap: Only the main agent is covered. A subagent resumed after the switch keeps the model it was bound to, so its own requests should keep their prefix; the engine tests can show that once each subagent writes its own wire log in the test harness, because there a subagent's requests still carry the main agent's history.
+
+  - id: B11
+    operation: Change the Read limits, or disable or enable a tool, in the configuration in the middle of a session
+    promise: keeps
+    coverage:
+      - kind: engine
+        test: packages/agent-core-v2/test/agent/loop/dynamicActiveTools.verify.test.ts
+        case: keeps the Read tool description when the Read limits change between turns, and sends the new description in a reminder
+      - kind: engine
+        test: packages/agent-core-v2/test/agent/loop/dynamicActiveTools.verify.test.ts
+        case: keeps the tool list when a tool is disabled and enabled again in the configuration
+
+  - id: B12
+    operation: The model catalog refreshes and changes what the session's model supports, then the conversation goes on
+    promise: keeps
+    coverage:
+      - kind: engine
+        test: packages/agent-core-v2/test/agent/loop/dynamicActiveTools.verify.test.ts
+        case: keeps the prefix when a model catalog refresh changes the thinking support or the context window of the session model
+      - kind: engine
+        test: packages/agent-core-v2/test/agent/loop/dynamicActiveTools.verify.test.ts
+        case: 'issue 125: a model catalog refresh that gives the session model'
+    gap: Known bug (issue 125). When a refresh gives the session model image or video input, or on-demand tool loading, ReadMediaFile or select_tools joins the tool list one request later and breaks the prefix without telling the model. The two issue 125 tests declare the break until the product announces the tool in a reminder instead.
+
   - id: C1
     operation: An MCP server adds a tool in the middle of a session
     promise: keeps
@@ -271,9 +306,12 @@ entries:
     gap: No scenario sends media yet; it needs an attachment action. The engine's random sequences send images with prompts, across restarts too, but no test sends a video, lets the model read a media file, retries a failed upload or switches to a model without image input and back.
 
   - id: C9
-    operation: An SDK client registers or removes its own tool in the middle of a session
-    promise: unknown
-    gap: Find out whether a tool registered in the middle of a session joins the tool list, which breaks the prefix, or is announced the way C1 announces new MCP tools. No test registers a tool after the first request.
+    operation: A program that embeds the engine registers or removes its own tool in the middle of a session
+    promise: keeps
+    coverage:
+      - kind: engine
+        test: packages/agent-core-v2/test/agent/loop/dynamicActiveTools.verify.test.ts
+        case: keeps the tool list when a user tool is registered or removed between turns, and tells the model each time
 
   - id: C10
     operation: External hooks block a tool call, change what it returns or add context to a prompt, then the conversation goes on across a restart
@@ -377,8 +415,12 @@ entries:
 
   - id: D10
     operation: The model service rejects a request because of its message structure, and the product retries it with a strictly repaired history
-    promise: unknown
-    gap: Find out whether the requests after the retry go back to the history the product sent before the rejection. No test makes the model service reject the structure of a request.
+    promise: keeps
+    coverage:
+      - kind: engine
+        test: packages/agent-core-v2/test/agent/llmRequester/llmRequester.test.ts
+        case: keeps the prompt cache prefix when the model service rejects the message structure and the strict retry resends a well-formed history
+    gap: The test covers a history the strict repair leaves as it is. The repair changes a history only when it holds repeated tool call ids, two assistant messages in a row or a first message that is not the user's; the product rewrites repeated ids when they arrive and no known path writes the other two, so only a session written by an older version should reach it. No test builds such a history.
 
   - id: E1
     operation: Write or change AGENTS.md in the middle of a session
@@ -446,6 +488,20 @@ entries:
       - kind: engine
         test: packages/agent-core-v2/test/app/managedPolicy/managedDelivery.test.ts
         case: sends updated managed instructions on resume instead of the old snapshot
+
+  - id: E9
+    operation: Switch between a business and a personal workspace while a session is open, then continue it
+    promise: keeps
+    coverage:
+      - kind: engine
+        test: packages/agent-core-v2/test/project/sessionLifecycle/businessSystemPromptSnapshot.test.ts
+        case: rebuilds a byte-identical system prompt for an open session after the business workspace changes
+      - kind: engine
+        test: packages/agent-core-v2/test/project/sessionLifecycle/businessSystemPromptSnapshot.test.ts
+        case: captures once per new session, including lazy sessions, and isolates existing sessions from refreshes
+      - kind: engine
+        test: packages/agent-core-v2/test/project/sessionLifecycle/businessSystemPromptSnapshot.test.ts
+        case: restores persisted snapshots across restart and freezes legacy sessions without one to null
 
   - id: F1
     operation: Two clients follow the same session
@@ -1068,8 +1124,7 @@ sources:
   - kind: command
     name: secondary-model
     affects: request
-    entries: [D7]
-    gap: No scenario switches the secondary model between two subagent runs.
+    entries: [D7, B10]
 
   - kind: command
     name: sessions
@@ -1134,7 +1189,7 @@ sources:
   - kind: command
     name: workspace
     affects: request
-    gap: No scenario switches between a business and a personal workspace in the middle of a session; the business system prompt is captured once per session, so the open session should keep its prefix.
+    entries: [E9]
 
   - kind: command
     name: worktree
@@ -1209,7 +1264,7 @@ sources:
   - kind: config
     name: identity
     affects: request
-    gap: The display name goes into the system prompt as the product name. No test changes the identity between two turns.
+    gap: The product name in the system prompt comes from the identity frozen when the app starts, so changing it in the middle of a session does not reach the request. After a restart the new name changes the system prompt and the next request breaks once at the header; only a KAP scenario can restart with a new name, and none does yet.
 
   - kind: config
     name: image
@@ -1234,13 +1289,12 @@ sources:
   - kind: config
     name: modelCatalog
     affects: request
-    entries: [B3]
-    gap: A catalog refresh can change the model settings a session uses. No test refreshes the catalog in the middle of a session.
+    entries: [B3, B12]
 
   - kind: config
     name: models
     affects: request
-    entries: [B3, B4]
+    entries: [B3, B4, B12]
 
   - kind: config
     name: permission
@@ -1255,12 +1309,12 @@ sources:
   - kind: config
     name: read
     affects: request
-    gap: The limits change what the Read tool returns and how its parameters are described. No test changes them in the middle of a session.
+    entries: [B11]
 
   - kind: config
     name: secondaryModel
     affects: request
-    entries: [D7]
+    entries: [D7, B10]
 
   - kind: config
     name: services
@@ -1295,7 +1349,7 @@ sources:
   - kind: config
     name: tools
     affects: request
-    gap: Enabling or disabling a tool changes the tool list. No scenario changes it in the middle of a session.
+    entries: [B11]
 
   - kind: config
     name: updateChannel

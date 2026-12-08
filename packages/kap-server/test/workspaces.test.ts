@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { bashPathOf, createGitWorktree, slashPathOf } from '@moonshot-ai/testkit/fixtures';
+import { bashPathOf, createGitWorktree, removeDirectory, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -73,7 +73,7 @@ describe('server-v2 /api/v1/workspaces', () => {
       server = undefined;
     }
     if (home !== undefined) {
-      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      await removeDirectory(home);
       home = undefined;
     }
   });
@@ -1068,7 +1068,7 @@ describe('server-v2 /api/v1/workspaces over legacy split buckets on disk', () =>
     } finally {
       await settleSessionIndexReadModel(server);
       await server.close();
-      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      await removeDirectory(home);
     }
   });
 });

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -96,4 +96,24 @@ test('applies same-message Edits to one file in output order before a Bash read'
   expect(toolOutput(requests, 1, 'call_edit_1')).toContain('Replaced 1 occurrence');
   expect(toolOutput(requests, 1, 'call_edit_2')).toContain('Replaced 1 occurrence');
   expect(toolOutput(requests, 1, 'call_bash')).toContain('value=2');
+});
+
+test('preserves UTF-8 BOM and CRLF bytes when editing the LF text returned by Read', async ({ agent, model }) => {
+  const file = join(agent.workDir, 'sample.txt');
+  const bom = Buffer.from([0xef, 0xbb, 0xbf]);
+  writeFileSync(file, Buffer.concat([bom, Buffer.from('alpha\r\nbeta\r\n')]));
+  model.script(
+    call('Read', { path: 'sample.txt' }, { id: 'call_read' }),
+    call('Edit', { path: 'sample.txt', old_string: 'alpha\nbeta', new_string: 'one\ntwo' }, { id: 'call_edit' }),
+    say('done'),
+  );
+
+  await agent.rpc.prompt({ input: [{ type: 'text', text: 'Read sample.txt and replace alpha and beta with one and two.' }] });
+  expect(await agent.untilTurnEnd()).toContainEqual(completed);
+
+  const requests = model.requests('main');
+  expect(requests).toHaveLength(3);
+  expect(toolOutput(requests, 1, 'call_read')).toBe('1\talpha\n2\tbeta');
+  expect(toolOutput(requests, 2, 'call_edit')).toContain('Replaced 1 occurrence in sample.txt');
+  expect(readFileSync(file)).toEqual(Buffer.concat([bom, Buffer.from('one\r\ntwo\r\n')]));
 });

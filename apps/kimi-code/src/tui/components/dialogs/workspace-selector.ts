@@ -1,3 +1,4 @@
+import { formatBusinessWorkspaceName } from '@moonshot-ai/kimi-code-oauth';
 import type { ManagedWorkspace } from '@moonshot-ai/kimi-code-sdk';
 import {
   Key,
@@ -40,12 +41,15 @@ const DISABLED_WORKSPACE_WARNING =
   'This business workspace is disabled and cannot be selected.';
 
 function buildWorkspaceChoices(workspaces: readonly ManagedWorkspace[]): readonly WorkspaceChoice[] {
-  return workspaces.map((ws) => ({
-    workspace: ws,
-    name: ws.name,
-    secondaryLabel: ws.kindLabel,
-    searchText: `${ws.name} ${ws.kindLabel}`,
-  }));
+  return workspaces.map((ws) => {
+    const name = ws.kind === 'business' ? formatBusinessWorkspaceName(ws.name) : ws.name;
+    return {
+      workspace: ws,
+      name,
+      secondaryLabel: ws.kindLabel,
+      searchText: `${name} ${ws.kindLabel}`,
+    };
+  });
 }
 
 export class WorkspaceSelectorComponent implements Component, Focusable {
