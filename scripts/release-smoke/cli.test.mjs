@@ -74,6 +74,7 @@ await test('writes the nightly results shape with only the failed checks as fail
     shard: null,
     status: 'passed',
     artifact,
+    ran: 1,
     errors: [],
     failures: [],
   });
@@ -88,6 +89,7 @@ await test('writes the nightly results shape with only the failed checks as fail
     ],
   });
   assert.equal(failed.status, 'failed');
+  assert.equal(failed.ran, 2);
   assert.deepEqual(failed.errors, ['Expected one .tgz']);
   assert.deepEqual(failed.failures, [{ project: 'cli-package', file: artifact.file, title: 'global install', status: 'failed', note: 'postinstall warned' }]);
 });

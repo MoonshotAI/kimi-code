@@ -41,6 +41,7 @@ export function resultsOf({ project, platform, artifact, errors, checks }) {
     shard: null,
     status: errors.length + failures.length === 0 ? 'passed' : 'failed',
     artifact,
+    ran: checks.length,
     errors,
     failures,
   };

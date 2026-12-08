@@ -22,7 +22,9 @@ name: Release artifacts
 #   it is often not the commit this run tests; the results name its version.
 #
 # Each check writes its result under e2e-results-artifacts-<id>, which the
-# notify job lists in a part of its own.
+# notify job lists in a part of its own. The CLI, VSIX and Desktop checks also
+# report how many checks ran and failed, in the schema 1 metrics format, under
+# nightly-metrics-release-artifacts-<id> for the nightly scorecard.
 on:
   workflow_call:
     inputs:
@@ -142,6 +144,25 @@ jobs:
           display=()
           if [[ "$RUNNER_OS" == Linux ]]; then display=(xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24"); fi
           "${display[@]}" node scripts/release-smoke/desktop.mjs --canary --repo "$GITHUB_REPOSITORY" --work "$RUNNER_TEMP/desktop" --results "$RUNNER_TEMP/e2e-results/desktop.json"
+      - name: Write the pass rates of the CLI, VSIX and Desktop checks for the nightly scorecard
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          VSCODE: ${{ inputs.vscode }}
+          DESKTOP: ${{ inputs.desktop }}
+          SOURCE: release-artifacts-${{ inputs.id }}
+        run: |
+          expected=cli
+          if [[ "$VSCODE" == true ]]; then expected+=,vscode; fi
+          if [[ "$DESKTOP" == true ]]; then expected+=,desktop; fi
+          node scripts/release-smoke/metrics.mjs --results "$RUNNER_TEMP/e2e-results" --expect "$expected" --source "$SOURCE" --out "$RUNNER_TEMP/nightly-metrics/$SOURCE.json"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: nightly-metrics-release-artifacts-${{ inputs.id }}
+          path: ${{ runner.temp }}/nightly-metrics/
+          if-no-files-found: warn
+          retention-days: 7
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
