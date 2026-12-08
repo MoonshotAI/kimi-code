@@ -18,7 +18,7 @@ import {
 type LlmDispatcher = ReturnType<typeof getLlmHeadersTimeoutDispatcher>;
 
 type BodyReadResult =
-  | { done: true; value?: undefined }
+  | { done: true; value?: Uint8Array<ArrayBuffer> }
   | { done: false; value: Uint8Array<ArrayBuffer> };
 
 const MAX_REDIRECTS = 3;
