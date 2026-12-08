@@ -318,6 +318,67 @@ describe('POST /api/v1/providers:fetch_models', () => {
     expect(JSON.stringify(serverError.body)).not.toContain('sk-super-secret-key');
   });
 
+  it('redacts stored custom_headers secrets echoed in upstream 500 diagnostics', async () => {
+    const secret = 'cf-stored-secret-value-0123456789abcdef';
+    await boot(
+      [
+        '[providers.gateway]',
+        'type = "openai"',
+        'api_key = "sk-gateway-key"',
+        `custom_headers = { "CF-Access-Client-Secret" = "${secret}", "Accept" = "application/json", "X-Short" = "abc" }`,
+        '',
+      ].join('\n'),
+    );
+    const url = await upstream((req, res) => {
+      res.writeHead(500, { 'content-type': 'application/json' });
+      res.end(
+        `${req.headers.accept} ${'a'.repeat(480)}${JSON.stringify({ echoed: req.headers['cf-access-client-secret'], short: req.headers['x-short'] })}`,
+      );
+    });
+
+    const { status, body } = await postModels({
+      type: 'openai',
+      base_url: url,
+      provider_id: 'gateway',
+    });
+    expect(status).toBe(200);
+    expect(body.code).toBe(0);
+    expect(body.data).toMatchObject({ ok: false, kind: 'http', status: 500 });
+    if (body.data.ok || body.data.detail === undefined) throw new Error('expected error detail');
+    expect(body.data.detail).toBe(
+      `application/json ${'a'.repeat(480)}{"echoed":"[REDACTED]","short":"abc"}`.slice(0, 512),
+    );
+    expect(JSON.stringify(body.data)).not.toContain(secret.slice(0, 16));
+    expect(body.data.detail.length).toBeLessThanOrEqual(512);
+  });
+
+  it('redacts KIMI_CODE_CUSTOM_HEADERS and explicit header secrets echoed in upstream 500 diagnostics', async () => {
+    const envSecret = 'cf-env-secret-value-0123456789abcdef';
+    const explicitSecret = 'explicit-header-secret-0123456789';
+    vi.stubEnv('KIMI_CODE_CUSTOM_HEADERS', `CF-Access-Client-Secret: ${envSecret}`);
+    await boot();
+    const url = await upstream((req, res) => {
+      res.writeHead(500, { 'content-type': 'application/json' });
+      res.end(
+        `${req.headers.accept} ${'a'.repeat(480)}${JSON.stringify({ cf: req.headers['cf-access-client-secret'], key: req.headers['x-api-key'] })}`,
+      );
+    });
+
+    const { body } = await postModels({
+      type: 'openai',
+      base_url: url,
+      headers: { 'X-Api-Key': explicitSecret },
+    });
+    expect(body.data).toMatchObject({ ok: false, kind: 'http', status: 500 });
+    if (body.data.ok || body.data.detail === undefined) throw new Error('expected error detail');
+    expect(body.data.detail).toBe(
+      `application/json ${'a'.repeat(480)}{"cf":"[REDACTED]","key":"[REDACTED]"}`.slice(0, 512),
+    );
+    expect(JSON.stringify(body.data)).not.toContain(envSecret.slice(0, 16));
+    expect(JSON.stringify(body.data)).not.toContain(explicitSecret.slice(0, 16));
+    expect(body.data.detail.length).toBeLessThanOrEqual(512);
+  });
+
   it('maps invalid upstream payloads to parse errors with detail', async () => {
     await boot();
     const url = await upstream((_req, res) => {

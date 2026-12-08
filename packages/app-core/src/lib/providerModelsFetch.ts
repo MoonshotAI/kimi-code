@@ -8,6 +8,7 @@ import {
   NEXT_MODELS_CANDIDATE,
   redactApiKey,
   sanitizeModelsHeaders,
+  sensitiveModelsHeaderValues,
   type FetchProviderModelsInput,
   type FetchProviderModelsResult,
 } from '@moonshot-ai/kimi-code-product/provider-models';
@@ -69,6 +70,7 @@ export function createWebModelsFetchImpl(
 ): (input: FetchProviderModelsInput) => Promise<FetchProviderModelsResult> {
   return async (input) => {
     const apiKey = input.apiKey?.trim() ?? '';
+    const headerSecrets = sensitiveModelsHeaderValues(input.headers);
     try {
       return await daemon.fetchProviderModels({
         type: input.type,
@@ -83,7 +85,7 @@ export function createWebModelsFetchImpl(
         return {
           ok: false,
           kind: 'timeout',
-          detail: describeModelsNetworkError(err, apiKey),
+          detail: describeModelsNetworkError(err, apiKey, headerSecrets),
         };
       }
       if (isDaemonApiError(err)) {
@@ -92,13 +94,13 @@ export function createWebModelsFetchImpl(
           ok: false,
           kind: isDaemonRequestRejection(err.code) ? 'notFound' : 'http',
           ...(isHttpStatus ? { status: err.code } : {}),
-          detail: redactApiKey(err.message, apiKey),
+          detail: redactApiKey(err.message, apiKey, headerSecrets),
         };
       }
       return {
         ok: false,
         kind: 'network',
-        detail: describeModelsNetworkError(err, apiKey),
+        detail: describeModelsNetworkError(err, apiKey, headerSecrets),
       };
     }
   };
@@ -127,6 +129,7 @@ export async function fetchProviderModels(
     ...sanitizeModelsHeaders(input.headers),
     ...buildModelsRequestHeaders(input.type, apiKey),
   };
+  const headerSecrets = sensitiveModelsHeaderValues(headers);
   const timeoutMs = input.timeoutMs ?? FETCH_MODELS_TIMEOUT_MS;
 
   for (const url of candidates) {
@@ -137,10 +140,10 @@ export async function fetchProviderModels(
       return {
         ok: false,
         kind: isModelsTimeoutError(err) ? 'timeout' : 'network',
-        detail: describeModelsNetworkError(err, apiKey),
+        detail: describeModelsNetworkError(err, apiKey, headerSecrets),
       };
     }
-    const result = classifyModelsResponse(res.status, res.body, apiKey);
+    const result = classifyModelsResponse(res.status, res.body, apiKey, headerSecrets);
     if (result !== NEXT_MODELS_CANDIDATE) return result;
   }
   return { ok: false, kind: 'notFound' };

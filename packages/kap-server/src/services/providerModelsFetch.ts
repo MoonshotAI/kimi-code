@@ -11,6 +11,7 @@ import {
   isModelsTimeoutError,
   NEXT_MODELS_CANDIDATE,
   sanitizeModelsHeaders,
+  sensitiveModelsHeaderValues,
   withoutCredentialHeaders,
   type FetchProviderModelsResult,
 } from '@moonshot-ai/kimi-code-product/provider-models';
@@ -96,6 +97,7 @@ async function requestCandidate(
   dispatcher: LlmDispatcher,
   doFetch: typeof fetch,
   apiKey: string,
+  headerSecrets: readonly string[],
 ): Promise<FetchProviderModelsResult | typeof NEXT_MODELS_CANDIDATE> {
   let current = parseModelsHttpUrl(initialUrl);
   let headers = baseHeaders;
@@ -149,7 +151,7 @@ async function requestCandidate(
     const maxBodyBytes = isSuccess ? FETCH_MODELS_MAX_BODY_BYTES : ERROR_BODY_LIMIT_BYTES;
     try {
       const body = await readBodyWithLimit(response, maxBodyBytes);
-      return classifyModelsResponse(response.status, body, apiKey);
+      return classifyModelsResponse(response.status, body, apiKey, headerSecrets);
     } catch (error) {
       if (error instanceof ModelsBodyTooLargeError) {
         return {
@@ -193,6 +195,7 @@ export async function fetchCustomProviderModels(
     ...sanitizeModelsHeaders(options.headers),
     ...buildModelsRequestHeaders(options.type, apiKey),
   };
+  const headerSecrets = sensitiveModelsHeaderValues(headers);
   const dispatcher = getLlmHeadersTimeoutDispatcher(timeoutMs, env);
   const doFetch = options.fetchImpl ?? fetch;
   const signal = AbortSignal.timeout(timeoutMs);
@@ -200,12 +203,24 @@ export async function fetchCustomProviderModels(
   for (const candidate of candidates) {
     let result: FetchProviderModelsResult | typeof NEXT_MODELS_CANDIDATE;
     try {
-      result = await requestCandidate(candidate, headers, signal, dispatcher, doFetch, apiKey);
+      result = await requestCandidate(
+        candidate,
+        headers,
+        signal,
+        dispatcher,
+        doFetch,
+        apiKey,
+        headerSecrets,
+      );
     } catch (error) {
       if (isModelsTimeoutError(error)) {
         return { ok: false, kind: 'timeout', detail: `Request timed out after ${timeoutMs}ms` };
       }
-      return { ok: false, kind: 'network', detail: describeModelsNetworkError(error, apiKey) };
+      return {
+        ok: false,
+        kind: 'network',
+        detail: describeModelsNetworkError(error, apiKey, headerSecrets),
+      };
     }
     if (result !== NEXT_MODELS_CANDIDATE) return result;
   }

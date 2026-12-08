@@ -40,12 +40,24 @@ export function parseModelsResponseBody(body: string): FetchedProviderModel[] | 
   return models.toSorted((a, b) => a.id.localeCompare(b.id));
 }
 
-export function redactApiKey(text: string, apiKey?: string): string {
+export function redactApiKey(
+  text: string,
+  apiKey?: string,
+  headerSecrets: Iterable<string> = [],
+): string {
+  const secrets = new Set<string>();
   const key = apiKey?.trim();
-  if (key === undefined || key === '') return text;
-  let out = text.replaceAll(key, '[REDACTED]');
-  const encoded = encodeURIComponent(key);
-  if (encoded !== key) out = out.replaceAll(encoded, '[REDACTED]');
+  if (key !== undefined && key !== '') secrets.add(key);
+  for (const secret of headerSecrets) {
+    const trimmed = secret.trim();
+    if (trimmed !== '') secrets.add(trimmed);
+  }
+  let out = text;
+  for (const secret of [...secrets].toSorted((a, b) => b.length - a.length)) {
+    out = out.replaceAll(secret, '[REDACTED]');
+    const encoded = encodeURIComponent(secret);
+    if (encoded !== secret) out = out.replaceAll(encoded, '[REDACTED]');
+  }
   return out;
 }
 
@@ -86,18 +98,23 @@ function collectErrorMessages(err: unknown, depth: number): string[] {
   return own === undefined ? nested : [own, ...nested];
 }
 
-export function describeModelsNetworkError(err: unknown, apiKey?: string): string {
+export function describeModelsNetworkError(
+  err: unknown,
+  apiKey?: string,
+  headerSecrets: Iterable<string> = [],
+): string {
   const parts = collectErrorMessages(err, 0);
   if (parts.length === 0 && err instanceof Error && err.message !== '') parts.push(err.message);
   if (parts.length === 0 && typeof err === 'string' && err !== '') parts.push(err);
   const detail = parts.length > 0 ? [...new Set(parts)].slice(0, 2).join('; ') : 'Network request failed';
-  return redactApiKey(detail, apiKey).slice(0, 512);
+  return redactApiKey(detail, apiKey, headerSecrets).slice(0, 512);
 }
 
 export function classifyModelsResponse(
   status: number,
   body: string,
   apiKey?: string,
+  headerSecrets: Iterable<string> = [],
 ): FetchProviderModelsResult | typeof NEXT_MODELS_CANDIDATE {
   if (status === 401 || status === 403) {
     return {
@@ -109,7 +126,7 @@ export function classifyModelsResponse(
   }
   if (status === 404 || status === 405) return NEXT_MODELS_CANDIDATE;
   if (status < 200 || status >= 300) {
-    const detail = redactApiKey(body, apiKey).slice(0, 512);
+    const detail = redactApiKey(body, apiKey, headerSecrets).slice(0, 512);
     return { ok: false, kind: 'http', status, ...(detail !== '' ? { detail } : {}) };
   }
   const models = parseModelsResponseBody(body);

@@ -66,3 +66,34 @@ export function withoutCredentialHeaders(
     Object.entries(headers).filter(([name]) => CROSS_ORIGIN_SAFE_HEADERS.has(name.toLowerCase())),
   );
 }
+
+const DIAGNOSTIC_NON_SECRET_HEADERS = new Set([
+  'accept',
+  'accept-encoding',
+  'accept-language',
+  'anthropic-dangerous-direct-browser-access',
+  'anthropic-version',
+  'cache-control',
+  'content-type',
+  'user-agent',
+]);
+
+const MIN_DIAGNOSTIC_SECRET_LENGTH = 4;
+
+export function sensitiveModelsHeaderValues(
+  headers: Readonly<Record<string, string>> | undefined,
+): string[] {
+  if (headers === undefined) return [];
+  const values = new Set<string>();
+  for (const [rawName, rawValue] of Object.entries(headers)) {
+    const name = rawName.trim().toLowerCase();
+    if (DIAGNOSTIC_NON_SECRET_HEADERS.has(name)) continue;
+    const value = rawValue.trim();
+    if (value.length >= MIN_DIAGNOSTIC_SECRET_LENGTH) values.add(value);
+    if ((name === 'authorization' || name === 'proxy-authorization') && value.includes(' ')) {
+      const credential = value.slice(value.indexOf(' ') + 1).trim();
+      if (credential.length >= MIN_DIAGNOSTIC_SECRET_LENGTH) values.add(credential);
+    }
+  }
+  return [...values].toSorted((a, b) => b.length - a.length);
+}

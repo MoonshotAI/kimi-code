@@ -101,6 +101,26 @@ describe('fetchProviderModels', () => {
     });
   });
 
+  it('redacts custom header secrets from http error bodies without mangling generic headers', async () => {
+    const { impl } = implReturning([
+      { status: 500, body: 'upstream echoed cf-bridge-secret-value for application/json' },
+    ]);
+    const result = await fetchProviderModels({
+      ...input,
+      headers: {
+        'CF-Access-Client-Secret': 'cf-bridge-secret-value',
+        accept: 'application/json',
+      },
+      impl,
+    });
+    expect(result).toEqual({
+      ok: false,
+      kind: 'http',
+      status: 500,
+      detail: 'upstream echoed [REDACTED] for application/json',
+    });
+  });
+
   it('reports parse failures on unrecognized success bodies', async () => {
     const { impl } = implReturning([{ status: 200, body: '<html>not found</html>' }]);
     const result = await fetchProviderModels({ ...input, impl });

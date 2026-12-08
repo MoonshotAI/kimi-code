@@ -10,6 +10,7 @@ import {
   parseModelsResponseBody,
   redactApiKey,
   sanitizeModelsHeaders,
+  sensitiveModelsHeaderValues,
   withoutCredentialHeaders,
 } from '../src/provider-models/common';
 
@@ -182,6 +183,30 @@ describe('withoutCredentialHeaders', () => {
   });
 });
 
+describe('sensitiveModelsHeaderValues', () => {
+  it('collects custom secret values while skipping generic headers and short values', () => {
+    expect(
+      sensitiveModelsHeaderValues({
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        'anthropic-version': '2023-06-01',
+        'anthropic-dangerous-direct-browser-access': 'true',
+        'CF-Access-Client-Secret': '  cf-secret-value  ',
+        'X-Api-Key': 'custom-api-key',
+        'X-Short': 'abc',
+        'X-Empty': '   ',
+      }),
+    ).toEqual(['cf-secret-value', 'custom-api-key']);
+  });
+
+  it('handles missing headers and strips auth scheme prefixes', () => {
+    expect(sensitiveModelsHeaderValues(undefined)).toEqual([]);
+    expect(
+      sensitiveModelsHeaderValues({ Authorization: 'Bearer custom-bearer-token' }),
+    ).toEqual(['Bearer custom-bearer-token', 'custom-bearer-token']);
+  });
+});
+
 describe('parseModelsResponseBody', () => {
   it('parses the OpenAI data format with owned_by', () => {
     expect(
@@ -279,6 +304,15 @@ describe('redactApiKey', () => {
     );
     expect(redactApiKey('plain message', '  ')).toBe('plain message');
   });
+
+  it('redacts custom header secrets raw and URL-encoded alongside the api key', () => {
+    expect(
+      redactApiKey('key sk-test header cf-a/b+c= or cf-a%2Fb%2Bc%3D', 'sk-test', ['cf-a/b+c=']),
+    ).toBe('key [REDACTED] header [REDACTED] or [REDACTED]');
+    expect(redactApiKey('header cf-secret-only', undefined, ['cf-secret-only'])).toBe(
+      'header [REDACTED]',
+    );
+  });
 });
 
 describe('isModelsTimeoutError', () => {
@@ -337,6 +371,25 @@ describe('describeModelsNetworkError', () => {
     expect(detail).not.toContain(key.slice(0, 12));
     expect(detail.length).toBeLessThanOrEqual(512);
   });
+
+  it('redacts custom header secrets before truncating network details', () => {
+    const secret = 'cf-network-secret-value-0123456789';
+    const headers = {
+      'CF-Access-Client-Secret': secret,
+      accept: 'application/json',
+      'anthropic-version': '2023-06-01',
+      'X-Short': 'abc',
+    };
+    const message = `${'a'.repeat(500)}${secret} application/json 2023-06-01 abc`;
+    const detail = describeModelsNetworkError(
+      new Error(message),
+      undefined,
+      sensitiveModelsHeaderValues(headers),
+    );
+    expect(detail).toBe(`${'a'.repeat(500)}[REDACTED] application/json 2023-06-01 abc`.slice(0, 512));
+    expect(detail).not.toContain(secret.slice(0, 12));
+    expect(detail.length).toBeLessThanOrEqual(512);
+  });
 });
 
 describe('classifyModelsResponse', () => {
@@ -372,6 +425,26 @@ describe('classifyModelsResponse', () => {
       kind: 'http',
       status: 500,
       detail: `${'a'.repeat(500)}[REDACTED]${'b'.repeat(100)}`.slice(0, 512),
+    });
+  });
+
+  it('redacts custom header secrets before truncating error bodies without mangling generic headers', () => {
+    const secret = 'cf-http-secret-value-0123456789';
+    const headers = {
+      'CF-Access-Client-Secret': secret,
+      accept: 'application/json',
+      'content-type': 'application/json',
+      'anthropic-version': '2023-06-01',
+      'X-Short': 'abc',
+    };
+    const body = `${'a'.repeat(500)}${secret} application/json 2023-06-01 abc`;
+    expect(
+      classifyModelsResponse(500, body, undefined, sensitiveModelsHeaderValues(headers)),
+    ).toEqual({
+      ok: false,
+      kind: 'http',
+      status: 500,
+      detail: `${'a'.repeat(500)}[REDACTED] application/json 2023-06-01 abc`.slice(0, 512),
     });
   });
 
