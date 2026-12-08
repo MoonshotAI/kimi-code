@@ -1490,6 +1490,7 @@ GET /api/v1/workspaces/{workspace_id}/git/branches response 200<code=0>.data.hea
 GET /api/v1/workspaces/{workspace_id}/git/branches response 200<code=0>.data.is_repo: boolean
 GET /api/v1/workspaces/{workspace_id}/git/branches response 200<code=0>.data.remotes: array
 GET /api/v1/workspaces/{workspace_id}/git/branches response 200<code=0>.data.remotes[]: string minLength=1
+GET /api/v1/workspaces/{workspace_id}/git/branches response 200<code=0>.data.worktree_unavailable_reason: enum "empty_repo"|"git_check_failed"|"git_unavailable"|"invalid_git_metadata"|"not_git_repo"|"repo_subdirectory" optional
 GET /api/v1/workspaces/{workspace_id}/git/branches response 200<code=0>.data: object closed
 GET /api/v1/workspaces/{workspace_id}/git/branches response 200<code=0>.details: any optional
 GET /api/v1/workspaces/{workspace_id}/git/branches response 200<code=0>.msg: string

@@ -295,6 +295,7 @@ export interface DesktopEventPayloads {
   session_created: SessionCreatedEvent;
   worktree_remove_finished: RendererEventPayloads['worktree_remove_finished'];
   worktree_entry_selected: RendererEventPayloads['worktree_entry_selected'];
+  worktree_entry_selector_opened: RendererEventPayloads['worktree_entry_selector_opened'];
   worktree_manage_viewed: RendererEventPayloads['worktree_manage_viewed'];
   worktree_artifact_opened: RendererEventPayloads['worktree_artifact_opened'];
   attachment_added: AttachmentAddedEvent;
