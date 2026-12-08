@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import * as environmentProbe from '#/_base/execEnv/environmentProbe';
+import * as loginShellPath from '#/_base/execEnv/loginShellPath';
+import { probeExecutorEnvironment } from '#/remote/server/environment';
 import { RemoteExecConnection } from '#/remote/client/connection';
 import { ConnectionClosedError, RequestTimeoutError } from '#/remote/protocol/errors';
 import type { BytePipe } from '#/remote/client/execBridge';
@@ -33,6 +36,27 @@ function pushAll(decoder: LineFrameDecoder, chunks: Uint8Array[]): unknown[] {
   for (const chunk of chunks) frames.push(...decoder.push(chunk));
   return frames;
 }
+
+describe('executor environment', () => {
+  it.each(['win32', 'darwin', 'linux'])('advertises Windows process lifecycle support only on Windows when running on %s', async (platform) => {
+    const savedPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { value: platform, configurable: true });
+    const hostProbe = vi.spyOn(environmentProbe, 'probeHostEnvironmentFromNode').mockResolvedValue({
+      ...TEST_ENVIRONMENT,
+      shellName: 'bash',
+      pathClass: platform === 'win32' ? 'win32' : 'posix',
+    });
+    const shellProbe = vi.spyOn(loginShellPath, 'applyLoginShellPathFromNode').mockResolvedValue(undefined);
+    try {
+      const environment = await probeExecutorEnvironment();
+      expect(environment.windowsProcessLifecycle).toBe(platform === 'win32' ? true : undefined);
+    } finally {
+      hostProbe.mockRestore();
+      shellProbe.mockRestore();
+      Object.defineProperty(process, 'platform', savedPlatform);
+    }
+  });
+});
 
 describe('NDJSON line framing', () => {
   it('assembles frames split across packets', () => {

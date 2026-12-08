@@ -17,6 +17,16 @@ async function writeLauncherCommand(directory: string, name: string): Promise<st
   return program;
 }
 
+function onWindows<T>(run: () => T): T {
+  const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')!;
+  Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+  try {
+    return run();
+  } finally {
+    Object.defineProperty(process, 'platform', descriptor);
+  }
+}
+
 describe('launcher lowering', () => {
   it('lowers ssh to the fixed argv shape', () => {
     expect(resolveLauncher({ type: 'ssh', host: 'dev-box' })).toEqual({
@@ -269,6 +279,7 @@ describe('command program PATH resolution', () => {
   let sandbox: string;
   let pathDir: string;
   let cwdDir: string;
+  let pathextDir: string;
   let sandboxBin: string;
   let smuggledBin: string;
 
@@ -282,6 +293,12 @@ describe('command program PATH resolution', () => {
     await writeFile(join(pathDir, 'not-executable'), 'x');
     await chmod(join(pathDir, 'not-executable'), 0o644);
     smuggledBin = await writeLauncherCommand(cwdDir, 'smuggled');
+    pathextDir = join(sandbox, 'pathext-dir');
+    await mkdir(pathextDir);
+    for (const name of ['tool.exe', 'tool.cmd']) {
+      await writeFile(join(pathextDir, name), 'executable');
+      await chmod(join(pathextDir, name), 0o755);
+    }
   });
 
   afterAll(async () => {
@@ -289,20 +306,33 @@ describe('command program PATH resolution', () => {
   });
 
   it.each(['windows-launcher', 'windows-launcher.exe', 'windows-launcher.EXE'])('resolves Windows launcher %s without doubling its extension', async (program) => {
-    const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')!;
     await writeFile(join(pathDir, 'windows-launcher.exe'), 'executable');
     await chmod(join(pathDir, 'windows-launcher.exe'), 0o755);
     await writeFile(join(pathDir, 'windows-launcher.EXE'), 'executable');
     await chmod(join(pathDir, 'windows-launcher.EXE'), 0o755);
     vi.stubEnv('PATHEXT', '.EXE;.CMD');
-    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
-    try {
+    onWindows(() => {
       expect(resolveProgramPath(program, { cwd: cwdDir, pathEnv: pathDir }).toLowerCase()).toBe(join(pathDir, 'windows-launcher.exe').toLowerCase());
       expect(() => resolveProgramPath(program, { cwd: pathDir, pathEnv: pathDir })).toThrow(/refusing cwd match/);
       expect(() => resolveProgramPath(program, { cwd: sandbox.toUpperCase(), pathEnv: pathDir })).toThrow(/refusing cwd match/);
-    } finally {
-      Object.defineProperty(process, 'platform', descriptor);
-    }
+    });
+  });
+
+  function resolveToolOnWindows(pathext: string | undefined): string {
+    vi.stubEnv('PATHEXT', pathext);
+    return onWindows(() => resolveProgramPath('tool', { cwd: cwdDir, pathEnv: pathextDir }));
+  }
+
+  it('tries the PATHEXT extensions in their order on Windows', () => {
+    expect(resolveToolOnWindows('.CMD;.EXE')).toBe(join(pathextDir, 'tool.cmd'));
+  });
+
+  it('still appends an extension on Windows when PATHEXT has an empty entry', () => {
+    expect(resolveToolOnWindows('.EXE;')).toBe(join(pathextDir, 'tool.exe'));
+  });
+
+  it('falls back to the default extensions on Windows when PATHEXT is unset', () => {
+    expect(resolveToolOnWindows(undefined)).toBe(join(pathextDir, 'tool.exe'));
   });
 
   it('skips relative PATH entries', () => {
