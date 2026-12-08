@@ -45,6 +45,21 @@ const shortcutBindingChangedPropertiesSchema = z.discriminatedUnion('op', [
 
 const fontModeSchema = z.enum(['same', 'system', 'kimi', 'custom']);
 
+const worktreeAvailabilitySchema = z.enum(['available', 'loading', 'not_git_repo', 'remote_host', 'check_failed']);
+
+const worktreeUnavailableReasonSchema = z.enum([
+  'loading',
+  'remote_host',
+  'not_git_repo',
+  'repo_subdirectory',
+  'invalid_git_metadata',
+  'empty_repo',
+  'git_unavailable',
+  'git_check_failed',
+  'repo_check_failed',
+  'request_failed',
+]);
+
 const settingsChangedPropertiesSchema = z.discriminatedUnion('key', [
   z.object({ key: z.literal('language'), value: z.enum(['en', 'zh']), ...settingsSourcePanel }),
   z.object({ key: z.literal('theme'), value: z.enum(['system', 'light', 'dark']), ...settingsSourcePanel }),
@@ -314,6 +329,18 @@ export const rendererTrackEventSchema = z.discriminatedUnion('event', [
     properties: z.object({
       source: z.enum(['new_session_picker', 'cli_flag', 'slash_command']),
       available: z.boolean(),
+      availability: worktreeAvailabilitySchema.optional().catch(undefined),
+      unavailable_reason: worktreeUnavailableReasonSchema.optional().catch(undefined),
+    }),
+  }),
+  z.object({
+    event: z.literal('worktree_entry_selector_opened'),
+    properties: z.object({
+      current_environment: z.enum(['local', 'worktree']),
+      worktree_available: z.boolean(),
+      availability: worktreeAvailabilitySchema,
+      unavailable_reason: worktreeUnavailableReasonSchema.optional().catch(undefined),
+      has_cached_check: optionalBooleanSchema,
     }),
   }),
   z.object({

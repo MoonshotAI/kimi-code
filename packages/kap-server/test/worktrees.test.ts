@@ -756,6 +756,7 @@ describe('server-v2 session worktrees', () => {
       head_branch?: string;
       dirty: boolean;
       remotes: string[];
+      worktree_unavailable_reason?: string;
       branches: {
         name: string;
         committed_at: string;
@@ -767,7 +768,13 @@ describe('server-v2 session worktrees', () => {
     const plain = join(fixture.scratch, 'branches-plain');
     await mkdir(plain, { recursive: true });
     const plainBranches = await get<Branches>(`/workspaces/${await createWorkspace(plain)}/git/branches`);
-    expect(plainBranches.data).toEqual({ is_repo: false, dirty: false, remotes: [], branches: [] });
+    expect(plainBranches.data).toEqual({
+      is_repo: false,
+      dirty: false,
+      remotes: [],
+      branches: [],
+      worktree_unavailable_reason: 'not_git_repo',
+    });
 
     const { root, workspaceId } = await project('branches');
     addRemote(root);
@@ -794,9 +801,79 @@ describe('server-v2 session worktrees', () => {
     });
 
     const nested = await get<Branches>(`/workspaces/${nestedWorkspaceId}/git/branches`);
-    expect(nested.data.is_repo).toBe(false);
+    expect(nested.data).toEqual({
+      is_repo: false,
+      dirty: false,
+      remotes: [],
+      branches: [],
+      worktree_unavailable_reason: 'repo_subdirectory',
+    });
     const unknown = await get<Branches>('/workspaces/wd_missing_000000000000/git/branches');
     expect(unknown.code).toBe(ErrorCode.WORKSPACE_NOT_FOUND);
+
+    const brokenMeta = join(fixture.scratch, 'branches-broken-meta');
+    await mkdir(brokenMeta, { recursive: true });
+    await writeFile(join(brokenMeta, '.git'), 'gitdir: /nonexistent/secret-git-dir\n');
+    const meta = await get<Branches>(`/workspaces/${await createWorkspace(brokenMeta)}/git/branches`);
+    expect(meta.data).toEqual({
+      is_repo: false,
+      dirty: false,
+      remotes: [],
+      branches: [],
+      worktree_unavailable_reason: 'invalid_git_metadata',
+    });
+    expect(JSON.stringify(meta)).not.toContain('secret-git-dir');
+
+    const empty = join(fixture.scratch, 'branches-empty');
+    await mkdir(empty, { recursive: true });
+    gitOutput(empty, 'init', '-q', '-b', 'main');
+    const emptyBranches = await get<Branches>(`/workspaces/${await createWorkspace(empty)}/git/branches`);
+    expect(emptyBranches.data).toEqual({
+      is_repo: true,
+      head_branch: 'main',
+      dirty: false,
+      remotes: [],
+      branches: [],
+      worktree_unavailable_reason: 'empty_repo',
+    });
+
+    const linkedMain = await fixture.createRepo('branches-linked-main');
+    const linkedRoot = join(fixture.scratch, 'branches-linked-wt');
+    gitOutput(linkedMain, 'worktree', 'add', '-q', '-b', 'linked-check', linkedRoot, 'main');
+    const linked = await get<Branches>(`/workspaces/${await createWorkspace(linkedRoot)}/git/branches`);
+    expect(linked.data.is_repo).toBe(true);
+    expect(linked.data.head_branch).toBe('linked-check');
+    expect(linked.data.worktree_unavailable_reason).toBeUndefined();
+
+    const corrupt = await fixture.createRepo('branches-corrupt');
+    await writeFile(
+      join(corrupt, '.git', 'refs', 'heads', 'secret-branch'),
+      '1111111111111111111111111111111111111111\n',
+    );
+    const failed = await get<Branches>(`/workspaces/${await createWorkspace(corrupt)}/git/branches`);
+    expect(failed.data).toEqual({
+      is_repo: true,
+      head_branch: 'main',
+      dirty: false,
+      remotes: [],
+      branches: [],
+      worktree_unavailable_reason: 'git_check_failed',
+    });
+    expect(JSON.stringify(failed)).not.toContain('secret-branch');
+    expect(JSON.stringify(failed)).not.toContain('missing object');
+    expect(JSON.stringify(failed)).not.toContain(fixture.scratch);
+
+    const noGitId = await createWorkspace(await fixture.createRepo('branches-no-git'));
+    vi.stubEnv('PATH', '');
+    const unavailable = await get<Branches>(`/workspaces/${noGitId}/git/branches`);
+    expect(unavailable.data).toEqual({
+      is_repo: true,
+      dirty: false,
+      remotes: [],
+      branches: [],
+      worktree_unavailable_reason: 'git_unavailable',
+    });
+    expect(JSON.stringify(unavailable)).not.toContain('branches-no-git');
   });
 
   it('recreates a missing worktree from its recorded branch', async () => {
