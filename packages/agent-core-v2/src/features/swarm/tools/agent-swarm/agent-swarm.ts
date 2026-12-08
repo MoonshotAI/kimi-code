@@ -46,7 +46,7 @@ export const AgentSwarmToolInputSchema = z
       .string()
       .optional()
       .describe(
-        'Model alias to run item-spawned subagents on, chosen from the available subagent models announced in <system-reminder>. Required with items when such a list is announced; when no list is announced, omit it. Resumed subagents keep their own model; cannot be set when resuming without items.',
+        'Model alias to run item-spawned subagents on. Required with items when the latest subagent model notice in <system-reminder> lists several models: pass one of the listed aliases. Omit it when there is no such notice or the notice says to omit it. Resumed subagents keep their own model; cannot be set when resuming without items.',
       ),
   })
   .strict();

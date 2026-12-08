@@ -50,7 +50,7 @@ export const SubagentToolInputSchema = z.preprocess(
       .string()
       .optional()
       .describe(
-        'Model alias to run the subagent on, chosen from the available subagent models announced in <system-reminder>. Required when such a list is announced; when no list is announced, omit it. Cannot be set when resuming — resumed subagents keep their own model.',
+        'Model alias to run the subagent on. Required when the latest subagent model notice in <system-reminder> lists several models: pass one of the listed aliases. Omit it when there is no such notice or the notice says to omit it. Cannot be set when resuming — resumed subagents keep their own model.',
       ),
   }),
 );
