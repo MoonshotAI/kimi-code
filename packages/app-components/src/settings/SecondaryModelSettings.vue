@@ -366,11 +366,11 @@ function onDescPointerEnter(alias: string, event: PointerEvent): void {
   descTruncated.value = { ...descTruncated.value, [alias]: truncated };
 }
 
-function openRuleEditor(draft: string): void {
+function openRuleEditor(): void {
   if (!ruleApplicable.value) return;
   saveDesc();
   ruleEditOriginal = rule.value;
-  ruleDraft.value = draft;
+  ruleDraft.value = rule.value;
   ruleEditing.value = true;
   void nextTick(() => ruleTextareaRef.value?.el?.focus());
 }
@@ -662,7 +662,7 @@ onBeforeUnmount(() => {
           v-if="ruleApplicable && !ruleEditing"
           variant="secondary"
           size="sm"
-          @click="openRuleEditor(rule)"
+          @click="openRuleEditor"
         >
           {{ rule ? t('settings.secondaryModelRuleEdit') : t('settings.secondaryModelRuleAdd') }}
         </Button>
@@ -718,9 +718,9 @@ onBeforeUnmount(() => {
             :class="{ 'is-expanded': ruleExpanded, 'is-editable': ruleApplicable }"
             :role="ruleApplicable ? 'button' : undefined"
             :tabindex="ruleApplicable ? 0 : undefined"
-            @click="openRuleEditor(rule)"
-            @keydown.enter.prevent="openRuleEditor(rule)"
-            @keydown.space.prevent="openRuleEditor(rule)"
+            @click="openRuleEditor"
+            @keydown.enter.prevent="openRuleEditor"
+            @keydown.space.prevent="openRuleEditor"
           >
             {{ rule }}
           </div>

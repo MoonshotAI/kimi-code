@@ -95,7 +95,7 @@ export function buildSecondaryModelConfig(selection: {
   return config;
 }
 
-export function readSecondaryModelEntry(
+function readSecondaryModelEntry(
   entry: SecondaryModelEntry | undefined,
 ): { description: string; effort: string } {
   if (typeof entry === 'string') return { description: entry, effort: '' };

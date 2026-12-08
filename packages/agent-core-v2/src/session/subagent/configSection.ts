@@ -18,7 +18,7 @@ import {
   normalizeRequestedThinkingEffort,
 } from '@moonshot-ai/core/llm/thinking';
 import type { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
-import { requiresReasoningEffortWithoutOff } from '#/features/providerCatalog/catalog/model/thinking';
+import { drivesThinkingThroughTraits } from '#/features/providerCatalog/catalog/model/thinking';
 
 import {
   mergeSecondaryModelPatch,
@@ -37,7 +37,6 @@ export {
   SecondaryModelConfigSchema,
   SecondaryModelEntryObjectSchema,
   SecondaryModelEntrySchema,
-  secondaryModelToToml,
   type SecondaryModelConfig,
   type SecondaryModelEntry,
   type SecondaryModelEntryObject,
@@ -348,7 +347,14 @@ function assertModelSupportsEntryEffort(configured: string, alias: string, model
         { details },
       );
     }
-    if (requiresReasoningEffortWithoutOff(model.protocol, model.providerType, model.spec.thinking)) {
+    const usesReasoningEffort =
+      model.protocol === 'openai_responses' ||
+      (model.protocol === 'openai' && !drivesThinkingThroughTraits(model.providerType));
+    if (
+      usesReasoningEffort &&
+      model.spec.thinking?.supportEfforts !== undefined &&
+      model.spec.thinking.offEffort === undefined
+    ) {
       throw new Error2(
         ErrorCodes.CONFIG_INVALID,
         `${key} "off" requires model "${alias}" to declare off_effort (for example "none") because it reasons by default and its protocol has no thinking toggle.`,
