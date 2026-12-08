@@ -579,4 +579,113 @@ describe('mergeDebugContextIntoTurns', () => {
     expect(merged.turns[2]?.debugLeadingCues?.map((cue) => cue.badge)).toEqual(['permission_mode']);
     expect(merged.turns[3]?.blocks?.map((blk) => blk.kind)).toEqual(['text']);
   });
+
+  it('leaves context from unloaded history out of the latest turns when older pages are not loaded', () => {
+    const turns: ChatTurn[] = [
+      { id: 'u-2', role: 'user', no: 3, text: 'Second question', promptIds: ['p_2'] },
+      {
+        id: 'a-2',
+        role: 'assistant',
+        no: 4,
+        text: 'Second answer',
+        blocks: [{ kind: 'text', text: 'Second answer', final: true }],
+      },
+    ];
+    const items: SessionContextItemSummary[] = [
+      { id: 'message-0', role: 'user', sequence: 1, preview: 'First question', tokens: 10, has_media: false },
+      {
+        id: 'message-1-part-0',
+        role: 'assistant',
+        segment: 'thinking',
+        sequence: 2,
+        preview: 'old plan',
+        tokens: 10,
+        has_media: false,
+      },
+      {
+        id: 'message-1-part-1',
+        role: 'assistant',
+        segment: 'reply',
+        sequence: 2,
+        preview: 'First answer',
+        tokens: 10,
+        has_media: false,
+      },
+      {
+        id: 'message-2',
+        role: 'reminder',
+        name: 'permission_mode',
+        sequence: 3,
+        preview: 'Plan mode is active.',
+        tokens: 10,
+        has_media: false,
+      },
+      { id: 'message-3', role: 'user', sequence: 4, preview: 'Second question', tokens: 10, has_media: false },
+      {
+        id: 'message-4-part-0',
+        role: 'assistant',
+        segment: 'reply',
+        sequence: 5,
+        preview: 'Second answer',
+        tokens: 10,
+        has_media: false,
+      },
+    ];
+    const details = new Map<string, SessionContextItemDetail>([
+      [
+        'message-0',
+        {
+          ...items[0]!,
+          parts: [
+            {
+              kind: 'text',
+              text: 'First question\n<skill-loaded name="old-skill" dir="/repo/.agents/skills/old-skill">Old body</skill-loaded>',
+            },
+          ],
+          raw: { role: 'user', attributes: { promptId: 'p_1', origin: { kind: 'user' } } },
+        },
+      ],
+      [
+        'message-1-part-0',
+        { ...items[1]!, parts: [{ kind: 'think', text: 'old plan' }], raw: { type: 'think', think: 'old plan', hidden: true } },
+      ],
+      [
+        'message-1-part-1',
+        { ...items[2]!, parts: [{ kind: 'text', text: 'First answer' }], raw: { type: 'text', text: 'First answer' } },
+      ],
+      [
+        'message-2',
+        {
+          ...items[3]!,
+          parts: [{ kind: 'text', text: '<system-reminder>Plan mode is active.</system-reminder>' }],
+          raw: { role: 'user', attributes: { origin: { kind: 'injection', variant: 'permission_mode' } } },
+        },
+      ],
+      [
+        'message-3',
+        {
+          ...items[4]!,
+          parts: [{ kind: 'text', text: 'Second question' }],
+          raw: { role: 'user', attributes: { promptId: 'p_2', origin: { kind: 'user' } } },
+        },
+      ],
+      [
+        'message-4-part-0',
+        { ...items[5]!, parts: [{ kind: 'text', text: 'Second answer' }], raw: { type: 'text', text: 'Second answer' } },
+      ],
+    ]);
+
+    const merged = mergeDebugContextIntoTurns({
+      turns,
+      summary: null,
+      tools: [],
+      items,
+      details,
+      historyTruncated: true,
+    });
+
+    expect(merged.turns[0]?.debugLeadingCues?.map((cue) => cue.badge)).toEqual(['permission_mode']);
+    expect(merged.turns[0]?.debugUserCues).toBeUndefined();
+    expect(merged.turns[1]?.blocks?.map((blk) => blk.kind)).toEqual(['text']);
+  });
 });

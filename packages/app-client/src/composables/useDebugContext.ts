@@ -181,6 +181,7 @@ export interface InlineDebugContextOptions {
   readonly agentId?: () => string | undefined;
   readonly turns: () => readonly ChatTurn[];
   readonly working?: () => boolean;
+  readonly historyTruncated?: () => boolean;
 }
 
 export function useInlineDebugContext(options: InlineDebugContextOptions) {
@@ -195,6 +196,7 @@ export function useInlineDebugContext(options: InlineDebugContextOptions) {
   const loading = ref(false);
 
   const inflightKeys = new Map<string, Promise<SessionContextItemDetail | undefined>>();
+  const loadedDetails = new Map<string, SessionContextItemDetail>();
   const lifetime = new AbortController();
   let requestSeq = 0;
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
@@ -230,7 +232,7 @@ export function useInlineDebugContext(options: InlineDebugContextOptions) {
   ): Promise<SessionContextItemDetail | undefined> {
     if (!sid) return undefined;
     const key = itemCacheKey(sid, aid, item);
-    const cached = getCachedDetail(key);
+    const cached = loadedDetails.get(key) ?? getCachedDetail(key);
     if (cached) {
       if (detailsById.value.get(item.id) !== cached) setDetail(item.id, cached);
       return cached;
@@ -245,6 +247,7 @@ export function useInlineDebugContext(options: InlineDebugContextOptions) {
         if (itemCacheKey(sid, aid, item) !== key) return undefined;
         setCachedDetail(key, detail);
         if (sessionId.value === sid && agentId.value === aid) {
+          loadedDetails.set(key, detail);
           setDetail(item.id, detail);
         }
         return detail;
@@ -278,7 +281,11 @@ export function useInlineDebugContext(options: InlineDebugContextOptions) {
     aid: string,
     seq: number,
   ): Promise<void> {
-    const queue = batch.filter((item) => !sharedSignatureCache.has(itemCacheKey(sid, aid, item)));
+    const ordered = options.historyTruncated?.() ? batch.toReversed() : batch;
+    const queue = ordered.filter((item) => {
+      const key = itemCacheKey(sid, aid, item);
+      return !loadedDetails.has(key) && !sharedSignatureCache.has(key);
+    });
     if (queue.length === 0) return;
     let cursor = 0;
     const worker = async (): Promise<void> => {
@@ -334,6 +341,7 @@ export function useInlineDebugContext(options: InlineDebugContextOptions) {
     tools.value = [];
     items.value = [];
     detailsById.value = new Map();
+    loadedDetails.clear();
     loadingDetailIds.value = new Set();
     loading.value = false;
   }
@@ -360,10 +368,18 @@ export function useInlineDebugContext(options: InlineDebugContextOptions) {
       tools.value = result.tools;
       items.value = result.items;
 
+      const currentKeys = new Set<string>();
       const hydrated = new Map<string, SessionContextItemDetail>();
       for (const entry of [...result.items, ...result.tools]) {
-        const cached = getCachedDetail(itemCacheKey(sid, aid, entry));
-        if (cached) hydrated.set(entry.id, cached);
+        const key = itemCacheKey(sid, aid, entry);
+        currentKeys.add(key);
+        const cached = loadedDetails.get(key) ?? getCachedDetail(key);
+        if (cached === undefined) continue;
+        hydrated.set(entry.id, cached);
+        loadedDetails.set(key, cached);
+      }
+      for (const key of loadedDetails.keys()) {
+        if (!currentKeys.has(key)) loadedDetails.delete(key);
       }
       detailsById.value = hydrated;
 
@@ -455,6 +471,7 @@ export function useInlineDebugContext(options: InlineDebugContextOptions) {
       items: items.value,
       details: detailsById.value,
       loadingIds: loadingDetailIds.value,
+      historyTruncated: options.historyTruncated?.() ?? false,
     });
   });
 

@@ -108,6 +108,7 @@ export interface MergeDebugContextInput {
   readonly items: readonly SessionContextItemSummary[];
   readonly details: ReadonlyMap<string, SessionContextItemDetail>;
   readonly loadingIds?: ReadonlySet<string>;
+  readonly historyTruncated?: boolean;
 }
 
 export interface MergedDebugConversation {
@@ -957,6 +958,25 @@ export function mergeDebugContextIntoTurns(
     }
   }
 
+  const anchorsVisibleTurn = (item: SessionContextItemSummary, meta: DebugContextItemMeta): boolean => {
+    if (item.role === 'assistant') return meta.callId !== undefined && toolIdToAnchor.has(meta.callId);
+    if (item.role === 'tool') return meta.toolCallId !== undefined && toolIdToAnchor.has(meta.toolCallId);
+    if (item.role === 'compaction') return lastCompactionIdx >= 0;
+    return meta.promptId !== undefined && promptIdToTurnIdx.has(meta.promptId);
+  };
+
+  let unloadedThrough = -1;
+  if (input.historyTruncated) {
+    for (let i = 0; i < sequenceItems.length; i += 1) {
+      const item = sequenceItems[i]!;
+      const meta = extractDebugItemMeta(item, input.details.get(item.id));
+      if (anchorsVisibleTurn(item, meta)) break;
+      if (meta.originKind !== 'task_notification' && !isStandaloneHiddenContextItem(item, meta)) {
+        unloadedThrough = i;
+      }
+    }
+  }
+
   const matchedTurnIndices = new Set<number>();
   const pendingLeadingCues: DebugContextCue[] = [];
   const orphanCues: DebugContextCue[] = [];
@@ -1033,6 +1053,7 @@ export function mergeDebugContextIntoTurns(
   };
 
   sequenceItems.forEach((item, seqIdx) => {
+    if (seqIdx <= unloadedThrough) return;
     const detail = input.details.get(item.id);
     const meta = extractDebugItemMeta(item, detail);
     const loading = loadingIds.has(item.id);

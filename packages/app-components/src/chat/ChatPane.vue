@@ -190,6 +190,7 @@ const {
   agentId: () => props.agentId,
   turns: () => props.turns,
   working: () => props.working,
+  historyTruncated: () => props.hasMoreMessages,
 });
 provide(DebugContextEnsureDetailKey, ensureItemDetailById);
 

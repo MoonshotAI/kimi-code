@@ -671,4 +671,89 @@ describe('ChatPane inline debug context', () => {
     await vi.waitFor(() => expect(pane.textContent).toContain('review-pr'));
     expect(pane.textContent).not.toContain('write-pr');
   });
+
+  it('keeps details it already loaded when a refresh lists more items than the shared cache holds', async () => {
+    const count = 510;
+    const replies: SessionContextItemSummary[] = Array.from({ length: count }, (_, index) => ({
+      id: `message-${index}-part-0`,
+      role: 'assistant',
+      segment: 'reply',
+      sequence: index + 1,
+      preview: `Reply ${index}`,
+      tokens: 10,
+      has_media: false,
+    }));
+    getSessionContextItems.mockResolvedValue(responseWithItems(replies));
+    getSessionContextItem.mockImplementation(async (_sid: string, itemId: string) => ({
+      id: itemId,
+      role: 'assistant',
+      segment: 'reply',
+      tokens: 10,
+      has_media: false,
+      parts: [{ kind: 'text', text: itemId }],
+      raw: { type: 'text', text: itemId },
+    }));
+
+    const working = shallowRef(true);
+    mountPane(() =>
+      h(ChatPane, {
+        sessionId: 's_large',
+        turns: [{ id: 'a1', role: 'assistant', no: 1, text: 'Reply', blocks: [{ kind: 'text', text: 'Reply' }] }],
+        working: working.value,
+        windowHistory: false,
+      }),
+    );
+    await vi.waitFor(() => expect(getSessionContextItem).toHaveBeenCalledTimes(count), { timeout: 10_000 });
+    await flushMicrotasks();
+
+    working.value = false;
+    await vi.waitFor(() => expect(getSessionContextItems).toHaveBeenCalledTimes(2));
+    await flushMicrotasks();
+    expect(getSessionContextItem).toHaveBeenCalledTimes(count);
+  });
+
+  it('keeps context from unloaded history off the latest turns while older pages are not loaded', async () => {
+    const oldPrompt = userPrompt('message-0', 1, 'Old question');
+    const reminder = makeResponse().items[1]!;
+    const prompt = userPrompt('message-2', 3, 'Hello world');
+    const reply: SessionContextItemSummary = {
+      id: 'message-3-part-0',
+      role: 'assistant',
+      segment: 'reply',
+      sequence: 4,
+      preview: 'Listed files.',
+      tokens: 25,
+      has_media: false,
+    };
+    const details: Record<string, SessionContextItemDetail> = {
+      ...DETAILS,
+      'message-0': skillPromptDetail(oldPrompt, 'old-skill', 'p_old'),
+      'message-1': { ...DETAILS['message-0']!, id: 'message-1' },
+      'message-2': skillPromptDetail(prompt, 'write-pr', 'p_1'),
+      'message-3-part-0': { ...DETAILS['message-4-part-0']!, id: 'message-3-part-0' },
+    };
+    getSessionContextItems.mockResolvedValue(
+      responseWithItems([makeResponse().items[0]!, oldPrompt, { ...reminder, id: 'message-1' }, prompt, reply]),
+    );
+    getSessionContextItem.mockImplementation(async (_sid: string, itemId: string) => details[itemId]);
+
+    const pane = mountPane(() =>
+      h(ChatPane, {
+        sessionId: 's_truncated',
+        turns: [
+          { id: 'u1', role: 'user', no: 5, text: 'Hello world', promptIds: ['p_1'] },
+          { id: 'a1', role: 'assistant', no: 6, text: 'Listed files.', blocks: [{ kind: 'text', text: 'Listed files.' }] },
+        ],
+        hasMoreMessages: true,
+        windowHistory: false,
+      }),
+    );
+
+    await vi.waitFor(() => {
+      expect(pane.textContent).toContain('write-pr');
+      expect(pane.textContent).toContain('permission_mode');
+    });
+    expect(pane.textContent).not.toContain('old-skill');
+    expect(getSessionContextItem.mock.calls[0]?.[1]).toBe('message-3-part-0');
+  });
 });
