@@ -902,11 +902,22 @@ describe('CustomEditor bash mode file completion', () => {
     expect(calls.every((call) => call.force === true)).toBe(true);
   });
 
-  function setupBashWorkspace(): { editor: CustomEditor; submits: string[] } {
+  function setupBashEditor(
+    createProvider: (editor: CustomEditor) => AutocompleteProvider,
+  ): { editor: CustomEditor; submits: string[] } {
     vi.useFakeTimers({ toFake: ['Date'] });
     onTestFinished(() => {
       vi.useRealTimers();
     });
+    const editor = makeEditor();
+    editor.setAutocompleteProvider(createProvider(editor));
+    editor.setInputMode('bash');
+    const submits: string[] = [];
+    editor.onSubmit = (text) => submits.push(text);
+    return { editor, submits };
+  }
+
+  function setupBashWorkspace(): { editor: CustomEditor; submits: string[]; workDir: string } {
     const workDir = mkdtempSync(join(tmpdir(), 'custom-editor-bash-'));
     onTestFinished(() => {
       rmSync(workDir, { recursive: true, force: true });
@@ -914,14 +925,10 @@ describe('CustomEditor bash mode file completion', () => {
     mkdirSync(join(workDir, 'src', 'components'), { recursive: true });
     writeFileSync(join(workDir, 'src', 'index.ts'), 'export {};\n');
     writeFileSync(join(workDir, 'README.md'), '# readme\n');
-    const editor = makeEditor();
-    editor.setAutocompleteProvider(
-      new FileMentionProvider([], workDir, null, [], () => editor.inputMode),
+    const { editor, submits } = setupBashEditor(
+      (instance) => new FileMentionProvider([], workDir, null, [], () => instance.inputMode),
     );
-    editor.setInputMode('bash');
-    const submits: string[] = [];
-    editor.onSubmit = (text) => submits.push(text);
-    return { editor, submits };
+    return { editor, submits, workDir };
   }
 
   async function flushBashAutocomplete(): Promise<void> {
@@ -995,11 +1002,7 @@ describe('CustomEditor bash mode file completion', () => {
   }
 
   it('submits a leading absolute path as typed on Enter instead of executing the first completion', async () => {
-    const editor = makeEditor();
-    const submits: string[] = [];
-    editor.onSubmit = (text) => submits.push(text);
-    editor.setAutocompleteProvider(absolutePathProvider(editor));
-    editor.setInputMode('bash');
+    const { editor, submits } = setupBashEditor(absolutePathProvider);
     await typeInBash(editor, '/e');
     expect(editor.isShowingAutocomplete()).toBe(true);
 
@@ -1043,11 +1046,7 @@ describe('CustomEditor bash mode file completion', () => {
   });
 
   it('does not auto-submit a leading absolute path when accepting it after arrow navigation', async () => {
-    const editor = makeEditor();
-    const submits: string[] = [];
-    editor.onSubmit = (text) => submits.push(text);
-    editor.setAutocompleteProvider(absolutePathProvider(editor));
-    editor.setInputMode('bash');
+    const { editor, submits } = setupBashEditor(absolutePathProvider);
     await typeInBash(editor, '/e');
     expect(editor.isShowingAutocomplete()).toBe(true);
 
@@ -1058,6 +1057,40 @@ describe('CustomEditor bash mode file completion', () => {
     expect(submits).toEqual([]);
     expect(editor.getText()).toBe('/etc/');
     expect(editor.isShowingAutocomplete()).toBe(false);
+  });
+
+  it('accepts a mouse-wheel-selected path completion with Enter instead of submitting the typed command', async () => {
+    const { editor, submits, workDir } = setupBashWorkspace();
+    mkdirSync(join(workDir, 'scripts'));
+    await typeInBash(editor, 'rm ./s');
+    expect(editor.isShowingAutocomplete()).toBe(true);
+    editor.render(80);
+
+    editor.handleMouse({
+      type: 'wheel',
+      button: 'none',
+      x: 6,
+      y: 3,
+      screenX: 6,
+      screenY: 3,
+      width: 80,
+      height: 10,
+      shift: false,
+      alt: false,
+      ctrl: false,
+      wheelDelta: 1,
+    });
+    editor.handleInput('\r');
+    await flushBashAutocomplete();
+
+    expect(submits).toEqual([]);
+    expect(editor.getText()).toBe('rm ./src/');
+    expect(editor.isShowingAutocomplete()).toBe(false);
+
+    editor.handleInput('\r');
+    await flushBashAutocomplete();
+
+    expect(submits).toEqual(['rm ./src/']);
   });
 
   it('triggers explicit path completion with Tab when typing a bare token in bash mode', async () => {

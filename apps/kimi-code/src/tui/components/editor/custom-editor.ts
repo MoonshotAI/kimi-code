@@ -224,16 +224,25 @@ export class CustomEditor extends Editor implements CompletionMenuEditor, Prompt
       prefix,
       items,
     ) => {
-      if (this.floatingAutocomplete) return new CompletionList(prefix, items, theme.selectList);
-      if (prefix.startsWith('/')) {
-        return new WrappingSelectList(
-          items,
-          this.getAutocompleteMaxVisible(),
-          theme.selectList,
-          SLASH_COMMAND_SELECT_LIST_LAYOUT,
-        );
-      }
-      return new SelectList(items, this.getAutocompleteMaxVisible(), theme.selectList);
+      const list = this.floatingAutocomplete
+        ? new CompletionList(prefix, items, theme.selectList)
+        : prefix.startsWith('/')
+          ? new WrappingSelectList(
+              items,
+              this.getAutocompleteMaxVisible(),
+              theme.selectList,
+              SLASH_COMMAND_SELECT_LIST_LAYOUT,
+            )
+          : new SelectList(items, this.getAutocompleteMaxVisible(), theme.selectList);
+      list.onSelectionChange = () => {
+        if (list instanceof CompletionList) {
+          list.pickedByUser = true;
+        }
+        if (this.inputMode === 'bash') {
+          this.bashCompletionEngaged = true;
+        }
+      };
+      return list;
     };
 
     const triggerInternals = this as unknown as AutocompleteTriggerInternals;
@@ -331,6 +340,7 @@ export class CustomEditor extends Editor implements CompletionMenuEditor, Prompt
   }
 
   private cancelAutocompleteActivity(): void {
+    this.bashCompletionEngaged = false;
     (this as unknown as AutocompleteInternals).cancelAutocomplete();
   }
 
@@ -352,6 +362,7 @@ export class CustomEditor extends Editor implements CompletionMenuEditor, Prompt
 
   protected override acceptAutocompleteItem(item: SelectItem): void {
     super.acceptAutocompleteItem(item);
+    this.bashCompletionEngaged = false;
     this.reopenAutocompleteAfterInput();
   }
 
