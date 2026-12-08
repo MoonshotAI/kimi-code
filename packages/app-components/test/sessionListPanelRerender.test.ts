@@ -348,6 +348,29 @@ describe('SessionListPanel re-render scope', () => {
     expect(fakes.cliImport.openDialog).toHaveBeenCalledTimes(desktopApp ? 1 : 0);
   });
 
+  it('leaves the import entry out while the sidebar shows another device, since it imports sessions of this computer', async () => {
+    app?.unmount();
+    fakes.cliImport.desktopApp = true;
+    fakes.devices = [{ id: 'dev-1', connection: 'ssh', name: 'Build box' }];
+    fakes.deviceStates = { 'dev-1': 'ready' };
+    fakes.workspaces.deviceScope = 'dev-1';
+    Object.assign(fakes.views, { sessionsForView: [] });
+    onTestFinished(() => {
+      fakes.cliImport.desktopApp = false;
+      fakes.workspaces.deviceScope = undefined;
+    });
+    app = installTestPlugins(createApp(SessionListPanel, { statusTab: 'open', canEditWorkspace: true }));
+    app.mount(host);
+
+    host.querySelector<HTMLButtonElement>('.side-section-view')!.click();
+    await vi.waitFor(() => expect(host.querySelector('.view-menu')).not.toBeNull());
+    expect(host.querySelector('.view-menu .view-menu-import-cli')).toBeNull();
+
+    fakes.workspaces.deviceScope = undefined;
+    await nextTick();
+    expect(host.querySelector('.view-menu .view-menu-import-cli')).not.toBeNull();
+  });
+
   it('shows pinned workspaces in the pinned section with working group actions', async () => {
     app?.unmount();
     const pinned = group(0);

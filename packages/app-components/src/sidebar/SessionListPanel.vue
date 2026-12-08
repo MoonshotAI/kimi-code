@@ -534,6 +534,7 @@ function openSessionAdmin(): void {
 }
 
 const cliImport = cliSessionImportStore();
+const showCliImport = computed(() => cliImport.desktopApp && deviceScope.value === undefined);
 
 function openCliSessionImport(): void {
   closeViewMenu();
@@ -1166,7 +1167,7 @@ defineExpose({
             {{ t('sidebar.sessionAdmin') }}
           </MenuItem>
         </template>
-        <template v-if="cliImport.desktopApp">
+        <template v-if="showCliImport">
           <MenuItem separator />
           <MenuItem class="view-menu-import-cli" @click="openCliSessionImport">
             <Icon name="download" size="sm" />
