@@ -691,7 +691,7 @@ describe('seedBeliefs', () => {
     const h = createHarness({
       profile: makeProfileData({ profileName: 'default' }),
     });
-    h.secondaryModel.value = { defaultModel: 'k1', models: { k1: '' } };
+    h.secondaryModel.value = { models: { k1: '' } };
 
     await h.notifier.seedBeliefs({ agentsMd: '', agentsMdPaths: [], skillsListing: '' });
 

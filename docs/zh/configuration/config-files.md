@@ -220,14 +220,13 @@ subagent 默认继承 main agent 正在运行的模型。`[secondary_model]` 节
 | `providers` | `string[]` | — | 把这些供应商当前在 [`[models]`](#models) 下配置的全部模型加入候选，随供应商模型刷新自动增减；与 `models` 同时点名同一别名时，以 `models` 条目为准 |
 | `follow_main` | `boolean` | — | 设为 `true` 时，候选中加入保留值 `inherit`，选中它的 subagent 继承调用方当前的模型与 Thinking 档位 |
 | `rule` | `string` | — | 总体挑选规则，候选不少于 2 个时随可选模型列表注入 main agent 上下文 |
-| `default_model` | `string` | — | 已不推荐，仅为兼容保留：并入候选的一个模型别名。新配置请直接写入 `models` |
 
 字段之间的约束：
 
-- 候选集合是 `models` 的 key、`providers` 下配置的全部模型（若旧配置设置了 `default_model`，也会并入候选）；开启 `follow_main` 时再加上保留值 `inherit`。可选模型列表按 [`[models]`](#models) 中条目的顺序列出候选（`inherit` 排在最前，未在 `[models]` 中配置的别名排在最后），与本节的书写顺序无关。
+- 候选集合是 `models` 的 key、`providers` 下配置的全部模型；开启 `follow_main` 时再加上保留值 `inherit`。可选模型列表按 [`[models]`](#models) 中条目的顺序列出候选（`inherit` 排在最前，未在 `[models]` 中配置的别名排在最后），与本节的书写顺序无关。
 - `models`：字符串 value 等价于只写 `description`，中英文均可，空字符串表示只列出别名、不给提示。未设置 `effort` 时保存配置仍写成纯字符串，只有显式设置 `effort` 时才写成 `{ description, effort }` 表；内联表与 `[secondary_model.models."<alias>"]` 子表两种写法等价。
 - `providers`：按供应商 ID 动态展开 `[models]` 里的条目，供应商刷新新增或下架模型时，可选模型列表在下一回合自动更新；某个供应商暂时没有已配置模型时，它贡献 0 个候选。如果全部来源展开后没有任何候选且未开启 `follow_main`，建会话与派生会报配置错误，不会静默回退到主模型。在 `models` 里为其中某个模型单独写描述或 `effort` 会覆盖默认值，无需把整组模型抄进 `models`。
-- `follow_main`：只在已有池条目（`models`、`providers` 或遗留的 `default_model`）时生效；单独写 `follow_main = true` 等同于未配置本节。
+- `follow_main`：只在已有池条目（`models` 或 `providers`）时生效；单独写 `follow_main = true` 等同于未配置本节。
 - `rule`：候选只有 1 个时不注入，因为 main agent 没有可挑选的余地；规则会保留在配置里，候选重新变为 2 个及以上时恢复生效。
 - 条目 `effort`：候选中的每个模型都必须支持自己条目上写的档位；未写 `effort` 的模型使用自己的默认档位。
 
@@ -245,7 +244,7 @@ rule = "常规检索与总结优先使用轻量模型，复杂任务使用高阶
 
 池别名和 `providers` 引用的是供应商与 `[models]` 的当前配置：如果之后删除供应商、登出账号，或其刷新后的模型列表不再包含 `models` 中列出的某个别名，会话启动时会报出指明失效项的配置错误，修正或移除对应条目即可恢复。系统不会自动改写 `[secondary_model]` 节。在桌面端或 Web 设置页中，无法解析的模型会标注「不可用」，已删除的供应商仍列在「候选模型」中，可以直接在那里移除。
 
-在交互式 TUI 中，可以用 [`/secondary-model`](../reference/slash-commands.md) 命令（别名 `/subagent-model`）让 subagent 只用一个模型：不带参数或传入模型别名时打开模型选择器，选择后将 `[secondary_model.models]` 设为仅含该模型，并移除其他候选（连同它们的描述）、`providers`、`follow_main` 以及旧的 `default_model` / `model`；所选模型已有的描述与档位以及 `rule` 会保留。已有多个候选时，选择器标题会提示选择后将替换现有候选池，按 Esc 可取消。`/secondary-model follow`（同义词 `reset`、`clear`、`off`）清空本节并恢复跟随主模型。
+在交互式 TUI 中，可以用 [`/secondary-model`](../reference/slash-commands.md) 命令（别名 `/subagent-model`）让 subagent 只用一个模型：不带参数或传入模型别名时打开模型选择器，选择后将 `[secondary_model.models]` 设为仅含该模型，并移除其他候选（连同它们的描述）、`providers` 和 `follow_main`；所选模型已有的描述与档位以及 `rule` 会保留。已有多个候选时，选择器标题会提示选择后将替换现有候选池，按 Esc 可取消。`/secondary-model follow`（同义词 `reset`、`clear`、`off`）清空本节并恢复跟随主模型。
 
 在桌面端或 Web 设置页的「智能体与会话 → 子智能体」下，「候选模型」多选框支持同时勾选「跟随当前会话」（对应 `follow_main`）和多个具体模型。每个供应商分组下还有「全部模型」选项：勾选后该供应商当前及后续刷新的模型都会加入候选（列表行标注「全部模型」标签），组内模型自动勾选；仍可单独编辑描述和 Thinking 档位（写入 `models` 覆盖），取消「全部模型」时移除该供应商下的全部已选模型。在下拉框或下方列表中移除整组选中的某个模型时，该供应商不再整组选中（复选框转为半选态），其余模型改为单独选中并保留已有的描述和档位，此后该供应商新增的模型不再自动加入。已选模型逐行展示，可为每个具体模型选择实际生效的 Thinking 档位（不支持 Thinking 的模型标注「不支持思考」；仅单一固定档位的模型直接显示档位文本；未单独设置时显示模型自己的默认档位）。移除模型或整组供应商立即生效，其描述随之移除；移除最后一个具体模型后回到仅跟随当前会话，已有的规则会保留。描述和规则的修改在编辑框失去焦点或关闭设置时自动保存，按 Esc 或点「取消」放弃。平级的「模型选择规则」卡片始终显示且可编辑，可添加、点击文本或按钮修改、清空规则；规则在实际候选模型不少于 2 个（含「跟随当前会话 + 1 个具体模型」）时生效。配置了 SSH 主机时，该区块会注明这些设置仅对本机项目生效。所有修改实时生效，当前会话下一次派生即按新配置执行，无需重启会话。
 
@@ -271,6 +270,8 @@ rule = "检索、阅读、总结与简单修改优先使用轻量模型；复杂
 原来的 `force` 字段已移除：只配置 1 个候选模型已经能把 Agent、AgentSwarm subagent 和 tower worker 固定到该模型。仍设置了 `force` 的配置会在加载时给出警告，该字段被忽略。
 
 原来的节级 `default_effort` 字段同样已移除：请改为在 `[secondary_model.models]` 的条目上写 `effort`，例如 `"<alias>" = { effort = "high" }`，未写 `effort` 的条目使用所绑定模型自己的默认档位。仍设置了 `default_effort` 的配置会在加载时给出警告，该字段被忽略。
+
+原来的 `default_model` 字段（以及更早的 `model` 字段）也已移除。以前，单独写 `default_model` 会把所有 subagent 固定到该模型，与 `models` 并存时它是省略 `model` 参数时使用的默认模型。现在这两个字段都被忽略：只写了它们的配置，subagent 会改为继承调用方模型；与 `models` 并存时，候选只来自 `models` 和 `providers`，候选不少于 2 个时必须传 `model`。迁移时把该别名写到 `[secondary_model.models]` 下，例如 `"<alias>" = ""`，只有这 1 个条目时效果与原来的固定模型相同。仍设置了这两个字段的配置会在加载时给出警告，字段保留在文件中。
 
 ### 为池内条目配置不同 Thinking 档位
 
@@ -316,9 +317,9 @@ k3-max = "同一模型的 max Thinking 档位。适合最难的子任务。"
 ::: warning 注意
 配置错误一律直接报错，不做静默回退。出现以下情况时，会话的创建、恢复（resume）与 fork 都会在启动时失败：
 
-- `default_model` 或 `models` 中的 key 无法解析到已配置的 [`[models]`](#models) 条目，`providers` 中包含未配置的供应商 ID，或保留别名 `inherit` 成了池中候选（写在 `models`、`default_model` 里，或由 `providers` 展开得到）。
-- 未开启 `follow_main`，且 `models`、`providers`、`default_model` 展开后没有任何可用候选（例如所选供应商当前都没有配置模型）。
-- `models` 中点名的模型、`providers` 展开的模型或 `default_model` 不支持其条目上写的 `effort`。
+- `models` 中的 key 无法解析到已配置的 [`[models]`](#models) 条目，`providers` 中包含未配置的供应商 ID，或保留别名 `inherit` 成了池中候选（写在 `models` 里，或由 `providers` 展开得到）。
+- 未开启 `follow_main`，且 `models`、`providers` 展开后没有任何可用候选（例如所选供应商当前都没有配置模型）。
+- `models` 中点名的模型或 `providers` 展开的模型不支持其条目上写的 `effort`。
 
 派生绑定模型时也会做同样的检查，因此会话运行中改出的不兼容配置会让该次派生报错，而不会把不支持的档位继续传下去。
 :::

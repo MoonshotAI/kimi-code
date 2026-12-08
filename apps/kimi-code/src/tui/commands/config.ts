@@ -240,15 +240,12 @@ function currentSecondarySelection(secondary: KimiConfig['secondaryModel']): {
   isPool: boolean;
   alias: string;
 } {
-  const aliases = new Set(Object.keys(secondary?.models ?? {}));
-  const lone =
-    secondary?.defaultModel ?? (secondary?.models === undefined ? secondary?.model : undefined);
-  if (lone !== undefined) aliases.add(lone);
+  const aliases = Object.keys(secondary?.models ?? {});
   const isPool =
     (secondary?.providers?.length ?? 0) > 0 ||
-    aliases.size > 1 ||
-    (secondary?.followMain === true && aliases.size > 0);
-  return { isPool, alias: isPool ? '' : ([...aliases][0] ?? '') };
+    aliases.length > 1 ||
+    (secondary?.followMain === true && aliases.length > 0);
+  return { isPool, alias: isPool ? '' : (aliases[0] ?? '') };
 }
 
 export async function handleSecondaryModelCommand(host: SlashCommandHost, args: string): Promise<void> {
@@ -769,8 +766,6 @@ async function performSecondaryModelSave(host: SlashCommandHost, alias: string):
     replacedPool = currentSecondarySelection(secondary).isPool;
     await host.harness.setConfig({
       secondaryModel: {
-        defaultModel: null,
-        model: null,
         followMain: null,
         providers: null,
         models,

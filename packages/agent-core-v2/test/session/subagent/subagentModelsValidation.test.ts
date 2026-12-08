@@ -7,7 +7,6 @@ import { IConfigService } from '#/app/config/config';
 import { ErrorCodes, Error2, isError2 } from '#/errors';
 import { type Model } from '#/features/providerCatalog/catalog/model/catalog';
 import {
-  SECONDARY_MODEL_LEGACY_MODEL_STRANDED_MESSAGE,
   SECONDARY_MODEL_SECTION,
   SUBAGENT_SECTION,
 } from '#/session/subagent/configSection';
@@ -107,64 +106,34 @@ describe('SessionSubagentModelsValidationService', () => {
     expect(resolve()).toBeUndefined();
   });
 
-  it('constructs fine when default_model alone forms an implicit single-entry pool', () => {
-    modelIds.add('provider/fast');
-    setup({ [SECONDARY_MODEL_SECTION]: { defaultModel: 'provider/fast' } });
-    expect(resolve()).toBeUndefined();
-  });
+  it.each(['defaultModel', 'model'])(
+    'ignores the removed %s key instead of failing session creation',
+    (key) => {
+      setup({ [SECONDARY_MODEL_SECTION]: { [key]: 'provider/typo' } });
+      expect(resolve()).toBeUndefined();
 
-  it('constructs fine when the legacy model key alone forms the fallback pool', () => {
-    modelIds.add('provider/fast');
-    setup({ [SECONDARY_MODEL_SECTION]: { model: 'provider/fast' } });
-    expect(resolve()).toBeUndefined();
-  });
-
-  it('fails session creation when the legacy model fallback does not resolve', () => {
-    setup({ [SECONDARY_MODEL_SECTION]: { model: 'provider/typo' } });
-    const error = resolve();
-    expect(isError2(error)).toBe(true);
-    expect((error as Error2).code).toBe(ErrorCodes.CONFIG_INVALID);
-    expect((error as Error2).message).toContain(
-      '[secondary_model.models] entry "provider/typo" could not be resolved',
-    );
-  });
-
-  it('fails session creation when a pool table relies on the legacy model key for its default', () => {
-    modelIds.add('provider/fast');
-    setup({
-      [SECONDARY_MODEL_SECTION]: {
-        model: 'provider/fast',
-        models: { 'provider/fast': 'fast and cheap' },
-      },
-    });
-    const error = resolve();
-    expect(isError2(error)).toBe(true);
-    expect((error as Error2).code).toBe(ErrorCodes.CONFIG_INVALID);
-    expect((error as Error2).message).toContain(SECONDARY_MODEL_LEGACY_MODEL_STRANDED_MESSAGE);
-  });
-
-  it('fails session creation when a pool-less default_model does not resolve', () => {
-    setup({ [SECONDARY_MODEL_SECTION]: { defaultModel: 'provider/typo' } });
-    const error = resolve();
-    expect(isError2(error)).toBe(true);
-    expect((error as Error2).code).toBe(ErrorCodes.CONFIG_INVALID);
-    expect((error as Error2).message).toContain(
-      '[secondary_model.models] entry "provider/typo" could not be resolved',
-    );
-  });
+      modelIds.add('provider/fast');
+      setup({
+        [SECONDARY_MODEL_SECTION]: {
+          [key]: 'provider/typo',
+          models: { 'provider/fast': 'fast and cheap' },
+        },
+      });
+      expect(resolve()).toBeUndefined();
+    },
+  );
 
   it('constructs fine for a valid pool', () => {
     modelIds.add('provider/fast').add('provider/smart');
     setup({
       [SECONDARY_MODEL_SECTION]: {
-        defaultModel: 'provider/fast',
         models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' },
       },
     });
     expect(resolve()).toBeUndefined();
   });
 
-  it('constructs fine when a models table has no default_model and sets follow_main and rule', () => {
+  it('constructs fine when a models table sets follow_main and rule', () => {
     modelIds.add('provider/fast');
     setup({
       [SECONDARY_MODEL_SECTION]: {
@@ -176,38 +145,10 @@ describe('SessionSubagentModelsValidationService', () => {
     expect(resolve()).toBeUndefined();
   });
 
-  it('constructs fine when default_model resolves outside the models table', () => {
-    modelIds.add('provider/fast').add('provider/smart');
-    setup({
-      [SECONDARY_MODEL_SECTION]: {
-        defaultModel: 'provider/smart',
-        models: { 'provider/fast': 'fast and cheap' },
-      },
-    });
-    expect(resolve()).toBeUndefined();
-  });
-
-  it('fails session creation when a default_model outside the models table does not resolve', () => {
-    modelIds.add('provider/fast').add('provider/smart');
-    setup({
-      [SECONDARY_MODEL_SECTION]: {
-        defaultModel: 'provider/typo',
-        models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' },
-      },
-    });
-    const error = resolve();
-    expect(isError2(error)).toBe(true);
-    expect((error as Error2).code).toBe(ErrorCodes.CONFIG_INVALID);
-    expect((error as Error2).message).toContain(
-      '[secondary_model.models] entry "provider/typo" could not be resolved',
-    );
-  });
-
   it('accepts "primary" as an ordinary pool alias', () => {
     modelIds.add('primary').add('provider/fast');
     setup({
       [SECONDARY_MODEL_SECTION]: {
-        defaultModel: 'primary',
         models: { primary: 'ordinary alias', 'provider/fast': 'fast and cheap' },
       },
     });
@@ -218,7 +159,6 @@ describe('SessionSubagentModelsValidationService', () => {
     modelIds.add('provider/fast');
     setup({
       [SECONDARY_MODEL_SECTION]: {
-        defaultModel: 'provider/fast',
         models: { 'provider/fast': 'fast and cheap', 'provider/typo': 'hard tasks' },
       },
     });
@@ -239,7 +179,6 @@ describe('SessionSubagentModelsValidationService', () => {
     modelIds.add('provider/fast').add('provider/smart');
     setup({
       [SECONDARY_MODEL_SECTION]: {
-        defaultModel: 'provider/fast',
         models: { 'provider/fast': 'fast and cheap', 'provider/smart': '' },
         force: true,
       },
@@ -260,7 +199,6 @@ describe('SessionSubagentModelsValidationService', () => {
     });
     const withEfforts = (fast: string, smart: string) => ({
       [SECONDARY_MODEL_SECTION]: {
-        defaultModel: 'provider/smart',
         models: {
           'provider/fast': { description: 'fast and cheap', effort: fast },
           'provider/smart': { description: 'hard tasks', effort: smart },
@@ -288,7 +226,6 @@ describe('SessionSubagentModelsValidationService', () => {
     modelMeta.set('provider/smart', { capabilities: { thinking: false } });
     setup({
       [SECONDARY_MODEL_SECTION]: {
-        defaultModel: 'provider/fast',
         models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' },
         defaultEffort: 'xhigh',
       },
@@ -301,7 +238,6 @@ describe('SessionSubagentModelsValidationService', () => {
     modelMeta.set('provider/fast', { capabilities: { thinking: true } });
     setup({
       [SECONDARY_MODEL_SECTION]: {
-        defaultModel: 'provider/fast',
         models: { 'provider/fast': { description: 'fast and cheap', effort: 'xhigh' } },
       },
     });
@@ -316,7 +252,6 @@ describe('SessionSubagentModelsValidationService', () => {
     });
     setup({
       [SECONDARY_MODEL_SECTION]: {
-        defaultModel: 'provider/adaptive',
         models: { 'provider/adaptive': { description: 'adaptive thinking', effort: 'high' } },
       },
     });
@@ -328,7 +263,6 @@ describe('SessionSubagentModelsValidationService', () => {
     modelMeta.set('provider/plain', { capabilities: { thinking: false } });
     setup({
       [SECONDARY_MODEL_SECTION]: {
-        defaultModel: 'provider/plain',
         models: { 'provider/plain': { description: 'no thinking', effort: 'xhigh' } },
       },
     });
@@ -345,7 +279,6 @@ describe('SessionSubagentModelsValidationService', () => {
     modelMeta.set('provider/plain', { capabilities: { thinking: false } });
     setup({
       [SECONDARY_MODEL_SECTION]: {
-        defaultModel: 'provider/plain',
         models: { 'provider/plain': { description: 'no thinking', effort: 'off' } },
       },
     });
@@ -361,7 +294,6 @@ describe('SessionSubagentModelsValidationService', () => {
     });
     setup({
       [SECONDARY_MODEL_SECTION]: {
-        defaultModel: 'provider/always',
         models: { 'provider/always': { description: 'always reasoning', effort: 'off' } },
       },
     });
@@ -488,7 +420,6 @@ describe('SessionSubagentModelsValidationService', () => {
 
     for (const secondaryModel of [
       { models: { inherit: 'bad' } },
-      { defaultModel: 'inherit' },
       { providers: ['other'] },
     ]) {
       setup({ [SECONDARY_MODEL_SECTION]: secondaryModel });

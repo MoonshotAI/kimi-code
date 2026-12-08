@@ -278,12 +278,11 @@ describe('SecondaryModelSettings', () => {
   });
 
   it('maps a single model to concrete-only, shows static effort for single-effort models, and clears default effort on save', async () => {
-    mount({ defaultModel: 'kimi/highspeed' });
+    mount({ models: { 'kimi/highspeed': '' } });
     expect(trigger().textContent).toContain('Kimi Highspeed');
     expect(host.textContent).toContain('子智能体固定使用 Kimi Highspeed');
 
     mount({
-      defaultModel: 'kimi/k2',
       models: { 'kimi/k2': 'strong', 'acme/plain': '', 'acme/always': '' },
     });
     const k2Trigger = modelRow('Kimi K2').querySelector<HTMLButtonElement>(
@@ -317,7 +316,6 @@ describe('SecondaryModelSettings', () => {
 
   it('edits descriptions with explicit save and cancel, normalizing newlines and auto-saving on blur', async () => {
     mount({
-      defaultModel: 'kimi/k2',
       models: { 'kimi/k2': { description: '擅长推理', effort: 'max' }, 'kimi/highspeed': '快速检索' },
     });
     modelRow('Kimi K2').querySelector<HTMLButtonElement>('button[aria-label="编辑描述"]')!.click();
@@ -367,7 +365,7 @@ describe('SecondaryModelSettings', () => {
   });
 
   it('removes the last candidate without confirmation, falling back to follow-only and keeping the saved rule', async () => {
-    mount({ defaultModel: 'kimi/k2' });
+    mount({ models: { 'kimi/k2': '' } });
     await openDropdown();
     menuOption('Kimi K2').click();
     await nextTick();
@@ -378,7 +376,6 @@ describe('SecondaryModelSettings', () => {
 
     updates = [];
     mount({
-      defaultModel: 'kimi/k2',
       rule: '复杂任务用 K2',
       models: { 'kimi/k2': '推理' },
     });
@@ -701,7 +698,7 @@ describe('SecondaryModelSettings', () => {
   it('only enables the hover tooltip when the description is actually truncated', async () => {
     vi.useFakeTimers();
     try {
-      mount({ defaultModel: 'kimi/k2', models: { 'kimi/k2': '一段很长的描述' } });
+      mount({ models: { 'kimi/k2': '一段很长的描述' } });
       await nextTick();
       document.dispatchEvent(pointerEvent('pointermove', 0, 0));
       document.dispatchEvent(pointerEvent('pointermove', 10, 10));

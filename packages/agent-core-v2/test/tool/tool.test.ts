@@ -794,7 +794,7 @@ describe('Agent tool description', () => {
     ctx = createTestAgent(
       {
         initialConfig: {
-          secondaryModel: { defaultModel: 'provider/child' },
+          secondaryModel: { models: { 'provider/child': '' } },
           models: {
             'provider/child': {
               provider: 'test-provider',
@@ -901,7 +901,6 @@ describe('Agent tool description', () => {
     ctx = createTestAgent({
       initialConfig: {
         secondaryModel: {
-          defaultModel: 'provider/vision',
           models: { 'provider/vision': 'vision-capable model' },
         },
         models: {
@@ -957,7 +956,6 @@ describe('Agent tool description', () => {
       {
         initialConfig: {
           secondaryModel: {
-            defaultModel: 'provider/vision',
             models: { 'provider/vision': 'vision-capable model' },
           },
           models: {
@@ -982,7 +980,6 @@ describe('Agent tool description', () => {
     ctx = createTestAgent({
       initialConfig: {
         secondaryModel: {
-          defaultModel: 'provider/vision',
           models: { 'provider/vision': 'vision-capable model' },
         },
         models: {
@@ -1005,7 +1002,7 @@ describe('Agent tool description', () => {
   it('omits caller-only ReadMediaFile from subagent types', async () => {
     ctx = createTestAgent({
       initialConfig: {
-        secondaryModel: { defaultModel: 'provider/text' },
+        secondaryModel: { models: { 'provider/text': '' } },
         models: {
           'provider/text': {
             provider: 'test-provider',
@@ -1385,15 +1382,13 @@ describe('Agent tool description', () => {
 
   it.each([
     { name: 'no secondary_model section', secondaryModel: undefined },
-    { name: 'a pool-less default_model', secondaryModel: { defaultModel: 'provider/fast' } },
     {
       name: 'a single-entry pool table',
-      secondaryModel: { defaultModel: 'provider/fast', models: { 'provider/fast': 'fast' } },
+      secondaryModel: { models: { 'provider/fast': 'fast' } },
     },
     {
       name: 'a multi-entry pool table',
       secondaryModel: {
-        defaultModel: 'provider/fast',
         models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' },
       },
     },
@@ -1564,7 +1559,7 @@ describe('subagent models reminder', () => {
       modelProviderServices(modelCatalogResolving('mock-model', 'provider/fast')),
       {
         initialConfig: {
-          secondaryModel: { defaultModel: 'provider/fast' },
+          secondaryModel: { models: { 'provider/fast': '' } },
           models: POOL_MODEL_ENTRIES,
         },
       },
@@ -2501,7 +2496,6 @@ describe('Agent tool execution contract', () => {
     const context = createAgentToolContext(lifecycle, {
       initialConfig: {
         secondaryModel: {
-          defaultModel: 'provider/fast',
           models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' },
         },
       },
@@ -2525,7 +2519,6 @@ describe('Agent tool execution contract', () => {
     const context = createAgentToolContext(lifecycle, {
       initialConfig: {
         secondaryModel: {
-          defaultModel: 'provider/fast',
           models: { 'provider/fast': 'fast and cheap', 'mock-model': 'the main model' },
         },
       },
@@ -2550,7 +2543,6 @@ describe('Agent tool execution contract', () => {
     const context = createAgentToolContext(lifecycle, {
       initialConfig: {
         secondaryModel: {
-          defaultModel: 'provider/fast',
           models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' },
         },
       },
@@ -2577,7 +2569,6 @@ describe('Agent tool execution contract', () => {
     const context = createAgentToolContext(lifecycle, {
       initialConfig: {
         secondaryModel: {
-          defaultModel: 'provider/fast',
           models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' },
         },
       },
@@ -2635,14 +2626,12 @@ describe('Agent tool execution contract', () => {
       {
         initialConfig: {
           secondaryModel: {
-            defaultModel: 'provider/fast',
             models: { 'provider/fast': 'fast and cheap' },
           },
         },
       },
     );
     await (context.get(IConfigService) as StubConfigService).replace(SECONDARY_MODEL_SECTION, {
-      defaultModel: 'primary',
       models: { primary: 'ordinary alias' },
     });
 
@@ -2673,7 +2662,7 @@ describe('Agent tool execution contract', () => {
       modelProviderServices(modelCatalogResolving('mock-model', 'provider/bad')),
       {
         initialConfig: {
-          secondaryModel: { defaultModel: 'provider/bad', models: { 'provider/bad': 'broken' } },
+          secondaryModel: { models: { 'provider/bad': 'broken' } },
         },
       },
     );
@@ -2695,7 +2684,7 @@ describe('Agent tool execution contract', () => {
     });
     const context = createAgentToolContext(lifecycle, {
       initialConfig: {
-        secondaryModel: { defaultModel: 'provider/fast', models: { 'provider/fast': 'fast and cheap' } },
+        secondaryModel: { models: { 'provider/fast': 'fast and cheap' } },
       },
     });
 
@@ -4257,11 +4246,10 @@ describe('AgentSwarm tool description', () => {
 
   it.each([
     { name: 'no secondary_model section', secondaryModel: undefined },
-    { name: 'a single-model pool', secondaryModel: { defaultModel: 'provider/fast' } },
+    { name: 'a single-model pool', secondaryModel: { models: { 'provider/fast': '' } } },
     {
       name: 'a multi-model pool',
       secondaryModel: {
-        defaultModel: 'provider/fast',
         models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' },
       },
     },
@@ -4391,7 +4379,6 @@ describe('AgentSwarm tool execution contract', () => {
       {
         initialConfig: {
           secondaryModel: {
-            defaultModel: 'provider/fast',
             models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' },
           },
           models: POOL_MODEL_ENTRIES,
@@ -4452,7 +4439,6 @@ describe('AgentSwarm tool execution contract', () => {
       {
         initialConfig: {
           secondaryModel: {
-            defaultModel: 'provider/fast',
             models: { 'provider/fast': 'fast and cheap' },
           },
           models: POOL_MODEL_ENTRIES,

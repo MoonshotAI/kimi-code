@@ -11,26 +11,7 @@ describe('readSecondaryModelSelection', () => {
   it.each([
     ['unconfigured', undefined, { followMain: true, allProviders: [], items: [], rule: '' }],
     ['null section', null, { followMain: true, allProviders: [], items: [], rule: '' }],
-    [
-      'lone default_model',
-      { defaultModel: 'kimi/k2' },
-      {
-        followMain: false,
-        allProviders: [],
-        items: [{ alias: 'kimi/k2', description: '', effort: '' }],
-        rule: '',
-      },
-    ],
-    [
-      'legacy model',
-      { model: 'kimi/k2' },
-      {
-        followMain: false,
-        allProviders: [],
-        items: [{ alias: 'kimi/k2', description: '', effort: '' }],
-        rule: '',
-      },
-    ],
+    ['section without candidates', {}, { followMain: true, allProviders: [], items: [], rule: '' }],
     [
       'follow_main with annotated pool',
       { followMain: true, rule: 'Cost first', models: { a: 'fast', b: { description: 'smart', effort: 'high' } } },
@@ -42,20 +23,6 @@ describe('readSecondaryModelSelection', () => {
           { alias: 'b', description: 'smart', effort: 'high' },
         ],
         rule: 'Cost first',
-      },
-    ],
-    [
-      'legacy default_model missing from models appended in order',
-      { defaultModel: 'c', models: { a: 'fast', b: 'smart' } },
-      {
-        followMain: false,
-        allProviders: [],
-        items: [
-          { alias: 'a', description: 'fast', effort: '' },
-          { alias: 'b', description: 'smart', effort: '' },
-          { alias: 'c', description: '', effort: '' },
-        ],
-        rule: '',
       },
     ],
   ])('maps %s', (_label, config, expected) => {
@@ -95,17 +62,6 @@ describe('readSecondaryModelSelection', () => {
       rule: '',
     });
   });
-
-  it('places a legacy default_model that models does not list at its group position', () => {
-    expect(
-      readSecondaryModelSelection({ defaultModel: 'acme/fast', models: { 'acme/smart': 'hard' } }, [
-        { provider: 'acme', options: [{ id: 'acme/fast' }, { id: 'acme/smart' }] },
-      ]).items,
-    ).toEqual([
-      { alias: 'acme/fast', description: '', effort: '' },
-      { alias: 'acme/smart', description: 'hard', effort: '' },
-    ]);
-  });
 });
 
 describe('buildSecondaryModelConfig', () => {
@@ -122,7 +78,7 @@ describe('buildSecondaryModelConfig', () => {
       { followMain: true, rule: 'Use a', models: { a: { description: 'fast', effort: 'low' } } },
     ],
     [
-      'concrete-only without defaultModel',
+      'concrete-only',
       {
         followMain: false,
         items: [
@@ -169,13 +125,12 @@ describe('buildSecondaryModelConfig', () => {
 
 describe('toSecondaryModelConfigPatch', () => {
   it.each([
-    ['clears the section when next follows main', { defaultModel: 'a' }, null, null],
+    ['clears the section when next follows main', { models: { a: '' } }, null, null],
     [
       'sends null for dropped keys and entries',
-      { defaultModel: 'a', rule: 'Cost first', followMain: true, models: { a: 'fast', b: 'smart' } },
+      { rule: 'Cost first', followMain: true, models: { a: 'fast', b: 'smart' } },
       { followMain: true, models: { a: 'fast', b: { description: 'smart', effort: 'high' } } },
       {
-        defaultModel: null,
         rule: null,
         followMain: true,
         models: { a: 'fast', b: { description: 'smart', effort: 'high' } },

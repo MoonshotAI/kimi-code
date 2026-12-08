@@ -26,8 +26,6 @@ function model(name: string, extra?: Partial<ModelAlias>): ModelAlias {
 
 function makeHost(options?: {
   readonly secondaryModel?: {
-    defaultModel?: string;
-    model?: string;
     models?: Record<string, string | { description?: string; effort?: string }>;
     followMain?: boolean;
     providers?: string[];
@@ -95,7 +93,7 @@ describe('handleSecondaryModelCommand', () => {
   }
 
   it('opens the picker with a lone configured model as current, or warns when replacing a pool', async () => {
-    const single = makeHost({ secondaryModel: { defaultModel: 'cheap' } });
+    const single = makeHost({ secondaryModel: { models: { cheap: '' } } });
     await handleSecondaryModelCommand(single.host, '');
     expect(Object.keys(mountedPicker(single.host).models)).toEqual(['k2', 'cheap', 'primary']);
     expect(mountedPicker(single.host)).toMatchObject({
@@ -121,8 +119,6 @@ describe('handleSecondaryModelCommand', () => {
 
     expect(host.harness.setConfig).toHaveBeenCalledWith({
       secondaryModel: {
-        defaultModel: null,
-        model: null,
         followMain: null,
         providers: null,
         models: { k2: '' },
@@ -137,8 +133,6 @@ describe('handleSecondaryModelCommand', () => {
   it('replaces an existing pool with the picked model, keeping its entry and rule while clearing other keys', async () => {
     const { host } = makeHost({
       secondaryModel: {
-        defaultModel: 'cheap',
-        model: 'cheap',
         followMain: true,
         providers: ['test'],
         rule: 'Cost first.',
@@ -153,8 +147,6 @@ describe('handleSecondaryModelCommand', () => {
 
     expect(host.harness.setConfig).toHaveBeenCalledWith({
       secondaryModel: {
-        defaultModel: null,
-        model: null,
         followMain: null,
         providers: null,
         models: { k2: { description: 'strong', effort: 'high' }, cheap: null },
@@ -164,10 +156,9 @@ describe('handleSecondaryModelCommand', () => {
   });
 
   it.each([
-    ['a lone default_model', { defaultModel: 'cheap' }, false],
     ['a lone models entry', { models: { cheap: 'fast' } }, false],
-    ['follow_main with default_model', { followMain: true, defaultModel: 'cheap' }, true],
-    ['default_model outside models', { defaultModel: 'cheap', models: { primary: '' } }, true],
+    ['follow_main with a models entry', { followMain: true, models: { cheap: '' } }, true],
+    ['two models entries', { models: { cheap: '', primary: '' } }, true],
   ])('agrees between the picker title and the saved note for %s', async (_name, secondaryModel, isPool) => {
     const { host } = makeHost({ secondaryModel });
 
@@ -224,7 +215,7 @@ describe('handleSecondaryModelCommand', () => {
   });
 
   it('resets secondary model to follow primary via /secondary-model follow', async () => {
-    const { host } = makeHost({ secondaryModel: { defaultModel: 'cheap' } });
+    const { host } = makeHost({ secondaryModel: { models: { cheap: '' } } });
 
     await handleSecondaryModelCommand(host, 'follow');
 

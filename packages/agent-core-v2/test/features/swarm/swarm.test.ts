@@ -137,7 +137,6 @@ function mockSwarmMode(isActive = true) {
 
 function stubConfig(section?: {
   timeoutMs?: number;
-  defaultModel?: string;
   models?: Record<string, string>;
 }): IConfigService {
   return {
@@ -1217,7 +1216,7 @@ describe('AgentSwarmTool', () => {
 
   it('runs on the main model only when the pool lists it explicitly', async () => {
     const host = mockSwarmHost();
-    const tool = new AgentSwarmTool(host.swarmService, makeAgentScopeContext({ agentId: host.callerAgentId, agentScope: '' }), mockSwarmMode(), stubConfig({ defaultModel: 'provider/fast', models: { 'provider/fast': 'fast and cheap', 'main-model': 'hard tasks' } }), realSubagents(stubSwarmCatalog(), stubConfig({ defaultModel: 'provider/fast', models: { 'provider/fast': 'fast and cheap', 'main-model': 'hard tasks' } }), stubCallerProfile({ modelAlias: 'main-model', thinkingLevel: 'high' })));
+    const tool = new AgentSwarmTool(host.swarmService, makeAgentScopeContext({ agentId: host.callerAgentId, agentScope: '' }), mockSwarmMode(), stubConfig({ models: { 'provider/fast': 'fast and cheap', 'main-model': 'hard tasks' } }), realSubagents(stubSwarmCatalog(), stubConfig({ models: { 'provider/fast': 'fast and cheap', 'main-model': 'hard tasks' } }), stubCallerProfile({ modelAlias: 'main-model', thinkingLevel: 'high' })));
 
     await executeTool(
       tool,
@@ -1245,7 +1244,7 @@ describe('AgentSwarmTool', () => {
 
   it('keeps model in parameters and omits Available models from description whether or not a pool is configured', () => {
     const host = mockSwarmHost();
-    const configured = new AgentSwarmTool(host.swarmService, makeAgentScopeContext({ agentId: host.callerAgentId, agentScope: '' }), mockSwarmMode(), stubConfig({ defaultModel: 'provider/fast', models: { 'provider/fast': 'fast and cheap', 'main-model': 'the main model' } }), realSubagents(stubSwarmCatalog(), stubConfig({ defaultModel: 'provider/fast', models: { 'provider/fast': 'fast and cheap', 'main-model': 'the main model' } }), stubCallerProfile({ modelAlias: 'main-model' })));
+    const configured = new AgentSwarmTool(host.swarmService, makeAgentScopeContext({ agentId: host.callerAgentId, agentScope: '' }), mockSwarmMode(), stubConfig({ models: { 'provider/fast': 'fast and cheap', 'main-model': 'the main model' } }), realSubagents(stubSwarmCatalog(), stubConfig({ models: { 'provider/fast': 'fast and cheap', 'main-model': 'the main model' } }), stubCallerProfile({ modelAlias: 'main-model' })));
 
     expect(configured.description).not.toContain('Available models');
     expect((configured.parameters['properties'] as Record<string, unknown>)['model']).toBeDefined();

@@ -1061,8 +1061,6 @@ export interface SecondaryModelEntryObject {
 export type SecondaryModelEntry = string | SecondaryModelEntryObject;
 
 export interface SecondaryModelConfigPatch {
-  model?: string | null;
-  defaultModel?: string | null;
   models?: Record<string, SecondaryModelEntry | null> | null;
   followMain?: boolean | null;
   providers?: string[] | null;
@@ -1081,8 +1079,6 @@ export interface AppConfig {
   defaultProvider?: string;
   defaultModel?: string;
   secondaryModel?: {
-    model?: string;
-    defaultModel?: string;
     models?: Record<string, SecondaryModelEntry>;
     force?: boolean;
     followMain?: boolean;

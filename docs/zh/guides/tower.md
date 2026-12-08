@@ -124,7 +124,7 @@ Tower 与 Goal、Plan 和 swarm 模式互斥。进入 Tower 会退出 Plan 或 s
 - "让 worker agent-docs 使用 smart/slow。"
 - "让审查 feat/build-gemm 的 reviewer 使用 smart/slow。"
 
-配置模型池时，可选值限 `[secondary_model.models]` 中的别名、`providers` 展开的供应商模型，以及开启 `follow_main` 时的 `inherit`（即 Tower 当前模型）（兼容保留的 `default_model` 若已设置也会并入候选）。未配置模型池时，显式传入任何 `model` 都会被拒绝，包括只存在于 `[models]` 中的别名。`model` 参数始终可用，单条目池也不例外，reviewer 可用它显式选用池中模型。
+配置模型池时，可选值限 `[secondary_model.models]` 中的别名、`providers` 展开的供应商模型，以及开启 `follow_main` 时的 `inherit`（即 Tower 当前模型）。未配置模型池时，显式传入任何 `model` 都会被拒绝，包括只存在于 `[models]` 中的别名。`model` 参数始终可用，单条目池也不例外，reviewer 可用它显式选用池中模型。
 
 如果希望控制 token 开支，可以在 `[secondary_model.models]` 中只配置一个成本较低的模型让 worker 自动使用，或配置多个候选并通过 `rule` 引导按任务选用低成本模型；worker 和 reviewer 都可以在单次派生时显式指定池中别名。
 

@@ -75,10 +75,16 @@ registerConfigSection(SUBAGENT_SECTION, SubagentConfigSchema, {
 });
 
 export const SECONDARY_MODEL_FORCE_REMOVED_MESSAGE =
-  "[secondary_model] 'force' is no longer supported and is ignored: a lone default_model already pins every Agent and AgentSwarm subagent to that model, and a [secondary_model.models] table only offers its own entries. Remove the key; run /update-config to fix it.";
+  "[secondary_model] 'force' is no longer supported and is ignored: a single [secondary_model.models] entry already pins every Agent and AgentSwarm subagent to that model, and a table with several entries only offers those entries. Remove the key; run /update-config to fix it.";
 
 export const SECONDARY_MODEL_DEFAULT_EFFORT_REMOVED_MESSAGE =
   "[secondary_model] 'default_effort' is no longer supported and is ignored: set the thinking effort on each [secondary_model.models] entry instead, for example \"<alias>\" = { effort = \"high\" }; entries without an effort use the bound model's own default. Remove the key; run /update-config to fix it.";
+
+const REMOVED_SECONDARY_MODEL_PIN_KEYS = ['default_model', 'model'] as const;
+
+export function secondaryModelRemovedPinKeyMessage(key: string): string {
+  return `[secondary_model] '${key}' is no longer supported and is ignored, so it no longer selects the subagent model: list the alias under [secondary_model.models] instead, for example "<alias>" = "" (a single entry pins subagents to that model). Remove the key; run /update-config to fix it.`;
+}
 
 const REMOVED_SECONDARY_MODEL_TUNING_KEYS = [
   'max_context_size',
@@ -99,6 +105,9 @@ export function secondaryModelRemovedKeysMessage(keys: readonly string[]): strin
 function collectRemovedSecondaryModelKeys(rawSection: unknown): ConfigDiagnostic[] {
   if (!isPlainObject(rawSection)) return [];
   const messages: string[] = [];
+  for (const key of REMOVED_SECONDARY_MODEL_PIN_KEYS) {
+    if (rawSection[key] !== undefined) messages.push(secondaryModelRemovedPinKeyMessage(key));
+  }
   if (rawSection['force'] !== undefined) messages.push(SECONDARY_MODEL_FORCE_REMOVED_MESSAGE);
   if (rawSection['default_effort'] !== undefined) {
     messages.push(SECONDARY_MODEL_DEFAULT_EFFORT_REMOVED_MESSAGE);
@@ -167,21 +176,11 @@ function normalizedRule(rule: string | undefined): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
-function sectionDefaultModel(section: SecondaryModelConfig): string | undefined {
-  if (section.defaultModel !== undefined) return section.defaultModel;
-  if (section.models !== undefined) return undefined;
-  return section.model;
-}
-
 function expandSectionModels(
   section: SecondaryModelConfig,
   modelCatalog: IProviderCatalogService,
 ): Record<string, NormalizedSubagentModelEntry> {
   const listed = normalizeSecondaryModelEntries(section.models);
-  const defaultModel = sectionDefaultModel(section);
-  if (defaultModel !== undefined && !Object.hasOwn(listed, defaultModel)) {
-    listed[defaultModel] = UNANNOTATED_ENTRY;
-  }
   const providers = new Set(section.providers ?? []);
   const models: Record<string, NormalizedSubagentModelEntry> = {};
   for (const alias of modelCatalog.aliases()) {
@@ -237,18 +236,7 @@ export function subagentModelCandidates(pool: SubagentModelPool): string[] {
   return pool.followMain === true ? [INHERIT_SUBAGENT_MODEL, ...aliases] : aliases;
 }
 
-export const SECONDARY_MODEL_LEGACY_MODEL_STRANDED_MESSAGE =
-  '[secondary_model].model only applies when [secondary_model.models] is not set; set default_model instead';
-
 export const SECONDARY_MODEL_RESERVED_INHERIT_MESSAGE = `Model alias "${INHERIT_SUBAGENT_MODEL}" is reserved for [secondary_model].follow_main and cannot be configured as a pool entry.`;
-
-function assertCoherentSection(section: SecondaryModelConfig | null | undefined): void {
-  if (section?.model !== undefined && sectionDefaultModel(section) === undefined) {
-    throw new Error2(ErrorCodes.CONFIG_INVALID, SECONDARY_MODEL_LEGACY_MODEL_STRANDED_MESSAGE, {
-      details: { section: SECONDARY_MODEL_SECTION, field: 'model' },
-    });
-  }
-}
 
 function usablePoolFromSection(
   section: SecondaryModelConfig | null | undefined,
@@ -277,7 +265,6 @@ export function assertValidSubagentModelConfig(
 ): void {
   const section = config.get<SecondaryModelConfig | null | undefined>(SECONDARY_MODEL_SECTION);
   if (!section) return;
-  assertCoherentSection(section);
   if (section.providers !== undefined && section.providers.length > 0) {
     const knownProviders = new Set(modelCatalog.providerIds());
     for (const alias of modelCatalog.aliases()) {
@@ -296,16 +283,14 @@ export function assertValidSubagentModelConfig(
   }
   const pool = usablePoolFromSection(section, modelCatalog);
   if (pool === undefined) return;
-  const defaultModel = sectionDefaultModel(section);
   const resolved = new Map<string, Model>();
   for (const alias of Object.keys(pool.models)) {
     try {
       resolved.set(alias, modelCatalog.get(alias));
     } catch (error) {
-      const source =
-        !Object.hasOwn(section.models ?? {}, alias) && alias !== defaultModel
-          ? '[secondary_model].providers'
-          : '[secondary_model.models]';
+      const source = Object.hasOwn(section.models ?? {}, alias)
+        ? '[secondary_model.models]'
+        : '[secondary_model].providers';
       throw new Error2(
         ErrorCodes.CONFIG_INVALID,
         `${source} entry "${alias}" could not be resolved: ${error instanceof Error ? error.message : String(error)}`,
@@ -374,7 +359,6 @@ export function resolveSubagentBinding(
   requested?: string,
 ): SubagentBinding {
   const section = config.get<SecondaryModelConfig | null | undefined>(SECONDARY_MODEL_SECTION);
-  assertCoherentSection(section);
   const pool = usablePoolFromSection(section, modelCatalog);
   const inherited: SubagentBinding = {
     model: own.modelAlias,

@@ -323,7 +323,6 @@ describe('SessionSubagentService planSpawn and spawn', () => {
     const svc = service(
       {
         [SECONDARY_MODEL_SECTION]: {
-          defaultModel: 'provider/bad',
           models: { 'provider/bad': 'broken' },
         },
       },
@@ -385,7 +384,6 @@ describe('SessionSubagentService planSpawn and spawn', () => {
     });
     const entryEffort = service({
       [SECONDARY_MODEL_SECTION]: {
-        defaultModel: 'provider/fast',
         models: { 'provider/fast': { description: 'fast', effort: 'max' } },
       },
     });
@@ -436,7 +434,6 @@ describe('SessionSubagentService planSpawn and spawn', () => {
     const svc = service(
       {
         [SECONDARY_MODEL_SECTION]: {
-          defaultModel: 'provider/fast',
           models: { 'provider/fast': 'fast model' },
         },
       },
@@ -464,7 +461,6 @@ describe('SessionSubagentService planSpawn and spawn', () => {
     const svc = service(
       {
         [SECONDARY_MODEL_SECTION]: {
-          defaultModel: 'provider/fast',
           models: { 'provider/fast': 'fast model' },
         },
         thinking: { enabled: false },
@@ -530,7 +526,7 @@ describe('SessionSubagentService planSpawn and spawn', () => {
       },
     });
     const svc = service({
-      [SECONDARY_MODEL_SECTION]: { defaultModel: 'provider/reasoner' },
+      [SECONDARY_MODEL_SECTION]: { models: { 'provider/reasoner': '' } },
       thinking: { enabled: false, effort: 'low' },
     });
 
@@ -556,7 +552,6 @@ describe('SessionSubagentService planSpawn and spawn', () => {
     const svc = service(
       {
         [SECONDARY_MODEL_SECTION]: {
-          defaultModel: 'provider/fast',
           models: { 'provider/fast': 'fast model' },
         },
         thinking: { effort: 'low' },
@@ -585,7 +580,7 @@ describe('SessionSubagentService planSpawn and spawn', () => {
     const svc = service(
       {
         [SECONDARY_MODEL_SECTION]: {
-          defaultModel: 'provider/fast',
+          models: { 'provider/fast': '' },
           defaultEffort: 'max',
         },
       },

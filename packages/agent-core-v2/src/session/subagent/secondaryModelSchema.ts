@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { isPlainObject } from '#/app/config/configPure';
-import { cloneRecord, setDefined } from '#/app/config/toml';
+import { cloneRecord } from '#/app/config/toml';
 
 export const SecondaryModelEntryObjectSchema = z.object({
   description: z.string().optional(),
@@ -18,9 +18,7 @@ export const SecondaryModelEntrySchema = z.union([
 export type SecondaryModelEntry = z.infer<typeof SecondaryModelEntrySchema>;
 
 export const SecondaryModelConfigSchema = z.object({
-  defaultModel: z.string().min(1).optional(),
   models: z.record(z.string(), SecondaryModelEntrySchema).optional(),
-  model: z.string().min(1).optional(),
   followMain: z.boolean().optional(),
   providers: z.array(z.string().min(1)).optional(),
   rule: z.string().optional(),
@@ -29,9 +27,7 @@ export const SecondaryModelConfigSchema = z.object({
 export type SecondaryModelConfig = z.infer<typeof SecondaryModelConfigSchema>;
 
 export const SecondaryModelConfigPatchSchema = z.object({
-  defaultModel: z.string().min(1).nullable().optional(),
   models: z.record(z.string(), SecondaryModelEntrySchema.nullable()).nullable().optional(),
-  model: z.string().min(1).nullable().optional(),
   followMain: z.boolean().nullable().optional(),
   providers: z.array(z.string().min(1)).nullable().optional(),
   rule: z.string().nullable().optional(),
@@ -91,8 +87,6 @@ export function mergeSecondaryModelPatch(
 }
 
 const KNOWN_SECONDARY_MODEL_TOML_KEYS = [
-  'default_model',
-  'model',
   'follow_main',
   'providers',
   'rule',
@@ -106,8 +100,6 @@ export function secondaryModelToToml(value: unknown, rawSnake: unknown): unknown
   for (const key of KNOWN_SECONDARY_MODEL_TOML_KEYS) {
     delete out[key];
   }
-  setDefined(out, 'default_model', section.defaultModel);
-  setDefined(out, 'model', section.model);
   if (section.followMain === true) out['follow_main'] = true;
   if (section.providers !== undefined && section.providers.length > 0) {
     out['providers'] = [...new Set(section.providers)];

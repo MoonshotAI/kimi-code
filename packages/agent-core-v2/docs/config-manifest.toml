@@ -401,9 +401,7 @@ merge_all_available_skills = true
 # ##########################################################################
 
 [secondary_model]
-# default_model: string
 # models: record<string, string | object>
-# model: string
 # follow_main: boolean
 # providers: string[]
 # rule: string

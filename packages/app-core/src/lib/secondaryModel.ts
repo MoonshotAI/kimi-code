@@ -34,10 +34,6 @@ export function readSecondaryModelSelection(
   const listed: SecondaryModelSelectionItem[] = Object.entries(config.models ?? {}).map(
     ([alias, raw]) => ({ alias, ...readSecondaryModelEntry(raw) }),
   );
-  const lone = config.defaultModel ?? (config.models === undefined ? config.model : undefined);
-  if (lone !== undefined && !listed.some((item) => item.alias === lone)) {
-    listed.push({ alias: lone, description: '', effort: '' });
-  }
   const items = arrangeProviderModels(listed, groups, allProviders);
   return {
     followMain: (items.length === 0 && allProviders.length === 0) || config.followMain === true,
@@ -137,8 +133,6 @@ export function toSecondaryModelConfigPatch(
 ): SecondaryModelConfigPatch | null {
   if (!next) return null;
   const patch: SecondaryModelConfigPatch = {
-    model: scalarPatch(next.model, current?.model),
-    defaultModel: scalarPatch(next.defaultModel, current?.defaultModel),
     followMain: scalarPatch(next.followMain, current?.followMain),
     providers: scalarPatch(next.providers, current?.providers),
     rule: scalarPatch(next.rule, current?.rule),

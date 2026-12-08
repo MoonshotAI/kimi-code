@@ -291,7 +291,6 @@ describe('TowerSpawnOp', () => {
     expect(tool.description).not.toContain('Available models');
 
     secondaryModel = {
-      defaultModel: 'cheap/fast',
       models: { 'cheap/fast': 'fast and cheap', 'smart/slow': 'careful and thorough' },
     };
 
@@ -299,7 +298,7 @@ describe('TowerSpawnOp', () => {
     expect(properties()['model']?.enum).toBeUndefined();
     expect(tool.description).not.toContain('Available models');
 
-    secondaryModel = { model: 'cheap/fast' };
+    secondaryModel = { models: { 'cheap/fast': '' } };
     expect(properties()['model']?.type).toBe('string');
     expect(properties()['model']?.enum).toBeUndefined();
     expect(tool.description).not.toContain('Available models');
@@ -669,7 +668,6 @@ describe('TowerSpawnOp', () => {
     'binds a %s to an explicitly selected pool alias and reports the actual model',
     async (kind) => {
       secondaryModel = {
-        defaultModel: 'cheap/fast',
         models: {
           'cheap/fast': 'fast and cheap',
           'smart/slow': { description: 'careful and thorough', effort: 'low' },
@@ -718,7 +716,7 @@ describe('TowerSpawnOp', () => {
   );
 
   it('carries the configured secondary model into the registered task info', async () => {
-    secondaryModel = { model: 'cheap/fast' };
+    secondaryModel = { models: { 'cheap/fast': '' } };
 
     const result = await execute(WORKER_ARGS);
 
@@ -728,7 +726,7 @@ describe('TowerSpawnOp', () => {
   });
 
   it('binds the configured secondary model and reports it in the output and activity log', async () => {
-    secondaryModel = { model: 'cheap/fast' };
+    secondaryModel = { models: { 'cheap/fast': '' } };
 
     const result = await execute(WORKER_ARGS);
 
@@ -763,7 +761,7 @@ describe('TowerSpawnOp', () => {
   });
 
   it('falls back to the bound model default_effort when the section declares none', async () => {
-    secondaryModel = { model: 'cheap/fast' };
+    secondaryModel = { models: { 'cheap/fast': '' } };
     modelMeta['cheap/fast'] = {
       spec: {
         provider: 'test',
@@ -783,7 +781,7 @@ describe('TowerSpawnOp', () => {
   });
 
   it('keeps a pool worker on its model default when thinking is disabled globally', async () => {
-    secondaryModel = { model: 'cheap/fast' };
+    secondaryModel = { models: { 'cheap/fast': '' } };
     thinkingEnabled = false;
     modelMeta['cheap/fast'] = {
       spec: {
@@ -814,7 +812,6 @@ describe('TowerSpawnOp', () => {
 
   it('binds reviewers to the tower model when a pool is configured', async () => {
     secondaryModel = {
-      defaultModel: 'cheap/fast',
       models: { 'cheap/fast': 'fast and cheap', 'smart/slow': 'careful and thorough' },
     };
 
@@ -835,7 +832,7 @@ describe('TowerSpawnOp', () => {
   });
 
   it('binds reviewers to the tower model by default with a single-model pool', async () => {
-    secondaryModel = { model: 'cheap/fast' };
+    secondaryModel = { models: { 'cheap/fast': '' } };
 
     const result = await execute({
       name: 'reviewer-a',
@@ -852,7 +849,7 @@ describe('TowerSpawnOp', () => {
   });
 
   it('lets a reviewer keep a single-model pool via an explicit alias', async () => {
-    secondaryModel = { model: 'cheap/fast' };
+    secondaryModel = { models: { 'cheap/fast': '' } };
 
     const result = await execute({
       name: 'reviewer-a',
@@ -885,7 +882,6 @@ describe('TowerSpawnOp', () => {
 
   it('rejects a catalog-resolvable alias outside the secondary pool before any spawn side effect', async () => {
     secondaryModel = {
-      defaultModel: 'cheap/fast',
       models: { 'cheap/fast': 'fast and cheap', 'smart/slow': 'careful and thorough' },
     };
     modelMeta['other/valid'] = { displayName: 'Other valid model' };
@@ -934,7 +930,6 @@ describe('TowerSpawnOp', () => {
 
   it('rejects an alias outside the pool before any spawn side effect', async () => {
     secondaryModel = {
-      defaultModel: 'cheap/fast',
       models: { 'cheap/fast': 'fast and cheap', 'smart/slow': 'careful and thorough' },
     };
 
@@ -950,7 +945,6 @@ describe('TowerSpawnOp', () => {
   it('rejects an explicit model when the caller has no model alias instead of ignoring it', async () => {
     callerModelAlias = undefined;
     secondaryModel = {
-      defaultModel: 'cheap/fast',
       models: { 'cheap/fast': 'fast and cheap', 'smart/slow': 'careful and thorough' },
     };
 

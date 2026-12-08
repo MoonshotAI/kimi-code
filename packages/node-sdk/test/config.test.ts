@@ -362,7 +362,7 @@ base_url = "https://api.example.test/v1"
     await writeFile(filePath, seed, 'utf-8');
     const config = parseConfigString(seed);
     const models = { 'acme/a': 'first', 'acme/b': { effort: 'low' }, 'acme/c': 'third' };
-    config.secondaryModel = { defaultModel: 'acme/a', models };
+    config.secondaryModel = { models };
 
     await writeConfigFile(filePath, config);
 

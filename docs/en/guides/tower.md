@@ -124,7 +124,7 @@ You can explicitly choose the model for an individual new spawn in a normal mess
 - "Spawn the worker agent-docs with smart/slow."
 - "Use smart/slow for the reviewer of feat/build-gemm."
 
-When a pool is configured, the allowed choices are aliases from `[secondary_model.models]`, models expanded from `providers`, and `inherit` (Tower's current model) when `follow_main` is set (plus legacy `default_model` if present). Without a pool, any explicit `model` is rejected, including aliases that exist only in `[models]`. The `model` parameter is always present, even for single-entry pools, so a reviewer can explicitly use the pool model.
+When a pool is configured, the allowed choices are aliases from `[secondary_model.models]`, models expanded from `providers`, and `inherit` (Tower's current model) when `follow_main` is set. Without a pool, any explicit `model` is rejected, including aliases that exist only in `[models]`. The `model` parameter is always present, even for single-entry pools, so a reviewer can explicitly use the pool model.
 
 To control token costs, list a single cheaper model in `[secondary_model.models]` so workers use it automatically, or configure multiple candidates with a `rule` guiding when to use cheaper models; either workers or reviewers can still target a specific pool alias for a single spawn.
 

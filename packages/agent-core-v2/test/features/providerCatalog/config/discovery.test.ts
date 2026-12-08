@@ -631,7 +631,6 @@ describe('refreshProviderModels write behavior', () => {
         'my-kimi/kimi-k2': { provider: 'my-kimi', model: 'kimi-k2', maxContextSize: 262144 },
       },
       secondaryModel: {
-        defaultModel: 'my-kimi/kimi-k2',
         models: { 'my-kimi/kimi-k2': 'fast and cheap' },
       },
     });
@@ -642,7 +641,6 @@ describe('refreshProviderModels write behavior', () => {
         { provider_id: 'my-kimi', provider_name: 'my-kimi', added: 1, removed: 1 },
       ]);
       expect(config.get('secondaryModel')).toEqual({
-        defaultModel: 'my-kimi/kimi-k2',
         models: { 'my-kimi/kimi-k2': 'fast and cheap' },
       });
     } finally {
@@ -650,7 +648,7 @@ describe('refreshProviderModels write behavior', () => {
     }
   });
 
-  it('leaves the whole pool untouched even when a refresh drops a non-default entry', async () => {
+  it('leaves the whole pool untouched even when a refresh drops one of several entries', async () => {
     const baseUrl = 'https://api.managed.example.test/coding/v1';
     vi.stubEnv('KIMI_CODE_BASE_URL', baseUrl);
     const fetchMock = vi.fn(
@@ -674,7 +672,6 @@ describe('refreshProviderModels write behavior', () => {
         'my-kimi/kimi-k2': { provider: 'my-kimi', model: 'kimi-k2', maxContextSize: 262144 },
       },
       secondaryModel: {
-        defaultModel: 's1',
         models: { s1: 'static fallback', 'my-kimi/kimi-k2': 'managed' },
       },
     });
@@ -685,7 +682,6 @@ describe('refreshProviderModels write behavior', () => {
         { provider_id: 'my-kimi', provider_name: 'my-kimi', added: 1, removed: 1 },
       ]);
       expect(config.get('secondaryModel')).toEqual({
-        defaultModel: 's1',
         models: { s1: 'static fallback', 'my-kimi/kimi-k2': 'managed' },
       });
     } finally {

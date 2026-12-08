@@ -455,8 +455,8 @@ type = "openai"
 base_url = "${managedBaseUrl}"
 api_key = "test-model-key"
 
-[secondary_model]
-default_model = "alternate"
+[secondary_model.models]
+alternate = ""
 `);
     const oauth: IOAuthService = {
       _serviceBrand: undefined,

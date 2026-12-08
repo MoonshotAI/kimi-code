@@ -165,15 +165,15 @@ describe('server-v2 /api/v1/config', () => {
     await boot();
     const cfg = await patchConfig({
       secondary_model: {
-        default_model: 'provider/fast',
+        follow_main: true,
         models: { 'provider/fast': 'fast and cheap' },
       },
     });
-    expect(cfg.secondary_model).toMatchObject({ defaultModel: 'provider/fast' });
+    expect(cfg.secondary_model).toMatchObject({ followMain: true });
 
     const after = await getConfig();
     expect(after.secondary_model).toMatchObject({
-      defaultModel: 'provider/fast',
+      followMain: true,
       models: { 'provider/fast': 'fast and cheap' },
     });
   });
@@ -181,12 +181,11 @@ describe('server-v2 /api/v1/config', () => {
   it('POST { secondary_model } preserves pool alias keys containing underscores', async () => {
     await boot();
     await patchConfig({
-      secondary_model: { default_model: 'provider/fast_model', models: { 'provider/fast_model': '' } },
+      secondary_model: { models: { 'provider/fast_model': '' } },
     });
 
     const after = await getConfig();
     expect(after.secondary_model).toMatchObject({
-      defaultModel: 'provider/fast_model',
       models: { 'provider/fast_model': '' },
     });
     expect(
@@ -220,7 +219,7 @@ describe('server-v2 /api/v1/config', () => {
     expect(after.default_model).toBe('provider/main');
   });
 
-  it('POST { secondary_model } maps snake_case patches, preserves provider ids, drops default_effort, and deletes null keys', async () => {
+  it('POST { secondary_model } maps snake_case patches, preserves provider ids, drops the removed default_model and default_effort keys, and deletes null keys', async () => {
     await boot();
     await patchConfig({
       secondary_model: {
@@ -236,7 +235,6 @@ describe('server-v2 /api/v1/config', () => {
     });
     await (server as RunningServer).core.accessor.get(IConfigService).reload();
     expect((await getConfig()).secondary_model).toEqual({
-      defaultModel: 'provider/fast_model',
       followMain: true,
       providers: ['managed:kimi-code', 'my_provider'],
       models: {
@@ -247,7 +245,6 @@ describe('server-v2 /api/v1/config', () => {
 
     await patchConfig({
       secondary_model: {
-        default_model: null,
         follow_main: null,
         providers: null,
         models: { 'provider/smart_model': null },

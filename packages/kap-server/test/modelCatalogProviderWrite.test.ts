@@ -58,16 +58,18 @@ const DANGLING_DEFAULT_TOML = [
 
 const POOL_TOML = [
   DEFAULTED_TOML,
-  '[secondary_model]',
-  'default_model = "k2"',
-  '',
   '[secondary_model.models]',
   'k2 = "fast"',
   'gpt4o = "smart"',
   '',
 ].join('\n');
 
-const POOL_DANGLING_DEFAULT_TOML = POOL_TOML.replace('default_model = "k2"', 'default_model = "gpt4o"');
+const POOL_ONLY_DANGLING_TOML = [
+  DEFAULTED_TOML,
+  '[secondary_model.models]',
+  'gpt4o = "smart"',
+  '',
+].join('\n');
 
 const MANAGED_TOML = [
   '[providers."managed:kimi-code"]',
@@ -453,20 +455,18 @@ describe('server-v2 /api/v1 provider write endpoints', () => {
 
     const onDisk = await readConfigToml();
     expect(onDisk['secondary_model']).toEqual({
-      default_model: 'k2',
       models: { k2: 'fast', gpt4o: 'smart' },
     });
   });
 
-  it('keeps the secondary_model section even when its default dangles after deletion', async () => {
-    await boot(POOL_DANGLING_DEFAULT_TOML);
+  it('keeps the secondary_model section even when its only entry dangles after deletion', async () => {
+    await boot(POOL_ONLY_DANGLING_TOML);
     const { status } = await deleteJson<unknown>('/api/v1/providers/openai');
     expect(status).toBe(204);
 
     const onDisk = await readConfigToml();
     expect(onDisk['secondary_model']).toEqual({
-      default_model: 'gpt4o',
-      models: { k2: 'fast', gpt4o: 'smart' },
+      models: { gpt4o: 'smart' },
     });
   });
 
@@ -997,7 +997,6 @@ describe('server-v2 /api/v1 provider write endpoints', () => {
 
     const onDisk = await readConfigToml();
     expect(onDisk['secondary_model']).toEqual({
-      default_model: 'k2',
       models: { k2: 'fast', gpt4o: 'smart' },
     });
   });
@@ -1009,20 +1008,18 @@ describe('server-v2 /api/v1 provider write endpoints', () => {
 
     const onDisk = await readConfigToml();
     expect(onDisk['secondary_model']).toEqual({
-      default_model: 'k2',
       models: { k2: 'fast', gpt4o: 'smart' },
     });
   });
 
-  it('keeps the secondary_model section even when a provider edit orphans its default', async () => {
-    await boot(POOL_DANGLING_DEFAULT_TOML);
+  it('keeps the secondary_model section even when a provider edit orphans its only entry', async () => {
+    await boot(POOL_ONLY_DANGLING_TOML);
     const { status } = await putJson<unknown>('/api/v1/providers/openai', REPLACE_BODY);
     expect(status).toBe(200);
 
     const onDisk = await readConfigToml();
     expect(onDisk['secondary_model']).toEqual({
-      default_model: 'gpt4o',
-      models: { k2: 'fast', gpt4o: 'smart' },
+      models: { gpt4o: 'smart' },
     });
   });
 
