@@ -258,6 +258,7 @@ export class ProjectInstanceManager implements IProjectInstanceManager {
         appState: this.appState,
         bootstrap: this.bootstrap,
         config: this.config,
+        events: this.event,
         git: this.git,
         identity: this.identity,
         log: this.log,

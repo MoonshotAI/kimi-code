@@ -831,6 +831,7 @@ export type AppEvent =
   | { type: 'interactionsReset'; sessionId: string }
   | { type: 'configChanged'; changedFields: string[]; config: AppConfig; warnings?: readonly { domain?: string; message: string }[] }
   | { type: 'pluginsChanged' }
+  | { type: 'skillsChanged' }
   | { type: 'capabilityChanged'; capabilityId: string; install: AppCapabilityInstallProgress }
   | { type: 'hostsChanged'; hosts: AppHost[] }
   | { type: 'uiPreferencesChanged'; revision: number; changed: Record<string, unknown> }

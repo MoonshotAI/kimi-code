@@ -1334,11 +1334,14 @@ describe('SessionEventBroadcaster', () => {
       expect(globalView.envelopes[0]).toMatchObject({ type: 'invalidated', kind: 'plugins' });
     });
 
-    it('fans out event.plugin.changed and event.capability.changed to global targets', async () => {
+    it('fans out event.plugin.changed, event.skills.changed and event.capability.changed to global targets', async () => {
       const globalView = collectingTarget();
       bc.addGlobalTarget(globalView.target);
 
       eventBus.emit({ type: 'event.plugin.changed', payload: {} });
+      await vi.waitFor(() => expect(globalView.envelopes).toHaveLength(1));
+      eventBus.emit({ type: 'event.skills.changed', payload: {} });
+      await vi.waitFor(() => expect(globalView.envelopes).toHaveLength(2));
       eventBus.emit({
         type: 'event.capability.changed',
         payload: {
@@ -1347,12 +1350,16 @@ describe('SessionEventBroadcaster', () => {
         },
       });
 
-      await vi.waitFor(() => expect(globalView.envelopes).toHaveLength(2));
+      await vi.waitFor(() => expect(globalView.envelopes).toHaveLength(3));
       expect(globalView.envelopes[0]).toMatchObject({
         type: 'invalidated',
         kind: 'plugins',
       });
       expect(globalView.envelopes[1]).toMatchObject({
+        type: 'invalidated',
+        kind: 'skills',
+      });
+      expect(globalView.envelopes[2]).toMatchObject({
         type: 'event.capability.changed',
         capability_id: 'kimi-webbridge',
         install: { running: true, step: 'download', percent: 42 },

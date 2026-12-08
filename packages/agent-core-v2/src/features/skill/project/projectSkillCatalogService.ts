@@ -3,7 +3,9 @@ import { Emitter, type Event } from '#/_base/event';
 import type { ILogService } from '#/_base/log/log';
 import { defineState } from '#/state/state';
 import { IConfigService } from '#/app/config/config';
+import { IEventService } from '#/app/event/event';
 import { IBuiltinSkillSource } from '#/features/skill/catalog/builtinSkillSource';
+import { SkillsChanged } from '#/features/skill/skillEvents';
 import {
   SKILLS_SECTION,
   type SkillsConfig,
@@ -32,6 +34,8 @@ export const projectSkillCatalogMergedKey = defineState<InMemorySkillCatalog>(
   () => new InMemorySkillCatalog(),
 );
 
+const SKILLS_CHANGED_FLUSH_DELAY_MS = 10;
+
 export class ProjectSkillCatalogService extends Disposable implements IProjectSkillCatalog {
   declare readonly _serviceBrand: undefined;
 
@@ -40,6 +44,9 @@ export class ProjectSkillCatalogService extends Disposable implements IProjectSk
   private readonly changedSources: ISkillSource[] = [];
   private disablePolicy = new SkillDisablePolicy(undefined);
   private policyRefreshTail: Promise<void> = Promise.resolve();
+  private skillsChangedTimer: ReturnType<typeof setTimeout> | undefined;
+  private initialLoadCompleted = false;
+  private disposed = false;
   readonly ready: Promise<void>;
   private readonly onDidChangeEmitter = this._register(new Emitter<string>());
   readonly onDidChange: Event<string> = this.onDidChangeEmitter.event;
@@ -54,10 +61,18 @@ export class ProjectSkillCatalogService extends Disposable implements IProjectSk
     @IProjectStateService private readonly states: IProjectStateService,
     @IConfigService private readonly config: IConfigService,
     @IHostFileSystem private readonly hostFs: IHostFileSystem,
+    @IEventService private readonly events: IEventService,
     private readonly log?: ILogService,
     managedPlugin?: ISkillSource,
   ) {
     super();
+    this._register({
+      dispose: () => {
+        this.disposed = true;
+        if (this.skillsChangedTimer !== undefined) clearTimeout(this.skillsChangedTimer);
+      },
+    });
+    this._register(this.onDidChange(() => this.scheduleSkillsChangedBroadcast()));
     this.states.contributeState(projectSkillCatalogContributionsKey);
     this.states.contributeState(projectSkillCatalogMergedKey);
     this._register(
@@ -136,6 +151,17 @@ export class ProjectSkillCatalogService extends Disposable implements IProjectSk
     }
     await this.refreshDisablePolicy();
     this.remerge();
+    this.initialLoadCompleted = true;
+  }
+
+  private scheduleSkillsChangedBroadcast(): void {
+    if (!this.initialLoadCompleted || this.disposed) return;
+    if (this.skillsChangedTimer !== undefined) clearTimeout(this.skillsChangedTimer);
+    this.skillsChangedTimer = setTimeout(() => {
+      this.skillsChangedTimer = undefined;
+      if (this.disposed) return;
+      this.events.publish(new SkillsChanged({ payload: {} }));
+    }, SKILLS_CHANGED_FLUSH_DELAY_MS);
   }
 
   private queuePolicyRefresh(): void {

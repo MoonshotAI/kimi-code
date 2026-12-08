@@ -3345,6 +3345,12 @@
             },
             {
               "properties": {
+                "changedFields": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
                 "config": {
                   "additionalProperties": {},
                   "properties": {
@@ -3532,7 +3538,8 @@
                 "kind": {
                   "enum": [
                     "models",
-                    "plugins"
+                    "plugins",
+                    "skills"
                   ],
                   "type": "string"
                 },

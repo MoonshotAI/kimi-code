@@ -284,6 +284,7 @@ export type { SkillSource } from '#/features/skill/catalog/types';
 export * from '#/features/skill/tools/skill';
 export * from '#/features/skill/skill';
 export * from '#/features/skill/skillService';
+export * from '#/features/skill/skillEvents';
 import '#/features/skill/skillFeature';
 export * from '#/features/skill/catalog/types';
 export * from '#/features/skill/catalog/configSection';

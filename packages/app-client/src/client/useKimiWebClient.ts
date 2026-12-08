@@ -1274,6 +1274,20 @@ function sessionBelongsToRoots(session: AppSession, workspace: AppWorkspace): bo
   );
 }
 
+const SKILL_CONFIG_DOMAINS = new Set([
+  'skills',
+  'extraSkillDirs',
+  'builtinProductSkills',
+  'mergeAllAvailableSkills',
+]);
+
+function invalidateAndRefreshAllSkills(): void {
+  refreshedSkillRootsByWorkspace.clear();
+  for (const workspace of workspacesStore().workspaces) {
+    refreshSkillsForRoots(workspace);
+  }
+}
+
 function refreshSkillsForRoots(workspace: AppWorkspace, previousWorkspace?: AppWorkspace): void {
   const rootsKey = skillRootsKey(workspace);
   const previousState = refreshedSkillRootsByWorkspace.get(workspace.id);
@@ -1437,6 +1451,20 @@ function createOnEventHandler(): KimiEventHandlers['onEvent'] {
         refreshSkillsForRoots(appEvent.workspace, previous);
       }
       return;
+    }
+    if (appEvent.type === 'skillsChanged') {
+      invalidateAndRefreshAllSkills();
+      return;
+    }
+    if (appEvent.type === 'pluginsChanged') {
+      invalidateAndRefreshAllSkills();
+    }
+    if (
+      appEvent.type === 'configChanged' &&
+      (appEvent.changedFields.some((field) => SKILL_CONFIG_DOMAINS.has(field)) ||
+        appEvent.warnings?.some((warning) => warning.domain !== undefined && SKILL_CONFIG_DOMAINS.has(warning.domain)))
+    ) {
+      invalidateAndRefreshAllSkills();
     }
     if (
       (appEvent.type === 'pluginsChanged' || appEvent.type === 'capabilityChanged') &&

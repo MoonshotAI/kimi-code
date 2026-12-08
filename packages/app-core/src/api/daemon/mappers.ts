@@ -902,14 +902,20 @@ export function toAppEvent(wire: WireEvent): AppEvent {
     case 'config':
       return {
         type: 'configChanged',
-        changedFields: [],
+        changedFields: 'changedFields' in wire && wire.changedFields !== undefined ? [...wire.changedFields] : [],
         config: toAppConfig(w.config),
         warnings: w.warnings,
       };
 
     case 'invalidated':
-      if (w.kind === 'plugins') return { type: 'pluginsChanged' };
-      return { type: 'modelCatalogChanged', changed: [], unchanged: [], failed: [] };
+      switch (w.kind) {
+        case 'plugins':
+          return { type: 'pluginsChanged' };
+        case 'skills':
+          return { type: 'skillsChanged' };
+        default:
+          return { type: 'modelCatalogChanged', changed: [], unchanged: [], failed: [] };
+      }
 
     case 'event.capability.changed':
       return {

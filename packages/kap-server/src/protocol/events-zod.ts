@@ -32,13 +32,14 @@ export const configWarningSchema = z.object({
 export const configGlobalEventSchema = z.object({
   type: z.literal('config'),
   config: configResponseSchema,
+  changedFields: z.array(z.string()).optional(),
   warnings: z.array(configWarningSchema).optional(),
   ...eventCreatedAt,
 });
 
 export const invalidatedGlobalEventSchema = z.object({
   type: z.literal('invalidated'),
-  kind: z.enum(['models', 'plugins']),
+  kind: z.enum(['models', 'plugins', 'skills']),
   ...eventCreatedAt,
 });
 

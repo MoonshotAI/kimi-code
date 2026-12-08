@@ -4532,6 +4532,8 @@ ws server message response.task: object optional
 ws server message response.type: const "response"
 ws server message response: object
 ws server message session_event: oneOf
+ws server message session_event<config>.changedFields: array optional
+ws server message session_event<config>.changedFields[]: string
 ws server message session_event<config>.config.auto_session_title: boolean optional
 ws server message session_event<config>.config.background: any optional
 ws server message session_event<config>.config.default_model: string optional
@@ -4610,7 +4612,7 @@ ws server message session_event<event.host.changed>.hosts[]: object
 ws server message session_event<event.host.changed>.type: const "event.host.changed"
 ws server message session_event<event.host.changed>: object
 ws server message session_event<invalidated>.event_created_at: string
-ws server message session_event<invalidated>.kind: enum "models"|"plugins"
+ws server message session_event<invalidated>.kind: enum "models"|"plugins"|"skills"
 ws server message session_event<invalidated>.type: const "invalidated"
 ws server message session_event<invalidated>: object
 ws server message session_event<session>.change: enum "archived"|"created"|"deleted"|"restored"|"updated"

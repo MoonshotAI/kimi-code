@@ -35,12 +35,13 @@ export interface ConfigWarningItem {
 export interface ConfigGlobalEvent {
   readonly type: 'config';
   readonly config: ConfigResponse;
+  readonly changedFields?: readonly string[];
   readonly warnings?: readonly ConfigWarningItem[];
 }
 
 export interface InvalidatedGlobalEvent {
   readonly type: 'invalidated';
-  readonly kind: 'models' | 'plugins';
+  readonly kind: 'models' | 'plugins' | 'skills';
 }
 
 export interface ModelCatalogRefreshChange {
