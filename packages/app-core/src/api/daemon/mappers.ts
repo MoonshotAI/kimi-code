@@ -902,7 +902,7 @@ export function toAppEvent(wire: WireEvent): AppEvent {
     case 'config':
       return {
         type: 'configChanged',
-        changedFields: 'changedFields' in wire && wire.changedFields !== undefined ? [...wire.changedFields] : [],
+        changedFields: [],
         config: toAppConfig(w.config),
         warnings: w.warnings,
       };

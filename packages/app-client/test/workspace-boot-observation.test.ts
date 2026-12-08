@@ -141,14 +141,9 @@ it('restarts same-session and same-workspace observations after boot', async () 
   });
 });
 
-it.each([
-  { type: 'skillsChanged' },
-  { type: 'pluginsChanged' },
-  { type: 'configChanged', changedFields: ['skills'], config: {}, warnings: [] },
-] as const)(
-  'refreshes active skills and invalidates cached workspaces when $type arrives',
-  async (appEvent) => {
-    vi.resetModules();
+it('refreshes active skills and invalidates cached workspaces when skillsChanged arrives', async () => {
+  const appEvent = { type: 'skillsChanged' } as const;
+  vi.resetModules();
     const { setKimiClientDeps, resetKimiClientDeps } = await import('../src/client/deps');
     const { initClientApi, resetClientApi } = await import('../src/client/api');
     const { sessionsStore } = await import('../src/stores/sessions');
@@ -234,9 +229,8 @@ it.each([
     });
     expect(api.listSkills).toHaveBeenCalledTimes(sessionCallsBefore + 1);
     expect(api.listSkillsForWorkspace).toHaveBeenCalledTimes(workspaceCallsBefore + 1);
-    expect(modelsStore().skillsFetchedByWorkspace.ws2).toBeUndefined();
-  },
-);
+  expect(modelsStore().skillsFetchedByWorkspace.ws2).toBeUndefined();
+});
 
 it('loads workspace skills only for a current trusted workspace', async () => {
   vi.resetModules();

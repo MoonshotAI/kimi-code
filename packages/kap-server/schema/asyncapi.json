@@ -3345,12 +3345,6 @@
             },
             {
               "properties": {
-                "changedFields": {
-                  "items": {
-                    "type": "string"
-                  },
-                  "type": "array"
-                },
                 "config": {
                   "additionalProperties": {},
                   "properties": {

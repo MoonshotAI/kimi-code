@@ -809,7 +809,6 @@ export class SessionEventBroadcaster {
       this.enqueueGlobal(event.type, () => ({
         type: 'config',
         config: payload.config,
-        changedFields: payload.changedFields,
       }));
       return;
     }

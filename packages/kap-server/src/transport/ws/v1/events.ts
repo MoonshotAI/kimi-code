@@ -35,7 +35,6 @@ export interface ConfigWarningItem {
 export interface ConfigGlobalEvent {
   readonly type: 'config';
   readonly config: ConfigResponse;
-  readonly changedFields?: readonly string[];
   readonly warnings?: readonly ConfigWarningItem[];
 }
 

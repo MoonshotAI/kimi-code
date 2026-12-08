@@ -2,4 +2,4 @@
 'kimi-code-app': patch
 ---
 
-Refresh the / skill menu immediately when skills, skill configuration, or plugins change.
+Refresh the / skill menu immediately when workspace skills change.
