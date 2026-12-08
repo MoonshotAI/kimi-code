@@ -195,9 +195,6 @@ importers:
       '@moonshot-ai/vite-preset':
         specifier: workspace:*
         version: link:../../packages/vite-preset
-      '@playwright/test':
-        specifier: 1.63.0
-        version: 1.63.0
       '@rive-app/canvas':
         specifier: 2.38.5
         version: 2.38.5
