@@ -63,6 +63,8 @@ const COLD_CRON_EVENT_CLASSES: Readonly<Record<string, Event2Class>> = {
   forked: Forked,
 };
 
+const textEncoder = new TextEncoder();
+
 export type DeleteSessionCronTaskOutcome = 'deleted' | 'job_not_found';
 
 function mainCronWireScopeOf(
@@ -279,8 +281,12 @@ export async function deleteSessionCronTask(
           truncation === undefined &&
           (await hasTrailingNewline(storage, scope))
         ) {
-          appendLog.append(scope, AGENT_WIRE_RECORD_KEY, deletion);
-          await appendLog.flushLog(scope, AGENT_WIRE_RECORD_KEY);
+          await storage.append(
+            scope,
+            AGENT_WIRE_RECORD_KEY,
+            textEncoder.encode(`${JSON.stringify(deletion)}\n`),
+            { durable: true },
+          );
         } else {
           const newerWireVersion = isWireMetadataRecord(first) && isNewerWireVersion(first.protocol_version);
           const records: WireRecord[] = first.type === 'metadata' ? [] : [createWireMetadataRecord()];

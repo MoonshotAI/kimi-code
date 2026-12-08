@@ -26,6 +26,7 @@ import {
   type TelemetryProperties,
   getLiveSessionById,
   resumeSessionById,
+  sessionOccupiedError,
 } from '@moonshot-ai/agent-core-v2';
 import { ContextAppendMessage } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextEvents';
 import { TurnEnded, TurnPrompt } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
@@ -632,6 +633,71 @@ describe('session cron routes', () => {
     const resumed = await resumeSessionById(r.core.accessor, sessionId);
     const resumedMain = resumed!.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
     expect(resumedMain.accessor.get(IAgentCronService).list().map((task) => task.id)).toEqual([recurring.id]);
+  });
+
+  it('does not leave a failed cold append queued to flush after the session lock is released', async () => {
+    const r = server as RunningServer;
+    const { sessionId, recurring, oneShot } = await createSessionWithLiveTasks();
+    const summary = await r.core.accessor.get(ISessionIndex).get(sessionId);
+    const manager = r.core.accessor.get(ISessionManager);
+    await manager.close(sessionId);
+
+    const wirePath = join(home, 'sessions', summary!.workspaceId, sessionId, 'agents', MAIN_AGENT_ID, 'wire.jsonl');
+    const before = await readFile(wirePath, 'utf8');
+    const telemetry = captureCronDeletedTelemetry();
+
+    const storage = r.core.accessor.get(IFileSystemStorageService);
+    const locks = r.core.accessor.get(ISessionLockService);
+    const appendLog = r.core.accessor.get(IAppendLogStore);
+    const originalAppend = storage.append.bind(storage);
+    let failWireAppend = true;
+    const appendSpy = vi.spyOn(storage, 'append').mockImplementation(async (scope, key, data, options) => {
+      if (failWireAppend && key === AGENT_WIRE_RECORD_KEY) {
+        throw new StorageError(StorageErrors.codes.STORAGE_IO_FAILED, 'simulated cold append io failure');
+      }
+      await originalAppend(scope, key, data, options);
+    });
+
+    const failed = await inject({ method: 'DELETE', url: `/api/v1/sessions/${sessionId}/cron/${oneShot.id}` });
+    expect((failed.json() as Envelope).code).toBe(ErrorCode.PERSISTENCE_FAILURE);
+    expect(telemetry).toEqual([]);
+    expect(locks.held(sessionId)).toBe(false);
+    expect(await readFile(wirePath, 'utf8')).toBe(before);
+
+    failWireAppend = false;
+    appendSpy.mockClear();
+
+    const originalLease = locks.lease.bind(locks);
+    let occupiedByPeer = true;
+    vi.spyOn(locks, 'lease').mockImplementation((sid) => {
+      if (occupiedByPeer && sid === sessionId) throw sessionOccupiedError(sessionId);
+      return originalLease(sid);
+    });
+
+    const stillListed = await listJobs(sessionId);
+    expect(stillListed.jobs.map((job) => job.id)).toEqual([recurring.id, oneShot.id]);
+    await appendLog.flush();
+    expect(appendSpy).not.toHaveBeenCalled();
+    expect(await readFile(wirePath, 'utf8')).toBe(before);
+
+    const occupied = await inject({ method: 'DELETE', url: `/api/v1/sessions/${sessionId}/cron/${oneShot.id}` });
+    expect((occupied.json() as Envelope).code).toBe(ErrorCode.SESSION_OCCUPIED);
+    expect(appendSpy).not.toHaveBeenCalled();
+    expect(await readFile(wirePath, 'utf8')).toBe(before);
+
+    occupiedByPeer = false;
+    const retried = await inject({ method: 'DELETE', url: `/api/v1/sessions/${sessionId}/cron/${oneShot.id}` });
+    expect((retried.json() as Envelope)).toMatchObject({ code: 0, data: { deleted: true } });
+    expect(telemetry).toEqual([{ sessionId, task_id: oneShot.id }]);
+    expect((await listJobs(sessionId)).jobs.map((job) => job.id)).toEqual([recurring.id]);
+
+    const resumed = await resumeSessionById(r.core.accessor, sessionId);
+    const resumedMain = resumed!.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
+    expect(resumedMain.accessor.get(IAgentCronService).list().map((task) => task.id)).toEqual([recurring.id]);
+
+    const liveDelete = await inject({ method: 'DELETE', url: `/api/v1/sessions/${sessionId}/cron/${recurring.id}` });
+    expect((liveDelete.json() as Envelope)).toMatchObject({ code: 0, data: { deleted: true } });
+    expect(resumedMain.accessor.get(IAgentCronService).list()).toEqual([]);
   });
 
   it('migrates headerless pre-1.5 wire records when prepending metadata on cold delete', async () => {
