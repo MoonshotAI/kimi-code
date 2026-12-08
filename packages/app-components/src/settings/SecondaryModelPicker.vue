@@ -49,13 +49,6 @@ let gestureInMenu = false;
 
 const selectedSet = computed(() => new Set(props.selected));
 const allProviderSet = computed(() => new Set(props.allProviders));
-const emptyProviderSet = computed(() => {
-  const set = new Set<string>();
-  for (const group of props.groups) {
-    if (group.options.length === 0) set.add(group.provider);
-  }
-  return set;
-});
 const optionIds = computed(() => [
   FOLLOW_ID,
   ...props.groups.flatMap((group) => [
@@ -71,12 +64,7 @@ function isSelected(id: string): boolean {
 }
 
 function isDisabled(id: string): boolean {
-  if (id === FOLLOW_ID) return props.followDisabled;
-  if (id.startsWith(PROVIDER_PREFIX)) {
-    const provider = id.slice(PROVIDER_PREFIX.length);
-    return emptyProviderSet.value.has(provider) && !allProviderSet.value.has(provider);
-  }
-  return false;
+  return id === FOLLOW_ID && props.followDisabled;
 }
 
 function isProviderIndeterminate(group: SecondaryModelGroup): boolean {
@@ -335,23 +323,14 @@ onUnmounted(() => {
               class="sm-picker__option sm-picker__option--all"
               :class="{
                 'is-selected': allProviderSet.has(group.provider),
-                'is-active':
-                  !isDisabled(`${PROVIDER_PREFIX}${group.provider}`) &&
-                  activeIndex === optionIds.indexOf(`${PROVIDER_PREFIX}${group.provider}`),
+                'is-active': activeIndex === optionIds.indexOf(`${PROVIDER_PREFIX}${group.provider}`),
               }"
               type="button"
               role="option"
               :aria-selected="allProviderSet.has(group.provider)"
-              :disabled="isDisabled(`${PROVIDER_PREFIX}${group.provider}`)"
               @mousedown.prevent
-              @mouseenter="
-                !isDisabled(`${PROVIDER_PREFIX}${group.provider}`) &&
-                  (activeIndex = optionIds.indexOf(`${PROVIDER_PREFIX}${group.provider}`))
-              "
-              @focus="
-                !isDisabled(`${PROVIDER_PREFIX}${group.provider}`) &&
-                  (activeIndex = optionIds.indexOf(`${PROVIDER_PREFIX}${group.provider}`))
-              "
+              @mouseenter="activeIndex = optionIds.indexOf(`${PROVIDER_PREFIX}${group.provider}`)"
+              @focus="activeIndex = optionIds.indexOf(`${PROVIDER_PREFIX}${group.provider}`)"
               @click="activate(`${PROVIDER_PREFIX}${group.provider}`)"
             >
               <Checkbox

@@ -160,24 +160,10 @@ describe('SecondaryModelPicker multi-select', () => {
     expect(document.querySelector('.sm-picker__menu')).not.toBeNull();
   });
 
-  it('disables an unselected empty provider but lets a selected empty provider be unchecked', async () => {
-    mount({ followMain: false, selected: ['a'], withEmptyProvider: true });
-    await openMenu();
-
-    const emptyAll = option('全部模型', 1);
-    expect(emptyAll.disabled).toBe(true);
-    expect(document.querySelector('.sm-picker__empty')?.textContent).toContain('暂无可用模型');
-    emptyAll.click();
-    await nextTick();
-    expect(providerToggles).toEqual([]);
-
-    await key('End');
-    expect(option('Beta').classList.contains('is-active')).toBe(true);
-
+  it('lets a selected empty provider be unchecked', async () => {
     mount({ followMain: true, selected: [], allProviders: ['empty'], withEmptyProvider: true });
     await openMenu();
     const selectedEmptyAll = option('全部模型', 1);
-    expect(selectedEmptyAll.disabled).toBe(false);
     expect(selectedEmptyAll.getAttribute('aria-selected')).toBe('true');
     selectedEmptyAll.click();
     await nextTick();

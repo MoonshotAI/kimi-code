@@ -212,12 +212,11 @@ async function pickEffort(label: string, effort: string): Promise<void> {
 }
 
 describe('SecondaryModelSettings', () => {
-  it('defaults to following the current session with a locked follow checkbox and no rule card', async () => {
+  it('defaults to following the current session with a locked follow checkbox', async () => {
     mount(undefined);
     expect(trigger().textContent).toContain('跟随当前会话');
     expect(host.textContent).toContain('子智能体使用与当前会话相同的模型');
     expect(host.querySelector('.sm-model-list')).toBeNull();
-    expect(host.querySelector('.sm-rule-card')).toBeNull();
     expect(host.querySelector('.sm-scope-hint')).toBeNull();
 
     await openDropdown();
@@ -282,7 +281,6 @@ describe('SecondaryModelSettings', () => {
     mount({ defaultModel: 'kimi/highspeed' });
     expect(trigger().textContent).toContain('Kimi Highspeed');
     expect(host.textContent).toContain('子智能体固定使用 Kimi Highspeed');
-    expect(host.querySelector('.sm-rule-card')).toBeNull();
 
     mount({
       defaultModel: 'kimi/k2',
@@ -442,7 +440,7 @@ describe('SecondaryModelSettings', () => {
     expect(updates.at(-1)).toEqual({ models: { 'kimi/highspeed': '' } });
   });
 
-  it('supports click-to-edit and Cmd/Ctrl+Enter on the rule editor, saves pending description draft, and preserves unsaved rule draft when dropping to one candidate', async () => {
+  it('supports click-to-edit and Cmd/Ctrl+Enter on the rule editor and saves pending description draft', async () => {
     mount({ followMain: true, models: { 'kimi/highspeed': '' } });
 
     modelRow('Kimi Highspeed').querySelector<HTMLElement>('.sm-second')!.click();
@@ -491,22 +489,6 @@ describe('SecondaryModelSettings', () => {
     await nextTick();
     expect(host.querySelector('textarea.sm-rule-ta')).toBeNull();
     expect(host.querySelector('.sm-rule-saved-text')?.textContent?.trim()).toBe('失焦保存的新规则');
-
-    host.querySelector<HTMLElement>('.sm-rule-saved-text')!.click();
-    await nextTick();
-    const editRuleTa = host.querySelector<HTMLTextAreaElement>('textarea.sm-rule-ta')!;
-    expect(editRuleTa.value).toBe('失焦保存的新规则');
-    editRuleTa.value = '正在编写尚未点保存的新规则';
-    editRuleTa.dispatchEvent(new Event('input', { bubbles: true }));
-
-    modelRow('跟随当前会话').querySelector<HTMLButtonElement>('button[aria-label="移除"]')!.click();
-    await nextTick();
-    expect(updates.at(-1)).toEqual({
-      rule: '正在编写尚未点保存的新规则',
-      models: { 'kimi/highspeed': '适合检索' },
-    });
-    expect(host.querySelector('.sm-rule-card')?.textContent).toContain('正在编写尚未点保存的新规则');
-    expect(maybeButtonWithText('清除')).toBeDefined();
   });
 
   it('saves an open rule or description draft when the settings are closed', async () => {
@@ -537,33 +519,6 @@ describe('SecondaryModelSettings', () => {
     expect(updates.at(-1)).toEqual({
       models: { 'kimi/k2': '关闭前写的描述', 'kimi/highspeed': '' },
     });
-  });
-
-  it('confirms before clearing a retained rule from the muted card when only one candidate remains', async () => {
-    mount({ rule: '旧规则', models: { 'kimi/highspeed': '' } });
-    expect(host.textContent).toContain('仅选择 1 个模型时，无需设置模型选择规则');
-    expect(maybeButtonWithText('编辑')).toBeUndefined();
-
-    buttonWithText('清除').click();
-    await vi.waitFor(() => {
-      expect(useConfirmDialog().current.value).toMatchObject({
-        title: '清除模型选择规则？',
-        confirmLabel: '清除',
-        variant: 'danger',
-      });
-    });
-    useConfirmDialog().settle(false);
-    await nextTick();
-    expect(updates).toHaveLength(0);
-    expect(host.querySelector('.sm-rule-card')?.textContent).toContain('旧规则');
-
-    buttonWithText('清除').click();
-    await vi.waitFor(() => expect(useConfirmDialog().current.value).not.toBeNull());
-    useConfirmDialog().settle(true);
-    await vi.waitFor(() => {
-      expect(updates.at(-1)).toEqual({ models: { 'kimi/highspeed': '' } });
-    });
-    expect(host.querySelector('.sm-rule-card')).toBeNull();
   });
 
   it('collapses long rules by default and toggles expand / collapse only when clamped', async () => {
@@ -668,7 +623,6 @@ describe('SecondaryModelSettings', () => {
 
     await openDropdown();
     const emptyAll = menuOption('全部模型', 1);
-    expect(emptyAll.disabled).toBe(false);
     emptyAll.click();
     await nextTick();
     expect(updates.at(-1)).toBeNull();

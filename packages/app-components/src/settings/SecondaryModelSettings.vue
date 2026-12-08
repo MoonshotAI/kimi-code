@@ -26,7 +26,6 @@ import {
   type ModelThinkingInfo,
   type SecondaryModelSelectionItem,
 } from '@moonshot-ai/app-core/lib';
-import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
 import { hostsStore, modelsStore } from '@moonshot-ai/app-client/stores';
 import SecondaryModelPicker, { type SecondaryModelGroup } from './SecondaryModelPicker.vue';
 
@@ -41,7 +40,6 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
-const { confirm } = useConfirmDialog();
 const { handleCompositionStart, handleCompositionEnd, isComposingKeyEvent } = useImeComposition();
 const providerCatalog = modelsStore();
 const hosts = hostsStore();
@@ -97,8 +95,6 @@ const hasInvalidEmptyPool = computed(
 );
 
 const candidateCount = computed(() => items.value.length + (followMain.value ? 1 : 0));
-
-const ruleApplicable = computed(() => candidateCount.value >= 2);
 
 function emptyProvidersSummary(): string {
   if (allProviders.value.length === 1) {
@@ -175,14 +171,6 @@ function emitConfig(next: AppConfig['secondaryModel']): void {
 
 function emitSelection(): void {
   if (items.value.length === 0 && allProviders.value.length === 0) followMain.value = true;
-  if (!ruleApplicable.value) {
-    if (ruleEditing.value) {
-      const draft = ruleDraft.value.trim();
-      if (draft.length > 0) rule.value = draft;
-      ruleEditing.value = false;
-    }
-    ruleExpanded.value = false;
-  }
   emitConfig(
     buildSecondaryModelConfig({
       followMain: followMain.value,
@@ -357,7 +345,6 @@ function onDescPointerEnter(alias: string, event: PointerEvent): void {
 }
 
 function openRuleEditor(): void {
-  if (!ruleApplicable.value) return;
   saveDesc();
   ruleEditOriginal = rule.value;
   ruleDraft.value = rule.value;
@@ -379,20 +366,6 @@ function onRuleKeydown(event: KeyboardEvent): void {
 function onRuleBlur(event: FocusEvent): void {
   if (shouldSkipBlurSave(event)) return;
   saveRule();
-}
-
-async function clearRule(): Promise<void> {
-  const confirmed = await confirm({
-    title: t('settings.secondaryModelClearRuleTitle'),
-    message: t('settings.secondaryModelClearRuleMessage'),
-    confirmLabel: t('settings.secondaryModelRuleClear'),
-    cancelLabel: t('common.cancel'),
-    variant: 'danger',
-  });
-  if (!confirmed) return;
-  ruleExpanded.value = false;
-  rule.value = '';
-  emitSelection();
 }
 
 function saveRule(): void {
@@ -635,28 +608,16 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <div v-if="ruleApplicable || rule" class="settings-group sm-rule-card">
-      <div class="row" :class="{ 'is-muted': !ruleApplicable }">
+    <div class="settings-group sm-rule-card">
+      <div class="row">
         <span class="rlabel">
           {{ t('settings.secondaryModelRuleLabel') }}
-          <span v-if="!ruleApplicable" class="hint">
-            {{
-              !followOnly && candidateCount === 1
-                ? t('settings.secondaryModelRuleHintSingle')
-                : t('settings.secondaryModelRuleHintFollowOnly')
-            }}
-          </span>
-          <span v-else class="hint">{{ t('settings.secondaryModelRuleHint') }}</span>
+          <span class="hint">{{ t('settings.secondaryModelRuleHint') }}</span>
         </span>
-        <Button
-          v-if="ruleApplicable && !ruleEditing"
-          variant="secondary"
-          size="sm"
-          @click="openRuleEditor"
-        >
+        <Button v-if="!ruleEditing" variant="secondary" size="sm" @click="openRuleEditor">
           {{ rule ? t('settings.secondaryModelRuleEdit') : t('settings.secondaryModelRuleAdd') }}
         </Button>
-        <div v-else-if="ruleApplicable && ruleEditing" class="sm-btn-group">
+        <div v-else class="sm-btn-group">
           <Button
             variant="secondary"
             size="sm"
@@ -677,12 +638,9 @@ onBeforeUnmount(() => {
             {{ t('settings.secondaryModelSave') }}
           </Button>
         </div>
-        <Button v-else-if="!ruleApplicable && rule" variant="secondary" size="sm" @click="clearRule">
-          {{ t('settings.secondaryModelRuleClear') }}
-        </Button>
       </div>
 
-      <div v-if="ruleApplicable && ruleEditing" class="sm-rule-body">
+      <div v-if="ruleEditing" class="sm-rule-body">
         <Textarea
           ref="ruleTextareaRef"
           v-model="ruleDraft"
@@ -700,14 +658,14 @@ onBeforeUnmount(() => {
         />
       </div>
 
-      <div v-else-if="rule" class="sm-rule-body" :class="{ 'is-muted': !ruleApplicable }">
+      <div v-else-if="rule" class="sm-rule-body">
         <div class="sm-rule-saved-wrap" :class="{ 'is-clamped': ruleClamped && !ruleExpanded }">
           <div
             ref="ruleSavedTextRef"
             class="sm-rule-saved-text"
-            :class="{ 'is-expanded': ruleExpanded, 'is-editable': ruleApplicable }"
-            :role="ruleApplicable ? 'button' : undefined"
-            :tabindex="ruleApplicable ? 0 : undefined"
+            :class="{ 'is-expanded': ruleExpanded }"
+            role="button"
+            tabindex="0"
             @click="openRuleEditor"
             @keydown.enter.prevent="openRuleEditor"
             @keydown.space.prevent="openRuleEditor"
@@ -938,11 +896,6 @@ onBeforeUnmount(() => {
 .sm-rule-card {
   margin-top: var(--space-3);
 }
-.row.is-muted .rlabel,
-.row.is-muted .hint,
-.sm-rule-body.is-muted .sm-rule-saved-text {
-  color: var(--color-text-faint);
-}
 .sm-rule-body {
   padding: var(--space-3) var(--space-4) var(--space-4);
   border-top: var(--p-hairline) solid var(--color-line);
@@ -959,15 +912,13 @@ onBeforeUnmount(() => {
   overflow: hidden;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
-}
-.sm-rule-saved-text.is-editable {
   cursor: pointer;
   border-radius: var(--radius-xs);
 }
-.sm-rule-saved-text.is-editable:hover {
+.sm-rule-saved-text:hover {
   color: var(--color-text);
 }
-.sm-rule-saved-text.is-editable:focus-visible {
+.sm-rule-saved-text:focus-visible {
   outline: none;
   box-shadow: var(--p-focus-ring);
 }
