@@ -11,6 +11,7 @@ let nextGeneration = 1;
 
 export class LocalEnvironment implements Environment {
   readonly identity;
+  readonly kind = 'local' as const;
   readonly capabilities: ReadonlySet<EnvironmentCapability>;
   readonly host;
   readonly path: EnvironmentPath;

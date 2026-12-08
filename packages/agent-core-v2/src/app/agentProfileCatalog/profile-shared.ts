@@ -1,4 +1,5 @@
 import { renderPrompt } from '#/_base/utils/render-prompt';
+import type { EnvironmentKind } from '#/environment/environment';
 
 import {
   DEFAULT_AGENT_PROFILE_NAME,
@@ -107,6 +108,31 @@ export function subagentTypeNotAllowedMessage(
 const WINDOWS_NOTES =
   'IMPORTANT: You are on Windows. The Bash tool runs through Git Bash, so use Unix shell syntax inside Bash commands — `/dev/null` not `NUL`, and forward slashes in paths. For file operations, always prefer the built-in tools (Read, Write, Edit, Glob, Grep) over Bash commands — they work reliably across all platforms.';
 
+export const LOCAL_ENVIRONMENT_NOTICE =
+  "The environment is not a sandbox: your actions take effect on the user's system immediately.";
+
+export const CONTAINER_ENVIRONMENT_NOTICE =
+  'The environment is a container: your actions take effect inside the container immediately, and changes to mounted paths affect the host system.';
+
+export const REMOTE_ENVIRONMENT_NOTICE =
+  'The environment is a remote host, not a sandbox: your actions take effect on the remote system immediately.';
+
+export const CUSTOM_ENVIRONMENT_NOTICE =
+  'Do not assume this environment is a sandbox: your actions take effect in this execution environment immediately.';
+
+export function environmentNoticeFor(kind: EnvironmentKind = 'local'): string {
+  switch (kind) {
+    case 'local':
+      return LOCAL_ENVIRONMENT_NOTICE;
+    case 'container':
+      return CONTAINER_ENVIRONMENT_NOTICE;
+    case 'remote':
+      return REMOTE_ENVIRONMENT_NOTICE;
+    case 'custom':
+      return CUSTOM_ENVIRONMENT_NOTICE;
+  }
+}
+
 export const DEFAULT_PRODUCT_NAME = 'Kimi Code CLI';
 
 export const DEFAULT_REPLY_STYLE_GUIDE =
@@ -188,6 +214,7 @@ export function systemPromptVars(
     os: context.osKind ?? '',
     windows_notes: context.osKind === 'Windows' ? `\n\n${WINDOWS_NOTES}\n\n` : '',
     shell: shellName.length > 0 ? `${shellName} (\`${shellPath}\`)` : '',
+    environment_notice: environmentNoticeFor(context.environmentKind),
     cwd: context.cwd ?? '',
     cwd_listing: context.cwdListing ?? '',
     agents_md: agentsMd,

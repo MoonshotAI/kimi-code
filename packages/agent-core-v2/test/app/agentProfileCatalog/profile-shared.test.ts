@@ -12,9 +12,14 @@ import {
   registerAgentProfile,
 } from '#/app/agentProfileCatalog/contribution';
 import {
+  CONTAINER_ENVIRONMENT_NOTICE,
+  CUSTOM_ENVIRONMENT_NOTICE,
   DEFAULT_REPLY_STYLE_GUIDE,
+  environmentNoticeFor,
+  LOCAL_ENVIRONMENT_NOTICE,
   NOTIFY_USER_GUIDANCE,
   PLAN_MODE_GUIDANCE,
+  REMOTE_ENVIRONMENT_NOTICE,
   renderAgentProfilePrompt,
   profileCanDelegate,
   renderPromptTemplateResult,
@@ -25,6 +30,7 @@ import {
   TODO_LIST_GUIDANCE,
   withoutDelegatingTargets,
 } from '#/app/agentProfileCatalog/profile-shared';
+import type { EnvironmentKind } from '#/environment/environment';
 import {
   ORGANIZATION_INSTRUCTIONS_HINT,
   renderOrganizationInstructions,
@@ -714,5 +720,37 @@ describe('organization instructions', () => {
     }, { skillActive: true }).text;
 
     expect(prompt).toContain('Keep ${cwd} literal');
+  });
+});
+
+describe('environment notice in system prompt', () => {
+  const cases: readonly {
+    readonly label: string;
+    readonly environmentKind: EnvironmentKind | undefined;
+    readonly expected: string;
+  }[] = [
+    { label: 'omitted (defaults to local)', environmentKind: undefined, expected: LOCAL_ENVIRONMENT_NOTICE },
+    { label: 'local', environmentKind: 'local', expected: LOCAL_ENVIRONMENT_NOTICE },
+    { label: 'container', environmentKind: 'container', expected: CONTAINER_ENVIRONMENT_NOTICE },
+    { label: 'remote', environmentKind: 'remote', expected: REMOTE_ENVIRONMENT_NOTICE },
+    { label: 'custom', environmentKind: 'custom', expected: CUSTOM_ENVIRONMENT_NOTICE },
+  ];
+
+  it.each(cases)('selects the expected notice for $label', ({ environmentKind, expected }) => {
+    expect(environmentNoticeFor(environmentKind)).toBe(expected);
+    const vars = systemPromptVars({ environmentKind }, { skillActive: true });
+    expect(vars['environment_notice']).toBe(expected);
+
+    const prompt = renderSystemPromptResult(
+      '',
+      { osKind: 'Linux', shellName: 'bash', shellPath: '/bin/bash', environmentKind },
+      { skillActive: true },
+    ).text;
+    expect(prompt).toContain(
+      `You are running on **Linux**; the Bash tool executes commands using **bash (\`/bin/bash\`)**. ${expected}`,
+    );
+    if (environmentKind !== undefined && environmentKind !== 'local') {
+      expect(prompt).not.toContain(LOCAL_ENVIRONMENT_NOTICE);
+    }
   });
 });

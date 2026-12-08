@@ -12,7 +12,7 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentChangeNotifierService } from '#/agent/changeNotifier/changeNotifier';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
-import type { Environment, EnvironmentCapability, EnvironmentStatus } from '#/environment/environment';
+import type { Environment, EnvironmentCapability, EnvironmentKind, EnvironmentStatus } from '#/environment/environment';
 import { ENVIRONMENT_PATHS } from '#/environment/environmentDefaults';
 import { stubAgentEnvironment } from '../../environment/stubs';
 import { normalizeAgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
@@ -26,7 +26,14 @@ import {
   PLUGIN_SKILL_SOURCE_ID,
 } from '#/features/skill/catalog/skillSource';
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
-import { DEFAULT_PRODUCT_NAME } from '#/app/agentProfileCatalog/profile-shared';
+import {
+  CONTAINER_ENVIRONMENT_NOTICE,
+  CUSTOM_ENVIRONMENT_NOTICE,
+  DEFAULT_PRODUCT_NAME,
+  LOCAL_ENVIRONMENT_NOTICE,
+  REMOTE_ENVIRONMENT_NOTICE,
+  renderSystemPromptResult,
+} from '#/app/agentProfileCatalog/profile-shared';
 import { IProjectInstanceManager } from '#/project/projectInstance/projectInstanceManager';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 
@@ -536,6 +543,42 @@ describe('AgentLoopService.applyProfile', () => {
     expect(warnings).toHaveLength(1);
     change.dispose();
   });
+
+  describe('environment notice by bound environment kind', () => {
+    const builtinTemplateProfile: ResolvedAgentProfile = normalizeAgentProfile({
+      name: 'builtin-template-profile',
+      renderSystemPrompt: (context) => renderSystemPromptResult('', context, { skillActive: false }),
+      tools: ['Read'],
+    });
+
+    it('uses the local non-sandbox notice on the default local environment', async () => {
+      const { profile: svc } = await buildContext();
+
+      await svc.applyProfile(builtinTemplateProfile);
+
+      expect(svc.data().systemPrompt).toContain(LOCAL_ENVIRONMENT_NOTICE);
+    });
+
+    it.each([
+      { label: 'container', environmentId: 'dev-container', kind: 'container' as const, expected: CONTAINER_ENVIRONMENT_NOTICE },
+      { label: 'remote', environmentId: 'dev-box', kind: 'remote' as const, expected: REMOTE_ENVIRONMENT_NOTICE },
+      { label: 'custom', environmentId: 'custom-runner', kind: 'custom' as const, expected: CUSTOM_ENVIRONMENT_NOTICE },
+      { label: 'non-local without explicit kind', environmentId: 'external', kind: undefined, expected: CUSTOM_ENVIRONMENT_NOTICE },
+    ])('renders the $label environment notice when bound to that environment', async ({ environmentId, kind, expected }) => {
+      const fs = new HostFileSystem();
+      const { profile: svc } = await buildContext(
+        agentService(
+          IAgentEnvironmentService,
+          mappedEnvironmentService(fs, homeDir, (path) => path, ['fs'], workDir, { environmentId, kind }),
+        ),
+      );
+
+      await svc.applyProfile(builtinTemplateProfile);
+
+      expect(svc.data().systemPrompt).toContain(expected);
+      expect(svc.data().systemPrompt).not.toContain(LOCAL_ENVIRONMENT_NOTICE);
+    });
+  });
 });
 
 function skillCatalogWithChange(
@@ -588,9 +631,11 @@ function mappedEnvironmentService(
   map: (path: string) => string,
   capabilities: readonly EnvironmentCapability[] = ['fs'],
   workDir?: string,
+  options?: { readonly environmentId?: string; readonly kind?: EnvironmentKind },
 ): IAgentEnvironmentService {
   const environment: Environment = {
-    identity: { environmentId: 'mapped', generation: 'g1' },
+    identity: { environmentId: options?.environmentId ?? 'mapped', generation: 'g1' },
+    kind: options?.kind,
     capabilities: new Set(capabilities),
     host: {
       osKind: 'Linux',

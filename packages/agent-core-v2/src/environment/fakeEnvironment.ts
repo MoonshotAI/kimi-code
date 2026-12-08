@@ -3,9 +3,10 @@ import * as win32Path from 'node:path/win32';
 
 import { Emitter } from '#/_base/event';
 
-import type { Environment, EnvironmentCapability, EnvironmentPath, EnvironmentStatus } from './environment';
+import type { Environment, EnvironmentCapability, EnvironmentKind, EnvironmentPath, EnvironmentStatus } from './environment';
 
 export class FakeEnvironment implements Environment {
+  readonly kind?: EnvironmentKind;
   readonly capabilities: ReadonlySet<EnvironmentCapability>;
   readonly host;
   readonly path: EnvironmentPath;
@@ -22,6 +23,7 @@ export class FakeEnvironment implements Environment {
   constructor(
     readonly identity: Environment['identity'],
     options: {
+      readonly kind?: EnvironmentKind;
       readonly status?: EnvironmentStatus;
       readonly capabilities?: readonly EnvironmentCapability[];
       readonly pathClass?: 'posix' | 'win32';
@@ -29,6 +31,7 @@ export class FakeEnvironment implements Environment {
       readonly mapWorkspaceRoots?: NonNullable<Environment['workspace']>['mapRoots'];
     } = {},
   ) {
+    this.kind = options.kind;
     this.currentStatus = options.status ?? 'ready';
     this.capabilities = new Set(options.capabilities ?? []);
     const path = options.pathClass === 'win32' ? win32Path : posixPath;

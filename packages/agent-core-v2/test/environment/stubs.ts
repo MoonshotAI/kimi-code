@@ -3,6 +3,7 @@ import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import type {
   Environment,
   EnvironmentCapability,
+  EnvironmentKind,
   EnvironmentStatus,
 } from '#/environment/environment';
 import type { EnvironmentRegistry } from '#/environment/environmentRegistry';
@@ -41,6 +42,7 @@ export function fakeEnvironment(
   generation: string,
   options: {
     readonly workspaceId?: string;
+    readonly kind?: EnvironmentKind;
     readonly status?: EnvironmentStatus;
     readonly capabilities?: readonly EnvironmentCapability[];
     readonly host?: Partial<Environment['host']>;
@@ -51,6 +53,7 @@ export function fakeEnvironment(
   const value = new FakeEnvironment(
     { environmentId, generation },
     {
+      kind: options.kind,
       status: options.status ?? 'ready',
       capabilities,
       host: options.host,

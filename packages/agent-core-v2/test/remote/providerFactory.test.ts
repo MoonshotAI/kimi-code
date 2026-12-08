@@ -426,6 +426,41 @@ describe('SSH password fallback', () => {
     await attachment.dispose();
     await registry.dispose();
   });
+
+  it('maps ssh, docker, and command declarations to environment kinds and updates on reload', async () => {
+    const registry = new EnvironmentRegistry();
+    const config = watchableConfigService({
+      'ssh-box': { type: 'ssh', host: 'ssh-box', defaultCwd: '/home/me' },
+      'dev-container': { type: 'docker', container: 'myapp-dev', defaultCwd: '/workspace' },
+      'custom-runner': { command: 'my-runner', args: ['--stdio'], defaultCwd: '/work' },
+    });
+    const declarations = new EnvironmentDeclarationService(config.service, NOOP_LOG);
+    const services: HostServices = {
+      declarations,
+      telemetry: noopTelemetryService,
+      config: config.service,
+      fs: fsService({}),
+      docs: docsService(),
+      log: NOOP_LOG,
+    };
+    const factory = new RemoteEnvironmentProviderFactory({ connect: async () => connectedSession() });
+    const attachment = await factory.attach(fakeHost(services, registry));
+
+    expect(registry.current('ssh-box')?.kind).toBe('remote');
+    expect(registry.current('dev-container')?.kind).toBe('container');
+    expect(registry.current('custom-runner')?.kind).toBe('custom');
+
+    config.setSection({
+      'ssh-box': { type: 'docker', container: 'switched-container', defaultCwd: '/workspace' },
+    });
+    await vi.waitFor(() => {
+      expect(registry.current('ssh-box')?.kind).toBe('container');
+    });
+
+    await attachment.dispose();
+    declarations.dispose();
+    await registry.dispose();
+  });
 });
 
 describe('connection telemetry', () => {

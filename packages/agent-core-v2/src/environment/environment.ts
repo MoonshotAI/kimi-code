@@ -6,6 +6,7 @@ import type { IHostProcessService } from '#/os/interface/hostProcess';
 
 export type EnvironmentStatus = 'pending' | 'connecting' | 'ready' | 'disconnected' | 'disposed';
 export type EnvironmentCapability = 'fs' | 'process';
+export type EnvironmentKind = 'local' | 'container' | 'remote' | 'custom';
 
 export const LOCAL_ENVIRONMENT_ID = 'local';
 
@@ -44,6 +45,7 @@ export interface EnvironmentWorkspaceMapper {
 
 export interface Environment {
   readonly identity: EnvironmentIdentity;
+  readonly kind?: EnvironmentKind;
   readonly capabilities: ReadonlySet<EnvironmentCapability>;
   readonly host?: HostEnvironmentInfo;
   readonly path?: EnvironmentPath;
@@ -57,6 +59,13 @@ export interface Environment {
   readonly connectError?: string;
   connect?(): Promise<void>;
   dispose(): void | Promise<void>;
+}
+
+export function environmentKindOf(
+  environment: Pick<Environment, 'identity' | 'kind'>,
+): EnvironmentKind {
+  if (environment.kind !== undefined) return environment.kind;
+  return environment.identity.environmentId === LOCAL_ENVIRONMENT_ID ? 'local' : 'custom';
 }
 
 export interface EnvironmentLease {

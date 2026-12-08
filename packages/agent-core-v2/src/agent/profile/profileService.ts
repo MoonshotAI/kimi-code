@@ -42,6 +42,7 @@ import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import type { LoopControl } from '#/agent/loop/loopControlConfig';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
+import { environmentKindOf } from '#/environment/environment';
 import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import type { ToolSource } from '#/tool/toolContract';
@@ -935,6 +936,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       additionalDirs: options?.additionalDirs ?? this.workspace.additionalDirs,
     });
     const env = view.host;
+    const environmentKind = environmentKindOf(lease.environment);
     let base: SystemPromptContext;
     try {
       base = !fsAvailable
@@ -959,6 +961,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       osKind: env.osKind,
       shellName: env.shellName,
       shellPath: env.shellPath,
+      environmentKind,
       skills,
       pluginSections,
       organizationInstructions,

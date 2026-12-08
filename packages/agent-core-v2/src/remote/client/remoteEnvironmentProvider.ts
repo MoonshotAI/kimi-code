@@ -12,6 +12,7 @@ import type {
   Environment,
   EnvironmentCapability,
   EnvironmentIdentity,
+  EnvironmentKind,
   EnvironmentStatus,
 } from '#/environment/environment';
 import type {
@@ -33,11 +34,26 @@ import { RemoteSession, type RemoteSessionOptions } from './remoteSession';
 const EMPTY_CAPABILITIES: ReadonlySet<EnvironmentCapability> = new Set();
 const REMOTE_CAPABILITIES: ReadonlySet<EnvironmentCapability> = new Set(['fs', 'process']);
 
+function environmentKindForLauncher(launcher: LauncherSpec): EnvironmentKind {
+  switch (launcher.type) {
+    case 'docker':
+      return 'container';
+    case 'ssh':
+      return 'remote';
+    case 'command':
+      return 'custom';
+  }
+}
+
 class DeclaredRemoteEnvironment implements Environment {
   private generation: string;
 
   get identity(): EnvironmentIdentity {
     return { environmentId: this.environmentId, generation: this.generation };
+  }
+
+  get kind(): EnvironmentKind {
+    return environmentKindForLauncher(this.launcher);
   }
   private session: RemoteSession | undefined;
   private launcher: LauncherSpec;
