@@ -52,8 +52,9 @@ import type {
   AppProviderCopyResult,
   AppWorkspace,
   AppClientKind,
+  AppImportableSessionsPage,
   AppVisibilityClientKind,
-  SessionImportHint,
+  ListImportableSessionsOptions,
   ApprovalResponse,
   DeleteProviderResult,
   FsBrowseResult,
@@ -249,6 +250,10 @@ import type {
 } from './wire';
 import { DaemonEventSocket } from './ws';
 import type { ConversationTurnsPage } from '../../conversation/types';
+
+function nonEmpty(value: string | undefined): string | undefined {
+  return value === undefined || value.length === 0 ? undefined : value;
+}
 
 function safeExportFileName(contentDisposition: string | undefined, fallback: string): string {
   if (contentDisposition === undefined) return fallback;
@@ -790,6 +795,62 @@ export class DaemonKimiWebApi implements KimiWebApi {
 
   async restoreSessions(ids: string[]): Promise<BatchSessionResponse> {
     return this.http.post<WireBatchSessionResponse>('/sessions:restore', { ids });
+  }
+
+  async listImportableSessions(options: ListImportableSessionsOptions): Promise<AppImportableSessionsPage> {
+    const data = await this.http.get<{
+      total: number;
+      groups: {
+        key: string;
+        cwd?: string;
+        workspace_id: string;
+        total: number;
+        items: {
+          id: string;
+          title?: string;
+          client_kind?: AppClientKind;
+          workspace_id: string;
+          cwd?: string;
+          updated_at: string;
+          archived: boolean;
+        }[];
+      }[];
+      next_cursor?: string;
+    }>(
+      '/sessions:importable',
+      {
+        target: options.target,
+        client_kinds: options.clientKinds,
+        q: nonEmpty(options.q),
+        session_id: nonEmpty(options.sessionId),
+        limit: options.limit,
+        cursor: nonEmpty(options.cursor),
+      },
+      { background: true },
+    );
+    return {
+      total: data.total,
+      groups: data.groups.map((group) => ({
+        key: group.key,
+        cwd: group.cwd,
+        workspaceId: group.workspace_id,
+        total: group.total,
+        items: group.items.map((item) => ({
+          id: item.id,
+          title: item.title,
+          clientKind: item.client_kind,
+          workspaceId: item.workspace_id,
+          cwd: item.cwd,
+          updatedAt: item.updated_at,
+          archived: item.archived,
+        })),
+      })),
+      nextCursor: data.next_cursor,
+    };
+  }
+
+  async importSessions(ids: string[], target: AppVisibilityClientKind): Promise<BatchSessionResponse> {
+    return this.http.post<WireBatchSessionResponse>('/sessions:import', { ids, target });
   }
 
   async createFeedback(input: CreateFeedbackInput): Promise<{ feedback_id: number }> {
@@ -1709,15 +1770,6 @@ export class DaemonKimiWebApi implements KimiWebApi {
     } catch {
       return [];
     }
-  }
-
-  async getSessionImportHint(target: AppVisibilityClientKind): Promise<SessionImportHint> {
-    const data = await this.http.get<{ client_kinds: AppClientKind[] }>(
-      '/sessions:import-hint',
-      { target },
-      { background: true },
-    );
-    return { clientKinds: data.client_kinds };
   }
 
   async addWorkspace(input: {

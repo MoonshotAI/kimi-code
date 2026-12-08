@@ -18,7 +18,7 @@ import {
   sessionForkSchema,
   sessionSchema,
 } from './session';
-import { clientKindSchema, visibilityClientKindSchema } from './workspace';
+import { clientKindSchema, importableClientKindSchema, visibilityClientKindSchema } from './workspace';
 import { agentStateSchema } from './ws-agent';
 
 export { sessionWarningSchema, sessionWarningsResponseSchema };
@@ -262,18 +262,22 @@ export const listSessionsResponseSchema = z.union([
 ]);
 export type ListSessionsResponse = z.infer<typeof listSessionsResponseSchema>;
 
+const batchSessionIdsSchema = z.array(z.string().min(1)).min(1);
+
+function refineBatchSessionIds(value: { ids: string[] }, ctx: z.RefinementCtx): void {
+  if (new Set(value.ids).size > SESSIONS_BATCH_IDS_MAX) {
+    ctx.addIssue({
+      code: 'custom',
+      message: `ids must contain at most ${SESSIONS_BATCH_IDS_MAX} unique entries`,
+      path: ['ids'],
+      params: { code: ErrorCode.VALIDATION_FAILED },
+    });
+  }
+}
+
 export const batchSessionsRequestSchema = z
-  .object({ ids: z.array(z.string().min(1)).min(1) })
-  .superRefine((value, ctx) => {
-    if (new Set(value.ids).size > SESSIONS_BATCH_IDS_MAX) {
-      ctx.addIssue({
-        code: 'custom',
-        message: `ids must contain at most ${SESSIONS_BATCH_IDS_MAX} unique entries`,
-        path: ['ids'],
-        params: { code: ErrorCode.VALIDATION_FAILED },
-      });
-    }
-  });
+  .object({ ids: batchSessionIdsSchema })
+  .superRefine(refineBatchSessionIds);
 export type BatchSessionsRequest = z.infer<typeof batchSessionsRequestSchema>;
 
 export const batchSessionsResponseSchema = z.object({
@@ -289,15 +293,47 @@ export const batchSessionsResponseSchema = z.object({
 });
 export type BatchSessionsResponse = z.infer<typeof batchSessionsResponseSchema>;
 
-export const sessionImportHintQuerySchema = z.object({
+export const importableSessionsQuerySchema = z.object({
   target: visibilityClientKindSchema,
+  client_kinds: repeatedParam(importableClientKindSchema),
+  q: z.string().max(200).optional(),
+  session_id: z.string().min(1).max(200).optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+  cursor: z.string().min(1).optional(),
 });
-export type SessionImportHintQuery = z.infer<typeof sessionImportHintQuerySchema>;
+export type ImportableSessionsQuery = z.infer<typeof importableSessionsQuerySchema>;
 
-export const sessionImportHintResponseSchema = z.object({
-  client_kinds: z.array(clientKindSchema),
+export const importableSessionSchema = z.object({
+  id: z.string(),
+  title: z.string().optional(),
+  client_kind: clientKindSchema.optional(),
+  workspace_id: z.string(),
+  cwd: z.string().optional(),
+  updated_at: z.string(),
+  archived: z.boolean(),
 });
-export type SessionImportHintResponse = z.infer<typeof sessionImportHintResponseSchema>;
+export type ImportableSession = z.infer<typeof importableSessionSchema>;
+
+export const importableSessionGroupSchema = z.object({
+  key: z.string(),
+  cwd: z.string().optional(),
+  workspace_id: z.string(),
+  total: z.number().int().nonnegative(),
+  items: z.array(importableSessionSchema),
+});
+export type ImportableSessionGroup = z.infer<typeof importableSessionGroupSchema>;
+
+export const importableSessionsResponseSchema = z.object({
+  total: z.number().int().nonnegative(),
+  groups: z.array(importableSessionGroupSchema),
+  next_cursor: z.string().optional(),
+});
+export type ImportableSessionsResponse = z.infer<typeof importableSessionsResponseSchema>;
+
+export const importSessionsRequestSchema = z
+  .object({ ids: batchSessionIdsSchema, target: visibilityClientKindSchema })
+  .superRefine(refineBatchSessionIds);
+export type ImportSessionsRequest = z.infer<typeof importSessionsRequestSchema>;
 
 export const getSessionResponseSchema = sessionSchema;
 export type GetSessionResponse = z.infer<typeof getSessionResponseSchema>;

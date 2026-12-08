@@ -2,16 +2,16 @@ import { createHash } from 'node:crypto';
 
 import {
   EnvironmentError,
-  IBootstrapService,
-  IAtomicDocumentStore,
   IEnvironmentService,
+  IMPORTABLE_CLIENT_KINDS,
+  importSessionsBatch,
+  InvalidGroupCursorError,
   visibilityClientKind,
   ISessionIndex,
   ISessionIndexMirror,
   IProjectAliases,
   environmentBindingId,
   LOCAL_ENVIRONMENT_ID,
-  readSessionImportHint,
   setSessionArchivedBatch,
   type Scope,
   type SessionSummary,
@@ -30,12 +30,13 @@ import { ErrorCode } from '../protocol/error-codes';
 import {
   batchSessionsRequestSchema,
   batchSessionsResponseSchema,
+  importableSessionsQuerySchema,
+  importableSessionsResponseSchema,
+  importSessionsRequestSchema,
   listSessionsQuerySchema,
   listSessionsResponseSchema,
   parseSessionFields,
   parseSessionIncludeDomains,
-  sessionImportHintQuerySchema,
-  sessionImportHintResponseSchema,
   type BatchSessionsResponse,
   type ListSessionsQuery,
   type SessionIdProjection,
@@ -45,6 +46,7 @@ import {
 } from '../protocol/rest-session';
 import type { Session, SessionActivity, SessionGit } from '../protocol/session';
 import { loadWorkspaceVisibility } from '../services/workspaceVisibility';
+import { publishSessionUpdated } from '../services/worktrees/sessionUpdates';
 import { withTimeout } from '../transport/errors';
 import type { HostSources } from '../services/hosts/hostFanout';
 import { resolveSessionFacts, toWireSession, type SessionFacts } from './sessions';
@@ -628,34 +630,123 @@ export function registerSessionListAndBatchRoutes(
     listRoute.handler as Parameters<SessionListRouteHost['get']>[2],
   );
 
-  const importHintRoute = defineRoute(
+  const importableRoute = defineRoute(
     {
       method: 'GET',
-      path: '/sessions::import-hint',
-      querystring: sessionImportHintQuerySchema,
-      success: { data: sessionImportHintResponseSchema },
+      path: '/sessions::importable',
+      querystring: importableSessionsQuerySchema,
+      success: { data: importableSessionsResponseSchema },
       errors: {
         [ErrorCode.VALIDATION_FAILED]: { detailsSchema },
+        [ErrorCode.PAGE_TOKEN_MISMATCH]: {},
       },
       description:
-        'List the client kinds that have created sessions hidden from the target client. Reads a cached hint without scanning session directories, so a kind stays listed after its sessions are imported.',
+        'Search sessions created by client_kinds (default: every importable kind) that are hidden from the target client and have a prompt, including archived ones, grouped by working directory on the server and paginated by cursor. q matches title, directory, or session id; session_id matches an exact session.',
       tags: ['sessions'],
-      operationId: 'getSessionImportHint',
+      operationId: 'listImportableSessions',
     },
     async (req, reply) => {
-      const clientKinds = await readSessionImportHint(
-        core.accessor.get(IAtomicDocumentStore),
-        core.accessor.get(IBootstrapService),
-        req.query.target,
-      );
-      reply.send(okEnvelope({ client_kinds: clientKinds }, req.id));
+      const index = core.accessor.get(ISessionIndex);
+      try {
+        const page = await index.listByDirectory({
+          includeArchived: true,
+          clientKinds: asArray(req.query.client_kinds) ?? IMPORTABLE_CLIENT_KINDS,
+          target: req.query.target,
+          limit: req.query.limit ?? 50,
+          ...(req.query.q === undefined ? {} : { text: req.query.q }),
+          ...(req.query.session_id === undefined ? {} : { sessionId: req.query.session_id }),
+          ...(req.query.cursor === undefined ? {} : { cursor: req.query.cursor }),
+        });
+        const groups = page.groups.map((group) => ({
+          key: group.key,
+          cwd: group.cwd,
+          workspace_id: group.workspaceId,
+          total: group.total,
+          items: group.items.map((summary) => ({
+            id: summary.id,
+            title: summary.title,
+            client_kind: summary.clientKind,
+            workspace_id: summary.workspaceId,
+            cwd: group.cwd,
+            updated_at: new Date(summary.updatedAt).toISOString(),
+            archived: summary.archived,
+          })),
+        }));
+        reply.send(
+          okEnvelope(
+            {
+              total: page.total,
+              groups,
+              ...(page.nextCursor === undefined ? {} : { next_cursor: page.nextCursor }),
+            },
+            req.id,
+          ),
+        );
+      } catch (error) {
+        if (error instanceof InvalidGroupCursorError) {
+          reply.send(
+            errEnvelope(
+              ErrorCode.PAGE_TOKEN_MISMATCH,
+              'cursor is invalid; discard it and restart from the first page',
+              req.id,
+            ),
+          );
+          return;
+        }
+        throw error;
+      }
     },
   );
 
   app.get(
-    importHintRoute.path,
-    importHintRoute.options,
-    importHintRoute.handler as Parameters<SessionListRouteHost['get']>[2],
+    importableRoute.path,
+    importableRoute.options,
+    importableRoute.handler as Parameters<SessionListRouteHost['get']>[2],
+  );
+
+  const importRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/sessions::import',
+      body: importSessionsRequestSchema,
+      success: { data: batchSessionsResponseSchema },
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: { detailsSchema },
+      },
+      description:
+        'Batch-import sessions into the target client by adding it to their visibility and to their project visibility, without materializing cold sessions. Sessions already visible to the target succeed unchanged.',
+      tags: ['sessions'],
+      operationId: 'importSessions',
+    },
+    async (req, reply) => {
+      const ids = [...new Set(req.body.ids)];
+      const outcomes = await importSessionsBatch(core.accessor, ids, req.body.target);
+      await core.accessor.get(ISessionIndexMirror).drain();
+      const results: BatchItemResult[] = outcomes.map((outcome) => {
+        if (outcome.ok) {
+          publishSessionUpdated(core, outcome.id);
+          return { id: outcome.id, ok: true };
+        }
+        return {
+          id: outcome.id,
+          ok: false,
+          error: {
+            code: outcome.reason === 'not_found' ? ErrorCode.SESSION_NOT_FOUND : ErrorCode.INTERNAL_ERROR,
+            message: outcome.message,
+          },
+        };
+      });
+      const succeeded = results.filter((result) => result.ok).length;
+      reply.send(
+        okEnvelope({ results, succeeded, failed: results.length - succeeded }, req.id),
+      );
+    },
+  );
+
+  app.post(
+    importRoute.path,
+    importRoute.options,
+    importRoute.handler as Parameters<SessionListRouteHost['post']>[2],
   );
 
   for (const action of ['archive', 'restore'] as const) {

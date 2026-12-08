@@ -57,3 +57,4 @@ export * from './useDeviceFs';
 export * from './useWorkspaceActions';
 export * from './useWorktreeManageDialogs';
 export * from './useCliSessionImportNotice';
+export * from './useCliSessionImportActions';
