@@ -17,7 +17,11 @@ import SessionInfoContext from '../../src/renderer/components/chat/SessionInfoCo
 import SessionInfoFolder from '../../src/renderer/components/chat/SessionInfoFolder.vue';
 import SessionInfoPanel from '../../src/renderer/components/chat/SessionInfoPanel.vue';
 import { ActivityNotice } from '@moonshot-ai/app-components';
-import { resolveCompactPhase } from '@moonshot-ai/app-components/support';
+import {
+  ContextComposition,
+  resolveCompactPhase,
+  resolveContextWindowCapacity,
+} from '@moonshot-ai/app-components/support';
 import sessionInfoFolderSource from '../../src/renderer/components/chat/SessionInfoFolder.vue?raw';
 import sessionInfoPanelSource from '../../src/renderer/components/chat/SessionInfoPanel.vue?raw';
 import sessionInfoTabsSource from '../../src/renderer/components/chat/SessionInfoTabs.vue?raw';
@@ -817,9 +821,8 @@ describe('SessionInfoPanel', () => {
     const section = host.querySelector<HTMLElement>('.si-context')!;
     expect(section).not.toBeNull();
     expect(section.querySelector('.sic-title')?.textContent).toBe('上下文');
-    expect(section.querySelector('.sic-usage')).toBeNull();
-    expect(section.querySelector('.ctx-usage-headline')?.textContent).toBe('62% 已用');
-    expect(section.querySelector('.ctx-usage-total')?.textContent).toBe('625k / 1M');
+    expect(section.querySelector('.sic-usage')?.textContent).toBe('已用 625k / 剩 399k');
+    expect(section.querySelector('.ctx-usage')).toBeNull();
     const segWidths = Array.from(section.querySelectorAll<HTMLElement>('.ctx-composition-seg'))
       .map((seg) => Number.parseFloat(seg.style.width));
     expect(segWidths).toHaveLength(3);
@@ -830,6 +833,12 @@ describe('SessionInfoPanel', () => {
     expect(rowText('.ctx-role-name')).toEqual(['系统提示词', '工具定义', '用户消息']);
     expect(rowText('.ctx-role-tokens')).toEqual(['~125k', '~188k', '~313k']);
     expect(rowText('.ctx-role-share')).toEqual(['12.2%', '18.3%', '30.5%']);
+    expect(rowText('.ctx-capacity-name')).toEqual(['可用空间', '自动压缩缓冲']);
+    expect(rowText('.ctx-capacity-tokens')).toEqual(['~245k', '~154k']);
+    expect(rowText('.ctx-capacity-share')).toEqual(['24.0%', '15.0%']);
+    const bufferSeg = section.querySelector<HTMLElement>('.ctx-composition-buffer');
+    expect(bufferSeg).not.toBeNull();
+    expect(Number.parseFloat(bufferSeg!.style.width)).toBeCloseTo((157286 / 1048576) * 100, 3);
 
     vi.useFakeTimers();
     try {
@@ -851,7 +860,7 @@ describe('SessionInfoPanel', () => {
     await nextTick();
     expect(heading.getAttribute('aria-expanded')).toBe('false');
     expect(section.querySelector('.ctx-summary')).toBeNull();
-    expect(section.querySelector('.sic-usage')?.textContent).toBe('已用 625k · 剩余 399k');
+    expect(section.querySelector('.sic-usage')?.textContent).toBe('已用 625k / 剩 399k');
 
     app.unmount();
     expect(store.unobserveContext).toHaveBeenCalledWith('s1');
@@ -919,7 +928,36 @@ describe('SessionInfoPanel', () => {
     expect(store.unobserveContext).toHaveBeenCalledWith('s1');
   });
 
-  it('keeps showing the last summary with a notice after a refresh fails', async () => {
+  it('shows skeleton placeholders and disables compact while initial context summary is loading', async () => {
+    const compact = vi.fn();
+    host = document.createElement('div');
+    document.body.append(host);
+    app = createApp(SessionInfoContext, {
+      canCompact: true,
+      ctxUsed: 76_400,
+      ctxMax: 262_144,
+      state: { status: 'loading' },
+      onCompact: compact,
+    });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
+    app.mount(host);
+    await nextTick();
+
+    const loadingEl = host.querySelector('.ctx-summary-loading');
+    expect(loadingEl).not.toBeNull();
+    expect(loadingEl?.getAttribute('role')).toBe('status');
+    expect(loadingEl?.querySelectorAll('.ui-skeleton').length).toBeGreaterThanOrEqual(4);
+    expect(host.querySelector('.ui-spinner')).toBeNull();
+
+    const buttons = host.querySelectorAll<HTMLButtonElement>('.ctx-summary-btn');
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0]!.disabled).toBe(true);
+    buttons[0]!.click();
+    expect(compact).not.toHaveBeenCalled();
+  });
+
+  it('keeps showing the last summary without a stale notice after a refresh fails', async () => {
     mount(SessionInfoContext, {
       canCompact: true,
       state: {
@@ -936,7 +974,7 @@ describe('SessionInfoPanel', () => {
     });
     await nextTick();
     expect(host!.querySelectorAll('.ctx-role-row')).toHaveLength(1);
-    expect(host!.querySelector('.ctx-summary-stale')?.textContent?.trim()).toBe('刷新失败，显示的是上次读取的数据');
+    expect(host!.querySelector('.ctx-summary-stale')).toBeNull();
     expect(host!.querySelector('.ctx-summary-error')).toBeNull();
   });
 
@@ -957,10 +995,12 @@ describe('SessionInfoPanel', () => {
       },
     });
     await nextTick();
-    expect(host!.querySelector('.ctx-usage-headline')?.textContent).toBe('已用 2.9k');
-    expect(host!.querySelector('.ctx-usage-total')).toBeNull();
+    expect(host!.querySelector('.sic-usage')?.textContent).toBe('已用 2.9k');
+    expect(host!.querySelector('.ctx-usage')).toBeNull();
     expect([...host!.querySelectorAll('.ctx-role-tokens')].map((el) => el.textContent)).toEqual(['~1000', '~2k']);
     expect(host!.querySelector('.ctx-role-share')).toBeNull();
+    expect(host!.querySelector('.ctx-capacity-list')).toBeNull();
+    expect(host!.querySelector('.ctx-composition-buffer')).toBeNull();
     const widths = [...host!.querySelectorAll<HTMLElement>('.ctx-composition-seg')]
       .map((seg) => Number.parseFloat(seg.style.width));
     expect(widths[0]).toBeCloseTo(100 / 3, 5);
@@ -1022,6 +1062,61 @@ describe('SessionInfoPanel', () => {
     props.hasMessages = false;
     await nextTick();
     expect(btn().disabled).toBe(true);
+  });
+
+  it('computes free space and autocompact buffer across reserved size, custom trigger ratio, and over-threshold usage', async () => {
+    const cap256k = resolveContextWindowCapacity(
+      {
+        session_id: 's1',
+        agent_id: 'main',
+        captured_at: 1000,
+        tokens: { used: 100000, max: 262144 },
+        groups: [{ role: 'user', count: 1, tokens: 100000 }],
+      },
+      undefined,
+      undefined,
+    );
+    expect(cap256k).toEqual({
+      used: 100000,
+      max: 262144,
+      freeSpace: 112144,
+      autoCompactBuffer: 50000,
+    });
+
+    const capCustom = resolveContextWindowCapacity(
+      {
+        session_id: 's1',
+        agent_id: 'main',
+        captured_at: 1000,
+        tokens: { used: 200000, max: 1000000 },
+        groups: [{ role: 'user', count: 1, tokens: 200000 }],
+      },
+      undefined,
+      undefined,
+      { compaction_trigger_ratio: 0.8, reserved_context_size: 40000 },
+    );
+    expect(capCustom).toEqual({
+      used: 200000,
+      max: 1000000,
+      freeSpace: 600000,
+      autoCompactBuffer: 200000,
+    });
+
+    const overThresholdEl = mount(ContextComposition, {
+      snapshot: {
+        session_id: 's1',
+        agent_id: 'main',
+        captured_at: 1000,
+        tokens: { used: 920000, max: 1000000 },
+        groups: [{ role: 'user', count: 10, tokens: 920000 }],
+      },
+    });
+    await nextTick();
+    expect(overThresholdEl.querySelector('.ctx-composition-free')).toBeNull();
+    expect(overThresholdEl.querySelector('.ctx-composition-buffer.is-fill')).not.toBeNull();
+    expect(
+      [...overThresholdEl.querySelectorAll('.ctx-capacity-tokens')].map((el) => el.textContent),
+    ).toEqual(['0', '~146k']);
   });
 });
 
