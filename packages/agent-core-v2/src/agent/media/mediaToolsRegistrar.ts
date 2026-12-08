@@ -48,9 +48,8 @@ export class AgentMediaToolsRegistrar extends Service implements IAgentMediaTool
     this.refresh();
     this._register(eventBus.subscribe(AgentStatusUpdated, () => this.refresh()));
     this._register(
-      dispatcher.hooks.onDidRestore.register('media', async (_ctx, next) => {
+      dispatcher.afterRestore('media', () => {
         this.refresh();
-        await next();
       }),
     );
     this._register(this.environment.onDidChange(() => this.refresh()));
