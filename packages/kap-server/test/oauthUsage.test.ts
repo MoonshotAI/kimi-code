@@ -418,6 +418,49 @@ describe('server-v2 /api/v1/oauth/workspaces and /switch', () => {
     });
   });
 
+  it('serves unnamed business workspaces through the oauth workspaces route', async () => {
+    const listManagedWorkspaces = vi.fn(async () => ({
+      kind: 'ok' as const,
+      workspaces: [
+        {
+          kind: 'personal' as const,
+          key: 'personal',
+          name: 'Alex',
+          current: false,
+          disabled: false,
+          switchable: true,
+          roles: ['ROLE_OWNER'],
+        },
+        {
+          kind: 'business' as const,
+          key: 'business:biz_unnamed',
+          business_id: 'biz_unnamed',
+          name: '',
+          status: 'STATUS_ACTIVE',
+          current: true,
+          disabled: false,
+          switchable: true,
+          roles: ['ROLE_OWNER'],
+        },
+      ],
+    }));
+    await boot([[IOAuthService, oauthStub({ listManagedWorkspaces })]] as unknown as ScopeSeed);
+
+    const res = await fetch(`${base}/api/v1/oauth/workspaces`, {
+      headers: authHeaders(server as RunningServer),
+    } as never);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as Envelope<OAuthManagedWorkspacesResult>;
+    expect(body.code).toBe(0);
+    expect(oauthManagedWorkspacesResultSchema.parse(body.data)).toMatchObject({
+      kind: 'ok',
+      workspaces: [
+        { kind: 'personal', name: 'Alex' },
+        { kind: 'business', business_id: 'biz_unnamed', name: '', current: true },
+      ],
+    });
+  });
+
   it('switches workspace via POST /api/v1/oauth/workspaces/switch and preserves membership revocation error_code', async () => {
     const switchManagedWorkspace = vi
       .fn<IOAuthServiceType['switchManagedWorkspace']>()

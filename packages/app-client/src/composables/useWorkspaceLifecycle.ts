@@ -3,7 +3,7 @@ import { getClientApi } from '../client/api';
 import { track } from '../contracts';
 import { sessionsStore } from '../stores/sessions';
 import { workspacesStore, type WorkspaceLifecycleEvent } from '../stores/workspaces';
-import { useWorkspaceNavigation, type WorkspaceNavigation } from './useWorkspaceNavigation';
+import type { WorkspaceNavigation } from './useWorkspaceNavigation';
 
 interface HostSelection {
   sessionAffected: boolean;
@@ -12,7 +12,6 @@ interface HostSelection {
 
 export function useWorkspaceLifecycle(navigation: WorkspaceNavigation) {
   const store = workspacesStore();
-  const { leaveActiveSession } = useWorkspaceNavigation(navigation);
 
   function activeSession() {
     const activeSid = sessionsStore().activeSessionId;
@@ -51,9 +50,7 @@ export function useWorkspaceLifecycle(navigation: WorkspaceNavigation) {
 
   function applyHostSelectionExit(selection: HostSelection, excludedWorkspaceIds: ReadonlySet<string>): void {
     if (selection.workspaceAffected) store.migrateActiveWorkspaceAfterRemoval(excludedWorkspaceIds);
-    if ((selection.sessionAffected || selection.workspaceAffected) && sessionsStore().activeSessionId !== undefined) {
-      leaveActiveSession();
-    }
+    if (selection.sessionAffected || selection.workspaceAffected) navigation.leaveToDraft();
   }
 
   function handleUnavailableHosts(hostIds: readonly string[]): void {
@@ -88,7 +85,7 @@ export function useWorkspaceLifecycle(navigation: WorkspaceNavigation) {
     store.removeWorkspaceEntries(event.workspaceId);
     if (isStoredActiveWorkspace(event.workspaceId, root)) {
       store.migrateActiveWorkspaceAfterRemoval();
-      leaveActiveSession();
+      navigation.leaveToDraft();
     }
   }
 
@@ -120,7 +117,7 @@ export function useWorkspaceLifecycle(navigation: WorkspaceNavigation) {
     }
     if (removingActiveWorkspace || activeSessionInRemovedWorkspace) {
       store.migrateActiveWorkspaceAfterRemoval();
-      leaveActiveSession();
+      navigation.leaveToDraft();
     }
   }
 

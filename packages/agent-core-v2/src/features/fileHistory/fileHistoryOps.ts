@@ -96,42 +96,59 @@ function cloneEntries(
   return clone;
 }
 
-const trackedFoldIndex = new WeakMap<readonly string[], ReadonlySet<string>>();
-const checkpointFoldIndex = new WeakMap<
-  readonly FileHistoryCheckpointRecord[],
-  ReadonlyMap<string, number>
->();
+interface FoldIndex {
+  covered: number;
+  readonly positions: Map<string, number>;
+  readonly base: FoldIndex | undefined;
+}
+
+const trackedFoldIndex = new WeakMap<readonly string[], FoldIndex>();
+const checkpointFoldIndex = new WeakMap<readonly FileHistoryCheckpointRecord[], FoldIndex>();
 
 function baseOf<T>(value: T): T {
   return isDraft(value) ? original(value as Draft<T>) : value;
 }
 
-function trackedSetOf(tracked: readonly string[]): ReadonlySet<string> {
-  const key = baseOf(tracked);
-  let index = trackedFoldIndex.get(key);
+function foldIndexOf<T>(
+  indexes: WeakMap<readonly T[], FoldIndex>,
+  items: readonly T[],
+  idOf: (item: T) => string,
+): FoldIndex {
+  let index = indexes.get(items);
   if (index === undefined) {
-    index = new Set(key);
-    trackedFoldIndex.set(key, index);
+    const base = baseOf(items);
+    const baseIndex = base === items ? undefined : foldIndexOf(indexes, base, idOf);
+    index = { covered: baseIndex?.covered ?? 0, positions: new Map(), base: baseIndex };
+    indexes.set(items, index);
+  }
+  for (; index.covered < items.length; index.covered += 1) {
+    const id = idOf(items[index.covered]!);
+    if (positionIn(index, id) === undefined) index.positions.set(id, index.covered);
   }
   return index;
 }
 
-function checkpointIndexOf(
+function positionIn(index: FoldIndex, id: string): number | undefined {
+  return index.positions.get(id) ?? index.base?.positions.get(id);
+}
+
+function checkpointId(record: FileHistoryCheckpointRecord): string {
+  return `${record.turnId}:${checkpointPhaseOf(record)}`;
+}
+
+function isTracked(tracked: readonly string[], path: string): boolean {
+  return positionIn(foldIndexOf(trackedFoldIndex, tracked, (item) => item), path) !== undefined;
+}
+
+function checkpointPositionOf(
   checkpoints: readonly FileHistoryCheckpointRecord[],
-): ReadonlyMap<string, number> {
-  const key = baseOf(checkpoints);
-  let index = checkpointFoldIndex.get(key);
-  if (index === undefined) {
-    const built = new Map<string, number>();
-    for (let position = 0; position < key.length; position += 1) {
-      const record = key[position]!;
-      const id = `${record.turnId}:${checkpointPhaseOf(record)}`;
-      if (!built.has(id)) built.set(id, position);
-    }
-    index = built;
-    checkpointFoldIndex.set(key, index);
-  }
-  return index;
+  turnId: number,
+  phase: FileHistoryCheckpointPhase,
+): number | undefined {
+  return positionIn(
+    foldIndexOf(checkpointFoldIndex, checkpoints, checkpointId),
+    `${turnId}:${phase}`,
+  );
 }
 
 export const fileHistoryKey = defineState(
@@ -141,7 +158,7 @@ export const fileHistoryKey = defineState(
   .replayable({ schema: z.custom<FileHistoryState>() })
   .on(FileHistoryCheckpointed, (s, e) => {
     const phase = checkpointPhaseOf(e);
-    const existingIndex = checkpointIndexOf(s.checkpoints).get(`${e.turnId}:${phase}`);
+    const existingIndex = checkpointPositionOf(s.checkpoints, e.turnId, phase);
     const existing = existingIndex === undefined ? undefined : s.checkpoints[existingIndex];
     if (existing !== undefined) {
       existing.entries = cloneEntries(e.entries);
@@ -159,8 +176,8 @@ export const fileHistoryKey = defineState(
     }
   })
   .on(FileHistoryTracked, (s, e) => {
-    if (!trackedSetOf(s.tracked).has(e.path)) s.tracked.push(e.path);
-    const startIndex = checkpointIndexOf(s.checkpoints).get(`${e.turnId}:start`);
+    if (!isTracked(s.tracked, e.path)) s.tracked.push(e.path);
+    const startIndex = checkpointPositionOf(s.checkpoints, e.turnId, 'start');
     let checkpoint = startIndex === undefined ? undefined : s.checkpoints[startIndex];
     if (checkpoint === undefined) {
       s.checkpoints.push({ turnId: e.turnId, phase: 'start', entries: {} });

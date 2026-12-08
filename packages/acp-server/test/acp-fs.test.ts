@@ -1,9 +1,10 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { RequestError } from '@agentclientprotocol/sdk';
 import { isHostFsNotDirectory, isHostFsNotFound } from '@moonshot-ai/agent-core-v2/os/interface/hostFsErrors';
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { AcpHostFileSystem } from '../src/acp-fs/acpFsService';
@@ -52,7 +53,7 @@ describe('AcpHostFileSystem', () => {
 
   afterEach(async () => {
     if (tempDir !== undefined) {
-      await rm(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      await removeDirectory(tempDir);
       tempDir = undefined;
     }
   });

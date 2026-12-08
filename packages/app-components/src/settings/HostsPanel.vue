@@ -646,7 +646,7 @@ void loadHosts();
           <div class="re-empty-hint">{{ t('settings.hosts.emptyHint') }}</div>
         </div>
         <div v-for="row in store.hosts" :key="row.id" class="re-item" :data-host-id="row.id" role="listitem">
-          <div class="re-row" :class="{ disabled: !enabled(row), flash: flashId === row.id }">
+          <div class="re-row" :class="{ flash: flashId === row.id }">
             <div class="re-row-lead" :class="{ expandable: isExpandable(row) }" @click="onRowLeadClick(row)">
               <span class="re-row-copy">
                 <span class="re-row-name">{{ hostDisplayName(row) }}</span>
@@ -803,7 +803,6 @@ void loadHosts();
 .re-row-details:focus-visible { outline: none; border-radius: var(--radius-sm); box-shadow: var(--p-focus-ring); }
 .re-row-details-text { overflow: hidden; min-width: 0; text-overflow: ellipsis; white-space: nowrap; }
 .re-row-details :deep(svg) { flex: none; }
-.re-row.disabled .re-row-name { color: var(--color-text-faint); }
 .re-row-actions { display: flex; flex: none; align-items: center; gap: var(--space-1); margin-right: calc(-1 * var(--space-1)); }
 .re-row-create-project, .re-row-more { flex: none; color: var(--color-text-faint); }
 .re-row-failure { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); padding: 0 var(--space-4) var(--space-3); }

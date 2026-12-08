@@ -542,7 +542,7 @@ describe('ReadMediaFileTool', () => {
     );
 
     const stored = await store.get(mediaUrl(outputParts(result)[1]));
-    expect(Buffer.from(stored!.bytes)).toEqual(data);
+    expect(Buffer.from(stored!.bytes).equals(data)).toBe(true);
     expect(noteText(result)).toMatch(/native resolution/);
   });
 
@@ -556,7 +556,7 @@ describe('ReadMediaFileTool', () => {
     );
 
     const stored = await store.get(mediaUrl(outputParts(result)[1]));
-    expect(Buffer.from(stored!.bytes)).toEqual(data);
+    expect(Buffer.from(stored!.bytes).equals(data)).toBe(true);
   });
 
   it('returns the per-image full_resolution limit error before loading an over-budget image', async () => {

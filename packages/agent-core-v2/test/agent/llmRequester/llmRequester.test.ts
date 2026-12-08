@@ -226,6 +226,26 @@ describe('LLMRequester service migration coverage', () => {
       expect(model().requests()).toHaveLength(2);
     });
 
+    it('keeps the prompt cache prefix when the model service rejects the message structure and the strict retry resends a well-formed history', async () => {
+      model().script(
+        say('turn one'),
+        httpError(400, { message: 'roles must alternate between user and assistant' }),
+        say('turn two'),
+        say('turn three'),
+      );
+
+      for (const text of ['first', 'second', 'third']) {
+        await ctx.rpc.prompt({ input: [{ type: 'text', text }] });
+        await ctx.untilTurnEnd();
+      }
+
+      const requests = model().requests();
+      expect(requests).toHaveLength(4);
+      const [, rejected, retried, next] = requests;
+      expect(retried!.view).toEqual(rejected!.view);
+      expect(next!.view.messages.slice(0, retried!.view.messages.length)).toEqual(retried!.view.messages);
+    });
+
     it('emits cache break with loop-assigned identifiers and per-agent baselines', async () => {
       shouldVerifyResume = false;
       await ctx.dispose();
@@ -265,10 +285,6 @@ describe('LLMRequester service migration coverage', () => {
         });
         expect((await childLoop.waitPrompt(id, 'settled')).state).toBe('completed');
       };
-      model().expectCacheBreak(
-        'the test harness keeps the wire records of every agent in one log, so the subagent restores the main conversation and sends it under its own system prompt',
-        { at: 'header' },
-      );
       await runChildTurn('child first turn');
       await runChildTurn('child second turn');
 
@@ -295,10 +311,10 @@ describe('LLMRequester service migration coverage', () => {
       });
       expect(events[1]?.properties).toMatchObject({
         agent_id: 'agent-child',
-        turn_id: 4,
+        turn_id: 1,
         step_no: 1,
         trace_id: 'trace-5',
-        prev_turn_id: 3,
+        prev_turn_id: 0,
         prev_step_no: 1,
         prev_trace_id: 'trace-4',
         prev_input_cache_read: 5000,
