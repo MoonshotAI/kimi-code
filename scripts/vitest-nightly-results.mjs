@@ -8,9 +8,20 @@ function headline(error) {
   return [error.name, error.message].filter(part => typeof part === 'string' && part !== '').join(': ');
 }
 
-export function nightlyResults({ modules, unhandledErrors, reason, shard, platform = process.platform }) {
+export function runEnvironment(env = process.env) {
+  const image = [env.ImageOS, env.ImageVersion].filter(part => part !== undefined && part !== '').join(' ');
+  return { node: process.version, arch: process.arch, image: image === '' ? null : image };
+}
+
+function fileCounts(project, file, tests) {
+  const count = states => tests.filter(test => states.includes(test.result().state)).length;
+  return { project, file, passed: count(['passed']), failed: count(['failed']), skipped: count(['skipped', 'pending']) };
+}
+
+export function nightlyResults({ modules, unhandledErrors, reason, shard, platform = process.platform, environment = runEnvironment() }) {
   const errors = [];
   const failures = [];
+  const files = [];
   for (const module of modules.toSorted((a, b) => (a.moduleId < b.moduleId ? -1 : 1))) {
     const project = module.project.name;
     const file = module.relativeModuleId;
@@ -21,16 +32,20 @@ export function nightlyResults({ modules, unhandledErrors, reason, shard, platfo
     for (const test of module.children.allTests('failed')) {
       failures.push({ project, file, title: `${file} > ${test.fullName}`, status: 'failed', note: headline(test.result().errors?.[0]) });
     }
+    files.push(fileCounts(project, file, [...module.children.allTests()]));
   }
   for (const error of unhandledErrors) errors.push(`用例以外的未处理错误：${headline(error)}`);
   if (reason === 'interrupted') errors.push('运行被中断，有些用例可能没跑');
   return {
+    schema: 2,
     suite: 'unit',
     platform,
     shard: shard === undefined || shard.count <= 1 ? null : { current: shard.index, total: shard.count },
     status: errors.length + failures.length === 0 ? 'passed' : 'failed',
+    environment,
     errors,
     failures,
+    files,
   };
 }
 
@@ -43,6 +58,6 @@ export default class NightlyResultsReporter {
     const file = process.env[RESULTS_FILE];
     if (file === undefined || file === '') return;
     mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, `${JSON.stringify(nightlyResults({ modules, unhandledErrors, reason, shard: this.shard }), null, 2)}\n`);
+    writeFileSync(file, `${JSON.stringify(nightlyResults({ modules, unhandledErrors, reason, shard: this.shard }))}\n`);
   }
 }
