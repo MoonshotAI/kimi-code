@@ -14,6 +14,10 @@ import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import { restoreTaskCompletions } from '#/agent/task/completionRestore';
+import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
+import { TaskStarted, TaskTerminatedNotice } from '#/agent/task/taskOps';
+import type { AgentTaskInfo } from '#/agent/task/types';
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
@@ -30,7 +34,9 @@ import { ITowerExecTool } from '#/features/tower/sandbox/exec';
 import { TowerExecTool } from '#/features/tower/sandbox/execTool';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
+import { ISessionActivityView } from '#/session/sessionActivity/sessionActivity';
 import { ISessionSubagentService, type AgentRunHandle } from '#/session/subagent/subagent';
+import { IWireService } from '#/wire/wire';
 import { ToolExecutor, isToolDetachAck, type LegacyToolAgentContext } from '#/tool/executor';
 import type { ExecutableToolContext, ExecutableToolResult } from '#/tool/toolContract';
 
@@ -793,6 +799,126 @@ describe('TowerExecTool', () => {
         ...execContext('exec_gate_idle'),
       });
       expect(JSON.parse(outputText(settledGate))).not.toContain('worker-busy');
+    });
+  });
+
+  it('tracks detached tower workers as session background tasks until they settle', async (context) => {
+    await withTowerAgent(context, async (agent, repo) => {
+      const store = new TowerStore(repo);
+      const [mission] = await store.plan([{ title: 'M1 task tracking', scope: ['src/**'] }]);
+      let resolveWorker!: (value: { summary: string }) => void;
+      const completion = new Promise<{ summary: string }>((resolve) => {
+        resolveWorker = resolve;
+      });
+      void completion.catch(() => {});
+
+      const createdAgentId = 'agent-tracked';
+      const createdHandle = {
+        id: createdAgentId,
+        accessor: {
+          get: (id: unknown) => {
+            if (id === IAgentPermissionModeService) return { setMode: () => {} };
+            if (id === IAgentLoopService) {
+              return { getEffectiveThinkingLevel: () => 'off', republishStatus: () => {} };
+            }
+            if (id === IAgentScopeContext) {
+              return { agentId: createdAgentId, agentContext: stubAgentContext(createdAgentId, 1) };
+            }
+            return undefined;
+          },
+        },
+      } as never;
+      const lifecycleStub = {
+        list: () => [],
+        handleOf: (agentId: string) =>
+          agentId === 'main' ? mainHandle : agentId === createdAgentId ? createdHandle : undefined,
+        create: async () => stubAgentContext(createdAgentId, 1),
+      };
+      const mainHandle = {
+        id: 'main',
+        accessor: {
+          get: (id: unknown) => {
+            if (id === IEventBus) return agent.get(IEventBus);
+            if (id === IEventDispatcher) return agent.get(IEventDispatcher);
+            if (id === IAgentLifecycleService) return lifecycleStub;
+            return undefined;
+          },
+        },
+      } as never;
+      const execIx = agent.get(IInstantiationService).createChild(new ServiceCollection(
+        [IAgentLifecycleService, lifecycleStub],
+        [ISessionSubagentService, {
+          run: async (created: { agentId: string }) =>
+            ({ agentId: created.agentId, turn: undefined, completion }) as unknown as AgentRunHandle,
+        }],
+      ));
+      const started: AgentTaskInfo[] = [];
+      const terminated: AgentTaskInfo[] = [];
+      const bus = agent.get(IEventBus);
+      const subscriptions = [
+        bus.subscribe(TaskStarted, (event) => started.push(event.info)),
+        bus.subscribe(TaskTerminatedNotice, (event) => terminated.push(event.info)),
+      ];
+      try {
+        const activity = agent.get(ISessionActivityView);
+        expect(activity.state().busy).toBe(false);
+        const execTool = execIx.createInstance(TowerExecTool);
+        const spawned = await executeTool(execTool, {
+          args: {
+            code: `await tower.spawn({ name: 'w-tracked', kind: 'worker', mission_id: '${mission!.id}' });`,
+          },
+          ...execContext('exec_track_spawn'),
+        });
+        expect(spawned.isError, outputText(spawned)).not.toBe(true);
+        await vi.waitFor(() => {
+          expect(started).toHaveLength(1);
+          expect(activity.state().busy).toBe(true);
+        });
+        expect(started[0]).toMatchObject({
+          kind: 'agent',
+          agentId: createdAgentId,
+          status: 'running',
+          detached: true,
+          terminalNotificationSuppressed: true,
+        });
+        expect(terminated).toHaveLength(0);
+
+        const wire = agent.get(IWireService);
+        const taskOutputs = agent.get(IAgentTaskOutputService);
+        await agent.get(IEventDispatcher).flush();
+        await wire.flush();
+        expect(await restoreTaskCompletions({
+          wire,
+          agentId: 'main',
+          taskOutputs,
+          messages: [],
+          isLive: () => false,
+        })).toEqual([]);
+
+        resolveWorker({ summary: 'done' });
+        await vi.waitFor(() => {
+          expect(terminated).toHaveLength(1);
+          expect(activity.state().busy).toBe(false);
+        });
+        expect(terminated[0]).toMatchObject({
+          taskId: started[0]!.taskId,
+          kind: 'agent',
+          agentId: createdAgentId,
+          status: 'completed',
+          terminalNotificationSuppressed: true,
+        });
+        await agent.get(IEventDispatcher).flush();
+        await wire.flush();
+        expect(await restoreTaskCompletions({
+          wire,
+          agentId: 'main',
+          taskOutputs,
+          messages: [],
+          isLive: () => false,
+        })).toEqual([]);
+      } finally {
+        for (const subscription of subscriptions) subscription.dispose();
+      }
     });
   });
 
