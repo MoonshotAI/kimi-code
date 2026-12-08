@@ -1,14 +1,15 @@
 import { createHmac } from 'node:crypto';
-import { readdirSync, readFileSync, realpathSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 import { commitsBetween, recentRuns } from './main-history.mjs';
+import { crossNight, downloadHistory, ghDownload, markText, MOST_NIGHTS, nightIndex, nightRecord, readHistory } from './nightly-history.mjs';
+import { readMetricDocuments, REPEAT_JOB, scorecard, scorecardMarkdown } from './nightly-scorecard.mjs';
 
 const MOST_CASES = 15;
 const MOST_COMMITS = 20;
-const MOST_NIGHTS = 14;
 const LONGEST_NOTE = 120;
 const BEIJING_OFFSET = 8 * 60 * 60 * 1000;
 const TRIAGE_NAME = /^[\p{L}\p{N}_.-]+$/u;
@@ -25,10 +26,14 @@ const CASE_STATUSES = { failed: '', timedOut: '（超时）', interrupted: '（�
 
 const VERDICTS = ['每次都复现', '时有时无', '复跑都通过', '没有复跑'];
 export const UNIT_JOB = 'Windows unit tests';
+export const COVERAGE_JOB = 'Unit test coverage';
 const PARTS = [
-  { key: 'e2e', title: 'E2E', fullResults: '运行页的摘要里' },
-  { key: 'unit', title: 'Windows 单元测试', fullResults: '各片作业的日志里' },
+  { key: 'e2e', title: 'E2E', fullResults: '运行页的摘要里', candidates: true },
+  { key: 'repeat', title: '每条用例重复跑三遍（找竞态，每晚轮到七分之一的场景文件）', fullResults: '运行页的摘要里', candidates: false },
+  { key: 'unit', title: '单元测试', fullResults: '各片作业的日志里', candidates: true },
 ];
+const MARK_ORDER = ['new', 'persistent', 'flaky', 'unknown'];
+const MARK_NAMES = { new: '新出现', persistent: '连红', flaky: '偶发', unknown: '之前几晚没有记录' };
 const PULL_REQUEST = /^(.*?)\s*\(#(\d+)\)$/;
 
 function settled(conclusion) {
@@ -95,25 +100,44 @@ function verdict(rerun) {
   return rerun.failed === 0 ? '复跑都通过' : '时有时无';
 }
 
+function evidence(failure) {
+  return failure.rerun ?? failure.repeats;
+}
+
 function verdictLine(failures) {
-  const counts = failures.map(failure => verdict(failure.rerun));
+  const counts = failures.map(failure => verdict(evidence(failure)));
   const parts = VERDICTS.map(name => [name, counts.filter(count => count === name).length]).filter(([, count]) => count > 0);
   return `同一提交上复跑的结果（只用来判断能不能稳定复现，作业照样算失败）：${parts.map(([name, count]) => `${name} ${count} 条`).join('，')}`;
 }
 
-function caseLine({ title, status, note, rerun }, policy) {
+function caseLine({ title, status, note, rerun, repeats }, policy, mark) {
   const said = shortened(note);
-  return `· [${rerunTag(rerun, policy)}] ${title}${CASE_STATUSES[status] ?? `（${status}）`}${said === '' ? '' : `：${said}`}`;
+  const tag = repeats === undefined ? rerunTag(rerun, policy) : `重复 ${repeats.total} 遍红 ${repeats.failed} 遍`;
+  return `· ${mark === undefined ? '' : `[${markText(mark)}]`}[${tag}] ${title}${CASE_STATUSES[status] ?? `（${status}）`}${said === '' ? '' : `：${said}`}`;
 }
 
-function groupedCases(results) {
+function groupedCases(results, markOf) {
   const groups = new Map();
   const add = (place, line) => groups.set(place, [...(groups.get(place) ?? []), line]);
   for (const result of results) {
+    const label = result.repeatEach > 1 ? project => `${project}，每条 ${result.repeatEach} 遍` : project => project;
     for (const error of result.errors) add(placeOf(result, '用例以外的错误'), `· ${shortened(error)}`);
-    for (const failure of result.failures) add(placeOf(result, failure.project), caseLine(failure, result.rerun));
+    for (const failure of result.failures) add(placeOf(result, label(failure.project)), caseLine(failure, result.rerun, markOf(result, failure)));
   }
   return [...groups].toSorted(([left], [right]) => left.localeCompare(right));
+}
+
+function marker(history) {
+  if (history.length === 0) return () => undefined;
+  const indexes = history.slice(0, MOST_NIGHTS).map(nightIndex);
+  return (result, failure) => crossNight(indexes, result, failure);
+}
+
+function crossNightLine(results, markOf, nights) {
+  const marks = results.flatMap(result => result.failures.map(failure => markOf(result, failure))).filter(mark => mark !== undefined);
+  if (marks.length === 0) return [];
+  const counts = MARK_ORDER.map(kind => [MARK_NAMES[kind], marks.filter(mark => mark.kind === kind).length]).filter(([, count]) => count > 0);
+  return [`跨夜比较（对照前 ${nights} 晚的记录）：${counts.map(([name, count]) => `${name} ${count} 条`).join('，')}`];
 }
 
 function caseLines(groups, fullResults) {
@@ -202,30 +226,34 @@ function triageRequest(user, url) {
 }
 
 function partOf(name) {
-  return name.startsWith(`${UNIT_JOB} / `) ? 'unit' : 'e2e';
+  if ([UNIT_JOB, COVERAGE_JOB].some(job => name.startsWith(`${job} / `))) return 'unit';
+  return name.startsWith(REPEAT_JOB) ? 'repeat' : 'e2e';
 }
 
 function resultPart(result) {
-  return result.suite === 'unit' ? 'unit' : 'e2e';
+  if (result.suite === 'unit') return 'unit';
+  return result.repeatEach > 1 ? 'repeat' : 'e2e';
 }
 
 function somethingFailed(jobs, results) {
   return jobReport(jobs).broken.length > 0 || results.some(result => result.unreadable !== undefined || result.errors.length > 0 || result.failures.length > 0);
 }
 
-function caseSection(results, fullResults) {
-  const groups = groupedCases(results);
+function caseSection(results, fullResults, history) {
+  const markOf = marker(history);
+  const groups = groupedCases(results, markOf);
   if (groups.length === 0) return [];
   const failures = results.flatMap(result => result.failures);
   const lines = caseLines(groups, fullResults);
-  const reran = failures.length > 0 && results.some(result => result.rerun !== undefined);
-  return [heading(failures.length > 0 ? `没通过的用例（${failures.length} 条）` : '用例以外的错误'), plain(reran ? [verdictLine(failures), ...lines] : lines)];
+  const reran = failures.length > 0 && (results.some(result => result.rerun !== undefined) || failures.some(failure => failure.repeats !== undefined));
+  const header = [...(reran ? [verdictLine(failures)] : []), ...crossNightLine(results, markOf, Math.min(history.length, MOST_NIGHTS))];
+  return [heading(failures.length > 0 ? `没通过的用例（${failures.length} 条）` : '用例以外的错误'), plain([...header, ...lines])];
 }
 
-function partSection(run, part, jobs, results, candidates) {
+function partSection(run, part, jobs, results, candidates, history) {
   const ran = jobs.filter(job => job.status === 'completed' && job.conclusion !== 'skipped');
   const { broken, skipped } = jobReport(jobs);
-  const cases = caseSection(results, part.fullResults);
+  const cases = caseSection(results, part.fullResults, history);
   if (broken.length === 0 && cases.length === 0) return ran.length === 0 ? [] : [{ tag: 'hr' }, lark(`**【${part.title}】**${ran.length} 个作业全部通过`)];
   const elements = [{ tag: 'hr' }, lark(`**【${part.title}】**`)];
   if (broken.length > 0) {
@@ -234,18 +262,18 @@ function partSection(run, part, jobs, results, candidates) {
     elements.push(heading(`没通过的作业（${broken.length} 个）`), plain(lines));
   }
   elements.push(...cases);
-  if (candidates !== undefined) elements.push(...candidateSection(run, candidates, name => partOf(name) === part.key));
+  if (candidates !== undefined && part.candidates) elements.push(...candidateSection(run, candidates, name => partOf(name) === part.key));
   return elements;
 }
 
-export function failureCard({ run, jobs, results, triage, rehearsal = false, candidates }) {
+export function failureCard({ run, jobs, results, triage, rehearsal = false, candidates, history = [], scorecardLine }) {
   if (!somethingFailed(jobs, results)) return undefined;
   const readable = results.filter(result => result.unreadable === undefined);
   const unreadable = results.filter(result => result.unreadable !== undefined);
-  const elements = [plain([`${run.head_branch}@${run.head_sha.slice(0, 9)} · ${EVENTS[run.event] ?? run.event}`])];
+  const elements = [plain([`${run.head_branch}@${run.head_sha.slice(0, 9)} · ${EVENTS[run.event] ?? run.event}`, ...(scorecardLine === undefined ? [] : [scorecardLine])])];
   for (const part of PARTS) {
     const partJobs = jobs.filter(job => partOf(job.name) === part.key);
-    elements.push(...partSection(run, part, partJobs, readable.filter(result => resultPart(result) === part.key), candidates));
+    elements.push(...partSection(run, part, partJobs, readable.filter(result => resultPart(result) === part.key), candidates, history));
   }
   if (unreadable.length > 0) elements.push({ tag: 'hr' }, plain(['结果文件没读全，有些用例没有列出', ...unreadable.map(result => `· ${shortened(result.unreadable)}`)]));
   elements.push(
@@ -340,14 +368,26 @@ async function candidatesFor(github, run, jobs) {
   }
 }
 
-export async function notify({ runId, runUrl, resultsDir, resultsDownloadFailed = false, triage, rehearsal = false, github, post }) {
+async function earlierNights(loadHistory, run) {
+  try {
+    return { history: await loadHistory(run) };
+  } catch (error) {
+    return { history: [], problem: `没能读到前几晚的记录：${shortened(error.message)}` };
+  }
+}
+
+export async function notify({ runId, runUrl, resultsDir, resultsDownloadFailed = false, triage, rehearsal = false, github, post, loadHistory = async () => [], metrics = { documents: [], problems: [] }, write = () => {} }) {
   let card;
   try {
     const run = await github.run(runId);
     const jobs = await github.jobs(runId, run.run_attempt);
     const results = [...readResults(resultsDir), ...(resultsDownloadFailed ? [{ unreadable: '下载 e2e-results-* artifact 失败' }] : [])];
+    const record = nightRecord({ run, jobs, results });
+    const { history, problem } = await earlierNights(loadHistory, run);
+    const scores = scorecard({ record, history, metricDocuments: metrics.documents, problems: [...metrics.problems, ...(problem === undefined ? [] : [problem])] });
+    write({ record, scorecard: scores });
     if (!somethingFailed(jobs, results)) return 'passed';
-    card = failureCard({ run, jobs, results, triage, rehearsal, candidates: await candidatesFor(github, run, jobs) });
+    card = failureCard({ run, jobs, results, triage, rehearsal, candidates: await candidatesFor(github, run, jobs), history, scorecardLine: scores.headline });
   } catch (error) {
     await post(unknownOutcomeCard({ runUrl, reason: error.message, triage, rehearsal }));
     throw error;
@@ -365,6 +405,11 @@ async function main() {
       rehearsal: { type: 'boolean', default: false },
       'results-download-failed': { type: 'boolean', default: false },
       'dry-run': { type: 'boolean', default: false },
+      'history-dir': { type: 'string' },
+      'metrics-dir': { type: 'string' },
+      'metrics-download-failed': { type: 'boolean', default: false },
+      'record-out': { type: 'string' },
+      'scorecard-out': { type: 'string' },
     },
   });
   const dryRun = values['dry-run'];
@@ -396,7 +441,29 @@ async function main() {
   const runUrl = `${process.env.GITHUB_SERVER_URL ?? 'https://github.com'}/${settings.GITHUB_REPOSITORY}/actions/runs/${settings.GITHUB_RUN_ID}`;
   const rehearsal = values.rehearsal;
   const resultsDownloadFailed = values['results-download-failed'];
-  const outcome = await notify({ runId: settings.GITHUB_RUN_ID, runUrl, resultsDir: settings['--results-dir'], resultsDownloadFailed, triage, rehearsal, github, post });
+  const historyDir = values['history-dir'];
+  const loadHistory = async run => {
+    if (historyDir === undefined) return [];
+    const outcomes = await downloadHistory({ github, run, dir: historyDir, download: ghDownload(settings.GITHUB_REPOSITORY) });
+    console.log(`Downloaded the records of ${outcomes.filter(outcome => outcome.downloaded).length} of the last ${outcomes.length} nightly runs.`);
+    return readHistory(historyDir);
+  };
+  const read = values['metrics-dir'] === undefined ? { documents: [], problems: [] } : readMetricDocuments(values['metrics-dir']);
+  const metrics = values['metrics-download-failed'] ? { ...read, problems: [...read.problems, '下载 nightly-metrics-* artifact 失败'] } : read;
+  const write = ({ record, scorecard: card }) => {
+    for (const [path, content] of [
+      [values['record-out'], record],
+      [values['scorecard-out'], card],
+    ]) {
+      if (path === undefined) continue;
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, `${JSON.stringify(content)}\n`);
+    }
+    const summary = process.env.GITHUB_STEP_SUMMARY;
+    if (summary !== undefined && summary !== '') appendFileSync(summary, scorecardMarkdown(card));
+    console.log(card.headline);
+  };
+  const outcome = await notify({ runId: settings.GITHUB_RUN_ID, runUrl, resultsDir: settings['--results-dir'], resultsDownloadFailed, triage, rehearsal, github, post, loadHistory, metrics, write });
   if (outcome === 'passed') console.log(`Every job of run ${settings.GITHUB_RUN_ID} passed; nothing was sent to Feishu.`);
   else console.log(dryRun ? 'Printed the Feishu card above instead of sending it (--dry-run).' : 'Posted the failed jobs and cases to Feishu.');
 }
