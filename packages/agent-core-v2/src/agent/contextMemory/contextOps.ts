@@ -35,7 +35,6 @@ export function readContextCompactionShapeInput(
     compactedCount: readContextCompactedCount(fields),
     tokensBefore: readOptionalNumber(fields, 'tokensBefore') ?? 0,
     tokensAfter: readOptionalNumber(fields, 'tokensAfter'),
-    summaryOutputTokens: readOptionalNumber(fields, 'summaryOutputTokens'),
     anchorInputTokens: readOptionalNumber(fields, 'anchorInputTokens'),
     keptUserMessageCount,
     keptHeadUserMessageCount: readOptionalNumber(fields, 'keptHeadUserMessageCount'),

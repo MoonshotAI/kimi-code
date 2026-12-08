@@ -114,7 +114,6 @@ describe('Agent token counting (stateless projection)', () => {
       summary: 'summary of u1',
       compactedCount: 2,
       tokensBefore: 1_000,
-      summaryOutputTokens: 500,
     }, { dispatcher: ctx.dispatcher });
 
     expect(tokenCounting.latestMeasured()).toBe(0);

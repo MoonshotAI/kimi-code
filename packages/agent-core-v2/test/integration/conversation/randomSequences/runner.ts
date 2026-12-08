@@ -30,7 +30,7 @@ import { shapeTool, toolResultCombinations, WRITE_NOTE } from '../../../harness/
 import type { RecordedEventEntry } from '../../../snapshot/events';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { renderCompactionInstruction } from '#/agent/fullCompaction/compactionInstruction';
-import { shrinkCompactionHistoryAfterOverflow } from '#/agent/fullCompaction/fullCompactionService';
+import { compactionSummaryPrefix, shrinkCompactionHistoryAfterOverflow } from '#/agent/fullCompaction/fullCompactionService';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentConversationUndoService } from '#/agent/undo/undo';
@@ -763,15 +763,19 @@ export class Conversation {
   }
 
   canRejectCompaction(): boolean {
-    return this.loop().history().at(-1)?.role === 'assistant';
+    return this.summaryPrefix().length > 1;
   }
 
   async compact(rejected = false): Promise<boolean> {
     const prefix = this.summaryPrefix();
-    const cannotComplete = prefix.length === 0 || (rejected && shrinkCompactionHistoryAfterOverflow(prefix, 1).length === 0);
+    const dropsOldest = rejected && prefix.length > 1 && shrinkCompactionHistoryAfterOverflow(prefix, 1).length > 0;
+    const cannotComplete = prefix.length === 0 || (rejected && !dropsOldest);
+    const truncatesBaseline = this.compactionTruncatesBaseline(prefix);
     if (rejected && prefix.length > 0) this.model.lane('compaction').script(httpError(400, { message: CONTEXT_TOO_LONG }));
-    this.dropBreaksOutsideSummaryPrefix();
-    this.declarePendingBreaks(rejected && !cannotComplete);
+    if (truncatesBaseline && !dropsOldest) {
+      this.model.expectCacheBreak('compaction summarizes through the latest assistant reply and leaves the unanswered tail after the summary', { at: 'history' });
+    }
+    this.declarePendingBreaks(dropsOldest);
     const finished = this.agent.onceAny(['compaction.completed', 'compaction.cancelled', 'compaction.blocked', 'error']);
     this.ledger.act();
     const historyLength = this.loop().history().length;
@@ -1027,29 +1031,31 @@ export class Conversation {
   }
 
   private summaryPrefix(): readonly ContextMessage[] {
-    const history = this.loop().history();
-    for (let i = history.length - 1; i >= 0; i--) {
-      const message = history[i]!;
-      if (message.role === 'assistant' && message.usage !== undefined) return history.slice(0, i);
-    }
-    return history;
+    return compactionSummaryPrefix(this.loop().history());
   }
 
-  private dropBreaksOutsideSummaryPrefix(): void {
-    const history = this.loop().history();
-    const prefix = this.summaryPrefix();
-    if (prefix.length === history.length) return;
-    this.pendingBreaks = this.pendingBreaks.filter((pending) => {
-      if (pending.part !== 'history' || pending.kept === undefined) return true;
-      const kept = pending.kept;
-      const insidePrefix = prefix.some((message) =>
-        message.content.some((part) => part.type === 'text' && part.text.includes(kept)) ||
-        (message.role === 'assistant' && message.toolCalls.some((call) => call.id === kept)),
+  private compactionTruncatesBaseline(prefix: readonly ContextMessage[]): boolean {
+    const model = this.loop().getModel();
+    const hasPendingHistoryBreak = this.pendingBreaks.some(
+      (pending) => pending.part === 'history' && pending.sentTo.has(model) && !pending.declaredFor.has(model),
+    );
+    if (hasPendingHistoryBreak) return false;
+    const baseline = this.lastMainRequest(model);
+    const last = prefix.at(-1);
+    if (baseline === undefined || last === undefined) return false;
+    const messages = baseline.view.messages;
+    if (last.role === 'assistant') {
+      const text = last.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
+      const callIds = new Set(last.toolCalls.map((call) => call.id));
+      return messages.some((message) =>
+        message.role === 'assistant' &&
+        ((callIds.size > 0 && message.calls.some((call) => callIds.has(call.id))) ||
+          (callIds.size === 0 && text.length > 0 && message.text === text)),
       );
-      if (insidePrefix) return true;
-      this.log.push(`  no break declared because ${pending.reason}; compaction summarizes only the prefix before that change`);
-      return false;
-    });
+    }
+    if (last.role !== 'tool') return false;
+    const index = messages.findLastIndex((message) => message.role === 'tool' && message.callId === last.toolCallId);
+    return index >= 0 && index < messages.length - 1;
   }
 
   private lastMainRequest(model: string): ModelRequest | undefined {

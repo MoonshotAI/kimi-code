@@ -46,8 +46,6 @@ export interface ContextCompactionShapeInput {
   readonly compactedCount: number;
   readonly tokensBefore: number;
   readonly tokensAfter?: number;
-  readonly summaryOutputTokens?: number;
-  readonly requestOverheadTokens?: number;
   readonly anchorInputTokens?: number;
   readonly keptUserMessageCount?: number;
   readonly keptHeadUserMessageCount?: number;
@@ -94,12 +92,9 @@ export function buildContextCompactionShape(
   }
 
   const committed = history.filter((message) => !isAssistantPlaceholder(message));
+  const prefix = committed.slice(0, input.compactedCount);
   const suffix = committed.slice(input.compactedCount);
-  const preserveVerbatimSuffix = suffix.some(
-    (message) => message.role === 'tool' || message.role === 'assistant',
-  );
-  const userSelectionSource = preserveVerbatimSuffix ? committed.slice(0, input.compactedCount) : committed;
-  const compactableUserMessages = collectCompactableUserMessages(userSelectionSource);
+  const compactableUserMessages = collectCompactableUserMessages(prefix);
   const selection = selectCompactionUserMessages(
     compactableUserMessages,
     COMPACT_USER_MESSAGE_MAX_TOKENS,
@@ -119,14 +114,9 @@ export function buildContextCompactionShape(
   const keptHeadUserMessageCount =
     input.keptHeadUserMessageCount ?? (selection.elided ? selection.head.length : undefined);
 
-  if (preserveVerbatimSuffix) {
-    const prefixTokens =
-      input.anchorInputTokens ??
-      (input.requestOverheadTokens ?? 0) +
-        (input.summaryOutputTokens ?? estimate.text(contextSummary)) +
-        estimate.messages(keptMessages);
-    const anchor = refreshRetainedAnchor(suffix[0], prefixTokens);
-    const retained = anchor === undefined ? suffix : [anchor.message, ...suffix.slice(1)];
+  if (input.anchorInputTokens !== undefined) {
+    const anchor = refreshRetainedAnchor(suffix[0], input.anchorInputTokens);
+    const retained = anchor === undefined ? suffix : [anchor, ...suffix.slice(1)];
     const tail = withContinuationReminder(retained);
     const messages = [...keptMessages, summaryMessage, ...tail];
     return {
@@ -134,12 +124,8 @@ export function buildContextCompactionShape(
       contextSummary,
       compactedCount: input.compactedCount,
       tokensBefore: input.tokensBefore,
-      tokensAfter:
-        input.tokensAfter ??
-        (anchor === undefined
-          ? prefixTokens + estimate.messages(tail)
-          : grandTotal(anchor.usage) + estimate.messages(tail.slice(1))),
-      anchorInputTokens: anchor === undefined ? undefined : prefixTokens,
+      tokensAfter: input.tokensAfter ?? projectCompactedTokens(messages, estimate),
+      ...(anchor === undefined ? {} : { anchorInputTokens: input.anchorInputTokens }),
       keptUserMessageCount,
       keptHeadUserMessageCount,
       appendedInjectionCount: suffix.filter((message) => message.origin?.kind === 'injection').length,
@@ -148,31 +134,34 @@ export function buildContextCompactionShape(
     };
   }
 
-  const continuationMessage = createCompactionContinuationMessage();
-  const appendedInjections = suffix.filter((message) => message.origin?.kind === 'injection');
-  const tokensAfter =
-    input.tokensAfter ??
-    (input.requestOverheadTokens ?? 0) +
-      (input.summaryOutputTokens ?? estimate.text(contextSummary)) +
-      estimate.messages([...keptMessages, continuationMessage, ...appendedInjections]);
-
+  const tail = withContinuationReminder(suffix);
+  const messages = [...keptMessages, summaryMessage, ...tail];
   return {
     summary: input.summary,
     contextSummary,
     compactedCount: input.compactedCount,
     tokensBefore: input.tokensBefore,
-    tokensAfter,
+    tokensAfter: input.tokensAfter ?? projectCompactedTokens(messages, estimate),
     keptUserMessageCount,
     keptHeadUserMessageCount,
-    appendedInjectionCount: appendedInjections.length,
+    appendedInjectionCount: suffix.filter((message) => message.origin?.kind === 'injection').length,
     droppedCount: input.droppedCount,
-    messages: [
-      ...keptMessages,
-      summaryMessage,
-      continuationMessage,
-      ...appendedInjections,
-    ],
+    messages,
   };
+}
+
+function projectCompactedTokens(
+  messages: readonly ContextMessage[],
+  estimate: TokenEstimate,
+): number {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i]!;
+    if (message.role !== 'assistant' || message.usage === undefined) continue;
+    const total = grandTotal(message.usage);
+    if (!Number.isFinite(total) || total <= 0) continue;
+    return total + estimate.messages(messages.slice(i + 1));
+  }
+  return estimate.messages(messages);
 }
 
 function isAssistantPlaceholder(message: ContextMessage): boolean {
@@ -180,15 +169,10 @@ function isAssistantPlaceholder(message: ContextMessage): boolean {
     message.content.length === 0 && message.toolCalls.length === 0;
 }
 
-interface RetainedAnchor {
-  readonly message: ContextMessage;
-  readonly usage: TokenUsage;
-}
-
 function refreshRetainedAnchor(
   message: ContextMessage | undefined,
   inputTokens: number,
-): RetainedAnchor | undefined {
+): ContextMessage | undefined {
   if (message?.role !== 'assistant' || message.usage === undefined) return undefined;
   const usage: TokenUsage = {
     inputOther: inputTokens,
@@ -196,7 +180,7 @@ function refreshRetainedAnchor(
     inputCacheCreation: 0,
     source: usageSourceOf(message.usage) === 'estimated' ? 'estimated' : 'partial',
   };
-  return { message: { ...message, usage }, usage };
+  return { ...message, usage };
 }
 
 function withContinuationReminder(suffix: readonly ContextMessage[]): ContextMessage[] {

@@ -648,8 +648,12 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     const originalHistory = this.loopService.previewRequestContent().messages.map((entry) => contextFromHistoryEntry(entry));
     const anchorIndex = findLatestAssistantUsageIndex(originalHistory);
     const anchor = anchorIndex >= 0 ? originalHistory[anchorIndex]! : undefined;
-    const prefixToSummarize = anchorIndex >= 0 ? originalHistory.slice(0, anchorIndex) : originalHistory;
+    const prefixToSummarize = compactionSummaryPrefix(originalHistory);
     const compactedCount = prefixToSummarize.length;
+    const extendedToolResultTokens =
+      anchorIndex >= 0
+        ? this.tokenCounting.estimateMessages(prefixToSummarize.slice(anchorIndex + 1))
+        : 0;
     const tokensBefore =
       anchorIndex >= 0
         ? assistantUsageTotal(originalHistory[anchorIndex]!)!
@@ -658,12 +662,6 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     let thinkingEffort = this.loopService.data().thinkingLevel;
 
     try {
-      if (compactedCount === 0) {
-        throw new Error2(
-          ErrorCodes.COMPACTION_UNABLE,
-          'No earlier messages to compact before the latest assistant reply.',
-        );
-      }
       const signal = active.abortController.signal;
       signal.throwIfAborted();
 
@@ -697,17 +695,19 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         const messagesToCompact = historyForModel;
         const messages: Message[] = [...messagesToCompact, instructionMessage];
         const profiledRequestTokens = tokenProfile.estimateRequest(messages);
+        const instructionTokens = this.tokenCounting.estimateMessage(instructionMessage);
         const estimatedCompactionRequestTokens =
           messagesToCompact.length === prefixToSummarize.length
             ? Math.max(
-                tokensBefore + this.tokenCounting.estimateMessage(instructionMessage),
+                tokensBefore + extendedToolResultTokens + instructionTokens,
                 profiledRequestTokens,
               )
             : profiledRequestTokens;
         const effectiveMaxTokens = this.getEffectiveMaxContextTokens();
         const usedContextTokens = compactionRequestUsedTokens({
           anchorUsage: anchor?.usage,
-          instructionTokens: this.tokenCounting.estimateMessage(instructionMessage),
+          extendedToolResultTokens,
+          instructionTokens,
           estimatedRequestTokens: estimatedCompactionRequestTokens,
           maxTokens: effectiveMaxTokens,
           droppedCount,
@@ -819,8 +819,6 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         contextSummary,
         compactedCount,
         tokensBefore,
-        summaryOutputTokens,
-        requestOverheadTokens: this.requestTokens([]),
         droppedCount: dropped,
       }, {
         text: (text) => this.tokenCounting.estimateText(text),
@@ -829,9 +827,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       });
       let tokensAfter = compacted.tokensAfter;
       if (!this.loopService.replaceHistory(historyFromContextPreservingToolNotes(compacted.messages), 'compaction', () => {
-        if (compacted.anchorInputTokens !== undefined) {
-          tokensAfter = this.tokenCounting.get(agentContextOfScope(this.agent)).size;
-        }
+        tokensAfter = this.tokenCounting.statusSize(agentContextOfScope(this.agent));
         void this.dispatcher.dispatch(new ContextApplyCompaction({
           agentId: this.agent.agentId,
           summary: compacted.summary,
@@ -840,7 +836,6 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
           tokensBefore: compacted.tokensBefore,
           tokensAfter,
           summaryOutputTokens,
-          anchorInputTokens: compacted.anchorInputTokens,
           keptUserMessageCount: compacted.keptUserMessageCount,
           keptHeadUserMessageCount: compacted.keptHeadUserMessageCount,
           appendedInjectionCount: compacted.appendedInjectionCount,
@@ -856,7 +851,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       })) {
         throw new Error2(ErrorCodes.INTERNAL, 'Loop rejected compacted history');
       }
-      const { messages: _messages, anchorInputTokens: _anchorInputTokens, ...shape } = compacted;
+      const { messages: _messages, ...shape } = compacted;
       const result = { ...shape, tokensAfter };
 
       const properties: CompactionFinishedEvent = {
@@ -956,12 +951,24 @@ interface HistoryTokenProfile {
   readonly estimateRequest: (messages: readonly Message[]) => number;
 }
 
+export function compactionSummaryPrefix<T extends Message>(messages: readonly T[]): readonly T[] {
+  const anchorIndex = findLatestAssistantUsageIndex(messages);
+  if (anchorIndex < 0) return messages;
+  const anchor = messages[anchorIndex]!;
+  let end = anchorIndex + 1;
+  if (anchor.role === 'assistant' && anchor.toolCalls.length > 0) {
+    while (end < messages.length && messages[end]!.role === 'tool') end += 1;
+  }
+  return messages.slice(0, end);
+}
+
 function assistantUsageTotal(message: Message): number | undefined {
   if (message.role !== 'assistant') return undefined;
+  if ((message as ContextMessage).partial === true || message.attributes?.partial === true) return undefined;
   const usage = (message as ContextMessage).usage ?? message.attributes?.usage;
   if (usage === undefined) return undefined;
   const total = grandTotal(usage);
-  return total !== undefined && Number.isFinite(total) && total > 0 ? total : undefined;
+  return Number.isFinite(total) && total > 0 ? total : undefined;
 }
 
 function buildHistoryTokenProfile(

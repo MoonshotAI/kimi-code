@@ -1,5 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, Type } from '@google/genai';
 import OpenAI from 'openai';
 import type { ChatCompletionCreateParamsNonStreaming, ChatCompletionMessageParam, ChatCompletionTool } from 'openai/resources/chat/completions';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -261,26 +261,48 @@ describe('prompt cache ledger', () => {
     expect(problemsOf(model)).toEqual([expect.stringContaining('request #3 (every request) does not extend request #2 under prompt cache key "session-1": tools[1] Bash is missing')]);
   });
 
-  it('lets a compaction request summarize a prefix of the last main request followed by one user instruction', async () => {
+  it('lets a compaction request extend the last main request with the latest reply, tool results, and one user instruction', async () => {
     const model = fakeModel();
     const ask = openai(model);
     const instruction: ChatCompletionMessageParam = { role: 'user', content: 'Summarize the conversation.' };
 
     await ask({ messages: SECOND_TURN, role: 'main' });
-    await ask({ messages: [SYSTEM, FIRST_TURN[1]!, instruction], role: 'compaction' });
+    await ask({
+      messages: [
+        ...SECOND_TURN,
+        {
+          role: 'assistant',
+          content: 'Checking the notes.',
+          tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'Read', arguments: '{"path":"notes.txt"}' } }],
+        },
+        { role: 'tool', tool_call_id: 'call_1', content: 'launch on friday' },
+        instruction,
+      ],
+      role: 'compaction',
+    });
 
     const entries = model.promptCache();
-    expect(entries[1]).toMatchObject({
-      role: 'compaction',
-      baseline: 0,
-      break: { part: 'history' },
-      explanation: 'compaction summarizes a prefix of the last main request',
-    });
-    expect(entries[1]!.reusedTokens).toBeGreaterThan(0);
+    expect(entries[1]).toMatchObject({ role: 'compaction', baseline: 0, break: undefined });
+    expect(entries[1]!.reusedTokens).toBe(entries[0]!.totalTokens);
     expect(problemsOf(model)).toEqual([]);
   });
 
-  it('lets a Google compaction request append its instruction to the last shared user content', async () => {
+  it('reports a compaction request that leaves out an unanswered tail without declaring a break', async () => {
+    const model = fakeModel();
+    const ask = openai(model);
+    const instruction: ChatCompletionMessageParam = { role: 'user', content: 'Summarize the conversation.' };
+
+    await ask({ messages: SECOND_TURN, role: 'main' });
+    await ask({
+      messages: [...SECOND_TURN.slice(0, -1), instruction],
+      role: 'compaction',
+    });
+
+    expect(model.promptCache()[1]?.break).toMatchObject({ region: 'messages', part: 'history', previous: 'messages[3] user' });
+    expect(problemsOf(model)).toEqual([expect.stringContaining('request #1 (every request) does not extend request #0')]);
+  });
+
+  it('lets a Google compaction request extend the last main request with the latest reply, tool results, and instruction', async () => {
     const instruction = 'Summarize the conversation.';
     const google = createFakeModel({
       ...CHECKED,
@@ -291,20 +313,25 @@ describe('prompt cache ledger', () => {
     await google.listen();
     const client = new GoogleGenAI({ apiKey: 'test-key', httpOptions: { baseUrl: google.origin } });
     const send = (contents: unknown) =>
-      client.models.generateContent({ model: 'testkit-model', contents: contents as never });
+      client.models.generateContent({
+        model: 'testkit-model',
+        contents: contents as never,
+        config: { tools: [{ functionDeclarations: [{ name: 'Bash', parameters: { type: Type.OBJECT, properties: { command: { type: Type.STRING } } } }] }] },
+      });
 
     const prefix = [
       { role: 'user', parts: [{ text: 'First question.' }] },
       { role: 'model', parts: [{ text: 'First answer.' }] },
+      { role: 'user', parts: [{ text: 'Next question.' }] },
     ];
-    await send([...prefix, { role: 'user', parts: [{ text: 'Next question.' }] }, { role: 'model', parts: [{ text: 'Undone reply.' }] }]);
-    await send([...prefix, { role: 'user', parts: [{ text: 'Next question.' }, { text: instruction }] }]);
+    await send(prefix);
+    await send([
+      ...prefix,
+      { role: 'model', parts: [{ functionCall: { name: 'Bash', args: { command: 'ls' } } }] },
+      { role: 'user', parts: [{ functionResponse: { name: 'Bash', response: { output: 'notes.txt' } } }, { text: instruction }] },
+    ]);
 
-    expect(google.promptCache()[1]).toMatchObject({
-      role: 'compaction',
-      baseline: 0,
-      explanation: 'compaction summarizes a prefix of the last main request',
-    });
+    expect(google.promptCache()[1]).toMatchObject({ role: 'compaction', baseline: 0, break: undefined });
     expect(problemsOf(google)).toEqual([]);
   });
 
