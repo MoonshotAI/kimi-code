@@ -30,6 +30,7 @@ const ACCEPTED: Record<string, readonly string[]> = {
   tower: ['on', 'off'],
   'wait-for': ['on', 'off'],
   'read-media-merged': ['on', 'off'],
+  'session-cron-panel': ['on', 'off'],
   'browser-tab-title': [
     'workspace-session',
     'session-workspace',
@@ -57,6 +58,7 @@ const REJECTED: Record<string, readonly unknown[]> = {
   tower: ['yes', 1],
   'wait-for': ['yes', true],
   'read-media-merged': ['yes', true],
+  'session-cron-panel': ['true', 1],
   'browser-tab-title': ['custom', ''],
 };
 

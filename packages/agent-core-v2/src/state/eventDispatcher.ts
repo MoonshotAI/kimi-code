@@ -41,6 +41,7 @@ export interface IEventDispatcher extends DurableRuntimeParticipantHost {
   onDidCommit<P, E extends Event2<P>>(cls: Event2Class<P, E>, listener: (event: E) => void): IDisposable;
   onDidDispatch<P, E extends Event2<P>>(cls: Event2Class<P, E>, listener: (event: E) => void): IDisposable;
   restore(): Promise<void>;
+  whenRestoreSettled(): Promise<void>;
   flush(): Promise<void>;
 }
 

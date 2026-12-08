@@ -30,6 +30,7 @@ import { registerPluginsRoutes } from './plugins';
 import { registerPromptsRoutes } from './prompts';
 import { registerRemoteControlRoutes, type RemoteControlRouteOptions } from './remoteControl';
 import { registerEnvironmentRoutes } from './environment';
+import { registerSessionCronRoutes } from './sessionCron';
 import { registerSessionMediaRoutes } from './sessionMedia';
 import { registerSessionRatingRoutes } from './sessionRating';
 import { registerSessionExportRoute } from './sessionExport';
@@ -251,6 +252,10 @@ export async function registerApiV1Routes(
       registerMcpRoutes(apiV1 as unknown as Parameters<typeof registerMcpRoutes>[0], core);
       registerFileHistoryRoutes(
         apiV1 as unknown as Parameters<typeof registerFileHistoryRoutes>[0],
+        core,
+      );
+      registerSessionCronRoutes(
+        apiV1 as unknown as Parameters<typeof registerSessionCronRoutes>[0],
         core,
       );
       registerConversationRoutes(

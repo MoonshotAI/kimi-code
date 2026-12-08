@@ -4,6 +4,7 @@ import { defineStore } from 'pinia';
 import {
   setContextInspectorEnabled,
   setServerHostProfile,
+  setSessionCronPanel,
   setSessionMentions,
   setSidebarTabs,
 } from '@moonshot-ai/app-core/composables';
@@ -50,6 +51,11 @@ const LEGACY_LOCAL_EXPERIMENTAL_ENTRIES = [
   {
     id: 'sidebar_multi_tab',
     storageKey: STORAGE_KEYS.sidebarMultiTab,
+    trueLiteral: '1',
+  },
+  {
+    id: 'session_cron_panel',
+    storageKey: STORAGE_KEYS.sessionCronPanel,
     trueLiteral: '1',
   },
 ] as const;
@@ -173,6 +179,16 @@ export const useConfigStore = defineStore('kimi.config', () => {
         : experimentalFlags.value['sidebar_multi_tab'] === true ||
           safeGetString(STORAGE_KEYS.sidebarMultiTab) === '1';
     setSidebarTabs(sidebarTabsEnabled);
+
+    const cronPanelFeature = experimentalFeatures.value.find(
+      (feature) => feature.id === 'session_cron_panel',
+    );
+    const cronPanelEnabled =
+      cronPanelFeature !== undefined
+        ? cronPanelFeature.enabled
+        : experimentalFlags.value['session_cron_panel'] === true ||
+          safeGetString(STORAGE_KEYS.sessionCronPanel) === '1';
+    setSessionCronPanel(cronPanelEnabled);
   }
 
   function noteConfigWrite(): void {

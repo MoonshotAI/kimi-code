@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useContextInspector } from '@moonshot-ai/app-core/composables';
+import { useContextInspector, useSessionCronPanel } from '@moonshot-ai/app-core/composables';
+import { Icon, IconButton, Spinner } from '@moonshot-ai/app-ui';
 import { sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
-import { sessionWorktreeDisplay, type CompactPhase } from '@moonshot-ai/app-components/support';
+import { SessionCronSection } from '@moonshot-ai/app-components';
+import { SessionInfoPopover, sessionWorktreeDisplay, type CompactPhase } from '@moonshot-ai/app-components/support';
 import { useSessionInfo, type PanelTab } from '@moonshot-ai/app-client/composables';
 import type { PanelLauncherType } from '@moonshot-ai/app-client/panel';
 import SessionInfoContext from './SessionInfoContext.vue';
@@ -42,6 +44,7 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 const { contextInspectorEnabled } = useContextInspector();
+const { sessionCronPanel } = useSessionCronPanel();
 const {
   rows: sessionInfoRows,
   contextState: sessionInfoContextState,
@@ -168,6 +171,7 @@ watch(
         @open="(type) => emit('open', type)"
         @show-tabs="emit('showTabs')"
       />
+      <SessionCronSection v-if="sessionCronPanel" :session-id="sessionId" />
     </div>
   </aside>
 </template>

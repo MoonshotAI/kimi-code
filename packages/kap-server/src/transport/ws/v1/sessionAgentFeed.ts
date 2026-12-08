@@ -1,4 +1,6 @@
 import {
+  CRON_STALE_THRESHOLD_MS,
+  IAgentCronService,
   IAgentLoopService,
   IAgentTodoService,
   IEventBus,
@@ -16,14 +18,17 @@ import type {
   AgentState,
   ContextEventMessage,
   ContextState,
+  CronEventMessage,
   GoalEventMessage,
   GoalState,
   TodoEventMessage,
 } from '../../../protocol/ws-agent';
+import type { CronJobState } from '../../../protocol/rest-cron';
 import {
   optionalService,
   readAgentState,
   readContextState,
+  readCronJobs,
   readGoalState,
   readTodoItems,
 } from './agentState';
@@ -114,9 +119,11 @@ class AgentWatch implements IDisposable {
   private lastAgent?: string;
   private lastGoal?: string;
   private lastTodo?: string;
+  private lastCron?: string;
   private lastContext?: string;
   private pendingContext?: ContextState;
   private contextTimer?: ReturnType<typeof setTimeout>;
+  private staleTimer?: ReturnType<typeof setTimeout>;
   private readonly subscriptions: IDisposable[] = [];
 
   constructor(
@@ -153,6 +160,16 @@ class AgentWatch implements IDisposable {
         }),
       );
     }
+    if (this.agentId === MAIN_AGENT_ID) {
+      const cron = optionalService(handle, IAgentCronService);
+      if (cron !== undefined) {
+        this.subscriptions.push(
+          cron.onDidChange(() => {
+            this.schedule();
+          }),
+        );
+      }
+    }
     if (announce) this.schedule();
     else this.prime();
   }
@@ -163,6 +180,7 @@ class AgentWatch implements IDisposable {
     if (context !== undefined) messages.push(this.contextMessage(context));
     if (this.agentId === MAIN_AGENT_ID) messages.push(this.goalMessage(readGoalState(this.handle)));
     messages.push(this.todoMessage());
+    if (this.agentId === MAIN_AGENT_ID) messages.push(this.cronMessage());
     return messages;
   }
 
@@ -172,6 +190,8 @@ class AgentWatch implements IDisposable {
     this.subscriptions.length = 0;
     if (this.contextTimer !== undefined) clearTimeout(this.contextTimer);
     this.contextTimer = undefined;
+    if (this.staleTimer !== undefined) clearTimeout(this.staleTimer);
+    this.staleTimer = undefined;
   }
 
   captureBeforeClose(): void {
@@ -205,7 +225,10 @@ class AgentWatch implements IDisposable {
 
   private prime(): void {
     this.lastAgent = agentKey(this.agentMessage());
-    if (this.agentId === MAIN_AGENT_ID) this.lastGoal = goalKey(readGoalState(this.handle));
+    if (this.agentId === MAIN_AGENT_ID) {
+      this.lastGoal = goalKey(readGoalState(this.handle));
+      this.lastCron = cronKey(this.cronMessage());
+    }
     this.lastTodo = todoKey(this.todoMessage());
     const context = readContextState(this.handle);
     this.lastContext = context === undefined ? undefined : JSON.stringify(context);
@@ -225,6 +248,12 @@ class AgentWatch implements IDisposable {
       if (nextGoal !== this.lastGoal) {
         this.lastGoal = nextGoal;
         this.send(this.agentId, this.goalMessage(goal));
+      }
+      const cron = this.cronMessage();
+      const nextCron = cronKey(cron);
+      if (nextCron !== this.lastCron) {
+        this.lastCron = nextCron;
+        this.send(this.agentId, cron);
       }
     }
 
@@ -274,6 +303,43 @@ class AgentWatch implements IDisposable {
     return { type: 'todo', ...this.frameFields(), items: readTodoItems(this.handle) };
   }
 
+  private cronNow(): number {
+    const cron = optionalService(this.handle, IAgentCronService);
+    return typeof cron?.now === 'function' ? cron.now() : Date.now();
+  }
+
+  private cronMessage(): CronEventMessage {
+    const sampledAt = this.cronNow();
+    const jobs = readCronJobs(this.handle, sampledAt);
+    this.syncStaleTimer(jobs, sampledAt);
+    return { type: 'cron', ...this.frameFields(), jobs };
+  }
+
+  private syncStaleTimer(jobs: readonly CronJobState[], sampledAt: number): void {
+    if (this.staleTimer !== undefined) {
+      clearTimeout(this.staleTimer);
+      this.staleTimer = undefined;
+    }
+    if (this.disposed) return;
+    let earliest: number | undefined;
+    for (const job of jobs) {
+      if (!job.recurring || job.stale) continue;
+      const createdAt = Date.parse(job.created_at);
+      if (!Number.isFinite(createdAt)) continue;
+      const remaining = createdAt + CRON_STALE_THRESHOLD_MS - sampledAt;
+      if (remaining <= 0) continue;
+      if (earliest === undefined || remaining < earliest) earliest = remaining;
+    }
+    if (earliest === undefined) return;
+    const elapsed = Math.max(0, this.cronNow() - sampledAt);
+    const delay = Math.max(1, Math.min(earliest - elapsed + 1, 2_147_483_647));
+    this.staleTimer = setTimeout(() => {
+      this.staleTimer = undefined;
+      this.schedule();
+    }, delay);
+    this.staleTimer.unref?.();
+  }
+
   private frameFields(): { session_id: string; agent_id: string; event_created_at: string } {
     return {
       session_id: this.sessionId,
@@ -293,6 +359,10 @@ function goalKey(goal: GoalState | undefined): string {
 
 function todoKey(message: TodoEventMessage): string {
   return JSON.stringify(message.items);
+}
+
+function cronKey(message: CronEventMessage): string {
+  return JSON.stringify(message.jobs);
 }
 
 function loopRunning(handle: IAgentScopeHandle): boolean {

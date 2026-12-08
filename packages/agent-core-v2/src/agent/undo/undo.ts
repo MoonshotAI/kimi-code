@@ -10,6 +10,7 @@ export interface IAgentConversationUndoService {
 
   availability(): UndoAvailability;
   undo(turns: number): Promise<number>;
+  whenUndoSettled(): Promise<void>;
 }
 
 export const IAgentConversationUndoService: ServiceIdentifier<IAgentConversationUndoService> =

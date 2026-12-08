@@ -246,6 +246,56 @@ describe('EventDispatcherService', () => {
     expect(journal).toHaveLength(events.length);
   });
 
+  it('settles whenRestoreSettled waiters when replay completes, fails, or the dispatcher is disposed', async () => {
+    await dispatcher.restore();
+    await expect(dispatcher.whenRestoreSettled()).resolves.toBeUndefined();
+
+    const wire = ix.get(IWireService);
+    let releaseFlush!: () => void;
+    const flushGate = new Promise<void>((done) => { releaseFlush = done; });
+    let enteredFlush!: () => void;
+    const flushEntered = new Promise<void>((done) => { enteredFlush = done; });
+    let holdFlush = true;
+    const originalFlush = wire.flush.bind(wire);
+    vi.spyOn(wire, 'flush').mockImplementation(async () => {
+      if (!holdFlush) return originalFlush();
+      holdFlush = false;
+      enteredFlush();
+      await flushGate;
+      return originalFlush();
+    });
+
+    let settled = false;
+    const restoring = dispatcher.restore();
+    const waiting = dispatcher.whenRestoreSettled().then(() => { settled = true; });
+    await flushEntered;
+    expect(dispatcher.restorePhase).toBe('restoring');
+    await Promise.resolve();
+    expect(settled).toBe(false);
+
+    releaseFlush();
+    await restoring;
+    await waiting;
+    expect(settled).toBe(true);
+    expect(dispatcher.restorePhase).toBe('ready');
+
+    let failReplay!: () => void;
+    const failEntered = new Promise<void>((done) => { failReplay = done; });
+    vi.spyOn(wire, 'readRestoreChains').mockImplementationOnce(() => {
+      failReplay();
+      throw new Error('replay failed');
+    });
+    let failedSettled = false;
+    const failing = dispatcher.restore();
+    const waitingFailed = dispatcher.whenRestoreSettled().then(() => { failedSettled = true; });
+    await failEntered;
+    expect(failedSettled).toBe(false);
+    await expect(failing).rejects.toThrow('replay failed');
+    await waitingFailed;
+    expect(failedSettled).toBe(true);
+    expect(dispatcher.restorePhase).toBe('failed');
+  });
+
   it('folds a durable event into state and appends the serialized record', async () => {
     await dispatcher.dispatch(new CounterAdd({ by: 3 }));
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { Event } from '#/_base/event';
 import type { CronJobOrigin } from '#/agent/contextMemory/types';
 
 import type {
@@ -89,6 +90,7 @@ function createToolHarness(options: {
 
   const cron: IAgentCronService = {
     _serviceBrand: undefined,
+    onDidChange: Event.None as Event<void>,
     isDisabled: () => disabled,
     now: () => now,
     list: () => store.list(),

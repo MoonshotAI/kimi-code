@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, h, nextTick, reactive, type App } from 'vue';
-import { useContextInspector } from '@moonshot-ai/app-core/composables';
+import { useContextInspector, useSessionCronPanel } from '@moonshot-ai/app-core/composables';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { Icon, IconResolverKey } from '@moonshot-ai/app-ui';
 import { getIcon, type IconName } from '@moonshot-ai/app-ui/icons';
@@ -81,6 +81,7 @@ beforeEach(() => {
   sessionState.fsHome = null;
   store.unobserveContext.mockReset();
   useContextInspector().setContextInspectorEnabled(false);
+  useSessionCronPanel().setSessionCronPanel(false);
 });
 
 afterEach(() => {

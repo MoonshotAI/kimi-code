@@ -200,4 +200,36 @@ describe('session cron wire persistence', () => {
       rmSync(clockDir, { recursive: true, force: true });
     }
   });
+
+  it('emits onDidChange when tasks are added, updated, or removed', async () => {
+    const ctx = await bootCronContext();
+    try {
+      await ctx.restorePersisted();
+      const cron = ctx.get(IAgentCronService);
+      let changes = 0;
+      const sub = cron.onDidChange(() => { changes += 1; });
+
+      const task = cron.addTask({ cron: '0 9 * * *', prompt: 'daily', recurring: true });
+      await ctx.dispatcher.flush();
+      expect(changes).toBe(1);
+
+      await ctx.dispatcher.dispatch(new CronCursor({ id: task.id, lastFiredAt: 2000 }));
+      expect(changes).toBe(2);
+
+      cron.removeTasks([task.id]);
+      await ctx.dispatcher.flush();
+      expect(changes).toBe(3);
+
+      cron.removeTasks(['missing']);
+      await ctx.dispatcher.flush();
+      expect(changes).toBe(3);
+
+      sub.dispose();
+      cron.addTask({ cron: '0 10 * * *', prompt: 'later', recurring: true });
+      await ctx.dispatcher.flush();
+      expect(changes).toBe(3);
+    } finally {
+      await ctx.dispose();
+    }
+  });
 });

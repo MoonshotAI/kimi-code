@@ -454,6 +454,8 @@ export * from '#/features/cron/configSection';
 export * from '#/features/cron/cronService';
 export * from '#/features/cron/cronOps';
 export type { CronFiredEvent } from '#/features/cron/cronOps';
+export * from '#/features/cron/sessionCronStore';
+export * from '#/features/cron/internal/schedule';
 import '#/features/cron/cronFeature';
 export * from '#/features/cron/tools/cron-create/cron-create';
 export * from '#/features/cron/tools/cron-list/cron-list';

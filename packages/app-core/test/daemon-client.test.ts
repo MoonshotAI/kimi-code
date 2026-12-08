@@ -1437,6 +1437,7 @@ const BACKGROUND_READS: Array<{
   { name: 'workspace skills', call: (api, options) => api.listSkillsForWorkspace('ws/1', options), data: { skills: [] }, path: '/workspaces/ws%2F1/skills' },
   { name: 'workspace trust', call: (api, options) => api.getWorkspaceTrust('ws/1', options), data: { trusted: true }, path: '/workspaces/ws%2F1/trust' },
   { name: 'file changes', call: (api, options) => api.getTurnFileChanges('sess/1', 2, options), data: { changes: [] }, path: '/sessions/sess%2F1/file-history/changes?turn_number=2' },
+  { name: 'cron jobs', call: (api, options) => api.listCronJobs('sess/1', options), data: { jobs: [] }, path: '/sessions/sess%2F1/cron' },
   { name: 'git POST', call: (api, options) => api.getGitStatus('sess/1', { root: '/repo', paths: ['a.ts'] }, options), data: { branch: 'main', ahead: 0, behind: 0, entries: {}, additions: 0, deletions: 0 }, path: '/sessions/sess%2F1/fs:git_status', method: 'POST', body: { root: '/repo', paths: ['a.ts'] } },
   { name: 'diff POST', call: (api, options) => api.getFileDiff('sess/1', 'a.ts', { root: '/repo' }, options), data: { path: 'a.ts', diff: '', truncated: false }, path: '/sessions/sess%2F1/fs:diff', method: 'POST', body: { path: 'a.ts', root: '/repo' } },
   { name: 'PR POST', call: (api, options) => api.getPullRequest('sess/1', { root: '/repo' }, options), data: null, path: '/sessions/sess%2F1/fs:pull_request', method: 'POST', body: { root: '/repo' } },
@@ -1679,5 +1680,37 @@ describe('DaemonKimiWebApi.mkdirFs', () => {
     expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe(
       'http://daemon.test/api/v1/sessions/sess%2F9:continue',
     );
+  });
+
+  it('lists and deletes session cron jobs over REST', async () => {
+    const wireJob = {
+      id: '01J00000000000000000000001',
+      cron: '0 9 * * *',
+      prompt: 'standup',
+      recurring: false,
+      created_at: '2026-11-30T01:00:00.000Z',
+      last_fired_at: null,
+      next_fire_at: '2026-12-01T01:00:00.000Z',
+      stale: false,
+    };
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(envelope({ jobs: [wireJob] }))
+      .mockResolvedValueOnce(envelope({ deleted: true }));
+    const api = createApi();
+    await expect(api.listCronJobs('sess/1')).resolves.toEqual([{
+      id: wireJob.id,
+      cron: wireJob.cron,
+      prompt: 'standup',
+      recurring: false,
+      createdAt: wireJob.created_at,
+      lastFiredAt: null,
+      nextFireAt: wireJob.next_fire_at,
+      stale: false,
+    }]);
+    await api.deleteCronJob('sess/1', wireJob.id);
+    expect(vi.mocked(fetch).mock.calls.map(([url, init]) => [url, init?.method, init?.body])).toEqual([
+      ['http://daemon.test/api/v1/sessions/sess%2F1/cron', 'GET', undefined],
+      [`http://daemon.test/api/v1/sessions/sess%2F1/cron/${wireJob.id}`, 'DELETE', undefined],
+    ]);
   });
 });

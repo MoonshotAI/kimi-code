@@ -96,6 +96,8 @@ class DispatcherStub implements IEventDispatcher {
     this.restorePhase = 'ready';
   }
 
+  async whenRestoreSettled(): Promise<void> {}
+
   async flush(): Promise<void> {}
 
   replayRecords(records: readonly SerializedEvent2[]): void {
