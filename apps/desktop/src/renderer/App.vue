@@ -112,7 +112,7 @@ import { OpenShortcutSettingsKey } from './lib/shortcutSettings';
 import type { ShortcutActionId } from '../shared/action-ids';
 import { useAppDialogs, useContextSwitchFrame, useWorkspaceFolderPicker } from '@moonshot-ai/app-client/composables';
 import { useWorkspaceTrust } from '@moonshot-ai/app-client/composables';
-import { useDeviceFs, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
+import { useDeviceFs, useSessionViews, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
 import { isHistoryNavigationAction, shortcutActionById } from './lib/keymap';
 import {
   canOpenInNative,
@@ -226,8 +226,14 @@ const {
   removeWorkspaceMessage,
 } = useWorkspaceViews();
 const { browseFs, searchFs, getFsHome, mkdirFs, fetchWorkspaceProjectConfigDirs } = useDeviceFs();
-const { mobileWorkspaceGroups, pinnedSessions, attentionBySession, attentionByWorkspace } =
-  storeToRefs(sessionViews);
+const {
+  mobileWorkspaceGroups,
+  pinnedSessions,
+  attentionBySession,
+  attentionByWorkspace,
+  activeLastTurnReason,
+  activeSessionTitle,
+} = useSessionViews();
 const { models, activeModels } = storeToRefs(modelsStore());
 const { pending: modelSwitchConfirmPending } = storeToRefs(modelSwitchConfirmStore());
 const { pending: effortSwitchConfirmPending } = storeToRefs(effortSwitchStore());
@@ -351,7 +357,7 @@ function togglePinFromHeader(id: string): void {
     questionCount: client.questions.value.length,
     approvalCount: client.pendingApprovals.value.length,
     pendingInteraction: session?.pendingInteraction,
-    lastTurnReason: sessionViews.activeLastTurnReason ?? undefined,
+    lastTurnReason: activeLastTurnReason.value ?? undefined,
   });
 });
 
@@ -2585,7 +2591,7 @@ function openPr(url: string): void {
     <MobileTopBar
       v-else
       :workspace="visibleWorkspace"
-      :session-title="sessionViews.activeSessionTitle"
+      :session-title="activeSessionTitle"
       :status="activeDisplayStatus"
       @open-switcher="showMobileSwitcher = true"
       @open-settings="runShortcutAction('openSettings', 'button')"

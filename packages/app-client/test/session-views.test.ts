@@ -25,6 +25,26 @@ import { workspacesStore } from '../src/stores/workspaces';
 import { usePinnedOrdering } from '../src/composables/usePinnedOrdering';
 import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { sessionWorktree } from '../src/testing/worktreeFixtures';
+import { useSessionViews } from '../src/composables/useSessionViews';
+
+const {
+  sessionsForView,
+  flatSessionsAll,
+  workspaceGroups,
+  unpinnedWorkspaceGroups,
+  pinnedWorkspaceGroups,
+  mobileWorkspaceGroups,
+  pinnedSessions,
+  pinnedEntries,
+  attentionBySession,
+  pendingBySession,
+  attentionByWorkspace,
+  activeSessionTitle,
+  activeSessionPinned,
+  activeLastTurnReason,
+  isMainTurnActive,
+  recentSessionsForWorkspace,
+} = useSessionViews();
 
 const T1 = '2026-01-01T00:00:00.000Z';
 const T2 = '2026-01-02T00:00:00.000Z';
@@ -128,22 +148,34 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe('useSessionViews', () => {
+  it('shares one set of row views across callers so row identity survives', () => {
+    seedWorkspaces();
+    sessionsStore().setSessions([sessionRow('s1')]);
+    const { sessionsForView: first } = useSessionViews();
+    const { sessionsForView: second } = useSessionViews();
+
+    expect(second).toBe(first);
+    expect(second.value[0]).toBe(first.value[0]);
+  });
+});
+
 describe('isMainTurnActive', () => {
   it('is false when nothing is in flight', () => {
     sessionsStore().setSessions([sessionRow('s1')]);
-    expect(sessionViewsStore().isMainTurnActive('s1', false)).toBe(false);
+    expect(isMainTurnActive('s1', false)).toBe(false);
   });
 
   it('is true when a prompt is in flight for the session', () => {
     promptStore().setInFlight('s1', true);
-    expect(sessionViewsStore().isMainTurnActive('s1', false)).toBe(true);
+    expect(isMainTurnActive('s1', false)).toBe(true);
   });
 
   it('falls back to the listed flag and then to the pool row', () => {
     sessionsStore().setSessions([sessionRow('s1', { mainTurnActive: true })]);
-    expect(sessionViewsStore().isMainTurnActive('s1', true)).toBe(true);
-    expect(sessionViewsStore().isMainTurnActive('s1')).toBe(true);
-    expect(sessionViewsStore().isMainTurnActive('unknown')).toBe(false);
+    expect(isMainTurnActive('s1', true)).toBe(true);
+    expect(isMainTurnActive('s1')).toBe(true);
+    expect(isMainTurnActive('unknown')).toBe(false);
   });
 });
 
@@ -160,21 +192,20 @@ describe('client visibility filtering', () => {
     sessionsStore().setSessions([hidden, own]);
     usePinnedOrdering().pinSession('s-hidden');
 
-    const views = sessionViewsStore();
-    expect(views.sessionsForView.map((s) => s.id)).toEqual(['s-own']);
-    expect(views.flatSessionsAll.map((s) => s.id)).toEqual(['s-own']);
-    expect(views.pinnedSessions).toEqual([]);
-    const groupA = views.workspaceGroups.find((g) => g.workspace.id === 'ws-a');
+    expect(sessionsForView.value.map((s) => s.id)).toEqual(['s-own']);
+    expect(flatSessionsAll.value.map((s) => s.id)).toEqual(['s-own']);
+    expect(pinnedSessions.value).toEqual([]);
+    const groupA = workspaceGroups.value.find((g) => g.workspace.id === 'ws-a');
     expect(groupA?.sessions.map((s) => s.id)).toEqual(['s-own']);
     expect(groupA?.pinnedCount).toBe(0);
-    expect(views.recentSessionsForWorkspace('ws-a', 10, []).map((s) => s.id)).not.toContain('s-hidden');
+    expect(recentSessionsForWorkspace('ws-a', 10, []).map((s) => s.id)).not.toContain('s-hidden');
 
     sessionsStore().setSessions([
       { ...hidden, visibility: ['cli', 'vscode', 'acp', 'desktop'] },
       own,
     ]);
-    expect(views.sessionsForView.map((s) => s.id)).toContain('s-hidden');
-    expect(views.pinnedSessions.map((s) => s.id)).toEqual(['s-hidden']);
+    expect(sessionsForView.value.map((s) => s.id)).toContain('s-hidden');
+    expect(pinnedSessions.value.map((s) => s.id)).toEqual(['s-hidden']);
 
     setServerHostProfile('cli');
     const vscodeOnly: AppSession = {
@@ -183,9 +214,9 @@ describe('client visibility filtering', () => {
       visibility: ['vscode'],
     };
     sessionsStore().setSessions([hidden, own, vscodeOnly]);
-    expect(views.sessionsForView.map((s) => s.id)).toContain('s-hidden');
-    expect(views.sessionsForView.map((s) => s.id)).not.toContain('s-vscode');
-    expect(views.pinnedSessions.map((s) => s.id)).toEqual(['s-hidden']);
+    expect(sessionsForView.value.map((s) => s.id)).toContain('s-hidden');
+    expect(sessionsForView.value.map((s) => s.id)).not.toContain('s-vscode');
+    expect(pinnedSessions.value.map((s) => s.id)).toEqual(['s-hidden']);
   });
 });
 
@@ -200,7 +231,7 @@ describe('sessionsForView', () => {
       sessionRow('s4', { workspaceId: 'ws-hidden', cwd: '/repo/hidden' }),
     ]);
 
-    const rows = sessionViewsStore().sessionsForView;
+    const rows = sessionsForView.value;
 
     expect(rows.map((r) => r.id)).toEqual(['s1', 's2']);
     expect(rows[0]).toMatchObject({
@@ -221,7 +252,7 @@ describe('sessionsForView', () => {
       { ...sessionRow('ready', { updatedAt: T1 }), worktree: sessionWorktree('ready', { path: '/wt/a' }) },
     ]);
 
-    const tags = Object.fromEntries(sessionViewsStore().sessionsForView.map((row) => [row.id, row.environment]));
+    const tags = Object.fromEntries(sessionsForView.value.map((row) => [row.id, row.environment]));
 
     expect(tags).toEqual({ local: undefined, ready: 'worktree' });
   });
@@ -243,7 +274,7 @@ describe('workspaceGroups / mobileWorkspaceGroups', () => {
     ws.sessionsLoadingMoreByWorkspace = { 'ws-b': true };
     ws.sessionsInitialCountByWorkspace = { 'ws-a': 7 };
 
-    const groups = sessionViewsStore().workspaceGroups;
+    const groups = workspaceGroups.value;
     const groupA = groups.find((g) => g.workspace.id === 'ws-a');
     const groupB = groups.find((g) => g.workspace.id === 'ws-b');
 
@@ -273,18 +304,17 @@ describe('workspaceGroups / mobileWorkspaceGroups', () => {
     usePinnedOrdering().pinWorkspace('ws-b');
     ws.pinnedWorkspaceIds = ['gone', ...ws.pinnedWorkspaceIds];
 
-    const views = sessionViewsStore();
-    expect(views.workspaceGroups.map((group) => group.workspace.id)).toEqual(['ws-a', 'ws-b']);
-    expect(views.unpinnedWorkspaceGroups.map((group) => group.workspace.id)).toEqual(['ws-a']);
-    expect(views.pinnedWorkspaceGroups.map((group) => group.workspace.id)).toEqual(['ws-b']);
-    expect(views.pinnedWorkspaceGroups[0]?.sessions.map((session) => session.id)).toEqual(['s-b']);
-    expect(views.mobileWorkspaceGroups.map((group) => group.workspace.id)).toEqual(['ws-a', 'ws-b']);
-    expect(views.flatSessionsAll.map((session) => session.id)).toEqual(['s-b', 's-a']);
+    expect(workspaceGroups.value.map((group) => group.workspace.id)).toEqual(['ws-a', 'ws-b']);
+    expect(unpinnedWorkspaceGroups.value.map((group) => group.workspace.id)).toEqual(['ws-a']);
+    expect(pinnedWorkspaceGroups.value.map((group) => group.workspace.id)).toEqual(['ws-b']);
+    expect(pinnedWorkspaceGroups.value[0]?.sessions.map((session) => session.id)).toEqual(['s-b']);
+    expect(mobileWorkspaceGroups.value.map((group) => group.workspace.id)).toEqual(['ws-a', 'ws-b']);
+    expect(flatSessionsAll.value.map((session) => session.id)).toEqual(['s-b', 's-a']);
 
     usePinnedOrdering().unpinWorkspace('ws-b');
-    expect(views.unpinnedWorkspaceGroups.map((group) => group.workspace.id)).toEqual(['ws-a', 'ws-b']);
-    expect(views.pinnedWorkspaceGroups).toEqual([]);
-    expect(views.flatSessionsAll.map((session) => session.id)).toEqual(['s-b', 's-a']);
+    expect(unpinnedWorkspaceGroups.value.map((group) => group.workspace.id)).toEqual(['ws-a', 'ws-b']);
+    expect(pinnedWorkspaceGroups.value).toEqual([]);
+    expect(flatSessionsAll.value.map((session) => session.id)).toEqual(['s-b', 's-a']);
   });
 
   it('keeps pinned sessions inside mobile groups', () => {
@@ -294,7 +324,7 @@ describe('workspaceGroups / mobileWorkspaceGroups', () => {
     ]);
     usePinnedOrdering().pinSession('s-b');
 
-    const groups = sessionViewsStore().mobileWorkspaceGroups;
+    const groups = mobileWorkspaceGroups.value;
     const groupB = groups.find((g) => g.workspace.id === 'ws-b');
 
     expect(groupB?.sessions.map((s) => s.id)).toEqual(['s-b']);
@@ -313,24 +343,23 @@ describe('workspaceGroups / mobileWorkspaceGroups', () => {
     workspacesStore().sessionsLoadingMoreByWorkspace = { 'ws-b': true };
     hostsStore().applySnapshot([{ id: 'devbox', host: 'dev.test', status: 'disconnected', enabled: false }]);
 
-    const views = sessionViewsStore();
-    const groupB = views.workspaceGroups.find((g) => g.workspace.id === 'ws-b');
+    const groupB = workspaceGroups.value.find((g) => g.workspace.id === 'ws-b');
     expect(groupB).toMatchObject({
       sessions: [],
       pinnedCount: 0,
       hasMore: false,
       loadingMore: false,
     });
-    expect(views.mobileWorkspaceGroups.find((g) => g.workspace.id === 'ws-b')?.sessions).toEqual([]);
-    expect(views.sessionsForView.map((s) => s.id)).toEqual(['s-local']);
-    expect(views.flatSessionsAll.map((s) => s.id)).toEqual(['s-local']);
-    expect(views.pinnedSessions).toEqual([]);
-    expect(views.recentSessionsForWorkspace('ws-b', 6, [])).toEqual([]);
-    expect(views.attentionByWorkspace['ws-b']).toBeUndefined();
+    expect(mobileWorkspaceGroups.value.find((g) => g.workspace.id === 'ws-b')?.sessions).toEqual([]);
+    expect(sessionsForView.value.map((s) => s.id)).toEqual(['s-local']);
+    expect(flatSessionsAll.value.map((s) => s.id)).toEqual(['s-local']);
+    expect(pinnedSessions.value).toEqual([]);
+    expect(recentSessionsForWorkspace('ws-b', 6, [])).toEqual([]);
+    expect(attentionByWorkspace.value['ws-b']).toBeUndefined();
 
     hostsStore().applySnapshot([{ id: 'devbox', host: 'dev.test', status: 'ready' }]);
-    expect(views.workspaceGroups.find((g) => g.workspace.id === 'ws-b')?.sessions.map((s) => s.id)).toEqual(['s-remote']);
-    expect(views.pinnedSessions.map((s) => s.id)).toEqual(['s-remote-pinned']);
+    expect(workspaceGroups.value.find((g) => g.workspace.id === 'ws-b')?.sessions.map((s) => s.id)).toEqual(['s-remote']);
+    expect(pinnedSessions.value.map((s) => s.id)).toEqual(['s-remote-pinned']);
   });
 });
 
@@ -347,7 +376,7 @@ describe('pinnedSessions', () => {
     ]);
     for (const id of ['s1', 's2', 's3', 's4', 's5']) usePinnedOrdering().pinSession(id);
 
-    const rows = sessionViewsStore().pinnedSessions;
+    const rows = pinnedSessions.value;
 
     expect(rows.map((r) => r.id)).toEqual(['s1', 's2']);
     expect(rows[0]).toMatchObject({ pinned: true, workspaceName: 'Alpha', cwdLabel: 'a' });
@@ -364,19 +393,18 @@ describe('pinnedSessions', () => {
     usePinnedOrdering().pinSession('s1');
     usePinnedOrdering().pinWorkspace('ws-b');
 
-    const views = sessionViewsStore();
-    expect(views.pinnedEntries.map((e) => e.key)).toEqual(['session:s1', 'ws:ws-b']);
+    expect(pinnedEntries.value.map((e) => e.key)).toEqual(['session:s1', 'ws:ws-b']);
 
     usePinnedOrdering().pinSession('s2', { key: 'session:s1', position: 'before' });
-    expect(views.pinnedEntries.map((e) => e.key)).toEqual([
+    expect(pinnedEntries.value.map((e) => e.key)).toEqual([
       'session:s2',
       'session:s1',
       'ws:ws-b',
     ]);
-    expect(views.pinnedSessions.map((s) => s.id)).toEqual(['s2', 's1']);
+    expect(pinnedSessions.value.map((s) => s.id)).toEqual(['s2', 's1']);
 
     usePinnedOrdering().reorderPinned('ws:ws-b', 'session:s2', 'before');
-    expect(views.pinnedEntries.map((e) => e.key)).toEqual([
+    expect(pinnedEntries.value.map((e) => e.key)).toEqual([
       'ws:ws-b',
       'session:s2',
       'session:s1',
@@ -388,7 +416,7 @@ describe('pinnedSessions', () => {
     ]);
 
     usePinnedOrdering().unpinWorkspace('ws-b');
-    expect(views.pinnedEntries.map((e) => e.key)).toEqual(['session:s2', 'session:s1']);
+    expect(pinnedEntries.value.map((e) => e.key)).toEqual(['session:s2', 'session:s1']);
   });
 });
 
@@ -413,7 +441,7 @@ describe('flatSessionsAll', () => {
     ]);
     sessionViewsStore().setFlatSessionsFrontier(Date.parse(T2));
 
-    const rows = sessionViewsStore().flatSessionsAll;
+    const rows = flatSessionsAll.value;
 
     expect(rows.map((r) => r.id)).toEqual(['s-new', 's-old-unread', 's-old-approval']);
     expect(rows[0]).toMatchObject({
@@ -432,7 +460,7 @@ describe('flatSessionsAll', () => {
       sessionRow('s2', { updatedAt: T2 }),
     ]);
 
-    expect(sessionViewsStore().flatSessionsAll.map((r) => r.id)).toEqual(['s2', 's1']);
+    expect(flatSessionsAll.value.map((r) => r.id)).toEqual(['s2', 's1']);
   });
 
   it('keeps workspace names reactive and falls back to the directory for legacy sessions', () => {
@@ -440,20 +468,20 @@ describe('flatSessionsAll', () => {
     const legacy = { ...sessionRow('legacy', { workspaceId: 'wm_1', cwd: '/repo/root' }), workspaceId: undefined };
     sessionsStore().setSessions([legacy]);
 
-    expect(sessionViewsStore().flatSessionsAll[0]).toMatchObject({
+    expect(flatSessionsAll.value[0]).toMatchObject({
       workspaceName: 'Custom',
       cwdLabel: 'root',
     });
 
     workspacesStore().applyWorkspaceRename('wm_1', 'Renamed');
-    expect(sessionViewsStore().flatSessionsAll[0]).toMatchObject({
+    expect(flatSessionsAll.value[0]).toMatchObject({
       workspaceName: 'Renamed',
       cwdLabel: 'root',
     });
 
     const orphan = { ...sessionRow('orphan', { workspaceId: 'wm_1', cwd: '/repo/orphan' }), workspaceId: undefined };
     sessionsStore().setSessions([orphan]);
-    expect(sessionViewsStore().flatSessionsAll[0]).toMatchObject({
+    expect(flatSessionsAll.value[0]).toMatchObject({
       workspaceName: 'orphan',
       cwdLabel: 'orphan',
     });
@@ -473,7 +501,7 @@ describe('recentSessionsForWorkspace', () => {
       sessionRow('d2', { workspaceId: 'ws-b', cwd: '/repo/b', updatedAt: T1, archived: true }),
     ];
 
-    const rows = sessionViewsStore().recentSessionsForWorkspace('ws-a', 6, done);
+    const rows = recentSessionsForWorkspace('ws-a', 6, done);
 
     expect(rows.map((r) => r.id)).toEqual(['s2', 's1', 'd1']);
     expect(rows[2]).toMatchObject({
@@ -493,9 +521,9 @@ describe('recentSessionsForWorkspace', () => {
     ]);
 
     expect(
-      sessionViewsStore().recentSessionsForWorkspace('ws-a', 1, []).map((r) => r.id),
+      recentSessionsForWorkspace('ws-a', 1, []).map((r) => r.id),
     ).toEqual(['s2']);
-    expect(sessionViewsStore().recentSessionsForWorkspace(null, 6, [])).toEqual([]);
+    expect(recentSessionsForWorkspace(null, 6, [])).toEqual([]);
   });
 });
 
@@ -503,32 +531,32 @@ describe('active session projections', () => {
   it('resolves the active session title, empty when no active session or unknown id', () => {
     sessionsStore().setSessions([sessionRow('s1'), sessionRow('s2')]);
 
-    expect(sessionViewsStore().activeSessionTitle).toBe('');
+    expect(activeSessionTitle.value).toBe('');
 
     sessionsStore().setActiveSessionId('s2');
-    expect(sessionViewsStore().activeSessionTitle).toBe('s2');
+    expect(activeSessionTitle.value).toBe('s2');
 
     sessionsStore().setActiveSessionId('s-gone');
-    expect(sessionViewsStore().activeSessionTitle).toBe('');
+    expect(activeSessionTitle.value).toBe('');
 
     sessionsStore().setActiveSessionId(undefined);
-    expect(sessionViewsStore().activeSessionTitle).toBe('');
+    expect(activeSessionTitle.value).toBe('');
   });
 
   it('tracks whether the active session is pinned', () => {
     sessionsStore().setSessions([sessionRow('s1'), sessionRow('s2')]);
     usePinnedOrdering().pinSession('s1');
 
-    expect(sessionViewsStore().activeSessionPinned).toBe(false);
+    expect(activeSessionPinned.value).toBe(false);
 
     sessionsStore().setActiveSessionId('s1');
-    expect(sessionViewsStore().activeSessionPinned).toBe(true);
+    expect(activeSessionPinned.value).toBe(true);
 
     sessionsStore().setActiveSessionId('s2');
-    expect(sessionViewsStore().activeSessionPinned).toBe(false);
+    expect(activeSessionPinned.value).toBe(false);
 
     sessionsStore().setActiveSessionId(undefined);
-    expect(sessionViewsStore().activeSessionPinned).toBe(false);
+    expect(activeSessionPinned.value).toBe(false);
   });
 
   it('exposes the active session last turn reason, null when unset or no active session', () => {
@@ -537,13 +565,13 @@ describe('active session projections', () => {
       sessionRow('s2'),
     ]);
 
-    expect(sessionViewsStore().activeLastTurnReason).toBeNull();
+    expect(activeLastTurnReason.value).toBeNull();
 
     sessionsStore().setActiveSessionId('s1');
-    expect(sessionViewsStore().activeLastTurnReason).toBe('cancelled');
+    expect(activeLastTurnReason.value).toBe('cancelled');
 
     sessionsStore().setActiveSessionId('s2');
-    expect(sessionViewsStore().activeLastTurnReason).toBeNull();
+    expect(activeLastTurnReason.value).toBeNull();
   });
 });
 
@@ -554,11 +582,11 @@ describe('attention projections', () => {
     const store = sessionViewsStore();
     store.localApprovalCounts = { s1: 1 };
     approvalsStore().setSessionApprovals('s1', [{ approvalId: 'a1' } as AppApprovalRequest]);
-    expect(store.attentionBySession.s1).toBe(2);
-    expect(store.pendingBySession.s1?.approvals).toBe(2);
-    expect(Object.values(store.attentionByWorkspace).reduce((sum, count) => sum + count, 0)).toBe(2);
+    expect(attentionBySession.value.s1).toBe(2);
+    expect(pendingBySession.value.s1?.approvals).toBe(2);
+    expect(Object.values(attentionByWorkspace.value).reduce((sum, count) => sum + count, 0)).toBe(2);
     store.localApprovalCounts = {};
-    expect(store.attentionBySession.s1).toBe(1);
+    expect(attentionBySession.value.s1).toBe(1);
   });
 
   it('aggregates approvals and questions per session and rolls them up per workspace', () => {
@@ -574,12 +602,12 @@ describe('attention projections', () => {
     approvalsStore().setSessionQuestions('s1', [{ questionId: 'q1' } as AppQuestionRequest]);
     approvalsStore().setSessionApprovals('s2', [{ approvalId: 'a3' } as AppApprovalRequest]);
 
-    expect(sessionViewsStore().attentionBySession).toEqual({ s1: 3, s2: 1 });
-    expect(sessionViewsStore().pendingBySession).toEqual({
+    expect(attentionBySession.value).toEqual({ s1: 3, s2: 1 });
+    expect(pendingBySession.value).toEqual({
       s1: { approvals: 2, questions: 1 },
       s2: { approvals: 1, questions: 0 },
     });
-    expect(sessionViewsStore().attentionByWorkspace).toEqual({ 'ws-a': 3, 'ws-b': 1 });
+    expect(attentionByWorkspace.value).toEqual({ 'ws-a': 3, 'ws-b': 1 });
   });
 
   it('ignores empty lists and sessions outside the pool in the workspace rollup', () => {
@@ -588,8 +616,8 @@ describe('attention projections', () => {
     approvalsStore().setSessionApprovals('s1', []);
     approvalsStore().setSessionApprovals('s-gone', [{ approvalId: 'a1' } as AppApprovalRequest]);
 
-    expect(sessionViewsStore().attentionBySession).toEqual({ 's-gone': 1 });
-    expect(sessionViewsStore().attentionByWorkspace).toEqual({});
+    expect(attentionBySession.value).toEqual({ 's-gone': 1 });
+    expect(attentionByWorkspace.value).toEqual({});
   });
 });
 
@@ -820,30 +848,28 @@ describe('view identity stability', () => {
   it('keeps sessionsForView, flatSessionsAll, pinnedSessions and workspaceGroups identities when only invisible fields change', () => {
     seedTwo();
     usePinnedOrdering().pinSession('s2');
-    const views = sessionViewsStore();
-    const forView = views.sessionsForView;
-    const flat = views.flatSessionsAll;
-    const pinned = views.pinnedSessions;
-    const groups = views.workspaceGroups;
-    const mobileGroups = views.mobileWorkspaceGroups;
+    const forView = sessionsForView.value;
+    const flat = flatSessionsAll.value;
+    const pinned = pinnedSessions.value;
+    const groups = workspaceGroups.value;
+    const mobileGroups = mobileWorkspaceGroups.value;
 
     bumpUsage('s1');
 
-    expect(views.sessionsForView).toBe(forView);
-    expect(views.flatSessionsAll).toBe(flat);
-    expect(views.pinnedSessions).toBe(pinned);
-    expect(views.workspaceGroups).toBe(groups);
-    expect(views.mobileWorkspaceGroups).toBe(mobileGroups);
+    expect(sessionsForView.value).toBe(forView);
+    expect(flatSessionsAll.value).toBe(flat);
+    expect(pinnedSessions.value).toBe(pinned);
+    expect(workspaceGroups.value).toBe(groups);
+    expect(mobileWorkspaceGroups.value).toBe(mobileGroups);
   });
 
   it('reuses untouched rows and rebuilds only the changed one', () => {
     seedTwo();
-    const views = sessionViewsStore();
-    const before = views.sessionsForView;
+    const before = sessionsForView.value;
 
     sessionsStore().updateSession('s1', (s) => ({ ...s, title: 'renamed' }));
 
-    const after = views.sessionsForView;
+    const after = sessionsForView.value;
     expect(after).not.toBe(before);
     expect(after[0]).not.toBe(before[0]);
     expect(after[0]).toMatchObject({ id: 's1', title: 'renamed' });
@@ -852,13 +878,12 @@ describe('view identity stability', () => {
 
   it('keeps untouched workspace groups and their session arrays when another workspace changes', () => {
     seedTwo();
-    const views = sessionViewsStore();
-    const before = views.workspaceGroups;
+    const before = workspaceGroups.value;
     const betaBefore = before.find((g) => g.workspace.id === 'ws-b')!;
 
     promptStore().setInFlight('s1', true);
 
-    const after = views.workspaceGroups;
+    const after = workspaceGroups.value;
     expect(after).not.toBe(before);
     const alpha = after.find((g) => g.workspace.id === 'ws-a')!;
     const beta = after.find((g) => g.workspace.id === 'ws-b')!;
