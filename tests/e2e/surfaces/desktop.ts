@@ -193,6 +193,10 @@ class DesktopDriver extends PageDriver {
     this.dropPipes();
   }
 
+  processId(): number | undefined {
+    return this.exit === undefined ? this.child.pid : undefined;
+  }
+
   async networkViolations(): Promise<readonly string[]> {
     return [...(await readNetworkViolations(this.networkLog, 'The Desktop main process')), ...this.beyond];
   }

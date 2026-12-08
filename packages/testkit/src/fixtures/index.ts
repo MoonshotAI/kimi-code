@@ -92,6 +92,18 @@ export {
   type ProcessExit,
   type StartTestProcessOptions,
 } from '#/fixtures/process';
+export {
+  childProcessTree,
+  describeProcess,
+  listProcesses,
+  processesLeftBehind,
+  processTree,
+  stopLeftoverProcesses,
+  stopProcesses,
+  trackProcesses,
+  type LeftoverOptions,
+  type ProcessEntry,
+} from '#/fixtures/process-tree';
 export { powerShellBrowserStandIn } from '#/fixtures/powershell-browser-stand-in';
 export { repoPath } from '#/fixtures/repo';
 export { createNormalizer, FIXED_TIME, normalize, slashPathOf, type NormalizeOptions, type Normalizer } from '#/fixtures/normalize';

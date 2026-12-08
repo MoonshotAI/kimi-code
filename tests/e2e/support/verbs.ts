@@ -692,6 +692,7 @@ export interface SurfaceControls {
   close(): Promise<void>;
   quitDuringTurn(): Promise<void>;
   kill(): Promise<void>;
+  processId(): number | undefined;
   networkViolations(): Promise<readonly string[]>;
   diagnostics(): Promise<readonly Diagnostic[]>;
 }

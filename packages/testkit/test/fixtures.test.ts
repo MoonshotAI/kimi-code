@@ -49,10 +49,12 @@ import { BROKEN_DATA_URLS, dataUrl, mp4Header, ONE_PIXEL_PNG_BASE64, solidPng } 
 import { installNetworkGuard, isLoopback, tcpTargetOf } from '#/fixtures/network';
 import { createNormalizer, FIXED_TIME, normalize, slashPathOf } from '#/fixtures/normalize';
 import { killProcessTree, nodeShellCommand, readNetworkViolations, TestProcess, type StartTestProcessOptions } from '#/fixtures/process';
+import { childProcessTree, listProcesses, processesLeftBehind, processTree, stopProcesses, trackProcesses, type ProcessEntry } from '#/fixtures/process-tree';
 import { powerShellBrowserStandIn } from '#/fixtures/powershell-browser-stand-in';
 import { repoPath } from '#/fixtures/repo';
 import { contentDigest, directoryChanges, snapshotDirectory } from '#/fixtures/snapshot';
 import { systemBrowserEnv } from '#/fixtures/system-browser';
+import { TIMEOUTS } from '#/fixtures/timeouts';
 import { deferred, gate, until, waitForEvent } from '#/fixtures/wait';
 import { zipArchive, zipDirectory } from '#/fixtures/zip';
 import { fakeModelConfig } from '#/model/provider-config';
@@ -486,6 +488,95 @@ describe('killProcessTree', () => {
       if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) killProcessTree(child.pid);
     }
   }, 15_000);
+});
+
+function groupedEntry(pid: number, parent: number, group: number, started: string): ProcessEntry {
+  return { pid, parent, group, started, command: `process ${pid}` };
+}
+
+describe('process tree', () => {
+  it('lists this test process under its parent', async () => {
+    const self = (await listProcesses()).find((entry) => entry.pid === process.pid);
+    expect(self).toMatchObject({ parent: process.ppid });
+    expect(self?.command).not.toBe('');
+  });
+
+  it('takes the tree of a process only when this test process started it, and says so when it did not', async () => {
+    await expect(childProcessTree(process.ppid)).rejects.toThrow(`Process ${process.ppid} is not a child of this test process`);
+    expect(await childProcessTree(undefined)).toEqual([]);
+  });
+
+  it('follows children from a root and leaves out unrelated processes and self-parented entries', () => {
+    const entry = (pid: number, parent: number, started: string): ProcessEntry => ({ pid, parent, started, command: `process ${pid}` });
+    const table = [entry(0, 0, '0'), entry(10, 1, '100'), entry(11, 10, '110'), entry(12, 11, '120'), entry(20, 1, '105'), entry(21, 20, '106')];
+    expect(processTree(10, table).map((found) => found.pid)).toEqual([10, 11, 12]);
+    expect(processTree(30, table)).toEqual([]);
+  });
+
+  it('keeps following a process found in an earlier listing after the process that started it exits', () => {
+    const self = groupedEntry(process.pid, process.ppid, 1, '1');
+    const shell = groupedEntry(600, 500, 600, '20');
+    const background = groupedEntry(601, 600, 601, '30');
+    const follow = trackProcesses([groupedEntry(500, process.pid, 500, '10'), shell]);
+    expect(follow([self, shell, background]).map((found) => found.pid)).toEqual([600, 601]);
+    expect(follow([self, { ...background, parent: 1 }]).map((found) => found.pid)).toEqual([601]);
+  });
+
+  it('counts a process group only while a process it already knew is in it, and never the group of this test process', () => {
+    const self = groupedEntry(process.pid, process.ppid, 1, '1');
+    const shell = groupedEntry(600, 500, 600, '20');
+    const joined = groupedEntry(602, 1, 600, '40');
+    expect(trackProcesses([shell])([self, shell, joined]).map((found) => found.pid)).toEqual([600, 602]);
+    expect(trackProcesses([shell])([self, groupedEntry(600, 1, 600, '90'), groupedEntry(603, 600, 600, '95')])).toEqual([]);
+    const started = groupedEntry(701, process.pid, 1, '6');
+    expect(trackProcesses([started])([self, groupedEntry(700, process.ppid, 1, '5'), started]).map((found) => found.pid)).toEqual([701]);
+  });
+
+  it('passes over a process that exits while it is being stopped, and lists the ones it could not stop', async () => {
+    const sleeper = spawn(process.execPath, ['-e', 'setInterval(() => {}, 60_000)'], { stdio: 'ignore' });
+    try {
+      const tree = await childProcessTree(sleeper.pid);
+      const kill = vi.spyOn(process, 'kill');
+      try {
+        kill.mockImplementation(() => {
+          throw Object.assign(new Error('kill ESRCH'), { code: 'ESRCH' });
+        });
+        await expect(stopProcesses(tree)).resolves.toBeUndefined();
+        kill.mockImplementation(() => {
+          throw Object.assign(new Error('kill EPERM'), { code: 'EPERM' });
+        });
+        await expect(stopProcesses(tree)).rejects.toThrow(`Could not stop 1 process(es):\n- pid ${sleeper.pid} (parent ${process.pid}`);
+      } finally {
+        kill.mockRestore();
+      }
+    } finally {
+      sleeper.kill('SIGKILL');
+    }
+  });
+
+  it('reports a process that outlived the process that started it, until it is stopped', async () => {
+    const leftoverCode = "process.stdout.write(String(process.pid) + '\\n'); setInterval(() => {}, 60_000)";
+    const parentCode = `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(leftoverCode)}], { stdio: ['ignore', 1, 2] }); setInterval(() => {}, 60_000)`;
+    const parent = spawn(process.execPath, ['-e', parentCode], { detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'inherit'] });
+    let leftoverPid: number | undefined;
+    try {
+      const [data] = await once(parent.stdout.setEncoding('utf8'), 'data', { signal: AbortSignal.timeout(5_000) });
+      leftoverPid = Number(String(data).trim());
+      const tree = await childProcessTree(parent.pid);
+      expect(tree.map((found) => found.pid)).toEqual([parent.pid, leftoverPid]);
+      const exited = once(parent, 'exit', { signal: AbortSignal.timeout(5_000) });
+      process.kill(parent.pid!, 'SIGKILL');
+      await exited;
+      const left = await processesLeftBehind(tree, { timeoutMs: 1_000 });
+      expect(left.map((found) => found.pid)).toEqual([leftoverPid]);
+      await stopProcesses(left);
+      expect(await processesLeftBehind(tree, { timeoutMs: TIMEOUTS.wait })).toEqual([]);
+      leftoverPid = undefined;
+    } finally {
+      if (leftoverPid !== undefined && leftoverPid > 1) killProcessTree(leftoverPid);
+      if (parent.pid !== undefined && parent.exitCode === null && parent.signalCode === null) killProcessTree(parent.pid);
+    }
+  }, 30_000);
 });
 
 describe('nodeShellCommand', () => {

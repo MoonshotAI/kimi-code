@@ -7,7 +7,7 @@ import { serveHttp, type HttpEndpoint } from '#/model/http-transport';
 import type { PlaybackSink } from '#/model/playback';
 import { codecForPath } from '#/model/protocols/registry';
 import type { IncomingRequest } from '#/model/transport';
-import { HoldGate, type HoldHandle } from '#/services/hold';
+import { HoldGate, type HoldHandle, type HoldOutcome } from '#/services/hold';
 import { RequestLog, unusedReplies } from '#/services/request-log';
 
 const VIRTUAL_ORIGIN = 'http://kimi-services.testkit.invalid';
@@ -105,6 +105,17 @@ export interface ServiceHold extends HoldHandle<ServiceRequest> {
   readonly endpoint: HoldableEndpoint;
 }
 
+export interface HeldServiceRequest {
+  readonly request: ServiceRequest;
+  readonly outcome: HoldOutcome | undefined;
+}
+
+export interface ServiceHoldAll {
+  readonly endpoint: HoldableEndpoint;
+  held(): readonly HeldServiceRequest[];
+  release(): void;
+}
+
 export type SignInState = 'pending' | 'approved' | 'denied' | 'signed-in';
 
 export interface SignIn {
@@ -137,6 +148,7 @@ export interface KimiServices {
   pluginMarketplace(reply: unknown): void;
   pluginArchive(name: string, bytes: Uint8Array, options?: PluginArchiveOptions): PublishedPluginArchive;
   holdNext(endpoint: HoldableEndpoint): ServiceHold;
+  holdAll(endpoint: HoldableEndpoint): ServiceHoldAll;
   feedback(): readonly FeedbackRecord[];
   requests(endpoint?: KimiEndpoint): readonly ServiceRequest[];
   problems(): readonly string[];
@@ -162,6 +174,12 @@ export async function startKimiServices(options: KimiServicesOptions = {}): Prom
 interface HoldState {
   readonly endpoint: HoldableEndpoint;
   readonly gate: HoldGate<ServiceRequest>;
+}
+
+interface StandingHold {
+  readonly endpoint: HoldableEndpoint;
+  readonly held: { readonly request: ServiceRequest; readonly gate: HoldGate<ServiceRequest> }[];
+  released: boolean;
 }
 
 interface MutableUpload {
@@ -220,6 +238,7 @@ class KimiServicesImpl implements KimiServices {
   private readonly log = new RequestLog<KimiEndpoint, ServiceRequest>();
   private readonly titles: TitleReply[] = [];
   private readonly holds: HoldState[] = [];
+  private readonly standingHolds: StandingHold[] = [];
   private readonly feedbacks: MutableFeedback[] = [];
   private readonly uploads: MutableUpload[] = [];
   private readonly configs: ScriptedConfig[] = [];
@@ -314,6 +333,9 @@ class KimiServicesImpl implements KimiServices {
   }
 
   holdNext(endpoint: HoldableEndpoint): ServiceHold {
+    if (this.activeStandingHold(endpoint) !== undefined) {
+      throw new TestkitError(`holdNext('${endpoint}') would hold a request that holdAll('${endpoint}') already holds; release that hold first`);
+    }
     const gate = new HoldGate<ServiceRequest>();
     this.holds.push({ endpoint, gate });
     const handle = gate.handle();
@@ -325,6 +347,19 @@ class KimiServicesImpl implements KimiServices {
       reached: () => handle.reached(),
       release: () => handle.release(),
       settled: () => handle.settled(),
+    };
+  }
+
+  holdAll(endpoint: HoldableEndpoint): ServiceHoldAll {
+    if (this.activeStandingHold(endpoint) !== undefined || this.holds.some((state) => state.endpoint === endpoint && state.gate.value === undefined)) {
+      throw new TestkitError(`holdAll('${endpoint}') would overlap a hold the test already placed on that endpoint; release it or let it be reached first`);
+    }
+    const standing: StandingHold = { endpoint, held: [], released: false };
+    this.standingHolds.push(standing);
+    return {
+      endpoint,
+      held: () => standing.held.map(({ request, gate }) => ({ request, outcome: outcomeOf(gate) })),
+      release: () => releaseStanding(standing),
     };
   }
 
@@ -371,10 +406,12 @@ class KimiServicesImpl implements KimiServices {
 
   async reset(): Promise<void> {
     for (const state of this.holds) state.gate.release();
+    for (const standing of this.standingHolds) releaseStanding(standing);
     await Promise.all(this.heldRequests);
     this.log.clear();
     this.titles.length = 0;
     this.holds.length = 0;
+    this.standingHolds.length = 0;
     this.feedbacks.length = 0;
     this.uploads.length = 0;
     this.configs.length = 0;
@@ -388,20 +425,21 @@ class KimiServicesImpl implements KimiServices {
 
   async close(): Promise<void> {
     for (const state of this.holds) state.gate.release();
+    for (const standing of this.standingHolds) releaseStanding(standing);
     await this.endpoint?.close();
   }
 
   private async handle(incoming: IncomingRequest, sink: PlaybackSink): Promise<void> {
     const path = incoming.path.split('?')[0] ?? incoming.path;
     const request = this.record(incoming, path);
-    const hold = this.holds.find((state) => state.endpoint === request.endpoint && state.gate.value === undefined);
+    const gate = this.holds.find((state) => state.endpoint === request.endpoint && state.gate.value === undefined)?.gate ?? this.standingGate(request);
     const answer = this.answer(request, incoming, path);
-    if (hold === undefined) {
+    if (gate === undefined) {
       await answer(sink);
       return;
     }
-    hold.gate.reach(request);
-    const answered = hold.gate.waitForRelease(sink.goneSignal).then(async () => {
+    gate.reach(request);
+    const answered = gate.waitForRelease(sink.goneSignal).then(async () => {
       if (!sink.gone) await answer(sink);
     });
     this.heldRequests.add(answered);
@@ -410,6 +448,18 @@ class KimiServicesImpl implements KimiServices {
     } finally {
       this.heldRequests.delete(answered);
     }
+  }
+
+  private activeStandingHold(endpoint: KimiEndpoint): StandingHold | undefined {
+    return this.standingHolds.find((state) => state.endpoint === endpoint && !state.released);
+  }
+
+  private standingGate(request: ServiceRequest): HoldGate<ServiceRequest> | undefined {
+    const standing = this.activeStandingHold(request.endpoint);
+    if (standing === undefined) return undefined;
+    const gate = new HoldGate<ServiceRequest>();
+    standing.held.push({ request, gate });
+    return gate;
   }
 
   private answer(request: ServiceRequest, incoming: IncomingRequest, path: string): Answer {
@@ -770,4 +820,14 @@ export function isServiceFailure(value: unknown): value is ServiceFailure {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function outcomeOf(gate: HoldGate<ServiceRequest>): HoldOutcome | undefined {
+  if (gate.pending) return undefined;
+  return gate.wasAbandoned ? 'abandoned' : 'released';
+}
+
+function releaseStanding(standing: StandingHold): void {
+  standing.released = true;
+  for (const { gate } of standing.held) gate.release();
 }

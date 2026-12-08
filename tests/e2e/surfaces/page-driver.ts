@@ -74,6 +74,8 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   abstract kill(): Promise<void>;
 
+  abstract processId(): number | undefined;
+
   abstract networkViolations(): Promise<readonly string[]>;
 
   abstract diagnostics(): Promise<readonly Diagnostic[]>;

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { createServer as createHttpServer, request as httpRequest } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
 
 import { TestkitError } from '#/errors';
@@ -134,6 +134,41 @@ describe('fake Kimi services: session titles', () => {
     await expect(hold.settled()).resolves.toBe('abandoned');
     expect(services.requests('title')).toHaveLength(1);
     expect(() => services.verify()).not.toThrow();
+  });
+
+  it('holds every request to an endpoint until the test releases them, tells which ones the client gave up, and passes verify while held', async () => {
+    const services = track(createKimiServices());
+    services.title('First', 'Second');
+    const hold = services.holdAll('title');
+    const outcomes = (): Record<string, string> =>
+      Object.fromEntries(hold.held().map(({ request, outcome }) => [(request.json as { params: { chat_content: string } }).params.chat_content, outcome ?? 'held']));
+    const controller = new AbortController();
+
+    const given = askTitle(services, 'user: one', { signal: controller.signal });
+    const kept = askTitle(services, 'user: two');
+    await vi.waitFor(() => expect(outcomes()).toEqual({ 'user: one': 'held', 'user: two': 'held' }));
+    controller.abort(new Error('client gave up'));
+    await expect(given).rejects.toThrow('client gave up');
+    await vi.waitFor(() => expect(outcomes()).toEqual({ 'user: one': 'abandoned', 'user: two': 'held' }));
+    expect(() => services.verify()).not.toThrow();
+
+    hold.release();
+
+    expect((await kept).status).toBe(200);
+    expect(outcomes()).toEqual({ 'user: one': 'abandoned', 'user: two': 'released' });
+    expect(() => services.verify()).not.toThrow();
+  });
+
+  it('refuses a hold that would decide the same request as a hold already waiting on that endpoint', () => {
+    const services = track(createKimiServices());
+    const all = services.holdAll('title');
+
+    expect(() => services.holdNext('title')).toThrow("holdNext('title') would hold a request that holdAll('title') already holds");
+    expect(() => services.holdAll('title')).toThrow("holdAll('title') would overlap a hold the test already placed on that endpoint");
+    expect(() => services.holdAll('storage')).not.toThrow();
+    all.release();
+    services.holdNext('title');
+    expect(() => services.holdAll('title')).toThrow("holdAll('title') would overlap a hold the test already placed on that endpoint");
   });
 
   it('fails verify for a hold that no request reached', () => {
