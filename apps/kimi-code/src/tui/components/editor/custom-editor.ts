@@ -182,15 +182,20 @@ export class CustomEditor extends Editor {
       prefix,
       items,
     ) => {
-      if (prefix.startsWith('/')) {
-        return new WrappingSelectList(
-          items,
-          this.getAutocompleteMaxVisible(),
-          theme.selectList,
-          SLASH_COMMAND_SELECT_LIST_LAYOUT,
-        );
-      }
-      return new SelectList(items, this.getAutocompleteMaxVisible(), theme.selectList);
+      const list = prefix.startsWith('/')
+        ? new WrappingSelectList(
+            items,
+            this.getAutocompleteMaxVisible(),
+            theme.selectList,
+            SLASH_COMMAND_SELECT_LIST_LAYOUT,
+          )
+        : new SelectList(items, this.getAutocompleteMaxVisible(), theme.selectList);
+      list.onSelectionChange = () => {
+        if (this.inputMode === 'bash') {
+          this.bashCompletionEngaged = true;
+        }
+      };
+      return list;
     };
 
     const triggerInternals = this as unknown as AutocompleteTriggerInternals;
