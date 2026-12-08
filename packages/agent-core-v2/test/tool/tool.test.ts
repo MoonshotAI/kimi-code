@@ -27,6 +27,7 @@ import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnviro
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import { ToolAccesses, type ExecutableTool } from '#/tool/toolContract';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
+import { historyEntryFromContext } from '#/agent/loop/history';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { agentContextOf, IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentUserToolService, type UserToolRegistration } from '#/agent/userTool/userTool';
@@ -1441,11 +1442,37 @@ describe('subagent models reminder', () => {
     await ctx.untilTurnEnd();
   }
 
-  it('stays silent without a pool, including across main model switches', async () => {
+  function notice(...body: string[]): string {
+    return [
+      '<system-reminder>',
+      'Subagent model notice (replaces any earlier one).',
+      '',
+      ...body,
+      '</system-reminder>',
+    ].join('\n');
+  }
+
+  const PINNED_HEADER =
+    'Every new subagent runs on this model, bound automatically (omit the model parameter):';
+  const CHOICE_HEADER = 'Available subagent models (pass one via model for every new subagent):';
+  const INHERITING_NOTICE = notice(
+    'No subagent model is configured now: new subagents inherit your model and thinking effort. Omit the model parameter.',
+  );
+  const UNAVAILABLE_NOTICE = notice(
+    'No subagent model is currently available from [secondary_model]: spawning subagents will fail until a candidate model is added or follow_main is enabled.',
+  );
+
+  it.each([
+    { name: 'without a pool', secondaryModel: undefined },
+    {
+      name: 'when follow_main is the only candidate',
+      secondaryModel: { followMain: true, providers: ['empty-provider'] },
+    },
+  ])('stays silent $name, including across main model switches', async ({ secondaryModel }) => {
     ctx = createTestAgent(
       { model: model() },
       modelProviderServices(modelCatalogResolving('mock-model', 'provider/smart')),
-      { initialConfig: { models: POOL_MODEL_ENTRIES } },
+      { initialConfig: { secondaryModel, models: POOL_MODEL_ENTRIES } },
     );
     await ctx.get(IAgentLoopService).bindProfile({ profile: 'agent', model: 'mock-model' });
 
@@ -1455,7 +1482,46 @@ describe('subagent models reminder', () => {
     expect(subagentModelReminders()).toEqual([]);
   });
 
-  it('stays silent with a single-candidate pool and announces once multiple candidates exist', async () => {
+  it('announces a single pinned model as bound automatically, then the list once multiple candidates exist', async () => {
+    ctx = createTestAgent(
+      { model: model() },
+      modelProviderServices(modelCatalogResolving('mock-model', 'provider/fast', 'provider/smart')),
+      {
+        initialConfig: {
+          secondaryModel: {
+            rule: 'Prefer fast.',
+            models: { 'provider/fast': 'fast and cheap' },
+          },
+          models: POOL_MODEL_ENTRIES,
+        },
+      },
+    );
+    await ctx.get(IAgentLoopService).bindProfile({ profile: 'agent', model: 'mock-model' });
+
+    await runTurn('turn 1');
+    expect(subagentModelReminders()).toEqual([
+      notice(PINNED_HEADER, '- provider/fast: fast and cheap'),
+    ]);
+
+    await (ctx.get(IConfigService) as StubConfigService).replace(SECONDARY_MODEL_SECTION, {
+      rule: 'Prefer fast.',
+      models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' },
+    });
+    await runTurn('turn 2');
+    await runTurn('turn 3');
+    expect(subagentModelReminders().slice(1)).toEqual([
+      notice(
+        CHOICE_HEADER,
+        '- provider/fast: fast and cheap',
+        '- provider/smart: hard tasks',
+        '',
+        'Selection rule:',
+        'Prefer fast.',
+      ),
+    ]);
+  });
+
+  it('announces every binding change between a pinned model, inheritance, and an unavailable pool', async () => {
     ctx = createTestAgent(
       { model: model() },
       modelProviderServices(modelCatalogResolving('mock-model', 'provider/fast', 'provider/smart')),
@@ -1467,24 +1533,61 @@ describe('subagent models reminder', () => {
       },
     );
     await ctx.get(IAgentLoopService).bindProfile({ profile: 'agent', model: 'mock-model' });
+    const config = ctx.get(IConfigService) as StubConfigService;
 
     await runTurn('turn 1');
-    expect(subagentModelReminders()).toEqual([]);
-
-    await (ctx.get(IConfigService) as StubConfigService).replace(SECONDARY_MODEL_SECTION, {
-      models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' },
-    });
+    await config.replace(SECONDARY_MODEL_SECTION, { models: { 'provider/smart': 'hard tasks' } });
     await runTurn('turn 2');
+    await config.replace(SECONDARY_MODEL_SECTION, null);
     await runTurn('turn 3');
+    await config.replace(SECONDARY_MODEL_SECTION, { providers: ['empty-provider'] });
+    await runTurn('turn 4');
+    await config.replace(SECONDARY_MODEL_SECTION, {
+      followMain: true,
+      providers: ['empty-provider'],
+    });
+    await runTurn('turn 5');
+    await runTurn('turn 6');
+
     expect(subagentModelReminders()).toEqual([
-      [
-        '<system-reminder>',
-        'Available subagent models (pass one via model for every new subagent):',
-        '- provider/fast: fast and cheap',
-        '- provider/smart: hard tasks',
-        '</system-reminder>',
-      ].join('\n'),
+      notice(PINNED_HEADER, '- provider/fast: fast and cheap'),
+      notice(PINNED_HEADER, '- provider/smart: hard tasks'),
+      INHERITING_NOTICE,
+      UNAVAILABLE_NOTICE,
+      INHERITING_NOTICE,
     ]);
+  });
+
+  it('replaces a list recorded by an older version once after the session is restored', async () => {
+    ctx = createTestAgent(
+      { model: model() },
+      modelProviderServices(modelCatalogResolving('mock-model', 'provider/fast')),
+      {
+        initialConfig: {
+          secondaryModel: { defaultModel: 'provider/fast' },
+          models: POOL_MODEL_ENTRIES,
+        },
+      },
+    );
+    const loop = ctx.get(IAgentLoopService);
+    await loop.bindProfile({ profile: 'agent', model: 'mock-model' });
+    const recorded =
+      '<system-reminder>\nAvailable subagent models (pass via model):\n- provider/fast [default]\n</system-reminder>';
+    loop.remind(
+      historyEntryFromContext({
+        role: 'user',
+        content: [{ type: 'text', text: recorded }],
+        origin: {
+          kind: 'injection',
+          variant: 'subagent_models',
+          disclosure: { defaultModel: 'provider/fast', models: { 'provider/fast': '' } },
+        },
+      }),
+    );
+
+    await runTurn('turn 1');
+    await runTurn('turn 2');
+    expect(subagentModelReminders()).toEqual([recorded, notice(PINNED_HEADER, '- provider/fast')]);
   });
 
   it('renders the pool in catalog order with descriptions, and updates live when secondary_model changes without mutating tool definitions', async () => {
@@ -1509,14 +1612,12 @@ describe('subagent models reminder', () => {
     await runTurn('turn 1');
     const initialTools = JSON.stringify(ctx.toolsData());
     expect(subagentModelReminders()).toEqual([
-      [
-        '<system-reminder>',
-        'Available subagent models (pass one via model for every new subagent):',
+      notice(
+        CHOICE_HEADER,
         '- mock-model: the main model, great at hard things',
         '- provider/fast: fast and cheap',
         '- provider/smart',
-        '</system-reminder>',
-      ].join('\n'),
+      ),
     ]);
 
     await (ctx.get(IConfigService) as StubConfigService).replace(SECONDARY_MODEL_SECTION, {
@@ -1529,27 +1630,17 @@ describe('subagent models reminder', () => {
     expect(JSON.stringify(ctx.toolsData())).toBe(initialTools);
     expect(subagentModelReminders()).toHaveLength(2);
     expect(subagentModelReminders()[1]).toBe(
-      [
-        '<system-reminder>',
-        'The available subagent models changed; the list below replaces any earlier subagent model list.',
-        '',
-        'Available subagent models (pass one via model for every new subagent):',
+      notice(
+        CHOICE_HEADER,
         '- provider/fast: updated fast description',
         '- provider/smart: updated smart description',
-        '</system-reminder>',
-      ].join('\n'),
+      ),
     );
 
     await (ctx.get(IConfigService) as StubConfigService).replace(SECONDARY_MODEL_SECTION, null);
     await runTurn('turn 3');
     expect(subagentModelReminders()).toHaveLength(3);
-    expect(subagentModelReminders()[2]).toBe(
-      [
-        '<system-reminder>',
-        'The subagent model list was withdrawn: no [secondary_model] pool is configured now. Omit the model parameter; subagents inherit your model.',
-        '</system-reminder>',
-      ].join('\n'),
-    );
+    expect(subagentModelReminders()[2]).toBe(INHERITING_NOTICE);
 
     await runTurn('turn 4');
     expect(subagentModelReminders()).toHaveLength(3);
@@ -1572,13 +1663,7 @@ describe('subagent models reminder', () => {
 
     await runTurn('turn 1');
     expect(subagentModelReminders()).toEqual([
-      [
-        '<system-reminder>',
-        'Available subagent models (pass one via model for every new subagent):',
-        '- provider/fast: fast and cheap',
-        '- provider/smart: hard tasks',
-        '</system-reminder>',
-      ].join('\n'),
+      notice(CHOICE_HEADER, '- provider/fast: fast and cheap', '- provider/smart: hard tasks'),
     ]);
 
     const config = ctx.get(IConfigService) as StubConfigService;
@@ -1643,26 +1728,22 @@ describe('subagent models reminder', () => {
 
     await runTurn('turn 1');
     expect(subagentModelReminders()).toEqual([
-      [
-        '<system-reminder>',
-        'Available subagent models (pass one via model for every new subagent):',
+      notice(
+        CHOICE_HEADER,
         '- inherit: inherits your model and thinking effort',
         '- mock-model: deep reasoning',
         '- provider/fast [effort: low]: fast and cheap',
         '',
         'Selection rule:',
         'Use fast for search, smart for hard bugs.',
-        '</system-reminder>',
-      ].join('\n'),
+      ),
     ]);
 
     const config = ctx.get(IConfigService) as StubConfigService;
     const mainRecord = ctx.get(IProviderCatalogService).getModelRecord('mock-model')!;
     await config.replace(MODELS_SECTION, { 'mock-model': mainRecord, ...POOL_MODEL_ENTRIES });
     await runTurn('turn 2');
-    expect(subagentModelReminders()[1]).toContain(
-      'The available subagent models changed; the list below replaces any earlier subagent model list.',
-    );
+    expect(subagentModelReminders()).toHaveLength(2);
     expect(subagentModelReminders()[1]).toContain('- provider/smart\n');
 
     await ctx.get(IAgentLoopService).setModel('provider/smart');
@@ -1701,9 +1782,7 @@ describe('subagent models reminder', () => {
     await runTurn('turn 7');
     await runTurn('turn 8');
     expect(subagentModelReminders()).toHaveLength(5);
-    expect(subagentModelReminders()[4]).toBe(
-      '<system-reminder>\nThe subagent model list was withdrawn: only one subagent model is configured now, and subagents bind it automatically. Omit the model parameter.\n</system-reminder>',
-    );
+    expect(subagentModelReminders()[4]).toBe(notice(PINNED_HEADER, '- provider/fast'));
   });
 
   it('announces spawn failure when a multi-candidate pool is replaced by providers with no models', async () => {
@@ -1723,9 +1802,7 @@ describe('subagent models reminder', () => {
     const config = ctx.get(IConfigService) as StubConfigService;
     await config.replace(SECONDARY_MODEL_SECTION, { providers: ['empty-provider'] });
     await runTurn('turn 2');
-    expect(subagentModelReminders()[1]).toBe(
-      '<system-reminder>\nThe subagent model list was withdrawn: no subagent models are currently available from [secondary_model]. Spawning subagents will fail until a candidate model is added or follow_main is enabled.\n</system-reminder>',
-    );
+    expect(subagentModelReminders()[1]).toBe(UNAVAILABLE_NOTICE);
   });
 });
 
