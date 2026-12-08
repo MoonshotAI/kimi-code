@@ -579,6 +579,61 @@ describe('session cron routes', () => {
     expect(resumedMain.accessor.get(IAgentCronService).list().map((task) => task.id)).toEqual([recurring.id]);
   });
 
+  it.each([
+    {
+      label: 'missing trailing newline',
+      mutate: async (wirePath: string): Promise<void> => {
+        const original = await readFile(wirePath, 'utf8');
+        await writeFile(wirePath, original.slice(0, -1), 'utf8');
+      },
+    },
+    {
+      label: 'torn trailing record',
+      mutate: async (wirePath: string): Promise<void> => {
+        await appendFile(wirePath, '{"type":"cron.add","task":', 'utf8');
+      },
+    },
+  ])('keeps cold cron reads and retries working after a failed rewrite ($label)', async ({ mutate }) => {
+    const r = server as RunningServer;
+    const { sessionId, recurring, oneShot } = await createSessionWithLiveTasks();
+    const summary = await r.core.accessor.get(ISessionIndex).get(sessionId);
+    const manager = r.core.accessor.get(ISessionManager);
+    await manager.close(sessionId);
+
+    const wirePath = join(home, 'sessions', summary!.workspaceId, sessionId, 'agents', MAIN_AGENT_ID, 'wire.jsonl');
+    await mutate(wirePath);
+    const before = await readFile(wirePath, 'utf8');
+    const telemetry = captureCronDeletedTelemetry();
+
+    const storage = r.core.accessor.get(IFileSystemStorageService);
+    const originalWrite = storage.write.bind(storage);
+    let failWireRewrite = true;
+    vi.spyOn(storage, 'write').mockImplementation(async (scope, key, data, options) => {
+      if (failWireRewrite && key === AGENT_WIRE_RECORD_KEY) {
+        throw new StorageError(StorageErrors.codes.STORAGE_IO_FAILED, 'simulated rewrite io failure');
+      }
+      await originalWrite(scope, key, data, options);
+    });
+
+    const failed = await inject({ method: 'DELETE', url: `/api/v1/sessions/${sessionId}/cron/${oneShot.id}` });
+    expect((failed.json() as Envelope).code).toBe(ErrorCode.PERSISTENCE_FAILURE);
+    expect(telemetry).toEqual([]);
+    expect(await readFile(wirePath, 'utf8')).toBe(before);
+
+    failWireRewrite = false;
+    const stillListed = await listJobs(sessionId);
+    expect(stillListed.jobs.map((job) => job.id)).toEqual([recurring.id, oneShot.id]);
+
+    const retried = await inject({ method: 'DELETE', url: `/api/v1/sessions/${sessionId}/cron/${oneShot.id}` });
+    expect((retried.json() as Envelope)).toMatchObject({ code: 0, data: { deleted: true } });
+    expect(telemetry).toEqual([{ sessionId, task_id: oneShot.id }]);
+    expect((await listJobs(sessionId)).jobs.map((job) => job.id)).toEqual([recurring.id]);
+
+    const resumed = await resumeSessionById(r.core.accessor, sessionId);
+    const resumedMain = resumed!.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
+    expect(resumedMain.accessor.get(IAgentCronService).list().map((task) => task.id)).toEqual([recurring.id]);
+  });
+
   it('migrates headerless pre-1.5 wire records when prepending metadata on cold delete', async () => {
     const r = server as RunningServer;
     const { sessionId, recurring, oneShot } = await createSessionWithLiveTasks();

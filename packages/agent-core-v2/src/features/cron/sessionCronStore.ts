@@ -321,7 +321,13 @@ export async function deleteSessionCronTask(
               );
             }
           } else {
-            await appendLog.rewrite(scope, AGENT_WIRE_RECORD_KEY, records);
+            let rewriteFailure: { readonly error: unknown } | undefined;
+            await appendLog.rewrite(scope, AGENT_WIRE_RECORD_KEY, records, {
+              onError: (error) => {
+                rewriteFailure = { error };
+              },
+            });
+            if (rewriteFailure !== undefined) throw rewriteFailure.error;
           }
         }
         emitPanelDeleteTelemetry(accessor, sessionId, jobId);

@@ -39,7 +39,13 @@ export async function repairWireJournal(
         backupCreated = true;
       }
     }
-    await appendLog.rewrite(scope, key, records);
+    let rewriteFailure: { readonly error: unknown } | undefined;
+    await appendLog.rewrite(scope, key, records, {
+      onError: (error) => {
+        rewriteFailure = { error };
+      },
+    });
+    if (rewriteFailure !== undefined) throw rewriteFailure.error;
   } catch (error) {
     outcome = 'failed';
     repairError = error;
