@@ -4,6 +4,12 @@ import { defineConfig } from '@playwright/test';
 import type { SurfaceOptions } from './support/scenario';
 
 const SCENARIOS = ['scenarios/**/*.spec.ts', 'self-test/**/*.spec.ts'];
+const INSECURE_ORIGIN_SMOKE = [
+  'scenarios/conversation/chinese-prompt-and-reply.spec.ts',
+  'scenarios/files/attached-file-is-the-one-the-model-opens.spec.ts',
+  'scenarios/files/attached-image-reaches-the-model.spec.ts',
+  'scenarios/approval/new-session-asks-again.spec.ts',
+];
 
 export default defineConfig<SurfaceOptions>({
   testDir: '.',
@@ -23,5 +29,6 @@ export default defineConfig<SurfaceOptions>({
     { name: 'acp-bare', use: { surface: 'acp', variant: 'bare-editor' } },
     { name: 'desktop', use: { surface: 'desktop' }, workers: process.env['E2E_HEADED'] === '1' || process.platform !== 'darwin' ? 1 : 2 },
     { name: 'web', testMatch: [...SCENARIOS, 'surfaces/web-*.spec.ts'], use: { surface: 'web' } },
+    { name: 'web-insecure', testMatch: INSECURE_ORIGIN_SMOKE, use: { surface: 'web', variant: 'insecure-origin' } },
   ],
 });
