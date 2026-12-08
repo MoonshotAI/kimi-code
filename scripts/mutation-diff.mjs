@@ -12,7 +12,7 @@ const CODE_FILE = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 const TEST_FILE = /(?:^|\/)__tests__\/|\.(?:test|spec)\.[cm]?[jt]sx?$/;
 const ESCAPES = { n: '\n', t: '\t', '"': '"', '\\': '\\' };
 const CLEANUP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
-const VITEST_CONFIGS = ['vitest.config.ts', 'vitest.config.mts', 'vitest.config.js', 'vitest.config.mjs'];
+const VITEST_CONFIGS = ['vitest.mutation.config.ts', 'vitest.config.ts', 'vitest.config.mts', 'vitest.config.js', 'vitest.config.mjs'];
 const STATUS_COLUMNS = ['Killed', 'Survived', 'NoCoverage', 'Timeout', 'RuntimeError', 'CompileError', 'Ignored'];
 const LISTED_STATUSES = new Set(['Survived', 'NoCoverage']);
 const MAX_LISTED = 100;
@@ -124,6 +124,7 @@ export function strykerConfig(target, reportBase, { vitestRunner, includeStatic 
     testRunner: 'vitest',
     vitest: { configFile: target.config, related: true },
     coverageAnalysis: 'perTest',
+    dryRunTimeoutMinutes: 120,
     inPlace: true,
     ignoreStatic: !includeStatic,
     mutate: target.mutate,
