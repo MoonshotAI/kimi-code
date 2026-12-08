@@ -22,6 +22,10 @@
       "types": "./src/client-configs/node/index.ts",
       "default": "./src/client-configs/node/index.ts"
     },
+    "./device-workspaces": {
+      "types": "./src/device-workspaces/common/index.ts",
+      "default": "./src/device-workspaces/common/index.ts"
+    },
     "./session-rating": {
       "types": "./src/session-rating/common/index.ts",
       "default": "./src/session-rating/common/index.ts"

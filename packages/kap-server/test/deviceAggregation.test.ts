@@ -176,7 +176,6 @@ describe('sessions across devices', () => {
     { id: 'r2', workspace: 'wm_dev', updated: 60 },
     { id: 'r3', workspace: 'wm_dev', updated: 50 },
     { id: 'r4', workspace: 'wm_dev', updated: 40 },
-    { id: 'cli', workspace: 'wd_cli', updated: 85 },
   ];
   const projects: FakeProject[] = [{ id: 'wm_dev', kind: 'managed' }, { id: 'wd_cli', kind: 'implicit' }];
   const session = fakeDevice(projects, remote);
@@ -208,16 +207,35 @@ describe('sessions across devices', () => {
     expect(ids(page)).toEqual(['r2', 'r3', 'r4']);
   });
 
-  it('lists only sessions of projects created from the app and routes a project filter to its device', async () => {
+  it('lists the terminal sessions of a device, under its own id for a directory that also exists here, and routes a project filter to the right machine', async () => {
     const requests: string[] = [];
-    const devices = sourcesOf([{ id: 'dev', session: fakeDevice(projects, remote, requests) }]);
+    const terminal: FakeSession[] = [{ id: 'cli', workspace: 'wd_local', updated: 85 }];
+    const devices = sourcesOf([{ id: 'dev', session: fakeDevice([{ id: 'wd_local', kind: 'implicit' }], terminal, requests) }]);
 
-    expect(ids(await list({ page_size: 50 }, devices, local))).not.toContain('cli');
+    const all = await list({ page_size: 50 }, devices, local);
+    expect(ids(all)).toEqual(['l1', 'cli', 'l2', 'l3', 'l4']);
+    expect((all['items'] as Array<Record<string, unknown>>).map((item) => [item['id'], item['workspace_id'], item['device_id']])).toEqual([
+      ['l1', 'wd_local', undefined],
+      ['cli', 'wd_local@dev', 'dev'],
+      ['l2', 'wd_local', undefined],
+      ['l3', 'wd_local', undefined],
+      ['l4', 'wd_local', undefined],
+    ]);
 
     requests.length = 0;
-    const filtered = await list({ page_size: 50, 'workspace_id': ['wd_local', 'wd_cli'] }, devices, local);
-    expect(ids(filtered)).toEqual(['l1', 'l2', 'l3', 'l4']);
+    expect(ids(await list({ page_size: 50, workspace_id: ['wd_local'] }, devices, local))).toEqual(['l1', 'l2', 'l3', 'l4']);
     expect(requests.filter((path) => path.startsWith('/api/v1/sessions'))).toEqual([]);
+
+    expect(ids(await list({ page_size: 50, workspace_id: ['wd_local@dev'] }, devices, local))).toEqual(['cli']);
+    const forwarded = requests.filter((path) => path.startsWith('/api/v1/sessions')).map((path) => new URL(path, 'http://example.test').searchParams.getAll('workspace_id'));
+    expect(forwarded).toEqual([['wd_local']]);
+
+    const groups = await list({ view: 'by_workspace', page_size: 10 }, devices, local);
+    expect((groups['groups'] as Array<{ workspace_id: string; device_id?: string; sessions: Array<{ workspace_id: string }> }>)
+      .map((group) => [group.workspace_id, group.device_id, group.sessions.map((session) => session.workspace_id)])).toEqual([
+      ['wd_local', undefined, ['wd_local', 'wd_local', 'wd_local', 'wd_local']],
+      ['wd_local@dev', 'dev', ['wd_local@dev']],
+    ]);
   });
 
   it('leaves the client kind of remote workspace and session queries to the device', async () => {
@@ -414,7 +432,7 @@ describe('projects across devices', () => {
     }
   });
 
-  it('adds each device\'s app-created projects and names the devices that cannot answer', async () => {
+  it('adds the projects each device lists, naming its implicit ones after the device, and names the devices that cannot answer', async () => {
     const home = await mkdtemp(join(tmpdir(), 'kimi-device-projects-'));
     const project = {
       id: 'wm_00000000-0000-4000-8000-000000000001',
@@ -437,7 +455,7 @@ describe('projects across devices', () => {
       expect(await get('/api/v1/workspaces')).toMatchObject({ code: 0, data: { items: [] } });
       expect(await get('/api/v1/workspaces?devices=include')).toMatchObject({
         code: 0,
-        data: { items: [{ id: project.id, device_id: 'dev' }] },
+        data: { items: [{ id: project.id, device_id: 'dev' }, { id: 'wd_cli_000000000000@dev', kind: 'implicit', device_id: 'dev' }] },
       });
     } finally {
       list.mockRestore();

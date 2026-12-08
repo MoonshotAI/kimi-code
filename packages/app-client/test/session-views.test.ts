@@ -187,6 +187,30 @@ describe('client visibility filtering', () => {
     expect(views.sessionsForView.map((s) => s.id)).not.toContain('s-vscode');
     expect(views.pinnedSessions.map((s) => s.id)).toEqual(['s-hidden']);
   });
+
+  it('lists the terminal sessions of a connected device as that device lists them, and still hides this computer\'s own', () => {
+    setServerHostProfile('desktop');
+    const devices = devicesStore();
+    devices.byId = { devbox: { id: 'devbox', connection: 'ssh', host: 'devbox', status: 'ready' } };
+    devices.loaded = true;
+    const remoteDir = 'wd_app_0123456789ab@devbox';
+    workspacesStore().workspaces = [
+      { id: 'ws-a', root: '/repo/a', name: 'Alpha', sessionCount: 0 },
+      { id: remoteDir, root: '/srv/app', name: 'app', kind: 'implicit', sessionCount: 1, deviceId: 'devbox', clientKind: 'cli', visibility: ['cli'] },
+    ];
+    const terminal = { clientKind: 'cli', visibility: ['cli'] } as const;
+    sessionsStore().setSessions([
+      { ...sessionRow('s-local-terminal', { updatedAt: T3 }), ...terminal },
+      { ...sessionRow('s-remote-terminal', { workspaceId: remoteDir, cwd: '/srv/app', updatedAt: T2 }), deviceId: 'devbox', ...terminal },
+      sessionRow('s-own', { updatedAt: T1 }),
+    ]);
+
+    const views = sessionViewsStore();
+    expect(views.sessionsForView.map((s) => s.id)).toEqual(['s-remote-terminal', 's-own']);
+    expect(workspacesStore().workspacesView.map((w) => w.id)).toContain(remoteDir);
+    expect(views.recentSessionsForWorkspace(remoteDir, 10, []).map((s) => s.id)).toEqual(['s-remote-terminal']);
+    expect(views.recentSessionsForWorkspace('ws-a', 10, []).map((s) => s.id)).toEqual(['s-own']);
+  });
 });
 
 describe('sessionsForView', () => {

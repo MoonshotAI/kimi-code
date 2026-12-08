@@ -599,7 +599,7 @@ export function registerSessionListAndBatchRoutes(
         [ErrorCode.DEVICE_UNAVAILABLE]: {},
       },
       description:
-        "List sessions with filtering (query matches title or last prompt as a case-insensitive substring, or an exact session id), sorting, optional workspace grouping (view=by_workspace), optional git branch/PR metadata (include=git), or lightweight id projection (fields=id,archived; page_size ceiling relaxed to 10000). Paginate with page_token, 1-based page, or flat before_id/after_id cursors. devices=include merges sessions from the app-created projects on every device.",
+        "List sessions with filtering (query matches title or last prompt as a case-insensitive substring, or an exact session id), sorting, optional workspace grouping (view=by_workspace), optional git branch/PR metadata (include=git), or lightweight id projection (fields=id,archived; page_size ceiling relaxed to 10000). Paginate with page_token, 1-based page, or flat before_id/after_id cursors. devices=include merges the sessions each device lists for its own clients.",
       tags: ['sessions'],
     },
     async (req, reply) => {

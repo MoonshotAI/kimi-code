@@ -17,6 +17,7 @@ import {
 import { normalizeDir, workspaceRootKey } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 import { isAbsolute, join, normalize, resolve } from 'node:path';
 
+import { qualifyDeviceWorkspaceId } from '@moonshot-ai/kimi-code-product/device-workspaces';
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
@@ -61,7 +62,7 @@ export function registerWorkspacesRoutes(app: WorkspaceRouteHost, core: Scope, d
       querystring: listWorkspacesQuerySchema,
       success: { data: listWorkspacesResponseSchema },
       description:
-        'List registered workspaces. devices=include adds the projects created on each device, tagged with device_id',
+        'List registered workspaces. devices=include adds the workspaces each device lists for its own clients, tagged with device_id',
       tags: ['workspaces'],
     },
     async (req, reply) => {
@@ -76,7 +77,12 @@ export function registerWorkspacesRoutes(app: WorkspaceRouteHost, core: Scope, d
       }
       const remote = await collectFromDevices(devices, (session) => deviceProjects<WorkspaceWire>(session));
       reply.send(
-        okEnvelope({ items: [...projected, ...remote.items] }, req.id),
+        okEnvelope({
+          items: [
+            ...projected,
+            ...remote.items.map((ws) => ({ ...ws, id: qualifyDeviceWorkspaceId(ws.device_id, ws.id) })),
+          ],
+        }, req.id),
       );
     },
   );

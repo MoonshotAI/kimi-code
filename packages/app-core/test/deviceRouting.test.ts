@@ -235,6 +235,64 @@ describe('DeviceRouter', () => {
     expect(local.api.getConfig).not.toHaveBeenCalled();
   });
 
+  it('keeps the same directory on this machine and on a device apart and sends the device its own id', async () => {
+    const id = 'wd_app_0123456789ab';
+    const onDevice = `${id}@dev`;
+    const implicit = { ...workspace(id, '/srv/app'), kind: 'implicit' } as AppWorkspace;
+    const local = client([implicit, { ...implicit, id: onDevice, deviceId: 'dev' }], {
+      getWorkspaceTrust: vi.fn(async () => ({ trusted: false })),
+    });
+    local.api.listDevices.mockResolvedValue([device('dev')]);
+    const remote = client([implicit], {
+      getWorkspaceTrust: vi.fn(async () => ({ trusted: true })),
+      createSession: vi.fn(async () => ({ id: 'remote-session', workspaceId: id })),
+      getSession: vi.fn(async (sessionId: string) => ({ id: sessionId, workspaceId: id })),
+      listSessions: vi.fn(async () => ({ items: [{ id: 'remote-session', workspaceId: id }], hasMore: false, nextPageToken: null, total: 1 })),
+    });
+    const api = new DeviceRouter(local.api as unknown as DaemonKimiWebApi, () => remote.api as unknown as DaemonKimiWebApi)
+      .createApi() as KimiWebApi & DeviceRoutingControls;
+
+    expect((await api.listWorkspaces()).map((item) => [item.id, item.deviceId])).toEqual([[id, undefined], [onDevice, 'dev']]);
+
+    await expect(api.getWorkspaceTrust(onDevice)).resolves.toEqual({ trusted: true });
+    await expect(api.getWorkspaceTrust(id)).resolves.toEqual({ trusted: false });
+    expect(remote.api.getWorkspaceTrust).toHaveBeenCalledExactlyOnceWith(id);
+    expect(local.api.getWorkspaceTrust).toHaveBeenCalledExactlyOnceWith(id);
+
+    await expect(api.createSession({ workspaceId: onDevice })).resolves.toMatchObject({ id: 'remote-session', workspaceId: onDevice, deviceId: 'dev' });
+    expect(remote.api.createSession).toHaveBeenCalledWith({ workspaceId: id });
+    expect(local.api.createSession).not.toHaveBeenCalled();
+
+    const page = await api.listSessions({ workspaceId: onDevice });
+    expect(remote.api.listSessions).toHaveBeenCalledWith({ workspaceId: id });
+    expect(page.items).toEqual([expect.objectContaining({ id: 'remote-session', workspaceId: onDevice, deviceId: 'dev' })]);
+
+    await expect(api.getSession('remote-session')).resolves.toMatchObject({ workspaceId: onDevice, deviceId: 'dev' });
+  });
+
+  it('names the directories in events from a device after that device', async () => {
+    const id = 'wd_app_0123456789ab';
+    const { api, remote } = await setup();
+    await api.listWorkspaces();
+    const handlers = { onEvent: vi.fn(), onError: vi.fn(), onConnectionChange: vi.fn() } as unknown as KimiEventHandlers;
+    api.connectEvents(handlers);
+    const deviceHandlers = (remote.api.connectEvents.mock.calls as unknown as [KimiEventHandlers][])[0]![0];
+    const session = { id: 'remote-session', workspaceId: id } as never;
+
+    deviceHandlers.onEvent({ type: 'workspaceCreated', workspace: { ...workspace(id, '/srv/app'), kind: 'implicit' } }, { sessionId: '' });
+    deviceHandlers.onEvent({ type: 'sessionCreated', session }, { sessionId: 'remote-session' });
+    deviceHandlers.onEvent({ type: 'sessionWorkChanged', sessionId: 'remote-session', busy: true, session }, { sessionId: 'remote-session' });
+    deviceHandlers.onEvent({ type: 'sessionArchived', sessionId: 'remote-session', workspaceId: id }, { sessionId: 'remote-session' });
+    deviceHandlers.onEvent({ type: 'workspaceDeleted', workspaceId: id, root: '/srv/app' }, { sessionId: '' });
+
+    const events = (handlers.onEvent.mock.calls as unknown as [Record<string, unknown>][]).map(([event]) => event);
+    expect(events.find((event) => event['type'] === 'workspaceCreated')).toMatchObject({ workspace: { id: `${id}@dev`, deviceId: 'dev' } });
+    expect(events.find((event) => event['type'] === 'sessionCreated')).toMatchObject({ session: { workspaceId: `${id}@dev`, deviceId: 'dev' } });
+    expect(events.find((event) => event['type'] === 'sessionWorkChanged')).toMatchObject({ session: { workspaceId: `${id}@dev` } });
+    expect(events.find((event) => event['type'] === 'sessionArchived')).toMatchObject({ workspaceId: `${id}@dev` });
+    expect(events.find((event) => event['type'] === 'workspaceDeleted')).toMatchObject({ workspaceId: `${id}@dev` });
+  });
+
   it('reports the device list whenever it changes', async () => {
     const { api, local } = await setup([device('dev', 'pending')]);
     local.api.connectDevice.mockResolvedValue(device('dev', 'pending') as never);

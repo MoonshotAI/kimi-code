@@ -1,3 +1,5 @@
+import { parseDeviceWorkspaceId, qualifyDeviceWorkspaceId } from '@moonshot-ai/kimi-code-product/device-workspaces';
+
 import type {
   AppEvent,
   AppDevice,
@@ -171,6 +173,10 @@ const ROUTES = {
   importUiPreferences: 'local',
 } as const satisfies Record<keyof KimiWebApi, Route>;
 
+const DEVICE_SESSION_RESULTS: ReadonlySet<string> = new Set([
+  'getSession', 'restoreSession', 'reloadSession', 'sessionWorktreeAction', 'forkSession',
+]);
+
 const IMMEDIATE_CUSTOM: ReadonlySet<string> = new Set([
   'dispose', 'connectEvents', 'createFeedback', 'updateFeedback', 'uploadFeedbackSession',
 ]);
@@ -318,9 +324,24 @@ export class DeviceRouter implements DeviceRoutingControls {
       const api = this.apiFor(owner ?? undefined);
       return api[method]!(...args);
     }
-    const deviceId = route === 'workspace' ? this.workspaceDevice.get(key) : route === 'file' ? this.fileDevice.get(key) : undefined;
-    const api = this.apiFor(deviceId);
+    if (route === 'workspace') {
+      const target = this.workspaceTarget(key);
+      const api = this.apiFor(target.deviceId);
+      return api[method]!.apply(api, [target.workspaceId, ...args.slice(1)]);
+    }
+    const api = this.apiFor(route === 'file' ? this.fileDevice.get(key) : undefined);
     return api[method]!.apply(api, args);
+  }
+
+  private workspaceTarget(id: string): { readonly deviceId?: string; readonly workspaceId: string } {
+    const deviceId = this.workspaceDevice.get(id) ?? parseDeviceWorkspaceId(id).deviceId;
+    return deviceId === undefined ? { workspaceId: id } : { deviceId, workspaceId: parseDeviceWorkspaceId(id).workspaceId };
+  }
+
+  private deviceSession(deviceId: string, session: AppSession): AppSession {
+    return session.workspaceId === undefined
+      ? { ...session, deviceId }
+      : { ...session, deviceId, workspaceId: qualifyDeviceWorkspaceId(deviceId, session.workspaceId) };
   }
 
   private async dispatchUnknownSession(method: string, route: 'session' | 'localSession', args: unknown[]): Promise<unknown> {
@@ -362,24 +383,23 @@ export class DeviceRouter implements DeviceRoutingControls {
     }
     const api = this.apiFor(deviceId);
     const result = api[method]!.apply(api, args);
-    if (method === 'forkSession') {
-      return (result as Promise<{ id?: string }>).then((session) => {
-        if (session.id !== undefined) this.setSessionDevice(session.id, deviceId ?? null);
-        return session;
-      });
-    }
-    return result;
+    if (!DEVICE_SESSION_RESULTS.has(method) || (deviceId === undefined && method !== 'forkSession')) return result;
+    return (result as Promise<AppSession>).then((session) => {
+      if (method === 'forkSession' && session.id !== undefined) this.setSessionDevice(session.id, deviceId ?? null);
+      return deviceId === undefined ? session : this.deviceSession(deviceId, session);
+    });
   }
 
   private rememberSessions(deviceId: string | undefined, sessions: readonly AppSession[]): AppSession[] {
     for (const session of sessions) this.setSessionDevice(session.id, deviceId ?? session.deviceId ?? null);
-    return deviceId === undefined ? [...sessions] : sessions.map((session) => ({ ...session, deviceId }));
+    return deviceId === undefined ? [...sessions] : sessions.map((session) => this.deviceSession(deviceId, session));
   }
 
   private rememberWorkspace(deviceId: string | undefined, workspace: AppWorkspace): AppWorkspace {
     if (deviceId === undefined) return workspace;
-    this.workspaceDevice.set(workspace.id, deviceId);
-    return { ...workspace, deviceId };
+    const id = qualifyDeviceWorkspaceId(deviceId, workspace.id);
+    this.workspaceDevice.set(id, deviceId);
+    return { ...workspace, id, deviceId };
   }
 
   private rewriteEvent(deviceId: string, event: AppEvent): AppEvent {
@@ -387,15 +407,23 @@ export class DeviceRouter implements DeviceRoutingControls {
       case 'workspaceCreated':
       case 'workspaceUpdated':
         return { ...event, workspace: this.rememberWorkspace(deviceId, event.workspace) };
-      case 'workspaceDeleted':
-        this.workspaceDevice.delete(event.workspaceId);
-        return event;
+      case 'workspaceDeleted': {
+        const workspaceId = qualifyDeviceWorkspaceId(deviceId, event.workspaceId);
+        this.workspaceDevice.delete(workspaceId);
+        return { ...event, workspaceId };
+      }
       case 'sessionCreated':
         this.setSessionDevice(event.session.id, deviceId);
-        return event;
+        return { ...event, session: this.deviceSession(deviceId, event.session) };
       case 'sessionArchived':
-      case 'sessionRestored':
+        this.setSessionDevice(event.sessionId, deviceId);
+        return event.workspaceId === undefined
+          ? event
+          : { ...event, workspaceId: qualifyDeviceWorkspaceId(deviceId, event.workspaceId) };
       case 'sessionWorkChanged':
+        this.setSessionDevice(event.sessionId, deviceId);
+        return event.session === undefined ? event : { ...event, session: this.deviceSession(deviceId, event.session) };
+      case 'sessionRestored':
       case 'sessionMetaUpdated':
       case 'approvalRequested':
       case 'questionRequested':
@@ -577,23 +605,27 @@ export class DeviceRouter implements DeviceRoutingControls {
     id: string,
     input: Parameters<KimiWebApi['updateWorkspace']>[1],
   ): Promise<AppWorkspace> {
-    const deviceId = this.workspaceDevice.get(id);
-    return this.rememberWorkspace(deviceId, await this.deviceApi(deviceId).updateWorkspace(id, input));
+    const { deviceId, workspaceId } = this.workspaceTarget(id);
+    return this.rememberWorkspace(deviceId, await this.deviceApi(deviceId).updateWorkspace(workspaceId, input));
   }
 
   protected async route_setWorkspacePrimary(id: string, path: string): Promise<AppWorkspace> {
-    const deviceId = this.workspaceDevice.get(id);
-    return this.rememberWorkspace(deviceId, await this.deviceApi(deviceId).setWorkspacePrimary(id, path));
+    const { deviceId, workspaceId } = this.workspaceTarget(id);
+    return this.rememberWorkspace(deviceId, await this.deviceApi(deviceId).setWorkspacePrimary(workspaceId, path));
   }
 
   protected async route_deleteWorkspace(id: string): Promise<void> {
-    await this.deviceApi(this.workspaceDevice.get(id)).deleteWorkspace(id);
+    const { deviceId, workspaceId } = this.workspaceTarget(id);
+    await this.deviceApi(deviceId).deleteWorkspace(workspaceId);
     this.workspaceDevice.delete(id);
   }
 
   protected async route_createSession(input: Parameters<KimiWebApi['createSession']>[0]): Promise<AppSession> {
-    const deviceId = input.workspaceId === undefined ? undefined : this.workspaceDevice.get(input.workspaceId);
-    return this.rememberSessions(deviceId, [await this.deviceApi(deviceId).createSession(input)])[0]!;
+    const target = input.workspaceId === undefined ? undefined : this.workspaceTarget(input.workspaceId);
+    const created = await this.deviceApi(target?.deviceId).createSession(
+      target === undefined ? input : { ...input, workspaceId: target.workspaceId },
+    );
+    return this.rememberSessions(target?.deviceId, [created])[0]!;
   }
 
   protected async route_createFeedback(input: Parameters<KimiWebApi['createFeedback']>[0]): ReturnType<KimiWebApi['createFeedback']> {
@@ -643,9 +675,11 @@ export class DeviceRouter implements DeviceRoutingControls {
   }
 
   protected async route_listSessions(input?: Parameters<KimiWebApi['listSessions']>[0]): ReturnType<KimiWebApi['listSessions']> {
-    const deviceId = input?.workspaceId === undefined ? undefined : this.workspaceDevice.get(input.workspaceId);
-    const page = await this.deviceApi(deviceId).listSessions(input);
-    return { ...page, items: this.rememberSessions(deviceId, page.items) };
+    const target = input?.workspaceId === undefined ? undefined : this.workspaceTarget(input.workspaceId);
+    const page = await this.deviceApi(target?.deviceId).listSessions(
+      target?.deviceId === undefined ? input : { ...input, workspaceId: target.workspaceId },
+    );
+    return { ...page, items: this.rememberSessions(target?.deviceId, page.items) };
   }
 
   private async batchByDevice(

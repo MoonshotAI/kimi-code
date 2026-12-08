@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 
+import { qualifyDeviceWorkspaceId } from '@moonshot-ai/kimi-code-product/device-workspaces';
 import { z } from 'zod';
 
 import { ErrorCode } from '../protocol/error-codes';
@@ -14,6 +15,7 @@ import {
   DeviceSourceError,
   deviceGet,
   deviceProjects,
+  withDeviceWorkspaceId,
   type DeviceSources,
 } from '../services/devices/deviceFanout';
 import {
@@ -113,13 +115,15 @@ async function collectSources(
     }
     let projectIds: string[];
     try {
-      projectIds = (await deviceProjects<{ id: string; kind: string }>(session)).map((project) => project.id);
+      projectIds = (await deviceProjects<{ id: string }>(session)).map((project) => project.id);
     } catch (error) {
       if (error instanceof DeviceSourceError && error.code !== undefined) throw error;
       unavailable.push(device.id);
       return undefined;
     }
-    const allowed = filter === undefined ? projectIds : projectIds.filter((id) => filter.has(id));
+    const allowed = filter === undefined
+      ? projectIds
+      : projectIds.filter((id) => filter.has(qualifyDeviceWorkspaceId(device.id, id)));
     if (allowed.length === 0) return undefined;
     return {
       key: device.id,
@@ -138,6 +142,7 @@ async function collectSources(
 }
 
 function project(entry: Entry, groups: boolean, deviceId: string | undefined): Entry {
+  if (deviceId !== undefined) entry = withDeviceWorkspaceId(deviceId, entry);
   const sessions = groups ? (entry['sessions'] as Entry[]) : [entry];
   const ids = sessions.map((session) => ({
     id: session['id'],
@@ -165,10 +170,10 @@ async function stamp(entry: Entry, context: Context, source: Source): Promise<En
     return project(entry, context.groups, deviceId);
   }
   if (deviceId === undefined) return entry;
-  if (!context.groups) return { ...entry, device_id: deviceId };
+  if (!context.groups) return { ...withDeviceWorkspaceId(deviceId, entry), device_id: deviceId };
   return {
-    ...entry,
-    sessions: (entry['sessions'] as Entry[]).map((session) => ({ ...session, device_id: deviceId })),
+    ...withDeviceWorkspaceId(deviceId, entry),
+    sessions: (entry['sessions'] as Entry[]).map((session) => ({ ...withDeviceWorkspaceId(deviceId, session), device_id: deviceId })),
     device_id: deviceId,
   };
 }

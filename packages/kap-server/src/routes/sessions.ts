@@ -70,7 +70,7 @@ import { listPendingInteractions } from '../protocol/interaction-wire';
 import type { PendingInteraction } from '../protocol/interaction';
 import type { ConversationService } from '../services/conversation/conversationService';
 import { deleteSessionRequestSchema } from '../protocol/rest-worktree';
-import { findOnDevices, deviceGet, DeviceSourceError, type DeviceSources } from '../services/devices/deviceFanout';
+import { findOnDevices, deviceGet, DeviceSourceError, withDeviceWorkspaceId, type DeviceSources } from '../services/devices/deviceFanout';
 import { workspaceRootOf } from '../services/workspaceVisibility';
 import {
   archiveSessionResponseSchema,
@@ -370,7 +370,7 @@ export function registerSessionsRoutes(
       if (summary === undefined && req.query.devices === 'include' && devices !== undefined) {
         const lookup = await sessionOnDevices(devices, session_id);
         if (lookup.found !== undefined) {
-          reply.send(okEnvelope(lookup.found, req.id));
+          reply.send(okEnvelope(withDeviceWorkspaceId(lookup.found.device_id, lookup.found), req.id));
         } else if (lookup.unavailable.length > 0) {
           reply.send(
             errEnvelope(

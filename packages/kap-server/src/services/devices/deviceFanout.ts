@@ -1,3 +1,5 @@
+import { qualifyDeviceWorkspaceId } from '@moonshot-ai/kimi-code-product/device-workspaces';
+
 import type { DeviceSession } from './deviceSession';
 
 export type DeviceQuery = Readonly<Record<string, string | number | boolean | readonly string[] | undefined>>;
@@ -65,9 +67,15 @@ export async function deviceRequest<T>(
   return body.data;
 }
 
-export async function deviceProjects<T extends { readonly kind: string }>(session: DeviceSession): Promise<T[]> {
+export async function deviceProjects<T>(session: DeviceSession): Promise<T[]> {
   const data = await deviceGet<{ items: T[] }>(session, '/api/v1/workspaces', {}, DEVICE_PROJECTS_TIMEOUT_MS);
-  return data.items.filter((workspace) => workspace.kind === 'managed');
+  return data.items;
+}
+
+export function withDeviceWorkspaceId<T extends { readonly workspace_id?: unknown }>(deviceId: string, entry: T): T {
+  return typeof entry.workspace_id === 'string'
+    ? { ...entry, workspace_id: qualifyDeviceWorkspaceId(deviceId, entry.workspace_id) }
+    : entry;
 }
 
 export interface DeviceCollection<T> {
