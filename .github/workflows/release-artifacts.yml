@@ -14,7 +14,7 @@ name: Release artifacts
 # - Upgrade: the latest release writes a session and the installed CLI opens
 #   the same home, with the SQLite read model the release left behind.
 # - vscode: packs and verifies the VSIX for this system and runs it in the
-#   extension host on the oldest supported VS Code and on stable.
+#   extension host on the oldest supported VS Code, and on Linux on stable too.
 # - desktop: installs the newest Desktop canary from the GitHub pre-releases,
 #   starts it with an empty home and checks from outside that it gets ready,
 #   answers on its embedded server, packaged its tray icon and, except on
@@ -60,10 +60,13 @@ jobs:
           node-version: ${{ inputs.node }}
           node-version-file: .nvmrc
           cache: pnpm
-      - name: Install dependencies, without compiling node-pty for Electron
+      # The TUI and Web scenarios start terminals through node-pty. It ships no
+      # Linux prebuild and its macOS prebuild fails with "posix_spawnp failed",
+      # so as in the E2E jobs only Windows skips the copy compiled at install.
+      - name: Install dependencies, compiling node-pty except on Windows, where its prebuild works
         run: pnpm install --frozen-lockfile
         env:
-          KIMI_SKIP_DESKTOP_PTY_REBUILD: '1'
+          KIMI_SKIP_DESKTOP_PTY_REBUILD: ${{ runner.os == 'Windows' && '1' || '' }}
       - uses: actions/download-artifact@v8
         with:
           name: e2e-cli
@@ -120,21 +123,29 @@ jobs:
           writer="$RUNNER_TEMP/kimi-latest"
           npm install --prefix "$writer" --no-audit --no-fund "@moonshot-ai/kimi-code@latest"
           package="$writer/node_modules/@moonshot-ai/kimi-code"
+          version="$(node -p "require(process.argv[1]).version" "$package/package.json")"
           export RELEASED_WRITER_ENTRY="$package/dist/main.mjs"
-          export RELEASED_WRITER_SPEC="@moonshot-ai/kimi-code@$(node -p "require(process.argv[1]).version" "$package/package.json")"
+          export RELEASED_WRITER_SPEC="@moonshot-ai/kimi-code@$version"
           pnpm exec vitest run --config tests/scenarios/vitest.nightly.config.ts --reporter=default --reporter=./scripts/vitest-nightly-results.mjs
       - name: Install a virtual display and the libraries Electron and VS Code need
         if: ${{ !cancelled() && runner.os == 'Linux' && (inputs.vscode || inputs.desktop) }}
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-upgrade xvfb libgtk-3-0 libgbm1 libasound2t64
+      # VS Code stable runs on Linux only. What the extension host offers does
+      # not depend on the system, and elsewhere stable fails for reasons outside
+      # the extension: on macOS @vscode/test-electron 2.5.2 starts
+      # Contents/MacOS/Electron, which VS Code 1.110 renamed to Code, and on
+      # Windows the downloaded stable copy is still locked (EBUSY) when the
+      # smoke removes it after a passing run.
       - name: Package the VS Code extension and run it in the extension host
         if: ${{ !cancelled() && inputs.vscode }}
         shell: bash
         run: |
           display=()
-          if [[ "$RUNNER_OS" == Linux ]]; then display=(xvfb-run --auto-servernum); fi
-          "${display[@]}" node scripts/release-smoke/vscode.mjs --work "$RUNNER_TEMP/vscode" --results "$RUNNER_TEMP/e2e-results/vscode.json"
+          versions=1.100.0
+          if [[ "$RUNNER_OS" == Linux ]]; then display=(xvfb-run --auto-servernum); versions=1.100.0,stable; fi
+          "${display[@]}" node scripts/release-smoke/vscode.mjs --work "$RUNNER_TEMP/vscode" --versions "$versions" --results "$RUNNER_TEMP/e2e-results/vscode.json"
       - name: Install the newest Desktop canary and check that it starts and quits
         if: ${{ !cancelled() && inputs.desktop }}
         shell: bash
