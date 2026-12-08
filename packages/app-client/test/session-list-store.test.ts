@@ -506,8 +506,9 @@ describe('sessionListStore cancellable background reads', () => {
       expect(initial!.sessions).toMatchObject([{ id: 'chat', workspaceId: owner.id, cwd }]);
       expect(workspacesStore().sessionsHasMoreByWorkspace).toEqual({ [owner.id]: true, [empty.id]: false });
       expect(workspacesStore().sessionsCursorByWorkspace).toEqual({ [owner.id]: 'chat', [empty.id]: undefined });
-      expect(workspacesStore().mergedWorkspaces.find((workspace) => workspace.id === owner.id)?.sessionCount).toBe(2);
-      expect(workspacesStore().mergedWorkspaces.find((workspace) => workspace.id === empty.id)?.sessionCount).toBe(0);
+      const { mergedWorkspaces } = useWorkspaceViews();
+      expect(mergedWorkspaces.value.find((workspace) => workspace.id === owner.id)?.sessionCount).toBe(2);
+      expect(mergedWorkspaces.value.find((workspace) => workspace.id === empty.id)?.sessionCount).toBe(0);
     }
   });
 

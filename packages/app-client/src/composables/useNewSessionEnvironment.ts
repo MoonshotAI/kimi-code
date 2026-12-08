@@ -1,9 +1,11 @@
 import { newSessionEnvironmentStore, type NewSessionEnvironmentHost } from '../stores/newSessionEnvironment';
-import { workspacesStore } from '../stores/workspaces';
 import { useWorkspaceViews } from './useWorkspaceViews';
 
 export const clientNewSessionEnvironmentHost: NewSessionEnvironmentHost = {
-  workspace: (workspaceId) => workspacesStore().mergedWorkspaces.find((workspace) => workspace.id === workspaceId),
+  workspace: (workspaceId) => {
+    const { mergedWorkspaces } = useWorkspaceViews();
+    return mergedWorkspaces.value.find((workspace) => workspace.id === workspaceId);
+  },
   activeWorkspaceId: () => {
     const { activeWorkspaceId } = useWorkspaceViews();
     return activeWorkspaceId.value;

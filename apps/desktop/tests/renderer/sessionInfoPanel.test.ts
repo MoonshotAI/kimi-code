@@ -59,10 +59,14 @@ vi.mock('@moonshot-ai/app-client/stores', () => ({
   workspacesStore: () => sessionState,
 }));
 
-vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@moonshot-ai/app-client/composables')>()),
-  useSessionInfo: () => store,
-}));
+vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
+  const { toRef } = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('@moonshot-ai/app-client/composables')>()),
+    useSessionInfo: () => store,
+    useWorkspaceViews: () => ({ mergedWorkspaces: toRef(() => sessionState.mergedWorkspaces) }),
+  };
+});
 
 let app: App | undefined;
 let host: HTMLDivElement | undefined;

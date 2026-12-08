@@ -16,6 +16,7 @@ import { workspacesStore } from '../stores/workspaces';
 import { useFlatSessions } from '../composables/useFlatSessions';
 import { useWarningActions } from '../composables/useWarningActions';
 import { useWorkspaceLoader } from '../composables/useWorkspaceLoader';
+import { useWorkspaceViews } from '../composables/useWorkspaceViews';
 import type { UseModelProviderState } from './useModelProviderState';
 import type { ExtendedState } from './types';
 import type { UseSessionSelection } from './sessionSelection';
@@ -104,6 +105,7 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
   const { pushOperationFailure } = useWarningActions();
   const { loadWorkspaces } = useWorkspaceLoader();
   const { fetchFlatSessionsFirstPage } = useFlatSessions();
+  const { mergedWorkspaces } = useWorkspaceViews();
   const initialized = ref(false);
   const bootStage = ref<BootStage>('auth');
   const bootRetries = ref(0);
@@ -250,7 +252,7 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
       const mostRecent = sessionsStore().sessions[0];
       const persisted = workspacesStore().storedActiveWorkspaceId;
       const persistedStillExists =
-        persisted !== null && workspacesStore().mergedWorkspaces.some((w) => w.id === persisted);
+        persisted !== null && mergedWorkspaces.value.some((w) => w.id === persisted);
       if (!persistedStillExists && mostRecent) {
         workspacesStore().selectWorkspace(workspacesStore().workspaceIdForSession(mostRecent));
       }

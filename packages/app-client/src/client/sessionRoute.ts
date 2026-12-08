@@ -179,9 +179,9 @@ export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDe
   function restoreDraft(): void {
     const { draftWorkspaceId, draftEntry } = landedDraftState();
     if (draftWorkspaceId === undefined) return;
-    const { activeWorkspaceId } = useWorkspaceViews();
+    const { activeWorkspaceId, mergedWorkspaces } = useWorkspaceViews();
     if (draftWorkspaceId !== activeWorkspaceId.value) {
-      const workspace = workspacesStore().mergedWorkspaces.find((candidate) => candidate.id === draftWorkspaceId);
+      const workspace = mergedWorkspaces.value.find((candidate) => candidate.id === draftWorkspaceId);
       if (workspace === undefined || hostsStore().blocked(workspace.hostId)) return;
       workspacesStore().selectWorkspace(draftWorkspaceId);
     }

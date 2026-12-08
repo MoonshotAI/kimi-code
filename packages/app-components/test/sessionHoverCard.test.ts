@@ -16,12 +16,16 @@ const stores = vi.hoisted(() => ({
   refresh: vi.fn(),
 }));
 
+vi.mock('@moonshot-ai/app-client/composables', async () => {
+  const { toRef } = await import('vue');
+  return { useWorkspaceViews: () => ({ mergedWorkspaces: toRef(() => stores.workspaces) }) };
+});
+
 vi.mock('@moonshot-ai/app-client/stores', () => ({
   sessionsStore: () => ({ sessions: stores.sessions }),
   workspacesStore: () => ({
     fsHome: stores.fsHome,
     sessionPanelRoots: stores.sessionPanelRoots,
-    mergedWorkspaces: stores.workspaces,
     workspaceIdForSession: (session: { workspaceId?: string }) => session.workspaceId ?? '',
   }),
   sessionInfoStore: () => ({

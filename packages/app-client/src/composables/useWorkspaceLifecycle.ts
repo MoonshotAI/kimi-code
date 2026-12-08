@@ -13,7 +13,7 @@ interface HostSelection {
 
 export function useWorkspaceLifecycle(navigation: WorkspaceNavigation) {
   const store = workspacesStore();
-  const { firstAvailableWorkspaceId } = useWorkspaceViews();
+  const { firstAvailableWorkspaceId, mergedWorkspaces, workspaceById, workspacesView } = useWorkspaceViews();
 
   function migrateActiveWorkspaceAfterRemoval(excludedIds?: ReadonlySet<string>): void {
     store.setStoredActiveWorkspaceId(firstAvailableWorkspaceId(excludedIds));
@@ -29,7 +29,7 @@ export function useWorkspaceLifecycle(navigation: WorkspaceNavigation) {
   }
 
   function hostWorkspaceIds(hostSet: ReadonlySet<string>): string[] {
-    return store.mergedWorkspaces
+    return mergedWorkspaces.value
       .filter((w) => w.hostId !== undefined && hostSet.has(w.hostId))
       .map((w) => w.id);
   }
@@ -41,9 +41,9 @@ export function useWorkspaceLifecycle(navigation: WorkspaceNavigation) {
       (session?.cwd !== undefined ? store.workspaceIdForSession(session) : undefined);
     const sessionHostId =
       session?.hostId ??
-      (sessionWsId ? store.mergedWorkspaces.find((w) => w.id === sessionWsId)?.hostId : undefined);
+      (sessionWsId ? mergedWorkspaces.value.find((w) => w.id === sessionWsId)?.hostId : undefined);
     const storedId = store.storedActiveWorkspaceId;
-    const storedHostId = storedId ? store.workspaceById.get(storedId)?.hostId : undefined;
+    const storedHostId = storedId ? workspaceById.value.get(storedId)?.hostId : undefined;
     return {
       sessionAffected:
         (sessionHostId !== undefined && hostSet.has(sessionHostId)) ||
@@ -98,7 +98,7 @@ export function useWorkspaceLifecycle(navigation: WorkspaceNavigation) {
   async function deleteWorkspace(id: string): Promise<void> {
     const workspace =
       store.workspaces.find((w) => w.id === id) ??
-      store.mergedWorkspaces.find((w) => w.id === id);
+      mergedWorkspaces.value.find((w) => w.id === id);
     const root = workspace?.root ?? id;
     const kind = workspace?.kind === 'managed' ? 'wm' : 'wd';
     const session = activeSession();
@@ -117,7 +117,7 @@ export function useWorkspaceLifecycle(navigation: WorkspaceNavigation) {
     store.removeWorkspaceEntries(id);
     if (removed) {
       track('workspace_removed', {
-        workspace_count: store.workspacesView.length,
+        workspace_count: workspacesView.value.length,
         kind,
       });
     }

@@ -116,7 +116,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     watchDraftEntry,
   } = deps;
   const { pushOperationFailure } = useWarningActions();
-  const { visibleWorkspace } = useWorkspaceViews();
+  const { visibleWorkspace, mergedWorkspaces } = useWorkspaceViews();
   const pushSendFailure = createSendFailureNotifier({
     pushOperationFailure,
     mapSendAuthFailure,
@@ -339,7 +339,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
   }
 
   async function createDraftSession(workspaceId: string, opts?: { local?: boolean }): Promise<string | null> {
-    const ws = workspacesStore().mergedWorkspaces.find((w) => w.id === workspaceId);
+    const ws = mergedWorkspaces.value.find((w) => w.id === workspaceId);
     if (!ws) return null;
     const stillOnStartingDraft = watchDraftEntry();
     const sessionSource = consumeSessionIntent('sidebar');
