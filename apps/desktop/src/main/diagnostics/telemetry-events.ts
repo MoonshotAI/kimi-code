@@ -264,6 +264,10 @@ export interface DesktopEventPayloads {
   action_invoked: ActionInvokedEvent;
   update_prompt_shown: UpdatePromptShownEvent;
   update_prompt_action: UpdatePromptActionEvent;
+  cli_session_import_notice_shown: Record<string, never>;
+  cli_session_import_notice_action: RendererEventPayloads['cli_session_import_notice_action'];
+  cli_session_import_dialog_opened: RendererEventPayloads['cli_session_import_dialog_opened'];
+  cli_session_import_completed: RendererEventPayloads['cli_session_import_completed'];
   forced_upgrade_prompt_shown: RendererEventPayloads['forced_upgrade_prompt_shown'];
   forced_upgrade_action: RendererEventPayloads['forced_upgrade_action'];
   forced_upgrade_state_changed: RendererEventPayloads['forced_upgrade_state_changed'];

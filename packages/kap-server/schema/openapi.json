@@ -3712,6 +3712,18 @@
         ],
         "type": "object"
       },
+      "GetSessionsImportableResponseOkGroupItemClientKind": {
+        "enum": [
+          "desktop",
+          "desktop/rc",
+          "cli",
+          "cli/web",
+          "cli/rc",
+          "vscode",
+          "acp"
+        ],
+        "type": "string"
+      },
       "GetSessionsInteractionsResponseOkItems": {
         "items": {
           "oneOf": [
@@ -4050,18 +4062,6 @@
           "request_id"
         ],
         "type": "object"
-      },
-      "GetWorkspacesResponseItemClientKind": {
-        "enum": [
-          "desktop",
-          "desktop/rc",
-          "cli",
-          "cli/web",
-          "cli/rc",
-          "vscode",
-          "acp"
-        ],
-        "type": "string"
       },
       "GetWorkspacesResponseItemVisibility": {
         "items": {
@@ -5434,7 +5434,87 @@
         ],
         "type": "object"
       },
-      "PostSessionsArchiveResponse": {
+      "PostSessionsExportResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "data": {
+            "enum": [
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
+      "PostSessionsForkResponse": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/PostSessionsResponseOk"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorValidationFailedWithDetails"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorAuthProvisioningRequired"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorAuthTokenMissing"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorAuthModelNotResolved"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorSessionNotFound"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorTurnNotFound"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorSessionBusy"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorCompactionUnable"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorSessionUndoUnavailable"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorWireVersionTooLow"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorSessionOccupied"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorSessionStale"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorTurnNotContinuable"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorWorktreeStateInvalid"
+          }
+        ]
+      },
+      "PostSessionsImportResponse": {
         "oneOf": [
           {
             "additionalProperties": false,
@@ -5521,86 +5601,6 @@
           },
           {
             "$ref": "#/components/schemas/ErrorValidationFailedWithDetails"
-          }
-        ]
-      },
-      "PostSessionsExportResponse": {
-        "additionalProperties": false,
-        "properties": {
-          "code": {
-            "maximum": 9007199254740991,
-            "minimum": -9007199254740991,
-            "type": "integer"
-          },
-          "data": {
-            "enum": [
-              null
-            ],
-            "nullable": true,
-            "type": "string"
-          },
-          "details": {},
-          "msg": {
-            "type": "string"
-          },
-          "request_id": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "code",
-          "msg",
-          "data",
-          "request_id"
-        ],
-        "type": "object"
-      },
-      "PostSessionsForkResponse": {
-        "oneOf": [
-          {
-            "$ref": "#/components/schemas/PostSessionsResponseOk"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorValidationFailedWithDetails"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorAuthProvisioningRequired"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorAuthTokenMissing"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorAuthModelNotResolved"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorSessionNotFound"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorTurnNotFound"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorSessionBusy"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorCompactionUnable"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorSessionUndoUnavailable"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorWireVersionTooLow"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorSessionOccupied"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorSessionStale"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorTurnNotContinuable"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorWorktreeStateInvalid"
           }
         ]
       },
@@ -6436,7 +6436,7 @@
             "type": "array"
           },
           "client_kind": {
-            "$ref": "#/components/schemas/GetWorkspacesResponseItemClientKind"
+            "$ref": "#/components/schemas/GetSessionsImportableResponseOkGroupItemClientKind"
           },
           "created_at": {},
           "id": {
@@ -6550,7 +6550,7 @@
           },
           "archived_at": {},
           "client_kind": {
-            "$ref": "#/components/schemas/GetWorkspacesResponseItemClientKind"
+            "$ref": "#/components/schemas/GetSessionsImportableResponseOkGroupItemClientKind"
           },
           "created_at": {},
           "cwd": {
@@ -21367,7 +21367,276 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PostSessionsArchiveResponse"
+                  "$ref": "#/components/schemas/PostSessionsImportResponse"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "sessions"
+        ]
+      }
+    },
+    "/api/v1/sessions:import": {
+      "post": {
+        "description": "Batch-import sessions into the target client by adding it to their visibility and to their project visibility, without materializing cold sessions. Sessions already visible to the target succeed unchanged.",
+        "operationId": "importSessions",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "ids": {
+                    "items": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  "target": {
+                    "enum": [
+                      "desktop",
+                      "cli",
+                      "vscode",
+                      "acp"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "ids",
+                  "target"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostSessionsImportResponse"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "sessions"
+        ]
+      }
+    },
+    "/api/v1/sessions:importable": {
+      "get": {
+        "description": "Search sessions created by client_kinds (default: every importable kind) that are hidden from the target client and have a prompt, including archived ones, grouped by working directory on the server and paginated by cursor. q matches title, directory, or session id; session_id matches an exact session.",
+        "operationId": "listImportableSessions",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "enum": [
+                "desktop",
+                "cli",
+                "vscode",
+                "acp"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "client_kinds",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "cli"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "items": {
+                    "enum": [
+                      "cli"
+                    ],
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                }
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "maxLength": 200,
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "session_id",
+            "required": false,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "groups": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "cwd": {
+                                    "type": "string"
+                                  },
+                                  "items": {
+                                    "items": {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "archived": {
+                                          "type": "boolean"
+                                        },
+                                        "client_kind": {
+                                          "$ref": "#/components/schemas/GetSessionsImportableResponseOkGroupItemClientKind"
+                                        },
+                                        "cwd": {
+                                          "type": "string"
+                                        },
+                                        "id": {
+                                          "type": "string"
+                                        },
+                                        "title": {
+                                          "type": "string"
+                                        },
+                                        "updated_at": {
+                                          "type": "string"
+                                        },
+                                        "workspace_id": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "id",
+                                        "workspace_id",
+                                        "updated_at",
+                                        "archived"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    "type": "array"
+                                  },
+                                  "key": {
+                                    "type": "string"
+                                  },
+                                  "total": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "workspace_id": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "key",
+                                  "workspace_id",
+                                  "total",
+                                  "items"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "next_cursor": {
+                              "type": "string"
+                            },
+                            "total": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "total",
+                            "groups"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailedWithDetails"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorPageTokenMismatch"
+                    }
+                  ]
                 }
               }
             },
@@ -21397,7 +21666,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PostSessionsArchiveResponse"
+                  "$ref": "#/components/schemas/PostSessionsImportResponse"
                 }
               }
             },
@@ -22559,7 +22828,7 @@
                                 "type": "array"
                               },
                               "client_kind": {
-                                "$ref": "#/components/schemas/GetWorkspacesResponseItemClientKind"
+                                "$ref": "#/components/schemas/GetSessionsImportableResponseOkGroupItemClientKind"
                               },
                               "created_at": {},
                               "device_id": {

@@ -56,6 +56,7 @@ import { JsonAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDo
 import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import {
+  InvalidGroupCursorError,
   IQueryStore,
   type Checkpoint,
   type ColumnPageQuery,
@@ -401,6 +402,58 @@ describe('FileSessionIndex (legacy)', () => {
     expect(rest.nextCursor).toBeUndefined();
     expect(await store.count({ workspaceIds: [workspaceId], visibility: 'desktop' })).toBe(2);
     expect(await store.count({ workspaceIds: [workspaceId], visibility: 'cli' })).toBe(3);
+  });
+
+  it('listByDirectory filters legacy candidates to un-widened top-level CLI sessions with a prompt', async () => {
+    await seedSession('cli-active', { cwd: '/repo/cli', createdAt: 5, updatedAt: 50, lastPrompt: 'p', clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('cli-archived', { cwd: '/repo/cli', createdAt: 4, updatedAt: 40, lastPrompt: 'p', archived: true, clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('cli-child', {
+      cwd: '/repo/cli',
+      createdAt: 3,
+      updatedAt: 45,
+      lastPrompt: 'p',
+      clientKind: 'cli',
+      visibility: ['cli'],
+      custom: { parent_session_id: 'cli-active', child_session_kind: 'child' },
+    });
+    await seedSession('cli-widened', { cwd: '/repo/cli', createdAt: 2, updatedAt: 35, lastPrompt: 'p', clientKind: 'cli', visibility: ['cli', 'desktop'] });
+    await seedSession('cli-no-prompt', { cwd: '/repo/cli', createdAt: 2, updatedAt: 48, clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('cli-empty-prompt', { cwd: '/repo/cli', createdAt: 2, updatedAt: 47, lastPrompt: '', clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('vscode', { cwd: '/repo/vsc', createdAt: 1, updatedAt: 30, lastPrompt: 'p', clientKind: 'vscode', visibility: ['vscode'] });
+    await seedSession('legacy', { cwd: '/repo/legacy', createdAt: 1, updatedAt: 20, lastPrompt: 'p' });
+    const store = build();
+    const query = { includeArchived: true, clientKinds: ['cli'], target: 'desktop', limit: 10 } as const;
+
+    const all = await store.listByDirectory(query);
+    expect(all.total).toBe(2);
+    expect(all.groups.flatMap((g) => g.items.map((s) => s.id))).toEqual(['cli-active', 'cli-archived']);
+    const unarchived = await store.listByDirectory({ ...query, includeArchived: false });
+    expect(unarchived.total).toBe(1);
+    expect(unarchived.groups.flatMap((g) => g.items.map((s) => s.id))).toEqual(['cli-active']);
+  });
+
+  it('listByDirectory groups, searches, and paginates without the read model', async () => {
+    await seedSession('a1', { cwd: '/repo/alpha', title: 'alpha one', lastPrompt: 'p', updatedAt: 10, clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('a2', { cwd: '/repo/alpha', title: 'alpha two', lastPrompt: 'p', updatedAt: 30, clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('b1', { cwd: '/repo/beta', title: 'beta one', lastPrompt: 'p', updatedAt: 20, clientKind: 'cli', visibility: ['cli'] });
+    const store = build();
+    const query = { includeArchived: true, clientKinds: ['cli'], target: 'desktop', limit: 2 } as const;
+
+    const p1 = await store.listByDirectory(query);
+    expect(p1.groups.map((g) => [g.key, g.total, g.items.map((s) => s.id)])).toEqual([
+      ['/repo/alpha', 2, ['a2', 'a1']],
+    ]);
+    expect(p1.total).toBe(3);
+    expect(p1.nextCursor).toBeDefined();
+
+    const p2 = await store.listByDirectory({ ...query, cursor: p1.nextCursor });
+    expect(p2.groups.map((g) => [g.key, g.total, g.items.map((s) => s.id)])).toEqual([
+      ['/repo/beta', 1, ['b1']],
+    ]);
+    expect(p2.nextCursor).toBeUndefined();
+
+    const searched = await store.listByDirectory({ ...query, text: 'BETA' });
+    expect(searched.groups.flatMap((g) => g.items.map((s) => s.id))).toEqual(['b1']);
   });
 
   class CountingStorage extends FileStorageService {
@@ -1140,6 +1193,141 @@ describe('FileSessionIndex (read model)', () => {
 
     await mirror.drain();
     expect(await store.count({ workspaceIds: [workspaceId], visibility: 'desktop' })).toBe(3);
+  });
+
+  it('listByDirectory pushes candidate filters, including the prompt requirement, to SQLite and drops pending mirror widening immediately', async () => {
+    await seedSession('cli-active', { cwd: '/repo/cli', createdAt: 6, updatedAt: 60, lastPrompt: 'p', clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('cli-archived', { cwd: '/repo/cli', createdAt: 5, updatedAt: 50, lastPrompt: 'p', archived: true, clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('cli-child', {
+      cwd: '/repo/cli',
+      createdAt: 4,
+      updatedAt: 55,
+      lastPrompt: 'p',
+      clientKind: 'cli',
+      visibility: ['cli'],
+      custom: { parent_session_id: 'cli-active', child_session_kind: 'child' },
+    });
+    await seedSession('cli-no-prompt', { cwd: '/repo/cli', createdAt: 4, updatedAt: 58, clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('cli-empty-prompt', { cwd: '/repo/cli', createdAt: 4, updatedAt: 57, lastPrompt: '', clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('vscode', { cwd: '/repo/vsc', createdAt: 3, updatedAt: 40, lastPrompt: 'p', clientKind: 'vscode', visibility: ['vscode'] });
+    await seedSession('legacy', { cwd: '/repo/legacy', createdAt: 2, updatedAt: 30, lastPrompt: 'p' });
+    const store = build();
+    await store.prepare();
+    const query = { includeArchived: true, clientKinds: ['cli'], target: 'desktop', limit: 1 } as const;
+    const candidateIds = async (): Promise<string[]> => {
+      const ids: string[] = [];
+      let cursor: string | undefined;
+      do {
+        const page = await store.listByDirectory(cursor === undefined ? query : { ...query, cursor });
+        ids.push(...page.groups.flatMap((g) => g.items.map((s) => s.id)));
+        cursor = page.nextCursor;
+      } while (cursor !== undefined);
+      return ids;
+    };
+
+    expect(await candidateIds()).toEqual(['cli-active', 'cli-archived']);
+    expect((await store.listByDirectory({ ...query, limit: 10 })).total).toBe(2);
+
+    mirror.record(
+      summary('cli-active', {
+        cwd: '/repo/cli',
+        createdAt: 6,
+        updatedAt: 60,
+        lastPrompt: 'p',
+        clientKind: 'cli',
+        visibility: ['cli', 'desktop'],
+      }),
+    );
+    mirror.record(
+      summary('cli-pending-no-prompt', {
+        cwd: '/repo/cli',
+        createdAt: 7,
+        updatedAt: 70,
+        clientKind: 'cli',
+        visibility: ['cli'],
+      }),
+    );
+    expect(await candidateIds()).toEqual(['cli-archived']);
+    expect((await store.listByDirectory({ ...query, limit: 10 })).total).toBe(1);
+
+    await mirror.drain();
+    expect(await candidateIds()).toEqual(['cli-archived']);
+    expect((await store.listByDirectory({ ...query, limit: 10 })).total).toBe(1);
+  });
+
+  it('listByDirectory rejects an invalid cursor without degrading the read model', async () => {
+    await seedSession('a1', { cwd: '/repo/alpha', updatedAt: 10, lastPrompt: 'p', clientKind: 'cli', visibility: ['cli'] });
+    const store = build();
+    await store.prepare();
+    const query = { includeArchived: true, clientKinds: ['cli'], target: 'desktop', limit: 1 } as const;
+    expect(store.status().state).toBe('ready');
+
+    await expect(store.listByDirectory({ ...query, cursor: '%%%invalid' })).rejects.toBeInstanceOf(
+      InvalidGroupCursorError,
+    );
+    expect(store.status().state).toBe('ready');
+
+    mirror.record(summary('desk', { cwd: '/repo/desk', updatedAt: 20, clientKind: 'desktop', visibility: ['desktop', 'cli'] }));
+    await expect(store.listByDirectory({ ...query, cursor: '%%%invalid' })).rejects.toBeInstanceOf(
+      InvalidGroupCursorError,
+    );
+    expect(store.status().state).toBe('ready');
+  });
+
+  it('listByDirectory groups and paginates via SQLite and merges pending mirror entries without duplicates', async () => {
+    await seedSession('a1', { cwd: '/repo/alpha', title: 'alpha one', lastPrompt: 'p', updatedAt: 10, clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('a2', { cwd: '/repo/alpha', title: 'alpha two', lastPrompt: 'p', updatedAt: 30, clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('b1', { cwd: '/repo/beta', title: 'beta one', lastPrompt: 'p', updatedAt: 20, clientKind: 'cli', visibility: ['cli'] });
+    const store = build();
+    await store.prepare();
+    const query = { includeArchived: true, clientKinds: ['cli'], target: 'desktop', limit: 2 } as const;
+
+    const walkGroups = async (): Promise<{ ids: string[]; groupKeys: string[] }> => {
+      const ids: string[] = [];
+      const groupKeys: string[] = [];
+      let cursor: string | undefined;
+      do {
+        const page = await store.listByDirectory(
+          cursor === undefined ? query : { ...query, cursor },
+        );
+        for (const group of page.groups) {
+          if (groupKeys.at(-1) !== group.key) groupKeys.push(group.key);
+          ids.push(...group.items.map((s) => s.id));
+        }
+        cursor = page.nextCursor;
+      } while (cursor !== undefined);
+      return { ids, groupKeys };
+    };
+
+    expect(await walkGroups()).toEqual({
+      ids: ['a2', 'a1', 'b1'],
+      groupKeys: ['/repo/alpha', '/repo/beta'],
+    });
+
+    mirror.record(
+      summary('a0-new', {
+        cwd: '/repo/alpha',
+        title: 'fresh pending',
+        lastPrompt: 'p',
+        updatedAt: 40,
+        clientKind: 'cli',
+        visibility: ['cli'],
+      }),
+    );
+    expect(await walkGroups()).toEqual({
+      ids: ['a0-new', 'a2', 'a1', 'b1'],
+      groupKeys: ['/repo/alpha', '/repo/beta'],
+    });
+    expect((await store.listByDirectory(query)).total).toBe(4);
+
+    const searched = await store.listByDirectory({ ...query, text: 'pending' });
+    expect(searched.groups.flatMap((g) => g.items.map((s) => s.id))).toEqual(['a0-new']);
+
+    await mirror.drain();
+    expect(await walkGroups()).toEqual({
+      ids: ['a0-new', 'a2', 'a1', 'b1'],
+      groupKeys: ['/repo/alpha', '/repo/beta'],
+    });
   });
 
   it('listRecent merges a workspace-id set into one recency-ordered page', async () => {

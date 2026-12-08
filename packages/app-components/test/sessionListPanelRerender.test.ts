@@ -31,6 +31,11 @@ const fakes = vi.hoisted(() => ({
   devices: [] as Array<{ id: string; connection: string; name: string }>,
   deviceStates: {} as Record<string, string>,
   openDeviceSettings: vi.fn(),
+  cliImport: {
+    desktopApp: false,
+    candidateCount: 0,
+    openDialog: vi.fn(async () => {}),
+  },
 }));
 
 vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => ({
@@ -49,6 +54,7 @@ vi.mock('@moonshot-ai/app-client/stores', () => ({
     unavailable: () => false,
     blocked: (id: string | undefined) => id !== undefined && fakes.deviceStates[id] !== undefined && fakes.deviceStates[id] !== 'ready',
   }),
+  cliSessionImportStore: () => fakes.cliImport,
 }));
 
 vi.mock('@moonshot-ai/app-client/client', () => ({
@@ -318,6 +324,28 @@ describe('SessionListPanel re-render scope', () => {
     await nextTick();
 
     expect(title()).toBe('sessions');
+  });
+
+  it.each([
+    { scenario: 'in the desktop app', desktopApp: true },
+    { scenario: 'outside the desktop app', desktopApp: false },
+  ])('shows the import entry in the view menu only $scenario', async ({ desktopApp }) => {
+    app?.unmount();
+    fakes.cliImport.desktopApp = desktopApp;
+    fakes.cliImport.openDialog.mockClear();
+    onTestFinished(() => {
+      fakes.cliImport.desktopApp = false;
+    });
+    app = installTestPlugins(createApp(SessionListPanel, { statusTab: 'open', canEditWorkspace: true }));
+    app.mount(host);
+
+    host.querySelector<HTMLButtonElement>('.side-section-view')!.click();
+    await vi.waitFor(() => expect(host.querySelector('.view-menu')).not.toBeNull());
+    const importItem = host.querySelector<HTMLButtonElement>('.view-menu .view-menu-import-cli');
+    expect(importItem !== null).toBe(desktopApp);
+
+    importItem?.click();
+    expect(fakes.cliImport.openDialog).toHaveBeenCalledTimes(desktopApp ? 1 : 0);
   });
 
   it('shows pinned workspaces in the pinned section with working group actions', async () => {
