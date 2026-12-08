@@ -2,4 +2,4 @@
 '@moonshot-ai/agent-core-v2': patch
 ---
 
-Tower background task tracking, abnormal worker death wakes, and reconcile death backstop.
+Tower worker death wakes, session background task tracking, and slimmer sandbox prompts.
