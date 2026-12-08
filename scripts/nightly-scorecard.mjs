@@ -69,12 +69,13 @@ export function readMetricDocuments(dir) {
   return { documents, problems };
 }
 
-function e2eResults(record) {
-  return record.results.filter(result => result.suite !== 'unit' && Array.isArray(result.cases));
+export function resultPart(result) {
+  if (result.suite === 'unit') return 'unit';
+  return (result.repeatEach ?? 1) > 1 ? 'repeat' : 'e2e';
 }
 
-function repeated(result) {
-  return (result.repeatEach ?? 1) > 1;
+function caseResults(results, part) {
+  return results.filter(result => Array.isArray(result.cases) && (part === undefined || resultPart(result) === part));
 }
 
 function caseOutcomes(results) {
@@ -102,7 +103,7 @@ function platformCases(results) {
 function unstableCases(nights) {
   const seen = new Map();
   for (const night of nights) {
-    for (const [key, { failed }] of caseOutcomes(e2eResults(night).filter(result => !repeated(result)))) {
+    for (const [key, { failed }] of caseOutcomes(caseResults(night.results, 'e2e'))) {
       const states = seen.get(key) ?? new Set();
       states.add(failed);
       seen.set(key, states);
@@ -127,11 +128,11 @@ export function failureMarks(record, history) {
 }
 
 function caseMetrics(record) {
-  return e2eResults(record).flatMap(result =>
+  return caseResults(record.results).flatMap(result =>
     result.cases.flatMap(entry =>
       (entry.metrics ?? []).map(item => ({
         ...item,
-        labels: { ...item.labels, platform: result.platform, project: entry.projectName, file: entry.file, title: entry.title, repeat: String(entry.repeat ?? 0), ...(repeated(result) ? { repeat_each: String(result.repeatEach) } : {}) },
+        labels: { ...item.labels, platform: result.platform, project: entry.projectName, file: entry.file, title: entry.title, repeat: String(entry.repeat ?? 0), part: resultPart(result) },
       })),
     ),
   );
@@ -139,7 +140,7 @@ function caseMetrics(record) {
 
 function unitMetrics(record) {
   const platforms = new Map();
-  for (const result of record.results.filter(item => item.suite === 'unit' && Array.isArray(item.files))) {
+  for (const result of record.results.filter(item => resultPart(item) === 'unit' && Array.isArray(item.files))) {
     const counts = platforms.get(result.platform) ?? { files: 0, tests: 0, failed: 0 };
     for (const file of result.files) {
       counts.files += 1;
@@ -173,9 +174,8 @@ export function scorecard({ record, history, metricDocuments = [], problems = []
   const known = nights.filter(night => night.missing !== true);
   const green = known.filter(greenNight).length;
   const streak = redStreak(nights);
-  const tonight = e2eResults(record);
-  const cases = platformCases(tonight.filter(result => !repeated(result)));
-  const repeats = platformCases(tonight.filter(repeated));
+  const cases = platformCases(caseResults(record.results, 'e2e'));
+  const repeats = platformCases(caseResults(record.results, 'repeat'));
   const window = unstableCases(known);
   const marks = failureMarks(record, history);
   const ranJobs = record.jobs.filter(job => job.conclusion !== 'skipped');

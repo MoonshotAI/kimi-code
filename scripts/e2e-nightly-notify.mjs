@@ -6,7 +6,7 @@ import { parseArgs } from 'node:util';
 
 import { commitsBetween, recentRuns } from './main-history.mjs';
 import { crossNight, downloadHistory, EARLIER_NIGHTS, ghDownload, markText, MOST_NIGHTS, nightIndex, nightRecord } from './nightly-history.mjs';
-import { readMetricDocuments, REPEAT_JOB, scorecard, scorecardMarkdown } from './nightly-scorecard.mjs';
+import { readMetricDocuments, REPEAT_JOB, resultPart, scorecard, scorecardMarkdown } from './nightly-scorecard.mjs';
 
 const MOST_CASES = 15;
 const MOST_COMMITS = 20;
@@ -230,11 +230,6 @@ function triageRequest(user, url) {
 function partOf(name) {
   if ([UNIT_JOB, COVERAGE_JOB].some(job => name.startsWith(`${job} / `))) return 'unit';
   return name.startsWith(REPEAT_JOB) ? 'repeat' : 'e2e';
-}
-
-function resultPart(result) {
-  if (result.suite === 'unit') return 'unit';
-  return result.repeatEach > 1 ? 'repeat' : 'e2e';
 }
 
 function somethingFailed(jobs, results) {

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { unknownNight } from './nightly-history.mjs';
-import { FINDER_JOBS, greenNight, readMetricDocuments, scorecard, scorecardMarkdown } from './nightly-scorecard.mjs';
+import { FINDER_JOBS, greenNight, readMetricDocuments, resultPart, scorecard, scorecardMarkdown } from './nightly-scorecard.mjs';
 
 const FILE = 'scenarios/conversation/example.spec.ts';
 
@@ -89,12 +89,20 @@ await test('keeps the repeat jobs out of the pass rates and the cases that went 
   assert.equal(find(card, 'e2e.repeat.cases.ran', { platform: 'linux' }), 2);
   assert.equal(find(card, 'e2e.repeat.cases.failed', { platform: 'linux' }), 1);
   assert.deepEqual(
-    card.metrics.filter(item => item.name === 'startup.web.ready').map(item => [item.value, item.labels.repeat_each ?? null]),
+    card.metrics.filter(item => item.name === 'startup.web.ready').map(item => [item.value, item.labels.part]),
     [
-      [900, null],
-      [950, '3'],
+      [900, 'e2e'],
+      [950, 'repeat'],
     ],
   );
+});
+
+await test('puts each result in one part of the card, and counts the suite pass rate and the unit tests only from their own parts', () => {
+  const unit = { schema: 2, suite: 'unit', platform: 'win32', shard: null, status: 'passed', errors: [], failures: [], files: [] };
+  assert.equal(resultPart(unit), 'unit');
+  assert.equal(resultPart({ ...e2e('linux', []), repeatEach: 3 }), 'repeat');
+  assert.equal(resultPart(e2e('linux', [])), 'e2e');
+  assert.equal(resultPart({ platform: 'linux', shard: null, errors: [], failures: [] }), 'e2e');
 });
 
 await test('leaves a night whose record could not be read out of the green rate, and ends the red streak there', () => {
@@ -136,7 +144,7 @@ await test('counts the Windows unit tests by file, and carries the metrics that 
   assert.equal(find(card, 'unit.tests.failed', { platform: 'win32' }), 1);
   assert.deepEqual(
     card.metrics.find(item => item.name === 'startup.tui.ready'),
-    { name: 'startup.tui.ready', value: 1.4, unit: 'ratio', kind: 'ratio', baseline: 1, labels: { against: '2.9.1', platform: 'linux', project: 'web', file: FILE, title: 'a', repeat: '0' } },
+    { name: 'startup.tui.ready', value: 1.4, unit: 'ratio', kind: 'ratio', baseline: 1, labels: { against: '2.9.1', platform: 'linux', project: 'web', file: FILE, title: 'a', repeat: '0', part: 'e2e' } },
   );
   assert.deepEqual(card.metrics.find(item => item.name === 'unit.coverage.lines').labels, { package: 'packages/core', source: 'unit-coverage', platform: 'linux' });
   const markdown = scorecardMarkdown(card);
