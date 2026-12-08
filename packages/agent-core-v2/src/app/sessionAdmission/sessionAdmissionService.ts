@@ -47,6 +47,6 @@ registerScopedService(
   LifecycleScope.App,
   ISessionAdmission,
   SessionAdmissionService,
-  ScopeActivation.OnDemand,
+  ScopeActivation.OnScopeCreated,
   'sessionAdmission',
 );
