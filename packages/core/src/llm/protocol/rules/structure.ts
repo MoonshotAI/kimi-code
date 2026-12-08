@@ -1,4 +1,5 @@
 import {
+  hasPassthrough,
   isVacuousContentPart,
   type ContentPart,
   type Message,
@@ -12,8 +13,16 @@ function sameMessages(left: readonly Message[], right: readonly Message[]): bool
   return left.length === right.length && left.every((message, index) => message === right[index]);
 }
 
-function isBlankText(part: ContentPart, preserveSignedBlankText = true): boolean {
-  return part.type === 'text' &&
+function isBlankText(
+  part: ContentPart,
+  preserveSignedBlankText = true,
+  passthroughKey?: string | null,
+): boolean {
+  if (part.type !== 'text') return false;
+  const signedByPassthrough = passthroughKey === null
+    ? false
+    : hasPassthrough(part.passthrough, passthroughKey);
+  return !signedByPassthrough &&
     (!preserveSignedBlankText || part.meta?.['thought_signature_b64'] === undefined) &&
     part.text.trim().length === 0;
 }
@@ -54,8 +63,9 @@ function dropBlankText(
   message: Message,
   report: LlmNoticeSink,
   preserveSignedBlankText: boolean,
+  passthroughKey?: string | null,
 ): ContentPart[] {
-  const blank = (part: ContentPart): boolean => isBlankText(part, preserveSignedBlankText);
+  const blank = (part: ContentPart): boolean => isBlankText(part, preserveSignedBlankText, passthroughKey);
   if (!message.content.some(blank)) return message.content;
   const kept: ContentPart[] = [];
   for (const part of message.content) {
@@ -82,10 +92,11 @@ export function cleanMessages(
   messages: readonly Message[],
   report: LlmNoticeSink,
   preserveSignedBlankText: boolean,
+  passthroughKey?: string | null,
 ): readonly Message[] {
   const out: Message[] = [];
   for (const message of messages) {
-    const content = dropBlankText(message, report, preserveSignedBlankText);
+    const content = dropBlankText(message, report, preserveSignedBlankText, passthroughKey);
     if (!carriesStructure(message)) {
       if (content.length === 0) continue;
       if (content.every(isVacuousContentPart)) {

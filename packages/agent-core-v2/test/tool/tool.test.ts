@@ -1503,6 +1503,55 @@ describe('tool parameter schemas', () => {
 
     expectObjectParameters();
   });
+
+  it('normalizes missing object type and properties when registering external tool schemas', () => {
+    ctx = createTestAgent();
+    const registry = ctx.get(IAgentToolRegistryService);
+    const validParameters = { type: 'object', properties: { x: { type: 'string' } }, additionalProperties: false };
+    const anyOf = [
+      { type: 'object', properties: { a: { type: 'string' } } },
+      { type: 'object', properties: { b: { type: 'number' } } },
+    ];
+    const register = (name: string, parameters: Record<string, unknown>): ExecutableTool => {
+      const tool: ExecutableTool = {
+        name,
+        description: name,
+        parameters,
+        resolveExecution: () => ({ approvalRule: name, execute: async () => ({ output: 'ok' }) }),
+      };
+      registry.register(tool, { source: 'user' });
+      return tool;
+    };
+
+    const typedObjectParameters = { type: 'object', additionalProperties: true };
+    register('EmptySchema', {});
+    register('UntypedProperties', { properties: { query: { type: 'string' } }, required: ['query'] });
+    register('AlreadyTypedObject', typedObjectParameters);
+    register('UnionWithoutType', { anyOf });
+    register('NonObjectType', { type: 'string' });
+    const validTool = register('AlreadyValid', validParameters);
+    const noParametersTool: ExecutableTool = {
+      name: 'NoParameters',
+      description: 'NoParameters',
+      parameters: undefined as unknown as Record<string, unknown>,
+      resolveExecution: () => ({ approvalRule: 'NoParameters', execute: async () => ({ output: 'ok' }) }),
+    };
+    registry.register(noParametersTool, { source: 'user' });
+
+    const byName = new Map(ctx.toolsData().map((tool) => [tool.name, tool]));
+    expect(byName.get('EmptySchema')?.parameters).toEqual({ type: 'object', properties: {} });
+    expect(byName.get('UntypedProperties')?.parameters).toEqual({
+      type: 'object',
+      properties: { query: { type: 'string' } },
+      required: ['query'],
+    });
+    expect(byName.get('AlreadyTypedObject')?.parameters).toBe(typedObjectParameters);
+    expect(byName.get('UnionWithoutType')?.parameters).toEqual({ type: 'object', properties: {}, anyOf });
+    expect(byName.get('NonObjectType')?.parameters).toEqual({ type: 'string' });
+    expect(byName.get('AlreadyValid')?.parameters).toBe(validParameters);
+    expect(registry.resolve('AlreadyValid')).toBe(validTool);
+    expect(byName.get('NoParameters')?.parameters).toBeUndefined();
+  });
 });
 
 describe('Agent tool execution contract', () => {

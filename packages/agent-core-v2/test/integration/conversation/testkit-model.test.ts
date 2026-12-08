@@ -1,7 +1,9 @@
 import { held, say } from '@moonshot-ai/testkit/model';
 import { expect, test as base } from 'vitest';
 
-import { testkitAgentFixtures, type TestkitAgentFixtures } from '../../harness';
+import { IAgentUserToolService } from '#/agent/userTool/userTool';
+
+import { configServices, testkitAgentFixtures, type TestkitAgentFixtures } from '../../harness';
 
 const test = base.extend<TestkitAgentFixtures>(testkitAgentFixtures());
 
@@ -32,6 +34,56 @@ test('holds the provider stream at a named point until the test releases it', as
   await agent.rpc.prompt({ input: [{ type: 'text', text: 'Again' }] });
   expect(await agent.untilTurnEnd()).toContainEqual(completed);
   expect(model.requests('main')[1]!.texts('assistant')).toEqual(['Hello']);
+});
+
+test('sends an object parameter schema for empty-schema user tools on the kimi protocol', async ({ agent, model }) => {
+  agent.get(IAgentUserToolService).register({
+    name: 'EmptyUserTool',
+    description: 'Tool with an empty parameter schema',
+    parameters: {},
+  });
+  model.script(say('done'));
+
+  await agent.rpc.prompt({ input: [{ type: 'text', text: 'hi' }] });
+  expect(await agent.untilTurnEnd()).toContainEqual(completed);
+
+  const sent = model.requests('main')[0]!.view.tools.find((tool) => tool.name === 'EmptyUserTool');
+  expect(sent?.parameters).toEqual({ type: 'object', properties: {} });
+});
+
+const openaiTest = base.extend<TestkitAgentFixtures>(
+  testkitAgentFixtures(
+    configServices(() => ({
+      providers: {
+        openai: { type: 'openai', apiKey: 'test-key', baseUrl: 'https://api.example.test/v1' },
+      },
+      models: {
+        'mock-model': { provider: 'openai', model: 'mock-model', maxContextSize: 1_000_000 },
+      },
+      defaultProvider: 'openai',
+      defaultModel: 'mock-model',
+    })),
+  ),
+);
+
+openaiTest('sends an object parameter schema for untyped user tools on the openai protocol', async ({ agent, model }) => {
+  agent.get(IAgentUserToolService).register({
+    name: 'UnionUserTool',
+    description: 'Tool with a top-level union parameter schema',
+    parameters: {
+      anyOf: [
+        { type: 'object', properties: { host: { type: 'string' } }, required: ['host'] },
+        { type: 'object', properties: { container: { type: 'string' } }, required: ['container'] },
+      ],
+    },
+  });
+  model.script(say('done'));
+
+  await agent.rpc.prompt({ input: [{ type: 'text', text: 'hi' }] });
+  expect(await agent.untilTurnEnd()).toContainEqual(completed);
+
+  const sent = model.requests('main')[0]!.view.tools.find((tool) => tool.name === 'UnionUserTool');
+  expect(sent?.parameters).toMatchObject({ type: 'object' });
 });
 
 test('refuses the built-in mock API on an agent driven by the testkit model', ({ agent }) => {
