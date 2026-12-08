@@ -8,6 +8,7 @@ import { normalizeSkillName, type SkillDefinition } from './types';
 interface CompiledSkillRule {
   readonly kind: 'name' | 'path';
   readonly key: string;
+  readonly resolvedKey?: string;
   readonly enabled: boolean;
 }
 
@@ -20,6 +21,7 @@ export class SkillDisablePolicy {
   static async create(
     config: SkillsConfig,
     realpath: (path: string) => Promise<string>,
+    knownPaths: readonly string[] = [],
   ): Promise<SkillDisablePolicy> {
     const entries = config?.config ?? [];
     const resolvedPathKeys = await Promise.all(
@@ -29,27 +31,54 @@ export class SkillDisablePolicy {
           : realpath(entry.path).then(normalizeSkillConfigPath),
       ),
     );
-    return new SkillDisablePolicy(config, resolvedPathKeys);
+    const canonicalPaths = new Map<string, string>();
+    const absolutePaths = [...new Set(knownPaths)].filter(
+      (skillPath) => isAbsolute(skillPath) || isWindowsAbsolutePath(skillPath),
+    );
+    await Promise.all(
+      absolutePaths.map(async (skillPath) => {
+        const lexical = normalizeSkillConfigPath(skillPath);
+        const resolved = normalizeSkillConfigPath(await realpath(skillPath));
+        if (lexical !== resolved) canonicalPaths.set(lexical, resolved);
+      }),
+    );
+    return new SkillDisablePolicy(config, resolvedPathKeys, canonicalPaths);
   }
 
   private readonly rules: readonly CompiledSkillRule[];
+  private readonly canonicalPaths: ReadonlyMap<string, string>;
 
-  constructor(config: SkillsConfig, resolvedPathKeys?: readonly (string | undefined)[]) {
+  constructor(
+    config: SkillsConfig,
+    resolvedPathKeys?: readonly (string | undefined)[],
+    canonicalPaths: ReadonlyMap<string, string> = new Map(),
+  ) {
     this.rules = (config?.config ?? []).map((entry, index) => {
       const rule = compileSkillRule(entry);
       const resolvedKey = resolvedPathKeys?.[index];
-      return resolvedKey === undefined ? rule : { ...rule, key: resolvedKey };
+      return resolvedKey === undefined ? rule : { ...rule, resolvedKey };
     });
+    this.canonicalPaths = canonicalPaths;
+  }
+
+  canonicalPath(path: string): string {
+    const lexical = normalizeSkillConfigPath(path);
+    return this.canonicalPaths.get(lexical) ?? lexical;
   }
 
   isDisabled(skill: Pick<SkillDefinition, 'name' | 'path' | 'plugin'>): boolean {
     const names = skillLookupNames(skill);
+    const lexicalPath = normalizeSkillConfigPath(skill.path);
+    const resolvedPath = this.canonicalPaths.get(lexicalPath) ?? lexicalPath;
     let disabled = false;
     for (const rule of this.rules) {
       const matches =
         rule.kind === 'name'
           ? names.has(rule.key)
-          : rule.key === normalizeSkillConfigPath(skill.path);
+          : rule.key === lexicalPath ||
+            rule.key === resolvedPath ||
+            rule.resolvedKey === resolvedPath ||
+            rule.resolvedKey === lexicalPath;
       if (matches) disabled = !rule.enabled;
     }
     return disabled;

@@ -423,12 +423,6 @@ async function listWorkspaceSkillsForRoots(
     discovery.discover(pluginRootList),
   ]);
 
-  const hostFs = core.accessor.get(IHostFileSystem);
-  const catalog = new InMemorySkillCatalog(
-    await SkillDisablePolicy.create(config.get<SkillsConfig>(SKILLS_SECTION), (path) =>
-      realpathOrSelf(hostFs, path),
-    ),
-  );
   const builtinSkills = visibleBuiltinSkills(builtinProductSkillsEnabled(config), flags);
   const ordered = [
     {
@@ -442,10 +436,19 @@ async function listWorkspaceSkillsForRoots(
     { skills: explicit.skills, variants: explicit.variants, priority: SKILL_SOURCE_PRIORITY.user },
     { skills: project.skills, variants: project.variants, priority: SKILL_SOURCE_PRIORITY.workspace },
   ].toSorted((a, b) => a.priority - b.priority);
-  for (const { skills, variants } of ordered) {
-    for (const skill of skills) catalog.register(skill, { replace: true });
-    catalog.registerVariants(variants, { replace: true });
-  }
+  const knownPaths = ordered.flatMap((group) => [
+    ...group.skills.map((skill) => skill.path),
+    ...(group.variants ?? []).map((skill) => skill.path),
+  ]);
+  const hostFs = core.accessor.get(IHostFileSystem);
+  const catalog = new InMemorySkillCatalog(
+    await SkillDisablePolicy.create(
+      config.get<SkillsConfig>(SKILLS_SECTION),
+      (path) => realpathOrSelf(hostFs, path),
+      knownPaths,
+    ),
+  );
+  for (const group of ordered) catalog.applyContribution(group);
   return catalog.listSkills();
 }
 

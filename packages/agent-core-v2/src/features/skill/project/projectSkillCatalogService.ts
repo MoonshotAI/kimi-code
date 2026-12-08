@@ -139,18 +139,32 @@ export class ProjectSkillCatalogService extends Disposable implements IProjectSk
   }
 
   private queuePolicyRefresh(): void {
-    this.policyRefreshTail = this.policyRefreshTail.catch(() => undefined).then(async () => {
-      await this.refreshDisablePolicy();
-      this.remerge();
-      this.onDidChangeEmitter.fire(SKILLS_SECTION);
-    });
+    void this.refreshDisablePolicy().then(
+      () => {
+        this.remerge();
+        this.onDidChangeEmitter.fire(SKILLS_SECTION);
+      },
+      (error: unknown) => {
+        this.log?.warn(`skills config refresh failed: ${String(error)}`);
+      },
+    );
   }
 
-  private async refreshDisablePolicy(): Promise<void> {
-    this.disablePolicy = await SkillDisablePolicy.create(
-      this.config.get<SkillsConfig>(SKILLS_SECTION),
-      (path) => realpathOrSelf(this.hostFs, path),
-    );
+  private refreshDisablePolicy(): Promise<void> {
+    const run = this.policyRefreshTail.then(async () => {
+      const knownPaths: string[] = [];
+      for (const { c } of this.contributions.values()) {
+        for (const skill of c.skills) knownPaths.push(skill.path);
+        for (const skill of c.variants ?? []) knownPaths.push(skill.path);
+      }
+      this.disablePolicy = await SkillDisablePolicy.create(
+        this.config.get<SkillsConfig>(SKILLS_SECTION),
+        (path) => realpathOrSelf(this.hostFs, path),
+        knownPaths,
+      );
+    });
+    this.policyRefreshTail = run.catch(() => undefined);
+    return run;
   }
 
   private queueSourceChange(source: ISkillSource): void {

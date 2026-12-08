@@ -195,15 +195,44 @@ describe('SkillDisablePolicy with InMemorySkillCatalog', () => {
     expect(catalog.listSkills()).toEqual([userCopy]);
   });
 
-  it('resolves configured symlink paths through the provided realpath', async () => {
+  const symlinkTargets: Readonly<Record<string, string>> = {
+    '/home/me/.agents/skills': '/shared/skills',
+    '/work/.agents/skills/review': '/shared/dir-skill',
+    '/work/.agents/skills/file-skill/SKILL.md': '/shared/target/SKILL.md',
+    '/work/.agents/skills/flat.md': '/shared/flat-target.md',
+  };
+
+  const resolveFakeRealpath = async (value: string): Promise<string> => {
+    for (const [link, target] of Object.entries(symlinkTargets).toSorted(
+      (a, b) => b[0].length - a[0].length,
+    )) {
+      if (value === link) return target;
+      if (value.startsWith(`${link}/`)) return `${target}${value.slice(link.length)}`;
+    }
+    return value;
+  };
+
+  it.each([
+    ['root symlink via linked path', '/home/me/.agents/skills/review/SKILL.md', '/shared/skills/review/SKILL.md'],
+    ['root symlink via real path', '/shared/skills/review/SKILL.md', '/shared/skills/review/SKILL.md'],
+    ['skill directory symlink via advertised path', '/work/.agents/skills/review/SKILL.md', '/work/.agents/skills/review/SKILL.md'],
+    ['skill directory symlink via real path', '/shared/dir-skill/SKILL.md', '/work/.agents/skills/review/SKILL.md'],
+    ['SKILL.md file symlink via advertised path', '/work/.agents/skills/file-skill/SKILL.md', '/work/.agents/skills/file-skill/SKILL.md'],
+    ['SKILL.md file symlink via real path', '/shared/target/SKILL.md', '/work/.agents/skills/file-skill/SKILL.md'],
+    ['flat .md symlink via advertised path', '/work/.agents/skills/flat.md', '/work/.agents/skills/flat.md'],
+    ['flat .md symlink via real path', '/shared/flat-target.md', '/work/.agents/skills/flat.md'],
+  ])('disables a %s', async (_label, configuredPath, discoveredPath) => {
     const policy = await SkillDisablePolicy.create(
-      { config: [{ path: '/tmp-link/skills/review/SKILL.md', enabled: false }] },
-      async (path) => path.replace('/tmp-link', '/private/tmp-link'),
+      { config: [{ path: configuredPath, enabled: false }] },
+      resolveFakeRealpath,
+      [discoveredPath],
     );
     const catalog = new InMemorySkillCatalog(policy);
-    catalog.register(stubSkill('review', { path: '/private/tmp-link/skills/review/SKILL.md' }));
+    catalog.register(stubSkill('review', { path: discoveredPath }));
 
     expect(catalog.listSkills()).toEqual([]);
-    expect(catalog.isDisabled('review', '/private/tmp-link/skills/review/SKILL.md')).toBe(true);
+    expect(catalog.isDisabled('review')).toBe(true);
+    expect(catalog.isDisabled('review', configuredPath)).toBe(true);
+    expect(catalog.isDisabled('review', discoveredPath)).toBe(true);
   });
 });

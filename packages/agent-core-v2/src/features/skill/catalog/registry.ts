@@ -86,16 +86,21 @@ export class InMemorySkillCatalog implements SkillCatalog {
   }
 
   isDisabled(name: string, path?: string): boolean {
-    const locallyDisabled =
-      path !== undefined
-        ? this.disabledPaths.has(normalizeSkillConfigPath(path))
-        : this.disabledNames.has(normalizeSkillName(name));
-    return locallyDisabled || (this.parent?.isDisabled(name, path) ?? false);
+    if (path !== undefined) {
+      return (
+        this.disablePolicy?.isDisabled({ name: '', path }) === true ||
+        this.disabledPaths.has(normalizeSkillConfigPath(path)) ||
+        this.disabledPaths.has(this.disablePolicy?.canonicalPath(path) ?? normalizeSkillConfigPath(path)) ||
+        (this.parent?.isDisabled(name, path) ?? false)
+      );
+    }
+    return this.disabledNames.has(normalizeSkillName(name)) || (this.parent?.isDisabled(name) ?? false);
   }
 
   private recordDisabled(skill: SkillDefinition): void {
     for (const name of skillLookupNames(skill)) this.disabledNames.add(name);
     this.disabledPaths.add(normalizeSkillConfigPath(skill.path));
+    this.disabledPaths.add(this.disablePolicy?.canonicalPath(skill.path) ?? normalizeSkillConfigPath(skill.path));
     this.recordSkipped([
       {
         path: skill.path,
