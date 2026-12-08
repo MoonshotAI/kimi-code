@@ -20,7 +20,10 @@ import {
   visibilityMask,
 } from '#/app/clientKind/clientKind';
 import { LifecycleScope } from '#/app/scopes';
-import { SESSION_COLLECTION } from '#/app/sessionIndex/sessionIndexModel';
+import {
+  SESSION_COLLECTION,
+  SESSION_INDEX_SCHEMA_VERSION,
+} from '#/app/sessionIndex/sessionIndexModel';
 import {
   IQueryStore,
   QueryStoreRebuiltError,
@@ -38,7 +41,7 @@ import {
 } from '#/persistence/interface/queryStore';
 
 const CHECKPOINT_COLLECTION = '__checkpoint__';
-export const SESSION_INDEX_STORE_FILE = 'session-index-v1.sqlite';
+export const SESSION_INDEX_STORE_FILE = `session-index-v${SESSION_INDEX_SCHEMA_VERSION}.sqlite`;
 export const SESSION_INDEX_WAL_ENV = 'KIMI_CODE_SESSION_INDEX_WAL';
 const SUPPORTED_USER_VERSION = 1;
 const CORRUPTION_CHECK_WORKER_START_TIMEOUT_MS = 10_000;
@@ -894,7 +897,7 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
     @ILogService private readonly log: ILogService,
   ) {
     super();
-    this.file = join(this.bootstrap.cacheDir, SESSION_INDEX_STORE_FILE);
+    this.file = join(this.bootstrap.homeDir, 'database', SESSION_INDEX_STORE_FILE);
     this._register(
       toDisposable(() => {
         const pending = this.close().catch(() => {});

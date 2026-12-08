@@ -7,7 +7,8 @@ import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 import type { IWireService } from '#/wire/wire';
 import { normalizeLegacyTurnSteerRecords } from '#/wire/human';
 import { WireTurnClock } from '#/wire/turnClock';
-import type { PartsTransformer, WireRecord } from '#/wire/record';
+import type { WireRecord } from '#/wire/record';
+import { dehydrateLoopJournalRecord } from '#/wire/dehydrate';
 import type { IEventDispatcher } from '#/state/eventDispatcher';
 import type { IEventBus } from '#/app/event/eventBus';
 import type { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
@@ -209,58 +210,6 @@ export function restoreLoopJournal(records: readonly WireRecord[]): LoopJournalS
       nextTurnId: clock.nextTurnId,
     },
   };
-}
-
-async function transformParts(
-  value: unknown,
-  transform: PartsTransformer,
-): Promise<unknown> {
-  if (!Array.isArray(value)) return value;
-  const parts = await transform(value);
-  return parts === value ? value : [...parts];
-}
-
-async function transformMessage(value: unknown, transform: PartsTransformer): Promise<unknown> {
-  if (!isObject(value) || !Array.isArray(value['content'])) return value;
-  const content = value['content'];
-  const parts = await transform(content);
-  return parts === content ? value : { ...value, content: [...parts] };
-}
-
-export async function dehydrateLoopJournalRecord(
-  record: WireRecord,
-  transform: PartsTransformer,
-): Promise<WireRecord> {
-  switch (record.type) {
-    case 'context.append_message': {
-      const message = await transformMessage(record['message'], transform);
-      return message === record['message'] ? record : { ...record, message };
-    }
-    case 'context.append_loop_event': {
-      const event = record['event'];
-      if (!isObject(event)) return record;
-      if (event['type'] === 'content.part') {
-        const part = event['part'];
-        const parts = await transformParts([part], transform) as readonly unknown[];
-        return parts[0] === part ? record : { ...record, event: { ...event, part: parts[0] } };
-      }
-      if (event['type'] === 'tool.result' && isObject(event['result'])) {
-        const result = event['result'];
-        const output = await transformParts(result['output'], transform);
-        return output === result['output']
-          ? record
-          : { ...record, event: { ...event, result: { ...result, output } } };
-      }
-      return record;
-    }
-    case 'turn.prompt':
-    case 'turn.steer': {
-      const input = await transformParts(record['input'], transform);
-      return input === record['input'] ? record : { ...record, input };
-    }
-    default:
-      return record;
-  }
 }
 
 function stepKey(turnId: number, step: number): string {
@@ -505,6 +454,7 @@ export class LoopJournal implements IDisposable {
           name: event.toolCall.name,
           ...toolArguments(assistant, event.toolCall.id),
           extras: event.toolCall.extras,
+          ...(event.toolCall.passthrough === undefined ? {} : { passthrough: event.toolCall.passthrough }),
           display: event.display as ToolInputDisplay | undefined,
         });
         return;
@@ -635,6 +585,7 @@ export class LoopJournal implements IDisposable {
           name: toolCall?.name ?? toolCallId,
           ...toolArguments(assistant, toolCallId),
           extras: toolCall?.extras,
+          ...(toolCall?.passthrough === undefined ? {} : { passthrough: toolCall.passthrough }),
         });
       }
       this.appendContextMessage(entry);
@@ -752,12 +703,13 @@ export class LoopJournal implements IDisposable {
       void this.dispatcher.dispatch(new ContextClear({ agentId: this.agentId }, timed.time));
       return;
     }
-    this.wire.append(timed, dehydrateLoopJournalRecord);
     if (timed.type === 'context.append_loop_event' && this.dispatcher !== undefined) {
       void this.dispatcher.dispatch(new ContextAppendLoopEvent({
         agentId: this.agentId,
         event: record['event'] as LoopRecordedEvent,
       }, timed.time));
+      return;
     }
+    this.wire.append(timed, dehydrateLoopJournalRecord);
   }
 }

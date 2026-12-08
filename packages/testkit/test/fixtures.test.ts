@@ -1,11 +1,11 @@
-import { execFileSync, execSync, spawn } from 'node:child_process';
+import { execFileSync, execSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { request as httpRequest } from 'node:http';
 import { existsSync, realpathSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer, type Socket } from 'node:net';
 import { homedir, tmpdir, userInfo } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import type { Readable } from 'node:stream';
 import { text } from 'node:stream/consumers';
 import { fileURLToPath } from 'node:url';
@@ -18,6 +18,7 @@ import { ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/typ
 import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { WaitTimeoutError } from '#/errors';
+import { startBrowserSite } from '#/fixtures/browser-site';
 import { CLI_BUILD_ENV, KIMI_SERVICE_URL, kimiCliBuild, kimiCliCommand, kimiCliEnv, kimiServiceStubs } from '#/fixtures/cli';
 import { kimiConfigToml, mergeKimiConfig } from '#/fixtures/config';
 import { expectGolden, jsonDifferences, REFRESH_ENV, stableJson } from '#/fixtures/golden';
@@ -31,15 +32,17 @@ import {
   runGit,
   startHangingGitRemote,
 } from '#/fixtures/git';
-import { createTestHome, osHomeEnv, PRODUCT_RECORD_MAX_BYTES, productRecords, UNUSUAL_PATH_PART, type TestHome } from '#/fixtures/home';
+import { createTestHome, osHomeEnv, PRODUCT_RECORD_MAX_BYTES, productRecords, removeDirectory, UNUSUAL_PATH_PART, type TestHome } from '#/fixtures/home';
 import { fakeMcpServer, readMcpCalls, readMcpStarts, writeMcpConfig, type McpServerEntry } from '#/fixtures/mcp';
 import { startFakeMcpHttpServer } from '#/fixtures/mcp-http';
 import { BROKEN_DATA_URLS, dataUrl, mp4Header, ONE_PIXEL_PNG_BASE64, solidPng } from '#/fixtures/media';
 import { installNetworkGuard, isLoopback, tcpTargetOf } from '#/fixtures/network';
 import { createNormalizer, FIXED_TIME, normalize, slashPathOf } from '#/fixtures/normalize';
 import { killProcessTree, nodeShellCommand, readNetworkViolations, TestProcess, type StartTestProcessOptions } from '#/fixtures/process';
+import { powerShellBrowserStandIn } from '#/fixtures/powershell-browser-stand-in';
 import { repoPath } from '#/fixtures/repo';
 import { contentDigest, directoryChanges, snapshotDirectory } from '#/fixtures/snapshot';
+import { systemBrowserEnv } from '#/fixtures/system-browser';
 import { deferred, gate, until, waitForEvent } from '#/fixtures/wait';
 import { zipArchive, zipDirectory } from '#/fixtures/zip';
 import { fakeModelConfig } from '#/model/provider-config';
@@ -54,6 +57,40 @@ async function startScript(home: TestHome, source: string, options: Partial<Star
   const entry = join(home.root, `probe-${Math.random().toString(36).slice(2)}.mjs`);
   await writeFile(entry, `import { connect } from 'node:net';\n${source}\n`);
   return TestProcess.start({ label: 'probe', command: { entry }, cwd: home.workspace, env: testEnv(), logDir: home.root, ...options });
+}
+
+const CAN_HOLD_A_PATH = process.platform === 'darwin' || process.platform === 'win32';
+
+interface HeldPath {
+  readonly path: string;
+  release(): Promise<void>;
+}
+
+async function holdPathDeepIn(home: TestHome): Promise<HeldPath> {
+  const deep = join(home.home, 'AppData', 'Local', 'Vendor', 'User Data', 'Default', 'Cache');
+  await mkdir(deep, { recursive: true });
+  let released = false;
+  if (process.platform === 'win32') {
+    const holder = await startScript(home, "console.log('ready');\nsetInterval(() => {}, 60_000);", { cwd: deep });
+    await holder.waitForLine((line) => line === 'ready');
+    return {
+      path: deep,
+      release: async () => {
+        if (!released) await holder.forceKill();
+        released = true;
+      },
+    };
+  }
+  const locked = join(deep, 'data_0');
+  await writeFile(locked, 'x');
+  execFileSync('chflags', ['uchg', locked]);
+  return {
+    path: locked,
+    release: async () => {
+      if (!released && existsSync(locked)) execFileSync('chflags', ['nouchg', locked]);
+      released = true;
+    },
+  };
 }
 
 describe('bashPathOf', () => {
@@ -416,6 +453,24 @@ describe('nodeShellCommand', () => {
     const output = execSync(nodeShellCommand(source), { encoding: 'utf8' });
     expect(JSON.parse(output)).toEqual(['a\nb', 'say "hi"', '50% & $HOME > `x` | %PATH%']);
   });
+});
+
+describe('powerShellBrowserStandIn', () => {
+  it.runIf(process.platform === 'win32')('records what an encoded Start-Process would open instead of opening it, and hands every other command to Windows PowerShell', async () => {
+    const powershell = join(await powerShellBrowserStandIn(), 'powershell.exe');
+    const log = join(await mkdtemp(join(tmpdir(), 'browser-stand-in-')), 'opened.txt');
+    const env = { ...process.env, ...systemBrowserEnv(log) };
+    const url = "http://127.0.0.1:9/device?user_code=TESTKIT-1&note=it's";
+    const script = `try { Start-Process -FilePath '${url.replaceAll("'", "''")}' -ErrorAction Stop } catch { exit 1 }`;
+
+    execFileSync(powershell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { env, windowsHide: true });
+    const edition = execFileSync(powershell, ['-NoProfile', '-NonInteractive', '-Command', 'Write-Output "edition $($PSVersionTable.PSEdition)"'], { env, encoding: 'utf8', windowsHide: true });
+    const failed = spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-Command', 'exit 3'], { env, windowsHide: true });
+
+    expect(await readFile(log, 'utf8')).toBe(`${url}\n`);
+    expect(edition.trim()).toBe('edition Desktop');
+    expect(failed.status).toBe(3);
+  }, 60_000);
 });
 
 describe('testEnv', () => {
@@ -856,6 +911,40 @@ describe('createTestHome', () => {
   });
 });
 
+describe('removeDirectory', () => {
+  it.runIf(CAN_HOLD_A_PATH)('gives up within seconds and names the path when something deep in the directory stays held', async () => {
+    const home = await createTestHome('testkit-remove');
+    const held = await holdPathDeepIn(home);
+    try {
+      await expect(removeDirectory(home.root)).rejects.toThrow(held.path);
+    } finally {
+      await held.release();
+      await home.remove();
+    }
+  }, 20_000);
+
+  it.runIf(CAN_HOLD_A_PATH)('retries after failing on a held path and removes the directory once the path is released', async () => {
+    const home = await createTestHome('testkit-remove');
+    const held = await holdPathDeepIn(home);
+    const listedByFirstAttempt = join(home.root, 'listed-by-first-attempt');
+    const listedByRetry = join(home.root, 'listed-by-retry');
+    await writeFile(listedByFirstAttempt, 'x');
+    try {
+      const removal = removeDirectory(home.root);
+      await vi.waitFor(() => expect(existsSync(listedByFirstAttempt)).toBe(false), { timeout: 2_000 });
+      await writeFile(listedByRetry, 'x');
+      await vi.waitFor(() => expect(existsSync(listedByRetry)).toBe(false), { timeout: 2_000 });
+      expect(existsSync(held.path)).toBe(true);
+      await held.release();
+      await removal;
+      expect(existsSync(home.root)).toBe(false);
+    } finally {
+      await held.release();
+      await home.remove();
+    }
+  }, 20_000);
+});
+
 describe('snapshotDirectory', () => {
   it('reports exactly the files that were added, removed or changed between two snapshots', async () => {
     const home = await createTestHome('testkit-snapshot');
@@ -1028,6 +1117,16 @@ describe('normalize', () => {
       { paths: { '<home>': '/var/folders/x/home' } },
     );
     expect(value).toEqual(['<home>/a.txt', '<home>/b.txt', 'C:<home>', 'one\ntwo']);
+  });
+
+  it('finds a Windows path leaked into nested values, which a search of the raw JSON misses', () => {
+    const repo = 'C:\\Users\\dev\\repo 测';
+    const records = [{ properties: { path: repo } }, { properties: { cwd: slashPathOf(`${repo}\\sub`) } }];
+    expect(JSON.stringify(records)).not.toContain(repo);
+    expect(normalize(records, { paths: { '<repo>': repo } })).toEqual([
+      { properties: { path: '<repo>' } },
+      { properties: { cwd: '<repo>/sub' } },
+    ]);
   });
 
   it('keeps one token per value across keys, ID arrays and inline UUIDs', () => {
@@ -1260,6 +1359,55 @@ describe('network guard', () => {
 });
 
 describe('fake MCP server', () => {
+  it('launches a PATH shim with exact arguments and reports a server failure', async () => {
+    const home = await createTestHome('fake-mcp-shim');
+    try {
+      const binDir = join(home.root, 'bin');
+      const argvLog = join(home.root, 'argv.json');
+      const startLog = join(home.root, 'starts.jsonl');
+      const callLog = join(home.root, 'calls.jsonl');
+      const entry = fakeMcpServer('shim', {
+        shim: { binDir, argvLog, args: ['two words', '你好 世界'] },
+        startLog,
+        callLog,
+        tools: [{ name: 'ping', reply: 'shim reached' }],
+      });
+      expect(entry.command).toMatch(/^fake-mcp-shim-[a-f0-9-]+$/);
+      const script = await readFile(join(binDir, `${entry.command}${process.platform === 'win32' ? '.cmd' : ''}`));
+      expect([...script].every((byte) => byte < 128)).toBe(true);
+      const pathKey = Object.keys(process.env).find((key) => key.toLowerCase() === 'path') ?? 'PATH';
+      vi.stubEnv(pathKey, [binDir, process.env[pathKey]].filter((value) => value !== undefined).join(delimiter));
+      const client = new Client({ name: 'testkit-test', version: '0.0.0' });
+      try {
+        await client.connect(new StdioClientTransport({ ...stdioParams(entry), env: { ...testEnv(), ...entry.env } }));
+        expect(await client.callTool({ name: 'ping', arguments: {} })).toEqual({ content: [{ type: 'text', text: 'shim reached' }] });
+        expect(JSON.parse(await readFile(argvLog, 'utf8'))).toEqual([entry.args[0], 'two words', '你好 世界']);
+        expect(await readMcpCalls(callLog)).toEqual([{ server: 'shim', tool: 'ping', arguments: {} }]);
+        expect((await readMcpStarts(startLog)).map(({ server }) => server)).toEqual(['shim']);
+      } finally {
+        await client.close();
+      }
+
+      const failing = fakeMcpServer('broken-shim', {
+        shim: { binDir, argvLog, args: ['two words', '你好 世界'] },
+        tools: [],
+        exitBeforeConnect: { code: 2, stderr: 'shim server failed' },
+      });
+      const transport = new StdioClientTransport({ ...stdioParams(failing), env: { ...testEnv(), ...failing.env }, stderr: 'pipe' });
+      const stderr = text(transport.stderr as Readable);
+      const brokenClient = new Client({ name: 'testkit-test', version: '0.0.0' });
+      try {
+        await expect(brokenClient.connect(transport)).rejects.toThrow();
+        expect(await stderr).toContain('shim server failed');
+        expect(JSON.parse(await readFile(argvLog, 'utf8'))).toEqual([failing.args[0], 'two words', '你好 世界']);
+      } finally {
+        await brokenClient.close();
+      }
+    } finally {
+      await home.remove();
+    }
+  });
+
   it('answers the official MCP client over stdio and logs every call', async () => {
     const home = await createTestHome('fake-mcp');
     try {
@@ -1560,4 +1708,26 @@ describe('expectGolden', () => {
     expect(jsonDifferences({ a: [1, { b: 2 }] }, { a: [1, { b: 2 }] })).toEqual([]);
     expect(jsonDifferences([1], { 0: 1 })).toEqual([{ pointer: '', expected: [1], actual: { 0: 1 } }]);
   });
+});
+
+it('records saves and uploaded file names only after the browser site receives their POSTs', async () => {
+  const site = await startBrowserSite();
+  try {
+    expect(site.origin).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+    expect(await (await fetch(`${site.origin}/save`)).text()).toContain('Save sends the receipt');
+    expect(await (await fetch(`${site.origin}/upload`)).text()).toContain('<label>Receipt');
+    expect(site.saves).toBe(0);
+    expect(site.files).toEqual([]);
+    expect((await fetch(`${site.origin}/save`, { method: 'POST' })).status).toBe(204);
+    expect((await fetch(`${site.origin}/files`, { method: 'POST', body: JSON.stringify(['receipt.txt']) })).status).toBe(204);
+    expect((await fetch(`${site.origin}/files`, { method: 'POST', body: JSON.stringify([42]) })).status).toBe(400);
+    expect((await fetch(`${site.origin}/cancel`, { method: 'POST' })).status).toBe(204);
+    expect(site.saves).toBe(1);
+    expect(site.files).toEqual(['receipt.txt']);
+    expect(site.cancels).toBe(1);
+    expect((await fetch(`${site.origin}/missing`)).status).toBe(404);
+  } finally {
+    await site.close();
+  }
+  await expect(fetch(`${site.origin}/save`)).rejects.toThrow();
 });

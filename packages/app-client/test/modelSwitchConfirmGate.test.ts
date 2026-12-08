@@ -178,7 +178,7 @@ describe('model switch confirm gate', () => {
     expect(gate.updateSession).not.toHaveBeenCalled();
 
     gate.msc.settle('cancel');
-    await p;
+    await expect(p).resolves.toBe(false);
     expect(gate.msc.pending).toBeNull();
     expect(gate.updateSession).not.toHaveBeenCalled();
   });
@@ -189,7 +189,7 @@ describe('model switch confirm gate', () => {
 
     const p = gate.client.selectModel('kimi-code/k3-256k');
     gate.msc.settle('continue');
-    await p;
+    await expect(p).resolves.toBe(true);
 
     expect(gate.updateSession).toHaveBeenCalledWith(
       'sess-1',
@@ -774,7 +774,7 @@ describe('effort switch confirm gate', () => {
     });
     expect(cancelled.client.thinking.value).toBe('high');
     cancelled.effort.settle('cancel');
-    await cancelPending;
+    await expect(cancelPending).resolves.toBe(false);
     expect(cancelled.client.thinking.value).toBe('high');
 
     const continued = await freshGate({ effortConfig: EFFORT_CLOUD_CONFIG });
@@ -782,7 +782,7 @@ describe('effort switch confirm gate', () => {
     await setCurrentHigh(continued);
     const continuePending = continued.client.setThinking('max');
     continued.effort.settle('continue');
-    await continuePending;
+    await expect(continuePending).resolves.toBe(true);
     expect(continued.client.thinking.value).toBe('max');
   });
 
@@ -792,7 +792,7 @@ describe('effort switch confirm gate', () => {
     useEffortModels(gate, 'kimi-code');
     await gate.client.setThinking('high');
 
-    await gate.client.setThinking('max');
+    await expect(gate.client.setThinking('max')).resolves.toBe(true);
 
     expect(gate.effort.pending).toBeNull();
     expect(gate.client.thinking.value).toBe('max');
@@ -843,7 +843,7 @@ describe('effort switch confirm gate', () => {
     const pending = gate.client.setThinking('max');
     activateSession(gate, { id: 'sess-2' });
     release();
-    await pending;
+    await expect(pending).resolves.toBe(false);
 
     expect(gate.effort.pending).toBeNull();
     expect(gate.client.thinking.value).toBe('high');

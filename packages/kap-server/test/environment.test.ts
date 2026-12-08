@@ -9,7 +9,7 @@ import {
   ISessionIndex,
   IProjectInstanceManager,
 } from '@moonshot-ai/agent-core-v2';
-import { fakeMcpServer, slashPathOf, until } from '@moonshot-ai/testkit/fixtures';
+import { fakeMcpServer, removeDirectory, slashPathOf, until } from '@moonshot-ai/testkit/fixtures';
 import { say } from '@moonshot-ai/testkit/model';
 import { kapFixtures, type KapFixtures } from '@moonshot-ai/testkit/vitest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, test as base, vi } from 'vitest';
@@ -110,7 +110,7 @@ describe('server-v2 /api/v1 environment routes', () => {
         server = undefined;
       }
       if (home !== undefined) {
-        await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+        await removeDirectory(home);
         home = undefined;
       }
     });

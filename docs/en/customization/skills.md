@@ -119,7 +119,7 @@ Users can invoke a Skill manually with a slash command:
 
 In the desktop and web UI composer, you can also type `/` after a space or newline inside an existing draft to list Skills. Selecting one inserts a Skill pill at the cursor and keeps the surrounding text. Inside a draft, `、` is treated as plain punctuation; it only opens the command menu at the start of the input. This behavior is on by default and can be turned off via **Use / for skills in drafts** under **Settings → Agent & Sessions → Composer**; leading `/` and `、` commands at the start of the input still work when it is off.
 
-The model can also invoke a Skill automatically based on `description` and `whenToUse` (unless `disableModelInvocation` is `true` or `type` is `flow`). Skill invocations allow up to 3 levels of nesting; beyond that they are terminated.
+The model can also invoke a Skill automatically based on `description` and `whenToUse` (unless `disableModelInvocation` is `true` or `type` is `flow`).
 
 ## Complete Example
 

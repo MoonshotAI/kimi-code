@@ -21,6 +21,9 @@ patchedDependencies:
   markstream-vue@2.0.19:
     hash: e379fa73cafd4b419eba05e1f2666d9749b11ca264bb8384635b219c60356a1d
     path: patches/markstream-vue@2.0.19.patch
+  playwright-core@1.63.0:
+    hash: 9a0ec865e51f202635c57bedafbb16334c2b942fa80a3d8d14eeb929249f46e7
+    path: patches/playwright-core@1.63.0.patch
 
 importers:
 
@@ -883,6 +886,9 @@ importers:
       uuid:
         specifier: 14.0.1
         version: 14.0.1
+      vue-router:
+        specifier: 4.6.5
+        version: 4.6.5(vue@3.5.35(typescript@6.0.2))
     devDependencies:
       '@moonshot-ai/testkit':
         specifier: workspace:^
@@ -11525,6 +11531,11 @@ packages:
     peerDependencies:
       vue: ^3.0.0
 
+  vue-router@4.6.5:
+    resolution: {integrity: sha512-HBoGqixpB2ej1kI17NotdOatUdKIsi3yfOQ5vhwAhcoHk90+JtwtIy7MEeOqdPi1+npmQVMEu5F+Hvw+3TU48w==}
+    peerDependencies:
+      vue: ^3.5.0
+
   vue-tsc@3.2.9:
     resolution: {integrity: sha512-qm8/nbo+9eZc1SCndm9wT+gq23pM+wRIdHY0wjm83B3lIginHTwcdrLUyTrKjDWXbMVNjKegNrnymhpdqnCL3A==}
     hasBin: true
@@ -20688,11 +20699,11 @@ snapshots:
       pvutils: 1.2.0
       tslib: 2.8.1
 
-  playwright-core@1.63.0: {}
+  playwright-core@1.63.0(patch_hash=9a0ec865e51f202635c57bedafbb16334c2b942fa80a3d8d14eeb929249f46e7): {}
 
   playwright@1.63.0:
     dependencies:
-      playwright-core: 1.63.0
+      playwright-core: 1.63.0(patch_hash=9a0ec865e51f202635c57bedafbb16334c2b942fa80a3d8d14eeb929249f46e7)
 
   plist@3.1.0:
     dependencies:
@@ -22899,6 +22910,11 @@ snapshots:
       '@intlify/core-base': 11.4.22
       '@intlify/devtools-types': 11.4.22
       '@intlify/shared': 11.4.22
+      '@vue/devtools-api': 6.6.4
+      vue: 3.5.35(typescript@6.0.2)
+
+  vue-router@4.6.5(vue@3.5.35(typescript@6.0.2)):
+    dependencies:
       '@vue/devtools-api': 6.6.4
       vue: 3.5.35(typescript@6.0.2)
 

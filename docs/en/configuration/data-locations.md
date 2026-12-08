@@ -36,6 +36,7 @@ $KIMI_CODE_HOME  (default: ~/.kimi-code)
 │   ├── installed.json      # Installed plugin records and enabled state
 │   └── managed/            # Plugin copies installed from zip/local paths
 ├── session_index.jsonl     # Session index
+├── database/               # SQLite derived indexes (e.g. session-index-v4.sqlite)
 ├── credentials/            # OAuth credentials (dir 0700, files 0600)
 │   ├── <name>.json
 │   └── mcp/
@@ -77,6 +78,8 @@ Each top-level file under the data root serves a specific purpose; most are mana
 
 Each session's data is stored under `sessions/<workspaceId>/<sessionId>/`, and a top-level `session_index.jsonl` index is maintained (one record per line, each containing `sessionId`, `sessionDir`, and `workDir`, plus `projectRoot`, the project root, when the session runs in another directory). For an implicit workspace, `workspaceId` is a bucket name derived from the project root path, in the format `wd_<slug>_<first-12-chars-of-sha256>`; the worktrees and subdirectories of a Git repository share the bucket of its main checkout. For a managed workspace (a project created explicitly), `workspaceId` is the generated `wm_<uuid>`.
 
+The derived index for session lists and pagination uses the built-in `node:sqlite` backend at `database/session-index-v4.sqlite` (see [Configuration files](./config-files.md#database)). It can be rebuilt from the authoritative session data under `sessions/`.
+
 Inside each session directory:
 
 - **`state.json`**: session metadata including title, `lastPrompt`, creation/update timestamps, and `forkedFrom`.
@@ -113,7 +116,7 @@ Deleting the data root directory (`~/.kimi-code/` or the path set by `KIMI_CODE_
 | --- | --- |
 | Reset configuration | Delete `~/.kimi-code/config.toml` |
 | Reset terminal UI preferences | Delete `~/.kimi-code/tui.toml` |
-| Clear all sessions | Delete `~/.kimi-code/sessions/` and `session_index.jsonl` |
+| Clear all sessions | Delete `~/.kimi-code/sessions/`, `session_index.jsonl`, and `database/` |
 | Clear diagnostic logs | Delete `~/.kimi-code/logs/` |
 | Clear input history | Delete `~/.kimi-code/user-history/` |
 | Reset update state | Delete `~/.kimi-code/updates/latest.json` |
