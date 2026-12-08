@@ -810,7 +810,7 @@ describe('warmModuleGraph', () => {
     expect('warmModuleGraphRan' in globalThis).toBe(false);
   });
 
-  it('skips a reached module that does not transform but fails for an entry that does not', async () => {
+  it('skips a reached module that does not transform, but fails with Vite\'s own error for an entry that does not', async () => {
     const project = await vitestProject({
       'entry.ts': "import { broken } from './broken';\nexport const value = broken;\n",
       'broken.ts': 'export const broken = ;\n',
@@ -819,7 +819,14 @@ describe('warmModuleGraph', () => {
     await warmModuleGraph(project, ['/entry.ts']);
 
     expect(transformedModules(project, 'ssr')).toEqual(['entry.ts']);
-    await expect(warmModuleGraph(project, ['/missing.ts'])).rejects.toThrow(/^Vite could not transform \/missing\.ts in the (ssr|client) environment of project /);
+    await expect(warmModuleGraph(project, ['/broken.ts'])).rejects.toMatchObject({
+      message: expect.stringMatching(/^Vite could not transform \/broken\.ts in the (ssr|client) environment of project /),
+      cause: expect.objectContaining({ message: expect.stringContaining('broken.ts') }),
+    });
+    await expect(warmModuleGraph(project, ['/missing.ts'])).rejects.toMatchObject({
+      message: expect.stringMatching(/^Vite could not transform \/missing\.ts in the (ssr|client) environment of project /),
+      cause: expect.objectContaining({ message: expect.stringContaining('missing.ts') }),
+    });
   });
 });
 
