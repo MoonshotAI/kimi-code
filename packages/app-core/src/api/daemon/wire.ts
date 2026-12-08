@@ -716,7 +716,7 @@ export interface WireConfig {
   disable_feedback_survey?: boolean;
   update_channel?: 'latest' | 'canary' | 'stable';
   raw?: Record<string, unknown>;
-  warnings?: readonly { domain?: string; message: string }[];
+  warnings?: readonly { domain?: string; severity?: 'warning' | 'error'; message: string }[];
 }
 
 export interface WireHostDefinition {
@@ -1000,7 +1000,7 @@ type WireWorkspaceEvent = WireEventBase<'workspace'> & {
 
 type WireConfigEvent = WireEventBase<'config'> & {
   config: WireConfig;
-  warnings?: readonly { domain?: string; message: string }[];
+  warnings?: readonly { domain?: string; severity?: 'warning' | 'error'; message: string }[];
 };
 
 type WireInvalidatedEvent = WireEventBase<'invalidated'> & {

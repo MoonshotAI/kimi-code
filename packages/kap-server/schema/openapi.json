@@ -2751,6 +2751,13 @@
                     },
                     "message": {
                       "type": "string"
+                    },
+                    "severity": {
+                      "enum": [
+                        "warning",
+                        "error"
+                      ],
+                      "type": "string"
                     }
                   },
                   "required": [

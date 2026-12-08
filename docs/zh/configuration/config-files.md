@@ -18,7 +18,7 @@ TOML 字段名一律用下划线（snake_case），如 `default_model`、`max_co
 
 ### 某一段写错时
 
-某一段校验不通过时（例如 `[permission]` 下的 `rules` 写成了字符串，而不是规则列表），Kimi Code 会忽略这一段现在写的内容，照常运行。这时生效的是哪套值，取决于这一段是什么时候写错的：启动时就已经写错的，这一段用默认值；运行中把原本合法的一段改错的，继续沿用这一段上一次合法的内容，直到你改好文件。重启之后，仍然写错的段会改用默认值。同时给出一条警告，写明是哪一段、哪个键出错，例如 `Ignored invalid config section [permission]: rules[0]: Invalid input: expected object, received string`。终端界面在启动时、以及运行中把文件改错时，把警告显示在对话里；桌面端和 Web 界面显示一条提示，直到你手动关掉。
+某一段校验不通过时（例如 `[permission]` 下的 `rules` 写成了字符串，而不是规则列表），Kimi Code 会忽略这一段现在写的内容，照常运行。这时生效的是哪套值，取决于这一段是什么时候写错的：启动时就已经写错的，这一段用默认值；运行中把原本合法的一段改错的，继续沿用这一段上一次合法的内容，直到你改好文件。重启之后，仍然写错的段会改用默认值。同时给出一条警告，写明是哪一段、哪个键出错，例如 `Ignored invalid config section [permission]: rules[0]: Invalid input: expected object, received string`。终端界面在启动时、以及运行中把文件改错时，把警告显示在对话里；桌面端和 Web 界面不再弹出提示，而是把警告写入 Kimi Code 目录下的 `logs/kimi-code.log`，只有在 `config.toml` 语法错误无法解析（此时会阻止保存设置，直到修好文件）时才弹出提示。
 
 ## 完整示例
 

@@ -1618,7 +1618,8 @@ describe('invalid config section warnings', () => {
     const ix = disposables.add(new TestInstantiationService());
     const storage = new InMemoryStorageService();
     await storage.write('', 'config.toml', new TextEncoder().encode(toml));
-    ix.stub(ILogService, stubLog());
+    const log = { ...stubLog(), warn: vi.fn(), error: vi.fn() };
+    ix.stub(ILogService, log);
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', {}));
     ix.stub(IFileSystemStorageService, storage);
     ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
@@ -1626,7 +1627,7 @@ describe('invalid config section warnings', () => {
     ix.set(IConfigService, new SyncDescriptor(ConfigService));
     const config = ix.get(IConfigService);
     await config.ready;
-    return { config, disposables, storage };
+    return { config, disposables, storage, log };
   }
 
   it('names each problem on one line with the keys as written in config.toml', async () => {
@@ -1698,6 +1699,56 @@ describe('invalid config section warnings', () => {
     await config.reload();
 
     expect(config.diagnostics()).toEqual([]);
+
+    disposables.dispose();
+  });
+
+  it('logs config warnings once per diagnostic change and not on unchanged reloads', async () => {
+    const { config, disposables, storage, log } = await createConfig('[permission]\nrules = "deny everything"\n');
+    const permissionMessage =
+      'Ignored invalid config section [permission]: rules[0]: Invalid input: expected object, received string';
+    const loopMessage =
+      'Ignored invalid config section [loop_control]: max_steps_per_turn: Invalid input: expected number, received string';
+
+    expect(log.warn).toHaveBeenCalledTimes(1);
+    expect(log.warn).toHaveBeenLastCalledWith(permissionMessage, { domain: PERMISSION_SECTION });
+    expect(log.error).not.toHaveBeenCalled();
+
+    await config.reload();
+    expect(log.warn).toHaveBeenCalledTimes(1);
+
+    await storage.write(
+      '',
+      'config.toml',
+      new TextEncoder().encode('[permission]\nrules = "deny everything"\n\n[loop_control]\nmax_steps_per_turn = "many"\n'),
+    );
+    await config.reload();
+    expect(log.warn).toHaveBeenCalledTimes(3);
+    expect(log.warn).toHaveBeenLastCalledWith(loopMessage, { domain: LOOP_CONTROL_SECTION });
+
+    await storage.write('', 'config.toml', new TextEncoder().encode(''));
+    await config.reload();
+    await storage.write('', 'config.toml', new TextEncoder().encode('[permission]\nrules = "deny everything"\n'));
+    await config.reload();
+    expect(log.warn).toHaveBeenCalledTimes(4);
+    expect(log.warn).toHaveBeenLastCalledWith(permissionMessage, { domain: PERMISSION_SECTION });
+
+    disposables.dispose();
+  });
+
+  it('logs a TOML syntax error once at error level and not again on unchanged reloads', async () => {
+    const { config, disposables, log } = await createConfig('= broken =');
+
+    expect(log.error).toHaveBeenCalledTimes(1);
+    expect(log.error).toHaveBeenLastCalledWith(
+      expect.stringMatching(/config\.toml/i),
+      { domain: undefined },
+    );
+    expect(log.warn).not.toHaveBeenCalled();
+
+    await config.reload();
+    expect(log.error).toHaveBeenCalledTimes(1);
+    expect(log.warn).not.toHaveBeenCalled();
 
     disposables.dispose();
   });

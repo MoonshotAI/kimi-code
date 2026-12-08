@@ -140,17 +140,21 @@ export const useWarningsStore = defineStore('kimi.warnings', () => {
   const shownSessionWarningKeys = new Map<string, Set<string>>();
   let configWarningKeys = new Set<string>();
 
-  function pushConfigWarnings(list: readonly { domain?: string; message: string }[]): void {
+  function pushConfigWarnings(
+    list: readonly { domain?: string; severity?: 'warning' | 'error'; message: string }[],
+  ): void {
     const label = t('warnings.configWarningTitle');
-    const notices = list.map((item) =>
-      normalizeWarning({
-        severity: 'warning',
-        title: item.domain ? `${label} (${item.domain})` : label,
-        message: item.message,
-        persistent: true,
-        position: 'top-right',
-      }),
-    );
+    const notices = list
+      .filter((item) => item.severity !== 'warning')
+      .map((item) =>
+        normalizeWarning({
+          severity: item.severity === 'error' ? 'error' : 'warning',
+          title: item.domain ? `${label} (${item.domain})` : label,
+          message: item.message,
+          persistent: true,
+          position: 'top-right',
+        }),
+      );
     const nextKeys = new Set(notices.map(warningKey));
     const previousKeys = configWarningKeys;
     configWarningKeys = nextKeys;

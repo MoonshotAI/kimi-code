@@ -816,7 +816,7 @@ export type AppEvent =
   | { type: 'questionRequested'; sessionId: string; question: AppQuestionRequest }
   | { type: 'interactionEnded'; sessionId: string; interactionId: string; kind: 'approval' | 'question'; outcome: InteractionOutcome; feedback?: string; selectedLabel?: string }
   | { type: 'interactionsReset'; sessionId: string }
-  | { type: 'configChanged'; changedFields: string[]; config: AppConfig; warnings?: readonly { domain?: string; message: string }[] }
+  | { type: 'configChanged'; changedFields: string[]; config: AppConfig; warnings?: readonly { domain?: string; severity?: 'warning' | 'error'; message: string }[] }
   | { type: 'pluginsChanged' }
   | { type: 'capabilityChanged'; capabilityId: string; install: AppCapabilityInstallProgress }
   | { type: 'hostsChanged'; hosts: AppHost[] }
@@ -1090,7 +1090,7 @@ export interface AppConfig {
   disableFeedbackSurvey?: boolean;
   updateChannel?: 'latest' | 'canary' | 'stable';
   raw?: Record<string, unknown>;
-  warnings?: readonly { domain?: string; message: string }[];
+  warnings?: readonly { domain?: string; severity?: 'warning' | 'error'; message: string }[];
 }
 
 export interface EditableTextFile {

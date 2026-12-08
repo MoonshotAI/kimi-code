@@ -1159,11 +1159,11 @@ function capabilityChangedPayload(payload: unknown): CapabilityChangedPayload | 
 }
 
 export function toConfigWarningItems(diagnostics: readonly ConfigDiagnostic[]): ConfigWarningItem[] {
-  return diagnostics.map((diagnostic) =>
-    diagnostic.domain === undefined
-      ? { message: diagnostic.message }
-      : { domain: diagnostic.domain, message: diagnostic.message },
-  );
+  return diagnostics.map((diagnostic) => ({
+    ...(diagnostic.domain === undefined ? {} : { domain: diagnostic.domain }),
+    severity: diagnostic.severity,
+    message: diagnostic.message,
+  }));
 }
 
 function configWarningPayload(payload: unknown): { warnings: ConfigWarningItem[] } | undefined {
@@ -1177,7 +1177,13 @@ function configWarningPayload(payload: unknown): { warnings: ConfigWarningItem[]
     if (typeof message !== 'string' || message.length === 0) return undefined;
     const domain = (warning as { domain?: unknown }).domain;
     if (domain !== undefined && typeof domain !== 'string') return undefined;
-    items.push(typeof domain === 'string' ? { domain, message } : { message });
+    const severity = (warning as { severity?: unknown }).severity;
+    if (severity !== undefined && severity !== 'warning' && severity !== 'error') return undefined;
+    items.push({
+      ...(typeof domain === 'string' ? { domain } : {}),
+      ...(typeof severity === 'string' ? { severity } : {}),
+      message,
+    });
   }
   return { warnings: items };
 }

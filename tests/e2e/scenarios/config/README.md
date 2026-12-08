@@ -10,7 +10,7 @@
 
 | 场景 | 保障什么 | 来源 | 改动须知 |
 |---|---|---|---|
-| `invalid-config-sections-are-shown` | 配置里有写错的段时，启动时、编辑配置并 reload 后、重启后都显示是哪一段错了，会话照常能用 | 修 bug #5657（配置写错时界面看不到）；守 #4951 | 契约（负责人定）：TUI、Desktop、Web 必须看得到。提示原文 `Ignored invalid config section [...]` 是现状，产品改措辞时同步改。ACP 排除是现状：服务端目前只把重试进度发成通知 |
+| `invalid-config-sections-are-shown` | 配置里有写错的段时，TUI 在启动时、编辑配置并 reload 后、重启后都显示是哪一段错了，会话照常能用 | 修 bug #5657（配置写错时界面看不到）；守 #4951 | 契约（负责人定）：TUI 在对话里显示；Desktop、Web 改为只写日志，仅 TOML 语法错误弹提示（本场景只跑 TUI）。提示原文 `Ignored invalid config section [...]` 是现状，产品改措辞时同步改。ACP 不显示配置警告 |
 | `invalid-config-sections-do-not-block-sessions` | 配置里有写错的段时，照样能开新会话、能恢复旧会话 | #5582；守 #4951 | 契约（负责人定）：写错的配置不挡会话。造景：具体写错哪一段 |
 | `permission-rules-from-the-config-file-apply` | 配置里的 deny、allow、ask 规则都生效，重启后恢复出来的会话也装着规则；`yolo` 下 ask 规则照样问 | 随 #5585 加入；守 #4757（规则没装上，静默越权） | 契约：deny 的命令不跑、ask 的命令必问。拒绝原文 `was denied by permission rule. Reason: ...` 是发给模型的文字 |
 | `session-whose-model-was-removed-reopens` | 会话用的模型从配置里删掉后，重启还能打开这个会话、历史还在 | #5582；守 #4982、#5212 | 契约：会话能打开、历史还在。这里没有断言之后发到哪个模型 |

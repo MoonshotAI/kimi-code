@@ -259,10 +259,12 @@ it('applies account events from a host to that host only', async () => {
   expect(configWrites).not.toHaveBeenCalled();
 });
 
-it('shows config warnings from the list the server sends, and forgets them when the local connection drops', async () => {
+it('shows config errors from the list the server sends, hides ordinary warnings, and forgets errors when the local connection drops', async () => {
   const h = await setup();
-  const permission = { domain: 'permission', message: 'Ignored invalid config section [permission]: rules[0]: bad' };
-  const configEvent = (warnings: readonly { domain?: string; message: string }[]): AppEvent => ({
+  const permission = { domain: 'permission', severity: 'warning' as const, message: 'Ignored invalid config section [permission]: rules[0]: bad' };
+  const syntaxError = { severity: 'error' as const, message: 'Failed to parse /home/user/.kimi-code/config.toml: bad toml (line 1, column 2)' };
+  const legacy = { domain: 'managed', message: 'Skipping untrusted managed file /etc/kimi/code/policy.toml' };
+  const configEvent = (warnings: readonly { domain?: string; severity?: 'warning' | 'error'; message: string }[]): AppEvent => ({
     type: 'configChanged',
     changedFields: [],
     config: { providers: {} },
@@ -273,28 +275,31 @@ it('shows config warnings from the list the server sends, and forgets them when 
   h.connection(true);
 
   h.event('', configEvent([permission]));
-  h.event('', configEvent([permission]));
-  expect(shownConfigWarnings()).toEqual([permission.message]);
+  expect(shownConfigWarnings()).toEqual([]);
+
+  h.event('', configEvent([permission, legacy, syntaxError]));
+  h.event('', configEvent([permission, legacy, syntaxError]));
+  expect(shownConfigWarnings()).toEqual([legacy.message, syntaxError.message]);
   expect(h.warningsStore().warnings.find((notice) => notice.persistent === true)?.position).toBe('top-right');
 
   h.event('', { type: 'configChanged', changedFields: ['defaultModel'], config: { providers: {} } });
-  expect(shownConfigWarnings()).toEqual([permission.message]);
+  expect(shownConfigWarnings()).toEqual([legacy.message, syntaxError.message]);
 
   h.connection(true);
-  expect(shownConfigWarnings()).toEqual([permission.message]);
+  expect(shownConfigWarnings()).toEqual([legacy.message, syntaxError.message]);
 
   h.warningsStore().dismissWarning(h.warningsStore().warnings.find((notice) => notice.persistent === true)!);
   h.connection(false);
   h.connection(true);
-  h.event('', configEvent([permission]));
-  expect(shownConfigWarnings()).toEqual([permission.message]);
+  h.event('', configEvent([syntaxError]));
+  expect(shownConfigWarnings()).toEqual([syntaxError.message]);
 
   h.connection(false);
   h.connection(true);
   expect(shownConfigWarnings()).toEqual([]);
 
+  h.event('', configEvent([syntaxError]));
   h.event('', configEvent([permission]));
-  h.event('', configEvent([]));
   expect(shownConfigWarnings()).toEqual([]);
 });
 

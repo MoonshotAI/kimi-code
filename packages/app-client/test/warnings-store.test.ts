@@ -29,54 +29,84 @@ afterEach(() => {
 });
 
 describe('warningsStore config warnings', () => {
-  it('dedupes repeated pushes across dismissal and re-notifies after the diagnostic clears', () => {
-    const store = warningsStore();
-    const item = { domain: 'managed', message: 'Skipping untrusted managed file /etc/kimi/code/policy.toml' };
+  const parseError = {
+    severity: 'error' as const,
+    message: 'Failed to parse /home/user/.kimi-code/config.toml: bad toml (line 1, column 2)',
+  };
 
-    store.pushConfigWarnings([item]);
+  it('does not show toasts for ordinary config warnings', () => {
+    const store = warningsStore();
+
+    store.pushConfigWarnings([
+      { domain: 'permission', severity: 'warning', message: 'Ignored invalid config section [permission]: rules[0]: bad' },
+      { domain: 'managed', severity: 'warning', message: 'Skipping untrusted managed file /etc/kimi/code/policy.toml' },
+    ]);
+
+    expect(store.warnings).toEqual([]);
+  });
+
+  it('keeps showing legacy config warnings from older hosts that omit severity', () => {
+    const store = warningsStore();
+    const legacy = { domain: 'managed', message: 'Skipping untrusted managed file /etc/kimi/code/policy.toml' };
+
+    store.pushConfigWarnings([legacy]);
     expect(store.warnings).toEqual([
       {
         severity: 'warning',
         title: 'warnings.configWarningTitle (managed)',
-        message: item.message,
+        message: legacy.message,
         persistent: true,
         position: 'top-right',
       },
     ]);
 
     store.dismissWarning(store.warnings[0]);
-    store.pushConfigWarnings([item]);
+    store.pushConfigWarnings([legacy]);
+    expect(store.warnings).toEqual([]);
+  });
+
+  it('shows config errors, dedupes them across dismissal, and re-notifies after they clear', () => {
+    const store = warningsStore();
+
+    store.pushConfigWarnings([parseError]);
+    expect(store.warnings).toEqual([
+      {
+        severity: 'error',
+        title: 'warnings.configWarningTitle',
+        message: parseError.message,
+        persistent: true,
+        position: 'top-right',
+      },
+    ]);
+
+    store.dismissWarning(store.warnings[0]);
+    store.pushConfigWarnings([parseError]);
     expect(store.warnings).toEqual([]);
 
     store.pushConfigWarnings([]);
-    store.pushConfigWarnings([item]);
+    store.pushConfigWarnings([parseError]);
     expect(store.warnings).toHaveLength(1);
   });
 
-  it('removes the warning of a section that was fixed, and keeps a closed one closed while it still applies', () => {
+  it('removes a resolved config error and keeps unrelated notices while ordinary warnings stay hidden', () => {
     const store = warningsStore();
-    const permission = { domain: 'permission', message: 'Ignored invalid config section [permission]: rules[0]: bad' };
-    const loop = { domain: 'loopControl', message: 'Ignored invalid config section [loop_control]: max_steps_per_turn: bad' };
     store.pushWarning({ severity: 'info', title: 'unrelated' });
 
-    store.pushConfigWarnings([permission]);
-    store.pushConfigWarnings([permission]);
-    expect(store.warnings.map((notice) => notice.message)).toEqual([undefined, permission.message]);
-    expect(store.warnings[1]).toMatchObject({ persistent: true, position: 'top-right' });
+    store.pushConfigWarnings([parseError]);
+    expect(store.warnings.map((notice) => notice.message)).toEqual([undefined, parseError.message]);
 
-    store.dismissWarning(store.warnings[1]);
-    store.pushConfigWarnings([permission, loop]);
-    expect(store.warnings.map((notice) => notice.message)).toEqual([undefined, loop.message]);
-
-    store.pushConfigWarnings([permission]);
+    store.pushConfigWarnings([{ severity: 'warning', message: 'Ignored invalid config section [permission]: rules[0]: bad' }]);
     expect(store.warnings.map((notice) => notice.title)).toEqual(['unrelated']);
   });
 
-  it('pushes diagnostics returned by GET /config when loadConfig commits', async () => {
+  it('pushes only error diagnostics returned by GET /config when loadConfig commits', async () => {
     const getConfig = vi.fn<KimiWebApi['getConfig']>().mockResolvedValue({
       providers: {},
       defaultModel: 'org-final-model',
-      warnings: [{ message: 'Ignoring unknown keys in managed policy file /etc/kimi/code/policy.toml: models.allowd_models' }],
+      warnings: [
+        { severity: 'warning', message: 'Ignoring unknown keys in managed policy file /etc/kimi/code/policy.toml: models.allowd_models' },
+        parseError,
+      ],
     });
     initClientApi(createFakeKimiWebApi({ getConfig } as never));
     setConfigHooks({
@@ -88,9 +118,9 @@ describe('warningsStore config warnings', () => {
     expect(await configStore().loadConfig()).toBe('committed');
     expect(warningsStore().warnings).toEqual([
       {
-        severity: 'warning',
+        severity: 'error',
         title: 'warnings.configWarningTitle',
-        message: 'Ignoring unknown keys in managed policy file /etc/kimi/code/policy.toml: models.allowd_models',
+        message: parseError.message,
         persistent: true,
         position: 'top-right',
       },

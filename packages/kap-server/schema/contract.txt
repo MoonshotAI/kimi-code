@@ -191,6 +191,7 @@ GET /api/v1/config response 200.data.update_channel: enum "canary"|"latest"|"sta
 GET /api/v1/config response 200.data.warnings: array optional
 GET /api/v1/config response 200.data.warnings[].domain: string optional
 GET /api/v1/config response 200.data.warnings[].message: string
+GET /api/v1/config response 200.data.warnings[].severity: enum "error"|"warning" optional
 GET /api/v1/config response 200.data.warnings[]: object closed
 GET /api/v1/config response 200.data.yolo: boolean optional
 GET /api/v1/config response 200.data: object
@@ -1772,6 +1773,7 @@ POST /api/v1/config response 200<code=0>.data.update_channel: enum "canary"|"lat
 POST /api/v1/config response 200<code=0>.data.warnings: array optional
 POST /api/v1/config response 200<code=0>.data.warnings[].domain: string optional
 POST /api/v1/config response 200<code=0>.data.warnings[].message: string
+POST /api/v1/config response 200<code=0>.data.warnings[].severity: enum "error"|"warning" optional
 POST /api/v1/config response 200<code=0>.data.warnings[]: object closed
 POST /api/v1/config response 200<code=0>.data.yolo: boolean optional
 POST /api/v1/config response 200<code=0>.data: object
@@ -4571,6 +4573,7 @@ ws server message session_event<config>.config.update_channel: enum "canary"|"la
 ws server message session_event<config>.config.warnings: array optional
 ws server message session_event<config>.config.warnings[].domain: string optional
 ws server message session_event<config>.config.warnings[].message: string
+ws server message session_event<config>.config.warnings[].severity: enum "error"|"warning" optional
 ws server message session_event<config>.config.warnings[]: object
 ws server message session_event<config>.config.yolo: boolean optional
 ws server message session_event<config>.config: object
@@ -4580,6 +4583,7 @@ ws server message session_event<config>.type: const "config"
 ws server message session_event<config>.warnings: array optional
 ws server message session_event<config>.warnings[].domain: string optional
 ws server message session_event<config>.warnings[].message: string
+ws server message session_event<config>.warnings[].severity: enum "error"|"warning" optional
 ws server message session_event<config>.warnings[]: object
 ws server message session_event<config>: object
 ws server message session_event<event.capability.changed>.capability_id: string
