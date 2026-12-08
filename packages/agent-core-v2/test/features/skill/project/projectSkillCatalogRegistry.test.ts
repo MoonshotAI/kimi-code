@@ -19,7 +19,7 @@ import { SKILLS_SECTION, type SkillsConfig } from '#/features/skill/catalog/conf
 import type { SkillContribution } from '#/features/skill/catalog/skillSource';
 import type { SkillDefinition } from '#/features/skill/catalog/types';
 import { IUserFileSkillSource } from '#/features/skill/catalog/userFileSkillSource';
-import { WorkspaceSkillCatalogService } from '#/features/skill/project/workspaceSkillCatalogService';
+import { ProjectSkillCatalogRegistry } from '#/features/skill/project/projectSkillCatalogRegistry';
 import type { ProjectSkillCatalogService } from '#/features/skill/project/projectSkillCatalogService';
 import { SkillsChanged } from '#/features/skill/skillEvents';
 import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
@@ -55,7 +55,7 @@ async function seedSkill(root: string, name: string): Promise<void> {
   );
 }
 
-describe('WorkspaceSkillCatalogService', () => {
+describe('ProjectSkillCatalogRegistry', () => {
   let base = '';
   let realFs: HostFileSystem;
 
@@ -118,7 +118,7 @@ describe('WorkspaceSkillCatalogService', () => {
       args: {},
       scope: (name: string) => join(base, name),
     } as unknown as IBootstrapService;
-    const service = new WorkspaceSkillCatalogService(
+    const service = new ProjectSkillCatalogRegistry(
       builtinSource,
       userSource,
       plugins,

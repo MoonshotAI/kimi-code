@@ -294,7 +294,7 @@ export class ProgramWorkdirs {
       : { _serviceBrand: undefined, ready: Promise.resolve(), reload: () => Promise.resolve() };
     const configuredSources = launchSources ?? this.buildConfiguredSources(own, input, dirs);
     const skills = input.watch && isWatchEnabled()
-      ? this.dependencies.workspaceSkillCatalogs.acquire(input.context.meta, input.context.cwd, input.followsPrimary)
+      ? this.dependencies.skillCatalogRegistry.acquire(input.context.meta, input.context.cwd, input.followsPrimary)
       : own(this.buildIsolatedSkillCatalog(input, dirs, configuredSources, state));
     return { localConfig, hostFs: input.hostFs, dirs, git, fs, instructions, skills, agentProfiles, configuredSources };
   }

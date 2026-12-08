@@ -35,18 +35,18 @@ import type { IProjectSkillCatalog } from './projectSkillCatalog';
 import { ProjectSkillCatalogService } from './projectSkillCatalogService';
 import { ProjectRootSkillSource, WORKSPACE_ROOT_SKILL_SOURCE_ID } from './rootFileSkillSource';
 
-export interface IWorkspaceSkillCatalogs {
+export interface IProjectSkillCatalogRegistry {
   readonly _serviceBrand: undefined;
 
   acquire(workspace: ProjectMeta, cwd?: string, followsPrimary?: boolean): IProjectSkillCatalog;
 }
 
-export const IWorkspaceSkillCatalogs: ServiceIdentifier<IWorkspaceSkillCatalogs> =
-  createDecorator<IWorkspaceSkillCatalogs>('workspaceSkillCatalogs');
+export const IProjectSkillCatalogRegistry: ServiceIdentifier<IProjectSkillCatalogRegistry> =
+  createDecorator<IProjectSkillCatalogRegistry>('workspaceSkillCatalogRegistry');
 
 const SKILLS_CHANGED_FLUSH_DELAY_MS = 10;
 
-interface WorkspaceSkillCatalogEntry {
+interface ProjectSkillCatalogEntry {
   readonly key: string;
   readonly workspaceId: string;
   readonly cwd: string;
@@ -58,10 +58,10 @@ interface WorkspaceSkillCatalogEntry {
   disposed: boolean;
 }
 
-export class WorkspaceSkillCatalogService extends Disposable implements IWorkspaceSkillCatalogs {
+export class ProjectSkillCatalogRegistry extends Disposable implements IProjectSkillCatalogRegistry {
   declare readonly _serviceBrand: undefined;
 
-  private readonly entries = new Map<string, WorkspaceSkillCatalogEntry>();
+  private readonly entries = new Map<string, ProjectSkillCatalogEntry>();
   private readonly builtin: ISkillSource;
   private readonly user: ISkillSource;
   private readonly plugin: ISkillSource;
@@ -156,7 +156,7 @@ export class WorkspaceSkillCatalogService extends Disposable implements IWorkspa
       this.log,
       this.managedPlugin,
     ));
-    const entry: WorkspaceSkillCatalogEntry = {
+    const entry: ProjectSkillCatalogEntry = {
       key,
       workspaceId: workspace.id,
       cwd: primary,
@@ -171,7 +171,7 @@ export class WorkspaceSkillCatalogService extends Disposable implements IWorkspa
       catalog.onDidChange((sourceId) => {
         if (!entry.initialized || entry.disposed) return;
         if (sourceId === WORKSPACE_ROOT_SKILL_SOURCE_ID) {
-          this.scheduleWorkspaceBroadcast(entry);
+          this.scheduleProjectBroadcast(entry);
         } else {
           this.scheduleGlobalBroadcast();
         }
@@ -240,7 +240,7 @@ export class WorkspaceSkillCatalogService extends Disposable implements IWorkspa
     };
   }
 
-  private scheduleWorkspaceBroadcast(entry: WorkspaceSkillCatalogEntry): void {
+  private scheduleProjectBroadcast(entry: ProjectSkillCatalogEntry): void {
     if (this.disposed) return;
     const existing = this.workspaceTimers.get(entry.key);
     if (existing !== undefined) clearTimeout(existing);
@@ -271,7 +271,7 @@ export class WorkspaceSkillCatalogService extends Disposable implements IWorkspa
     }, SKILLS_CHANGED_FLUSH_DELAY_MS);
   }
 
-  private refreshFingerprint(entry: WorkspaceSkillCatalogEntry): boolean {
+  private refreshFingerprint(entry: ProjectSkillCatalogEntry): boolean {
     const next = fingerprintOf(entry.catalog);
     if (next === entry.fingerprint) return false;
     entry.fingerprint = next;
@@ -292,7 +292,7 @@ export class WorkspaceSkillCatalogService extends Disposable implements IWorkspa
     }
   }
 
-  private disposeEntry(entry: WorkspaceSkillCatalogEntry): void {
+  private disposeEntry(entry: ProjectSkillCatalogEntry): void {
     if (entry.disposed) return;
     entry.disposed = true;
     const timer = this.workspaceTimers.get(entry.key);
@@ -326,8 +326,8 @@ function sameSkillContribution(a: SkillContribution, b: SkillContribution): bool
 
 registerScopedService(
   LifecycleScope.App,
-  IWorkspaceSkillCatalogs,
-  WorkspaceSkillCatalogService,
+  IProjectSkillCatalogRegistry,
+  ProjectSkillCatalogRegistry,
   ScopeActivation.OnScopeCreated,
-  'workspaceSkillCatalogs',
+  'projectSkillCatalogRegistry',
 );

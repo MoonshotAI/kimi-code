@@ -13,7 +13,7 @@ import type { IPluginService } from '#/app/plugin/plugin';
 import type { ISessionManager } from '#/app/sessionManager/sessionManager';
 import type { IBuiltinSkillSource } from '#/features/skill/catalog/builtinSkillSource';
 import type { IUserFileSkillSource } from '#/features/skill/catalog/userFileSkillSource';
-import type { IWorkspaceSkillCatalogs } from '#/features/skill/project/workspaceSkillCatalogService';
+import type { IProjectSkillCatalogRegistry } from '#/features/skill/project/projectSkillCatalogRegistry';
 import type { IAppStateService } from '#/app/state/appState';
 import type { ITelemetryService } from '#/app/telemetry/telemetry';
 import type { IProjectService } from '#/app/project/project';
@@ -43,7 +43,7 @@ export interface ProgramDependencies {
   readonly appState: IAppStateService;
   readonly bootstrap: IBootstrapService;
   readonly config: IConfigService;
-  readonly workspaceSkillCatalogs: IWorkspaceSkillCatalogs;
+  readonly skillCatalogRegistry: IProjectSkillCatalogRegistry;
   readonly git: LiveRef<IGitService>;
   readonly identity: IAgentIdentity;
   readonly log: ILogService;

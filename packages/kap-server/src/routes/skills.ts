@@ -12,7 +12,7 @@ import {
   ISessionSkillCatalog,
   ITelemetryService,
   IProjectService,
-  IWorkspaceSkillCatalogs,
+  IProjectSkillCatalogRegistry,
   isUserActivatableSkillType,
   reloadOnStale,
   resumeSessionById,
@@ -162,7 +162,7 @@ export function registerSkillsRoutes(app: SkillsRouteHost, core: Scope): void {
         );
         return;
       }
-      const catalog = core.accessor.get(IWorkspaceSkillCatalogs).acquire(ws, req.query.cwd);
+      const catalog = core.accessor.get(IProjectSkillCatalogRegistry).acquire(ws, req.query.cwd);
       await catalog.ready;
       const skills = catalog.catalog.listSkills().map(toProtocolSkill);
       reply.send(okEnvelope({ skills }, req.id));
