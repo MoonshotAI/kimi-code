@@ -655,8 +655,8 @@ describe('useIsolatedTestProcess', () => {
     expect(realpathSync.native(temp)).toBe(temp);
   });
 
-  it.runIf(process.platform === 'win32')('spells a folder with a space and a non-ASCII name in 8.3 form that opens the same folder', async () => {
-    const folder = await mkdtemp(join(tmpdir(), `long folder${UNUSUAL_PATH_PART}-`));
+  it.runIf(process.platform === 'win32')('spells a folder named with spaces, %TEMP% and non-ASCII characters in 8.3 form that opens the same folder', async () => {
+    const folder = await mkdtemp(join(tmpdir(), `long folder %TEMP%${UNUSUAL_PATH_PART}-`));
     await writeFile(join(folder, 'probe.txt'), 'same folder');
     const shortPath = shortPathOf(folder);
     expect(basename(shortPath)).toMatch(/~\d/);
