@@ -83,6 +83,7 @@ const DEGRADED_RETRY_MS = 30_000;
 const SCHEMA_MISMATCH_REASON = 'schema mismatch';
 const PROJECTION_LOCK_MAX_WAIT_MS = 300_000;
 const PROJECTION_LOCK_BACKOFF_MS = [50, 100, 200, 400, 500] as const;
+const PREPARING_MANIFEST_WAIT_MS = 50;
 const UNBOUNDED = Number.MAX_SAFE_INTEGER;
 const LEGACY_GROUP_CHUNK_SIZE = 500;
 
@@ -227,6 +228,7 @@ export class FileSessionIndex implements ISessionIndex {
   private nextPrepareRetryAt = 0;
   private lastDegradedKey: string | undefined;
   private prepareFlight: Promise<SessionIndexStatus> | undefined;
+  private readinessFlight: Promise<SessionIndexStatus> | undefined;
   private projectFlight: Promise<void> | undefined;
   private reconcileFlight: Promise<void> | undefined;
   private readonly shutdown = new AbortController();
@@ -319,11 +321,24 @@ export class FileSessionIndex implements ISessionIndex {
   async prepare(options?: { deadlineMs?: number }): Promise<SessionIndexStatus> {
     if (this.shutdown.signal.aborted || !this.readModelEnabled()) return this.status();
     if (this.statusReason === SCHEMA_MISMATCH_REASON) return this.status();
-    this.prepareFlight ??= this.doPrepare().finally(() => {
-      this.prepareFlight = undefined;
-    });
+    if (this.prepareFlight === undefined) {
+      let signalReady!: () => void;
+      const readiness = new Promise<SessionIndexStatus>((resolve) => {
+        signalReady = () => resolve(this.status());
+      });
+      this.readinessFlight = readiness;
+      this.prepareFlight = this.doPrepare(signalReady)
+        .then((status) => {
+          signalReady();
+          return status;
+        })
+        .finally(() => {
+          this.prepareFlight = undefined;
+          this.readinessFlight = undefined;
+        });
+    }
     if (options?.deadlineMs === undefined) return this.prepareFlight;
-    return (await this.withDeadline(this.prepareFlight, options.deadlineMs)) ?? this.status();
+    return (await this.withDeadline(this.readinessFlight!, options.deadlineMs)) ?? this.status();
   }
 
   status(): SessionIndexStatus {
@@ -350,7 +365,7 @@ export class FileSessionIndex implements ISessionIndex {
     }
   }
 
-  private async doPrepare(): Promise<SessionIndexStatus> {
+  private async doPrepare(signalReady: () => void): Promise<SessionIndexStatus> {
     if (this.state === 'ready') return this.status();
     this.state = 'preparing';
     try {
@@ -362,8 +377,11 @@ export class FileSessionIndex implements ISessionIndex {
       }
       if (manifest === undefined || manifest.schemaVersion !== SESSION_INDEX_SCHEMA_VERSION) {
         await this.ensureProjection(false);
+        signalReady();
       } else {
         this.generation = manifest.seq;
+        this.markReady();
+        signalReady();
         if (!(await this.manifestPrimariesFresh(manifest))) {
           await this.ensureProjection(false);
         } else if (!(await this.manifestFresh(manifest))) {
@@ -712,18 +730,24 @@ export class FileSessionIndex implements ISessionIndex {
     if (!this.readModelEnabled()) return legacy();
     if (this.state === 'uninitialized') {
       void this.prepare();
-      return legacy();
-    }
-    if (this.state === 'preparing') return legacy();
-    if (this.state === 'degraded') {
-      if (this.statusReason !== SCHEMA_MISMATCH_REASON && Date.now() >= this.nextPrepareRetryAt) {
+    } else if (this.state === 'degraded') {
+      if (this.statusReason === SCHEMA_MISMATCH_REASON) return legacy();
+      if (Date.now() >= this.nextPrepareRetryAt) {
         void this.prepare();
+      } else if (this.generation === undefined) {
+        return legacy();
       }
+    }
+    if (this.state === 'preparing' && this.projectFlight !== undefined && this.generation === undefined) {
       return legacy();
     }
+    const pendingManifest = this.queryStore.getCheckpoint(SESSION_INDEX_MANIFEST);
     let manifest: Checkpoint | undefined;
     try {
-      manifest = await this.queryStore.getCheckpoint(SESSION_INDEX_MANIFEST);
+      manifest =
+        this.state === 'preparing'
+          ? await this.withDeadline(pendingManifest, PREPARING_MANIFEST_WAIT_MS)
+          : await pendingManifest;
     } catch (error) {
       if (error instanceof QueryStoreVersionMismatchError) {
         this.markSchemaMismatch('session index schema is newer than this version', error);
@@ -733,14 +757,16 @@ export class FileSessionIndex implements ISessionIndex {
       return legacy();
     }
     if (manifest === undefined) {
-      this.markDegraded('published generation lost');
-      void this.prepare();
+      if (this.state === 'ready') {
+        this.markDegraded('published generation lost');
+        void this.prepare();
+      }
       return legacy();
     }
     if (manifest.schemaVersion !== SESSION_INDEX_SCHEMA_VERSION) {
       if ((manifest.schemaVersion ?? 0) > SESSION_INDEX_SCHEMA_VERSION) {
         this.markSchemaMismatch('session index schema is newer than this version');
-      } else {
+      } else if (this.state === 'ready') {
         this.markDegraded('session index schema mismatch');
         void this.prepare();
       }

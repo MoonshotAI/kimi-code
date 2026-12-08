@@ -980,18 +980,24 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
           }
         }),
       );
-      await withBusyRetry(() =>
-        this.measureSync('open.migrate', () =>
-          inImmediateTransaction(db, () => {
-            const version = readUserVersion(db);
-            if (version > SUPPORTED_USER_VERSION) throw new QueryStoreVersionMismatchError(version);
-            if (version < SUPPORTED_USER_VERSION) {
-              db.exec(SCHEMA_V1);
-              db.exec(`PRAGMA user_version = ${SUPPORTED_USER_VERSION}`);
-            }
-          }),
-        ),
+      const version = await withBusyRetry(() =>
+        this.measureSync('open.user_version', () => readUserVersion(db)),
       );
+      if (version > SUPPORTED_USER_VERSION) throw new QueryStoreVersionMismatchError(version);
+      if (version < SUPPORTED_USER_VERSION) {
+        await withBusyRetry(() =>
+          this.measureSync('open.migrate', () =>
+            inImmediateTransaction(db, () => {
+              const current = readUserVersion(db);
+              if (current > SUPPORTED_USER_VERSION) throw new QueryStoreVersionMismatchError(current);
+              if (current < SUPPORTED_USER_VERSION) {
+                db.exec(SCHEMA_V1);
+                db.exec(`PRAGMA user_version = ${SUPPORTED_USER_VERSION}`);
+              }
+            }),
+          ),
+        );
+      }
       this.storeEpochCounter = this.measureSync('open.epoch', () => readStoreEpoch(db));
       return db;
     } catch (error) {

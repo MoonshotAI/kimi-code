@@ -2787,6 +2787,121 @@ describe('FileSessionIndex (read model)', () => {
     expect(await second.store.count({ projectIds: [projectId] })).toBe(2);
   });
 
+  it('serves the published SQLite generation without scanning files while reprojection waits on a held lock', async () => {
+    await seedSession('a', { title: 'alpha', createdAt: 1, updatedAt: 2 });
+    await seedSession('b', { title: 'beta', createdAt: 2, updatedAt: 3 });
+
+    class CountingDocs extends JsonAtomicDocumentStore {
+      gets = 0;
+      override async get<T>(scope: string, key: string): Promise<T | undefined> {
+        this.gets += 1;
+        return super.get<T>(scope, key);
+      }
+    }
+    const changes = new Emitter<void>();
+    let root = '/old';
+    const project: Project = {
+      id: projectId,
+      root: '/old',
+      name: 'project',
+      kind: 'managed',
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    const primary = {
+      service: {
+        _serviceBrand: undefined,
+        list: async () => [{ ...project, root }],
+      } as unknown as IProjectService,
+      persistence: {
+        _serviceBrand: undefined,
+        onDidChange: changes.event,
+      } as unknown as IProjectPersistence,
+    };
+    const buildWithDocs = () => {
+      const fileStorage = new FileStorageService(homeDir);
+      const docs = new CountingDocs(fileStorage);
+      const host = createScopedTestHost([
+        stubPair(ISessionLockService, new SessionLockService(stubBootstrap(homeDir), stubLog())),
+        stubPair(IFileSystemStorageService, fileStorage),
+        stubPair(IAtomicDocumentStore, docs),
+        stubPair(IBootstrapService, stubBootstrap(homeDir)),
+        stubPair(ILogService, stubLog()),
+        stubPair(IConfigService, stubConfigService({ [DATABASE_SECTION]: { base: true } })),
+        stubPair(ITelemetryService, noopTelemetryService),
+        stubPair(IProjectService, primary.service),
+        stubPair(IProjectPersistence, primary.persistence),
+      ]);
+      disposeHost = () => {
+        host.dispose();
+        return host.app.instantiation.disposeAsync();
+      };
+      queryStore = host.app.accessor.get(IQueryStore);
+      mirror = host.app.accessor.get(ISessionIndexMirror);
+      return { store: host.app.accessor.get(ISessionIndex) as FileSessionIndex, docs };
+    };
+
+    const first = buildWithDocs();
+    await first.store.prepare();
+    await disposeHost?.();
+    disposeHost = undefined;
+    await drainSessionIndexMirror();
+    await drainQueryStoreDisposals();
+
+    const otherLocks = new SessionLockService(stubBootstrap(homeDir), stubLog());
+    otherLocks.hold('session-index-projection', { required: true });
+    root = '/new';
+    const second = buildWithDocs();
+    try {
+      const startedAt = performance.now();
+      const status = await second.store.prepare({ deadlineMs: 500 });
+      expect(status.state).toBe('ready');
+      expect(performance.now() - startedAt).toBeLessThan(500);
+      const preparing = second.store.prepare();
+
+      mirror.record(summary('live-new', { title: 'live', updatedAt: 10 }));
+      const page = await second.store.listRecent({ projectIds: [projectId] });
+      expect(page.items.map((s) => s.id)).toEqual(['live-new', 'b', 'a']);
+      expect(await second.store.count({ projectIds: [projectId] })).toBe(3);
+      expect(second.docs.gets).toBe(0);
+
+      otherLocks.release('session-index-projection');
+      expect(await preparing).toMatchObject({ state: 'ready', generation: 2 });
+    } finally {
+      otherLocks.release('session-index-projection');
+    }
+  });
+
+  it('never serves partially written SQLite rows before the first checkpoint is published', async () => {
+    await seedSession('a', { title: 'alpha', createdAt: 1, updatedAt: 2 });
+    await seedSession('b', { title: 'beta', createdAt: 2, updatedAt: 3 });
+    await seedSession('c', { title: 'gamma', createdAt: 3, updatedAt: 4 });
+
+    build();
+    await queryStore.put(SESSION_COLLECTION, 'a', summary('a', { title: 'partial' }));
+    await disposeHost?.();
+    disposeHost = undefined;
+    await drainSessionIndexMirror();
+    await drainQueryStoreDisposals();
+
+    const otherLocks = new SessionLockService(stubBootstrap(homeDir), stubLog());
+    otherLocks.hold('session-index-projection', { required: true });
+    const store = build();
+    try {
+      const preparing = store.prepare();
+      expect(await store.prepare({ deadlineMs: 60 })).toMatchObject({ state: 'preparing' });
+
+      const page = await store.listRecent({ projectIds: [projectId] });
+      expect(page.items.map((s) => s.id)).toEqual(['c', 'b', 'a']);
+      expect(await store.count({ projectIds: [projectId] })).toBe(3);
+
+      otherLocks.release('session-index-projection');
+      expect(await preparing).toMatchObject({ state: 'ready', generation: 1 });
+    } finally {
+      otherLocks.release('session-index-projection');
+    }
+  });
+
   it('the resume-startup sequence pays one scan: point lookup, projection, then warm lists', async () => {
     await seedSession('a', { title: 'a', createdAt: 1, updatedAt: 3 });
     await seedSession('b', { title: 'b', createdAt: 2, updatedAt: 2 });

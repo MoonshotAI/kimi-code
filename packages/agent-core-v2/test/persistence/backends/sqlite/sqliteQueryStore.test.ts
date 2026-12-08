@@ -347,6 +347,27 @@ setTimeout(() => { db.exec('COMMIT'); db.close(); }, 50);
     }
   });
 
+  it('opens an existing database for reads without waiting on another connection write lock', async () => {
+    const first = build();
+    await first.put(SESSION_COLLECTION, 'a', session('a'));
+    await first.close();
+    disposeHost?.();
+    disposeHost = undefined;
+    await drainQueryStoreDisposals();
+
+    const locker = new DatabaseSync(join(homeDir, 'database', SESSION_INDEX_STORE_FILE), { timeout: 0 });
+    locker.exec('BEGIN IMMEDIATE');
+    try {
+      const second = build();
+      const startedAt = performance.now();
+      expect(await second.get(SESSION_COLLECTION, 'a')).toMatchObject({ id: 'a' });
+      expect(performance.now() - startedAt).toBeLessThan(1_000);
+    } finally {
+      locker.exec('ROLLBACK');
+      locker.close();
+    }
+  });
+
   it('quarantines confirmed NOTADB corruption and rebuilds a fresh store', async () => {
     const first = build();
     await first.put(SESSION_COLLECTION, 'a', session('a'));
