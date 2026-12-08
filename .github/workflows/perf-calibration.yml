@@ -1,0 +1,97 @@
+name: Perf calibration (temporary, draft only)
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: perf-calibration-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  calibrate:
+    name: Calibrate (${{ matrix.run }})
+    if: github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { run: release-a, mutation: none, against: release }
+          - { run: release-b, mutation: none, against: release }
+          - { run: release-c, mutation: none, against: release }
+          - { run: same-build, mutation: none, against: self }
+          - { run: slow-start, mutation: slow-start, against: release }
+          - { run: quadratic-request, mutation: quadratic-request, against: release }
+          - { run: quadratic-reopen, mutation: quadratic-reopen, against: release }
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Plant the regression this run should catch
+        if: ${{ matrix.mutation != 'none' }}
+        env:
+          MUTATION: ${{ matrix.mutation }}
+        run: |
+          python3 - <<'EOF'
+          import os
+          mutation = os.environ['MUTATION']
+          if mutation == 'slow-start':
+              path = 'apps/kimi-code/src/main.ts'
+              old = "  void import('./cli/main').then(({ main }) => main());"
+              new = "  void new Promise((resolve) => setTimeout(resolve, 300)).then(() => import('./cli/main')).then(({ main }) => main());"
+          elif mutation == 'quadratic-reopen':
+              path = 'packages/agent-core-v2/src/wire/wireService.ts'
+              old = "    for await (const candidate of source) {\n      rawLine++;\n"
+              new = old + "      const until = performance.now() + rawLine / 22_800;\n      while (performance.now() < until);\n"
+          else:
+              path = 'packages/agent-core-v2/src/agent/loop/projection.ts'
+              old = "  const layout = sliceLayout(history);\n  return flattenBlocks("
+              new = "  const until = performance.now() + history.length ** 2 / 25_000;\n  while (performance.now() < until);\n  const layout = sliceLayout(history);\n  return flattenBlocks("
+          text = open(path).read()
+          assert text.count(old) == 1, f'{mutation}: expected one match in {path}'
+          open(path, 'w').write(text.replace(old, new))
+          EOF
+          git diff
+      - run: pnpm sync:web
+      - run: pnpm --filter @moonshot-ai/kimi-code run build
+      - name: Install the last release of the CLI to compare against
+        id: release
+        run: |
+          if [[ "$AGAINST" == self ]]; then
+            echo "entry=$GITHUB_WORKSPACE/apps/kimi-code/dist/main.mjs" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          version=$(npm view @moonshot-ai/kimi-code dist-tags.latest)
+          npm install --prefix "$RUNNER_TEMP/release" --ignore-scripts --no-audit --no-fund "@moonshot-ai/kimi-code@$version"
+          echo "entry=$RUNNER_TEMP/release/node_modules/@moonshot-ai/kimi-code/dist/main.mjs" >> "$GITHUB_OUTPUT"
+        env:
+          AGAINST: ${{ matrix.against }}
+      - name: Measure
+        continue-on-error: true
+        run: >-
+          pnpm exec vitest run --config tests/scenarios/perf/vitest.config.ts
+          --reporter=default --reporter=./scripts/vitest-nightly-results.mjs
+        env:
+          TESTKIT_CLI_BUILD: dist
+          PERF_RELEASE_ENTRY: ${{ steps.release.outputs.entry }}
+          PERF_STARTUP_ROUNDS: '15'
+          PERF_METRICS_DIR: ${{ runner.temp }}/nightly-metrics
+          NIGHTLY_RESULTS_FILE: ${{ runner.temp }}/e2e-results/perf.json
+          NIGHTLY_RESULTS_SUITE: perf
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: calibration-${{ matrix.run }}
+          path: |
+            ${{ runner.temp }}/nightly-metrics/
+            ${{ runner.temp }}/e2e-results/
+          retention-days: 3
