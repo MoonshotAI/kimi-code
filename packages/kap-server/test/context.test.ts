@@ -133,6 +133,9 @@ describe('context routes on restored sessions and dynamic tools', () => {
         'max_output_size = 8192',
         'capabilities = ["tool_use", "thinking", "dynamically_loaded_tools"]',
         '',
+        '[experimental.cli]',
+        'context_inspector = true',
+        '',
       ].join('\n'),
       'utf-8',
     );
@@ -668,7 +671,7 @@ describe('context routes on restored sessions and dynamic tools', () => {
         profile: { systemPrompt: '# Identity\nYou are Kimi Code.', tools },
         content: { messages: [msgUser1] },
       } as never,
-    });
+    })!;
     const assistantStep1 = {
       role: 'assistant' as const,
       content: [{ type: 'think' as const, think: 'Let me read src/App.vue.' }],
@@ -696,7 +699,7 @@ describe('context routes on restored sessions and dynamic tools', () => {
         profile: { systemPrompt: '# Identity\nYou are Kimi Code.', tools },
         content: { messages: [msgUser1, assistantStep1] },
       } as never,
-    });
+    })!;
     exchangeLog.failAttempt(retryFailId, 'failed', { kind: 'rate_limit', message: '429 Too Many Requests', statusCode: 429 }, 'req_fail_429');
 
     const msgToolResult1 = {
@@ -722,7 +725,7 @@ describe('context routes on restored sessions and dynamic tools', () => {
         profile: { systemPrompt: '# Identity\nYou are Kimi Code.', tools },
         content: { messages: [msgUser1, assistantStep1, msgToolResult1, msgReminder] as never },
       } as never,
-    });
+    })!;
     const assistantStep2 = {
       role: 'assistant' as const,
       content: [{ type: 'text' as const, text: 'src/App.vue renders Hello.' }],
@@ -763,7 +766,7 @@ describe('context routes on restored sessions and dynamic tools', () => {
         profile: { systemPrompt: '# Identity\nYou are Kimi Code.', tools },
         content: { messages: [msgCompacted, msgUser2] as never },
       } as never,
-    });
+    })!;
     exchangeLog.completeAttempt(req3Id, {
       type: 'done',
       message: { role: 'assistant' as const, content: [{ type: 'text' as const, text: 'Done!' }], toolCalls: [] } as never,
@@ -910,7 +913,7 @@ describe('context routes on restored sessions and dynamic tools', () => {
         profile: { systemPrompt: '# Day 1\nYou are Kimi Code.', tools: baseTools },
         content: { messages: [msgUser1, assistant1Recorded, toolResult1] as never },
       } as never,
-    });
+    })!;
     exchangeLog.completeAttempt(req1Id, {
       type: 'done',
       message: assistant2Recorded as never,
@@ -995,7 +998,7 @@ describe('context routes on restored sessions and dynamic tools', () => {
         profile: { systemPrompt: 'You are Kimi Code.', tools: [] },
         content: { messages: [msgUser] },
       } as never,
-    });
+    })!;
     exchangeLog.completeAttempt(reqId, {
       type: 'done',
       message: msgReply as never,
@@ -1063,7 +1066,7 @@ describe('context routes on restored sessions and dynamic tools', () => {
         profile: { systemPrompt: 'You are Kimi Code.', tools: [] },
         content: { messages: [msgUser1] },
       } as never,
-    });
+    })!;
     exchangeLog.completeAttempt(req1, {
       type: 'done',
       message: msgOldReply as never,
@@ -1112,7 +1115,7 @@ describe('context routes on restored sessions and dynamic tools', () => {
         profile: { systemPrompt: 'You are Kimi Code.', tools: [] },
         content: { messages: [msgSummary, msgCall, msgToolSplit, msgTool2] },
       } as never,
-    });
+    })!;
     exchangeLog.completeAttempt(req2, {
       type: 'done',
       message: msgReply2 as never,
@@ -1136,7 +1139,7 @@ describe('context routes on restored sessions and dynamic tools', () => {
         profile: { systemPrompt: 'You are Kimi Code.', tools: [] },
         content: { messages: [msgSummary, msgCall, msgToolSplit, msgTool2, msgReply2, msgUser3] },
       } as never,
-    });
+    })!;
     exchangeLog.completeAttempt(req3, {
       type: 'done',
       message: msgReply3 as never,
@@ -1223,7 +1226,7 @@ describe('context routes on restored sessions and dynamic tools', () => {
           profile: { systemPrompt: 'You are Kimi Code.', tools: [] },
           content: { messages },
         } as never,
-      });
+      })!;
       exchangeLog.completeAttempt(id, {
         type: 'done',
         message: response as never,

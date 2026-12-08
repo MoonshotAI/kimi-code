@@ -1,11 +1,13 @@
 import { Service } from '#/_base/di/service';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { IEventBus } from '#/app/event/eventBus';
+import { IFlagService } from '#/app/flag/flag';
 import { LifecycleScope } from '#/app/scopes';
 import { ContextClear } from '#/agent/contextMemory/contextEvents';
 import { IAgentConversationUndoParticipantRegistry } from '#/agent/contextMemory/conversationUndoParticipants';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
+import { CONTEXT_INSPECTOR_FLAG_ID } from '#/features/tokenCounting/flag';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { ISessionLockService } from '#/persistence/interface/sessionLock';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
@@ -173,6 +175,7 @@ export class AgentLlmExchangeLogService extends Service implements IAgentLlmExch
   private completedExchanges: LlmExchangeRecord[] = [];
   private readonly inFlight = new Map<string, LlmExchangeRecord>();
   private nextSeq = 1;
+  private hasEntries = false;
 
   constructor(
     @IAgentScopeContext scopeContext: IAgentScopeContext,
@@ -183,6 +186,7 @@ export class AgentLlmExchangeLogService extends Service implements IAgentLlmExch
     @IEventBus eventBus: IEventBus,
     @IAgentConversationUndoParticipantRegistry undoRegistry: IAgentConversationUndoParticipantRegistry,
     @IWireService private readonly wire: IWireService,
+    @IFlagService private readonly flags: IFlagService,
   ) {
     super();
     this.storageScope = scopeContext.scope();
@@ -203,6 +207,7 @@ export class AgentLlmExchangeLogService extends Service implements IAgentLlmExch
         id: 'llmExchangeLog',
         reconcileAfterUndo: async () => {
           await this.ensureHydrated();
+          if (!this.hasEntries) return;
           const maxTurnId = highestSurvivingTurnId(this.wire);
           this.applyUndoFilter(maxTurnId);
           this.appendEntry({ type: 'undo', maxTurnId, time: Date.now() });
@@ -236,6 +241,7 @@ export class AgentLlmExchangeLogService extends Service implements IAgentLlmExch
         { onTruncate: () => {} },
       )) {
         if (!isRecordObject(raw) || typeof raw['type'] !== 'string') continue;
+        this.hasEntries = true;
         if (raw.type === 'chunk' && typeof raw.hash === 'string') {
           diskChunks.set(raw.hash, raw.value);
           this.persistedHashes.add(raw.hash);
@@ -331,7 +337,20 @@ export class AgentLlmExchangeLogService extends Service implements IAgentLlmExch
   private handleClear(): void {
     this.completedExchanges = [];
     this.inFlight.clear();
-    this.appendEntry({ type: 'clear', time: Date.now() });
+    const entry: ClearLogEntry = { type: 'clear', time: Date.now() };
+    if (this.recording()) {
+      this.appendEntry(entry);
+      return;
+    }
+    void this.ensureHydrated().then(() => {
+      if (!this.hasEntries) return;
+      this.completedExchanges = [];
+      this.appendEntry(entry);
+    });
+  }
+
+  private recording(): boolean {
+    return this.flags.enabled(CONTEXT_INSPECTOR_FLAG_ID);
   }
 
   private applyUndoFilter(maxTurnId: number | null): void {
@@ -345,6 +364,7 @@ export class AgentLlmExchangeLogService extends Service implements IAgentLlmExch
   private appendEntry(entry: PersistedExchangeLogEntry): void {
     try {
       this.appendLog.append(this.storageScope, AGENT_LLM_EXCHANGES_RECORD_KEY, entry);
+      this.hasEntries = true;
     } catch {
       return;
     }
@@ -364,7 +384,8 @@ export class AgentLlmExchangeLogService extends Service implements IAgentLlmExch
     return this.persistChunk(hash, value);
   }
 
-  beginAttempt(input: LlmExchangeCaptureInput): string {
+  beginAttempt(input: LlmExchangeCaptureInput): string | undefined {
+    if (!this.recording()) return undefined;
     void this.ensureHydrated();
     const sources = this.toolSourceMap();
     const kind = classifyExchangeKind(input.source);

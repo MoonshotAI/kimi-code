@@ -125,7 +125,7 @@ export interface LlmExchangeNextPreview {
 export interface IAgentLlmExchangeLogService {
   readonly _serviceBrand: undefined;
 
-  beginAttempt(input: LlmExchangeCaptureInput): string;
+  beginAttempt(input: LlmExchangeCaptureInput): string | undefined;
   recordResponseHeaders?(
     exchangeId: string,
     headers: Readonly<Record<string, string>>,
