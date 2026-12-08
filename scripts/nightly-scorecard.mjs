@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
+import { featureCoverage, featureCoverageMarkdown } from './e2e-feature-coverage.mjs';
 import { crossNight, EARLIER_NIGHTS, nightIndex, resultPart } from './nightly-history.mjs';
 
 export const METRICS_SCHEMA = 1;
@@ -164,8 +165,10 @@ function headline({ nights, green, streak, cases, unstable, problems }) {
   return `记分卡：${parts.join('；')}`;
 }
 
-export function scorecard({ record, history, metricDocuments = [], problems = [] }) {
+export function scorecard({ record, history, metricDocuments = [], problems: readProblems = [], featureMap }) {
   const nights = [record, ...history.slice(0, EARLIER_NIGHTS)];
+  const problems = [...readProblems, ...(featureMap?.problems ?? []).map(problem => `功能地图：${problem}`)];
+  const coverage = featureMap === undefined ? undefined : featureCoverage({ map: featureMap, nights: nights.map(night => (night.missing === true ? night : { ...night, results: caseResults(night.results, 'e2e') })) });
   const known = nights.filter(night => night.missing !== true);
   const green = known.filter(greenNight).length;
   const streak = redStreak(nights);
@@ -197,6 +200,7 @@ export function scorecard({ record, history, metricDocuments = [], problems = []
     ...MARK_KINDS.map(kind => metric('nightly.failures', marks.filter(mark => mark.kind === kind).length, 'failures', 'count', { mark: kind })),
     ...unitMetrics(record),
     ...caseMetrics(record),
+    ...(coverage?.metrics ?? []),
     ...metricDocuments.flatMap(document => document.metrics.map(item => ({ ...item, labels: { platform: document.platform, ...item.labels, source: document.source } }))),
   ];
   return {
@@ -209,9 +213,11 @@ export function scorecard({ record, history, metricDocuments = [], problems = []
     headline: headline({ nights: known.length, green, streak, cases, unstable: window.unstable, problems: problems.length }),
     problems,
     metrics,
+    ...(coverage === undefined ? {} : { featureCoverage: coverage }),
   };
 }
 
+const COVERAGE_METRICS = new Set(['features.count', 'features.tested_rate', 'features.e2e_rate', 'e2e.journeys.cells', 'e2e.journeys.coverage']);
 const NIGHT_STATES = { true: '绿', false: '红', null: '没有记录' };
 
 function value(entry) {
@@ -229,7 +235,7 @@ function labelText(labels) {
 export function scorecardMarkdown(card) {
   const headlineNames = new Set(['nightly.jobs.ran', 'nightly.jobs.failed', 'nightly.green', 'nightly.green_nights', 'nightly.green_rate', 'nightly.red_streak', 'e2e.cases.ran', 'e2e.cases.failed', 'e2e.cases.pass_rate', 'e2e.repeat.cases.ran', 'e2e.repeat.cases.failed', 'e2e.cases.unstable', 'e2e.cases.unstable_rate', 'nightly.failures', 'unit.files.ran', 'unit.tests.ran', 'unit.tests.failed']);
   const own = card.metrics.filter(entry => headlineNames.has(entry.name));
-  const others = card.metrics.filter(entry => !headlineNames.has(entry.name));
+  const others = card.metrics.filter(entry => !headlineNames.has(entry.name) && !COVERAGE_METRICS.has(entry.name));
   const counts = new Map();
   for (const entry of others) counts.set(`${entry.labels.source ?? 'e2e'} · ${entry.name}`, (counts.get(`${entry.labels.source ?? 'e2e'} · ${entry.name}`) ?? 0) + 1);
   const lines = [
@@ -247,5 +253,5 @@ export function scorecardMarkdown(card) {
     lines.push('', '其他专题和作业交来的指标（完整的在 artifact `nightly-scorecard` 的 `scorecard.json` 里）：', '', ...[...counts].map(([name, count]) => `- ${name}：${count} 条`));
   }
   if (card.problems.length > 0) lines.push('', '没读全的数据：', '', ...card.problems.map(problem => `- ${problem}`));
-  return `${lines.join('\n')}\n`;
+  return `${lines.join('\n')}\n${card.featureCoverage === undefined ? '' : `\n${featureCoverageMarkdown(card.featureCoverage)}`}`;
 }
