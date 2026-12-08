@@ -184,6 +184,19 @@ await test('does not read a unit test as passed on a night its file ran no test,
   assert.equal(mark.streak, 2);
 });
 
+await test('reads a performance test as passed on a night whose performance results list its file, and keeps it apart from the unit tests', () => {
+  const vitest = (suite, failures, counts) => ({ schema: 2, suite, platform: 'linux', shard: null, status: failures.length === 0 ? 'passed' : 'failed', errors: [], failures, files: [{ project: 'scenarios-perf', file: 'long-session.perf.ts', ...counts }] });
+  const failing = { project: 'scenarios-perf', file: 'long-session.perf.ts', title: 'long-session.perf.ts > long session performance > reopens quickly', status: 'failed', note: 'AssertionError: boom' };
+  const tonight = vitest('perf', [failing], { passed: 1, failed: 1, skipped: 0 });
+  const earlier = [
+    night(3, '2026-12-07T20:07:00Z', [vitest('unit', [], { passed: 2, failed: 0, skipped: 0 })]),
+    night(2, '2026-12-06T20:07:00Z', [vitest('perf', [], { passed: 2, failed: 0, skipped: 0 })]),
+  ].map(nightIndex);
+  assert.equal(statusOn(earlier[0], tonight, failing), 'absent');
+  assert.equal(statusOn(earlier[1], tonight, failing), 'passed');
+  assert.deepEqual(crossNight(earlier, tonight, failing), { kind: 'new', streak: 1, failedNights: 1, ranNights: 2 });
+});
+
 await test('gives no mark to results that never record passes, such as the engine random sequences, whose seeds change every night', () => {
   const random = { platform: 'linux', shard: null, status: 'failed', errors: [], failures: [{ project: '引擎随机序列 · kimi', title: '种子 7，路径 x', status: 'failed', note: 'boom' }] };
   assert.equal(crossNight([], random, random.failures[0]), undefined);

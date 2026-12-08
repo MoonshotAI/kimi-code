@@ -827,3 +827,30 @@ await test('writes tonight\'s record and scorecard before deciding whether to po
     rmSync(resultsDir, { recursive: true, force: true });
   }
 });
+
+await test('lists the performance job and the limits it crossed in a part of their own, with the commits since it last passed', () => {
+  const perf = {
+    schema: 2,
+    suite: 'perf',
+    platform: 'linux',
+    shard: null,
+    status: 'failed',
+    errors: [],
+    failures: [{ project: 'scenarios-perf', file: 'startup.perf.ts', title: 'startup.perf.ts > startup against the last release > starts web', status: 'failed', note: 'AssertionError: web took 1.4 times as long as 2.9.1' }],
+    files: [{ project: 'scenarios-perf', file: 'startup.perf.ts', passed: 3, failed: 1, skipped: 0 }],
+  };
+  const jobs = [job('Web (optional, 1/4)', 'success'), job('Performance (optional)', 'failure', [['Compare startup with the release and measure a long session', 'failure']]), notifyJob];
+  const candidates = { groups: [{ jobs: ['Performance (optional)'], base: undefined }] };
+  const all = texts(failureCard({ run, jobs, results: [perf], candidates }));
+  assert.deepEqual(all.slice(2, 11), [
+    '**【E2E】**1 个作业全部通过',
+    'hr',
+    '**【性能（和上一个发布版比、长会话）】**',
+    '**没通过的作业（1 个）**',
+    '· Performance (optional)：失败，在「Compare startup with the release and measure a long session」这一步',
+    '**没通过的用例（1 条）**',
+    ['Linux · scenarios-perf', '· [没有复跑] startup.perf.ts > startup against the last release > starts web：AssertionError: web took 1.4 times as long as 2.9.1'].join('\n'),
+    '**上次通过以来的提交**',
+    'Performance (optional)：最近 14 次每晚运行和上次全绿的合并后运行里都没有通过的记录，列不出候选提交',
+  ]);
+});

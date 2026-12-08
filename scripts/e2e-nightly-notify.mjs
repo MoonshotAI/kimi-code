@@ -7,7 +7,7 @@ import { parseArgs } from 'node:util';
 import { loadFeatureMap } from './e2e-feature-coverage.mjs';
 import { commitsBetween, recentRuns } from './main-history.mjs';
 import { crossNight, downloadHistory, EARLIER_NIGHTS, ghDownload, markText, MOST_NIGHTS, nightIndex, nightRecord, resultPart } from './nightly-history.mjs';
-import { readMetricDocuments, REPEAT_JOB, scorecard, scorecardMarkdown } from './nightly-scorecard.mjs';
+import { PERF_JOB, readMetricDocuments, REPEAT_JOB, scorecard, scorecardMarkdown } from './nightly-scorecard.mjs';
 
 const MOST_CASES = 15;
 const MOST_COMMITS = 20;
@@ -35,6 +35,7 @@ const PARTS = [
   { key: 'repeat', title: '每条用例重复跑三遍（找竞态，每晚轮到七分之一的场景文件）', fullResults: '运行页的摘要里', candidates: false },
   { key: 'unit', title: '单元测试', fullResults: '各片作业的日志里', candidates: true },
   { key: 'artifacts', title: '发布产物', fullResults: '各作业的日志里', candidates: true },
+  { key: 'perf', title: '性能（和上一个发布版比、长会话）', fullResults: '作业的日志里', candidates: true },
 ];
 const MARK_ORDER = ['new', 'persistent', 'flaky', 'gap', 'unknown'];
 const MARK_NAMES = { new: '新出现', persistent: '连红', flaky: '偶发', gap: '中间缺记录', unknown: '之前几晚没有记录' };
@@ -238,6 +239,7 @@ function triageRequest(user, url) {
 function partOf(name) {
   if ([...UNIT_JOBS, COVERAGE_JOB].some(job => name.startsWith(`${job} / `))) return 'unit';
   if (name.startsWith(`${ARTIFACT_JOB} (`)) return 'artifacts';
+  if (name.startsWith(PERF_JOB)) return 'perf';
   return name.startsWith(REPEAT_JOB) ? 'repeat' : 'e2e';
 }
 
