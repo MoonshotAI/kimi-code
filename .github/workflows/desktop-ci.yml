@@ -104,7 +104,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mutant: [baseline, default-path-class, host-path-class, watch-long-path, watch-kimi-dir-case, watch-same-path-case]
+        mutant: [baseline, cron-sigusr1, host-is-windows, rg-binary-name, rg-path-separator]
     steps:
       - uses: actions/checkout@v6
 

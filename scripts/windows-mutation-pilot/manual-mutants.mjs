@@ -1,30 +1,25 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 
 const MUTANTS = {
-  'default-path-class': {
-    file: 'packages/agent-core-v2/src/tool/path-access.ts',
-    from: "const DEFAULT_PATH_CLASS: PathClass = process.platform === 'win32' ? 'win32' : 'posix';",
-    to: "const DEFAULT_PATH_CLASS: PathClass = 'posix';",
+  'cron-sigusr1': {
+    file: 'packages/agent-core-v2/src/features/cron/cronService.ts',
+    from: "if (process.platform !== 'win32' && config.manualTick) {",
+    to: 'if (config.manualTick) {',
   },
-  'host-path-class': {
-    file: 'packages/agent-core-v2/src/app/project/projectWorkDir.ts',
-    from: "const HOST_PATH_CLASS: PathClass = process.platform === 'win32' ? 'win32' : 'posix';",
-    to: "const HOST_PATH_CLASS: PathClass = 'posix';",
+  'host-is-windows': {
+    file: 'packages/agent-core-v2/src/os/backends/node-local/hostProcessService.ts',
+    from: "const isWindows: boolean = process.platform === 'win32';",
+    to: 'const isWindows: boolean = false;',
   },
-  'watch-long-path': {
-    file: 'packages/agent-core-v2/src/human/utils/watch.ts',
-    from: "process.platform === 'win32' && /~\\d/.test(path) ? resolveLongPath(path) : path,",
-    to: 'path,',
+  'rg-binary-name': {
+    file: 'packages/agent-core-v2/src/os/backends/node-local/tools/rgLocator.ts',
+    from: "return process.platform === 'win32' ? 'rg.exe' : 'rg';",
+    to: "return 'rg';",
   },
-  'watch-kimi-dir-case': {
-    file: 'packages/agent-core-v2/src/human/utils/watch.ts',
-    from: "return process.platform === 'win32' ? name.toLowerCase() === '.kimi-code' : name === '.kimi-code';",
-    to: "return name === '.kimi-code';",
-  },
-  'watch-same-path-case': {
-    file: 'packages/agent-core-v2/src/human/utils/watch.ts',
-    from: "return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;",
-    to: 'return a === b;',
+  'rg-path-separator': {
+    file: 'packages/agent-core-v2/src/os/backends/node-local/tools/rgLocator.ts',
+    from: "const sep = process.platform === 'win32' ? ';' : ':';",
+    to: "const sep = ':';",
   },
 };
 
