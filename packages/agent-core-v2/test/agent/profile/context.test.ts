@@ -309,7 +309,7 @@ describe('loadAgentsMdDetailed discovered paths', () => {
 });
 
 describe('prepareSystemPromptContext working directory listing', () => {
-  it('orders entries by code point so the listing does not depend on the host locale', async () => {
+  it('orders entries by UTF-16 code unit so the listing does not depend on the host locale', async () => {
     await writeFile(join(workDir, 'alpha.txt'), 'a', 'utf-8');
     await writeFile(join(workDir, 'Zeta.txt'), 'z', 'utf-8');
     await writeFile(join(workDir, 'éclair.txt'), 'e', 'utf-8');

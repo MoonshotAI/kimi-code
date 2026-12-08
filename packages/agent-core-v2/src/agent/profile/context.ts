@@ -388,12 +388,12 @@ async function collectEntries(
   }
   all.sort((a, b) => {
     if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
-    return compareCodePoints(a.name, b.name);
+    return compareCodeUnits(a.name, b.name);
   });
   return { entries: all.slice(0, maxWidth), total: all.length, readable: true };
 }
 
-function compareCodePoints(a: string, b: string): number {
+function compareCodeUnits(a: string, b: string): number {
   if (a === b) return 0;
   return a < b ? -1 : 1;
 }
