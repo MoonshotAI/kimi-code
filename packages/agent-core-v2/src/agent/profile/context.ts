@@ -388,9 +388,14 @@ async function collectEntries(
   }
   all.sort((a, b) => {
     if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
-    return a.name.localeCompare(b.name);
+    return compareCodePoints(a.name, b.name);
   });
   return { entries: all.slice(0, maxWidth), total: all.length, readable: true };
+}
+
+function compareCodePoints(a: string, b: string): number {
+  if (a === b) return 0;
+  return a < b ? -1 : 1;
 }
 
 function shouldCollapseDirectory(entry: Entry, options: ListDirectoryOptions): boolean {

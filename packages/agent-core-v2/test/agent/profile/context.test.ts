@@ -307,3 +307,15 @@ describe('loadAgentsMdDetailed discovered paths', () => {
     expect(result.agentsMdPaths).toEqual([normalize(join(workDir, 'AGENTS.md'))]);
   });
 });
+
+describe('prepareSystemPromptContext working directory listing', () => {
+  it('orders entries by code point so the listing does not depend on the host locale', async () => {
+    await writeFile(join(workDir, 'alpha.txt'), 'a', 'utf-8');
+    await writeFile(join(workDir, 'Zeta.txt'), 'z', 'utf-8');
+    await writeFile(join(workDir, 'éclair.txt'), 'e', 'utf-8');
+
+    const result = await prepareSystemPromptContext({ fs, homeDir }, workDir);
+
+    expect(result.cwdListing).toBe(['├── Zeta.txt', '├── alpha.txt', '└── éclair.txt'].join('\n'));
+  });
+});
