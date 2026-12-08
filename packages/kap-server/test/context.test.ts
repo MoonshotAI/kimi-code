@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -17,10 +17,11 @@ import {
   type ScopeSeed,
 } from '@moonshot-ai/agent-core-v2';
 import { historyEntryFromContext } from '@moonshot-ai/agent-core-v2/agent/loop/history';
-import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 import { fakeModelCatalog } from './helpers/fakeModelCatalog';
-import { estimateTokens } from '@moonshot-ai/agent-core-v2/session/tokenCounting/tokens';
+import { estimateTokens } from '@moonshot-ai/agent-core-v2/features/tokenCounting/session/tokens';
 import type { ToolCall } from '@moonshot-ai/core/llm/message';
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { ErrorCode } from '../src/protocol/error-codes';
@@ -149,7 +150,7 @@ describe('context routes on restored sessions and dynamic tools', () => {
       server = undefined;
     }
     if (home !== undefined) {
-      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      await removeDirectory(home);
       home = undefined;
     }
   });

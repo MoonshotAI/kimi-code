@@ -1,16 +1,17 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { contractDigest, expectContractGolden } from '@moonshot-ai/testkit/contract';
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { HOST_API_LEVEL, startServer, type RunningServer } from '../src';
 import { authHeaders } from './helpers/auth';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 
-const HOST_CONTRACT = { apiLevel: 1, digest: '25334c48d09357464669946f65e32676de9cf0153b536098d3629aea05270e95' };
+const HOST_CONTRACT = { apiLevel: 1, digest: '7178afaed66bf6108ad300963c8825b10c0c5d06e170a0eb6b0005fe4c8fe129' };
 
 const DEBUG_ROUTES = [
   'GET /api/v1/debug/channels',
@@ -64,11 +65,10 @@ describe('KAP API surface', () => {
   });
 
   afterAll(async () => {
-    vi.unstubAllEnvs();
     try {
       await server?.close();
     } finally {
-      if (home !== undefined) await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      if (home !== undefined) await removeDirectory(home);
     }
   });
 

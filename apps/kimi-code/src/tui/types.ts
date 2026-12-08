@@ -275,7 +275,7 @@ export interface InlineSkillActivation {
   readonly occurrences?: readonly { commandName: string; start: number }[];
 }
 
-export type ModelSwitchPersistence = 'session' | 'model' | 'model-and-effort';
+export type ModelSwitchPersistence = 'session' | 'model';
 
 interface QueuedEntryBase {
   readonly text: string;

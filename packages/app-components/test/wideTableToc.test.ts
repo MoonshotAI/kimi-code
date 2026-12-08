@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createApp, defineComponent, effectScope, h, nextTick, ref, type App } from 'vue';
+import { createApp, defineComponent, effectScope, h, nextTick, ref, type App, type EffectScope } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { TABLE_WIDE_CLASS } from '@moonshot-ai/app-markdown/lib/tableWide';
@@ -34,16 +34,25 @@ describe('isWideTableLayoutActive', () => {
 });
 
 describe('useWideTableToc', () => {
+  const scopes: EffectScope[] = [];
+
+  function useWideTableTocInScope() {
+    const scope = effectScope();
+    scopes.push(scope);
+    return scope.run(() => useWideTableToc())!;
+  }
+
   beforeEach(() => {
     vi.useFakeTimers();
   });
 
   afterEach(() => {
+    for (const scope of scopes.splice(0)) scope.stop();
     vi.useRealTimers();
   });
 
   it('hides the contents strip as soon as a table is expanded', () => {
-    const { tocHidden, syncWideTable } = useWideTableToc();
+    const { tocHidden, syncWideTable } = useWideTableTocInScope();
     expect(tocHidden.value).toBe(false);
 
     syncWideTable(pane(1));
@@ -51,7 +60,7 @@ describe('useWideTableToc', () => {
   });
 
   it('brings it back only once the collapsed table has finished narrowing', () => {
-    const { tocHidden, syncWideTable } = useWideTableToc();
+    const { tocHidden, syncWideTable } = useWideTableTocInScope();
     syncWideTable(pane(1));
 
     syncWideTable(pane(0, 1));
@@ -63,7 +72,7 @@ describe('useWideTableToc', () => {
   });
 
   it('keeps it hidden while any one of several tables is still expanded', () => {
-    const { tocHidden, syncWideTable } = useWideTableToc();
+    const { tocHidden, syncWideTable } = useWideTableTocInScope();
     syncWideTable(pane(2));
 
     syncWideTable(pane(1, 1));
@@ -76,7 +85,7 @@ describe('useWideTableToc', () => {
   });
 
   it('abandons a pending restore when a table is expanded again', () => {
-    const { tocHidden, syncWideTable } = useWideTableToc();
+    const { tocHidden, syncWideTable } = useWideTableTocInScope();
     syncWideTable(pane(1));
     syncWideTable(pane(0, 1));
 
@@ -87,7 +96,7 @@ describe('useWideTableToc', () => {
   });
 
   it('does not restart the wait on unrelated updates while collapsing', () => {
-    const { tocHidden, syncWideTable } = useWideTableToc();
+    const { tocHidden, syncWideTable } = useWideTableTocInScope();
     syncWideTable(pane(1));
     syncWideTable(pane(0, 1));
 
@@ -98,7 +107,7 @@ describe('useWideTableToc', () => {
   });
 
   it('stays quiet when nothing was ever expanded', () => {
-    const { tocHidden, syncWideTable } = useWideTableToc();
+    const { tocHidden, syncWideTable } = useWideTableTocInScope();
     syncWideTable(pane(0, 3));
     syncWideTable(null);
     vi.advanceTimersByTime(TRANSITION_MS);
@@ -159,7 +168,6 @@ describe('ConversationToc while a table is expanded', () => {
     app?.unmount();
     app = null;
     container.remove();
-    vi.unstubAllGlobals();
   });
 
   it('steps aside without animating, the same way it does when it lacks room', async () => {

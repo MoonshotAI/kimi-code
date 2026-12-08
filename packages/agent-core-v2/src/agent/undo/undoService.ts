@@ -8,7 +8,8 @@ import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
 import { IAgentConversationUndoParticipantRegistry } from '#/agent/contextMemory/conversationUndoParticipants';
 import { formatUndoUnavailableMessage } from '#/agent/contextMemory/contextOps';
-import { cutTurnUndo, isUndoAnchorOrigin, isValidUndoCount, type TurnUndoCutResult } from '#/agent/undo/turnUndo';
+import { isUndoAnchorOrigin, isValidUndoCount } from '#/agent/undo/undoAnchor';
+import { cutTurnUndo, type TurnUndoCutResult } from '#/agent/undo/turnUndo';
 import { activeChain, parseTree } from '#/wire/tree/tree';
 import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
 import { isUserPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
@@ -25,7 +26,7 @@ import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 import { SessionMetaUpdated } from '#/session/sessionMetadata/sessionMetaEvents';
-import { ISessionTokenCountingService } from '#/session/tokenCounting/sessionTokenCounting';
+import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { ForkLineError, IWireService } from '#/wire/wire';
 
@@ -100,7 +101,7 @@ export class AgentConversationUndoService
   private async undoNow(turns: number): Promise<number> {
     let quiescence: IDisposable | undefined;
     try {
-      quiescence = this.loop.tryAcquireQuiescence();
+      quiescence = this.loop.tryAcquireHold('quiescence');
       if (quiescence === undefined) {
         throw this.busyError('loop');
       }
@@ -113,7 +114,6 @@ export class AgentConversationUndoService
         );
       }
       this.runGate.begin();
-      await this.wire.drainPersisted();
       const fromTurnId = this.assertUndoAvailable(turns);
       try {
         await this.wire.switchBranch({ turns, fromTurnId });

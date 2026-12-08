@@ -34,6 +34,10 @@
       "types": "./src/index.ts",
       "default": "./src/index.ts"
     },
+    "./lite": {
+      "types": "./src/lite.ts",
+      "default": "./src/lite.ts"
+    },
     "./exec-server": {
       "types": "./src/exec-server.ts",
       "default": "./src/exec-server.ts"

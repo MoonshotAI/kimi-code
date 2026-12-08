@@ -2,7 +2,7 @@ import { registerEvent2Class } from '#/app/event/event2';
 import type { IEventBus } from '#/app/event/eventBus';
 import type { IDisposable } from '#/_base/di/lifecycle';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
-import type { AgentLLMRequestSource } from '#/agent/usage/usage';
+import type { AgentLLMRequestSource } from '#/features/usage/agent/usage';
 import { onCoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { TurnEnded, TurnPrompt } from '#/agent/loop/turnOps';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
@@ -158,6 +158,7 @@ interface AttributionState {
 export class RequestMetadataTracker implements IDisposable {
   private state: AttributionState = {};
   private readonly subscription: IDisposable;
+  private readonly attachment: IDisposable | undefined;
   readonly ready: Promise<unknown>;
 
   constructor(
@@ -228,17 +229,12 @@ export class RequestMetadataTracker implements IDisposable {
         return state;
       },
     };
-    if (dispatcher.restorePhase === 'new') {
-      dispatcher.attach(participant);
-      this.ready = Promise.resolve();
-    } else if (dispatcher.restorePhase !== 'failed') {
-      this.ready = dispatcher.attachLate(participant).catch(() => {});
-    } else {
-      this.ready = Promise.resolve();
-    }
+    this.attachment = dispatcher.restorePhase === 'failed' ? undefined : dispatcher.attach(participant);
+    this.ready = Promise.resolve();
   }
 
   dispose(): void {
+    this.attachment?.dispose();
     this.subscription.dispose();
   }
 

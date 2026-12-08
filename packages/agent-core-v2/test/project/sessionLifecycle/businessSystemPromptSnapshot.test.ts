@@ -1,20 +1,27 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'pathe';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
+
 import '#/index';
 import type { Scope, ScopeSeed } from '#/_base/di/scope';
 import { logSeed } from '#/_base/log/logConfig';
+import { drainLogCloses } from '#/_base/log/logService';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { bootstrap } from '#/app/bootstrap/bootstrap';
+import { drainSessionIndexMirror } from '#/app/sessionIndex/sessionIndexMirrorService';
 import { IBusinessSystemPromptService } from '#/app/businessSystemPrompt/businessSystemPrompt';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
+import { drainAppendLogRetirements } from '#/persistence/backends/node-fs/appendLogStore';
+import { drainQueryStoreDisposals } from '#/persistence/backends/sqlite/sqliteQueryStore';
 import { ORGANIZATION_INSTRUCTIONS_HINT } from '#/app/agentProfileCatalog/organizationInstructions';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { ensureMainAgent } from '#/session/agentLifecycle/mainAgent';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionMetadata, type SessionMeta } from '#/session/sessionMetadata/sessionMetadata';
+import { drainSessionMetadataWrites } from '#/session/sessionMetadata/sessionMetadataService';
 
 import { stubClientIdentity } from '../../app/bootstrap/stubs';
 
@@ -49,11 +56,22 @@ describe('business system prompt session snapshot lifecycle', () => {
   });
 
   afterEach(async () => {
-    app?.dispose();
-    app = undefined;
-    await rm(homeDir, { recursive: true, force: true });
-    await rm(workDir, { recursive: true, force: true });
+    await disposeApp();
+    await removeDirectory(homeDir);
+    await removeDirectory(workDir);
   });
+
+  async function disposeApp(): Promise<void> {
+    if (app === undefined) return;
+    app.dispose();
+    await app.instantiation.disposeAsync();
+    app = undefined;
+    await drainAppendLogRetirements();
+    await drainSessionIndexMirror();
+    await drainQueryStoreDisposals();
+    await drainSessionMetadataWrites();
+    await drainLogCloses();
+  }
 
   function startApp(captureForNewSession: () => Promise<string | undefined>) {
     const businessSystemPrompt: IBusinessSystemPromptService = {
@@ -120,6 +138,23 @@ describe('business system prompt session snapshot lifecycle', () => {
     expect(businessSystemPrompt.captureForNewSession).toHaveBeenCalledTimes(2);
   });
 
+  it('rebuilds a byte-identical system prompt for an open session after the business workspace changes', async () => {
+    let current: string | undefined = 'ORG_V1_RULE';
+    const { sessions, businessSystemPrompt } = startApp(async () => current);
+    const open = await sessions.create({ workDir, sessionId: 'session-open' });
+    const main = await ensureMainAgent(open, { binding: MODEL_BINDING });
+    const loop = open.accessor.get(IAgentLifecycleService).handleOf(main.agentId)!.accessor.get(IAgentLoopService);
+    const before = loop.getSystemPrompt();
+    expect(before).toContain('ORG_V1_RULE');
+
+    current = 'ORG_V2_RULE';
+    await sessions.create({ workDir, sessionId: 'session-after-switch' });
+    expect(businessSystemPrompt.captureForNewSession).toHaveBeenCalledTimes(2);
+    await loop.bindProfile(MODEL_BINDING);
+
+    expect(loop.getSystemPrompt()).toBe(before);
+  });
+
   it('copies the full session snapshot on fork without recapturing', async () => {
     const { sessions, businessSystemPrompt } = startApp(async () => 'ORG_V1_RULE');
     await sessions.create({
@@ -172,7 +207,7 @@ describe('business system prompt session snapshot lifecycle', () => {
 
     await firstRun.sessions.close('session-current');
     await firstRun.sessions.close('session-legacy');
-    app?.dispose();
+    await disposeApp();
 
     const secondRun = startApp(async () => 'ORG_V2_RULE');
     const resumedCurrent = await secondRun.sessions.resume('session-current');

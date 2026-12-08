@@ -10,6 +10,7 @@ import {
   IAgentEnvironmentService,
   IAgentLoopService,
   IProjectTrust,
+  ISessionIndex,
   ISessionManager,
   IWorktreeService,
   closeSessionById,
@@ -113,7 +114,7 @@ describe('server-v2 session worktrees', () => {
         kind: 'create',
         state: 'done',
         ref: 'main',
-        command: `git worktree add --no-track -b ${worktree.branch} ${worktree.path} refs/heads/main`,
+        command: `git worktree add --no-track -b ${worktree.branch} '${worktree.path}' refs/heads/main`,
       },
     ]);
     expect(ready.cwd).toBe(slashPathOf(worktree.path!));
@@ -134,7 +135,7 @@ describe('server-v2 session worktrees', () => {
 
     const listed = await get<{ items: Session[] }>(`/sessions?workspace_id=${workspaceId}`);
     expect(listed.data.items.find((item) => item.id === created.id)?.worktree?.path).toBe(worktree.path);
-    expect((await worktreeService.list(root)).worktrees.find((entry) => entry.path === worktree.path)).toMatchObject({
+    expect((await worktreeService.list(root)).worktrees.find((entry) => entry.path === slashPathOf(worktree.path!))).toMatchObject({
       branch: worktree.branch,
       managed: true,
       missing: false,
@@ -522,7 +523,7 @@ describe('server-v2 session worktrees', () => {
     const { sessionId, during } = await duringWorktreeSwitch(
       async () => (await createWorktreeSession(workspaceId)).id,
       (id) => post<{ held?: boolean }>(`/sessions/${id}/skills/held-skill:activate`, {
-        path: join(skillDir, 'SKILL.md'),
+        path: slashPathOf(join(skillDir, 'SKILL.md')),
       }),
     );
     expect(await during).toMatchObject({ code: 0, data: { held: true } });
@@ -547,7 +548,7 @@ describe('server-v2 session worktrees', () => {
     gitOutput(root, 'add', '.');
     gitOutput(root, 'commit', '-q', '-m', 'add a repository skill');
     const ready = await settledWorktree(workspaceId);
-    const path = join(skillDir, 'SKILL.md');
+    const path = slashPathOf(join(skillDir, 'SKILL.md'));
 
     const activated = await post(`/sessions/${ready.id}/skills/late-skill:activate`, { path });
     const prompted = await post(`/sessions/${ready.id}/prompts`, {
@@ -601,6 +602,42 @@ describe('server-v2 session worktrees', () => {
     });
   });
 
+  it('widens visibility with the original caller client kind when a held prompt is released', async () => {
+    const { root, workspaceId } = await project('held-visibility');
+    hangingRemote.addTo(root);
+    const base = `http://127.0.0.1:${fixture.server.port}`;
+    const created = ((await (
+      await authedFetch(fixture.server, base, '/api/v1/sessions', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-kimi-caller-client-kind': 'vscode' },
+        body: JSON.stringify({
+          workspace_id: workspaceId,
+          worktree: { source_branch: 'main', use_remote: true },
+        }),
+      })
+    ).json()) as Envelope<Session>).data;
+    expect(created.visibility).toEqual(['vscode']);
+    await untilStep(created.id, 'fetch', 'running');
+
+    const held = (await (
+      await authedFetch(fixture.server, base, `/api/v1/sessions/${created.id}/prompts`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-kimi-caller-client-kind': 'desktop' },
+        body: JSON.stringify({ content: [{ type: 'text', text: 'from desktop' }] }),
+      })
+    ).json()) as Envelope<{ status: string }>;
+    expect(held).toMatchObject({ code: 0, data: { status: 'queued' } });
+    expect((await stored(created.id))?.held_request).toMatchObject({ client_kind: 'desktop' });
+
+    expect((await post<Session>(`/sessions/${created.id}/worktree:cancel`)).code).toBe(0);
+    expect((await post<Session>(`/sessions/${created.id}/worktree:use_local`)).code).toBe(0);
+    await eventually(async () => {
+      const session = (await get<Session>(`/sessions/${created.id}`)).data;
+      expect(session.worktree?.held_prompt).toBeUndefined();
+      expect(new Set(session.visibility)).toEqual(new Set(['vscode', 'desktop']));
+    });
+  });
+
   it('withdraws a held prompt that is aborted by its id', async () => {
     const { root, workspaceId } = await project('held-abort');
     hangingRemote.addTo(root);
@@ -620,6 +657,41 @@ describe('server-v2 session worktrees', () => {
 
     expect(aborted).toMatchObject({ code: 0, data: { aborted: true } });
     await writeStoredWorktree(fixture.server.core, created.id, () => before);
+    expect((await get<Session>(`/sessions/${created.id}`)).data.worktree?.held_prompt).toBeUndefined();
+    await post<Session>(`/sessions/${created.id}/worktree:cancel`);
+    expect((await post<Session>(`/sessions/${created.id}/worktree:use_local`)).code).toBe(0);
+    expect(await sentTexts(created.id)).toEqual([]);
+  });
+
+  it('never holds or sends a prompt that is stopped before setup holds it', async () => {
+    const { root, workspaceId } = await project('held-stopped-early');
+    hangingRemote.addTo(root);
+    const created = await createWorktreeSession(workspaceId, { use_remote: true });
+    await untilStep(created.id, 'fetch', 'running');
+    const index = fixture.server.core.accessor.get(ISessionIndex);
+    const read = index.get.bind(index);
+    const holdChecking = withResolvers();
+    const releaseHold = withResolvers();
+    const gate = vi.spyOn(index, 'get').mockImplementationOnce(async (sessionId) => {
+      holdChecking.resolve();
+      await releaseHold.promise;
+      return read(sessionId);
+    });
+    onTestFinished(() => {
+      releaseHold.resolve();
+      gate.mockRestore();
+    });
+
+    const submitted = post<{ status: string }>(`/sessions/${created.id}/prompts`, {
+      content: [{ type: 'text', text: 'stopped before it is held' }],
+      prompt_id: 'msg_stopped_before_hold',
+    });
+    await holdChecking.promise;
+    const aborted = await post(`/sessions/${created.id}/prompts/msg_stopped_before_hold:abort`);
+    releaseHold.resolve();
+
+    expect(aborted).toMatchObject({ code: 0, data: { aborted: true } });
+    expect(await submitted).toMatchObject({ code: 0, data: { status: 'queued' } });
     expect((await get<Session>(`/sessions/${created.id}`)).data.worktree?.held_prompt).toBeUndefined();
     await post<Session>(`/sessions/${created.id}/worktree:cancel`);
     expect((await post<Session>(`/sessions/${created.id}/worktree:use_local`)).code).toBe(0);
@@ -756,7 +828,7 @@ describe('server-v2 session worktrees', () => {
     expect(started.data.worktree?.setup).toMatchObject({ status: 'running', purpose: 'recreate' });
     expect(started.data.worktree?.setup.steps).toMatchObject([
       { kind: 'prune', command: 'git worktree prune' },
-      { kind: 'create', ref: branch, command: `git worktree add ${path} ${branch}` },
+      { kind: 'create', ref: branch, command: `git worktree add '${path}' ${branch}` },
     ]);
     const ready = await settled(session.id);
 

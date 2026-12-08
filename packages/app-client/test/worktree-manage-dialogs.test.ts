@@ -4,6 +4,7 @@ import type { AppWorktree, RemoveWorktreeResult, WorktreeInspection } from '@moo
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import type { ToastOptions } from '@moonshot-ai/app-ui';
 import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { onToast } from '../src/client/toast';
 import { useConfirmDialog } from '../src/composables/useConfirmDialog';
@@ -59,7 +60,7 @@ beforeEach(() => {
     errors: {},
   }));
   api.removeWorktree.mockResolvedValue({ removed: true, branchDeleted: false });
-  initClientApi(api as never);
+  initClientApi(createFakeKimiWebApi(api as never));
   setKimiClientDeps({
     t: (key, params) => (params === undefined ? i18n.global.t(key) : i18n.global.t(key, params)),
   });
@@ -81,7 +82,6 @@ afterEach(() => {
   resetClientApi();
   resetKimiClientDeps();
   setProductTracker(noopProductTracker);
-  vi.unstubAllGlobals();
 });
 
 describe('worktree deletion from the management page', () => {

@@ -7,9 +7,9 @@ import { resolveUsage } from '#/model/emission';
 import { createFetchTransport } from '#/model/fetch-transport';
 import { HoldRegistry, type Hold } from '#/model/holds';
 import { serveHttp, type HttpEndpoint } from '#/model/http-transport';
-import { builtInLaneOf, LaneState, promptCacheRoleOf, subagentStepOf, type Lane, type LaneMatcher } from '#/model/lanes';
+import { builtInLaneOf, LaneState, promptCacheRoleOf, subagentStepOf, type BuiltInLaneName, type Lane, type LaneMatcher, type RoleOf } from '#/model/lanes';
 import { play, type Playback, type PlaybackSink } from '#/model/playback';
-import { PromptCacheLedger, type CacheBreakOptions, type PromptCacheEntry } from '#/model/prompt-cache';
+import { PromptCacheLedger, type CacheBreakOptions, type PromptCacheEntry, type PromptDifferenceOptions } from '#/model/prompt-cache';
 import type { EncodeContext, ProtocolCodec } from '#/model/protocols/codec';
 import { codecForPath } from '#/model/protocols/registry';
 import { factsOf, RecordedRequest, type RequestFacts } from '#/model/record';
@@ -30,6 +30,7 @@ export interface FakeModelOptions {
   readonly requirePromptCacheKey?: boolean;
   readonly reportCachedTokens?: boolean;
   readonly sideReply?: string;
+  readonly roleOf?: RoleOf;
 }
 
 export type RequestTarget = number | ((request: ModelRequest) => boolean);
@@ -39,6 +40,7 @@ export interface FakeModel {
   readonly origin: string;
   readonly baseUrl: string;
   listen(): Promise<string>;
+  serve(incoming: IncomingRequest, sink: PlaybackSink): Promise<void>;
   script(...steps: readonly Step[]): Lane;
   scriptFor(firstUserTextIncludes: string, ...steps: readonly Step[]): Lane;
   lane(name: string): Lane;
@@ -56,6 +58,7 @@ export interface FakeModel {
   promptCache(): readonly PromptCacheEntry[];
   expectCacheBreak(reason: string, options?: CacheBreakOptions): void;
   promptCacheProblems(): readonly string[];
+  promptDifference(first: number, second: number, options?: PromptDifferenceOptions): string | undefined;
   problems(): readonly string[];
   verify(): void;
   close(): Promise<void>;
@@ -73,7 +76,7 @@ export async function startFakeModel(options: FakeModelOptions = {}): Promise<Fa
 
 const DEFAULT_MODELS = ['testkit-model'];
 
-class FakeModelImpl implements FakeModel {
+export class FakeModelImpl implements FakeModel {
   readonly fetch: typeof fetch;
   private readonly closing = new AbortController();
   private readonly holds = new HoldRegistry(this.closing.signal);
@@ -118,6 +121,10 @@ class FakeModelImpl implements FakeModel {
     this.starting ??= serveHttp((incoming, sink) => this.handle(incoming, sink));
     this.endpoint = await this.starting;
     return this.baseUrl;
+  }
+
+  serve(incoming: IncomingRequest, sink: PlaybackSink): Promise<void> {
+    return this.handle(incoming, sink);
   }
 
   script(...steps: readonly Step[]): Lane {
@@ -218,6 +225,25 @@ class FakeModelImpl implements FakeModel {
     return this.options.checkPromptCache === false ? [] : this.cache.problems();
   }
 
+  promptDifference(first: number, second: number, options?: PromptDifferenceOptions): string | undefined {
+    if (this.options.checkPromptCache === false) {
+      throw new TestkitError('promptDifference() compares the prompts the prompt cache check recorded, which this model was created without (checkPromptCache: false)');
+    }
+    return this.cache.difference(first, second, options);
+  }
+
+  allowCacheBreak(request: number, reason: string): void {
+    this.cache.allow(request, reason);
+  }
+
+  replyToUnscripted(step: Step): () => void {
+    const saved = [...this.builtIn.values(), ...this.routes].map((lane) => [lane, lane.unscriptedPolicy] as const);
+    for (const [lane] of saved) lane.unscripted({ reply: step });
+    return () => {
+      for (const [lane, policy] of saved) lane.unscripted(policy);
+    };
+  }
+
   problems(): readonly string[] {
     return [...this.recordedProblems];
   }
@@ -303,8 +329,10 @@ class FakeModelImpl implements FakeModel {
       view,
     });
     let lane: LaneState;
+    let role: BuiltInLaneName;
     try {
       lane = this.classify(facts);
+      role = promptCacheRoleOf(facts, this.options.roleOf);
     } catch (error) {
       this.problem(`could not route ${incoming.method} ${incoming.path} (first user text ${JSON.stringify(facts.firstUserText)}): ${messageOf(error)}`);
       respondEncoded(sink, codec, { status: 400, message: 'testkit could not route this request', type: 'testkit_error' });
@@ -314,7 +342,7 @@ class FakeModelImpl implements FakeModel {
     this.records.push(record);
     lane.record(record);
     this.cache.observe(
-      { request: record.index, lane: lane.name, role: promptCacheRoleOf(facts), protocol: codec.name, ...subagentStepOf(facts) },
+      { request: record.index, lane: lane.name, role, protocol: codec.name, ...subagentStepOf(facts) },
       codec.promptPrefix(body, path),
     );
     this.notify(this.arrivalListeners);
@@ -432,7 +460,7 @@ class FakeModelImpl implements FakeModel {
       }
       if (matched) return route;
     }
-    const lane = this.builtIn.get(builtInLaneOf(facts));
+    const lane = this.builtIn.get(builtInLaneOf(facts, this.options.roleOf));
     if (lane === undefined) throw new TestkitError('built-in lanes are missing');
     return lane;
   }

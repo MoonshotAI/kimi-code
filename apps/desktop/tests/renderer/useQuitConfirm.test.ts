@@ -265,34 +265,30 @@ describe('useQuitConfirm', () => {
         respondQuitConfirm,
       },
     });
-    try {
-      const confirm = vi.fn().mockResolvedValue(true);
-      const confirmWithCheckbox = vi.fn().mockResolvedValue({ confirmed: true, checked: true });
-      const off = useQuitConfirm({
-        confirm,
-        confirmWithCheckbox,
-        cancelCurrent: vi.fn(),
-        isBusy: () => false,
-        isOverlayOpen: () => false,
-        t: (key) => key,
-      });
-      expect(promptListeners.size).toBe(1);
-      expect(cancelListeners.size).toBe(1);
-      for (const cb of promptListeners) cb(11, ['busy'], QUIT_DETAILS);
-      await flush();
-      expect(confirm).toHaveBeenCalledOnce();
-      expect(respondQuitConfirm).toHaveBeenCalledWith('quit', 11, false);
+    const confirm = vi.fn().mockResolvedValue(true);
+    const confirmWithCheckbox = vi.fn().mockResolvedValue({ confirmed: true, checked: true });
+    const off = useQuitConfirm({
+      confirm,
+      confirmWithCheckbox,
+      cancelCurrent: vi.fn(),
+      isBusy: () => false,
+      isOverlayOpen: () => false,
+      t: (key) => key,
+    });
+    expect(promptListeners.size).toBe(1);
+    expect(cancelListeners.size).toBe(1);
+    for (const cb of promptListeners) cb(11, ['busy'], QUIT_DETAILS);
+    await flush();
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(respondQuitConfirm).toHaveBeenCalledWith('quit', 11, false);
 
-      for (const cb of promptListeners) cb(12, ['busy'], update(['Fix login bug']));
-      await flush();
-      expect(confirmWithCheckbox).toHaveBeenCalledOnce();
-      expect(respondQuitConfirm).toHaveBeenCalledWith('quit', 12, true);
+    for (const cb of promptListeners) cb(12, ['busy'], update(['Fix login bug']));
+    await flush();
+    expect(confirmWithCheckbox).toHaveBeenCalledOnce();
+    expect(respondQuitConfirm).toHaveBeenCalledWith('quit', 12, true);
 
-      off();
-      expect(promptListeners.size).toBe(0);
-      expect(cancelListeners.size).toBe(0);
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    off();
+    expect(promptListeners.size).toBe(0);
+    expect(cancelListeners.size).toBe(0);
   });
 });

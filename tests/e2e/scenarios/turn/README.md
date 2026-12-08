@@ -11,7 +11,11 @@ ACP 上编辑器在一个回合里只能发一个 `session/prompt`，所以排�
 | 场景 | 保障什么 | 来源 | 改动须知 |
 |---|---|---|---|
 | `stop-mid-turn` | 在挂着的编辑执行之前停止回合，文件不动；下一条消息照常回答 | #5327，第一期 | 契约：文件不动 |
+| `stopped-reply-stays-after-restart` | 停止正在流出的回复后，已经流出的半截和「已停止」标记重启后还在，没流出的部分不出现；之后接着问，模型照常回答 | 守修 bug #5617（TUI 恢复后看不出回合被停止）；迁自旧 Desktop journey `transcript-failures` | 契约：半截回复和停止标记重启后还在。ACP 排除：`session/load` 的回放里没有停止的痕迹 |
 | `stop-running-command` | 停止正在跑的命令后，它已经打印的内容留在卡片上，也交给了模型 | #5365 | 契约。被停的命令显示为 `failed` 是现状 |
+| `stop-while-the-prompt-hook-runs-drops-the-prompt` | 发出提示后 `UserPromptSubmit` hook 还在跑时立即停止：提示被取消、不发给模型，下一条提示照常回答 | #5587（并入 #5831） | 契约：被停的提示不进任何模型请求，hook 子进程随取消结束 |
+| `stop-in-hook-then-steer-and-restart` | 在 `UserPromptSubmit` hook 运行期停止并撤回首问后，下一问中途插话再重启：被撤回的提示不进任何请求，插话与重启后的转录一致 | #5831（477 C09b / C11b） | 契约：撤回回合复用编号、插话只进当前回合；ACP 排除是协议不支持插话 |
+| `blocked-prompt-allows-compact-and-carries-reminder` | 提示被 `UserPromptSubmit` hook 拦截后手动压缩不报忙，拦截产生的提醒随压缩请求送出，下一问正常回答 | #5831（守 #5241 / #5518） | 契约：held 提醒不算待处理工作，压缩前先冲刷进历史。TUI 排除是驱动缺口：`turnOver()` 只认完成/停止/失败状态行，认不出无模型回复的 hook 拦截回合 |
 | `queued-messages-run-in-order` | 回合中排队的两条消息，在回合结束后按顺序各作为一个新回合发出 | #5373 | 契约：顺序和「各一回合」 |
 | `queued-message-is-steered-into-the-running-turn` | 把排队的消息改成插话后，它进入正在跑的回合，跟在命令结果后面 | #5623，迁自旧 Desktop journey | 契约 |
 | `steer-reaches-the-running-turn` | 模型输出时插话：这次请求被中止，带着插话重发；命令运行时插话：不中止，插话排在工具结果后面随下一次请求送出 | #5373 | 契约：两种时机的处理方式。插话早到、晚到两种时序都合法，剧本两种都接受 |
@@ -27,7 +31,6 @@ ACP 上编辑器在一个回合里只能发一个 `session/prompt`，所以排�
 - 等审批时停止：`approval/stop-while-waiting-drops-the-command`。
 - 停止回合时后台命令继续跑：`shell/stopping-the-turn-leaves-background-commands-running`。
 - 用户在回合中途退出：`conversation/quit-during-turn-keeps-the-prompt`。
-- 用户刚发出、回合还没开始就停止：目前没有场景。
 
 ## 红了先看
 

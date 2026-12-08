@@ -104,7 +104,6 @@ describe('DaemonKimiWebApi.getOAuthRegion timeout', () => {
       await expect(result).resolves.toBeNull();
     } finally {
       vi.useRealTimers();
-      vi.unstubAllGlobals();
     }
   });
 });

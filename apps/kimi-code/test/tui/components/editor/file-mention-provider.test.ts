@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -12,6 +12,10 @@ function ctrl(): AbortSignal {
 }
 
 const NO_FD = null;
+
+function quotedMention(path: string): string {
+  return `@"${path.replaceAll('\\', '/')}"`;
+}
 
 function resolveFdPath(): string | null {
   const command = process.platform === 'win32' ? 'where' : 'which';
@@ -500,7 +504,7 @@ describe('FileMentionProvider', () => {
 
     expect(result).not.toBeNull();
     expect(result!.items.map((item) => item.value)).toContain(
-      `@${join(extraDir, 'src', 'Additional.ts').replaceAll('\\', '/')}`,
+      quotedMention(join(extraDir, 'src', 'Additional.ts')),
     );
   });
 
@@ -518,7 +522,7 @@ describe('FileMentionProvider', () => {
 
     expect(result).not.toBeNull();
     expect(result!.items.map((item) => item.value)).toContain(
-      `@${join(extraDir, 'target-needle.ts').replaceAll('\\', '/')}`,
+      quotedMention(join(extraDir, 'target-needle.ts')),
     );
   });
 
@@ -553,7 +557,7 @@ describe('FileMentionProvider', () => {
 
     expect(result).not.toBeNull();
     expect(result!.items.map((item) => item.value)).toContain(
-      `@${join(extraDir, 'deep', 'target-needle.ts').replaceAll('\\', '/')}`,
+      quotedMention(join(extraDir, 'deep', 'target-needle.ts')),
     );
   });
 
@@ -574,7 +578,7 @@ describe('FileMentionProvider', () => {
 
       expect(result).not.toBeNull();
       expect(result!.items.map((item) => item.value)).toContain(
-        `@${join(extraDir, 'deep', 'target-needle.ts').replaceAll('\\', '/')}`,
+        quotedMention(join(extraDir, 'deep', 'target-needle.ts')),
       );
     },
   );
@@ -596,7 +600,7 @@ describe('FileMentionProvider', () => {
 
       expect(result).not.toBeNull();
       expect(result!.items.map((item) => item.value)).toContain(
-        `@${join(extraDir, 'deep', 'target-needle.ts').replaceAll('\\', '/')}`,
+        quotedMention(join(extraDir, 'deep', 'target-needle.ts')),
       );
     },
   );
@@ -616,8 +620,23 @@ describe('FileMentionProvider', () => {
     const additionalResult = await provider.getSuggestions(['@add'], 0, 4, { signal: ctrl() });
     expect(additionalResult).not.toBeNull();
     expect(additionalResult!.items.map((item) => item.value)).toContain(
-      `@${join(extraDir, 'src', 'Additional.ts').replaceAll('\\', '/')}`,
+      quotedMention(join(extraDir, 'src', 'Additional.ts')),
     );
+  });
+
+  it('describes filesystem fallback @ mentions by the path they insert: relative in cwd, absolute in additionalDirs', async () => {
+    mkdirSync(join(workDir, 'src'), { recursive: true });
+    writeFileSync(join(workDir, 'src', 'beta.ts'), 'export {};');
+    const extraDir = createExtraDir();
+    writeFileSync(join(extraDir, 'beta-extra.ts'), 'export {};');
+    const provider = new FileMentionProvider([], workDir, NO_FD, [extraDir]);
+
+    const result = await provider.getSuggestions(['@beta'], 0, 5, { signal: ctrl() });
+
+    expect(result).not.toBeNull();
+    const described = result!.items.map((item) => [item.label, item.description]);
+    expect(described).toContainEqual(['beta.ts', 'src/beta.ts']);
+    expect(described).toContainEqual(['beta-extra.ts', join(extraDir, 'beta-extra.ts').replaceAll('\\', '/')]);
   });
 
   it('deduplicates cwd and additionalDir candidates by absolute path', async () => {
@@ -629,9 +648,7 @@ describe('FileMentionProvider', () => {
     const result = await provider.getSuggestions(['@overlap'], 0, 8, { signal: ctrl() });
 
     expect(result).not.toBeNull();
-    const overlapItems = result!.items.filter(
-      (item) => item.description === join(extraDir, 'src', 'Overlap.ts').replaceAll('\\', '/'),
-    );
+    const overlapItems = result!.items.filter((item) => item.label === 'Overlap.ts');
     expect(overlapItems).toHaveLength(1);
     expect(overlapItems[0]?.value).toBe('@extra/src/Overlap.ts');
   });
@@ -929,7 +946,7 @@ describe('FileMentionProvider', () => {
       writeFileSync(join(workDir, 'normal.txt'), '');
 
       const provider = new FileMentionProvider([], workDir, NO_FD, [], () => 'bash');
-      const text = `cd ${workDir}/`;
+      const text = `cd "${workDir}/`;
       const result = await provider.getSuggestions([text], 0, text.length, {
         signal: ctrl(),
         force: true,
@@ -948,7 +965,7 @@ describe('FileMentionProvider', () => {
       writeFileSync(join(workDir, '.dotfile'), '');
 
       const provider = new FileMentionProvider([], workDir, NO_FD, [], () => 'prompt');
-      const text = `cd ${workDir}/`;
+      const text = `cd "${workDir}/`;
       const result = await provider.getSuggestions([text], 0, text.length, {
         signal: ctrl(),
         force: true,
@@ -959,6 +976,33 @@ describe('FileMentionProvider', () => {
       expect(labels).toContain('.hidden/');
       expect(labels).toContain('.dotfile');
     });
+  });
+
+  describe('native absolute path completion', () => {
+    it.each(['bash', 'prompt'] as const)(
+      'completes absolute paths written with native separators or forward slashes in %s mode',
+      async (mode) => {
+        mkdirSync(join(workDir, 'visible'));
+        writeFileSync(join(workDir, 'visible', 'notes.md'), '');
+        const slashWorkDir = workDir.replaceAll('\\', '/');
+        const provider = new FileMentionProvider([], workDir, NO_FD, [], () => mode);
+        const cases = [
+          { prefix: `${workDir}${sep}`, value: `"${slashWorkDir}/visible/"` },
+          { prefix: `${slashWorkDir}/`, value: `"${slashWorkDir}/visible/"` },
+          { prefix: `${workDir}${sep}vis`, value: `"${slashWorkDir}/visible/"` },
+          { prefix: `${workDir}${sep}visible${sep}no`, value: `"${slashWorkDir}/visible/notes.md"` },
+        ];
+
+        for (const { prefix, value } of cases) {
+          const text = `cd "${prefix}`;
+          const result = await provider.getSuggestions([text], 0, text.length, {
+            signal: ctrl(),
+            force: true,
+          });
+          expect(result?.items.map((item) => item.value), text).toEqual([value]);
+        }
+      },
+    );
   });
 
   describe('bash-mode path applyCompletion', () => {

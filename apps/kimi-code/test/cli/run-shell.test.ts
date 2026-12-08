@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 import type { createKimiDeviceId as createKimiDeviceIdFn } from '@moonshot-ai/kimi-code-oauth';
 import { normalize } from 'pathe';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { runShell } from '#/cli/run-shell';
 import type { WorktreeExitOutcome } from '#/tui/controllers/worktree-exit';
@@ -67,6 +67,7 @@ const mocks = vi.hoisted(() => {
     createKimiDeviceId: vi.fn<CreateKimiDeviceId>(() => 'device-1'),
     initializeTelemetry: vi.fn(),
     setCrashPhase: vi.fn(),
+    flushTelemetry: vi.fn(async () => {}),
     shutdownTelemetry: vi.fn(),
     telemetryTrack: vi.fn(),
     setTelemetryContext: vi.fn(),
@@ -105,8 +106,6 @@ vi.mock('@moonshot-ai/kimi-code-sdk', async (importOriginal) => {
   };
   return {
     ...actual,
-    resolveKimiHome: mocks.resolveKimiHome,
-    flushDiagnosticLogsSync: mocks.flushDiagnosticLogsSync,
     createKimiHarness: (...args: unknown[]) => {
       const options = args[0] as { readonly homeDir?: string } | undefined;
       const homeDir = options?.homeDir ?? '/tmp/kimi-code-test-home';
@@ -116,6 +115,15 @@ vi.mock('@moonshot-ai/kimi-code-sdk', async (importOriginal) => {
       mocks.kimiHarnessConstructor(...args);
       return makeHarnessStub(args);
     },
+  };
+});
+
+vi.mock('@moonshot-ai/kimi-code-sdk/lite', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@moonshot-ai/kimi-code-sdk/lite')>();
+  return {
+    ...actual,
+    resolveKimiHome: mocks.resolveKimiHome,
+    flushDiagnosticLogsSync: mocks.flushDiagnosticLogsSync,
   };
 });
 
@@ -133,6 +141,7 @@ vi.mock('@moonshot-ai/kimi-code-oauth', async () => {
 vi.mock('@moonshot-ai/kimi-telemetry', () => ({
   initializeTelemetry: mocks.initializeTelemetry,
   setCrashPhase: mocks.setCrashPhase,
+  flushTelemetry: mocks.flushTelemetry,
   shutdownTelemetry: mocks.shutdownTelemetry,
   track: mocks.telemetryTrack,
   setTelemetryContext: mocks.setTelemetryContext,
@@ -197,7 +206,6 @@ describe('runShell', () => {
 
   afterEach(() => {
     vi.clearAllMocks();
-    vi.unstubAllEnvs();
     resetKimiRegionCache();
     mocks.harnessGetConfig.mockResolvedValue({
       providers: {},
@@ -240,27 +248,9 @@ describe('runShell', () => {
     mocks.tuiStart.mockResolvedValue(undefined);
   }
 
-  function withEnv(patch: Record<string, string | undefined>, fn: () => Promise<void>): Promise<void> {
-    const saved: Record<string, string | undefined> = {};
-    for (const key of Object.keys(patch)) {
-      saved[key] = process.env[key];
-      const value = patch[key];
-      if (value === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = value;
-      }
-    }
-    return fn().finally(() => {
-      for (const key of Object.keys(patch)) {
-        const value = saved[key];
-        if (value === undefined) {
-          delete process.env[key];
-        } else {
-          process.env[key] = value;
-        }
-      }
-    });
+  async function withEnv(patch: Record<string, string | undefined>, fn: () => Promise<void>): Promise<void> {
+    for (const [key, value] of Object.entries(patch)) vi.stubEnv(key, value);
+    await fn();
   }
 
   it('builds the harness through the SDK factory', async () => {
@@ -484,7 +474,7 @@ describe('runShell', () => {
     const output: string[] = [];
     const spies: { mockRestore(): void }[] = [];
     try {
-      await withEnv({ HOME: '/home/user' }, async () => {
+      await withEnv({ HOME: '/home/user', USERPROFILE: '/home/user' }, async () => {
         await runShell(minimalCliOptions, '1.2.3-test');
         const [tui] = mocks.kimiTuiConstructor.mock.calls[0]! as [
           { worktreeExit: { outcome?: WorktreeExitOutcome }; onExit: () => Promise<void> },
@@ -583,6 +573,16 @@ describe('runShell', () => {
 
     const [, , startupInput] = mocks.kimiTuiConstructor.mock.calls[0]!;
     expect(startupInput).toMatchObject({ telemetryDisabled: true });
+  });
+
+  it('wires flushTelemetry into the harness telemetry client', async () => {
+    stubTuiStartup();
+
+    await runShell(minimalCliOptions, '1.2.3-test');
+
+    const [harnessOptions] = mocks.kimiHarnessConstructor.mock.calls[0]!;
+    await harnessOptions.telemetry.flush();
+    expect(mocks.flushTelemetry).toHaveBeenCalledOnce();
   });
 
   it('forwards skillsDirs from CLI options to the harness', async () => {
@@ -1343,6 +1343,11 @@ describe('runShell', () => {
   });
 
   it('records tui_mode_fallback when fullscreen is downgraded by tmux -CC control mode', async () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { configurable: true, value: 'linux' });
+    onTestFinished(() => {
+      Object.defineProperty(process, 'platform', platform);
+    });
     mocks.loadTuiConfig.mockResolvedValue({
       theme: 'dark',
       tuiMode: 'fullscreen',

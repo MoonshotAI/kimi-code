@@ -1,12 +1,11 @@
 import { closeSync, openSync, readSync, statSync } from 'node:fs';
 import { appendFile, chmod, mkdir, open as openFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname } from 'node:path';
 
 import type { ToolOutput, ToolOutputSnapshot, ToolOutputStore } from './types';
 
 const RETAIN_BYTES = 1024 * 1024;
 const DEFAULT_PREVIEW_BYTES = 32 * 1024;
-const TASK_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/i;
 
 interface RestoredOutput {
   readonly totalBytes: number;
@@ -19,18 +18,6 @@ export function memoryOutputStore(): ToolOutputStore {
   return {
     open(taskId) {
       const body = logs.get(taskId) ?? new OutputBody();
-      logs.set(taskId, body);
-      return body.open();
-    },
-  };
-}
-
-export function fileOutputStore(directory: string): ToolOutputStore {
-  const logs = new Map<string, OutputBody>();
-  return {
-    open(taskId) {
-      if (!TASK_ID.test(taskId)) return failedOutput(`Invalid task id: ${taskId}`);
-      const body = logs.get(taskId) ?? new FileBody(join(directory, `${taskId}.log`));
       logs.set(taskId, body);
       return body.open();
     },
@@ -277,26 +264,6 @@ function restoreFile(path: string): RestoredOutput {
     if (isMissingFile(error)) return { totalBytes: 0, chunks: [] };
     return { totalBytes: 0, chunks: [], failure: errorMessage(error) };
   }
-}
-
-function failedOutput(message: string): ToolOutput {
-  const failure = (): Promise<never> => Promise.reject(new Error(message));
-  return {
-    append() {
-      return undefined;
-    },
-    preview() {
-      return { totalBytes: 0, preview: '', truncated: false, error: message };
-    },
-    read() {
-      return Promise.resolve('');
-    },
-    flush: failure,
-    close: failure,
-    error() {
-      return message;
-    },
-  };
 }
 
 function byteCount(value: number, fallback: number): number {

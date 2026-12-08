@@ -10,7 +10,7 @@ import { mcpResultToExecutableOutput } from '@moonshot-ai/agent-core-v2/agent/mc
 import { renderToolResultForModel } from '@moonshot-ai/agent-core-v2/agent/contextMemory/toolResultRender';
 import { IReadTool, ReadInputSchema, type ReadInput } from '@moonshot-ai/agent-core-v2/agent/tools/os/read/read';
 
-import { bashPathOf, createGitWorktree, FAKE_MCP_SERVER, fakeMcpServer, slashPathOf } from '@moonshot-ai/testkit/fixtures';
+import { bashPathOf, createGitWorktree, deferred, FAKE_MCP_SERVER, fakeMcpServer, removeDirectory, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import type { KapFrame, KapHarness, KapItem } from '@moonshot-ai/testkit/kap';
 import { startKimiServices } from '@moonshot-ai/testkit/services';
 import {
@@ -48,6 +48,7 @@ import {
   IAgentLifecycleService,
   IAgentEnvironmentBindingService,
   IAgentEnvironmentService,
+  IAgentFileHistoryService,
   IEventBus,
   IEventDispatcher,
   IEventService,
@@ -63,10 +64,12 @@ import {
   ISessionPromptPredictionService,
   ISessionTitleService,
   ISessionWorkdir,
+  ITelemetryService,
   IWireService,
   IProjectInstanceManager,
   IProjectService,
   MAIN_AGENT_ID,
+  SESSION_INDEX_STORE_FILE,
   closeSessionById,
   getLiveSessionById,
   resumeSessionById,
@@ -84,7 +87,6 @@ import { ContextAppendMessage } from '@moonshot-ai/agent-core-v2/agent/contextMe
 import type { PromptOrigin } from '@moonshot-ai/agent-core-v2/agent/contextMemory/types';
 import { historyEntryFromContext } from '@moonshot-ai/agent-core-v2/agent/loop/history';
 import type { ConversationItem, ConversationTurnsPage } from '../src/protocol/conversation';
-import { TurnStarted } from '@moonshot-ai/agent-core-v2/agent/loop/turnEvents';
 import { REMOTE_CONTROL_ACCESS_HEADER } from '@moonshot-ai/remote-control';
 import { EnvironmentSetBinding } from '@moonshot-ai/agent-core-v2/agent/environmentBinding/environmentBindingOps';
 import { sessionWarningsResponseSchema } from '@moonshot-ai/agent-core-v2/app/sessionLegacy/sessionProtocol';
@@ -94,9 +96,10 @@ import { ConversationFeed } from '../src/services/conversation/conversationFeed'
 import { type RunningServer, startServer } from '../src/start';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 import { authHeaders } from './helpers/auth';
+import { PRODUCT_DEFAULT_READ_MODEL, settleSessionIndexReadModel } from './helpers/readModel';
 import { ensureMainAgent } from '../src/transport/mainAgent';
 import { readAgentState, readContextState, readGoalState } from '../src/transport/ws/v1/agentState';
-import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 
 function historyEntries(messages: readonly ContextMessage[]) {
   return messages.map(historyEntryFromContext);
@@ -140,9 +143,11 @@ interface PageWire {
 
 function goalContinuationStarts(events: readonly Event2<any>[]): readonly Event2<any>[] {
   return events.filter((event) => {
-    if (event.type !== 'turn.started') return false;
-    const { origin } = event as TurnStarted;
-    return origin.kind === 'system_trigger' && origin.name === 'goal_continuation';
+    if (event.type !== CoreLoopEvent.type) return false;
+    const inner = (event as CoreLoopEvent).event;
+    if (inner.type !== 'turn.started') return false;
+    const origin = inner.message?.attributes?.origin as PromptOrigin | undefined;
+    return origin?.kind === 'system_trigger' && origin.name === 'goal_continuation';
   });
 }
 
@@ -186,21 +191,22 @@ describe('server-v2 /api/v1/sessions', () => {
     }
     if (home !== undefined) {
       await new Promise((resolve) => setTimeout(resolve, 25));
-      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 } as never);
+      await removeDirectory(home);
       home = undefined;
     }
   });
 
-  async function restartWithFreshHome(): Promise<void> {
+  async function restartWithFreshHome(seed?: (home: string) => Promise<void>): Promise<void> {
     if (server !== undefined) {
       await server.close();
       server = undefined;
     }
     if (home !== undefined) {
       await new Promise((resolve) => setTimeout(resolve, 25));
-      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 } as never);
+      await removeDirectory(home);
     }
     home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-sessions-'));
+    await seed?.(home);
     server = await startServer({
       hostIdentity: TEST_HOST_IDENTITY,
       host: '127.0.0.1',
@@ -624,7 +630,7 @@ describe('server-v2 /api/v1/sessions', () => {
     expect(created.body.code).toBe(40409);
 
     const sessions = await getJson<PageWire>('/api/v1/sessions');
-    expect(sessions.body.data.items.some((s) => s.cwd === missing)).toBe(false);
+    expect(sessions.body.data.items.some((s) => s.cwd === slashPathOf(missing))).toBe(false);
   });
 
   it('rejects create when metadata.cwd is not a directory (40409)', async () => {
@@ -1052,7 +1058,6 @@ describe('server-v2 /api/v1/sessions', () => {
       expect(created.body.data).toMatchObject({ workspace_id: atMain.body.data.workspace_id, cwd: slashPathOf(subdir) });
       expect(mcp.connectionManager.list().map((entry) => entry.name).toSorted()).toEqual(['worktree-local', 'worktree-shared']);
     } finally {
-      vi.unstubAllEnvs();
       await rm(lab, { recursive: true, force: true });
     }
   });
@@ -1382,6 +1387,81 @@ describe('server-v2 /api/v1/sessions', () => {
 
     const got = await getJson<SessionWire>(`/api/v1/sessions/${id}`);
     expect(got.body.data.title).toBe('renamed');
+  });
+
+  it('emits session lifecycle telemetry without title content across create, rename, fork, and delete', async () => {
+    const records: { event: string; properties: Record<string, unknown> }[] = [];
+    const titlesAtDidCreate: (string | undefined)[] = [];
+    const registration = (server as RunningServer).core.accessor
+      .get(ITelemetryService)
+      .addAppender({
+        track: (record) =>
+          records.push({ event: record.event, properties: { ...record.properties } }),
+      });
+    const createSub = (server as RunningServer).core.accessor
+      .get(ISessionManager)
+      .onDidCreateSession?.((event) => {
+        if (event.source !== 'startup') return;
+        event.waitUntil(
+          event.handle.accessor
+            .get(ISessionMetadata)
+            .read()
+            .then((meta) => {
+              titlesAtDidCreate.push(meta.title);
+            }),
+        );
+      });
+    try {
+      const created = await postJson<SessionWire>('/api/v1/sessions', {
+        metadata: { cwd: home as string },
+        title: 'Initial secret title',
+      });
+      const id = created.body.data.id;
+      expect(created.body.data.title).toBe('Initial secret title');
+      expect(titlesAtDidCreate).toEqual([undefined]);
+      expect(records.filter((r) => r.event === 'session_renamed')).toEqual([]);
+      expect(records.filter((r) => r.event === 'session_started')).toMatchObject([
+        { properties: { sessionId: id, resumed: false, source: 'startup' } },
+      ]);
+
+      const renamed = await postJson<ProfileWire>(`/api/v1/sessions/${id}/profile`, {
+        title: 'Renamed secret title',
+      });
+      expect(renamed.body.code).toBe(0);
+      expect(records.filter((r) => r.event === 'session_renamed')).toEqual([
+        { event: 'session_renamed', properties: { sessionId: id } },
+      ]);
+
+      const forked = await postJson<SessionWire>(`/api/v1/sessions/${id}:fork`, {
+        title: 'Fork secret title',
+      });
+      const forkId = forked.body.data.id;
+      expect(records.filter((r) => r.event === 'session_started')).toMatchObject([
+        { properties: { sessionId: id, resumed: false, source: 'startup' } },
+        { properties: { sessionId: forkId, resumed: false, source: 'fork' } },
+      ]);
+      expect(records.filter((r) => r.event === 'session_renamed')).toHaveLength(1);
+
+      await postJson<SessionWire>(`/api/v1/sessions/${forkId}:restore`);
+      expect(records.filter((r) => r.event === 'session_started')).toHaveLength(2);
+      await (server as RunningServer).core.accessor.get(ISessionManager).close(forkId);
+      await postJson<SessionWire>(`/api/v1/sessions/${forkId}:restore`);
+      expect(records.filter((r) => r.event === 'session_started')).toMatchObject([
+        { properties: { sessionId: id, resumed: false, source: 'startup' } },
+        { properties: { sessionId: forkId, resumed: false, source: 'fork' } },
+        { properties: { sessionId: forkId, resumed: true, source: 'resume' } },
+      ]);
+
+      const deleted = await postJson<{ deleted: boolean }>(`/api/v1/sessions/${id}:delete`);
+      expect(deleted.body.code).toBe(0);
+      expect(records.filter((r) => r.event === 'session_deleted')).toEqual([
+        { event: 'session_deleted', properties: { sessionId: id } },
+      ]);
+      expect(JSON.stringify(records)).not.toContain('secret title');
+    } finally {
+      createSub?.dispose();
+      registration.dispose();
+    }
   });
 
   it('still accepts profile updates that carry the never-applied profile fields', async () => {
@@ -2003,7 +2083,10 @@ describe('server-v2 /api/v1/sessions', () => {
     const rig = await createBlockedGoalRig();
     try {
       rig.eventBus.publish(
-        new TurnStarted({ agentId: 'main', turnId: 999, origin: { kind: 'user' } }),
+        new CoreLoopEvent({
+          agentId: 'main',
+          event: { type: 'step.started', turnId: 999, step: 1, stepId: 'step-999' },
+        }),
       );
       await postJson<SessionWire>(`/api/v1/sessions/${rig.id}/profile`, {
         agent_config: { goal_control: 'resume' },
@@ -2195,6 +2278,7 @@ describe('server-v2 /api/v1/sessions', () => {
 
     afterEach(async () => {
       for (const id of opened) await closeSessionById((server as RunningServer).core.accessor, id);
+      await Promise.all(spawned.map((child) => child.wait()));
       await rm(root, { recursive: true, force: true });
     });
 
@@ -2259,6 +2343,8 @@ describe('server-v2 /api/v1/sessions', () => {
         expect(inMain[0]!.statuses()).toEqual({ home: 'connected' });
         expect(spawned[1]!.exitCode).toBeNull();
       } finally {
+        for (const id of opened) await closeSessionById((server as RunningServer).core.accessor, id);
+        await Promise.all(spawned.map((child) => child.wait()));
         await rm(lab, { recursive: true, force: true });
       }
     }, 30_000);
@@ -2297,6 +2383,7 @@ describe('server-v2 /api/v1/sessions', () => {
 
     const resumed = await resumeSessionById((server as RunningServer).core.accessor, id);
     expect(resumed?.id).toBe(id);
+    await settleSessionIndexReadModel(server as RunningServer);
 
     const archived = await postJson<{ archived: boolean }>(`/api/v1/sessions/${id}:archive`);
     expect(archived.body.code).toBe(0);
@@ -3748,46 +3835,47 @@ describe('server-v2 /api/v1/sessions', () => {
   });
 
   it('lists the union of legacy split buckets for one workspace, in recency order', async () => {
-    await restartWithFreshHome();
     const typedRoot = 'C:\\Users\\Foo\\Proj';
     const lowerRoot = 'c:\\users\\foo\\proj';
     const typedId = encodeWorkDirKey(typedRoot);
     const lowerId = encodeWorkDirKey(lowerRoot);
-    await writeFile(
-      join(home as string, 'projects.json'),
-      JSON.stringify({
-        schema_version: 2,
-        projects: {
-          [typedId]: {
-            root: typedRoot,
-            name: 'proj',
-            kind: 'implicit',
-            created_at: '2024-01-01T00:00:00.000Z',
-            last_opened_at: '2024-01-01T00:00:00.000Z',
-          },
-          [lowerId]: {
-            root: lowerRoot,
-            name: 'proj',
-            kind: 'implicit',
-            created_at: '2024-01-01T00:00:00.000Z',
-            last_opened_at: '2024-01-01T00:00:00.000Z',
-          },
-        },
-        deleted_project_ids: [],
-      }),
-      'utf8',
-    );
-    const seedBucket = async (wsId: string, sid: string, updatedAt: number): Promise<void> => {
-      const dir = join(home as string, 'sessions', wsId, sid);
-      await mkdir(dir, { recursive: true });
+    const seedBucket = async (dir: string, wsId: string, sid: string, updatedAt: number): Promise<void> => {
+      const sessionDir = join(dir, 'sessions', wsId, sid);
+      await mkdir(sessionDir, { recursive: true });
       await writeFile(
-        join(dir, 'state.json'),
+        join(sessionDir, 'state.json'),
         JSON.stringify({ version: 2, cwd: typedRoot, createdAt: 1, updatedAt }),
         'utf8',
       );
     };
-    await seedBucket(typedId, 's-typed', 50);
-    await seedBucket(lowerId, 's-lower', 60);
+    await restartWithFreshHome(async (dir) => {
+      await writeFile(
+        join(dir, 'projects.json'),
+        JSON.stringify({
+          schema_version: 2,
+          projects: {
+            [typedId]: {
+              root: typedRoot,
+              name: 'proj',
+              kind: 'implicit',
+              created_at: '2024-01-01T00:00:00.000Z',
+              last_opened_at: '2024-01-01T00:00:00.000Z',
+            },
+            [lowerId]: {
+              root: lowerRoot,
+              name: 'proj',
+              kind: 'implicit',
+              created_at: '2024-01-01T00:00:00.000Z',
+              last_opened_at: '2024-01-01T00:00:00.000Z',
+            },
+          },
+          deleted_project_ids: [],
+        }),
+        'utf8',
+      );
+      await seedBucket(dir, typedId, 's-typed', 50);
+      await seedBucket(dir, lowerId, 's-lower', 60);
+    });
 
     const workspaces = await getJson<{ items: { id: string }[] }>('/api/v1/workspaces');
     const rep = workspaces.body.data.items[0]?.id as string;
@@ -4245,7 +4333,7 @@ describe('server-v2 /api/v1/sessions status context window', () => {
     }
     if (home !== undefined) {
       await new Promise((resolve) => setTimeout(resolve, 25));
-      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 } as never);
+      await removeDirectory(home);
       home = undefined;
     }
   });
@@ -4310,7 +4398,7 @@ describe('server-v2 /api/v1/sessions status context window', () => {
   });
 });
 
-describe('server-v2 /api/v1/sessions (minidb read model)', () => {
+describe('server-v2 /api/v1/sessions (node:sqlite read model)', () => {
   let server: RunningServer | undefined;
   let home: string | undefined;
   let base: string;
@@ -4333,7 +4421,7 @@ describe('server-v2 /api/v1/sessions (minidb read model)', () => {
   ].join('\n');
 
   beforeAll(async () => {
-    process.env[READ_MODEL_ENV] = '1';
+    vi.stubEnv(READ_MODEL_ENV, '1');
     home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-sessions-rm-'));
     await writeFile(join(home, 'config.toml'), READ_MODEL_CONFIG, 'utf8');
     server = await startServer({
@@ -4347,15 +4435,18 @@ describe('server-v2 /api/v1/sessions (minidb read model)', () => {
     base = `http://127.0.0.1:${server.port}`;
   });
 
+  beforeEach(() => {
+    vi.stubEnv(READ_MODEL_ENV, '1');
+  });
+
   afterAll(async () => {
-    process.env[READ_MODEL_ENV] = 'false';
     if (server !== undefined) {
       await server.close();
       server = undefined;
     }
     if (home !== undefined) {
       await new Promise((resolve) => setTimeout(resolve, 25));
-      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 } as never);
+      await removeDirectory(home);
       home = undefined;
     }
   });
@@ -4430,11 +4521,45 @@ describe('server-v2 /api/v1/sessions (minidb read model)', () => {
     expect(relisted.body.data.items.map((s) => s.id)).toEqual([id]);
   });
 
+  it('keeps the first session of a new project listed after the read model rebuilds for that project', async () => {
+    const project = await mkdtemp(join(tmpdir(), 'kimi-server-v2-sessions-rm-project-'));
+    try {
+      const status = async () =>
+        (await getJson<{ state: string; generation?: number }>('/api/v1/debug/sessionIndex/status')).body.data;
+      const generation = async (): Promise<number> => (await status()).generation ?? 0;
+      const before = await generation();
+      const created = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd: project } });
+      expect(created.body.code).toBe(0);
+      const { id, workspace_id: workspaceId } = created.body.data;
+      await vi.waitFor(
+        async () => {
+          expect(await generation()).toBeGreaterThan(before);
+        },
+        { timeout: 10_000 },
+      );
+      expect((await status()).state).toBe('ready');
+
+      await vi.waitFor(
+        async () => {
+          const listed = await getJson<PageWire>('/api/v1/sessions');
+          expect(listed.body.data.items.map((s) => s.id)).toContain(id);
+          const workspaces = await getJson<{ items: { id: string; session_count: number }[] }>(
+            '/api/v1/workspaces',
+          );
+          expect(workspaces.body.data.items.find((w) => w.id === workspaceId)?.session_count).toBe(1);
+        },
+        { timeout: 5_000 },
+      );
+    } finally {
+      await rm(project, { recursive: true, force: true });
+    }
+  });
+
   it('serves session routes from the authoritative store when the read model cannot open', async () => {
     await (server as RunningServer).close();
     server = undefined;
-    await rm(join(home as string, 'cache', 'query-store'), { recursive: true, force: true });
-    await writeFile(join(home as string, 'cache', 'query-store'), 'sabotage', 'utf8');
+    await rm(join(home as string, 'database', SESSION_INDEX_STORE_FILE), { recursive: true, force: true });
+    await mkdir(join(home as string, 'database', SESSION_INDEX_STORE_FILE), { recursive: true });
 
     server = await startServer({
       hostIdentity: TEST_HOST_IDENTITY,
@@ -4523,7 +4648,7 @@ describe('server-v2 /api/v1/sessions:btw', () => {
     await model.close();
     if (home !== undefined) {
       await new Promise((resolve) => setTimeout(resolve, 25));
-      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 } as never);
+      await removeDirectory(home);
       home = undefined;
     }
   });
@@ -4601,6 +4726,42 @@ describe('server-v2 /api/v1/sessions:btw', () => {
     expect(answerOf(own[0]!)).toEqual([sideAnswer]);
     expect(new Set(turns.map((turn) => turn.turn_id)).size).toBe(turns.length);
   });
+
+  it('closes and archives unasked side chats without quiesce-timeout stalls or negative timer warnings', async () => {
+    const delays: number[] = [];
+    const warnings: string[] = [];
+    const originalSetTimeout = globalThis.setTimeout;
+    const onWarning = (warning: Error): void => {
+      if (warning.name === 'TimeoutNegativeWarning' || warning.name === 'TimeoutOverflowWarning') {
+        warnings.push(warning.name);
+      }
+    };
+    const timerSpy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((handler: (...args: never[]) => void, timeout?: number, ...args: never[]) => {
+      if (typeof timeout === 'number' && timeout < 0) delays.push(timeout);
+      return originalSetTimeout(handler, timeout, ...args);
+    }) as unknown as typeof setTimeout);
+    process.on('warning', onWarning);
+    try {
+      const created = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd: home } });
+      const sessionId = created.data.id;
+      const btw1 = await postJson<{ agent_id: string }>(`/api/v1/sessions/${sessionId}:btw`, {});
+      const closeStart = Date.now();
+      const closed = await postJson<{ closed: boolean }>(`/api/v1/sessions/${sessionId}/agents/${btw1.data.agent_id}:close`, {});
+      expect(closed.data.closed).toBe(true);
+      expect(Date.now() - closeStart).toBeLessThan(1_500);
+
+      await postJson<{ agent_id: string }>(`/api/v1/sessions/${sessionId}:btw`, {});
+      const archiveStart = Date.now();
+      const archived = await postJson<{ archived: boolean }>(`/api/v1/sessions/${sessionId}:archive`, {});
+      expect(archived.data.archived).toBe(true);
+      expect(Date.now() - archiveStart).toBeLessThan(1_500);
+      expect(delays).toEqual([]);
+      expect(warnings).toEqual([]);
+    } finally {
+      timerSpy.mockRestore();
+      process.off('warning', onWarning);
+    }
+  });
 });
 
 describe('POST /api/v1/sessions/{id}:wait and live turns buffer flush', () => {
@@ -4650,8 +4811,92 @@ describe('POST /api/v1/sessions/{id}:wait and live turns buffer flush', () => {
     await model.close();
     if (home !== undefined) {
       await new Promise((resolve) => setTimeout(resolve, 25));
-      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 } as never);
+      await removeDirectory(home);
       home = undefined;
+    }
+  });
+
+  it('runs queued source prompts while a running fork is held before copying', async () => {
+    const post = async <T>(path: string, payload: unknown): Promise<Envelope<T>> => {
+      const res = await fetch(`${base}${path}`, {
+        method: 'POST',
+        headers: authHeaders(server as RunningServer, { 'content-type': 'application/json' }),
+        body: JSON.stringify(payload),
+      } as never);
+      return (await res.json()) as Envelope<T>;
+    };
+    const created = await post<SessionWire>('/api/v1/sessions', { cwd: home });
+    const sid = created.data.id;
+    const session = getLiveSessionById((server as RunningServer).core.accessor, sid)!;
+    await session.accessor.get(IAgentLifecycleService).create({ agentId: MAIN_AGENT_ID });
+    const main = session.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
+    const loop = main.accessor.get(IAgentLoopService);
+    const forkEntered = deferred();
+    const forkRelease = deferred();
+    const settled = vi.spyOn(main.accessor.get(IAgentFileHistoryService), 'settled').mockImplementation(async () => {
+      forkEntered.resolve();
+      await forkRelease.promise;
+    });
+    const metadata = session.accessor.get(ISessionMetadata);
+    const originalUpdate = metadata.update.bind(metadata);
+    const metadataWrites: Promise<unknown>[] = [];
+    const updateSpy = vi.spyOn(metadata, 'update').mockImplementation((...args) => {
+      const pending = originalUpdate(...args);
+      metadataWrites.push(pending);
+      return pending;
+    });
+
+    model.script(
+      held('fork-first-gate', say('first answer')),
+      held('fork-second-gate', say('second answer')),
+    );
+    try {
+      await post(`/api/v1/sessions/${sid}/prompts`, {
+        prompt_id: 'p-fork-active',
+        content: [{ type: 'text', text: 'first question' }],
+        model: 'fake',
+      });
+      await vi.waitFor(() => {
+        expect(loop.snapshot().activeTurnId).toBe(0);
+      });
+
+      const forking = post<SessionWire>(`/api/v1/sessions/${sid}:fork`, {});
+      await forkEntered.promise;
+
+      const { id: queuedPromptId } = loop.submit({
+        role: 'user',
+        content: [{ type: 'text', text: 'second question' }],
+        attributes: { promptId: 'p-fork-queued', origin: { kind: 'user' } },
+      });
+      model.hold('fork-first-gate').release();
+      await vi.waitFor(() => {
+        expect(loop.snapshot().activeTurnId).toBe(1);
+      });
+      await Promise.all(metadataWrites.splice(0));
+
+      forkRelease.resolve();
+      const forked = await forking;
+      expect(forked.code).toBe(0);
+      const resumed = await resumeSessionById((server as RunningServer).core.accessor, forked.data.id);
+      const forkedLoop = resumed!.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!.accessor.get(IAgentLoopService);
+      expect(JSON.stringify(forkedLoop.history())).not.toContain('second question');
+
+      model.hold('fork-second-gate').release();
+      await expect(loop.waitPrompt(queuedPromptId, 'settled')).resolves.toMatchObject({ state: 'completed' });
+      expect(
+        loop.history()
+          .filter((message) => message.role === 'assistant')
+          .map((message) => JSON.stringify(message.content)),
+      ).toEqual([
+        JSON.stringify([{ type: 'text', text: 'first answer' }]),
+        JSON.stringify([{ type: 'text', text: 'second answer' }]),
+      ]);
+    } finally {
+      model.hold('fork-first-gate').release();
+      model.hold('fork-second-gate').release();
+      forkRelease.resolve();
+      settled.mockRestore();
+      updateSpy.mockRestore();
     }
   });
 
@@ -4781,6 +5026,7 @@ describe('POST /api/v1/sessions/{id}:wait and live turns buffer flush', () => {
 const modelFrames: Array<Record<string, unknown>> = [];
 const kapTest = base.extend<KapFixtures<RunningServer>>(kapFixtures({
   startServer,
+  env: PRODUCT_DEFAULT_READ_MODEL,
   onFrame(frame) {
     modelFrames.push(frame);
   },
@@ -4852,6 +5098,12 @@ kapTest('streams live conversation deltas from core loop events across backoff a
   expect((await kap.waitIdle(id)).last_turn_outcome).toBe('completed');
   await kap.prompt(id, 'trigger recovery');
   expect((await kap.waitIdle(id)).last_turn_outcome).toBe('completed');
+  await socket.waitFor(
+    (frame) =>
+      frame.type === 'turn.ended' &&
+      frame['session_id'] === id &&
+      (frame['turn'] as { ordinal?: number } | undefined)?.ordinal === 1,
+  );
   subscription.dispose();
 
   expect(retryReasons).toEqual(['backoff', 'recovery']);
@@ -4867,7 +5119,7 @@ kapTest('streams live conversation deltas from core loop events across backoff a
     frames.map((frame) => {
       if (frame.type === 'item.started' || frame.type === 'item.ended') {
         const item = frame['item'] as KapItem;
-        if (item.item_id === reasoningId) return `${frame.type}:<partial-reasoning>`;
+        if (item.type === 'reasoning' && item.item_id === reasoningId) return `${frame.type}:<partial-reasoning>`;
         if (item.type === 'assistant_message') return `${frame.type}:assistant_message:${String(item['text'])}`;
         if (item.type === 'tool_call') return `${frame.type}:${item.item_id}`;
         return `${frame.type}:${item.type}`;
@@ -4896,7 +5148,6 @@ kapTest('streams live conversation deltas from core loop events across backoff a
     'item.delta:call_partial_retry:input_text',
     'item.removed:<partial-reasoning>',
     'item.removed:call_partial_retry',
-    { type: 'turn.updated', step: 'failed', retry: undefined },
     { type: 'turn.updated', step: undefined, retry: 1 },
     { type: 'turn.updated', step: undefined, retry: undefined },
     'item.started:assistant_message:recovered after backoff',
@@ -4907,7 +5158,6 @@ kapTest('streams live conversation deltas from core loop events across backoff a
   expect(summarize(streamFrames.slice(secondTurnIndex))).toEqual([
     'turn.started',
     'item.ended:user_message',
-    { type: 'turn.updated', step: 'failed', retry: undefined },
     'item.started:assistant_message:recovered after structure recovery',
     'item.ended:assistant_message:recovered after structure recovery',
     { type: 'turn.updated', step: 'completed', retry: undefined },

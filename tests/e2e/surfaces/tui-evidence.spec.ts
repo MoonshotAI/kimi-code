@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-import { pinnedProvesSent, rowsSince } from './tui-evidence';
+import { lastEntryStopsTheTurn, pinnedProvesSent, rowsSince } from './tui-evidence';
 
 const LONG_PROMPT = `Answer me, and ${'take your time over every part of it, '.repeat(5)}then answer.`;
 const PINNED_LONG_PROMPT = 'Answer me, and take your time over every part of it, take your time over every part of it, take…';
@@ -45,4 +45,22 @@ test('takes the pinned prompt as proof when the earlier prompt was only the star
 test('does not take a pinned prompt cut short for a new message when the earlier one was the same prompt cut short', () => {
   expect(pinnedProvesSent(PINNED_LONG_PROMPT, 'Draft the notes.', LONG_PROMPT)).toBe(true);
   expect(pinnedProvesSent(PINNED_LONG_PROMPT, PINNED_LONG_PROMPT, LONG_PROMPT)).toBe(false);
+});
+
+test('takes a stopped turn as stopped when the one-time fullscreen notice lands after the stop notice', () => {
+  const transcript = [
+    '❯ Watch the logs in the background.',
+    '',
+    "  $ while true; do printf 'tick\\n'; sleep 1; done · interrupted",
+    '',
+    '● Watching the logs',
+    '  Interrupted by user',
+    '',
+    '  Kimi Code now starts in fullscreen by default.',
+    "  To keep the conversation in your terminal's scrollback, choose Regular in /settings → TUI mode.",
+    '',
+  ];
+  expect(lastEntryStopsTheTurn(transcript)).toBe(true);
+  expect(lastEntryStopsTheTurn(transcript.slice(0, 5))).toBe(false);
+  expect(lastEntryStopsTheTurn([...transcript, '● The log watcher was stopped.'])).toBe(false);
 });

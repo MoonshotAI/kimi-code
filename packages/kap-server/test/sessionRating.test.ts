@@ -1,5 +1,5 @@
 import { strictEqual } from 'node:assert';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Writable } from 'node:stream';
@@ -21,13 +21,14 @@ import {
   type TelemetryAppenderRecord,
 } from '@moonshot-ai/agent-core-v2';
 import { ContextAppendMessage } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextEvents';
-import { TurnStarted } from '@moonshot-ai/agent-core-v2/agent/loop/turnEvents';
+import { CoreLoopEvent } from '@moonshot-ai/agent-core-v2/agent/loop/coreLoopEvent';
 import { TurnEnded, TurnPrompt } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import {
   ToolCallStarted,
   ToolResultEvent,
 } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
 import { startKimiServices, type KimiServices } from '@moonshot-ai/testkit/services';
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import type { SessionRatingResult } from '../src/protocol/rest-session-rating';
 import { pino } from 'pino';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -95,10 +96,28 @@ class RatingClient {
         message: { role: 'user', content: [{ type: 'text', text: 'Please rate.' }], origin },
       }),
     );
-    bus.publish(new TurnStarted({ agentId: MAIN_AGENT_ID, turnId, origin }));
+    const message = {
+      role: 'user' as const,
+      content: [{ type: 'text' as const, text: 'Please rate.' }],
+      attributes: { origin },
+    };
+    bus.publish(new CoreLoopEvent({
+      agentId: MAIN_AGENT_ID,
+      event: { type: 'turn.started', turnId, trigger: 'normal', message },
+    }));
+    bus.publish(new CoreLoopEvent({
+      agentId: MAIN_AGENT_ID,
+      event: { type: 'step.started', turnId, step: 1, stepId: `step-${turnId}` },
+    }));
     during?.(bus);
-    await dispatcher.dispatch(new TurnEnded({
+    const ended = new TurnEnded({
       agentId: MAIN_AGENT_ID, turnId, reason: 'completed', requestId: 'trace-1',
+    });
+    await dispatcher.dispatch(ended);
+    bus.publish(new CoreLoopEvent({
+      agentId: MAIN_AGENT_ID,
+      event: { type: 'turn.ended', turnId, outcome: { type: 'done' }, requestId: 'trace-1' },
+      committed: ended,
     }));
   }
 
@@ -169,7 +188,7 @@ describe('session rating preview', () => {
 
   afterAll(async () => {
     await server.close();
-    await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    await removeDirectory(home);
   });
 
   function previewEvents(): [unknown, unknown, unknown][] {
@@ -249,7 +268,7 @@ describe('session rating preview outside development', () => {
 
   afterAll(async () => {
     await server.close();
-    await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    await removeDirectory(home);
   });
 
   it('ignores the preview switch when debug endpoints are off', async () => {
@@ -335,7 +354,7 @@ describe('session rating lifecycle', () => {
     await server.close();
     cloud.verify();
     await cloud.close();
-    await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    await removeDirectory(home);
   });
 
   it('does not settle on close and accepts an answer after the scope is disposed', async () => {

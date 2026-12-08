@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DaemonApiError } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { createSendFailureNotifier } from '../src/client/sendFailure';
 import { confirmSessionOccupied, retryWhileOccupied } from '../src/client/sessionOccupancy';
@@ -41,7 +42,7 @@ describe('session occupancy notices', () => {
     useConfirmDialog().settle(false);
     sessionsStore().setActiveSessionId('s1');
     warningsStore().resetWarnings();
-    initClientApi({} as never);
+    initClientApi(createFakeKimiWebApi());
     setKimiClientDeps({ t: (key) => key });
   });
 
@@ -64,7 +65,7 @@ describe('session occupancy notices', () => {
   });
 
   it('shows the holder display name in the dialog and keeps client identity in telemetry', async () => {
-    initClientApi({} as never);
+    initClientApi(createFakeKimiWebApi());
     setKimiClientDeps({
       t: translateWithClient,
     });
@@ -85,7 +86,7 @@ describe('session occupancy notices', () => {
   });
 
   it('shows the holder display name in occupied warnings', () => {
-    initClientApi({} as never);
+    initClientApi(createFakeKimiWebApi());
     setKimiClientDeps({
       t: translateWithClient,
     });
@@ -145,7 +146,7 @@ describe('session occupancy notices', () => {
     ['gives up without taking over', false],
   ] as const)('offers takeover once a retry is still occupied and %s', async (_label, confirmed) => {
     const takeoverSessionLock = vi.fn(async () => {});
-    initClientApi({ takeoverSessionLock } as never);
+    initClientApi(createFakeKimiWebApi({ takeoverSessionLock } as never));
     setKimiClientDeps({
       t: (key) => key,
     });

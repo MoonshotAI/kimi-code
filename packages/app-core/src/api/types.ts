@@ -72,6 +72,10 @@ export interface AppSessionUsage {
   turnCount: number;
 }
 
+export type AppClientKind = 'desktop' | 'desktop/rc' | 'cli' | 'cli/web' | 'cli/rc' | 'vscode' | 'acp';
+
+export type AppVisibilityClientKind = 'desktop' | 'cli' | 'vscode' | 'acp';
+
 export interface AppSession {
   id: string;
   title: string;
@@ -93,6 +97,8 @@ export interface AppSession {
   pullRequest?: { number: number; state: 'open' | 'closed' | 'merged'; url: string } | null;
   hostId?: string;
   worktree?: AppSessionWorktree;
+  clientKind?: AppClientKind;
+  visibility?: readonly AppVisibilityClientKind[];
 }
 
 export interface AppWorktreeBase {
@@ -443,6 +449,8 @@ export interface AppWorkspace {
   additionalDirs: string[];
   lastOpenedAt?: string;
   sessionCount: number;
+  clientKind?: AppClientKind;
+  visibility?: readonly AppVisibilityClientKind[];
 }
 
 export interface FsBrowseEntry {
@@ -682,6 +690,26 @@ export interface AppAgentState {
   planMode: boolean;
   swarmMode: boolean;
   towerMode: boolean;
+  profileRevision?: number;
+}
+
+export interface AppSessionProfileUpdate {
+  session: AppSession;
+  agent?: AppAgentState;
+}
+
+export interface UpdateSessionInput {
+  title?: string;
+  cwd?: string;
+  model?: string;
+  permissionMode?: string;
+  planMode?: boolean;
+  swarmMode?: boolean;
+  towerMode?: boolean;
+  towerBase?: string;
+  goalObjective?: string;
+  goalControl?: 'pause' | 'resume' | 'cancel' | 'edit';
+  thinking?: string;
 }
 
 export interface AppAgentUsage {
@@ -809,7 +837,7 @@ export interface AgentTurnsQuery {
 export interface KimiEventHandlers {
   onEvent(event: AppEvent, meta: KimiEventMeta): void;
   onError(code: number, msg: string, fatal: boolean): void;
-  onConnectionChange(connected: boolean): void;
+  onConnectionChange(connected: boolean, hostId?: string): void;
   onConversation?(sessionId: string, agentId: string, frame: ConversationFrame): void;
   onConversationFailed?(sessionId: string, code: number, msg: string): void;
   onTaskList?(sessionId: string, agentId: string, tasks: readonly SessionTask[]): void;
@@ -1341,7 +1369,7 @@ export interface KimiWebApi {
   listSessionGroups(input?: ListSessionGroupsInput, options?: ReadRequestOptions): Promise<SessionGroupsPage>;
   createSession(input: { title?: string; cwd?: string; model?: string; workspaceId?: string; planMode?: boolean; worktree?: AppWorktreeSetupRequest }): Promise<AppSession>;
   getSession(sessionId: string, options?: ReadRequestOptions): Promise<AppSession>;
-  updateSession(sessionId: string, input: { title?: string; cwd?: string; model?: string; permissionMode?: string; planMode?: boolean; swarmMode?: boolean; towerMode?: boolean; towerBase?: string; goalObjective?: string; goalControl?: 'pause' | 'resume' | 'cancel' | 'edit'; thinking?: string }): Promise<AppSession>;
+  updateSession(sessionId: string, input: UpdateSessionInput): Promise<AppSessionProfileUpdate>;
   evaluateSessionRating(sessionId: string, turnId: string): Promise<AppSessionRatingOffer | null>;
   reportSessionRating(sessionId: string, report: AppSessionRatingReport): Promise<void>;
   createFeedback(input: CreateFeedbackInput): Promise<{ feedback_id: number }>;
@@ -1500,7 +1528,7 @@ export interface KimiWebApi {
     errorMessage?: string;
   } | null>;
   cancelOAuthLogin(): Promise<{ cancelled: boolean; status: string }>;
-  logout(): Promise<{ loggedOut: boolean }>;
+  logout(options?: { readonly reason?: 'revoked' }): Promise<{ loggedOut: boolean }>;
   getUsage(): Promise<ManagedQuotaResult>;
   getUserInfo(): Promise<ManagedUserInfoResult>;
   listManagedWorkspaces(): Promise<ManagedWorkspacesResult>;

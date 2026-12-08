@@ -2,13 +2,14 @@ import { existsSync } from 'node:fs';
 import { chmod, mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { ISessionManager, IWorktreeService } from '@moonshot-ai/agent-core-v2';
+import { IProjectService, ISessionManager, IWorktreeService } from '@moonshot-ai/agent-core-v2';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { gitOutput, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 
 import { ErrorCode } from '../src/protocol/error-codes';
 import type { Session } from '../src/protocol/session';
-import { useWorktreeServer, withResolvers } from './helpers/worktreeServer';
+import { authedFetch } from './helpers/auth';
+import { useWorktreeServer, withResolvers, type Envelope } from './helpers/worktreeServer';
 
 interface WorktreeWire {
   path: string;
@@ -39,7 +40,7 @@ describe('server-v2 worktree inventory', () => {
   }
 
   async function listedAt(path: string): Promise<WorktreeWire | undefined> {
-    return (await listWorktrees()).items.find((item) => item.path === path);
+    return (await listWorktrees()).items.find((item) => item.path === slashPathOf(path));
   }
 
   function deleteSession(id: string, body?: { remove_worktree?: boolean; delete_branch?: boolean }) {
@@ -62,19 +63,19 @@ describe('server-v2 worktree inventory', () => {
     await post(`/sessions/${fork.data.id}:archive`);
 
     const listed = await listWorktrees('?refresh=sizes');
-    const mine = listed.items.filter((item) => item.repo_root === root);
+    const mine = listed.items.filter((item) => item.repo_root === slashPathOf(root));
 
     expect(mine.map((item) => [item.path, item.origin])).toEqual(
       [
-        [external, 'external'],
-        [path, 'product'],
+        [slashPathOf(external), 'external'],
+        [slashPathOf(path), 'product'],
       ].toSorted(([a], [b]) => a!.localeCompare(b!)),
     );
-    expect(listed.items.some((item) => item.path === root)).toBe(false);
-    const product = mine.find((item) => item.path === path)!;
+    expect(listed.items.some((item) => item.path === slashPathOf(root))).toBe(false);
+    const product = mine.find((item) => item.path === slashPathOf(path))!;
     expect(product).toMatchObject({
       name: session.worktree!.branch!.slice('kimi/'.length),
-      repo_root: root,
+      repo_root: slashPathOf(root),
       workspace_id: workspaceId,
       workspace_name: 'inventory',
       branch: session.worktree!.branch,
@@ -84,7 +85,7 @@ describe('server-v2 worktree inventory', () => {
       { id: session.id, title: '', archived: false, busy: false },
       { id: fork.data.id, title: 'forked', archived: true, busy: false },
     ]);
-    expect(mine.find((item) => item.path === external)).toMatchObject({
+    expect(mine.find((item) => item.path === slashPathOf(external))).toMatchObject({
       name: 'inventory-external',
       branch: 'manual',
       workspace_id: workspaceId,
@@ -104,6 +105,47 @@ describe('server-v2 worktree inventory', () => {
     expect((await get<Session>(`/sessions/${session.id}`)).data.worktree?.branch).toBe('renamed-by-agent');
     await expect.poll(async () => (await stored(session.id))?.branch).toBe('renamed-by-agent');
     expect((await listedAt(path))?.branch).toBe('renamed-by-agent');
+  });
+
+  it('filters hidden projects and sessions from list and inspect by caller client kind', async () => {
+    const { workspaceId } = await project('visibility');
+    const visible = await settledWorktree(workspaceId);
+    const path = visible.worktree!.path!;
+    const hidden = await fixture.server.core.accessor.get(ISessionManager).create({
+      workspaceId,
+      workDir: path,
+      clientKind: 'cli',
+    });
+    const cliRoot = await createRepo('visibility-cli-only');
+    await fixture.server.core.accessor.get(IProjectService).create({ root: cliRoot, clientKind: 'cli' });
+    gitOutput(cliRoot, 'worktree', 'add', '-q', '-b', 'cli-manual', join(fixture.scratch, 'visibility-cli-wt'));
+
+    const base = `http://127.0.0.1:${fixture.server.port}`;
+    const desktopHeaders = { 'x-kimi-caller-client-kind': 'desktop' };
+    const listed = (await (
+      await authedFetch(fixture.server, base, '/api/v1/worktrees', { headers: desktopHeaders })
+    ).json()) as Envelope<{ items: WorktreeWire[] }>;
+    expect(listed.code).toBe(0);
+    expect(listed.data.items.some((item) => item.repo_root === slashPathOf(cliRoot))).toBe(false);
+    expect(listed.data.items.find((item) => item.path === slashPathOf(path))?.sessions.map((s) => s.id)).toEqual([
+      visible.id,
+    ]);
+
+    const inspected = (await (
+      await authedFetch(fixture.server, base, '/api/v1/worktrees:inspect', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...desktopHeaders },
+        body: JSON.stringify({ paths: [path] }),
+      })
+    ).json()) as Envelope<{ items: { path: string; sessions: { id: string }[] }[] }>;
+    expect(inspected.code).toBe(0);
+    expect(inspected.data.items[0]?.sessions.map((s) => s.id)).toEqual([visible.id]);
+
+    const all = await listWorktrees();
+    expect(all.items.some((item) => item.repo_root === slashPathOf(cliRoot))).toBe(true);
+    expect(all.items.find((item) => item.path === slashPathOf(path))?.sessions.map((s) => s.id).toSorted()).toEqual(
+      [visible.id, hidden.id].toSorted(),
+    );
   });
 
   it('reports what removing a worktree would lose', async () => {

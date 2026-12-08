@@ -7,7 +7,7 @@ import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices, type TestInstantiationService } from '#/_base/di/test';
 import { Emitter } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
-import { IOAuthService, type OAuthIdentityChange } from '#/app/auth/auth';
+import { IOAuthService, type OAuthIdentityChange } from '#/features/auth/auth';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import {
   BUSINESS_SYSTEM_PROMPT_CONFIG_NAME,
@@ -16,8 +16,8 @@ import {
 } from '#/app/businessSystemPrompt/businessSystemPrompt';
 import { BusinessSystemPromptService } from '#/app/businessSystemPrompt/businessSystemPromptService';
 import { IConfigService } from '#/app/config/config';
-import type { ProviderConfig } from '#/provider-catalog/provider/provider';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import type { ProviderConfig } from '#/features/providerCatalog/catalog/provider/provider';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 const BASE_URL = 'https://coding.example.test/coding/v1';
 const OAUTH_HOST = 'https://oauth.example.test';
@@ -102,6 +102,11 @@ describe('business system prompt response', () => {
 
   it('fails after the five second timeout', async () => {
     vi.useFakeTimers();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(new DOMException('timed out', 'TimeoutError')), ms);
+      return controller.signal;
+    });
     const fetchImpl = vi.fn<typeof fetch>().mockImplementation((_input, init) =>
       new Promise<Response>((_resolve, reject) => {
         init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
@@ -116,6 +121,7 @@ describe('business system prompt response', () => {
       await vi.advanceTimersByTimeAsync(5_000);
       await expect(pending).resolves.toEqual({ kind: 'failure' });
     } finally {
+      timeout.mockRestore();
       vi.useRealTimers();
     }
   });
@@ -187,7 +193,6 @@ describe('BusinessSystemPromptService', () => {
 
   afterEach(() => {
     disposables.dispose();
-    vi.unstubAllGlobals();
   });
 
   function createService(): BusinessSystemPromptService {
@@ -251,6 +256,11 @@ describe('BusinessSystemPromptService', () => {
 
   it('bounds a hanging token lookup by the five second refresh timeout', async () => {
     vi.useFakeTimers();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(new DOMException('timed out', 'TimeoutError')), ms);
+      return controller.signal;
+    });
     try {
       getAccessToken.mockReturnValue(new Promise<string>(() => {}));
       const service = createService();
@@ -267,6 +277,7 @@ describe('BusinessSystemPromptService', () => {
       expect(fetchImpl).not.toHaveBeenCalled();
       expect(warn).toHaveBeenCalledTimes(1);
     } finally {
+      timeout.mockRestore();
       vi.useRealTimers();
     }
   });

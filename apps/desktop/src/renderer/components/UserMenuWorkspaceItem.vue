@@ -1,5 +1,8 @@
 <script setup lang="ts">
+import { computed } from 'vue';
+import { useI18n } from 'vue-i18n';
 import type { ManagedWorkspace } from '../api/types';
+import { managedWorkspaceDisplayName } from '@moonshot-ai/app-core/lib';
 import { Avatar, Icon, MenuItem, Spinner } from '@moonshot-ai/app-ui';
 
 const props = withDefaults(
@@ -20,6 +23,9 @@ defineEmits<{
   select: [workspace: ManagedWorkspace];
   mouseenter: [event: MouseEvent];
 }>();
+
+const { t } = useI18n();
+const displayName = computed(() => managedWorkspaceDisplayName(props.workspace, t));
 </script>
 
 <template>
@@ -42,7 +48,7 @@ defineEmits<{
       </template>
     </Avatar>
     <span class="user-menu-ws-body">
-      <span class="user-menu-ws-name">{{ props.workspace.name }}</span>
+      <span class="user-menu-ws-name">{{ displayName }}</span>
       <span class="user-menu-ws-type">{{ props.subtitle }}</span>
     </span>
     <span class="user-menu-ws-status" aria-hidden="true">

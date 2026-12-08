@@ -60,7 +60,6 @@ afterEach(() => {
   document.body.innerHTML = '';
   if (originalBridge === undefined) delete (window as { kimiDesktop?: unknown }).kimiDesktop;
   else (window as { kimiDesktop?: unknown }).kimiDesktop = originalBridge;
-  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 

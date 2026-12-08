@@ -20,6 +20,7 @@ import { toAbsoluteDir, type AbsoluteDir } from '#/_base/utils/workdir-slug';
 import { ErrorCodes } from '#/errors';
 import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
+import { resolveProgramPath } from '#/environment/programPath';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { IHostProcessService } from '#/os/interface/hostProcess';
 import { IProjectInstanceManager, type ProjectInstanceChange } from '#/project/projectInstance/projectInstanceManager';
@@ -229,12 +230,8 @@ describe('GitService', () => {
       writeFileSync(join(planted, 'git'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
       vi.stubEnv('PATH', planted);
       spawn.mockClear();
-      try {
-        await expect(service.status(repo)).rejects.toMatchObject({ code: ErrorCodes.FS_GIT_UNAVAILABLE });
-        expect(spawn).not.toHaveBeenCalled();
-      } finally {
-        vi.unstubAllEnvs();
-      }
+      await expect(service.status(repo)).rejects.toMatchObject({ code: ErrorCodes.FS_GIT_UNAVAILABLE });
+      expect(spawn).not.toHaveBeenCalled();
     });
 
     it('throws FS_GIT_UNAVAILABLE when not a repo', async () => {
@@ -355,22 +352,37 @@ describe('GitService', () => {
   });
 
   describe('pullRequest', () => {
+    function installGh(stdout: string, stderr = '', exitCode = 0): void {
+      const fakeBin = mkdtempSync(join(tmpdir(), 'fake-gh-'));
+      const isWindows = process.platform === 'win32';
+      const script = isWindows
+        ? [
+            '@echo off',
+            ...(stdout === '' ? [] : [`echo ${stdout}`]),
+            ...(stderr === '' ? [] : [`>&2 echo ${stderr}`]),
+            `exit /b ${exitCode}`,
+            '',
+          ].join('\r\n')
+        : [
+            '#!/bin/sh',
+            ...(stdout === '' ? [] : [`printf '%s\\n' '${stdout}'`]),
+            ...(stderr === '' ? [] : [`printf '%s\\n' '${stderr}' >&2`]),
+            `exit ${exitCode}`,
+            '',
+          ].join('\n');
+      writeFileSync(join(fakeBin, isWindows ? 'gh.cmd' : 'gh'), script, { mode: 0o755 });
+      vi.stubEnv('PATH', `${fakeBin}${delimiter}${process.env['PATH'] ?? ''}`);
+      onTestFinished(() => {
+        rmSync(fakeBin, { recursive: true, force: true });
+      });
+    }
+
     it('re-reads the pull request after a branch switch and skips gh on a detached HEAD', async () => {
       writeFileSync(join(repo, 'a.txt'), 'hello\n');
       commitAll('init');
-      const fakeBin = mkdtempSync(join(tmpdir(), 'fake-gh-'));
-      writeFileSync(
-        join(fakeBin, 'gh'),
-        `#!/bin/sh\necho '{"number":7,"url":"https://github.com/acme/repo/pull/7","state":"OPEN","isDraft":false}'\n`,
-        { mode: 0o755 },
-      );
-      vi.stubEnv('PATH', `${fakeBin}${delimiter}${process.env['PATH'] ?? ''}`);
-      onTestFinished(() => {
-        vi.unstubAllEnvs();
-        rmSync(fakeBin, { recursive: true, force: true });
-      });
+      installGh('{"number":7,"url":"https://github.com/acme/repo/pull/7","state":"OPEN","isDraft":false}');
       const spawn = vi.spyOn(HostProcessService.prototype, 'spawn');
-      const ghCalls = (): number => spawn.mock.calls.filter(([command]) => basename(command) === 'gh').length;
+      const ghCalls = (): number => spawn.mock.calls.filter(([command]) => basename(command, '.cmd') === 'gh').length;
 
       await expect(service.pullRequest(repo)).resolves.toMatchObject({ number: 7 });
       await service.status(repo);
@@ -389,7 +401,9 @@ describe('GitService', () => {
     it.each([
       {
         name: 'a pull request',
-        script: `echo '{"number":7,"url":"https://github.com/acme/repo/pull/7","state":"OPEN","isDraft":true}'`,
+        stdout: '{"number":7,"url":"https://github.com/acme/repo/pull/7","state":"OPEN","isDraft":true}',
+        stderr: '',
+        exitCode: 0,
         expected: {
           pullRequest: { number: 7, state: 'draft', url: 'https://github.com/acme/repo/pull/7' },
           status: 'found',
@@ -397,22 +411,30 @@ describe('GitService', () => {
       },
       {
         name: 'a branch without a pull request',
-        script: `echo 'no pull requests found for branch "main"' >&2; exit 1`,
+        stdout: '',
+        stderr: 'no pull requests found for branch "main"',
+        exitCode: 1,
         expected: { pullRequest: null, status: 'none' },
       },
       {
         name: 'a repository that is not on GitHub',
-        script: `echo 'none of the git remotes configured for this repository point to a known GitHub host' >&2; exit 1`,
+        stdout: '',
+        stderr: 'none of the git remotes configured for this repository point to a known GitHub host',
+        exitCode: 1,
         expected: { pullRequest: null, status: 'none' },
       },
       {
         name: 'a gh that is not signed in',
-        script: `echo 'To get started with GitHub CLI, please run:  gh auth login' >&2; exit 4`,
+        stdout: '',
+        stderr: 'To get started with GitHub CLI, please run:  gh auth login',
+        exitCode: 4,
         expected: { pullRequest: null, status: 'unavailable' },
       },
       {
         name: 'a gh failure',
-        script: `echo 'HTTP 502: Bad Gateway' >&2; exit 1`,
+        stdout: '',
+        stderr: 'HTTP 502: Bad Gateway',
+        exitCode: 1,
         expected: {
           pullRequest: null,
           status: 'failed',
@@ -421,19 +443,15 @@ describe('GitService', () => {
       },
       {
         name: 'unreadable gh output',
-        script: `echo 'not json'`,
+        stdout: 'not json',
+        stderr: '',
+        exitCode: 0,
         expected: { pullRequest: null, status: 'failed', error: 'not json' },
       },
-    ])('classifies $name', async ({ script, expected }) => {
+    ])('classifies $name', async ({ stdout, stderr, exitCode, expected }) => {
       writeFileSync(join(repo, 'a.txt'), 'hello\n');
       commitAll('init');
-      const fakeBin = mkdtempSync(join(tmpdir(), 'fake-gh-'));
-      writeFileSync(join(fakeBin, 'gh'), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
-      vi.stubEnv('PATH', `${fakeBin}${delimiter}${process.env['PATH'] ?? ''}`);
-      onTestFinished(() => {
-        vi.unstubAllEnvs();
-        rmSync(fakeBin, { recursive: true, force: true });
-      });
+      installGh(stdout, stderr, exitCode);
 
       await expect(service.pullRequestLookup(repo)).resolves.toEqual(expected);
       const status = await service.status(repo);
@@ -446,11 +464,17 @@ describe('GitService', () => {
       writeFileSync(join(repo, 'a.txt'), 'hello\n');
       commitAll('init');
       const gitDir = mkdtempSync(join(tmpdir(), 'only-git-'));
-      const realGit = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
-      writeFileSync(join(gitDir, 'git'), `#!/bin/sh\nexec '${realGit}' "$@"\n`, { mode: 0o755 });
+      const realGit = resolveProgramPath('git', { cwd: repo });
+      const isWindows = process.platform === 'win32';
+      writeFileSync(
+        join(gitDir, isWindows ? 'git.cmd' : 'git'),
+        isWindows
+          ? `@echo off\r\n"${realGit}" %*\r\nexit /b %errorlevel%\r\n`
+          : `#!/bin/sh\nexec '${realGit}' "$@"\n`,
+        { mode: 0o755 },
+      );
       vi.stubEnv('PATH', gitDir);
       onTestFinished(() => {
-        vi.unstubAllEnvs();
         rmSync(gitDir, { recursive: true, force: true });
       });
 
@@ -461,7 +485,7 @@ describe('GitService', () => {
       await expect(service.status(repo, { includePullRequest: false })).resolves.not.toHaveProperty(
         'pull_request_status',
       );
-      git(repo, 'checkout', '-q', '--detach');
+      execFileSync(realGit, ['checkout', '-q', '--detach'], { cwd: repo });
       await expect(service.pullRequestLookup(repo)).resolves.toEqual({ pullRequest: null, status: 'none' });
     });
 
@@ -564,9 +588,6 @@ describe('GitService', () => {
       ['diff of a file that was only touched', true, (cwd: string) => service.diff(cwd, 'b.txt', join(cwd, 'b.txt'))],
     ] as const)('%s leaves the index alone, so a git command the user runs at the same time cannot hit index.lock', async (_name, edit, read) => {
       vi.stubEnv('GIT_OPTIONAL_LOCKS', undefined);
-      onTestFinished(() => {
-        vi.unstubAllEnvs();
-      });
       writeFileSync(join(repo, 'a.txt'), 'hello\n');
       writeFileSync(join(repo, 'b.txt'), 'same\n');
       commitAll('init');
@@ -1130,9 +1151,6 @@ describe('locateCheckout', () => {
     const plain = lab.dir('plain');
     vi.stubEnv('GIT_DIR', `${other}/.git`);
     vi.stubEnv('GIT_WORK_TREE', other);
-    onTestFinished(() => {
-      vi.unstubAllEnvs();
-    });
 
     await expect(locate(plain)).resolves.toEqual({ kind: 'own', reason: 'not-a-repo' });
   });

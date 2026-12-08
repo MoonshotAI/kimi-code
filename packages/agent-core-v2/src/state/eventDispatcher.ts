@@ -19,9 +19,7 @@ export interface DurableAgentRuntimeParticipant<State = any> {
   readonly id: string;
   readonly events: readonly Event2Class<any, any>[];
   readonly undoable: boolean;
-  readonly mutableReplay?: boolean;
   readonly transition: StateFold<State>;
-  readonly onUndo?: (state: State, count: number) => State;
   onWillReplay?(): void;
   onDidReplay?(state: State, outcome: ReplayOutcome): void;
   getState(): State;
@@ -41,7 +39,7 @@ export interface IEventDispatcher extends DurableRuntimeParticipantHost {
 
   dispatch(event: Event2<any>): Promise<void>;
   onDidCommit<P, E extends Event2<P>>(cls: Event2Class<P, E>, listener: (event: E) => void): IDisposable;
-  attachLate(participant: DurableAgentRuntimeParticipant): Promise<IDisposable>;
+  onDidDispatch<P, E extends Event2<P>>(cls: Event2Class<P, E>, listener: (event: E) => void): IDisposable;
   restore(): Promise<void>;
   flush(): Promise<void>;
 }

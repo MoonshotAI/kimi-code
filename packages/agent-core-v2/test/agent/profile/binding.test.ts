@@ -1,7 +1,9 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { resolve as resolveHostPath } from 'node:path';
 import { join, normalize } from 'pathe';
 
+import { say } from '@moonshot-ai/testkit/model';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Emitter, Event } from '#/_base/event';
@@ -34,7 +36,7 @@ import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { executeLegacyTool } from '../toolExecutor/execute';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
-import { SELECT_TOOLS_TOOL_NAME } from '#/agent/toolSelect/toolSelect';
+import { SELECT_TOOLS_TOOL_NAME } from '#/features/toolSelect/toolSelect';
 import { IAtomicDocumentStore, type IAtomicDocumentStore as AtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
@@ -48,6 +50,7 @@ import type { ExecutableTool, ToolExecution, ToolResult, ToolSource } from '#/to
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
 
 import { deferredAgentIdentityStub } from '../../app/agentIdentity/stubs';
+import { hostPathClass } from '../../mcpCore/stubs';
 import {
   InMemoryWireRecordPersistence,
   agentService,
@@ -55,6 +58,7 @@ import {
   createTestAgent,
   hostEnvironmentServices,
   sessionService,
+  useTestkitModel,
   type TestAgentContext,
 } from '../../harness';
 
@@ -359,7 +363,7 @@ describe('AgentProfileService.bind', () => {
   });
 
   it('binds an environment disclosure snapshot with only the session cwd', async () => {
-    ctx = createTestAgent(hostEnvironmentServices(homeDir));
+    ctx = createTestAgent(hostEnvironmentServices(homeDir, hostPathClass));
     const svc = ctx.get(IAgentLoopService);
 
     await ctx.get(IAgentLoopService).bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
@@ -687,6 +691,7 @@ describe('AgentProfileService.bind', () => {
 });
 
 describe('AgentToolPolicyService tool denylist', () => {
+  const model = useTestkitModel();
   beforeAll(() => {
     registerAgentProfile({
       name: 'deny-builtin',
@@ -844,7 +849,7 @@ describe('AgentToolPolicyService tool denylist', () => {
       reload: async () => {},
     } as unknown as ISessionAgentProfileCatalog;
     ctx = createTestAgent(
-      { persistence },
+      { persistence, model: model() },
       hostEnvironmentServices(homeDir),
       sessionService(ISessionAgentProfileCatalog, emptyCatalog),
     );
@@ -883,10 +888,10 @@ describe('AgentToolPolicyService tool denylist', () => {
       activeToolNames: ['Grep'],
     });
 
-    ctx.mockNextResponse({ type: 'text', text: 'ok' });
+    model().script(say('ok'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'hello' }] });
     await ctx.untilTurnEnd();
-    expect(ctx.lastLlmInput().input.systemPrompt).toBe('persisted-effective-SP');
+    expect(model().request(0).view.system).toBe('persisted-effective-SP');
     await ctx.get(IAgentConversationUndoService).undo(1);
     expect(resumed.profile.data()).toMatchObject({
       modelAlias: MOCK_MODEL,
@@ -1377,7 +1382,7 @@ describe('AgentToolPolicyService executor enforcement', () => {
     const result = await executeDirectToolCall(ctx, SELECT_TOOLS_TOOL_NAME);
 
     expect(result).toMatchObject({
-      output: 'Invalid args for tool "select_tools": must have required property \'names\'',
+      output: 'Invalid args for tool "select_tools": must have required property \'names\'\n\nReceived arguments:\n{}\n\nUpdate the arguments and call the tool again.',
     });
     expect(result.output).not.toContain('disabled by the active tool policy');
   });
@@ -1500,6 +1505,30 @@ describe('AgentProfileService tool-pattern warnings', () => {
     expect(toolPatternWarnings()).toEqual([]);
   });
 
+  it('stays silent when a feature-contributed tool is disabled in global [tools] config', async () => {
+    ctx = createTestAgent(
+      { initialConfig: { tools: { disabled: [SELECT_TOOLS_TOOL_NAME] } } },
+      hostEnvironmentServices(homeDir),
+    );
+    await ctx.get(IAgentLoopService).bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
+
+    expect(toolPatternWarnings()).toEqual([]);
+  });
+
+  it('stays silent when an inactive feature-contributed tool is listed in profile disallowedTools', async () => {
+    ctx = createTestAgent(hostEnvironmentServices(homeDir));
+    ctx.get(IAgentToolRegistryService).unregister(SELECT_TOOLS_TOOL_NAME);
+    await ctx.get(IAgentLoopService).applyProfile(
+      normalizeAgentProfile({
+        name: 'no-dynamic-tools',
+        disallowedTools: [SELECT_TOOLS_TOOL_NAME],
+        systemPrompt: () => 'static profile',
+      }),
+    );
+
+    expect(toolPatternWarnings()).toEqual([]);
+  });
+
   it('bind also publishes the warnings', async () => {
     registerAgentProfile({
       name: 'bind-bad-patterns',
@@ -1585,7 +1614,7 @@ describe('agentsMdReminder seeding', () => {
   ): IAgentLoopService {
     ctx = createTestAgent(
       { cwd: workDir },
-      hostEnvironmentServices(homeDir),
+      hostEnvironmentServices(homeDir, hostPathClass),
       agentService(IAgentAgentsMdReminderService, {
         _serviceBrand: undefined,
         seedInjected,
@@ -1602,7 +1631,7 @@ describe('agentsMdReminder seeding', () => {
     seedInjected.mockClear();
     await ctx.get(IAgentLoopService).bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
 
-    expect(seedInjected).toHaveBeenCalledWith([normalize(join(workDir, 'AGENTS.md'))], workDir);
+    expect(seedInjected).toHaveBeenCalledWith([normalize(join(workDir, 'AGENTS.md'))], resolveHostPath(workDir));
     expect(profile.data().agentsMdPaths).toEqual([normalize(join(workDir, 'AGENTS.md'))]);
   });
 

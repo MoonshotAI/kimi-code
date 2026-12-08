@@ -5,8 +5,8 @@
 ## 怎么判断
 
 - **账本**：testkit 的假模型给每个会话记一本账，默认对所有场景都开着。每个主请求和压缩请求都必须延续上一个主请求；有意的断点在触发它的请求之前用 `model.expectCacheBreak(原因, { at, keepsBefore })` 声明，`at` 说明断在哪一段（例如 `history`、模型设置），`keepsBefore` 写明哪条历史消息之前必须原样保留（撤销场景写被撤回的提示词）。声明只解释它之后到达的请求。主请求必须带缓存键，收尾时还查每个会话只用了一个缓存键。
-- **清单**：[`catalog.yaml`](catalog.yaml) 列出所有会改变请求的用户操作，每项写明承诺保持（`keeps`）还是有意断开（`breaks`，带断点位置和原因），以及哪些测试覆盖它、没覆盖的缺什么。清单是这个目录的权威说明，本 README 不重复它的内容。
-- **检查**：`scripts/checks/e2e-cache-catalog.mjs` 保证每项都有测试或写明的缺口，每个场景都登记了；承诺保持的场景不能声明断点，承诺断开的场景要用清单里的原因声明。
+- **清单**：[`catalog.yaml`](catalog.yaml) 的 `entries` 列出所有会改变请求的用户操作，每项写明承诺保持（`keeps`）还是有意断开（`breaks`，带断点位置和原因），以及哪些测试覆盖它、没覆盖的缺什么。`sources` 是从产品代码这一侧登记的来源：注册到请求管线上的解析器和恢复、重建历史的调用点、wire 记录类型、配置段、各个面的斜杠命令。能改请求的写 `affects: request`，并列出对应的条目或写明缺口；改不了请求的写 `affects: nothing` 和理由。清单是这个目录的权威说明，本 README 不重复它的内容。
+- **检查**：`scripts/checks/e2e-cache-catalog.mjs` 保证每项都有测试或写明的缺口，每个场景都登记了；承诺保持的场景不能声明断点，承诺断开的场景要用清单里的原因声明。它还从产品代码和两份清单文件（`wire-manifest.d.ts`、`config-manifest.toml`）里找出全部来源，和 `sources` 对照：代码里多出没登记的来源、登记了代码里已经没有的来源，都会报错。产品新加一个能改请求的东西时，lint 会要求先想清楚它属于哪个条目、有没有测试。
 - **先证明操作生效**：缓存场景先确认操作真的发生了（用户看得到的效果，或者模型收到的内容），再断言前后请求的延续关系。否则操作没生效时，账本比较的是两次一样的请求，永远是绿的。
 
 ## 改动须知
@@ -50,7 +50,7 @@
 | `side-question-keeps-the-prefix` | D9 | `/btw` 问个旁支问题再回来，主对话前缀不变，旁支请求复用这个前缀 | #5578 |
 | `files-changed-outside-the-product-keep-the-prefix` | E2 | 两个回合之间用户在产品外改、加文件，前缀不变 | #5526 |
 | `git-branch-switch-keeps-the-prefix` | E3 | 两个回合之间在终端里切 git 分支，前缀不变 | #5578 |
-| `trusting-a-new-folder-keeps-the-prefix` | E4 | 信任新文件夹后，多个回合和重启都在一个前缀上 | #5526 |
+| `trusting-a-new-folder-keeps-the-prefix` | E4 | 信任新文件夹后，多个回合和重启都在一个前缀上（TUI、Desktop、Web） | #5526 |
 | `date-change-keeps-the-prefix` | E5 | 会话中途本地日期变了（含重启），前缀不变 | #5570（加入测试时钟时） |
 | `init-keeps-the-prefix` | E6 | `/init` 生成 `AGENTS.md` 之后，系统提示词、工具列表、前缀不变 | #5578 |
 | `page-refresh-keeps-the-prefix` | F3 | 刷新 Web 页面之后再发一条，前缀延续，刷新前选的思考强度和权限模式没有被页面改回默认 | 补 #5838 把刷新页面算作重建、但还没有场景用过的缺口 |

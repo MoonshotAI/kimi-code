@@ -48,7 +48,6 @@ afterEach(() => {
   app.unmount();
   host.remove();
   Reflect.deleteProperty(window, 'kimiDesktop');
-  vi.unstubAllGlobals();
 });
 
 describe('screenshot guidance', () => {

@@ -14,12 +14,12 @@ import type {
   ConfigInspectValue,
   ConfigTarget,
 } from '@moonshot-ai/agent-core-v2/app/config/config';
-import type { ProviderConfig } from '@moonshot-ai/agent-core-v2/provider-catalog/provider/provider';
+import type { ProviderConfig } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/provider/provider';
 import type {
   AuthStatus,
   IOAuthService,
   OAuthLoginOptions,
-} from '@moonshot-ai/agent-core-v2/app/auth/auth';
+} from '@moonshot-ai/agent-core-v2/features/auth/auth';
 import type {
   BetaMasterSwitchState,
   ExperimentalFeatureState,
@@ -29,9 +29,9 @@ import type {
   FsHomeResponse,
 } from '@moonshot-ai/agent-core-v2/app/hostFolderBrowser/hostFolderBrowser';
 import type { FileMeta } from '@moonshot-ai/agent-core-v2/app/file/fileService';
-import type { ModelRecord } from '@moonshot-ai/agent-core-v2/provider-catalog/model/model';
-import type { IProviderDiscoveryService } from '@moonshot-ai/agent-core-v2/app/kosongConfig/discovery';
-import type { IModelsDevImportService } from '@moonshot-ai/agent-core-v2/app/kosongConfig/modelsDevImport';
+import type { ModelRecord } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/model/model';
+import type { IProviderDiscoveryService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/discovery';
+import type { IModelsDevImportService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/modelsDevImport';
 
 import type { McpServerConfig } from '../../contract/mcp.js';
 import type { CallOptions } from '../channel.js';
@@ -55,7 +55,7 @@ import type {
 } from '@moonshot-ai/agent-core-v2/app/plugin/types';
 import type { CapabilityInstallOptions, CapabilityStatus } from '@moonshot-ai/agent-core-v2/app/capability/types';
 import type { InstallPluginInput } from '@moonshot-ai/agent-core-v2/app/plugin/plugin';
-import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 
 export type Caller = (
   service: string,
@@ -334,10 +334,12 @@ export function createGlobalFacade(scoped: ScopedCaller, scopedStream: ScopedStr
           { workDir, additionalDirs, mcpServers, environmentId },
         ])) as { id: string };
         const scope = { sessionId: handle.id };
-        if (title !== undefined) {
-          await scoped(scope, 'sessionMetadata', 'setTitle', [title]);
-        }
-        return scoped(scope, 'sessionMetadata', 'read', []) as Promise<SessionMeta>;
+        const meta = (await scoped(scope, 'sessionMetadata', 'read', [])) as SessionMeta;
+        if (title === undefined) return meta;
+        await scoped(scope, 'sessionMetadata', 'update', [
+          { title, titleKind: 'custom', updatedAt: meta.updatedAt },
+        ]);
+        return { ...meta, title, titleKind: 'custom' };
       },
     },
 

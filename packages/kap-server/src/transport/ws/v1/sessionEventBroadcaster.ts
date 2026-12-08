@@ -15,6 +15,7 @@ import type {
 import {
   Error2,
   ErrorCodes,
+  IBootstrapService,
   IAgentLifecycleService,
   IConfigRegistry,
   IConfigService,
@@ -28,6 +29,10 @@ import {
   ISessionMetadata,
   IProjectService,
   followSessionLifecycles,
+  isVisibleToClient,
+  visibilityClientKind,
+  parseClientKind,
+  parseVisibility,
   getLiveSessionById,
   missingConfiguredModelAlias,
   resumeSessionById,
@@ -63,7 +68,7 @@ import { toWireQuestion } from '../../../protocol/question-wire';
 import type { AgentFeedMessage } from '../../../protocol/ws-agent';
 import type { TaskEventMessage, TaskListMessage } from '../../../protocol/ws-task';
 import { toConfigResponse } from '../../../routes/config';
-import { resolveSessionFacts, toWireSession, type SessionFacts, type SessionWireFields } from '../../../routes/sessions';
+import { CLOSED_SESSION_FACTS, resolveSessionFacts, toWireSession, type SessionFacts, type SessionWireFields } from '../../../routes/sessions';
 import type { SessionWorktreeService } from '../../../services/worktrees/sessionWorktreeService';
 import { toWireWorkspace } from '../../../routes/workspaces';
 import type { ConversationEvent, ConversationFeed } from '../../../services/conversation/conversationFeed';
@@ -96,6 +101,7 @@ export type BroadcastFrame =
   | ConversationMessage;
 
 export interface BroadcastTarget {
+  readonly viaHostBridge?: boolean;
   send(frame: BroadcastFrame, delivery?: BroadcastDelivery): void;
 }
 
@@ -147,6 +153,7 @@ export class SessionEventBroadcaster {
   private readonly sessions = new Map<string, SessionState>();
   private readonly workTrackers = new Map<string, WorkTracker>();
   private readonly globalTargets = new Set<BroadcastTarget>();
+  private readonly deletedSessionTargets = new Map<string, Set<BroadcastTarget>>();
   private globalQueue: Promise<void> = Promise.resolve();
   private readonly coreEventSubscription: IDisposable;
   private readonly deletionSubscription: IDisposable | undefined;
@@ -165,6 +172,10 @@ export class SessionEventBroadcaster {
   ) {
     const sessionManager = opts.core.accessor.get(ISessionManager);
     this.deletionSubscription = sessionManager.onWillDeleteSession?.((event) => {
+      const targets = this.sessions.get(event.sessionId)?.targets;
+      if (targets !== undefined && targets.size > 0) {
+        this.deletedSessionTargets.set(event.sessionId, new Set(targets.keys()));
+      }
       this.evictSession(event.sessionId);
     });
     this.lifecycleSubscription = followSessionLifecycles(opts.core.accessor, (service) => {
@@ -218,6 +229,10 @@ export class SessionEventBroadcaster {
 
   removeGlobalTarget(target: BroadcastTarget): void {
     this.globalTargets.delete(target);
+    for (const [sessionId, targets] of this.deletedSessionTargets) {
+      targets.delete(target);
+      if (targets.size === 0) this.deletedSessionTargets.delete(sessionId);
+    }
   }
 
   async subscribe(
@@ -414,6 +429,7 @@ export class SessionEventBroadcaster {
     for (const sessionId of this.workTrackers.keys()) this.untrackWork(sessionId);
     for (const state of this.sessions.values()) disposeSessionState(state);
     this.sessions.clear();
+    this.deletedSessionTargets.clear();
     await this.globalQueue;
   }
 
@@ -628,6 +644,9 @@ export class SessionEventBroadcaster {
               archived: meta.archived,
               archivedAt: meta.archivedAt,
               custom: meta.custom,
+              lastTurnReason: meta.lastTurnReason,
+              clientKind: meta.clientKind,
+              visibility: meta.visibility,
             };
           } catch {
             summary = undefined;
@@ -645,7 +664,7 @@ export class SessionEventBroadcaster {
       session = toWireSession(
         { ...summary, workspaceRoot },
         cwd,
-        factsOverride ?? resolveSessionFacts(this.opts.core, sessionId),
+        factsOverride ?? (change === 'archived' ? CLOSED_SESSION_FACTS : resolveSessionFacts(this.opts.core, sessionId)),
       );
     }
     if (change === 'archived') {
@@ -663,6 +682,16 @@ export class SessionEventBroadcaster {
     }
     if (patch?.title !== undefined) session = { ...session, title: patch.title };
     if (patch?.lastPrompt !== undefined) session = { ...session, last_prompt: patch.lastPrompt };
+    if (change !== 'deleted' && session.host_id === undefined && session.visibility === undefined) {
+      const indexed = await this.opts.core.accessor.get(ISessionIndex).get(sessionId);
+      if (indexed?.visibility !== undefined) {
+        session = {
+          ...session,
+          client_kind: session.client_kind ?? indexed.clientKind,
+          visibility: [...indexed.visibility],
+        };
+      }
+    }
     return { type: 'session', change, session };
   }
 
@@ -700,7 +729,11 @@ export class SessionEventBroadcaster {
     if (event.type === 'event.session.deleted') {
       const payload = sessionLifecyclePayload(corePayload);
       if (payload === undefined) return;
-      this.enqueueGlobal(event.type, () => this.sessionEvent('deleted', payload.sessionId, payload.session));
+      this.enqueueGlobal(event.type, async () => {
+        const deleted = await this.sessionEvent('deleted', payload.sessionId, payload.session);
+        if (deleted === undefined) this.deletedSessionTargets.delete(payload.sessionId);
+        return deleted;
+      });
       return;
     }
     if (event.type === 'event.workspace.created' || event.type === 'event.workspace.updated') {
@@ -814,6 +847,16 @@ export class SessionEventBroadcaster {
   }
 
   private sendGlobal(event: Event, onlyTarget?: BroadcastTarget): void {
+    const clientKind = visibilityClientKind(this.opts.core.accessor.get(IBootstrapService).clientKind);
+    const deletedTargets =
+      event.type === 'session' && event.change === 'deleted'
+        ? this.deletedSessionTargets.get(event.session.id)
+        : undefined;
+    if (event.type === 'session' && event.change === 'deleted') {
+      this.deletedSessionTargets.delete(event.session.id);
+    }
+    const hiddenSession = event.type === 'session' && !isVisibleToClient(event.session.visibility, clientKind);
+    const hiddenWorkspace = event.type === 'workspace' && !isVisibleToClient(event.workspace.visibility, clientKind);
     const { agentId: _agentId, sessionId: _sessionId, time, ...fields } = this.withCurrentPendingInteraction(event);
     const envelope = {
       ...fields,
@@ -821,6 +864,10 @@ export class SessionEventBroadcaster {
     } as EventEnvelope;
     for (const target of this.globalTargets) {
       if (onlyTarget !== undefined && target !== onlyTarget) continue;
+      if (target.viaHostBridge !== true) {
+        if (hiddenWorkspace) continue;
+        if (hiddenSession && deletedTargets?.has(target) !== true) continue;
+      }
       try {
         target.send(envelope, 'immediate');
       } catch {
@@ -1054,6 +1101,8 @@ function workspaceLifecyclePayload(payload: unknown): Project | undefined {
     additionalDirs,
     createdAt: ws.createdAt,
     lastOpenedAt: ws.lastOpenedAt,
+    clientKind: parseClientKind(ws.clientKind),
+    visibility: parseVisibility(ws.visibility),
   };
 }
 

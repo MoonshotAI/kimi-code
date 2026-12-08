@@ -318,7 +318,10 @@ export function registerSessionsRoutes(
           },
         });
         if (typeof body.title === 'string') {
-          await handle.accessor.get(ISessionMetadata).setTitle(body.title);
+          await handle.accessor.get(ISessionMetadata).update(
+            { title: body.title, titleKind: 'custom' },
+            { touchUpdatedAt: false },
+          );
         }
         const session = await toLiveWireSession(core, handle);
         core.accessor.get(IEventService).publish(
@@ -1352,6 +1355,8 @@ export function toWireSession(
     metadata: buildWireMetadata(fields.custom),
     git,
     worktree: sessionWorktreeWire(fields.custom),
+    client_kind: fields.clientKind,
+    visibility: fields.visibility === undefined ? undefined : [...fields.visibility],
   };
 }
 
@@ -1389,16 +1394,16 @@ export interface SessionFacts {
   readonly live?: boolean;
 }
 
+export const CLOSED_SESSION_FACTS: SessionFacts = {
+  busy: false,
+  mainTurnActive: false,
+  pendingInteraction: 'none',
+  live: false,
+};
+
 export function resolveSessionFacts(core: Scope, sessionId: string): SessionFacts {
   const handle = getLiveSessionById(core.accessor, sessionId);
-  if (handle === undefined) {
-    return {
-      busy: false,
-      mainTurnActive: false,
-      pendingInteraction: 'none',
-      live: false,
-    };
-  }
+  if (handle === undefined) return CLOSED_SESSION_FACTS;
   return {
     ...handle.accessor.get(ISessionActivityView).state(),
     live: true,
