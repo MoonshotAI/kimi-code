@@ -22,6 +22,8 @@ import {
   type ApprovalExpectation,
   type ChangedLines,
   type SessionBadge,
+  type SubagentConversation,
+  type SubagentExpectation,
   type TaskExpectation,
   type WaitExpectation,
   type WaitOutcome,
@@ -104,6 +106,10 @@ const DETAIL_PANEL = 'Detail panel';
 const STOP_TASK = 'stop';
 const RENDERER_TASK_STATUS: { readonly [S in TaskStatus]: string } = { running: 'running', done: 'Done', failed: 'Failed', stopped: 'Stopped' };
 const TASKS_PILL = /^(?:Bash|Background tasks)\b/;
+const SUBAGENT_PILL = /^Background Agent\b/;
+const SUBAGENT_CARDS = '.sg-card';
+const OPEN_SUBAGENT = 'Open';
+const SUBAGENT_PROMPT = '.agent-prompt, .agent-meta';
 const BACKGROUND_WORK = / \d+ running$/;
 const TODO_PILL = /^Progress \d+\/\d+$/;
 const TODO_TITLES = '.dock-work-panel.panel-todos .tc-name';
@@ -933,6 +939,95 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       if (output !== undefined) await this.expectTaskOutput(description, entry, output);
     } finally {
       if (!opened && (await pill.getAttribute('aria-pressed')) === 'true') await this.press('expectTask()', 'the background tasks, to close them', pill);
+    }
+  }
+
+  async expectSubagents(agents: readonly SubagentExpectation[]): Promise<void> {
+    const verb = 'expectSubagents()';
+    const pill = this.page.locator(`.dock-workbar${SHOWN}`).getByRole('button', { name: SUBAGENT_PILL }).first();
+    const running = agents.filter(({ status }) => status === 'running').length;
+    const wanted = agents.length === 0 ? null : running === 0 ? 'Background Agent' : `Background Agent ${running} running`;
+    const label = async (): Promise<string | null> => ((await pill.count()) === 0 ? null : ((await pill.getAttribute('aria-label')) ?? (await pill.innerText()).trim()));
+    const button = (text: string | null): string => (text === null ? 'no Background Agent button' : `the button ${JSON.stringify(text)}`);
+    if ((await this.settle(`${button(wanted)} above the message input`, async () => (await label()) === wanted, [pill])) === 'over') {
+      throw new Error(`${verb} wanted ${button(wanted)}, but the conversation shows ${button(await label())}.\n${await this.describe()}`);
+    }
+    if (wanted === null) return;
+    const listed = agents.map(({ description, status }) => `${description}: ${RENDERER_TASK_STATUS[status]}`).toSorted();
+    const opened = (await pill.getAttribute('aria-pressed')) === 'true';
+    if (!opened) await this.press(verb, wanted, pill);
+    let shown: readonly string[] = [];
+    try {
+      await until(
+        `the background agents to be ${listed.join(', ')}`,
+        async () => {
+          shown = (
+            await this.page.locator(`.dock-work-panel${SHOWN} ${SUBAGENT_CARDS}`).evaluateAll((cards) =>
+              cards.map((card) => `${card.querySelector('.sg-name')?.textContent?.trim() ?? ''}: ${card.querySelector('.sg-state')?.textContent?.trim() ?? ''}`),
+            )
+          ).toSorted();
+          return JSON.stringify(shown) === JSON.stringify(listed) ? true : undefined;
+        },
+        { timeoutMs: TIMEOUTS.wait },
+      );
+    } catch (cause) {
+      if (!(cause instanceof WaitTimeoutError)) throw cause;
+      throw new Error(`${verb} wanted the background agents ${JSON.stringify(listed)}, but the list shows ${JSON.stringify(shown)}.\n${await this.describe()}`, { cause });
+    } finally {
+      if (!opened && (await pill.getAttribute('aria-pressed')) === 'true') await this.press(verb, `${wanted}, to close it`, pill);
+    }
+  }
+
+  async expectSubagentConversation(description: string, { from, replies }: SubagentConversation): Promise<void> {
+    const verb = `expectSubagentConversation(${JSON.stringify(description)})`;
+    if (from === 'dock') {
+      const pill = this.page.locator(`.dock-workbar${SHOWN}`).getByRole('button', { name: SUBAGENT_PILL }).first();
+      if ((await pill.count()) === 0) throw new Error(`${verb} found no background agents to open: the conversation shows no Background Agent button.\n${await this.describe()}`);
+      const opened = (await pill.getAttribute('aria-pressed')) === 'true';
+      if (!opened) await this.press(verb, 'the background agents', pill);
+      const entry = this.page.locator(`.dock-work-panel${SHOWN}`).getByRole('button', { name: description, exact: true });
+      const count = await entry.count();
+      if (count !== 1) {
+        const names = await this.page.locator(`.dock-work-panel${SHOWN} ${SUBAGENT_CARDS} .sg-name`).allTextContents();
+        if (!opened) await this.press(verb, 'the background agents, to close them', pill);
+        throw new Error(`${verb} found ${count} background agents it can open as ${JSON.stringify(description)}; the list shows ${JSON.stringify(names.map((name) => name.trim()))}.\n${await this.describe()}`);
+      }
+      await this.press(verb, description, entry);
+      if (!opened && (await pill.getAttribute('aria-pressed')) === 'true') await this.press(verb, 'the background agents, to close them', pill);
+    } else {
+      const card = this.conversation().getByRole('button', { name: OPEN_SUBAGENT, exact: true }).filter({ hasText: description });
+      const count = await card.count();
+      if (count !== 1) throw new Error(`${verb} found ${count} sub agent cards for ${JSON.stringify(description)} in the conversation that open its conversation.\n${await this.describe()}`);
+      await this.press(verb, description, card);
+    }
+    const panel = this.page.getByRole('complementary', { name: DETAIL_PANEL });
+    const tab = panel.getByRole('tab', { name: containing(description) });
+    await this.wait(`the tab of ${JSON.stringify(description)} to open in the detail panel`, async () => ((await tab.getAttribute('aria-selected')) === 'true' ? true : undefined));
+    const flat = (text: string): string => text.replaceAll(/\s+/g, ' ').trim();
+    const wanted = replies.map(flat);
+    let shown: readonly string[] = [];
+    try {
+      await until(
+        `the conversation of ${JSON.stringify(description)} to show its replies`,
+        async () => {
+          shown = (
+            await panel.locator(`[data-panel-content] :is(${MARKDOWN})`).evaluateAll(
+              (blocks, { markdown, skipped, row, disclosure }) =>
+                blocks
+                  .filter((block) => block.parentElement?.closest(markdown) === null && block.closest(skipped) === null && (block.closest(row)?.querySelector(disclosure) ?? null) === null)
+                  .map((block) => block.textContent ?? ''),
+              { markdown: MARKDOWN, skipped: SUBAGENT_PROMPT, row: ROW, disclosure: DISCLOSURE },
+            )
+          ).map(flat);
+          return JSON.stringify(shown) === JSON.stringify(wanted) ? true : undefined;
+        },
+        { timeoutMs: TIMEOUTS.wait },
+      );
+    } catch (cause) {
+      if (!(cause instanceof WaitTimeoutError)) throw cause;
+      throw new Error(`${verb} opened the conversation from the ${from === 'dock' ? 'background agent list' : 'sub agent card'}, but its replies are ${JSON.stringify(shown)}, not ${JSON.stringify(wanted)}.\n${await this.describe()}`, { cause });
+    } finally {
+      await this.press(verb, CLOSE_TAB, this.panelTabClose(tab));
     }
   }
 

@@ -56,6 +56,8 @@ import {
   type Frame,
   type ProductOn,
   type Surface,
+  type SubagentConversation,
+  type SubagentExpectation,
   type SurfaceDriver,
   type EditorMcpServer,
   type FileChange,
@@ -301,7 +303,7 @@ function assertToolExpectation(expectation: ToolExpectation): void {
   }
 }
 
-function lineCheck(verb: 'expectError' | 'expectAbsent' | 'rejectWithFeedback' | 'revisePlan' | 'expectPlanReview' | 'approvePlan' | 'answer' | 'answerOther' | 'switchModel' | 'setSubagentModel' | 'installPlugin' | 'setPluginEnabled' | 'uninstallPlugin' | 'btw' | 'searchSession' | 'runInTerminal' | 'expectTerminal' | 'quoteTerminalOutput' | 'runShell' | 'expectShellOutput' | 'expectPageDialog' | 'answerPageDialog' | 'closeBrowserTab' | 'setSitePermission'): (text: string) => void {
+function lineCheck(verb: 'expectError' | 'expectAbsent' | 'rejectWithFeedback' | 'revisePlan' | 'expectPlanReview' | 'approvePlan' | 'answer' | 'answerOther' | 'switchModel' | 'setSubagentModel' | 'installPlugin' | 'setPluginEnabled' | 'uninstallPlugin' | 'btw' | 'searchSession' | 'runInTerminal' | 'expectTerminal' | 'quoteTerminalOutput' | 'runShell' | 'expectShellOutput' | 'expectPageDialog' | 'answerPageDialog' | 'closeBrowserTab' | 'setSitePermission' | 'expectSubagents' | 'expectSubagentConversation'): (text: string) => void {
   return (text) => {
     if (!/^[ -~]+$/.test(text) || text !== text.trim()) {
       throw new Error(`${verb}() takes one line of printable ASCII without surrounding spaces, got ${JSON.stringify(text)}`);
@@ -386,6 +388,19 @@ function assertGitChanges(files: GitChanges): void {
   }
 }
 
+function assertSubagents(agents: readonly SubagentExpectation[]): void {
+  for (const { description } of agents) lineCheck('expectSubagents')(description);
+  if (new Set(agents.map(({ description }) => description)).size !== agents.length) {
+    throw new Error(`expectSubagents() needs distinct descriptions, so each one names a single sub agent. Got ${JSON.stringify(agents.map(({ description }) => description))}`);
+  }
+}
+
+function assertSubagentConversation(description: string, { replies }: SubagentConversation): void {
+  lineCheck('expectSubagentConversation')(description);
+  if (replies.length === 0) throw new Error('expectSubagentConversation() needs the replies the sub agent gave; every sub agent conversation ends with one.');
+  for (const reply of replies) lineCheck('expectSubagentConversation')(reply);
+}
+
 const MOST_TODOS_ON_A_CARD = 3;
 
 function assertTodos(todos: readonly TodoItem[]): void {
@@ -462,6 +477,8 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
   expectTurnChanges: assertTurnChanges,
   expectGitChanges: assertGitChanges,
   expectTodos: assertTodos,
+  expectSubagents: assertSubagents,
+  expectSubagentConversation: assertSubagentConversation,
   expectPageDialog: lineCheck('expectPageDialog'),
   answerPageDialog: (message, button) => {
     lineCheck('answerPageDialog')(message);
