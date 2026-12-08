@@ -8170,4 +8170,115 @@ describe('server-v2 worktree inventory', () => {
     expect(await paths()).toEqual([slashPathOf(first), slashPathOf(added)].toSorted());
     expect(repoCalls()).toBe(2);
   });
+
+  it('invalidates cached session snapshots within TTL when an explicit workspace promotes another worktree to primary', async () => {
+    const repo = await createRepo('primary-promote-session-repo');
+    const wtA = join(fixture.scratch, 'primary-promote-wt-a');
+    const wtB = join(fixture.scratch, 'primary-promote-wt-b');
+    gitOutput(repo, 'worktree', 'add', '-q', '-b', 'primary-promote-a', wtA);
+    gitOutput(repo, 'worktree', 'add', '-q', '-b', 'primary-promote-b', wtB);
+
+    const workspace = await post<{ id: string }>('/workspaces', {
+      root: wtA,
+      additional_dirs: [wtB],
+      name: 'primary-promote-ws',
+    });
+    expect(workspace.code).toBe(0);
+    const workspaceId = workspace.data.id;
+
+    const manager = fixture.server.core.accessor.get(ISessionManager);
+    const session = await manager.create({
+      workspaceId,
+      workDir: wtA,
+      clientKind: 'desktop',
+    });
+
+    const { listWorktrees } = scopedWorktrees([workspaceId]);
+    const realNow = Date.now.bind(Date);
+    let offset = 890_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(() => {
+      clock.mockRestore();
+    });
+
+    const sessionsByPath = async (): Promise<ReadonlyMap<string, readonly string[]>> =>
+      new Map(
+        (await listWorktrees()).items
+          .filter((item) => item.repo_root === slashPathOf(repo))
+          .map((item) => [item.path, item.sessions.map((ref) => ref.id)] as const),
+      );
+
+    const before = await sessionsByPath();
+    expect(before.get(slashPathOf(wtA))).toEqual([session.id]);
+    expect(before.get(slashPathOf(wtB))).toEqual([]);
+
+    offset = 890_500;
+    const promoted = await post<unknown>(`/workspaces/${workspaceId}/primary`, { path: wtB });
+    expect(promoted.code).toBe(0);
+
+    offset = 891_000;
+    const after = await sessionsByPath();
+    expect(after.get(slashPathOf(wtA))).toEqual([]);
+    expect(after.get(slashPathOf(wtB))).toEqual([session.id]);
+  });
+
+  it('relists cached worktree branches when a nested symbolic ref in the HEAD chain retargets', async () => {
+    const repo = await createRepo('nested-symref-repo');
+    gitOutput(repo, 'branch', 'targetA');
+    gitOutput(repo, 'branch', 'targetB');
+    const wt = join(fixture.scratch, 'nested-symref-wt');
+    gitOutput(repo, 'worktree', 'add', '-q', '-b', 'nested-symref-init', wt);
+    gitOutput(repo, 'symbolic-ref', 'refs/heads/group/alias', 'refs/heads/targetA');
+    gitOutput(wt, 'symbolic-ref', 'HEAD', 'refs/heads/group/alias');
+
+    const workspace = await post<{ id: string }>('/workspaces', { root: repo, name: 'nested-symref' });
+    expect(workspace.code).toBe(0);
+
+    const { worktrees, visibleWorkspaceIds } = scopedWorktrees([workspace.data.id]);
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const listSpy = vi.spyOn(service, 'list');
+    const realNow = Date.now.bind(Date);
+    let offset = 900_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(() => {
+      listSpy.mockRestore();
+      clock.mockRestore();
+    });
+
+    const branchOf = async (force = false): Promise<string | undefined> =>
+      (await worktrees.inventory.list(force, { visibleWorkspaceIds }, true)).items.find(
+        (item) => item.path === slashPathOf(wt),
+      )?.branch;
+    const repoCalls = () => listSpy.mock.calls.filter(([cwd]) => resolve(cwd) === resolve(repo)).length;
+
+    expect(await branchOf()).toBe('targetA');
+    expect(repoCalls()).toBe(1);
+
+    offset = 900_500;
+    expect(await branchOf()).toBe('targetA');
+    expect(repoCalls()).toBe(1);
+
+    gitOutput(repo, 'symbolic-ref', 'refs/heads/group/alias', 'refs/heads/targetB');
+
+    offset = 901_000;
+    expect(await branchOf()).toBe('targetB');
+    expect(repoCalls()).toBe(2);
+
+    offset = 901_500;
+    expect(await branchOf()).toBe('targetB');
+    expect(repoCalls()).toBe(2);
+
+    gitOutput(wt, 'symbolic-ref', 'refs/worktree/alias', 'refs/heads/targetA');
+    gitOutput(wt, 'symbolic-ref', 'HEAD', 'refs/worktree/alias');
+
+    offset = 902_000;
+    expect(await branchOf()).toBe('targetA');
+    expect(repoCalls()).toBe(3);
+
+    gitOutput(wt, 'symbolic-ref', 'refs/worktree/alias', 'refs/heads/targetB');
+
+    offset = 905_000;
+    expect(await branchOf(true)).toBe('targetB');
+    expect(repoCalls()).toBe(4);
+  });
 });
