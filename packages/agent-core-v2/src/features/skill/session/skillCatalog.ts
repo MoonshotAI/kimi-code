@@ -1,7 +1,6 @@
 import { createDecorator } from '#/_base/di/instantiation';
 import type { Event } from '#/_base/event';
 
-import type { SkillContribution } from '#/features/skill/catalog/skillSource';
 import type { SkillCatalog, SkillSummary } from '#/features/skill/catalog/types';
 
 export interface ISessionSkillCatalog {
@@ -13,13 +12,6 @@ export interface ISessionSkillCatalog {
   load(): Promise<void>;
   reload(): Promise<void>;
   list(): Promise<readonly SkillSummary[]>;
-}
-
-export interface ISkillCatalogSink {
-  readonly _serviceBrand: undefined;
-
-  set(id: string, contribution: SkillContribution, options: { readonly priority: number }): void;
-  remove(id: string): void;
 }
 
 export const ISessionSkillCatalog = createDecorator<ISessionSkillCatalog>('sessionSkillCatalog');

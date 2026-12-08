@@ -7,11 +7,11 @@ import { GitService } from '#/app/git/gitService';
 import { LOCAL_ENVIRONMENT_ID, environmentBindingId, type EnvironmentBinding } from '#/environment/environment';
 import { ExplicitFileSkillSource, type IExplicitFileSkillSource } from '#/features/skill/project/explicitFileSkillSource';
 import { ExtraFileSkillSource, type IExtraFileSkillSource } from '#/features/skill/project/extraFileSkillSource';
-import type { IPluginSkillSource } from '#/features/skill/project/pluginSkillSource';
 import { ProjectRootSkillSource } from '#/features/skill/project/rootFileSkillSource';
 import { EnvironmentSkillDiscovery } from '#/features/skill/project/environmentSkillDiscovery';
 import type { IProjectSkillCatalog } from '#/features/skill/project/projectSkillCatalog';
 import { ProjectSkillCatalogService } from '#/features/skill/project/projectSkillCatalogService';
+import { isWatchEnabled } from '#/human/utils/watch';
 import type { HostEnvironmentInfo } from '#/os/interface/hostEnvironment';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { FileProjectLocalConfigService } from '#/persistence/backends/node-fs/projectLocalConfigService';
@@ -40,8 +40,6 @@ import type { ProgramDependencies } from './programDependencies';
 
 export interface ProgramHarness {
   readonly userAgentProfiles: IUserAgentProfileLoader;
-  readonly pluginSkills: IPluginSkillSource;
-  readonly managedPluginSkills: IPluginSkillSource;
 }
 
 export interface ProgramConfiguredSources {
@@ -267,8 +265,6 @@ export class ProgramWorkdirs {
         projectAgentProfiles: trustCovered,
         contextKey: workdirContextKey(binding),
         userAgentProfiles: this.harness.userAgentProfiles,
-        pluginSkills: this.harness.pluginSkills,
-        managedPluginSkills: this.harness.managedPluginSkills,
       };
     } finally {
       lease.dispose();
@@ -296,9 +292,30 @@ export class ProgramWorkdirs {
       ? own(new ProjectAgentProfileLoaderService(input.context, input.hostFs, dirs, this.dependencies.log, input.userAgentProfiles, agentProfileRegistryInContext(this.dependencies.agentProfiles, input.contextKey), input.watch))
       : { _serviceBrand: undefined, ready: Promise.resolve(), reload: () => Promise.resolve() };
     const configuredSources = launchSources ?? this.buildConfiguredSources(own, input, dirs);
-    const workspaceSkills = own(new ProjectRootSkillSource(new EnvironmentSkillDiscovery(this.dependencies.log, input.hostFs), input.context, this.dependencies.config, this.dependencies.bootstrap, dirs, input.hostFs, this.dependencies.log, input.watch));
-    const skills = own(new ProjectSkillCatalogService(this.dependencies.builtinSkills, this.dependencies.userSkills, configuredSources.explicitSkills, configuredSources.extraSkills, workspaceSkills, input.pluginSkills, state, this.dependencies.config, input.hostFs, this.dependencies.events, this.dependencies.log, input.managedPluginSkills));
+    const skills = input.watch && isWatchEnabled()
+      ? this.dependencies.skillCatalogs.acquire(input.context.meta, input.context.cwd, input.followsPrimary)
+      : own(this.buildIsolatedSkillCatalog(input, dirs, configuredSources, state));
     return { localConfig, hostFs: input.hostFs, dirs, git, fs, instructions, skills, agentProfiles, configuredSources };
+  }
+
+  private buildIsolatedSkillCatalog(
+    input: ProgramViewInput,
+    dirs: IProjectDirs,
+    configuredSources: ProgramConfiguredSources,
+    state: ProjectStateService,
+  ): ProjectSkillCatalogService {
+    const discovery = new EnvironmentSkillDiscovery(this.dependencies.log, input.hostFs);
+    const workspaceSkills = new ProjectRootSkillSource(discovery, input.context, this.dependencies.config, this.dependencies.bootstrap, dirs, input.hostFs, this.dependencies.log, input.watch);
+    return new ProjectSkillCatalogService(
+      this.dependencies.userSkillCatalog,
+      configuredSources.explicitSkills,
+      configuredSources.extraSkills,
+      workspaceSkills,
+      state,
+      this.dependencies.config,
+      input.hostFs,
+      this.dependencies.log,
+    );
   }
 
   private buildConfiguredSources(own: Own, input: ProgramViewInput, dirs: IProjectDirs): ProgramConfiguredSources {

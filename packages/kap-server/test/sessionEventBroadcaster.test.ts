@@ -1340,7 +1340,7 @@ describe('SessionEventBroadcaster', () => {
 
       eventBus.emit({ type: 'event.plugin.changed', payload: {} });
       await vi.waitFor(() => expect(globalView.envelopes).toHaveLength(1));
-      eventBus.emit({ type: 'event.skills.changed', payload: {} });
+      eventBus.emit({ type: 'event.skills.changed', payload: { workspaceId: 'ws-1' } });
       await vi.waitFor(() => expect(globalView.envelopes).toHaveLength(2));
       eventBus.emit({
         type: 'event.capability.changed',
@@ -1358,6 +1358,7 @@ describe('SessionEventBroadcaster', () => {
       expect(globalView.envelopes[1]).toMatchObject({
         type: 'invalidated',
         kind: 'skills',
+        workspace_id: 'ws-1',
       });
       expect(globalView.envelopes[2]).toMatchObject({
         type: 'event.capability.changed',

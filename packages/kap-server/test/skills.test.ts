@@ -24,6 +24,7 @@ import { createGitWorktree, removeDirectory, slashPathOf } from '@moonshot-ai/te
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { type RunningServer, startServer } from '../src/start';
+import { ErrorCode } from '../src/protocol/error-codes';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 import { authHeaders, bearerToken } from './helpers/auth';
 
@@ -702,6 +703,87 @@ describe('server-v2 /api/v1 skills', () => {
         ws.close();
         await config.set(SKILLS_SECTION, undefined);
       }
+    });
+
+    it('watches sessionless workspaces and broadcasts workspace-scoped or a single global skills invalidation', async () => {
+      const dirA = await makeWorkspaceDir();
+      const dirB = await makeWorkspaceDir();
+      await mkdir(join(dirA, '.git'), { recursive: true });
+      await mkdir(join(dirB, '.git'), { recursive: true });
+      await seedProjectSkill(dirA, 'draft-a');
+      await seedProjectSkill(dirB, 'draft-b');
+      const widA = await registerWorkspace(dirA);
+      const widB = await registerWorkspace(dirB);
+      const listNames = async (wid: string): Promise<readonly string[]> => {
+        const { body } = await getJson<{ skills: SkillWire[] }>(`/api/v1/workspaces/${wid}/skills`);
+        expect(body.code).toBe(0);
+        return listSkillsResponseSchema.parse(body.data).skills.map((skill) => skill.name);
+      };
+      expect(await listNames(widA)).toContain('draft-a');
+      expect(await listNames(widB)).toContain('draft-b');
+
+      const config = server!.core.accessor.get(IConfigService);
+      const ws = new WebSocket(`${base.replace('http', 'ws')}/api/v1/ws`, [
+        `kimi-code.bearer.${bearerToken(server!)}`,
+      ]);
+      const frames: { type?: string; kind?: string; workspace_id?: string }[] = [];
+      ws.addEventListener('message', (event) => {
+        const frame = JSON.parse(String(event.data)) as { type?: string; kind?: string; workspace_id?: string };
+        if (frame.type === 'invalidated' && frame.kind === 'skills') frames.push(frame);
+      });
+      try {
+        await new Promise<void>((resolve, reject) => {
+          ws.addEventListener('open', () => resolve(), { once: true });
+          ws.addEventListener('error', () => reject(new Error('ws error')), { once: true });
+        });
+
+        await seedProjectSkill(dirA, 'draft-a-added');
+        await vi.waitFor(() => expect(frames).toContainEqual(
+          expect.objectContaining({ type: 'invalidated', kind: 'skills', workspace_id: widA }),
+        ));
+        expect(frames.some((frame) => frame.workspace_id === widB)).toBe(false);
+        expect(await listNames(widA)).toContain('draft-a-added');
+
+        frames.length = 0;
+        await config.set(SKILLS_SECTION, {
+          config: [{ name: 'draft-a-added', enabled: false }],
+        });
+        await vi.waitFor(async () => {
+          expect(frames.length).toBeGreaterThan(0);
+          expect(await listNames(widA)).not.toContain('draft-a-added');
+        });
+        expect(frames).toHaveLength(1);
+        expect(frames[0]).not.toHaveProperty('workspace_id');
+      } finally {
+        ws.close();
+        await config.set(SKILLS_SECTION, undefined);
+      }
+    });
+
+    it('lists worktree skills via the cwd query without a session and rejects relative cwd', async () => {
+      const workspaceDir = await makeWorkspaceDir();
+      const worktreeDir = await makeWorkspaceDir();
+      await mkdir(join(workspaceDir, '.git'), { recursive: true });
+      await mkdir(join(worktreeDir, '.git'), { recursive: true });
+      await seedProjectSkill(workspaceDir, 'main-only-skill');
+      await seedProjectSkill(worktreeDir, 'worktree-only-skill');
+      const wid = await registerWorkspace(workspaceDir);
+
+      const rootRes = await getJson<{ skills: SkillWire[] }>(`/api/v1/workspaces/${wid}/skills`);
+      const treeRes = await getJson<{ skills: SkillWire[] }>(
+        `/api/v1/workspaces/${wid}/skills?cwd=${encodeURIComponent(worktreeDir)}`,
+      );
+      expect(rootRes.body.code).toBe(0);
+      expect(treeRes.body.code).toBe(0);
+      const rootNames = listSkillsResponseSchema.parse(rootRes.body.data).skills.map((s) => s.name);
+      const treeNames = listSkillsResponseSchema.parse(treeRes.body.data).skills.map((s) => s.name);
+      expect(rootNames).toContain('main-only-skill');
+      expect(rootNames).not.toContain('worktree-only-skill');
+      expect(treeNames).toContain('worktree-only-skill');
+      expect(treeNames).not.toContain('main-only-skill');
+
+      const invalid = await getJson<null>(`/api/v1/workspaces/${wid}/skills?cwd=relative/path`);
+      expect(invalid.body.code).toBe(ErrorCode.VALIDATION_FAILED);
     });
 
     it('matches the session listing for the same cwd', async () => {

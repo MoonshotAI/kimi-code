@@ -5,15 +5,14 @@ import type { IBuiltinAgentProfileLoader } from '#/app/agentProfileCatalog/built
 import type { IAgentProfileRegistry } from '#/app/agentProfileCatalog/agentProfileRegistry';
 import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import type { IConfigService } from '#/app/config/config';
-import type { IEventService } from '#/app/event/event';
 import type { IGitService } from '#/app/git/git';
 import type { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import type { McpOAuthService } from '#/mcpCore/oauth/service';
 import type { IMcpConfigStore } from '#/app/mcpConfig/configStore';
 import type { IPluginService } from '#/app/plugin/plugin';
 import type { ISessionManager } from '#/app/sessionManager/sessionManager';
-import type { IBuiltinSkillSource } from '#/features/skill/catalog/builtinSkillSource';
-import type { IUserFileSkillSource } from '#/features/skill/catalog/userFileSkillSource';
+import type { IUserSkillCatalog } from '#/features/skill/catalog/userSkillCatalogService';
+import type { IProjectSkillCatalogManager } from '#/features/skill/project/projectSkillCatalogManager';
 import type { IAppStateService } from '#/app/state/appState';
 import type { ITelemetryService } from '#/app/telemetry/telemetry';
 import type { IProjectService } from '#/app/project/project';
@@ -43,7 +42,8 @@ export interface ProgramDependencies {
   readonly appState: IAppStateService;
   readonly bootstrap: IBootstrapService;
   readonly config: IConfigService;
-  readonly events: IEventService;
+  readonly userSkillCatalog: IUserSkillCatalog;
+  readonly skillCatalogs: IProjectSkillCatalogManager;
   readonly git: LiveRef<IGitService>;
   readonly identity: IAgentIdentity;
   readonly log: ILogService;
@@ -54,8 +54,6 @@ export interface ProgramDependencies {
   readonly sessionManager: LiveRef<ISessionManager>;
   readonly agentProfiles: IAgentProfileRegistry;
   readonly builtinAgentProfiles: IBuiltinAgentProfileLoader;
-  readonly builtinSkills: IBuiltinSkillSource;
-  readonly userSkills: IUserFileSkillSource;
   readonly telemetry: ITelemetryService;
   readonly docs: IAtomicDocumentStore;
   readonly workspaces: IProjectService;

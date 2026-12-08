@@ -781,7 +781,12 @@ export class SessionEventBroadcaster {
       return;
     }
     if (event.type === 'event.skills.changed') {
-      this.enqueueGlobal(event.type, () => ({ type: 'invalidated', kind: 'skills' }));
+      const workspaceId = skillsChangedWorkspaceId(corePayload);
+      this.enqueueGlobal(event.type, () => ({
+        type: 'invalidated',
+        kind: 'skills',
+        ...(workspaceId !== undefined ? { workspace_id: workspaceId } : {}),
+      }));
       return;
     }
     if (event.type === 'event.capability.changed') {
@@ -1136,6 +1141,12 @@ interface CapabilityChangedPayload {
     note?: string;
     confirmation_required?: 'stop-processes';
   };
+}
+
+function skillsChangedWorkspaceId(payload: unknown): string | undefined {
+  if (typeof payload !== 'object' || payload === null) return undefined;
+  const workspaceId = (payload as { workspaceId?: unknown }).workspaceId;
+  return typeof workspaceId === 'string' && workspaceId.length > 0 ? workspaceId : undefined;
 }
 
 function capabilityChangedPayload(payload: unknown): CapabilityChangedPayload | undefined {

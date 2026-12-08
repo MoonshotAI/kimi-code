@@ -23,6 +23,10 @@ export function createObservationScope() {
     return true;
   }
 
+  function isActive(key: string): boolean {
+    return current.value?.key === key && !current.value.controller.signal.aborted;
+  }
+
   function options(key: string): ReadRequestOptions {
     return {
       background: true,
@@ -49,7 +53,7 @@ export function createObservationScope() {
     offscreen.delete(key);
   }
 
-  return { activate, options, offscreenOptions, forget, reset };
+  return { activate, isActive, options, offscreenOptions, forget, reset };
 }
 
 export const sessionReadScope = createObservationScope();

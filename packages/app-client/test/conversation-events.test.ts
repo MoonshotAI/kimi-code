@@ -128,7 +128,7 @@ async function boot(opts: { deferPages?: boolean; sessionIds?: string[]; promptP
   );
   const getGitStatus = vi.fn(async () => ({ branch: '', ahead: 0, behind: 0, entries: {}, additions: 0, deletions: 0, pullRequest: null }));
   const getSessionWarnings = vi.fn(async () => []);
-  const listSkills = vi.fn(async () => []);
+  const listSkillsForWorkspace = vi.fn(async () => []);
   const generateSessionTitle = vi.fn(async () => null);
   const api: Partial<KimiWebApi> = {
     getAuth: vi.fn(async () => ({ modelsReady: true, providersCount: 1, managedProvider: null })),
@@ -168,8 +168,7 @@ async function boot(opts: { deferPages?: boolean; sessionIds?: string[]; promptP
     getSessionGoal: vi.fn(async () => null),
     getSessionWarnings,
     getGitStatus,
-    listSkills,
-    listSkillsForWorkspace: vi.fn(async () => []),
+    listSkillsForWorkspace,
     generateSessionTitle,
     predictNextPrompt: vi.fn(async () => null),
     cancelPromptPrediction: vi.fn(async () => true),
@@ -226,7 +225,7 @@ async function boot(opts: { deferPages?: boolean; sessionIds?: string[]; promptP
   };
   const sentPromptId = (index: number) => submitPrompt.mock.calls[index]![1].promptId!;
 
-  const turnEndReads = { getGitStatus, getSessionWarnings, listSkills, generateSessionTitle };
+  const turnEndReads = { getGitStatus, getSessionWarnings, listSkillsForWorkspace, generateSessionTitle };
   const event = (sid: string, appEvent: AppEvent) => handlers!.onEvent(appEvent, { sessionId: sid });
 
   return { api, client, submitPrompt, frame, startTurn, endTurn, agentStatus, event, sentPromptId, warningsStore, turnEndReads };
@@ -281,7 +280,7 @@ describe('conversation events in the client', () => {
     expect(h.turnEndReads.generateSessionTitle).toHaveBeenCalledWith('s1', { source: 'first_turn' });
     expect(h.turnEndReads.getGitStatus).toHaveBeenCalled();
     expect(h.turnEndReads.getSessionWarnings).toHaveBeenCalled();
-    expect(h.turnEndReads.listSkills).toHaveBeenCalled();
+    expect(h.turnEndReads.listSkillsForWorkspace).toHaveBeenCalled();
 
     answer();
     await vi.waitFor(() => expect(h.submitPrompt).toHaveBeenCalledTimes(2));
@@ -303,7 +302,7 @@ describe('conversation events in the client', () => {
     expect(h.turnEndReads.generateSessionTitle).toHaveBeenCalledWith('s1', { source: 'first_turn' });
     expect(h.turnEndReads.getGitStatus).toHaveBeenCalled();
     expect(h.turnEndReads.getSessionWarnings).toHaveBeenCalled();
-    expect(h.turnEndReads.listSkills).toHaveBeenCalled();
+    expect(h.turnEndReads.listSkillsForWorkspace).toHaveBeenCalled();
   });
 
   it('suppresses completion while another turn follows, notifying on background, none, and legacy frames', async () => {

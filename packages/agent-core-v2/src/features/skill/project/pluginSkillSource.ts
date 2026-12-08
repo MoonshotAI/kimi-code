@@ -44,6 +44,7 @@ export class PluginSkillSource implements IPluginSkillSource {
     const roots = this.managed
       ? await this.plugins.managedPluginSkillRoots()
       : await this.plugins.pluginSkillRoots();
+    if (roots.length === 0) return { skills: [] };
     return this.discovery.discover(roots);
   }
 }

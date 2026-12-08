@@ -13,6 +13,8 @@ import { sessionListStore } from '../stores/sessionList';
 import { sessionRuntimeStore } from '../stores/sessionRuntime';
 import { sessionRatingStore } from '../stores/sessionRating';
 import { sessionsStore } from '../stores/sessions';
+import { workspacesStore } from '../stores/workspaces';
+import { sessionSkillCwd } from '../lib/skillScope';
 import { warningsStore } from '../stores/warnings';
 import { useWarningActions } from '../composables/useWarningActions';
 
@@ -220,8 +222,11 @@ export function createSessionActions(deps: SessionActionsDeps) {
         merged.usage = existingUsage;
       }
       deps.upsertSessionSorted(merged);
-      await modelsStore().loadSkillsForSession(sid).catch(() => {
-      });
+      const workspaceId = workspacesStore().workspaceIdForSession(merged);
+      const cwd = sessionSkillCwd(merged);
+      await modelsStore()
+        .loadSkillsForWorkspace(workspaceId, cwd === undefined ? undefined : { cwd })
+        .catch(() => {});
       refreshSessionWarnings(sid);
       warningsStore().pushWarning({ severity: 'success', title: t('header.sessionReloaded') });
       track('session_reload_result', { result: 'success' });

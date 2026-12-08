@@ -41,6 +41,7 @@ export interface ConfigGlobalEvent {
 export interface InvalidatedGlobalEvent {
   readonly type: 'invalidated';
   readonly kind: 'models' | 'plugins' | 'skills';
+  readonly workspace_id?: string;
 }
 
 export interface ModelCatalogRefreshChange {

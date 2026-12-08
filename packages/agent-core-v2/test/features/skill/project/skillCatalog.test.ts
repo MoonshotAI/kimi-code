@@ -31,8 +31,6 @@ import { ProjectStateService } from '#/project/state/projectStateService';
 import { IProjectContext } from '#/project/projectContext/projectContext';
 import { IProjectDirs } from '#/project/projectDirs/projectDirs';
 import { IConfigService } from '#/app/config/config';
-import { IEventService } from '#/app/event/event';
-import type { Event2 } from '#/app/event/event2';
 import { IFlagService } from '#/app/flag/flag';
 import {
   EXTRA_SKILL_DIRS_SECTION,
@@ -42,6 +40,7 @@ import {
 } from '#/features/skill/catalog/configSection';
 import { BuiltinSkillSource, IBuiltinSkillSource } from '#/features/skill/catalog/builtinSkillSource';
 import { IUserFileSkillSource, UserFileSkillSource } from '#/features/skill/catalog/userFileSkillSource';
+import { IUserSkillCatalog, UserSkillCatalogService } from '#/features/skill/catalog/userSkillCatalogService';
 import { InMemorySkillDiscovery } from '#/features/skill/catalog/inMemorySkillDiscovery';
 import type { SkillContribution } from '#/features/skill/catalog/skillSource';
 import { IProjectSkillCatalog } from '#/features/skill/project/projectSkillCatalog';
@@ -101,21 +100,6 @@ vi.mock('#human/utils/watch', async (importOriginal) => {
 
 const bootstrapStub = stubBootstrap('/home');
 const hostFsStub = { realpath } as unknown as IHostFileSystem;
-
-function eventsStub(): IEventService & { readonly published: Event2<any>[] } {
-  const emitter = new Emitter<Event2<any>>();
-  const published: Event2<any>[] = [];
-  return {
-    _serviceBrand: undefined,
-    onDidPublish: emitter.event,
-    published,
-    publish: (event) => {
-      published.push(event);
-      emitter.fire(event);
-    },
-    subscribe: (handler) => emitter.event(handler),
-  };
-}
 
 function configStub(): IConfigService & {
   setExtraSkillDirs(dirs: readonly string[]): void;
@@ -262,7 +246,7 @@ function makeHost(
     stubPair(IBootstrapService, stubBootstrap('/home', {}, { skillDirs: explicitDirs })),
     stubPair(IConfigService, config),
     stubPair(IHostFileSystem, hostFsStub),
-    stubPair(IEventService, eventsStub()),
+    stubPair(ILogService, stubLog()),
     stubPair(IPluginService, pluginStub(pluginRoots, pluginReloadEmitter)),
   ]);
   const workspaceHandle = createScopedChildHandle(host.app.instantiation, 'program', 'w1', {
@@ -321,6 +305,7 @@ describe('WorkspaceSkillCatalogService', () => {
     _clearScopedRegistryForTests();
     registerScopedService(LifecycleScope.App, IBuiltinSkillSource, BuiltinSkillSource);
     registerScopedService(LifecycleScope.App, IUserFileSkillSource, UserFileSkillSource);
+    registerScopedService(LifecycleScope.App, IUserSkillCatalog, UserSkillCatalogService);
     registerScopedService(LifecycleScope.App, IPluginService, PluginService);
     registerScopedService(
       'program',
@@ -1004,7 +989,7 @@ describe('WorkspaceSkillCatalogService', () => {
       stubPair(IBootstrapService, bootstrapStub),
       stubPair(IConfigService, config),
       stubPair(IHostFileSystem, hostFsStub),
-      stubPair(IEventService, eventsStub()),
+      stubPair(ILogService, stubLog()),
       stubPair(IPluginService, pluginStub()),
     ]);
     const workspace = host.child('program', 'w1', [...workspaceSeeds(ws)]);
@@ -1042,7 +1027,7 @@ describe('WorkspaceSkillCatalogService', () => {
       stubPair(IBootstrapService, bootstrapStub),
       stubPair(IConfigService, config),
       stubPair(IHostFileSystem, hostFsStub),
-      stubPair(IEventService, eventsStub()),
+      stubPair(ILogService, stubLog()),
       stubPair(IPluginService, pluginStub()),
     ]);
     const workspace = host.child('program', 'w1', [...workspaceSeeds(ws)]);
@@ -1238,10 +1223,10 @@ describe('WorkspaceSkillCatalogService', () => {
     const refreshedStarted = deferred<void>();
     const sourceChanges = new Emitter<void>();
     let loadCount = 0;
-    const pluginSource: IPluginSkillSource = {
+    const userSource: IUserFileSkillSource = {
       _serviceBrand: undefined,
-      id: 'plugin',
-      priority: 5,
+      id: 'user',
+      priority: 20,
       onDidChange: sourceChanges.event,
       load: () => {
         loadCount += 1;
@@ -1253,7 +1238,7 @@ describe('WorkspaceSkillCatalogService', () => {
           refreshedStarted.resolve(undefined);
           return refreshedLoad.promise;
         }
-        throw new Error('unexpected plugin source load');
+        throw new Error('unexpected user source load');
       },
     };
     const ws = workspaceContextStub('/work');
@@ -1263,13 +1248,11 @@ describe('WorkspaceSkillCatalogService', () => {
       stubPair(IBootstrapService, bootstrapStub),
       stubPair(IConfigService, configStub()),
       stubPair(IHostFileSystem, hostFsStub),
-      stubPair(IEventService, eventsStub()),
+      stubPair(ILogService, stubLog()),
+      stubPair(IUserFileSkillSource, userSource),
       stubPair(IPluginService, pluginStub()),
     ]);
-    const workspace = host.child('program', 'w1', [
-      ...workspaceSeeds(ws),
-      stubPair(IPluginSkillSource, pluginSource),
-    ]);
+    const workspace = host.child('program', 'w1', [...workspaceSeeds(ws)]);
 
     try {
       const catalog = workspace.accessor.get(IProjectSkillCatalog);
@@ -1279,7 +1262,7 @@ describe('WorkspaceSkillCatalogService', () => {
       const refreshed = new Promise<void>((resolve) => {
         const subscription = catalog.onDidChange((sourceId) => {
           sourceIds.push(sourceId);
-          if (sourceId === 'plugin') {
+          if (sourceId === 'user') {
             subscription.dispose();
             resolve();
           }
@@ -1291,21 +1274,17 @@ describe('WorkspaceSkillCatalogService', () => {
       expect(loadCount).toBe(1);
 
       initialLoad.resolve({
-        skills: [
-          stubSkill('stale-skill', { source: 'extra', plugin: { id: 'demo' } }),
-        ],
+        skills: [stubSkill('stale-skill', { source: 'user' })],
       });
       await refreshedStarted.promise;
       refreshedLoad.resolve({
-        skills: [
-          stubSkill('fresh-skill', { source: 'extra', plugin: { id: 'demo' } }),
-        ],
+        skills: [stubSkill('fresh-skill', { source: 'user' })],
       });
       await Promise.all([loading, refreshed]);
 
-      expect(sourceIds).toEqual(['plugin']);
-      expect(catalog.catalog.getPluginSkill('demo', 'stale-skill')).toBeUndefined();
-      expect(catalog.catalog.getPluginSkill('demo', 'fresh-skill')).toBeDefined();
+      expect(sourceIds).toEqual(['user']);
+      expect(catalog.catalog.getSkill('stale-skill')).toBeUndefined();
+      expect(catalog.catalog.getSkill('fresh-skill')?.description).toBeDefined();
     } finally {
       host.dispose();
       sourceChanges.dispose();
@@ -1322,8 +1301,7 @@ describe('WorkspaceSkillCatalogService', () => {
       stubPair(IBootstrapService, bootstrapStub),
       stubPair(IConfigService, configStub()),
       stubPair(IHostFileSystem, hostFsStub),
-      stubPair(IEventService, eventsStub()),
-      stubPair(IPluginService, pluginService),
+        stubPair(IPluginService, pluginService),
     ]);
     const workspace = host.child('program', 'w1', [
       ...workspaceSeeds(ws),
@@ -1384,8 +1362,7 @@ describe('WorkspaceSkillCatalogService', () => {
       stubPair(IManagedPolicyService, stubManagedPolicyService()),
       stubPair(IConfigService, configStub()),
       stubPair(IHostFileSystem, hostFsStub),
-      stubPair(IEventService, eventsStub()),
-      stubPair(ILogService, stubLog()),
+        stubPair(ILogService, stubLog()),
       stubPair(IProviderCatalogService, stubProviderService()),
       stubPair(IRegionService, {
         _serviceBrand: undefined,
@@ -1509,8 +1486,7 @@ describe('WorkspaceSkillCatalogService', () => {
       stubPair(IBootstrapService, bootstrapStub),
       stubPair(IConfigService, configStub()),
       stubPair(IHostFileSystem, hostFsStub),
-      stubPair(IEventService, eventsStub()),
-    ]);
+      ]);
     const workspace = host.child('program', 'w1', [
       ...workspaceSeeds(workspaceContextStub(workDir)),
     ]);
@@ -1557,8 +1533,7 @@ describe('WorkspaceSkillCatalogService', () => {
       stubPair(IBootstrapService, bootstrapStub),
       stubPair(IConfigService, configStub()),
       stubPair(IHostFileSystem, hostFsStub),
-      stubPair(IEventService, eventsStub()),
-      stubPair(IPluginService, pluginStub()),
+        stubPair(IPluginService, pluginStub()),
       stubPair(ILogService, stubLog()),
       stubPair(ISkillDiscovery, new FileSkillDiscovery(stubLog())),
     ]);
@@ -1638,8 +1613,7 @@ describe('WorkspaceSkillCatalogService', () => {
       stubPair(IBootstrapService, stubBootstrap('/home', {}, {}, '/os-home')),
       stubPair(IConfigService, config),
       stubPair(IHostFileSystem, hostFsStub),
-      stubPair(IEventService, eventsStub()),
-      stubPair(IPluginService, pluginStub()),
+        stubPair(IPluginService, pluginStub()),
       stubPair(ILogService, stubLog()),
     ]);
     const workspace = host.child('program', 'w1', [
@@ -1680,8 +1654,7 @@ describe('WorkspaceSkillCatalogService', () => {
       stubPair(IBootstrapService, stubBootstrap('/home', {}, {}, '/os-home')),
       stubPair(IConfigService, config),
       stubPair(IHostFileSystem, hostFsStub),
-      stubPair(IEventService, eventsStub()),
-      stubPair(IPluginService, pluginStub()),
+        stubPair(IPluginService, pluginStub()),
       stubPair(ILogService, stubLog()),
     ]);
     const workspace = host.child('program', 'w1', [
@@ -1736,7 +1709,7 @@ describe('WorkspaceSkillCatalogService', () => {
       stubPair(IBootstrapService, stubBootstrap('/home', {}, {}, '/os-home')),
       stubPair(IConfigService, config),
       stubPair(IHostFileSystem, gatedFs),
-      stubPair(IEventService, eventsStub()),
+      stubPair(ILogService, stubLog()),
       stubPair(IPluginService, pluginStub()),
     ]);
     const workspace = host.child('program', 'w1', [...workspaceSeeds(ws)]);
@@ -1856,8 +1829,7 @@ describe('WorkspaceSkillCatalogService', () => {
       stubPair(IBootstrapService, stubBootstrap('/home', {}, {}, '/os-home')),
       stubPair(IConfigService, configStub()),
       stubPair(IHostFileSystem, hostFsStub),
-      stubPair(IEventService, eventsStub()),
-      stubPair(IPluginService, pluginStub()),
+        stubPair(IPluginService, pluginStub()),
       stubPair(ILogService, stubLog()),
       stubPair(ISkillDiscovery, new FileSkillDiscovery(stubLog())),
     ]);
@@ -1888,8 +1860,7 @@ describe('WorkspaceSkillCatalogService', () => {
       stubPair(IBootstrapService, stubBootstrap('/home', {}, {}, '/home')),
       stubPair(IConfigService, configStub()),
       stubPair(IHostFileSystem, hostFsStub),
-      stubPair(IEventService, eventsStub()),
-      stubPair(IPluginService, pluginStub()),
+        stubPair(IPluginService, pluginStub()),
       stubPair(ILogService, stubLog()),
       stubPair(ISkillDiscovery, new FileSkillDiscovery(stubLog())),
     ]);
@@ -1918,8 +1889,7 @@ describe('WorkspaceSkillCatalogService', () => {
       stubPair(IBootstrapService, stubBootstrap('/home', {}, { skillDirs: ['/explicit'] }, '/os-home')),
       stubPair(IConfigService, configStub()),
       stubPair(IHostFileSystem, hostFsStub),
-      stubPair(IEventService, eventsStub()),
-      stubPair(IPluginService, pluginStub()),
+        stubPair(IPluginService, pluginStub()),
       stubPair(ILogService, stubLog()),
       stubPair(ISkillDiscovery, new FileSkillDiscovery(stubLog())),
     ]);
@@ -1958,8 +1928,7 @@ describe('WorkspaceSkillCatalogService', () => {
       stubPair(IBootstrapService, bootstrapStub),
       stubPair(IConfigService, configStub()),
       stubPair(IHostFileSystem, hostFsStub),
-      stubPair(IEventService, eventsStub()),
-      stubPair(IPluginService, pluginStub()),
+        stubPair(IPluginService, pluginStub()),
       stubPair(ILogService, stubLog()),
       stubPair(ISkillDiscovery, new FileSkillDiscovery(stubLog())),
     ]);
@@ -2017,19 +1986,26 @@ describe('WorkspaceSkillCatalogService', () => {
       plugin: { id: 'org-plugin' },
     };
     const plugins = pluginStub([userRoot], undefined, [managedRoot]);
-    const catalog = new ProjectSkillCatalogService(
+    const appState = new AppStateService();
+    const userCatalog = new UserSkillCatalogService(
       staticSource('builtin', 0),
       staticSource('user', 20, 'from user'),
+      plugins,
+      discovery,
+      configStub(),
+      hostFsStub,
+      appState,
+      stubLog(),
+    );
+    const catalog = new ProjectSkillCatalogService(
+      userCatalog,
       staticSource('explicit', 10),
       staticSource('extra', 10, 'from extra'),
       staticSource('workspace', 30, 'from project'),
-      new PluginSkillSource(discovery, plugins),
-      new ProjectStateService(new AppStateService()),
+      new ProjectStateService(appState),
       configStub(),
       hostFsStub,
-      eventsStub(),
       stubLog(),
-      new PluginSkillSource(discovery, plugins, true),
     );
     await catalog.load();
     expect(catalog.catalog.getSkill('org-plugin:shared')?.description).toBe('from managed-plugin');
@@ -2037,6 +2013,7 @@ describe('WorkspaceSkillCatalogService', () => {
       'from managed-plugin',
     );
     catalog.dispose();
+    userCatalog.dispose();
   });
 
 });

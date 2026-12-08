@@ -190,8 +190,8 @@ function createWorkspaceState() {
     async () => (await Promise.all(profileWrites)).every(Boolean),
   );
   const modelProvider = {
-    skillsBySession: ref({}),
-    loadSkillsForSession: vi.fn(),
+    skillsByWorkspace: ref({}),
+    loadSkillsForWorkspace: vi.fn(),
     draftModel: ref<string | null>('kimi-k3'),
     resolveThinkingForPrompt: vi.fn(
       (sessionId: string | null | undefined) =>

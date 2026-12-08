@@ -18,9 +18,9 @@ import { IMcpConfigStore } from '#/app/mcpConfig/configStore';
 import { IPluginService } from '#/app/plugin/plugin';
 import { ISessionIndex, ISessionIndexMirror } from '#/app/sessionIndex/sessionIndex';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
-import { IBuiltinSkillSource } from '#/features/skill/catalog/builtinSkillSource';
 import { IBusinessSystemPromptService } from '#/app/businessSystemPrompt/businessSystemPrompt';
-import { IUserFileSkillSource } from '#/features/skill/catalog/userFileSkillSource';
+import { IUserSkillCatalog } from '#/features/skill/catalog/userSkillCatalogService';
+import { IProjectSkillCatalogManager } from '#/features/skill/project/projectSkillCatalogManager';
 import { IAppStateService } from '#/app/state/appState';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { LifecycleScope } from '#/app/scopes';
@@ -77,8 +77,8 @@ export class ProjectInstanceManager implements IProjectInstanceManager {
     @ref(ISessionManager) private readonly sessionManager: LiveRef<ISessionManager>,
     @IAgentProfileRegistry private readonly agentProfiles: IAgentProfileRegistry,
     @IBuiltinAgentProfileLoader private readonly builtinAgentProfiles: IBuiltinAgentProfileLoader,
-    @IBuiltinSkillSource private readonly builtinSkills: IBuiltinSkillSource,
-    @IUserFileSkillSource private readonly userSkills: IUserFileSkillSource,
+    @IUserSkillCatalog private readonly userSkillCatalog: IUserSkillCatalog,
+    @IProjectSkillCatalogManager private readonly skillCatalogs: IProjectSkillCatalogManager,
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IFlagService private readonly flags: IFlagService,
     @IAppendLogStore private readonly appendLogStore: IAppendLogStore,
@@ -258,7 +258,8 @@ export class ProjectInstanceManager implements IProjectInstanceManager {
         appState: this.appState,
         bootstrap: this.bootstrap,
         config: this.config,
-        events: this.event,
+        userSkillCatalog: this.userSkillCatalog,
+        skillCatalogs: this.skillCatalogs,
         git: this.git,
         identity: this.identity,
         log: this.log,
@@ -268,8 +269,6 @@ export class ProjectInstanceManager implements IProjectInstanceManager {
         sessionManager: this.sessionManager,
         agentProfiles: this.agentProfiles,
         builtinAgentProfiles: this.builtinAgentProfiles,
-        builtinSkills: this.builtinSkills,
-        userSkills: this.userSkills,
         telemetry: this.telemetry,
         docs: this.docs,
         workspaces: this.projects,

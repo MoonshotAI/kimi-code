@@ -911,8 +911,10 @@ export function toAppEvent(wire: WireEvent): AppEvent {
       switch (w.kind) {
         case 'plugins':
           return { type: 'pluginsChanged' };
-        case 'skills':
-          return { type: 'skillsChanged' };
+        case 'skills': {
+          const workspaceId = 'workspace_id' in wire ? wire.workspace_id : undefined;
+          return { type: 'skillsChanged', ...(workspaceId !== undefined ? { workspaceId } : {}) };
+        }
         default:
           return { type: 'modelCatalogChanged', changed: [], unchanged: [], failed: [] };
       }

@@ -7,16 +7,11 @@ import {
   registerScopedService,
 } from '#/_base/di/scope';
 import { Emitter } from '#/_base/event';
-import { IConfigService } from '#/app/config/config';
 import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
 import type { SkillCatalog } from '#/features/skill/catalog/types';
-import { ISessionSkillCatalog, type ISkillCatalogSink } from '#/features/skill/session/skillCatalog';
+import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import { ISessionSkillCatalogData } from '#/features/skill/session/skillCatalogData';
 import { SessionSkillCatalogService } from '#/features/skill/session/skillCatalogService';
-import { ISessionStateService } from '#/session/state/sessionState';
-import { SessionStateService } from '#/session/state/sessionStateService';
-import { IProjectStateService } from '#/project/state/projectState';
-import { ProjectStateService } from '#/project/state/projectStateService';
 
 import { stubSkill } from '../catalog/stubs';
 
@@ -49,14 +44,9 @@ function catalogOf(...skills: readonly ReturnType<typeof stubSkill>[]): InMemory
   return catalog;
 }
 
-describe('SessionSkillCatalogService (seed view)', () => {
+describe('SessionSkillCatalogService (shared workspace view)', () => {
   beforeEach(() => {
     _clearScopedRegistryForTests();
-    registerScopedService(
-      LifecycleScope.Session,
-      ISessionStateService,
-      SessionStateService,
-    );
     registerScopedService(LifecycleScope.Session, ISessionSkillCatalog, SessionSkillCatalogService);
   });
 
@@ -64,22 +54,22 @@ describe('SessionSkillCatalogService (seed view)', () => {
     const host = createScopedTestHost([]);
     const session = host.child(LifecycleScope.Session, 's1', [
       stubPair(ISessionSkillCatalogData, data),
-      stubPair(IProjectStateService, new ProjectStateService()),
-      stubPair(IConfigService, { get: () => undefined } as unknown as IConfigService),
     ]);
     return { host, catalog: session.accessor.get(ISessionSkillCatalog) };
   }
 
-  it('exposes the seeded snapshot after ready', async () => {
-    const seed = dataSeed(catalogOf(stubSkill('from-workspace')));
+  it('exposes the shared workspace catalog directly', async () => {
+    const shared = catalogOf(stubSkill('from-workspace'));
+    const seed = dataSeed(shared);
     const { host, catalog } = makeSession(seed.data);
 
     await catalog.load();
+    expect(catalog.catalog).toBe(shared);
     expect(catalog.catalog.getSkill('from-workspace')).toBeDefined();
     host.dispose();
   });
 
-  it('re-folds and forwards the source id when the seed fires a change', async () => {
+  it('reflects workspace updates in place and forwards the source id', async () => {
     const seed = dataSeed(catalogOf(stubSkill('before')));
     const { host, catalog } = makeSession(seed.data);
     await catalog.load();
@@ -96,63 +86,20 @@ describe('SessionSkillCatalogService (seed view)', () => {
     host.dispose();
   });
 
-  it('merges ad-hoc sink contributions over the seed and drops them on remove', async () => {
-    const seed = dataSeed(catalogOf(stubSkill('shared', { description: 'from workspace' })));
-    const { host, catalog } = makeSession(seed.data);
-    await catalog.load();
-
-    const sink = catalog as unknown as ISkillCatalogSink;
-    sink.set(
-      'adhoc',
-      { skills: [stubSkill('shared', { description: 'from adhoc' }), stubSkill('adhoc-only')] },
-      { priority: 40 },
-    );
-    expect(catalog.catalog.getSkill('shared')?.description).toBe('from adhoc');
-    expect(catalog.catalog.getSkill('adhoc-only')).toBeDefined();
-
-    sink.remove('adhoc');
-    expect(catalog.catalog.getSkill('shared')?.description).toBe('from workspace');
-    expect(catalog.catalog.getSkill('adhoc-only')).toBeUndefined();
-    host.dispose();
-  });
-
-  it('reload re-folds the current seed without rescanning and fires catalog', async () => {
-    const seed = dataSeed(catalogOf(stubSkill('one')));
-    const { host, catalog } = makeSession(seed.data);
-    await catalog.load();
-
-    seed.replace(catalogOf(stubSkill('two')));
-    const seen: string[] = [];
-    const subscription = catalog.onDidChange((sourceId) => seen.push(sourceId));
-    await catalog.reload();
-
-    expect(catalog.catalog.getSkill('two')).toBeDefined();
-    expect(seen).toEqual(['catalog']);
-    subscription.dispose();
-    host.dispose();
-  });
-
-  it('list returns plain summaries of the merged catalog after ready', async () => {
+  it('list returns plain summaries of the shared catalog after ready', async () => {
     const seed = dataSeed(
       catalogOf(stubSkill('from-workspace', { description: 'seeded', source: 'project' })),
     );
     const { host, catalog } = makeSession(seed.data);
-    (catalog as unknown as ISkillCatalogSink).set(
-      'adhoc',
-      { skills: [stubSkill('adhoc-only', { source: 'extra' })] },
-      { priority: 40 },
-    );
 
     const summaries = await catalog.list();
-    expect(summaries).toHaveLength(2);
-    const seeded = summaries.find((summary) => summary.name === 'from-workspace');
-    expect(seeded).toMatchObject({
+    expect(summaries).toHaveLength(1);
+    expect(summaries[0]).toMatchObject({
       name: 'from-workspace',
       description: 'seeded',
       source: 'project',
     });
-    expect(Object.keys(seeded ?? {})).not.toContain('content');
-    expect(summaries.some((summary) => summary.name === 'adhoc-only')).toBe(true);
+    expect(Object.keys(summaries[0] ?? {})).not.toContain('content');
     host.dispose();
   });
 });
