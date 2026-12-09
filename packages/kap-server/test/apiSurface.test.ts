@@ -16,7 +16,7 @@ import { TEST_HOST_IDENTITY } from "./helpers/hostIdentity";
 
 const HOST_CONTRACT = {
   apiLevel: 1,
-  digest: "dc087e4a655429d1830b3bbf22bd97c5b700b71002c35a4c3e12ffd1af090768",
+  digest: "d1ffe3859897d0404c496753b86033c9bf43ad80f4595d997269167a4e824630",
 };
 
 const DEBUG_ROUTES = [
