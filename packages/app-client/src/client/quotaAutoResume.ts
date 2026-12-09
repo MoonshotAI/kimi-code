@@ -23,7 +23,7 @@ const CANCEL_EXPLICIT_TURNS_MARKER = '|c:';
 const CANCEL_SESSION_KEY_PREFIX = `${STORAGE_KEYS.quotaAutoResumeCancel}.s.`;
 const OBSERVED_SESSION_KEY_PREFIX = `${STORAGE_KEYS.quotaAutoResumeCancel}.t.`;
 const CANCEL_EVICT_STORAGE_KEY = `${STORAGE_KEYS.quotaAutoResumeCancel}.evict`;
-const OBSERVED_EVICT_STORAGE_KEY = `${STORAGE_KEYS.quotaAutoResumeCancel}.t.evict`;
+const OBSERVED_EVICT_STORAGE_KEY = `${STORAGE_KEYS.quotaAutoResumeCancel}.evict-t`;
 const MANAGED_QUOTA_MESSAGE_PATTERN = /usage limit|quota|5-hour|7-day|weekly|monthly|billing cycle/i;
 
 let cancelWriteSeq = 0;
@@ -97,6 +97,9 @@ interface ParsedObservedSessionRecord {
 }
 
 interface LocalObservedTurns {
+  readonly globalToken: string | null;
+  readonly explicitToken: string | null;
+  readonly evictToken: string | null;
   readonly observedEvictToken: string | null;
   readonly maxOrdinal: number | undefined;
   readonly seenTurns: readonly string[];
@@ -493,13 +496,21 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
   function readLocalObservedTurns(
     sessionId: string,
     storedObservedRaw: string | null,
+    explicitRaw?: string | null,
+    parsedExplicit?: ParsedExplicitCancelRecord,
   ): LocalObservedTurns | undefined {
     if (sessionId === '') return undefined;
     const local = localObservedTurns.get(sessionId);
     if (local === undefined) return undefined;
+    const resolvedExplicitRaw =
+      explicitRaw !== undefined ? explicitRaw : readCancelToken(cancelSessionStorageKey(sessionId));
+    const resolvedExplicit =
+      parsedExplicit !== undefined ? parsedExplicit : parseExplicitCancelRecord(resolvedExplicitRaw);
     if (
-      storedObservedRaw === null &&
-      local.observedEvictToken !== readCancelToken(OBSERVED_EVICT_STORAGE_KEY)
+      local.globalToken !== readCancelToken(STORAGE_KEYS.quotaAutoResumeCancel) ||
+      local.explicitToken !== resolvedExplicit.explicitToken ||
+      (resolvedExplicitRaw === null && local.evictToken !== readCancelToken(CANCEL_EVICT_STORAGE_KEY)) ||
+      (storedObservedRaw === null && local.observedEvictToken !== readCancelToken(OBSERVED_EVICT_STORAGE_KEY))
     ) {
       localObservedTurns.delete(sessionId);
       return undefined;
@@ -512,7 +523,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     const parsedExplicit = parseExplicitCancelRecord(explicitRaw);
     const observedRaw = sessionId === '' ? null : readCancelToken(observedSessionStorageKey(sessionId));
     const parsedObserved = parseObservedSessionRecord(observedRaw);
-    const localTurns = readLocalObservedTurns(sessionId, observedRaw)?.seenTurns ?? [];
+    const localTurns = readLocalObservedTurns(sessionId, observedRaw, explicitRaw, parsedExplicit)?.seenTurns ?? [];
     const sessionSeenTurns = [...new Set([...parsedObserved.seenTurns, ...localTurns])];
     return {
       globalToken: readCancelToken(STORAGE_KEYS.quotaAutoResumeCancel),
@@ -581,7 +592,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
       return true;
     }
     if (failedTurnId !== undefined) {
-      const localTurns = readLocalObservedTurns(sessionId, observedRaw)?.seenTurns ?? [];
+      const localTurns = readLocalObservedTurns(sessionId, observedRaw, explicitRaw, currentExplicit)?.seenTurns ?? [];
       if (
         currentObserved.seenTurns.some((turnId) => turnId !== failedTurnId && !snapshot.sessionSeenTurns.includes(turnId)) ||
         localTurns.some((turnId) => turnId !== failedTurnId && !snapshot.sessionSeenTurns.includes(turnId))
@@ -606,11 +617,13 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     const addTurn = (turnId: string | undefined): void => {
       if (turnId !== undefined && turnId !== '' && !turns.includes(turnId)) turns.push(turnId);
     };
-    const existingExplicit = parseExplicitCancelRecord(readCancelToken(cancelSessionStorageKey(sessionId)));
+    const explicitRaw = readCancelToken(cancelSessionStorageKey(sessionId));
+    const existingExplicit = parseExplicitCancelRecord(explicitRaw);
     for (const turnId of existingExplicit.cancelledTurns) addTurn(turnId);
-    const storedObserved = parseObservedSessionRecord(readCancelToken(observedSessionStorageKey(sessionId)));
+    const observedRaw = readCancelToken(observedSessionStorageKey(sessionId));
+    const storedObserved = parseObservedSessionRecord(observedRaw);
     for (const turnId of storedObserved.seenTurns) addTurn(turnId);
-    const local = localObservedTurns.get(sessionId);
+    const local = readLocalObservedTurns(sessionId, observedRaw, explicitRaw, existingExplicit);
     if (local !== undefined) {
       for (const turnId of local.seenTurns) addTurn(turnId);
     }
@@ -2530,7 +2543,9 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     const storageKey = observedSessionStorageKey(sessionId);
     const storedRaw = readCancelToken(storageKey);
     const stored = parseObservedSessionRecord(storedRaw);
-    const local = readLocalObservedTurns(sessionId, storedRaw);
+    const explicitRaw = readCancelToken(cancelSessionStorageKey(sessionId));
+    const explicit = parseExplicitCancelRecord(explicitRaw);
+    const local = readLocalObservedTurns(sessionId, storedRaw, explicitRaw, explicit);
     const currentMaxOrdinal =
       stored.maxOrdinal !== undefined && local?.maxOrdinal !== undefined
         ? Math.max(stored.maxOrdinal, local.maxOrdinal)
@@ -2571,6 +2586,9 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
       }
     }
     localObservedTurns.set(sessionId, {
+      globalToken: readCancelToken(STORAGE_KEYS.quotaAutoResumeCancel),
+      explicitToken: explicit.explicitToken,
+      evictToken: readCancelToken(CANCEL_EVICT_STORAGE_KEY),
       observedEvictToken: readCancelToken(OBSERVED_EVICT_STORAGE_KEY),
       maxOrdinal: nextMaxOrdinal,
       seenTurns: nextLocalTurns,

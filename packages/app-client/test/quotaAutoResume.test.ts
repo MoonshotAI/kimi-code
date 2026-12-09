@@ -10884,4 +10884,97 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
     });
     expect(shared.has(STORAGE_KEYS.quotaAutoResumePending)).toBe(false);
   });
+
+  it('does not re-trigger observed session eviction on its own fence key or reject later new sessions', async () => {
+    let clock = BASE_MS;
+    const submitResume = vi.fn(async () => true);
+    const ctrl = createQuotaAutoResume({
+      enabled: () => true,
+      isManagedKimiSession: () => true,
+      getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt: new Date(clock + 60_000).toISOString() } }),
+      checkSessionReady: async () => true,
+      submitResume,
+      now: () => clock,
+      random: () => 0,
+    });
+
+    ctrl.cancelOtherTurns('s-old', 't-old', 0);
+    expect(globalThis.localStorage.getItem(`${STORAGE_KEYS.quotaAutoResumeCancel}.t.s-old`)).not.toBeNull();
+
+    clock += QUOTA_AUTO_RESUME_MAX_WAIT_MS + 60_000;
+    ctrl.cancelOtherTurns('s-trigger', 't-trigger', 0);
+    await flushAsync();
+    expect(globalThis.localStorage.getItem(`${STORAGE_KEYS.quotaAutoResumeCancel}.t.s-old`)).toBeNull();
+
+    ctrl.observeTurnRunning('s-fresh-1', 't-fresh-1');
+    ctrl.cancelOtherTurns('s-fresh-1', 't-fresh-1', 0);
+    await flushAsync();
+    expect(ctrl.handleTurnFailed('s-fresh-1', 't-fresh-1', QUOTA_403)).toBe(true);
+    await flushAsync();
+    expect(storedPending()?.sessionId).toBe('s-fresh-1');
+    expect(storedPending()?.failedTurnId).toBe('t-fresh-1');
+
+    ctrl.cancelSession('s-fresh-1');
+    ctrl.observeTurnRunning('s-fresh-2', 't-fresh-2');
+    ctrl.cancelOtherTurns('s-fresh-2', 't-fresh-2', 0);
+    await flushAsync();
+    expect(ctrl.handleTurnFailed('s-fresh-2', 't-fresh-2', QUOTA_403)).toBe(true);
+    await flushAsync();
+    expect(storedPending()?.sessionId).toBe('s-fresh-2');
+    expect(storedPending()?.failedTurnId).toBe('t-fresh-2');
+
+    ctrl.clearAll();
+    vi.clearAllTimers();
+  });
+
+  it('invalidates cached observed ordinals when another window explicitly cancels a session after undo', async () => {
+    const resetAt = new Date(BASE_MS + 60_000).toISOString();
+    const makeTab = () =>
+      createQuotaAutoResume({
+        enabled: () => true,
+        isManagedKimiSession: () => true,
+        getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+        checkSessionReady: async () => true,
+        submitResume: vi.fn(async () => true),
+        random: () => 0,
+      });
+    const tabA = makeTab();
+    const tabB = makeTab();
+
+    tabA.cancelOtherTurns('s1', 't10', 10);
+    tabB.cancelSession('s1');
+
+    tabA.observeTurnRunning('s1', 't5');
+    tabA.cancelOtherTurns('s1', 't5', 5);
+    expect(tabA.handleTurnFailed('s1', 't5', QUOTA_403)).toBe(true);
+    await flushAsync();
+    expect(storedPending()?.failedTurnId).toBe('t5');
+
+    tabA.observeTurnRunning('s1', 't6');
+    tabA.cancelOtherTurns('s1', 't6', 6);
+    expect(storedPending()).toBeNull();
+    expect(tabA.handleTurnFailed('s1', 't6', QUOTA_403)).toBe(true);
+    await flushAsync();
+    expect(storedPending()?.failedTurnId).toBe('t6');
+    tabA.cancelSession('s1');
+
+    tabA.cancelOtherTurns('s2', 'u10', 10);
+    tabB.cancelSession('s2');
+    tabB.observeTurnRunning('s2', 'u5');
+    tabB.cancelOtherTurns('s2', 'u5', 5);
+    expect(tabB.handleTurnFailed('s2', 'u5', QUOTA_403)).toBe(true);
+    await flushAsync();
+    expect(storedPending()?.failedTurnId).toBe('u5');
+
+    tabA.observeTurnRunning('s2', 'u6');
+    tabA.cancelOtherTurns('s2', 'u6', 6);
+    expect(storedPending()).toBeNull();
+    expect(tabA.handleTurnFailed('s2', 'u6', QUOTA_403)).toBe(true);
+    await flushAsync();
+    expect(storedPending()?.failedTurnId).toBe('u6');
+
+    tabA.clearAll();
+    tabB.clearAll();
+    vi.clearAllTimers();
+  });
 });
