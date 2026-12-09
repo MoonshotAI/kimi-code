@@ -11,6 +11,7 @@ const props = withDefaults(defineProps<{
   itemKey: (item: T, index: number) => string;
   scope: string;
   state?: Map<string, unknown>;
+  stateKeys?: readonly string[];
   estimate?: (item: T, index: number) => number;
   kind?: (item: T, index: number) => string;
   tail?: number;
@@ -58,13 +59,15 @@ function rowState(key: string): Map<string, unknown> {
   return state;
 }
 
+watch(() => new Set(props.stateKeys ?? props.items.map(props.itemKey)), (present) => {
+  for (const key of rowStates.keys()) if (!present.has(key)) rowStates.delete(key);
+}, { immediate: true });
+
 function syncModel(): boolean {
   const next = props.items.map(props.itemKey);
   if (host) host.model.setScope(props.scope);
   if (next.length === keys.length && next.every((key, i) => key === keys[i]) && host?.model.length === next.length) return false;
   keys = next;
-  const present = new Set(next);
-  for (const key of rowStates.keys()) if (!present.has(key)) rowStates.delete(key);
   host?.model.setRows(props.items.map((item, index) => ({
     key: next[index]!,
     estimate: Math.max(1, props.estimate?.(item, index) ?? 100),

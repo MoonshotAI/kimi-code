@@ -60,6 +60,7 @@ export class RecordedRequest implements ModelRequest {
     readonly lane: string,
     readonly laneIndex: number,
     private readonly facts: RequestFacts,
+    readonly receivedAt: number,
     private readonly onStateChange: () => void,
   ) {}
 

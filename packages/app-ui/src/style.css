@@ -419,7 +419,7 @@ html[data-color-scheme="dark"] {
   --duration-fast: 120ms;
   --duration-base: 160ms;
   --duration-slow: 260ms;
-  --side-width-anim: width 0.28s cubic-bezier(0.4, 0, 0.2, 1);
+  --motion-layout: var(--duration-slow) var(--ease-in-out);
   /* Tooltip show delay (mention-tip; mirrors TooltipBubble's hover gate). */
   --duration-tooltip: 300ms;
   /* Spinner rotation period (the mention-tip probe spinner). */

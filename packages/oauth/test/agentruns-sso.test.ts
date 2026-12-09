@@ -3,8 +3,14 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   AGENTRUNS_SSO_STORAGE_KEY,
   AgentRunsSsoManager,
+  DEFAULT_AGENTRUNS_OAUTH_CLIENT_ID,
+  DEFAULT_AGENTRUNS_OAUTH_HOST,
+  pollAgentRunsDeviceToken,
+  refreshAgentRunsToken,
+  requestAgentRunsDeviceAuthorization,
   resolveAgentRunsSsoConfig,
 } from '../src/agentruns-sso';
+import { OAuthConnectionError, OAuthError } from '../src/errors';
 import type { TokenStorage } from '../src/storage';
 import type { TokenInfo } from '../src/types';
 
@@ -34,18 +40,128 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
+describe('AgentRuns OAuth protocol', () => {
+  const config = {
+    oauthHost: 'https://sso.example.com',
+    clientId: 'example-desktop',
+    scope: 'openid profile email',
+  };
+
+  it('sends the configured client and scope without Kimi device headers through the injected fetch', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      const request = new Request(input, init);
+      expect(request.url).toBe('https://sso.example.com/api/oauth/device_authorization');
+      expect(request.method).toBe('POST');
+      expect(request.headers.get('content-type')).toBe('application/x-www-form-urlencoded');
+      expect(request.headers.get('x-msh-device-id')).toBeNull();
+      expect(request.headers.get('x-msh-platform')).toBeNull();
+      expect(new URLSearchParams(await request.text())).toEqual(new URLSearchParams({
+        client_id: config.clientId,
+        scope: config.scope,
+      }));
+      return jsonResponse({
+        device_code: 'device-code',
+        user_code: 'ABCD-EFGH',
+        verification_uri_complete: 'https://sso.example.com/verify?code=ABCD-EFGH',
+      });
+    });
+
+    const authorization = await requestAgentRunsDeviceAuthorization(config, { fetchImpl });
+    expect(authorization.userCode).toBe('ABCD-EFGH');
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['poll', 'refresh'] as const)('uses the injected clock and defaults an empty token_type during %s', async (operation) => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      access_token: 'access-token',
+      refresh_token: 'refresh-token',
+      expires_in: 3600,
+      token_type: '',
+    }));
+    const options = { fetchImpl, nowSec: 1000 };
+    const result = operation === 'poll'
+      ? await pollAgentRunsDeviceToken(config, 'device-code', options)
+      : { kind: 'success' as const, token: await refreshAgentRunsToken(config, 'old-refresh-token', options) };
+    expect(result.kind).toBe('success');
+    if (result.kind !== 'success') throw new Error('Expected successful token polling');
+    const token = result.token;
+
+    expect(token.expiresAt).toBe(4600);
+    expect(token.tokenType).toBe('Bearer');
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it('forwards cancellation to the injected fetch and preserves its failure cause', async () => {
+    const controller = new AbortController();
+    const cancelled = new Error('Authorization cancelled');
+    controller.abort(cancelled);
+    const fetchImpl = vi.fn<typeof fetch>(async (_input, init) => {
+      expect(init?.signal?.aborted).toBe(true);
+      init?.signal?.throwIfAborted();
+      return jsonResponse({});
+    });
+
+    await expect(pollAgentRunsDeviceToken(config, 'device-code', {
+      fetchImpl,
+      signal: controller.signal,
+    })).rejects.toMatchObject({
+      name: OAuthConnectionError.name,
+      cause: cancelled,
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('resolveAgentRunsSsoConfig', () => {
+  it.each(['https://sso.example.com', 'http://127.0.0.1:5173'])('accepts %s and normalizes the explicit configuration', (host) => {
+    expect(resolveAgentRunsSsoConfig({
+      AGENTRUNS_OAUTH_HOST: ` ${host}/ `,
+      AGENTRUNS_OAUTH_CLIENT_ID: ' example-desktop ',
+    })).toEqual({
+      oauthHost: host,
+      clientId: 'example-desktop',
+      scope: 'openid profile email',
+    });
+  });
+
+  it('uses defaults for blank environment variables', () => {
+    expect(resolveAgentRunsSsoConfig({
+      AGENTRUNS_OAUTH_HOST: ' ',
+      AGENTRUNS_OAUTH_CLIENT_ID: ' ',
+    })).toEqual({
+      oauthHost: DEFAULT_AGENTRUNS_OAUTH_HOST,
+      clientId: DEFAULT_AGENTRUNS_OAUTH_CLIENT_ID,
+      scope: 'openid profile email',
+    });
+  });
+
+  it.each([
+    'not-a-url',
+    '///',
+    'ftp://sso.example.com',
+    'file:///tmp/oauth',
+    'https://user@sso.example.com',
+    'https://user:password@sso.example.com',
+  ])('rejects invalid host %s with a configuration error', (host) => {
+    expect(() => resolveAgentRunsSsoConfig({ AGENTRUNS_OAUTH_HOST: host })).toThrow(
+      new OAuthError('AGENTRUNS_OAUTH_HOST must be an HTTP or HTTPS URL without credentials'),
+    );
+  });
+});
+
 describe('AgentRunsSsoManager', () => {
   it('completes device flow, caches userinfo, refreshes token, revokes on logout, and never contacts kimi.com', async () => {
     const storage = createMemoryStorage();
     let now = 1_700_000_000;
     const requestedUrls: string[] = [];
+    const refreshBodies: string[] = [];
+    const userInfoAuthorizations: Array<string | null> = [];
+    const revocationBodies: string[] = [];
     let pollCount = 0;
 
     const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
       requestedUrls.push(url);
-      expect(url).not.toContain('kimi.com');
-      expect(url).not.toContain('kimi.ai');
 
       if (url.endsWith('/api/oauth/device_authorization')) {
         return jsonResponse({
@@ -58,7 +174,8 @@ describe('AgentRunsSsoManager', () => {
         });
       }
       if (url.endsWith('/api/oauth/token')) {
-        const body = String(init?.body ?? '');
+        const body = init?.body;
+        if (typeof body !== 'string') throw new Error('Expected form-encoded request body');
         if (body.includes('grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code')) {
           pollCount += 1;
           if (pollCount === 1) {
@@ -77,7 +194,7 @@ describe('AgentRunsSsoManager', () => {
           });
         }
         if (body.includes('grant_type=refresh_token')) {
-          expect(body).toContain('refresh_token=ort-1');
+          refreshBodies.push(body);
           return jsonResponse({
             access_token: 'oat-2',
             refresh_token: 'ort-2',
@@ -88,8 +205,7 @@ describe('AgentRunsSsoManager', () => {
         }
       }
       if (url.endsWith('/api/oauth/userinfo')) {
-        const auth = new Headers(init?.headers).get('authorization');
-        expect(auth === 'Bearer oat-1' || auth === 'Bearer oat-2').toBe(true);
+        userInfoAuthorizations.push(new Headers(init?.headers).get('authorization'));
         return jsonResponse({
           sub: 'u-1',
           preferred_username: 'alice',
@@ -105,8 +221,9 @@ describe('AgentRunsSsoManager', () => {
         });
       }
       if (url.endsWith('/api/oauth/revoke')) {
-        const body = String(init?.body ?? '');
-        expect(body).toContain('token=ort-2');
+        const body = init?.body;
+        if (typeof body !== 'string') throw new Error('Expected form-encoded request body');
+        revocationBodies.push(body);
         return jsonResponse({});
       }
       throw new Error(`Unexpected request: ${url}`);
@@ -142,17 +259,20 @@ describe('AgentRunsSsoManager', () => {
 
     now += 2000;
     const infoResult = await manager.getUserInfo();
-    expect(infoResult.kind).toBe('ok');
-    if (infoResult.kind === 'ok') {
-      expect(infoResult.userInfo.displayName).toBe('Alice');
-      expect(infoResult.userInfo.tenantName).toBe('Example Org');
-    }
+    expect(infoResult).toMatchObject({
+      kind: 'ok',
+      userInfo: { displayName: 'Alice', tenantName: 'Example Org' },
+    });
     expect(storage.entries.get(AGENTRUNS_SSO_STORAGE_KEY)?.refreshToken).toBe('ort-2');
 
     await manager.logout();
     expect(storage.entries.size).toBe(0);
     expect((await manager.getStatus()).signedIn).toBe(false);
     expect(requestedUrls.some((u) => u.endsWith('/api/oauth/revoke'))).toBe(true);
+    expect(requestedUrls.some((url) => url.includes('kimi.com') || url.includes('kimi.ai'))).toBe(false);
+    expect(refreshBodies).toEqual([expect.stringContaining('refresh_token=ort-1')]);
+    expect(userInfoAuthorizations).toEqual(['Bearer oat-1', 'Bearer oat-2']);
+    expect(revocationBodies).toEqual([expect.stringContaining('token=ort-2')]);
   });
 
   it('clears local session when refresh returns invalid_grant', async () => {
@@ -186,7 +306,7 @@ describe('AgentRunsSsoManager', () => {
   it('marks flow denied when user rejects authorization', async () => {
     const storage = createMemoryStorage();
     const fetchImpl = vi.fn<typeof fetch>(async (input) => {
-      const url = String(input);
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
       if (url.endsWith('/api/oauth/device_authorization')) {
         return jsonResponse({
           device_code: 'dev-deny',
@@ -217,7 +337,7 @@ describe('AgentRunsSsoManager', () => {
   it('marks flow expired when device token polling returns expired_token', async () => {
     const storage = createMemoryStorage();
     const fetchImpl = vi.fn<typeof fetch>(async (input) => {
-      const url = String(input);
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
       if (url.endsWith('/api/oauth/device_authorization')) {
         return jsonResponse({
           device_code: 'dev-exp',
@@ -248,7 +368,7 @@ describe('AgentRunsSsoManager', () => {
     const storage = createMemoryStorage();
     let sleepSignal: AbortSignal | undefined;
     const fetchImpl = vi.fn<typeof fetch>(async (input) => {
-      const url = String(input);
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
       if (url.endsWith('/api/oauth/device_authorization')) {
         return jsonResponse({
           device_code: 'dev-cancel',
@@ -288,7 +408,7 @@ describe('AgentRunsSsoManager', () => {
     const storage = createMemoryStorage();
     let tokenAttempts = 0;
     const fetchImpl = vi.fn<typeof fetch>(async (input) => {
-      const url = String(input);
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
       if (url.endsWith('/api/oauth/device_authorization')) {
         return jsonResponse({
           device_code: 'dev-net',
@@ -359,7 +479,7 @@ describe('AgentRunsSsoManager', () => {
 
     let resolveRefresh: ((value: Response) => void) | undefined;
     const fetchImpl = vi.fn<typeof fetch>(async (input) => {
-      const url = String(input);
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
       if (url.endsWith('/api/oauth/token')) {
         return new Promise<Response>((resolve) => {
           resolveRefresh = resolve;

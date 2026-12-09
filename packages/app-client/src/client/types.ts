@@ -60,6 +60,8 @@ export interface QueuedPrompt extends PromptEnvelope {
 
 export type ManagedMembership = 'member' | 'free' | null;
 
+export type MainView = 'chat' | 'sessionAdmin' | 'dashboard';
+
 export interface ExtendedState extends KimiClientState {
   sessionStatusSettledBySession: Record<string, true>;
   unavailableModelBySession: Record<string, string>;
@@ -98,5 +100,6 @@ export interface ExtendedState extends KimiClientState {
   doneSessionsLoading: boolean;
   doneSessionsLoadingMore: boolean;
   doneSessionsSeeded: boolean;
-  mainView: 'chat' | 'sessionAdmin';
+  mainView: MainView;
+  dashboardTarget: import('@moonshot-ai/app-core/lib').DashboardTarget | null;
 }

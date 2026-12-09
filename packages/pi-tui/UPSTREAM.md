@@ -151,6 +151,12 @@ Each card: **decision** and **why not in the app**. Status is `keep` or `absorbe
 
 **Why not in the app:** Token extraction and file lookup both live inside the combined autocomplete provider.
 
+### native-absolute-path-completion — keep
+
+**Decision:** Path completion and `@` scopes treat any prefix the host platform considers absolute as absolute, and a trailing platform separator as a directory. On Windows, `C:\…`, `C:/…` and UNC prefixes list that directory instead of being joined onto the working directory. On POSIX this is the same as upstream's `/` checks.
+
+**Why not in the app:** Prefix classification and the directory lookup both live inside the combined autocomplete provider.
+
 ### autocomplete-provider-preview-scheduling — keep
 
 **Decision:** Providers may set `autocompleteDebounceMs` and `getAutocompletePreview`. The editor retains the last authoritative suggestions with their input context, applies a provider preview while the existing debounce timer is pending, and always runs the trailing request. Previews never replace the authoritative cache; cancellation clears it. Providers without these optional members retain the upstream 20ms debounce and no-preview behavior.

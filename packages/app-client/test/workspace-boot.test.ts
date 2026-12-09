@@ -9,6 +9,7 @@ import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { sessionReadScope, workspaceReadScope } from '../src/client/observationScope';
 import type { ExtendedState } from '../src/client/types';
 import { authStore } from '../src/stores/auth';
+import { agentRunsSsoStore } from '../src/stores/agentrunsSso';
 import { configStore } from '../src/stores/config';
 import { connectionStore } from '../src/stores/connection';
 import { sessionListStore, setSessionListHooks } from '../src/stores/sessionList';
@@ -126,9 +127,8 @@ function setup() {
   const deps = {
     modelProvider: { loadModels: vi.fn(async () => {}), loadProviders: vi.fn(async () => {}) },
     bindSessionRoute: vi.fn(),
-    writeSessionUrl: vi.fn(),
+    leaveToDraft: vi.fn(() => sessionsStore().setActiveSessionId(undefined)),
     unpinSessions: vi.fn(),
-    setActiveSessionId: vi.fn((id: string | undefined) => sessionsStore().setActiveSessionId(id)),
     sessionSelection: { selectSession, fetchSessionIntoList, backfillPinnedSession },
     resumeObservationReads: vi.fn(),
   };
@@ -138,6 +138,7 @@ function setup() {
 }
 
 beforeEach(() => {
+  configStore().experimentalFlags = {};
   vi.clearAllMocks();
   storage.clear();
   vi.stubGlobal('localStorage', {
@@ -185,6 +186,19 @@ afterEach(() => {
 });
 
 describe('workspace boot foreground and follow-up reads', () => {
+  it.each([false, true])('loads AgentRuns status only after metadata enables the experiment: %s', async (enabled) => {
+    configStore().experimentalFlags = { agentruns_sso: !enabled };
+    vi.mocked(configStore().refreshServerMeta).mockImplementation(async () => {
+      configStore().experimentalFlags = { agentruns_sso: enabled };
+    });
+    const refresh = vi.spyOn(agentRunsSsoStore(), 'refreshStatus').mockResolvedValue(undefined);
+    const { boot } = setup();
+
+    await boot.load();
+
+    expect(refresh).toHaveBeenCalledTimes(enabled ? 1 : 0);
+  });
+
   it('selects the target and initializes before slow non-target hydration and pinned backfills', async () => {
     const live = deferred<AppSession>();
     const pinned = deferred<'ok'>();

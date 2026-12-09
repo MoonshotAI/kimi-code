@@ -292,6 +292,34 @@ describe('requestDeviceAuthorization', () => {
 });
 
 describe('pollDeviceToken', () => {
+  it('preserves an explicitly empty token_type', async () => {
+    server.enqueue('/api/oauth/token', {
+      status: 200,
+      body: {
+        access_token: 'access-token',
+        refresh_token: 'refresh-token',
+        expires_in: 3600,
+        token_type: '',
+      },
+    });
+
+    const result = await pollToken(flowConfig(), 'device-code');
+    expect(result.kind).toBe('success');
+    if (result.kind !== 'success') throw new Error('Expected successful token polling');
+    expect(result.token.tokenType).toBe('');
+  });
+
+  it('rejects server errors even when their body reports authorization_pending', async () => {
+    server.enqueue('/api/oauth/token', {
+      status: 503,
+      body: { error: 'authorization_pending' },
+    });
+
+    await expect(pollToken(flowConfig(), 'device-code')).rejects.toThrow(
+      'Device token polling server error (HTTP 503)',
+    );
+  });
+
   it('returns TokenInfo on success (200)', async () => {
     server.enqueue('/api/oauth/token', {
       status: 200,

@@ -469,7 +469,7 @@ Both values must be positive integers. A call's `max_chars` overrides the defaul
 
 ## `database`
 
-`database` controls the embedded storage engine behind session indexing. Session indexing uses a single SQLite backend built on Node.js `node:sqlite` (stored at `cache/session-index-v1.sqlite`) and is on by default; the legacy minidb store has been removed. If the index is unavailable, Kimi Code automatically falls back to reading session files directly.
+`database` controls the embedded storage engine behind session indexing. Session indexing uses a single SQLite backend built on Node.js `node:sqlite` (stored at `database/session-index-v4.sqlite`) and is on by default. If the index is unavailable, Kimi Code automatically falls back to reading session files directly.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -530,6 +530,8 @@ context_inspector = true
 notify_user = true
 wait_for = true
 ```
+
+[Document previews](../guides/web.md#previewing-documents), file tabs, and chat in the maximized file panel are now enabled by default in the desktop app, Web UI, and Remote Control. Remove the old `document_preview` entry from `[experimental.cli]` or `[experimental.desktop]` and unset `KIMI_CODE_EXPERIMENTAL_DOCUMENT_PREVIEW` if you previously configured them. These settings no longer control previews, including when set to `false`.
 
 ## `services`
 

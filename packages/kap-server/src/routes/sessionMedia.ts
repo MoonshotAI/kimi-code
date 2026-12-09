@@ -14,7 +14,7 @@ import type { Scope } from '@moonshot-ai/agent-core-v2/_base/di/scope';
 import { z } from 'zod';
 
 import { buildContentDisposition } from '../lib/contentDisposition';
-import { parseRangeHeader, pickHeader } from '../lib/httpRange';
+import { parseRangeHeader, pickHeader, sendRangeNotSatisfiable } from '../lib/httpRange';
 import { defineRoute } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import { errEnvelope } from '../protocol/envelope';
@@ -87,7 +87,9 @@ export function registerSessionMediaRoutes(app: SessionMediaRouteHost, core: Sco
         .header('accept-ranges', 'bytes')
         .header('etag', `"${session_id}-${file_id}-${file.size}"`);
 
-      const range = parseRangeHeader(pickHeader(req.headers, 'range'), file.size);
+      const rangeHeader = pickHeader(req.headers, 'range');
+      const range = parseRangeHeader(rangeHeader, file.size);
+      if (rangeHeader !== undefined && range === null) return sendRangeNotSatisfiable(r, file.size);
       if (range !== null) {
         return r
           .header('content-range', `bytes ${range.start}-${range.end}/${file.size}`)

@@ -22,17 +22,18 @@ name: E2E
 # Every night at 04:07 Beijing time the whole suite runs on main. The few
 # minutes past the hour keep it off the top of the hour, when GitHub delays
 # and sometimes drops scheduled runs. If any job does not pass, the notify
-# job posts the failed jobs and cases to the team's Feishu group, with the
-# commits since the last run on main that passed (the last nightly run when
-# a Windows or macOS job failed, as pushes run neither), and asks the person on
-# triage to find the pull request behind them; a passing night posts
-# nothing. On those nights a job whose suite failed reruns its first three
-# failed cases five times each on the same commit and machine, within ten
-# minutes, so the card can say whether a case fails every time or only now
-# and then. The reruns only sort the failures: the job stays failed whatever
-# they show, and retries stay at 0. Those runs give each surface job twenty
-# more minutes for the reruns. A manual run with the notify input does the
-# same. A manual run given notify_run_id skips the suite and posts a card
+# job posts the failed jobs and cases to the team's Feishu group, with, for
+# each job that did not pass, the commits since the last run on main in which
+# that job passed: the last fully passing push run or one of the last fourteen
+# nightly runs, whichever is newer, since pushes run no Windows or macOS jobs.
+# It asks the person on triage to find the pull request behind them; a passing
+# night posts nothing. On those nights a job whose suite failed reruns its
+# first three failed cases five times each on the same commit and machine,
+# within ten minutes, so the card can say whether a case fails every time or
+# only now and then. The reruns only sort the failures: the job stays failed
+# whatever they show, and retries stay at 0. Those runs give each surface job
+# twenty more minutes for the reruns. A manual run with the notify input does
+# the same. A manual run given notify_run_id skips the suite and posts a card
 # marked as a test about that earlier run, which checks the webhook, the
 # signature and the card in a minute.
 # The engine-random job runs only every night and on manual runs, never on
@@ -40,6 +41,72 @@ name: E2E
 # operation sequences on each protocol for twenty minutes, from seeds the run
 # number picks, shrinks the first failure it finds and replays it three times.
 # Its failures reach the same Feishu card as the surface jobs.
+# The perf job runs every night and on manual runs, never on pushes or pull
+# requests. On one runner it starts the build and the last release on npm in
+# turns, through --version, --print, web and acp, and compares how long each
+# takes. Then it runs a long session on the build, and compares its late turns
+# with its early ones and reopening it with reopening shorter sessions. It
+# hands every number to the scorecard as nightly-metrics-perf and fails only
+# when one of those ratios crosses its limit, never on a number alone. The
+# card lists it in a part of its own, with the commits since it last passed;
+# like the repeat job, it does not count against the green nights.
+# The unit jobs run every night and on manual runs with the notify input. They
+# call unit-tests.yml, which runs the whole Vitest unit suite on six Windows
+# runners, on two macOS runners and on four Linux runners with the latest LTS
+# Node, which users run before .nvmrc moves to it. The macOS shards wait for
+# the macOS E2E jobs, so with the release artifact job below at most three
+# macOS jobs run then. Other manual runs leave the unit jobs out and do not take
+# those runners: a manual desktop-ci run starts the same suite on Windows or
+# macOS on any branch.
+# The repeat job runs every night and on manual runs with the notify input.
+# Each night it takes one seventh of the scenario files, by the number of days
+# since 1970, so every file gets its turn each week, and runs every case in
+# them three times on Linux: TUI and ACP in one job, Desktop and Web in one
+# each. It looks for cases that pass or fail by timing, which a single run
+# rarely shows. A case fails the job when any of its three runs fails; the
+# card lists those cases in a part of their own, without the commits since
+# the job last passed, because the files differ from night to night. It has
+# no reruns.
+# The unit-coverage job runs every night and on manual runs with the notify
+# input. It calls unit-coverage.yml, which runs the whole Vitest unit suite
+# once on Linux with coverage. The coverage only shows gaps and trends: no
+# target, nothing blocked. Its failed tests do not fail the job either; the
+# job fails only when it writes no coverage. The card lists it with the
+# other unit tests.
+# The code-coverage jobs run every night and on manual runs with the notify
+# input, on Linux only. They run the TUI, ACP and Web scenarios from source,
+# Web in four parts, with every product process the scenarios start writing
+# V8 coverage, and each keyboard, terminal and editor variant on a tenth of
+# the scenarios: the code only a variant runs is the same in every scenario.
+# A product process writes about 30 MB of raw coverage, so each job runs its
+# scenarios a sixteenth at a time and reduces each batch to the lines and
+# functions it ran in product files before the next batch starts. The
+# instrumentation slows the product down, so these jobs count their failed
+# cases instead of reporting them and upload no e2e-results file: the cases
+# of the night and their timings come from the regular jobs. A job fails only
+# when it hands in no coverage. The code-coverage-report job merges them with
+# the night's unit coverage, sorts each product file by whether E2E and the
+# unit tests called a function in it, and hands the counts to the scorecard.
+# Desktop, the Web page and the VS Code extension are not collected.
+# The release artifact jobs check what users install instead of what the
+# repository runs: release-artifacts.yml packs the CLI from the build job and
+# installs it outside the repository, runs a set of scenarios and the recorded
+# released sessions on the installed copy, lets the latest release write a
+# session that the installed copy then continues in the same home, and runs the
+# VSIX and the newest Desktop canary. They run on Linux, on Linux with the
+# latest LTS Node, on Windows and, after the macOS E2E jobs, on macOS, every
+# night and on manual runs with the notify or artifacts input.
+# Each unit shard and each release artifact job writes its failed cases where
+# the notify job reads them, and the card lists the unit tests and the release
+# artifacts in parts of their own, after the E2E and repeat parts.
+# The notify job also scores every night, failed or not. It keeps a record of
+# each nightly run, the jobs and every case, as the nightly-record artifact
+# for ninety days, and reads the records of the last fourteen nightly runs.
+# On the card each failed case says whether it is new, has failed every night
+# it ran for N nights, or fails now and then. The scorecard, with the green
+# nights out of the last fourteen, the pass rates and the metrics the jobs
+# hand in as nightly-metrics-* artifacts, goes into the run summary and the
+# nightly-scorecard artifact, and its first line onto the card.
 on:
   workflow_dispatch:
     inputs:
@@ -53,6 +120,10 @@ on:
         default: ''
       macos:
         description: Also run the suite on macOS
+        type: boolean
+        default: false
+      artifacts:
+        description: Also check the packed CLI, the VSIX and the Desktop canary as users install them
         type: boolean
         default: false
   schedule:
@@ -264,7 +335,7 @@ jobs:
           retention-days: 7
 
   desktop:
-    name: Desktop (optional, ${{ matrix.shard }}/4)
+    name: Desktop (optional, ${{ matrix.shard }}/5)
     needs: build
     runs-on: ubuntu-latest
     env:
@@ -273,7 +344,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v6
@@ -294,7 +365,7 @@ jobs:
         run: pnpm --filter kimi-code-app exec node -e "require('electron')"
       - name: Run the scenarios and driver self-tests on Desktop
         id: suite
-        run: xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop --shard=${{ matrix.shard }}/4
+        run: xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop --shard=${{ matrix.shard }}/5
         env:
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
       - uses: actions/upload-artifact@v7
@@ -343,9 +414,9 @@ jobs:
           path: apps/kimi-code
       - name: Install the browser the Web scenarios run in
         run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium
-      - name: Run the scenarios and driver self-tests on the Web interface
+      - name: Run the scenarios and driver self-tests on the Web interface, and the smoke set over an insecure origin
         id: suite
-        run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=web --shard=${{ matrix.shard }}/4
+        run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=web --project=web-insecure --shard=${{ matrix.shard }}/4
         env:
           TESTKIT_CLI_BUILD: dist
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
@@ -380,6 +451,8 @@ jobs:
     needs: build
     runs-on: windows-latest
     timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify) && 60 || 40 }}
+    env:
+      E2E_EXPECT_WINDOWS_BASH: ${{ matrix.surface == 'desktop' && 'fallback' || '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -419,9 +492,35 @@ jobs:
       - name: Download the Electron binary before parallel cases start it
         if: ${{ matrix.surface == 'desktop' }}
         run: pnpm --filter kimi-code-app exec node -e "require('electron')"
+      # With TEMP outside the user's own temp folder, as the step below sets
+      # it, Desktop runs the Bash runtime it bundles instead of Git Bash, and
+      # each case checks that it did. The Linux build job cannot stage that
+      # runtime, so the Desktop jobs prepare it here from the locked MSYS2
+      # packages, which stay cached until the lock file changes.
+      - name: Restore the MSYS2 packages of the bundled Bash runtime
+        if: ${{ matrix.surface == 'desktop' }}
+        uses: actions/cache@v5
+        with:
+          path: apps/desktop/resources-stage/windows-bash-cache
+          key: windows-bash-packages-${{ hashFiles('apps/desktop/build/windows-bash-packages.lock.json') }}
+      - name: Prepare the Bash runtime that Desktop bundles on Windows
+        if: ${{ matrix.surface == 'desktop' }}
+        timeout-minutes: 5
+        run: pnpm --filter kimi-code-app run prepare:windows-bash
       - name: Install the browser the Web scenarios run in
         if: ${{ matrix.surface == 'web' }}
         run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium
+      # TEMP sits on C:, a managed cloud disk whose writes stall for seconds
+      # under the suite's load. Each case keeps its home, workspace and
+      # Chromium profile under TEMP. On C: a fresh profile has taken up to
+      # 18 seconds to open and first pages have timed out after 60 seconds;
+      # neither happened with TEMP on D:, the machine's local NVMe disk,
+      # where runner.temp lives.
+      - name: Keep temporary files on the local disk
+        run: |
+          $tmp = Join-Path $env:RUNNER_TEMP 'tmp'
+          New-Item -ItemType Directory -Force $tmp | Out-Null
+          Add-Content -Path $env:GITHUB_ENV -Value "TEMP=$tmp", "TMP=$tmp"
       - name: Run the scenarios and driver self-tests on Windows
         id: suite
         run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=${{ matrix.surface }} --shard=${{ matrix.shard }}/${{ matrix.shards }}
@@ -556,19 +655,325 @@ jobs:
           path: ${{ runner.temp }}/e2e-results/
           retention-days: 7
 
+  perf:
+    name: Performance (optional)
+    needs: [gate, build]
+    if: ${{ needs.gate.outputs.run == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v8
+        with:
+          name: e2e-cli
+          path: apps/kimi-code
+      - name: Install the last release
+        id: release
+        run: |
+          version=$(npm view @moonshot-ai/kimi-code dist-tags.latest)
+          npm install --prefix "$RUNNER_TEMP/release" --ignore-scripts --no-audit --no-fund "@moonshot-ai/kimi-code@$version"
+          echo "entry=$RUNNER_TEMP/release/node_modules/@moonshot-ai/kimi-code/dist/main.mjs" >> "$GITHUB_OUTPUT"
+      - name: Compare startup with the release and measure a long session
+        run: >-
+          pnpm exec vitest run --config tests/scenarios/perf/vitest.config.ts
+          --reporter=default --reporter=./scripts/vitest-nightly-results.mjs
+        env:
+          TESTKIT_CLI_BUILD: dist
+          PERF_RELEASE_ENTRY: ${{ steps.release.outputs.entry }}
+          PERF_STARTUP_ROUNDS: '15'
+          PERF_METRICS_DIR: ${{ runner.temp }}/nightly-metrics
+          NIGHTLY_RESULTS_FILE: ${{ runner.temp }}/e2e-results/perf.json
+          NIGHTLY_RESULTS_SUITE: perf
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: nightly-metrics-perf
+          path: ${{ runner.temp }}/nightly-metrics/
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: e2e-results-perf
+          path: ${{ runner.temp }}/e2e-results/
+          retention-days: 7
+
+  windows-unit:
+    name: Windows unit tests
+    needs: gate
+    if: ${{ needs.gate.outputs.run == 'true' && (github.event_name == 'schedule' || inputs.notify) }}
+    uses: ./.github/workflows/unit-tests.yml
+    with:
+      os: windows-latest
+      label: windows
+
+  macos-unit:
+    name: macOS unit tests
+    needs: [gate, macos]
+    if: ${{ !cancelled() && needs.gate.outputs.macos == 'true' && (github.event_name == 'schedule' || inputs.notify) }}
+    uses: ./.github/workflows/unit-tests.yml
+    with:
+      os: macos-15
+      label: macos
+      shards: '2'
+
+  node-unit:
+    name: Linux unit tests on the latest LTS Node
+    needs: gate
+    if: ${{ needs.gate.outputs.run == 'true' && (github.event_name == 'schedule' || inputs.notify) }}
+    uses: ./.github/workflows/unit-tests.yml
+    with:
+      os: ubuntu-latest
+      label: linux-node-lts
+      node: lts/*
+      shards: '4'
+
+  unit-coverage:
+    name: Unit test coverage
+    needs: gate
+    if: ${{ needs.gate.outputs.run == 'true' && (github.event_name == 'schedule' || inputs.notify) }}
+    uses: ./.github/workflows/unit-coverage.yml
+
+  code-coverage:
+    name: E2E code coverage (${{ matrix.name }})
+    needs: build
+    if: ${{ github.event_name == 'schedule' || inputs.notify }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: TUI, id: tui, projects: '--project=tui', first: 1, last: 16, of: 16, variants: 'tui-kitty tui-regular' }
+          - { name: ACP, id: acp, projects: '--project=acp', first: 1, last: 16, of: 16, variants: 'acp-bare' }
+          - { name: Web 1/4, id: web-1, projects: '--project=web --project=web-insecure', first: 1, last: 4, of: 16, browser: true }
+          - { name: Web 2/4, id: web-2, projects: '--project=web --project=web-insecure', first: 5, last: 8, of: 16, browser: true }
+          - { name: Web 3/4, id: web-3, projects: '--project=web --project=web-insecure', first: 9, last: 12, of: 16, browser: true }
+          - { name: Web 4/4, id: web-4, projects: '--project=web --project=web-insecure', first: 13, last: 16, of: 16, browser: true }
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v8
+        with:
+          name: e2e-cli
+          path: apps/kimi-code
+      - name: Install the browser the Web scenarios run in
+        if: ${{ matrix.browser }}
+        run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium
+      - name: Run the scenarios from source with V8 coverage a batch at a time, reducing each batch to the product lines it ran
+        run: |
+          batches=()
+          for part in $(seq "$FIRST" "$LAST"); do batches+=("$PROJECTS --shard=$part/$OF"); done
+          for variant in $VARIANTS; do
+            for part in 1 2; do batches+=("--project=$variant --shard=$part/20"); done
+          done
+          lines="$RUNNER_TEMP/e2e-code-coverage-lines/lines.json"
+          for index in "${!batches[@]}"; do
+            read -ra args <<<"${batches[$index]}"
+            results="$RUNNER_TEMP/e2e-code-coverage-results-$index.json"
+            if ! E2E_RESULTS_FILE="$results" GITHUB_STEP_SUMMARY=/dev/null pnpm --filter @moonshot-ai/e2e exec playwright test "${args[@]}"; then
+              echo "Batch ${batches[$index]} did not pass; the report counts its failed cases"
+            fi
+            node scripts/e2e-code-coverage.mjs reduce --raw "$E2E_CODE_COVERAGE_DIR" --into "$lines" --results "$results"
+          done
+          node scripts/e2e-code-coverage.mjs verify --lines "$lines"
+        env:
+          E2E_CODE_COVERAGE_DIR: ${{ runner.temp }}/e2e-code-coverage
+          PROJECTS: ${{ matrix.projects }}
+          FIRST: ${{ matrix.first }}
+          LAST: ${{ matrix.last }}
+          OF: ${{ matrix.of }}
+          VARIANTS: ${{ matrix.variants }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: e2e-code-coverage-lines-${{ matrix.id }}
+          path: ${{ runner.temp }}/e2e-code-coverage-lines/lines.json
+          if-no-files-found: error
+          retention-days: 7
+
+  code-coverage-report:
+    name: E2E code coverage report
+    needs: [code-coverage, unit-coverage]
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.notify) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: scripts
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+      - name: Download the lines each coverage job ran
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          pattern: e2e-code-coverage-lines-*
+          path: ${{ runner.temp }}/e2e-code-coverage
+      - name: Download the night's unit coverage
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: unit-coverage-report
+          path: ${{ runner.temp }}/unit-coverage
+      - name: Sort each product file by whether E2E and the unit tests called a function in it
+        run: >-
+          node scripts/e2e-code-coverage.mjs report
+          --e2e "$RUNNER_TEMP/e2e-code-coverage" --jobs tui,acp,web-1,web-2,web-3,web-4
+          --unit-summary "$RUNNER_TEMP/unit-coverage/coverage-summary.json"
+          --metrics-out "$RUNNER_TEMP/nightly-metrics/metrics.json"
+          --list-out "$RUNNER_TEMP/e2e-code-coverage-report/classes.tsv"
+          --lines-out "$RUNNER_TEMP/e2e-code-coverage-report/lines.json"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: nightly-metrics-e2e-code-coverage
+          path: ${{ runner.temp }}/nightly-metrics/metrics.json
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: e2e-code-coverage-report
+          path: |
+            ${{ runner.temp }}/e2e-code-coverage-report/classes.tsv
+            ${{ runner.temp }}/e2e-code-coverage-report/lines.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  repeat:
+    name: Repeat cases three times (optional, ${{ matrix.name }})
+    needs: build
+    if: ${{ github.event_name == 'schedule' || inputs.notify }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      E2E_DESKTOP_SOFTWARE_RENDERING: '1'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: tui and acp, artifact: repeat-tui-acp, projects: '--project=tui --project=acp', build: e2e-cli, into: apps/kimi-code }
+          - { name: desktop, artifact: repeat-desktop, projects: '--project=desktop', build: e2e-desktop, into: apps/desktop }
+          - { name: web, artifact: repeat-web, projects: '--project=web', build: e2e-cli, into: apps/kimi-code }
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ matrix.build }}
+          path: ${{ matrix.into }}
+      - name: Install a virtual display and the libraries Electron needs
+        if: ${{ matrix.name == 'desktop' }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-upgrade xvfb libgtk-3-0 libgbm1 libasound2t64
+      - name: Download the Electron binary before parallel cases start it
+        if: ${{ matrix.name == 'desktop' }}
+        run: pnpm --filter kimi-code-app exec node -e "require('electron')"
+      - name: Install the browser the Web scenarios run in
+        if: ${{ matrix.name == 'web' }}
+        run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium
+      - name: Run each case in tonight's seventh of the scenario files three times (${{ matrix.projects }})
+        run: |
+          slice=$(( $(date -u +%s) / 86400 % 7 ))
+          files=()
+          while IFS= read -r file; do files+=("$file"); done < <(cd tests/e2e && find scenarios -name '*.spec.ts' | LC_ALL=C sort | awk -v slice="$slice" 'NR % 7 == slice')
+          if (( ${#files[@]} == 0 )); then echo "Found no scenario files in the seventh numbered $slice" >&2; exit 1; fi
+          {
+            echo "Repeating each case three times in ${#files[@]} scenario files, the seventh numbered $slice:"
+            printf -- "- \`%s\`\n" "${files[@]}"
+          } >> "$GITHUB_STEP_SUMMARY"
+          patterns=()
+          for file in "${files[@]}"; do patterns+=("${file//./\\.}\$"); done
+          read -ra projects <<<"$PROJECTS"
+          display=()
+          if [[ "$SURFACE" == desktop ]]; then display=(xvfb-run --auto-servernum "--server-args=-screen 0 1920x1080x24"); fi
+          "${display[@]}" pnpm --filter @moonshot-ai/e2e exec playwright test "${projects[@]}" --repeat-each=3 --pass-with-no-tests "${patterns[@]}"
+        env:
+          SURFACE: ${{ matrix.name }}
+          PROJECTS: ${{ matrix.projects }}
+          TESTKIT_CLI_BUILD: ${{ matrix.build == 'e2e-cli' && 'dist' || '' }}
+          E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
+          E2E_ARTIFACT: ${{ matrix.artifact }}
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: e2e-${{ matrix.artifact }}-report
+          path: tests/e2e/playwright-report/
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: e2e-${{ matrix.artifact }}-failure
+          path: tests/e2e/test-results/
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: e2e-results-${{ matrix.artifact }}
+          path: ${{ runner.temp }}/e2e-results.json
+          retention-days: 7
+
+  artifacts:
+    name: Release artifacts (${{ matrix.label }})
+    needs: build
+    if: ${{ github.event_name == 'schedule' || inputs.notify || inputs.artifacts }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { id: linux, label: Linux, os: ubuntu-latest, node: '', vscode: true, desktop: true }
+          - { id: linux-node-lts, label: 'Linux, latest LTS Node', os: ubuntu-latest, node: 'lts/*', vscode: false, desktop: false }
+          - { id: windows, label: Windows, os: windows-latest, node: '', vscode: true, desktop: true }
+    uses: ./.github/workflows/release-artifacts.yml
+    with:
+      os: ${{ matrix.os }}
+      id: ${{ matrix.id }}
+      node: ${{ matrix.node }}
+      vscode: ${{ matrix.vscode }}
+      desktop: ${{ matrix.desktop }}
+
+  macos-artifacts:
+    name: Release artifacts (macOS)
+    needs: [gate, build, macos]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.gate.outputs.macos == 'true' && (github.event_name == 'schedule' || inputs.notify || inputs.artifacts) }}
+    uses: ./.github/workflows/release-artifacts.yml
+    with:
+      os: macos-15
+      id: macos
+      vscode: true
+      desktop: true
+
   notify:
     name: Notify Feishu about nightly failures
-    needs: [gate, build, tui, acp, desktop, web, windows, macos, engine-random]
+    needs: [gate, build, tui, acp, desktop, web, windows, macos, engine-random, perf, windows-unit, macos-unit, node-unit, unit-coverage, code-coverage, code-coverage-report, repeat, artifacts, macos-artifacts]
     if: ${{ always() && (github.event_name == 'schedule' || inputs.notify || inputs.notify_run_id != '') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       actions: read
       contents: read
     steps:
       - uses: actions/checkout@v6
         with:
-          sparse-checkout: scripts
+          sparse-checkout: |
+            scripts
+            tests/e2e/feature-map
       - uses: actions/setup-node@v6
         with:
           node-version-file: .nvmrc
@@ -580,7 +985,16 @@ jobs:
           path: ${{ runner.temp }}/e2e-results
           run-id: ${{ inputs.notify_run_id || github.run_id }}
           github-token: ${{ inputs.notify_run_id != '' && github.token || '' }}
-      - name: Post the jobs and cases that did not pass to Feishu
+      - name: Download the metrics each job handed in
+        id: metrics
+        if: ${{ !cancelled() }}
+        uses: actions/download-artifact@v8
+        with:
+          pattern: nightly-metrics-*
+          path: ${{ runner.temp }}/nightly-metrics
+          run-id: ${{ inputs.notify_run_id || github.run_id }}
+          github-token: ${{ inputs.notify_run_id != '' && github.token || '' }}
+      - name: Score the night and post the jobs and cases that did not pass to Feishu
         if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
@@ -589,8 +1003,29 @@ jobs:
           FEISHU_E2E_TRIAGE_USER: ${{ secrets.FEISHU_E2E_TRIAGE_USER }}
           NOTIFY_RUN_ID: ${{ inputs.notify_run_id }}
           RESULTS_DOWNLOAD: ${{ steps.results.outcome }}
+          METRICS_DOWNLOAD: ${{ steps.metrics.outcome }}
         run: |
-          args=(--results-dir "$RUNNER_TEMP/e2e-results")
+          args=(--results-dir "$RUNNER_TEMP/e2e-results" --metrics-dir "$RUNNER_TEMP/nightly-metrics" --history-dir "$RUNNER_TEMP/nightly-history")
+          args+=(--record-out "$RUNNER_TEMP/nightly-record/night.json" --scorecard-out "$RUNNER_TEMP/nightly-scorecard/scorecard.json")
           if [[ "$RESULTS_DOWNLOAD" != success ]]; then args+=(--results-download-failed); fi
+          if [[ "$METRICS_DOWNLOAD" != success ]]; then args+=(--metrics-download-failed); fi
           if [[ -n "$NOTIFY_RUN_ID" ]]; then args+=(--run-id "$NOTIFY_RUN_ID" --rehearsal); fi
           node scripts/e2e-nightly-notify.mjs "${args[@]}"
+      - name: Keep tonight's record for the next nights to compare against
+        if: ${{ !cancelled() && github.event_name == 'schedule' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: nightly-record
+          path: ${{ runner.temp }}/nightly-record/night.json
+          if-no-files-found: error
+          retention-days: 90
+          overwrite: true
+      - name: Keep tonight's scorecard
+        if: ${{ !cancelled() && github.event_name == 'schedule' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: nightly-scorecard
+          path: ${{ runner.temp }}/nightly-scorecard/scorecard.json
+          if-no-files-found: error
+          retention-days: 90
+          overwrite: true

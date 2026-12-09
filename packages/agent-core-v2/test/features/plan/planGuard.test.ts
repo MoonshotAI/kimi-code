@@ -392,7 +392,7 @@ describe('AgentPlanService plan-guard listener', () => {
       expect(permissionRan).toBe(false);
     });
 
-    it.each(['CronCreate', 'CronDelete'] as const)(
+    it.each(['CronCreate', 'CronDelete', 'CreateMarketCard', 'RefreshMarketCard'] as const)(
       'blocks %s while plan mode is active',
       async (toolName) => {
         await enterPlan();

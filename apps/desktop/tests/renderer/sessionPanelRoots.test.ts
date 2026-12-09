@@ -13,7 +13,7 @@ import { initClientApi, resetClientApi } from '../../../../packages/app-client/s
 import { createFakeKimiWebApi } from '../../../../packages/app-client/src/testing/fakeKimiWebApi';
 import ChatHeader from '../../src/renderer/components/chat/ChatHeader.vue';
 import ConversationPane from '../../src/renderer/components/chat/ConversationPane.vue';
-import { panelTabProps, type PanelAdapterCtx } from '../../src/renderer/components/panel/panelAdapters';
+import { filePreviewPanelProps, panelTabProps, type FilePanelAdapterCtx, type PanelAdapterCtx } from '../../src/renderer/components/panel/panelAdapters';
 
 const mocks = vi.hoisted(() => ({
   client: null as unknown,
@@ -176,7 +176,7 @@ function emptyConversationSeen(): EmptyConversationSeen {
   };
 }
 
-function panelCtx(): PanelAdapterCtx {
+function panelCtx(): PanelAdapterCtx & FilePanelAdapterCtx {
   return {
     panel: {
       panelTabs: ref([]),
@@ -204,24 +204,27 @@ function panelCtx(): PanelAdapterCtx {
       previewError: ref(null),
       previewDownloadUrl: ref(null),
       previewMediaUrl: ref(null),
+      previewBlob: ref(null),
+      previewRefreshError: ref(null),
       previewAbsolutePath: ref(null),
       previewTarget: ref(null),
       previewExternalActions: ref(false),
       previewNormalizedPath: ref(null),
       previewRefreshing: ref(false),
+      downloadPreviewFile: vi.fn(async () => null),
     },
     previewStale: ref(false),
     diffStale: ref(false),
     onOpenMedia: vi.fn(),
     openFile: vi.fn(),
-  } as unknown as PanelAdapterCtx;
+  } as unknown as PanelAdapterCtx & FilePanelAdapterCtx;
 }
 
 function rootsSeen(): RootsSeen {
   const ctx = panelCtx();
   const fileTab = { id: 'file-1', type: 'file', payload: { path: 'README.md' } } as PanelTab;
   const diffTab = { id: 'diff-1', type: 'diff', payload: {} } as PanelTab;
-  const { tree } = panelTabProps(fileTab, ctx) as { tree: RootsSeen['fileTree'] };
+  const { tree } = filePreviewPanelProps(fileTab, ctx) as { tree: RootsSeen['fileTree'] };
   const diff = panelTabProps(diffTab, ctx) as RootsSeen['diffPicker'];
   mocks.terminalToggle.mockClear();
   host.querySelector<HTMLButtonElement>('.ch-terminal')!.click();

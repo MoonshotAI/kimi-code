@@ -3,15 +3,16 @@ import { computed, inject, nextTick, onUnmounted, provide, ref, watch } from 'vu
 import { useI18n } from 'vue-i18n';
 import { Markdown } from '@moonshot-ai/app-markdown';
 import type { FileData, FilePreviewRequest } from '@moonshot-ai/app-core/client/types';
-import { copyTextToClipboard, pathDirname, resolveRelativePath } from '@moonshot-ai/app-core/lib';
+import { basename, copyTextToClipboard, pathDirname, resolveRelativePath } from '@moonshot-ai/app-core/lib';
 import { MAX_HIGHLIGHT_CHARS, FILE_PREVIEW_MAX_BYTES } from '@moonshot-ai/app-core/client';
 import { OpenFileLinkKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
 import { OpenInServiceKey, OpenWithDefaultAppKey } from '@moonshot-ai/app-client/contracts';
 import { useWarningsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
-import { isOfficeDocumentPath } from '@moonshot-ai/app-core/preview';
+import { getDocumentPreviewKind, isOfficeDocumentPath } from '@moonshot-ai/app-core/preview';
 import { Button, Icon, IconButton, Menu, MenuItem, PanelHeader, SegmentedControl, Spinner } from '@moonshot-ai/app-ui';
 import { stripLeadingSlash } from './lib/displayPath';
 import HighlightedCode from './HighlightedCode.vue';
+import DocumentPreview from './DocumentPreview.vue';
 import HtmlOpenActions from './HtmlOpenActions.vue';
 import OpenInMenu from './chat/OpenInMenu.vue';
 import FileTreePositionMenu from './FileTreePositionMenu.vue';
@@ -48,13 +49,17 @@ function resolveMarkdownFileTarget(target: { path: string; line?: number }): Fil
   return path === target.path ? target : { ...target, path };
 }
 
-const props = defineProps<{
+export interface FilePreviewProps {
   file: FileData | null;
   loading: boolean;
   error?: string | null;
   line?: number;
   downloadUrl?: string | null;
   mediaUrl?: string | null;
+  documentBlob?: Blob | null;
+  active?: boolean;
+  refreshError?: string | null;
+  downloadFile?: () => Promise<Blob | null>;
   displayPath?: string;
   closable?: boolean;
   externalActions?: boolean;
@@ -65,7 +70,9 @@ const props = defineProps<{
   treeOpen?: boolean;
   treePosition?: FileTreePosition;
   openFile?: (target: FilePreviewRequest) => void;
-}>();
+}
+
+const props = defineProps<FilePreviewProps>();
 
 const emit = defineEmits<{
   close: [];
@@ -80,6 +87,9 @@ function handleMarkdownOpenFile(target: { path: string; line?: number }): void {
 }
 
 const rootRef = ref<HTMLElement | null>(null);
+const documentKind = computed(() => getDocumentPreviewKind(props.file?.path ?? props.displayPath ?? '', props.file?.mime));
+const documentPreview = computed(() => documentKind.value !== undefined
+  && !((props.documentBlob === null || props.documentBlob === undefined) && props.file?.mime === 'text/markdown'));
 
 type ContentKind = 'markdown' | 'json' | 'html' | 'pdf' | 'csv' | 'image' | 'text' | 'binary';
 
@@ -194,6 +204,7 @@ function copyPath(): void {
 
 const htmlMode = ref<'preview' | 'source'>('preview');
 const markdownMode = ref<'preview' | 'source'>('preview');
+const csvMode = ref<'preview' | 'source'>('preview');
 const imageFit = ref<'fit' | 'actual'>('fit');
 const codeWrap = ref(false);
 
@@ -202,6 +213,7 @@ const showWrapToggle = computed(() => {
   if (kind === 'text' || kind === 'json') return true;
   if (kind === 'html') return htmlMode.value === 'source';
   if (kind === 'markdown') return markdownMode.value === 'source';
+  if (kind === 'csv' && documentPreview.value) return csvMode.value === 'source';
   return false;
 });
 
@@ -211,9 +223,19 @@ function setHtmlMode(v: string): void {
 function setMarkdownMode(v: string): void {
   markdownMode.value = v as 'preview' | 'source';
 }
+function setCsvMode(v: string): void {
+  csvMode.value = v as 'preview' | 'source';
+  scrollToLine(props.line, true);
+}
 function setImageFit(v: string): void {
   imageFit.value = v as 'fit' | 'actual';
 }
+
+watch(
+  () => [props.file?.path, props.line, props.file?.truncated] as const,
+  () => { csvMode.value = props.line !== undefined || props.file?.truncated === true ? 'source' : 'preview'; },
+  { immediate: true },
+);
 
 watch(contentKind, (kind) => {
   htmlMode.value = kind === 'html' ? 'preview' : 'source';
@@ -288,8 +310,30 @@ const hostActions = computed(() => Boolean(props.externalActions) && localFiles.
 const openWithDefaultApp = inject(OpenWithDefaultAppKey, undefined);
 const warningsStore = useWarningsStore();
 const canOpenInDefaultApp = computed(
-  () => openWithDefaultApp !== undefined && isOfficeDocumentPath(openTargetPath.value),
+  () => openWithDefaultApp !== undefined && localFiles.value
+    && (isOfficeDocumentPath(openTargetPath.value) || (documentPreview.value && getDocumentPreviewKind(openTargetPath.value) !== undefined)),
 );
+const downloading = ref(false);
+
+async function downloadDocument(): Promise<void> {
+  if (!props.downloadFile || downloading.value) return;
+  const fileName = basename(openTargetPath.value);
+  downloading.value = true;
+  try {
+    const blob = await props.downloadFile();
+    if (blob === null) throw new Error('File download unavailable');
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = fileName;
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+  } catch {
+    warningsStore.pushWarning({ severity: 'error', title: t('filePreview.errors.downloadFailed') });
+  } finally {
+    downloading.value = false;
+  }
+}
 
 async function openInDefaultApp(): Promise<void> {
   if (!canOpenInDefaultApp.value || openWithDefaultApp === undefined) return;
@@ -422,6 +466,30 @@ function menuDownload(): void {
             {{ t('filePreview.refresh') }}
           </Button>
           <SegmentedControl
+            v-if="documentPreview && documentKind === 'csv' && !file?.truncated"
+            :model-value="csvMode"
+            size="xs"
+            :options="[
+              { value: 'preview', label: t('filePreview.preview') },
+              { value: 'source', label: t('filePreview.source') },
+            ]"
+            @update:model-value="setCsvMode"
+          />
+          <Button v-if="documentPreview && canOpenInDefaultApp" variant="secondary" size="sm" @click="openInDefaultApp">
+            <Icon name="external-link" size="sm" />
+            {{ t('conversation.openInDefaultApp') }}
+          </Button>
+          <IconButton
+            v-if="documentPreview && downloadFile"
+            size="sm"
+            :disabled="downloading"
+            :label="t('filePreview.download')"
+            :tooltip="t('filePreview.download')"
+            @click="downloadDocument"
+          >
+            <Icon name="download" size="sm" />
+          </IconButton>
+          <SegmentedControl
             v-if="contentKind === 'html'"
             :model-value="htmlMode"
             size="xs"
@@ -443,7 +511,7 @@ function menuDownload(): void {
             @update:model-value="setMarkdownMode"
           />
           <SegmentedControl
-            v-if="contentKind === 'image'"
+            v-if="contentKind === 'image' && !documentPreview"
             :model-value="imageFit"
             size="xs"
             :options="[
@@ -510,8 +578,9 @@ function menuDownload(): void {
       <a ref="downloadRef" :href="downloadUrl ?? undefined" target="_blank" rel="noreferrer" download hidden />
       <div v-if="assumed && file" class="fp-assumed" :title="openTargetPath">{{ t('filePreview.assumedResolution', { path: openTargetPath }) }}</div>
       <div v-if="file?.truncated" class="fp-truncated">
-        {{ t('filePreview.truncatedNotice', { shown: formatSize(FILE_PREVIEW_MAX_BYTES), total: formatSize(file.size) }) }}
+        {{ t(file.size > FILE_PREVIEW_MAX_BYTES ? 'filePreview.truncatedNotice' : 'filePreview.truncatedUnknownSizeNotice', { shown: formatSize(FILE_PREVIEW_MAX_BYTES), total: formatSize(file.size) }) }}
       </div>
+      <div v-if="refreshError" class="fp-truncated" role="alert">{{ refreshError }}</div>
 
       <div class="fp-content">
         <div v-if="error && !loading" class="fp-empty fp-error" data-panel-content>
@@ -535,12 +604,26 @@ function menuDownload(): void {
         </div>
 
         <template v-else-if="file">
+        <template v-if="documentPreview">
+          <div v-if="documentKind === 'csv' && csvMode === 'source'" class="fp-body fp-code" data-panel-content>
+            <HighlightedCode :code="lines" :path="highlightPath" :line-numbers="lineNumberList" :framed="false" :line-class="lineClass" :wrap="codeWrap" />
+          </div>
+          <DocumentPreview
+            v-else-if="(documentBlob || mediaUrl) && !file.truncated"
+            :blob="documentBlob ?? undefined"
+            :media-url="mediaUrl ?? undefined"
+            :path="file.path"
+            :mime="file.mime"
+            :active="active"
+          />
+          <div v-else class="fp-empty" role="alert">{{ t('filePreview.documentFailed') }}</div>
+        </template>
         <!-- Body: Markdown (PREVIEW mode renders HTML whose fenced code blocks
              carry their own block-relative data-line rows — not source-file
              lines: the quote provenance marker keeps them out of
              captureQuoteSource; source mode shows the real line grid) -->
         <div
-          v-if="contentKind === 'markdown'"
+          v-else-if="contentKind === 'markdown'"
           class="fp-body"
           data-panel-content
           :class="{ 'fp-markdown': markdownMode === 'preview' }"

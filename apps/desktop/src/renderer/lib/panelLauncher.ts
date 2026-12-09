@@ -17,6 +17,7 @@ export function panelLauncherShortcutKeys(type: PanelLauncherType): string[] {
       return resolvedBindingKeys('toggleSideChat');
     case 'files':
       return resolvedBindingKeys('toggleFilesPanel');
+    case 'dashboard':
     case 'inspector':
       return [];
   }

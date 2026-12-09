@@ -5,6 +5,7 @@ import {
   createConversationProjector,
   conversationToTurns,
   normalizeToolMedia,
+  parseMarketCardArtifact,
   pendingPromptTurn,
   sessionPlansOf,
   type ChatTurn,
@@ -339,6 +340,15 @@ describe('conversationToTurns', () => {
       },
     ]);
     expect(media?.dimensions).toBe('200x1800');
+  });
+
+  it.each(['CreateMarketCard', 'RefreshMarketCard'])('recovers a saved %s link from a completed conversation item without live tool fields', (name) => {
+    const cardId = '00000000-0000-4000-8000-000000000001';
+    const runId = '00000000-0000-4000-8000-000000000002';
+    const output = JSON.stringify({ schema_version: 1, kind: 'market_card', workspace_id: 'research', card_id: cardId, run_id: runId, title: 'Example' });
+    const [restored] = toolsOf(project([turn(0, [tool('call', { name, input: {}, output })])]));
+    expect(restored?.status).toBe('ok');
+    expect(parseMarketCardArtifact(restored!.name, restored!.output ?? [])).toEqual({ workspaceId: 'research', cardId, runId, title: 'Example' });
   });
 
   it('projects openers, reasoning, tools and answers with the engine turn number', () => {

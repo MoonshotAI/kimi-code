@@ -23,7 +23,7 @@ import { call, held, reply, say, unitsOf } from '@moonshot-ai/testkit/model';
 
 import {
   appService,
-  createTestAgent,
+  openTestAgent,
   sessionService,
   useTestkitModel,
   type TestAgentContext,
@@ -99,8 +99,8 @@ describe('prompt queue', () => {
     await ctx.dispose();
   });
 
-  function setup(...inputs: (TestAgentOptions | TestAgentServiceOverride)[]): void {
-    ctx = createTestAgent({ model: model() }, ...inputs);
+  async function setup(...inputs: (TestAgentOptions | TestAgentServiceOverride)[]): Promise<void> {
+    ctx = await openTestAgent({ model: model() }, ...inputs);
     loop = ctx.get(IAgentLoopService);
   }
 
@@ -167,7 +167,7 @@ describe('prompt queue', () => {
   }
 
   it('assigns stable identity and launches an idle prompt', async () => {
-    setup();
+    await setup();
     model().script(say('hi'));
 
     const handle = await enqueue(loop, { id: 'prompt-1', message: message('hello') });
@@ -178,7 +178,7 @@ describe('prompt queue', () => {
   });
 
   it('keeps later prompts in FIFO order while active', async () => {
-    setup();
+    await setup();
     const hold = holdNextStep();
     model().script(say('active'));
     model().script(say('one'));
@@ -195,7 +195,7 @@ describe('prompt queue', () => {
   });
 
   it('publishes prompt.queued only for prompts that cannot launch immediately', async () => {
-    setup();
+    await setup();
     const hold = holdNextStep();
     model().script(say('active'));
     const queued: Array<{ promptId: string; queueLength: number }> = [];
@@ -235,7 +235,7 @@ describe('prompt queue', () => {
   });
 
   it('publishes prompt.submitted with its origin and prompt.started on launch', async () => {
-    setup();
+    await setup();
     const hold = holdNextStep();
     model().script(say('active'));
     model().script(say('waiting'));
@@ -303,7 +303,7 @@ describe('prompt queue', () => {
   });
 
   it('atomically rejects steer when any id is not pending', async () => {
-    setup();
+    await setup();
     const hold = holdNextStep();
     model().script(say('active'));
     model().script(say('one'));
@@ -319,7 +319,7 @@ describe('prompt queue', () => {
   });
 
   it('steers selected prompts in FIFO order', async () => {
-    setup();
+    await setup();
     const hold = holdNextStep();
     model().script(say('active'));
     model().script(say('merged'));
@@ -341,7 +341,7 @@ describe('prompt queue', () => {
   });
 
   it('publishes turn.prompt for each message in its own turn', async () => {
-    setup();
+    await setup();
     const hold = holdNextStep();
     model().script(say('active'));
     model().script(say('merged'));
@@ -373,7 +373,7 @@ describe('prompt queue', () => {
   });
 
   it('keeps each steered prompt client metadata in FIFO order without adding it to model content', async () => {
-    setup();
+    await setup();
     const hold = holdNextStep();
     model().script(say('active'));
     model().script(say('merged'));
@@ -425,7 +425,7 @@ describe('prompt queue', () => {
   });
 
   it('keeps plain inputs beside composer metadata in a mixed steer', async () => {
-    setup();
+    await setup();
     const hold = holdNextStep();
     model().script(say('active'));
     model().script(say('merged'));
@@ -465,7 +465,7 @@ describe('prompt queue', () => {
   });
 
   it('publishes prompt identities before each steered user message', async () => {
-    setup({ model: sameTextModel() });
+    await setup({ model: sameTextModel() });
     const hold = holdNextStep();
     sameTextModel().script(say('active'), say('merged'));
     const events: (PromptSteered | TurnPromptEvent)[] = [];
@@ -502,7 +502,7 @@ describe('prompt queue', () => {
 
   it('returns the prompt identity and delivery state for an accepted steer', async () => {
     model().script(held('steered-reply', reply(say('partial answer'), say(' never sent')), 1), say('after steer'));
-    setup();
+    await setup();
     const started = nextProjectedEvent('assistant.delta');
     const interrupted = collectStepInterrupted();
     const active = await enqueue(loop, { message: message('active') });
@@ -531,7 +531,7 @@ describe('prompt queue', () => {
   });
 
   it('accepts new and queued steers during any active turn without overtaking normal FIFO', async () => {
-    setup();
+    await setup();
     await ctx.restorePersisted();
     const hold = holdNextStep();
     model().script(say('continuation'));
@@ -582,7 +582,7 @@ describe('prompt queue', () => {
   });
 
   it('publishes turn.prompt when an unconsumed steer seeds the next turn after cancel', async () => {
-    setup();
+    await setup();
     const hold = holdNextStep();
     model().script(say('seeded turn'));
     const steerEvents: TurnPromptEvent[] = [];
@@ -612,7 +612,7 @@ describe('prompt queue', () => {
   });
 
   it('preserves a notified steer when cancellation wins before the next gate', async () => {
-    setup();
+    await setup();
     let releaseFinish!: () => void;
     let markFinishing!: () => void;
     const finishing = new Promise<void>((resolve) => { markFinishing = resolve; });
@@ -657,7 +657,7 @@ describe('prompt queue', () => {
   });
 
   it('aborts pending prompts and settles completion', async () => {
-    setup();
+    await setup();
     const hold = holdNextStep();
     model().script(say('active'));
     const aborted: PromptAborted[] = [];
@@ -676,7 +676,7 @@ describe('prompt queue', () => {
   });
 
   it('keeps injections outside the prompt queue', async () => {
-    setup();
+    await setup();
     model().script(say('injected'));
 
     const { id } = loop.submit({
@@ -692,7 +692,7 @@ describe('prompt queue', () => {
   });
 
   it('settles blocked prompts', async () => {
-    setup();
+    await setup();
     const completed: PromptCompleted[] = [];
     ctx.get(IEventBus).subscribe(PromptCompleted, (event) => completed.push(event));
     loop.hooks.onBeforeSubmitPrompt.register('block', async (hookCtx, next) => {
@@ -706,7 +706,7 @@ describe('prompt queue', () => {
   });
 
   it('returns the prompt identity when a steer is blocked by the prompt hook', async () => {
-    setup();
+    await setup();
     loop.hooks.onBeforeSubmitPrompt.register('block', async (hookCtx, next) => {
       hookCtx.block = true;
       await next();
@@ -723,7 +723,7 @@ describe('prompt queue', () => {
   });
 
   it('exposes the in-flight gate item in the queue snapshot', async () => {
-    setup();
+    await setup();
     model().script(say('launched'));
     let releaseHook!: () => void;
     let markEntered!: () => void;
@@ -791,7 +791,7 @@ describe('prompt queue', () => {
   });
 
   it('delivers a blocked prompt’s compression captions inline in their host message', async () => {
-    setup();
+    await setup();
     loop.hooks.onBeforeSubmitPrompt.register('block', async (hookCtx, next) => {
       hookCtx.block = true;
       await next();
@@ -815,7 +815,7 @@ describe('prompt queue', () => {
   });
 
   it('settles the prompt as failed when the launch pipeline throws', async () => {
-    setup();
+    await setup();
     loop.hooks.onBeforeSubmitPrompt.register('explode', () => {
       throw new Error('boom');
     });
@@ -829,7 +829,7 @@ describe('prompt queue', () => {
   });
 
   it('replaces an unsupported prompt image with a text notice at the history funnel', async () => {
-    setup();
+    await setup();
     const hold = holdNextStep();
     model().script(say('seen'));
     vi.spyOn(ctx.get(IAgentLoopService), 'getModelProviderType').mockReturnValue(undefined);
@@ -857,7 +857,7 @@ describe('prompt queue', () => {
   });
 
   it('keeps a prompt image whose format the bound provider accepts', async () => {
-    setup();
+    await setup();
     const hold = holdNextStep();
     model().script(say('seen'));
     const url = `data:image/heic;base64,${Buffer.from([
@@ -882,7 +882,7 @@ describe('prompt queue', () => {
   });
 
   it('gates steered prompt images too', async () => {
-    setup();
+    await setup();
     const hold = holdNextStep();
     model().script(say('active'));
     model().script(say('merged'));
@@ -913,7 +913,7 @@ describe('prompt queue', () => {
 
   it('materializes daemon-ref media at steer intake', async () => {
     const intake = daemonIntake();
-    setup(
+    await setup(
       appService(IFileService, {
         _serviceBrand: undefined,
         get: intake.get,
@@ -950,7 +950,7 @@ describe('prompt queue', () => {
   });
 
   it('publishes each record’s user parts when steering bundled prompts', async () => {
-    setup();
+    await setup();
     const hold = holdNextStep();
     model().script(say('active'));
     model().script(say('merged'));
@@ -973,7 +973,7 @@ describe('prompt queue', () => {
   });
 
   it('publishes only caller parts when a bundled prompt queues', async () => {
-    setup();
+    await setup();
     const hold = holdNextStep();
     model().script(say('active'));
     model().script(say('bundled'));
@@ -1000,7 +1000,7 @@ describe('prompt queue', () => {
 
   it('rejects the whole steer when a selected prompt is aborted during intake', async () => {
     const intake = daemonIntake();
-    setup(
+    await setup(
       appService(IFileService, {
         _serviceBrand: undefined,
         get: intake.get,
@@ -1054,7 +1054,7 @@ describe('prompt queue', () => {
   });
 
   it('keeps bundled skill blocks with each steered message', async () => {
-    setup();
+    await setup();
     const hold = holdNextStep();
     model().script(say('active'));
     model().script(say('merged'));
@@ -1091,7 +1091,7 @@ describe('prompt queue', () => {
   });
 
   it('preserves each prompt origin file attachments when steering queued prompts', async () => {
-    setup();
+    await setup();
     const hold = holdNextStep();
     model().script(say('active'));
     model().script(say('merged'));
@@ -1140,7 +1140,7 @@ describe('prompt queue', () => {
   it('launches and settles a fresh steered submission in the next turn', async () => {
     const workCall = call('Work', {}, { id: 'call-work', invalid: true });
     model().script(held('work-call', workCall, unitsOf(workCall)), say('after steer'));
-    setup();
+    await setup();
     const started = nextProjectedEvent('tool.call.delta');
     const steered: PromptSteered[] = [];
     ctx.get(IEventBus).subscribe(PromptSteered, (event) => steered.push(event));
@@ -1173,7 +1173,7 @@ describe('prompt queue', () => {
   });
 
   it('carries submit metadata on the queue snapshot', async () => {
-    setup();
+    await setup();
     const hold = holdNextStep();
     model().script(say('active'));
     model().script(say('meta'));
@@ -1202,7 +1202,7 @@ describe('prompt queue', () => {
   });
 
   it('leaves the queue untouched after a rejected steer and lets it proceed afterwards', async () => {
-    setup();
+    await setup();
     const hold = holdNextStep();
     model().script(say('active'));
     model().script(say('a'));

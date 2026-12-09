@@ -42,7 +42,7 @@
 - `packages/migration-legacy`：把 kimi-cli 的数据（`~/.kimi/`）迁移到 kimi-code（`~/.kimi-code/`）。
 - `packages/pi-tui`：终端 UI 库，从上游 `earendil-works/pi` 的 `packages/tui` 引入的 fork。
 - `packages/testkit`：假模型与 KAP 夹具。
-- `tests/scenarios`：真实 KAP 场景测试。
+- `tests/scenarios`：真实 KAP 场景测试；`tests/scenarios/perf` 是仅夜跑和手动运行的性能套件。
 - `tests/e2e`：新 E2E，同一个场景在 TUI、Web、Desktop、ACP 四个面上跑，只用 testkit 的假模型和夹具。
 
 ## 结束前的验证
@@ -57,7 +57,7 @@
 | pi-tui | `pnpm --filter @moonshot-ai/pi-tui test` | 用的是 `node --test` |
 
 - 修 bug 和做功能都按 [`tests/AGENTS.md`](tests/AGENTS.md)「测试放哪层」选层，并写进 PR 的 Tests 一节：修 bug 交修复前会失败的回归守卫，做功能交一条走正常路径的验收测试。选跨过实现代码、在依赖方看得到的边界上观察的最低一层；模块公开接口能复现时就测该接口，对引擎来说就是会话 RPC。`tests/e2e` 只放每个面各自实现的部分和宿主的接线，同一行为的其他触发方式放在能复现的最低一层。
-- 常规 PR 测试运行在 Linux。涉及桌面端等特定路径时还跑 Windows 专项测试。改动涉及路径、子进程、shell 或终端输入时，在 PR 里写明在哪些平台核对过、怎么核对的。
+- 常规 PR 测试运行在 Linux；改到桌面端等路径时，`.github/workflows/desktop-ci.yml` 还在 Windows 上跑一组专项用例。Vitest 全量单测每晚随 E2E 夜跑在 main 上用 Windows 跑一遍，没通过就和 E2E 的失败发在同一张飞书卡片上。要在 Windows 上核对自己的分支，就手动触发 desktop-ci：`gh workflow run desktop-ci.yml --ref <分支> -f tests="<文件或目录>"`，不填 `tests` 时按 `shards` 分片跑全量。改动涉及路径、子进程、shell 或终端输入时，在 PR 里写明在哪些平台核对过、怎么核对的。
 - 只汇报你实际运行过的命令和结果。某项检查没法运行，就写「未验证」和原因；不要把已有的失败写成通过。
 
 ## 环境要求

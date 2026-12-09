@@ -35,7 +35,7 @@ it('offers moving terminal tabs to the bottom panel and hides the item for other
         { id: 'term', type: 'term', title: 'zsh', payload: { ptyId: 'pty-1' } },
         { id: 'diff', type: 'diff', title: 'Diff' },
       ],
-      activeTabId: 'term', expanded: false, visible: true, canExpand: false, canOpenDiff: false, canOpenFiles: false,
+      activeTabId: 'term', expanded: false, visible: true, canExpand: false, canOpenDiff: false, canOpenFiles: false, canOpenDashboard: false,
       canOpenTerm: false, canOpenBrowser: false, canForkBrowser: false, browserStates: {}, canOpenBtw: false,
       onMoveToBottom: moveToBottom,
     }),

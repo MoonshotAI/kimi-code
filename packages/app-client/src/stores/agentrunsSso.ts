@@ -1,5 +1,6 @@
 import { ref } from 'vue';
 import { defineStore } from 'pinia';
+import { logWarn } from '@moonshot-ai/app-core/lib';
 import type {
   AgentRunsUserInfo,
   OAuthLoginStartResult,
@@ -53,12 +54,21 @@ export const useAgentRunsSsoStore = defineStore('agentruns.sso', () => {
     }
   }
 
-  async function startLogin(): Promise<OAuthLoginStartResult> {
-    return getClientApi().startAgentRunsSsoLogin();
+  async function startLogin(): Promise<OAuthLoginStartResult | { error: string }> {
+    try {
+      return await getClientApi().startAgentRunsSsoLogin();
+    } catch (error) {
+      return { error: error instanceof Error ? error.message : String(error) };
+    }
   }
 
   async function pollLogin() {
-    return getClientApi().pollAgentRunsSsoLogin();
+    try {
+      return await getClientApi().pollAgentRunsSsoLogin();
+    } catch (error) {
+      logWarn('[kimi-code] pollAgentRunsSsoLogin failed', error);
+      return null;
+    }
   }
 
   async function cancelLogin(): Promise<void> {
@@ -66,12 +76,9 @@ export const useAgentRunsSsoStore = defineStore('agentruns.sso', () => {
   }
 
   async function logout(): Promise<void> {
-    try {
-      await getClientApi().logoutAgentRunsSso();
-    } finally {
-      signedIn.value = false;
-      userInfo.value = null;
-    }
+    await getClientApi().logoutAgentRunsSso();
+    signedIn.value = false;
+    userInfo.value = null;
   }
 
   function reset(): void {

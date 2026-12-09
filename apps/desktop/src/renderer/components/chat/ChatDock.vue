@@ -44,6 +44,7 @@ const props = defineProps<{
   pendingApproval?: { approvalId: string; block: ApprovalBlock; agentName?: string };
   approvalBusy?: boolean;
   mobile?: boolean;
+  inline?: boolean;
   statusNote?: string;
   sessionSubmitBlockedReason?: string;
   sessionSubmitBlockedTooltip?: string;
@@ -81,11 +82,12 @@ const planArmed = client.planArmed;
 const panelApi = inject(panelApiKey, undefined);
 const focusComposer = computed(
   () =>
+    !props.inline &&
     panelApi?.isExpanded() === true &&
     panelApi.activeTabType() !== 'btw' &&
     !panelApi.activeTabPurePreview(),
 );
-const panelExpanded = computed(() => panelApi?.isExpanded() === true);
+const panelExpanded = computed(() => !props.inline && panelApi?.isExpanded() === true);
 const pfcHost = computed(() => panelApi?.pfcHost() ?? null);
 const hasPendingCard = computed(() => props.pendingQuestion != null || props.pendingApproval != null);
 const { card: worktreeCard, busyAction: worktreeBusyAction, run: runWorktreeAction } = useCreateCardActions();
@@ -421,7 +423,7 @@ onUnmounted(() => {
   workBodyResizeObserver = null;
 });
 
-defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathMention, addFiles, hasInsertableComposer, loadAttachmentsForEdit, restoreDraftEntries, focus, openModelMenu: (targetSid?: string) => composerRef.value?.openModelMenu?.(targetSid), anyPopupOpen, isEmpty, clearAfterDispatch });
+defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathMention, addFiles, hasInsertableComposer, loadAttachmentsForEdit, restoreDraftEntries, focus, openModelMenu: (targetSid?: string) => composerRef.value?.openModelMenu?.(targetSid), anyPopupOpen, needsAttention: composerHidden, isEmpty, clearAfterDispatch });
 </script>
 
 <template>
@@ -734,7 +736,13 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
   z-index: var(--z-sticky);
 }
 .chat-dock.has-popup { z-index: var(--z-dropdown); }
-.chat-dock.align-center { margin-left: auto; margin-right: auto; }
+.chat-dock.align-center {
+  --dock-inline-left: calc(16px + var(--transcript-gutter, 0px));
+  --dock-inline-right: calc(16px + var(--transcript-gutter, 0px));
+  max-width: calc(var(--read-max) + var(--panes-scrollbar-width, 0px) + 2 * var(--transcript-gutter, 0px));
+  margin-left: auto;
+  margin-right: auto;
+}
 .chat-dock.align-left { margin-left: 0; margin-right: auto; }
 .chat-dock.align-mobile { max-width: none; }
 

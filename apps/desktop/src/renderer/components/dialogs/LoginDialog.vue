@@ -1,15 +1,13 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { copyTextToClipboard, hasDesktopBridge, resolveOAuthLoginCards } from '@moonshot-ai/app-core/lib';
-import type { OAuthLoginCardSpec, OAuthRegionSupport } from '@moonshot-ai/app-core/lib';
+import { hasDesktopBridge } from '@moonshot-ai/app-core/lib';
+import type { OAuthLoginCardSpec } from '@moonshot-ai/app-core/lib';
 import {
-  useOAuthLoginFlow,
-  type OAuthLoginFlowCallbacks,
-  type OAuthRegion,
+  useProviderOAuthLoginFlow,
+  type OAuthLoginProviderCallbacks,
 } from '@moonshot-ai/app-client/composables';
 import { withDesktopLoginSource } from '../../lib/loginSource';
-import { createDesktopAuthWake, createDesktopOAuthAutoOpen, createWebAuthWake, createWebOAuthAutoOpen, isHttpUrl } from '@moonshot-ai/app-client/lib';
 import { ActionCard, AuthStateIcon, Button, Dialog, Icon, Spinner } from '@moonshot-ai/app-ui';
 import BrandLogo from '../onboarding/BrandLogo.vue';
 
@@ -25,54 +23,12 @@ const emit = defineEmits<{
   close: [];
 }>();
 
-const props = defineProps<{
-  onStartOAuthLogin: OAuthLoginFlowCallbacks['onStartOAuthLogin'];
-  onPollOAuthLogin: OAuthLoginFlowCallbacks['onPollOAuthLogin'];
-  onCancelOAuthLogin: () => Promise<void>;
-  onGetOAuthRegion?: () => Promise<OAuthRegion | null>;
-  onStartAgentRunsLogin?: () => ReturnType<OAuthLoginFlowCallbacks['onStartOAuthLogin']>;
-  onPollAgentRunsLogin?: OAuthLoginFlowCallbacks['onPollOAuthLogin'];
-  onCancelAgentRunsLogin?: () => Promise<void>;
+const props = defineProps<OAuthLoginProviderCallbacks & {
   kimiSignedIn?: boolean;
   agentRunsSignedIn?: boolean;
   title?: string;
   remoteHost?: boolean;
 }>();
-
-const activeProvider = ref<'kimi' | 'agentruns'>('kimi');
-
-const { step, pollError, flow, secondsLeft, autoOpenBlocked, errorMessage, startFlow, cancelFlow } = useOAuthLoginFlow({
-  onStartOAuthLogin: (region) =>
-    activeProvider.value === 'agentruns' && props.onStartAgentRunsLogin
-      ? props.onStartAgentRunsLogin()
-      : props.onStartOAuthLogin(region),
-  onPollOAuthLogin: () =>
-    activeProvider.value === 'agentruns' && props.onPollAgentRunsLogin
-      ? props.onPollAgentRunsLogin()
-      : props.onPollOAuthLogin(),
-  onCancelOAuthLogin: () =>
-    activeProvider.value === 'agentruns' && props.onCancelAgentRunsLogin
-      ? props.onCancelAgentRunsLogin()
-      : props.onCancelOAuthLogin(),
-  onSuccess: () => {
-    if (activeProvider.value === 'agentruns') {
-      emit('agentRunsSuccess');
-    } else {
-      emit('success');
-    }
-    emit('close');
-  },
-  autoOpen: desktopLoginBridge
-    ? createDesktopOAuthAutoOpen((url) =>
-        activeProvider.value === 'agentruns' ? url : withDesktopLoginSource(url),
-      )
-    : createWebOAuthAutoOpen(),
-  authWake: desktopLoginBridge ? createDesktopAuthWake() : createWebAuthWake(),
-});
-
-const copied = ref(false);
-
-const phase = ref<'choice' | 'flow'>('choice');
 
 const REGION_CARDS: ReadonlyArray<OAuthLoginCardSpec> = [
   { region: 'mainland-cn', titleKey: 'login.regionCnHint', domain: 'kimi.com' },
@@ -81,49 +37,17 @@ const REGION_CARDS: ReadonlyArray<OAuthLoginCardSpec> = [
 
 const FALLBACK_CARD = { titleKey: 'login.oauthTitle', hintKey: 'login.oauthHint' } as const;
 
-const regionSupport = ref<OAuthRegionSupport>('pending');
-const loginCards = computed(() =>
-  resolveOAuthLoginCards(regionSupport.value, REGION_CARDS, FALLBACK_CARD),
-);
-
-const verificationUriComplete = computed(() =>
-  flow.value
-    ? desktopLoginBridge && activeProvider.value !== 'agentruns'
-      ? withDesktopLoginSource(flow.value.verificationUriComplete)
-      : flow.value.verificationUriComplete
-    : '',
-);
-
-onMounted(() => {
-  void props.onGetOAuthRegion?.().then((region) => {
-    regionSupport.value = region === null ? 'unsupported' : 'supported';
-  });
+const { step, pollError, flow, secondsLeft, autoOpenBlocked, errorMessage, startFlow, cancelFlow, phase, loginCards, copied, copyLink, reopenVerification, startLogin } = useProviderOAuthLoginFlow(props, {
+  desktop: desktopLoginBridge,
+  regionCards: REGION_CARDS,
+  fallbackCard: FALLBACK_CARD,
+  transformKimiUrl: withDesktopLoginSource,
+  onSuccess: (provider) => {
+    if (provider === 'agentruns') emit('agentRunsSuccess');
+    else emit('success');
+    emit('close');
+  },
 });
-
-function startLogin(region?: OAuthRegion): void {
-  activeProvider.value = 'kimi';
-  phase.value = 'flow';
-  void startFlow(region);
-}
-
-function startAgentRunsLogin(): void {
-  activeProvider.value = 'agentruns';
-  phase.value = 'flow';
-  void startFlow();
-}
-
-async function copyLink(): Promise<void> {
-  if (!flow.value) return;
-  const ok = await copyTextToClipboard(verificationUriComplete.value);
-  if (!ok) return;
-  copied.value = true;
-  setTimeout(() => { copied.value = false; }, 2000);
-}
-
-function reopenVerification(): void {
-  if (!isHttpUrl(verificationUriComplete.value)) return;
-  window.open(verificationUriComplete.value, '_blank', 'noopener,noreferrer');
-}
 
 async function close(): Promise<void> {
   cancelFlow();
@@ -146,7 +70,7 @@ function formatSeconds(s: number): string {
           v-for="card in loginCards"
           :key="card.region ?? 'oauth'"
           :disabled="card.disabled"
-          @select="startLogin(card.region)"
+          @select="startLogin('kimi', card.region)"
         >
           <template #leading><BrandLogo :size="40" /></template>
           <i18n-t :keypath="card.titleKey" tag="span">
@@ -158,7 +82,7 @@ function formatSeconds(s: number): string {
       <ActionCard
         v-if="!remoteHost && props.onStartAgentRunsLogin && !props.agentRunsSignedIn"
         key="agentruns-sso"
-        @select="startAgentRunsLogin()"
+        @select="startLogin('agentruns')"
       >
         <template #leading><Icon name="user" size="lg" /></template>
         <span>{{ t('login.agentRunsTitle') }}</span>

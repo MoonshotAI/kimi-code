@@ -25,6 +25,7 @@ export const STORAGE_KEYS = {
   unread: 'kimi-web.unread',
   manualUnread: 'kimi-web.manual-unread',
   onboarded: 'kimi-web.onboarded',
+  cliSessionImportNoticeDismissed: 'kimi-web.cli-session-import-notice-dismissed',
   colorScheme: 'kimi-web.color-scheme',
   hiddenWorkspaces: 'kimi-web.hidden-workspaces',
   hiddenWorkspaceIds: 'kimi-web.hidden-workspace-ids',
@@ -69,6 +70,7 @@ export const STORAGE_KEYS = {
   notifyOnApproval: 'kimi-web.notify-on-approval',
   soundOnComplete: 'kimi-web.sound-on-complete',
   sessionInfoPanel: 'kimi-web.session-info-panel',
+  sessionInfoBesidePanel: 'kimi-web.session-info-beside-panel',
   contextInspector: 'kimi-web.context-inspector',
   browserTabTitle: 'kimi-web.browser-tab-title',
   worktreeSourceByWorkspace: 'kimi-web.worktree-source-by-workspace',
@@ -196,6 +198,16 @@ const PREF = {
     fromLegacyString: (raw) => (raw === '1' ? true : raw === '0' ? false : undefined),
     toLegacyString: (done) => (done ? '1' : '0'),
   }),
+  cliSessionImportNoticeDismissed: binding(
+    UI_PREFERENCE_KEYS.cliSessionImportNoticeDismissed,
+    STORAGE_KEYS.cliSessionImportNoticeDismissed,
+    'string',
+    decodeBoolean,
+    {
+      fromLegacyString: (raw) => (raw === '1' ? true : raw === '0' ? false : undefined),
+      toLegacyString: (done) => (done ? '1' : '0'),
+    },
+  ),
 } as const;
 
 function readLegacyPreference<T>(pref: UiPreferenceBinding<T>): T | undefined {
@@ -336,6 +348,14 @@ export function loadSessionInfoPanelEnabled(): boolean {
 
 export function saveSessionInfoPanelEnabled(enabled: boolean): void {
   safeSetJson(STORAGE_KEYS.sessionInfoPanel, enabled);
+}
+
+export function loadSessionInfoBesidePanel(): boolean {
+  return safeGetJson<boolean>(STORAGE_KEYS.sessionInfoBesidePanel) === true;
+}
+
+export function saveSessionInfoBesidePanel(beside: boolean): void {
+  safeSetJson(STORAGE_KEYS.sessionInfoBesidePanel, beside);
 }
 
 export type BrowserTabTitleToken = 'workspace' | 'session';
@@ -482,6 +502,14 @@ export function loadOnboarded(): boolean {
 
 export function saveOnboarded(done: boolean): void {
   writePreference(PREF.onboarded, done);
+}
+
+export function loadCliSessionImportNoticeDismissed(): boolean {
+  return readPreference(PREF.cliSessionImportNoticeDismissed) === true;
+}
+
+export function saveCliSessionImportNoticeDismissed(done: boolean): void {
+  writePreference(PREF.cliSessionImportNoticeDismissed, done);
 }
 
 export function loadWorkspaceNameOverridesById(): Record<string, string> {

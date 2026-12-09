@@ -14,10 +14,12 @@ import {
   IManagedPolicyService,
   IManagedPolicyTrustChecker,
   createPosixTrustChecker,
+  createWindowsTrustChecker,
   type ConfigSectionChangedEvent,
   type Event2,
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { configResponseSchema, type ConfigResponse } from '../src/protocol/rest-config';
 import { ErrorCode } from '../src/protocol/error-codes';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -58,7 +60,7 @@ describe('server-v2 /api/v1/config', () => {
       server = undefined;
     }
     if (home !== undefined) {
-      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 } as never);
+      await removeDirectory(home);
       home = undefined;
     }
   });
@@ -446,7 +448,7 @@ describe('server-v2 config changed WS notifications', () => {
         logLevel: 'silent',
         seeds: [
           [IManagedPolicyOptions, { _serviceBrand: undefined, rootDir: managedDir }],
-          [IManagedPolicyTrustChecker, createPosixTrustChecker(uid)],
+          [IManagedPolicyTrustChecker, process.platform === 'win32' ? createWindowsTrustChecker() : createPosixTrustChecker(uid)],
         ],
       });
       await managedServer.core.accessor.get(IConfigService).ready;

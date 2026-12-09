@@ -106,6 +106,18 @@ describe('UI preference import', () => {
     expect(merged.document.values['sidebar.workspace_recency_floor']).toEqual({ wd_a: 1, wd_b: 2 });
   });
 
+  it('latches the CLI session import notice dismissal flag on import', () => {
+    const dismissed = importUiPreferences(EMPTY_UI_PREFERENCES, {
+      'notice.cli_session_import_dismissed': true,
+    }).document;
+
+    const merged = importUiPreferences(dismissed, {
+      'notice.cli_session_import_dismissed': false,
+    });
+
+    expect(merged.document.values['notice.cli_session_import_dismissed']).toBe(true);
+  });
+
   it('skips values whose shape does not fit the key type', () => {
     const result = importUiPreferences(EMPTY_UI_PREFERENCES, {
       'sidebar.pinned_sessions': 'not-a-list',

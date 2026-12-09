@@ -3,14 +3,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, h, nextTick, ref, type App } from 'vue';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { buildWholeFileDiffLines, type ChatTurn } from '@moonshot-ai/app-core/client';
+import type { FilePreviewPanelPreview, FilePreviewPanelTree } from '@moonshot-ai/app-components';
 import { FetchTurnFileContentKey, ModelDisplayKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import { usePanelTabs } from '@moonshot-ai/app-client/composables';
 import { sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { initClientApi, resetClientApi } from '../../../../packages/app-client/src/client/api';
+import { createFakeKimiWebApi } from '../../../../packages/app-client/src/testing/fakeKimiWebApi';
 
 const mocks = vi.hoisted(() => ({
   client: null as unknown,
   agentMounts: 0,
+  syncBounds: (() => {}) as () => void,
 }));
 
 vi.mock('@moonshot-ai/app-client/client', () => ({
@@ -42,6 +46,19 @@ vi.mock('../../src/renderer/components/panel/PanelTabBar.vue', () => ({
   default: { render: () => h('div', { class: 'panel-tab-bar' }) },
 }));
 
+vi.mock('../../src/renderer/components/browser/PanelBrowserTab.vue', async () => {
+  const { h } = await import('vue');
+  return {
+    default: {
+      inheritAttrs: false,
+      setup(_props: unknown, { expose }: { expose: (exposed: Record<string, unknown>) => void }) {
+        expose({ syncBoundsNow: () => mocks.syncBounds(), navigateTo: async () => {}, focusAddress: async () => {}, reload: async () => {} });
+        return () => h('div', { class: 'test-browser' });
+      },
+    },
+  };
+});
+
 vi.mock('@moonshot-ai/app-markdown', () => ({
   Markdown: { render: () => null },
 }));
@@ -50,6 +67,22 @@ vi.mock('@moonshot-ai/app-components', async (importOriginal) => {
   const { h, onMounted, ref } = await import('vue');
   return {
   ...(await importOriginal<typeof import('@moonshot-ai/app-components')>()),
+  FilePreviewPanel: {
+    props: ['preview', 'tree'],
+    setup(props: { preview: FilePreviewPanelPreview; tree: FilePreviewPanelTree }) {
+      const page = ref(1);
+      return () => h('div', { class: 'test-file-preview', 'data-path': props.preview.file?.path, 'data-active': props.preview.active, 'data-line': props.preview.line, 'data-document-mime': props.preview.documentBlob?.type }, [
+        h('div', { class: 'file-content' }, props.preview.file?.content ?? ''),
+        h('div', { class: 'refresh-error' }, props.preview.refreshError ?? ''),
+        h('button', { class: 'reopen-file', onClick: () => props.tree.onSelectFile(props.tree.selectedPath!) }, 'reopen'),
+        h('button', { class: 'next-page', onClick: () => { page.value += 1; } }, String(page.value)),
+        h('button', { class: 'next-file', onClick: () => props.tree.onSelectFile('second.mp4') }, 'second.mp4'),
+        h('button', { class: 'first-file', onClick: () => props.tree.onSelectFile('first.mp4') }, 'first.mp4'),
+        h('button', { class: 'close-file', onClick: props.preview.onClose }, 'close'),
+        h('button', { class: 'open-external', onClick: props.preview.onOpenExternal }, 'open'),
+      ]);
+    },
+  },
   AgentPanel: {
     setup() {
       onMounted(() => { mocks.agentMounts += 1; });
@@ -89,7 +122,9 @@ vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => ({
 
 import ConversationPane from '../../src/renderer/components/chat/ConversationPane.vue';
 import PanelTabs from '../../src/renderer/components/panel/PanelTabs.vue';
+import { useLayoutMotion } from '../../src/renderer/composables/useLayoutMotion';
 import appSource from '../../src/renderer/App.vue?raw';
+import chatHeaderSource from '../../src/renderer/components/chat/ChatHeader.vue?raw';
 
 class TestWorker {
   onmessage: ((event: { data: { lines: ReturnType<typeof buildWholeFileDiffLines> } }) => void) | null = null;
@@ -107,13 +142,30 @@ let host: HTMLDivElement | undefined;
 let activeSessionId: ReturnType<typeof ref<string | null>>;
 let turns: ReturnType<typeof ref<ChatTurn[]>>;
 let animationFrames: Map<number, FrameRequestCallback>;
+let syncBounds: ReturnType<typeof vi.fn<() => void>>;
 let nextFrameId: number;
+
+function setViewportWidth(width: number): void {
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+}
+
+function finishPanelSlide(target: Element): void {
+  const event = new Event('transitionend', { bubbles: true });
+  Object.defineProperty(event, 'propertyName', { value: 'width' });
+  target.dispatchEvent(event);
+}
 
 async function flushAnimationFrame(): Promise<void> {
   const pending = [...animationFrames.values()];
   animationFrames.clear();
   for (const cb of pending) cb(0);
   await nextTick();
+}
+
+async function settleTransitions(): Promise<void> {
+  await flushAnimationFrame();
+  await flushAnimationFrame();
+  await flushAnimationFrame();
 }
 
 function createMockClient() {
@@ -123,7 +175,20 @@ function createMockClient() {
   return {
     turns,
     status,
+    experimentalFlags: ref<Record<string, boolean>>({}),
+    getFileDownloadUrl: vi.fn(() => '/download'),
+    getFsHome: vi.fn(async () => ({ home: '/home/example', recentRoots: [] })),
+    createWorkspaceFileMediaSource: vi.fn(async (path: string) => ({ url: `https://example.test/media/${path}`, mime: 'video/mp4', size: 100, release: vi.fn(async () => {}) })),
+    createHostFileMediaSource: vi.fn(),
+    readHostFileContent: vi.fn(),
+    readFileContent: vi.fn(),
+    readHostFileBlob: vi.fn(async () => new Blob(['%PDF-test'], { type: 'application/pdf' })),
+    readWorkspaceFileBlob: vi.fn(async () => new Blob(['%PDF-test'], { type: 'application/pdf' })),
+    openWorkspaceFile: vi.fn(async () => true),
+    revealWorkspaceFile: vi.fn(async () => true),
     activeSessionId,
+    mainView: ref('chat'),
+    openDashboard: vi.fn(),
     activeWorkspaceId: ref<string | null>('ws-1'),
     activeAppTasks: ref([]),
     pendingApprovals: ref([]),
@@ -177,28 +242,9 @@ function createMockClient() {
   };
 }
 
-function createFilePreviewMock() {
-  return {
-    previewFile: ref(null),
-    previewLoading: ref(false),
-    previewError: ref(null),
-    previewDownloadUrl: ref(null),
-    previewMediaUrl: ref(null),
-    previewAbsolutePath: ref(null),
-    previewTarget: ref(null),
-    previewExternalActions: ref(false),
-    previewNormalizedPath: ref(null),
-    previewRefreshing: ref(false),
-    previewLoadStartedSeq: ref(0),
-    previewLoadedSeq: ref(0),
-    openPreviewInEditor: vi.fn(),
-    openFilePreview: vi.fn(),
-    closeFilePreview: vi.fn(),
-  };
-}
-
 beforeEach(() => {
   localStorage.clear();
+  initClientApi(createFakeKimiWebApi());
   vi.stubGlobal('Worker', TestWorker);
   vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} });
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
@@ -223,6 +269,9 @@ beforeEach(() => {
   });
   mocks.client = createMockClient();
   mocks.agentMounts = 0;
+  syncBounds = vi.fn();
+  mocks.syncBounds = syncBounds;
+  setViewportWidth(1600);
   sessionsStore().setSessions([]);
   workspacesStore().workspaces = [];
 });
@@ -233,7 +282,12 @@ afterEach(() => {
   app = undefined;
   host = undefined;
   vi.restoreAllMocks();
+  workspacesStore().workspaces = [];
+  workspacesStore().storedActiveWorkspaceId = null;
+  resetClientApi();
+  vi.unstubAllGlobals();
   delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
+  setViewportWidth(1024);
 });
 
 function mountShell(options: { withPanelTabs?: boolean; fetchContent?: (turnId: number, path: string, phase: 'start' | 'end', sessionId?: string) => Promise<{ version: number; content: string }> }) {
@@ -241,16 +295,29 @@ function mountShell(options: { withPanelTabs?: boolean; fetchContent?: (turnId: 
   document.body.append(host);
   let panel!: ReturnType<typeof usePanelTabs>;
   const client = mocks.client as ReturnType<typeof createMockClient>;
-  const filePreview = createFilePreviewMock();
   app = createApp({
     setup() {
-      panel = usePanelTabs({ client: client as never, sideWidth: ref(240), t: (key: string) => key });
-      return () => h('div', { class: 'harness' }, [
+      panel = usePanelTabs({ client: client as never, fileRoot: ref('/repo'), sideWidth: ref(240), t: (key: string) => key });
+      const motion = useLayoutMotion({
+        mobile: ref(false),
+        sidebarCollapsed: ref(false),
+        panelVisible: panel.panelVisible,
+        panelExpanded: panel.panelExpanded,
+        panelMotion: panel.panelMotion,
+        terminalContext: ref('session-a'),
+        terminalOpen: ref(false),
+        sidebarElement: () => null,
+        panelElement: () => host?.querySelector('.global-preview'),
+        terminalElement: () => null,
+      });
+      return () => h('div', { class: 'harness', onTransitionend: motion.onTransitionEnd }, [
         h(ConversationPane, {
           sessionId: activeSessionId.value ?? undefined,
           supportsReplyFeedback: false,
           status: client.status.value as never,
           rightPanelOpen: panel.panelVisible.value,
+          conversationWidth: panel.conversationWidth.value,
+          layoutMoving: motion.layoutMoving.value,
           mainView: 'chat',
           panelTabs: panel.panelTabs.value,
           availableTabs: [],
@@ -258,8 +325,7 @@ function mountShell(options: { withPanelTabs?: boolean; fetchContent?: (turnId: 
         options.withPanelTabs
           ? h(PanelTabs, {
               panel,
-              sidebarCollapsed: false,
-              filePreview: filePreview as never,
+              layoutMoving: motion.layoutMoving.value,
               canOpenTerm: false,
               canOpenBrowser: false,
               browserOccluded: false,
@@ -282,11 +348,198 @@ function mountShell(options: { withPanelTabs?: boolean; fetchContent?: (turnId: 
 }
 
 describe('session switch panel transitions', () => {
-  it('settles session info immediately across session switches while keeping same-session slide transitions', async () => {
+  it('opens the current project dashboard from the right panel launcher while keeping the conversation visible', async () => {
+    vi.stubGlobal('IntersectionObserver', class { observe() {} unobserve() {} disconnect() {} });
+    const card = { workspaceId: 'ws-1', cardId: 'project-one-card' };
+    const listMarketCards = vi.fn(async () => [card]);
+    const getMarketCard = vi.fn(async () => card);
+    initClientApi(createFakeKimiWebApi({ listMarketCards, getMarketCard }));
+    workspacesStore().workspaces = [
+      { id: 'ws-1', root: '/repo', name: 'Project One', kind: 'managed', additionalDirs: [], sessionCount: 1 },
+      { id: 'ws-2', root: '/other', name: 'Project Two', kind: 'managed', additionalDirs: [], sessionCount: 1 },
+    ];
+    workspacesStore().storedActiveWorkspaceId = 'ws-1';
+    const client = mocks.client as ReturnType<typeof createMockClient>;
+    const { panel, host } = mountShell({ withPanelTabs: true });
+    panel.showPanel();
+    await nextTick();
+
+    const entry = [...host.querySelectorAll<HTMLButtonElement>('.pl [role="button"]')].find(button => button.textContent?.trim() === 'Dashboard');
+    expect(entry).toBeDefined();
+    entry!.click();
+
+    await vi.waitFor(() => expect(host.querySelector('[data-workspace-id="ws-1"][data-card-id="project-one-card"]')).not.toBeNull());
+    expect(panel.activeTab.value?.type).toBe('dashboard');
+    expect(host.querySelector('.chat')).not.toBeNull();
+    expect(listMarketCards).toHaveBeenCalledExactlyOnceWith('ws-1', { signal: expect.any(AbortSignal) });
+    expect(host.querySelector('[data-workspace-id="ws-2"]')).toBeNull();
+    host.querySelector<HTMLButtonElement>('.card-body')!.click();
+    await vi.waitFor(() => expect(host.querySelector('.detail-content')).not.toBeNull());
+    expect(getMarketCard).toHaveBeenCalledExactlyOnceWith('ws-1', 'project-one-card', { signal: expect.any(AbortSignal) });
+    expect(client.mainView.value).toBe('chat');
+    expect(client.openDashboard).not.toHaveBeenCalled();
+    expect(activeSessionId.value).toBe('session-a');
+  });
+
+  it('retargets the same right-panel tab to an exact card and can reopen it after returning to the project list', async () => {
+    vi.stubGlobal('IntersectionObserver', class { observe() {} unobserve() {} disconnect() {} });
+    const cards = ['one', 'two'].map(cardId => ({ workspaceId: 'ws-1', cardId }));
+    const getMarketCard = vi.fn(async (_workspaceId: string, cardId: string) => cards.find(card => card.cardId === cardId)!);
+    initClientApi(createFakeKimiWebApi({ listMarketCards: async () => cards, getMarketCard }));
+    workspacesStore().workspaces = [{ id: 'ws-1', root: '/repo', name: 'Project One', kind: 'managed', additionalDirs: [], sessionCount: 1 }];
+    workspacesStore().storedActiveWorkspaceId = 'ws-1';
+    const { panel, host } = mountShell({ withPanelTabs: true });
+    const tab = panel.openTab('dashboard', { workspaceId: 'ws-1', cardId: 'one' });
+    await vi.waitFor(() => expect(host.querySelector('.detail .facts header strong')?.textContent).toBe('one'));
+    panel.openTab('dashboard', { workspaceId: 'ws-1', cardId: 'two' });
+    await vi.waitFor(() => expect(host.querySelector('.detail .facts header strong')?.textContent).toBe('two'));
+    expect(panel.activeTabId.value).toBe(tab.id);
+    expect(panel.panelTabs.value).toHaveLength(1);
+    host.querySelector<HTMLButtonElement>('.detail-content > button')!.click();
+    await nextTick();
+    expect(panel.activeTab.value?.payload).toEqual({ workspaceId: 'ws-1' });
+    expect(host.querySelector('.detail')).toBeNull();
+    panel.openTab('dashboard', { workspaceId: 'ws-1', cardId: 'two' });
+    await vi.waitFor(() => expect(host.querySelector('.detail .facts header strong')?.textContent).toBe('two'));
+    expect(panel.activeTabId.value).toBe(tab.id);
+    expect(activeSessionId.value).toBe('session-a');
+    expect(host.querySelector('.chat')).not.toBeNull();
+  });
+
+  it.each([undefined, false])('loads document previews with retired host flag %s', async (enabled) => {
+    workspacesStore().workspaces = [{ id: 'ws-1', root: '/repo', name: 'repo', kind: 'managed', additionalDirs: [], sessionCount: 1 }];
+    workspacesStore().storedActiveWorkspaceId = 'ws-1';
+    const client = mocks.client as ReturnType<typeof createMockClient>;
+    client.experimentalFlags.value = enabled === undefined ? {} : { document_preview: enabled };
+    const { panel, host } = mountShell({ withPanelTabs: true });
+
+    panel.openFilePreview({ path: '/repo/report.pdf' });
+
+    await vi.waitFor(() => expect(host.querySelector('[data-path="report.pdf"]')?.getAttribute('data-document-mime')).toBe('application/pdf'));
+    expect(client.readWorkspaceFileBlob).toHaveBeenCalledOnce();
+    expect(client.readFileContent).not.toHaveBeenCalled();
+  });
+
+  it('deactivates media previews on the global dashboard and retains their tab and reading position', async () => {
+    workspacesStore().workspaces = [{ id: 'ws-1', root: '/repo', name: 'repo', kind: 'managed', additionalDirs: [], sessionCount: 1 }];
+    workspacesStore().storedActiveWorkspaceId = 'ws-1';
+    const client = mocks.client as ReturnType<typeof createMockClient>;
+    const { panel, host } = mountShell({ withPanelTabs: true });
+    panel.openFilePreview({ path: '/repo/first.mp4' });
+    await vi.waitFor(() => expect(host.querySelector('[data-path="first.mp4"]')).not.toBeNull());
+    const preview = host.querySelector<HTMLElement>('[data-path="first.mp4"]')!;
+    const tabId = panel.activeTabId.value;
+    preview.querySelector<HTMLButtonElement>('.next-page')!.click();
+    expect(preview.dataset.active).toBe('true');
+
+    client.mainView.value = 'dashboard';
+    await nextTick();
+
+    expect(preview.dataset.active).toBe('false');
+    expect(panel.activeTabId.value).toBe(tabId);
+    expect(panel.panelTabs.value).toHaveLength(1);
+    const source = await client.createWorkspaceFileMediaSource.mock.results[0]!.value;
+    expect(source.release).not.toHaveBeenCalled();
+
+    client.mainView.value = 'chat';
+    await nextTick();
+
+    expect(host.querySelector('[data-path="first.mp4"]')).toBe(preview);
+    expect(preview.dataset.active).toBe('true');
+    expect(preview.querySelector('.next-page')?.textContent).toBe('2');
+    expect(client.createWorkspaceFileMediaSource).toHaveBeenCalledOnce();
+  });
+
+  it('keeps each opened file and its reading position when switching tabs and releases the closed preview', async () => {
+    workspacesStore().workspaces = [{ id: 'ws-1', root: '/repo', name: 'repo', kind: 'managed', additionalDirs: [], sessionCount: 1 }];
+    workspacesStore().storedActiveWorkspaceId = 'ws-1';
+    const { panel, host } = mountShell({ withPanelTabs: true });
+    panel.openFilePreview({ path: '/repo/first.mp4' });
+    await vi.waitFor(() => expect(host.querySelector('[data-path="first.mp4"]')).not.toBeNull());
+    const first = host.querySelector<HTMLElement>('[data-path="first.mp4"]')!;
+    const firstTabId = panel.activeTabId.value!;
+    first.querySelector<HTMLButtonElement>('.next-page')!.click();
+    first.querySelector<HTMLButtonElement>('.next-file')!.click();
+    await vi.waitFor(() => expect(host.querySelector('[data-path="second.mp4"]')).not.toBeNull());
+    const second = host.querySelector<HTMLElement>('[data-path="second.mp4"]')!;
+
+    expect(panel.panelTabs.value.map(tab => tab.title)).toEqual(['first.mp4', 'second.mp4']);
+    expect(first.style.display).toBe('none');
+    expect(first.dataset.active).toBe('false');
+    panel.activateTab(firstTabId);
+    await nextTick();
+
+    expect(host.querySelector('[data-path="first.mp4"]')).toBe(first);
+    expect(first.querySelector('.next-page')?.textContent).toBe('2');
+    expect(first.dataset.active).toBe('true');
+    const client = mocks.client as ReturnType<typeof createMockClient>;
+    expect(client.createWorkspaceFileMediaSource).toHaveBeenCalledTimes(2);
+    const firstSource = await client.createWorkspaceFileMediaSource.mock.results[0]!.value;
+    expect(firstSource.release).not.toHaveBeenCalled();
+    first.querySelector<HTMLButtonElement>('.open-external')!.click();
+    expect(client.openWorkspaceFile).toHaveBeenCalledWith('first.mp4', undefined);
+    expect(panel.panelTabs.value).toHaveLength(2);
+    first.querySelector<HTMLButtonElement>('.close-file')!.click();
+    await nextTick();
+
+    expect(host.querySelector('[data-path="first.mp4"]')).toBeNull();
+    expect(second.dataset.active).toBe('true');
+    expect(firstSource.release).toHaveBeenCalledOnce();
+  });
+
+  it.each([undefined, false, true])('keeps new file-tree tabs with retired document preview flag %s', async (enabled) => {
+    workspacesStore().workspaces = [{ id: 'ws-1', root: '/repo', name: 'repo', kind: 'managed', additionalDirs: [], sessionCount: 1 }];
+    workspacesStore().storedActiveWorkspaceId = 'ws-1';
+    const client = mocks.client as ReturnType<typeof createMockClient>;
+    client.experimentalFlags.value = enabled === undefined ? {} : { document_preview: enabled };
+    client.readFileContent.mockImplementation(async (path: string) => ({ path, content: path, encoding: 'utf-8', mime: 'text/plain', isBinary: false, size: path.length }));
+    const { panel, host } = mountShell({ withPanelTabs: true });
+    panel.openFilePreview({ path: 'notes.txt' });
+    await vi.waitFor(() => expect(host.querySelector('[data-path="notes.txt"]')).not.toBeNull());
+    const tabId = panel.activeTabId.value!;
+
+    host.querySelector<HTMLButtonElement>('.next-file')!.click();
+    await vi.waitFor(() => expect(host.querySelector('[data-path="second.mp4"]')).not.toBeNull());
+    expect(panel.panelTabs.value.map(tab => tab.title)).toEqual(['notes.txt', 'second.mp4']);
+    expect(panel.activeTabId.value).not.toBe(tabId);
+  });
+
+  it.each([undefined, false, true])('rereads externally changed files with retired document preview flag %s', async (enabled) => {
+    workspacesStore().workspaces = [{ id: 'ws-1', root: '/repo', name: 'repo', kind: 'managed', additionalDirs: [], sessionCount: 1 }];
+    workspacesStore().storedActiveWorkspaceId = 'ws-1';
+    const client = mocks.client as ReturnType<typeof createMockClient>;
+    client.experimentalFlags.value = enabled === undefined ? {} : { document_preview: enabled };
+    const file = { path: 'notes.txt', content: 'before external edit', encoding: 'utf-8', mime: 'text/plain', isBinary: false, size: 20 };
+    client.readFileContent.mockResolvedValue(file);
+    const { panel, host } = mountShell({ withPanelTabs: true });
+    panel.openFilePreview({ path: 'notes.txt' });
+    await vi.waitFor(() => expect(host.querySelector('.file-content')?.textContent).toBe('before external edit'));
+    const preview = host.querySelector<HTMLElement>('.test-file-preview')!;
+    const tabId = panel.activeTabId.value!;
+
+    client.readFileContent.mockResolvedValue({ ...file, content: 'after external edit' });
+    preview.querySelector<HTMLButtonElement>('.reopen-file')!.click();
+    await vi.waitFor(() => expect(preview.querySelector('.file-content')?.textContent).toBe('after external edit'));
+    expect(panel.activeTabId.value).toBe(tabId);
+    expect(panel.panelTabs.value).toHaveLength(1);
+    expect(host.querySelector('.test-file-preview')).toBe(preview);
+
+    client.readFileContent.mockRejectedValue(new Error('temporarily unavailable'));
+    panel.openFilePreview({ path: '/repo/notes.txt', line: 7 });
+    await vi.waitFor(() => expect(preview.querySelector('.refresh-error')?.textContent).toBe('temporarily unavailable'));
+    expect(preview.querySelector('.file-content')?.textContent).toBe('after external edit');
+    expect(preview.dataset.line).toBe('7');
+    preview.querySelector<HTMLButtonElement>('.open-external')!.click();
+    expect(client.openWorkspaceFile).toHaveBeenCalledWith('notes.txt', 7);
+    expect(client.readFileContent).toHaveBeenCalledTimes(3);
+  });
+
+  it('snaps session info across session switches and slides it with same-session panel toggles', async () => {
     const { panel, host } = mountShell({});
     panel.openFilesPanel();
     await nextTick();
-    await nextTick();
+    expect(host.querySelector('.session-info-slide-leave-active')).not.toBeNull();
+    await settleTransitions();
     expect(host.querySelector('.session-info')).toBeNull();
 
     activeSessionId.value = 'session-b';
@@ -296,31 +549,127 @@ describe('session switch panel transitions', () => {
     expect(host.querySelector('.session-info-slide-enter-active')).toBeNull();
     expect(host.querySelector('.session-info-slide-enter-from')).toBeNull();
 
-    await flushAnimationFrame();
-    await flushAnimationFrame();
     activeSessionId.value = 'session-a';
     await nextTick();
     expect(panel.panelVisible.value).toBe(true);
     expect(host.querySelector('.session-info')).toBeNull();
     expect(host.querySelector('.session-info-slide-leave-active')).toBeNull();
 
-    await flushAnimationFrame();
-    await flushAnimationFrame();
     activeSessionId.value = 'session-b';
     await nextTick();
-    await flushAnimationFrame();
-    await flushAnimationFrame();
     panel.openFilesPanel();
     await nextTick();
     expect(host.querySelector('.session-info-slide-leave-active')).not.toBeNull();
   });
 
-  it('suppresses header padding-right transitions during the panel context switch frame only', () => {
-    expect(appSource).toContain('useContextSwitchFrame(() => client.activeSessionId.value ?? client.activeWorkspaceId.value)');
-    expect(appSource).toContain("'panel-context-switching': panelContextSwitching,");
-    expect(appSource).toMatch(/\.app:not\(\.mobile\)\.panel-context-switching :deep\(\.chat-header\)\s*\{\s*transition: padding-left [^;]+;\s*\}/);
-    expect(appSource).toMatch(/\.app:not\(\.mobile\)\.panel-context-switching :deep\(\.session-admin \.sa-head\)\s*\{\s*transition: none;\s*\}/);
-    expect(appSource).toMatch(/\.app:not\(\.mobile\) :deep\(\.chat-header\)\s*\{\s*transition: padding-left [^;]+, padding-right var\(--duration-slow\) var\(--ease-in-out\);\s*\}/);
+  it('keeps one beside-the-panel session info choice across sessions', async () => {
+    const { panel, host } = mountShell({});
+    panel.openFilesPanel();
+    await nextTick();
+    await settleTransitions();
+    expect(host.querySelector('.session-info')).toBeNull();
+    host.querySelector<HTMLButtonElement>('.ch-session-info')!.click();
+    await nextTick();
+    expect(host.querySelector('.session-info.is-sidebar')).not.toBeNull();
+    await settleTransitions();
+
+    activeSessionId.value = 'session-b';
+    await nextTick();
+    expect(host.querySelector('.session-info.is-sidebar')).not.toBeNull();
+    panel.openFilesPanel();
+    await nextTick();
+    await settleTransitions();
+    expect(host.querySelector('.session-info.is-sidebar')).not.toBeNull();
+
+    activeSessionId.value = 'session-a';
+    await nextTick();
+    expect(panel.panelVisible.value).toBe(true);
+    expect(host.querySelector('.session-info.is-sidebar')).not.toBeNull();
+    expect(host.querySelector('.session-info-slide-enter-active')).toBeNull();
+  });
+
+  it('keeps the floating session info open across session switches', async () => {
+    setViewportWidth(1000);
+    const { host } = mountShell({});
+    await nextTick();
+    host.querySelector<HTMLButtonElement>('.ch-session-info')!.click();
+    await nextTick();
+    expect(host.querySelector('.session-info.is-floating')).not.toBeNull();
+
+    activeSessionId.value = 'session-b';
+    await nextTick();
+    expect(host.querySelector('.session-info.is-floating')).not.toBeNull();
+    activeSessionId.value = 'session-a';
+    await nextTick();
+    expect(host.querySelector('.session-info.is-floating')).not.toBeNull();
+  });
+
+  it('keeps a closing panel’s content until its slide ends and drops it at once on a session switch', async () => {
+    const realComputedStyle = window.getComputedStyle.bind(window);
+    vi.stubGlobal('getComputedStyle', (element: Element) => element.classList.contains('global-preview')
+      ? { transitionDuration: '0.26s' } as CSSStyleDeclaration
+      : realComputedStyle(element));
+    const { panel, host } = mountShell({ withPanelTabs: true });
+    panel.openAgentPanel('agent-1');
+    await nextTick();
+    await nextTick();
+    const preview = host.querySelector('.global-preview')!;
+    expect(preview.classList.contains('moving')).toBe(true);
+    finishPanelSlide(preview);
+    await nextTick();
+    expect(preview.classList.contains('moving')).toBe(false);
+
+    panel.hidePanel();
+    await nextTick();
+    await nextTick();
+    expect(preview.classList.contains('moving')).toBe(true);
+    expect(host.querySelector('.test-agent-panel')).not.toBeNull();
+    finishPanelSlide(preview);
+    await nextTick();
+    expect(host.querySelector('.test-agent-panel')).toBeNull();
+
+    panel.showPanel();
+    await nextTick();
+    await nextTick();
+    finishPanelSlide(preview);
+    await nextTick();
+    expect(host.querySelector('.test-agent-panel')).not.toBeNull();
+    activeSessionId.value = 'session-b';
+    await nextTick();
+    expect(preview.classList.contains('moving')).toBe(false);
+    expect(host.querySelector('.test-agent-panel')).toBeNull();
+  });
+
+  it('moves the native browser view with the panel on every frame of a slide', async () => {
+    const realComputedStyle = window.getComputedStyle.bind(window);
+    vi.stubGlobal('getComputedStyle', (element: Element) => element.classList.contains('global-preview')
+      ? { transitionDuration: '0.26s' } as CSSStyleDeclaration
+      : realComputedStyle(element));
+    const { panel, host } = mountShell({ withPanelTabs: true });
+    panel.openTab('browser', { browserId: 'browser-1' });
+    await nextTick();
+    await nextTick();
+    const preview = host.querySelector('.global-preview')!;
+    expect(preview.classList.contains('moving')).toBe(true);
+    const followed = syncBounds.mock.calls.length;
+    await flushAnimationFrame();
+    await flushAnimationFrame();
+    expect(syncBounds.mock.calls.length).toBe(followed + 2);
+
+    finishPanelSlide(preview);
+    await nextTick();
+    await nextTick();
+    const settled = syncBounds.mock.calls.length;
+    expect(settled).toBeGreaterThan(followed + 2);
+    await flushAnimationFrame();
+    await flushAnimationFrame();
+    expect(syncBounds.mock.calls.length).toBe(settled);
+  });
+
+  it('only transitions header padding while the layout is moving', () => {
+    expect(appSource).toMatch(/\.app\.layout-moving:not\(\.mobile\) :deep\(\.chat-header\),\s*\.app\.layout-moving:not\(\.mobile\) :deep\(\.session-admin \.sa-head\)\s*\{\s*transition: padding-left var\(--motion-layout\), padding-right var\(--motion-layout\);\s*\}/);
+    expect(appSource).not.toMatch(/\.app:not\(\.mobile\) :deep\(\.chat-header\)\s*\{\s*transition/);
+    expect(chatHeaderSource).not.toMatch(/\.chat-header\)\s*\{\s*transition/);
   });
 
   it('does not evict cached agent panels when browsing more than six turn diffs', async () => {

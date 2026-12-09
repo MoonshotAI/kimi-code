@@ -107,10 +107,18 @@ KIMI_BASE_URL = "https://api.moonshot.ai/v1"
 | `KIMI_OAUTH_HOST` | OAuth 认证 host，作为上一个的 fallback | 未设时使用 `https://auth.kimi.com` |
 | `KIMI_CODE_BASE_URL` | OAuth 登录后的托管 API base URL | `https://api.kimi.com/coding/v1` |
 | `KIMI_CODE_REGION_MARKER` | 安装渠道标记和未登录时的本地区域推断 | 默认启用；设为 `off` 同时禁用并使用 `mainland-cn` 默认值 |
+| `AGENTRUNS_OAUTH_HOST` | 独立企业 SSO 的 OAuth 服务地址 | `http://127.0.0.1:5173`；定制构建可覆盖默认值 |
+| `AGENTRUNS_OAUTH_CLIENT_ID` | 企业 SSO 的 OAuth 客户端 ID | `kimi-code-desktop` |
 
 ::: warning
 `KIMI_CODE_BASE_URL`（OAuth 托管服务，指向 `kimi.com`）和 `KIMI_BASE_URL`（API 密钥直连，指向 `moonshot.ai`）是两个不同的变量，请按场景区分。
 :::
+
+企业 SSO（单点登录）与 Kimi 账号分别维护登录状态，不会自动配置模型供应商。使用前需要部署支持设备授权流程的认证服务，并把 `AGENTRUNS_OAUTH_HOST` 指向该服务，例如 `https://sso.example.com`。默认的本地地址只适用于已启动本地认证服务的环境。
+
+该功能默认关闭，Beta 总开关也不会开启它。在 `config.toml` 的 `[experimental.desktop]`（桌面端）或 `[experimental.cli]`（`kimi web`）下设置 `agentruns_sso = true`，重启宿主后，在登录界面选择企业 SSO。也可以通过宿主进程的 `KIMI_CODE_EXPERIMENTAL_AGENTRUNS_SSO=1` 开启。桌面端不会从登录 Shell 导入实验开关变量，优先使用配置文件。Kimi 登录、自定义供应商和企业 SSO 可以并存；企业 SSO 账号菜单提供独立的退出操作。
+
+开发版和 Canary 桌面端可以在测试环境编辑器的 JSON 中设置上述两个 `AGENTRUNS_*` 变量，保存并重启后生效；客户端 ID 是普通文本。稳定版不提供该编辑器，需要在启动宿主时设置环境变量。
 
 ## 用环境变量定义模型（`KIMI_MODEL_*`）
 
@@ -180,7 +188,7 @@ kimi
 | `KIMI_CODE_EXPERIMENTAL_TOWER` | 启用实验性 [Tower 多 Agent 协作](../guides/tower.md) 和 `/tower` 命令，需在启动前设置。持久配置等价于在 `config.toml` 的 `[experimental.cli]` 或 `[experimental.desktop]` 下设置 `tower = true`；在运行中的进程里修改该配置后，需要重启 Kimi Code | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off` |
 | `KIMI_CODE_EXPERIMENTAL_WAIT_FOR` | 在 TUI、桌面端和 Web UI 中启用实验性的 [`WaitFor`](../reference/tools.md#后台任务) 工具，让 Agent 可以在当前轮次内等待后台任务完成（持久配置等价于在 `config.toml` 的 `[experimental.cli]` 或 `[experimental.desktop]` 下设置 `wait_for = true`） | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off` |
 | `KIMI_CODE_WATCH` | 是否挂文件系统 watch 以热更新配置和工作区文件，优先级高于 `[watch] enabled`（默认 `true`） | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off` |
-| `KIMI_CODE_PERSISTENCE_MINIDB_READMODEL` | 会话索引使用内置 `node:sqlite` 单后端读模型（minidb 已移除），优先级高于 `[database] base`（默认 `true`） | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off` |
+| `KIMI_CODE_PERSISTENCE_MINIDB_READMODEL` | 会话索引使用内置 `node:sqlite` 单后端读模型，优先级高于 `[database] base`（默认 `true`） | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off` |
 | `KIMI_CODE_SESSION_INDEX_WAL` | 是否为会话索引启用 SQLite WAL 模式；网络文件系统会自动关闭 WAL（默认 `true`） | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off` |
 | `KIMI_MCP_STARTUP_TIMEOUT_MS` | MCP server 全局默认连接超时（毫秒）；优先级高于配置文件，低于 `mcp.json` 的 `startupTimeoutMs` | `1` 到 `2147483647` 的整数；非法值被忽略 |
 | `KIMI_MCP_STARTUP_WAIT_MS` | 会话初始化时等待首轮 MCP 工具发现的时间上限（毫秒），超时放行但不终止仍在连接的 server；优先级高于 `[mcp] startup_wait_ms`（默认 `2000`，`0` 表示不等待） | `0` 到 `2147483647` 的整数；非法值被忽略 |

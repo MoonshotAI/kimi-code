@@ -46,6 +46,7 @@ export function registerMetaRoute(app: RouteHost, opts: MetaRouteOptions): void 
     product,
     capabilities: Object.freeze({
       websocket: true as const,
+      market_cards: true as const,
       file_upload: true as const,
       feedback: true as const,
       fs_query: true as const,

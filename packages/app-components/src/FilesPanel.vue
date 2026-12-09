@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { FilePreviewRequest } from '@moonshot-ai/app-core/client';
-import { isAbsoluteLocalPath, safeGetString, safeSetString } from '@moonshot-ai/app-core/lib';
+import { isAbsoluteLocalPath, resolveLocalPath, safeGetString, safeSetString } from '@moonshot-ai/app-core/lib';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { useFilePreview } from '@moonshot-ai/app-client/composables';
 import { filesStore, workspacesStore } from '@moonshot-ai/app-client/stores';
@@ -15,9 +15,11 @@ import FileTreeSidebarFrame from './FileTreeSidebarFrame.vue';
 import { useFileStaleness } from './composables/useFileStaleness';
 import { useFileTreePosition } from './composables/useFileTreePosition';
 
+const props = defineProps<{ openFile?: (target: FilePreviewRequest) => void }>();
 const { t } = useI18n();
 
 const client = useKimiWebClient();
+const tabbedPreview = computed(() => props.openFile !== undefined);
 const sessionId = computed(() => client.activeSessionId.value || null);
 const workspace = computed(() => {
   const id = client.activeWorkspaceId.value;
@@ -59,6 +61,9 @@ const previewClient = {
   getFileDownloadUrl: client.getFileDownloadUrl,
   getFsHome: () => client.getFsHome(workspace.value?.hostId),
   readHostFileContent: client.readHostFileContent,
+  readHostFileBlob: client.readHostFileBlob,
+  createHostFileMediaSource: client.createHostFileMediaSource,
+  createWorkspaceFileMediaSource: client.createWorkspaceFileMediaSource,
   readFileContent: async (path: string) => {
     if (sessionId.value !== null) return client.readFileContent(path);
     if (isAbsoluteLocalPath(path)) return client.readHostFileContent(path);
@@ -82,6 +87,9 @@ const {
   previewLoadedSeq,
   previewLoadStartedSeq,
   previewMediaUrl,
+  previewBlob,
+  previewRefreshError,
+  downloadPreviewFile,
   openFilePreview,
   closeFilePreview,
   refreshFilePreview,
@@ -105,7 +113,7 @@ watch(previewTarget, (target) => {
 });
 
 function restorePreview(key: string | null): void {
-  if (key === null) return;
+  if (key === null || tabbedPreview.value) return;
   const saved = filesStore().filePreviewTargetOf(key);
   if (saved !== null) void openFilePreview(saved);
 }
@@ -129,6 +137,10 @@ watch(previewTarget, (target) => {
 });
 
 function onSelectFile(path: string): void {
+  if (tabbedPreview.value) {
+    props.openFile?.({ path: resolveLocalPath(treeRoot.value, path) });
+    return;
+  }
   void openFilePreview({ path });
 }
 
@@ -202,6 +214,9 @@ function onOpenFile(target: FilePreviewRequest): void {
         :line="previewTarget?.line"
         :download-url="previewDownloadUrl"
         :media-url="previewMediaUrl"
+        :document-blob="previewBlob"
+        :refresh-error="previewRefreshError"
+        :download-file="downloadPreviewFile"
         :display-path="previewAbsolutePath ?? undefined"
         :assumed="previewTarget?.assumed === true"
         :closable="true"

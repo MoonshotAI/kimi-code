@@ -1,27 +1,13 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
-import type { FileData, FilePreviewRequest } from '@moonshot-ai/app-core/client/types';
 import { safeGetString, safeSetString } from '@moonshot-ai/app-core/lib';
-import FilePreview from './FilePreview.vue';
+import FilePreview, { type FilePreviewProps } from './FilePreview.vue';
 import FileTreeRootSelect from './FileTreeRootSelect.vue';
 import FileTreeSidebar from './FileTreeSidebar.vue';
 import FileTreeSidebarFrame from './FileTreeSidebarFrame.vue';
 import { useFileTreePosition } from './composables/useFileTreePosition';
 
-export interface FilePreviewPanelPreview {
-  file: FileData | null;
-  loading: boolean;
-  error?: string | null;
-  line?: number;
-  downloadUrl?: string | null;
-  mediaUrl?: string | null;
-  displayPath?: string;
-  closable?: boolean;
-  externalActions?: boolean;
-  assumed?: boolean;
-  stale?: boolean;
-  refreshing?: boolean;
-  openFile?: (target: FilePreviewRequest) => void;
+export interface FilePreviewPanelPreview extends Omit<FilePreviewProps, 'treeAvailable' | 'treeOpen' | 'treePosition'> {
   onClose?: () => void;
   onOpenExternal?: () => void;
   onReveal?: () => void;
@@ -31,6 +17,7 @@ export interface FilePreviewPanelPreview {
 export interface FilePreviewPanelTree {
   available: boolean;
   sessionId: string | null;
+  workspaceId?: string;
   roots: readonly string[];
   root: string;
   cwd: string;
@@ -46,7 +33,7 @@ defineProps<{
   tree: FilePreviewPanelTree;
 }>();
 
-const treeOpen = ref(safeGetString(TREE_OPEN_KEY) === '1');
+const treeOpen = ref((safeGetString(TREE_OPEN_KEY) ?? '1') === '1');
 
 watch(treeOpen, (open) => {
   safeSetString(TREE_OPEN_KEY, open ? '1' : '0');
@@ -58,12 +45,12 @@ const { position: treePosition } = useFileTreePosition();
 <template>
   <FilePreview
     v-bind="preview"
-    :tree-available="tree.available && tree.sessionId !== null"
-    :tree-open="treeOpen && tree.sessionId !== null"
+    :tree-available="tree.available"
+    :tree-open="treeOpen && tree.available"
     :tree-position="treePosition"
     @toggle-tree="treeOpen = !treeOpen"
   >
-    <template v-if="tree.sessionId" #sidebar>
+    <template v-if="tree.available" #sidebar>
       <FileTreeSidebarFrame :position="treePosition">
         <FileTreeRootSelect
           v-if="tree.roots.length > 1"
@@ -73,6 +60,7 @@ const { position: treePosition } = useFileTreePosition();
         />
         <FileTreeSidebar
           :session-id="tree.sessionId"
+          :workspace-id="tree.workspaceId"
           :cwd="tree.cwd"
           :root="tree.roots.length > 1 ? tree.root : undefined"
           :selected-path="tree.selectedPath"

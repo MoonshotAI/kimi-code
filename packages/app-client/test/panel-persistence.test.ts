@@ -116,3 +116,39 @@ it('caps the number of small snapshots', () => {
   expect(storage.values.size).toBe(100);
   expect(readPanelSnapshot(storage, 'small-149')).toEqual(snapshot);
 });
+
+
+it('restores the project dashboard without retaining a different project in its payload', () => {
+  const storage = memoryStorage();
+  writePanelSnapshot(storage, 'session', {
+    workspaceId: 'project-a', tabs: [{ type: 'dashboard', payload: { workspaceId: 'project-b' } }],
+    activeIndex: 0, visible: true, expanded: false,
+  });
+  expect(readPanelSnapshot(storage, 'session')).toEqual({
+    workspaceId: 'project-a', tabs: [{ type: 'dashboard', payload: {} }],
+    activeIndex: 0, visible: true, expanded: false,
+  });
+});
+
+
+it('restores an exact project card target and retains legacy list-only dashboard tabs', () => {
+  const storage = memoryStorage();
+  const saved: StoredPanelSnapshot = {
+    workspaceId: 'project-a', tabs: [{ type: 'dashboard', payload: { workspaceId: 'project-a', cardId: 'card-two' } }, { type: 'dashboard', payload: {} }],
+    activeIndex: 0, visible: true, expanded: false,
+  };
+  writePanelSnapshot(storage, 'session', saved);
+  expect(readPanelSnapshot(storage, 'session')).toEqual(saved);
+});
+
+it.each([
+  { cardId: 'card-one' },
+  { workspaceId: 'project-a', cardId: 1 },
+  { workspaceId: 'project-a', cardId: '' },
+  { workspaceId: 'project-a', cardId: ' card-one' },
+  { workspaceId: 1, cardId: 'card-one' },
+])('rejects malformed restored dashboard targets %j', payload => {
+  const storage = memoryStorage();
+  storage.values.set('kimi-web.panel-tabs.v1:session', JSON.stringify({ ...snapshot, workspaceId: 'project-a', tabs: [{ type: 'dashboard', payload }], activeIndex: 0 }));
+  expect(readPanelSnapshot(storage, 'session')?.tabs).toEqual([]);
+});

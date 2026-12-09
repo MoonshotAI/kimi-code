@@ -77,9 +77,8 @@ export class AgentPlanService extends Service implements IAgentPlanService {
     this.review = new ExitPlanModeReview(this, this.toolApproval, telemetry);
 
     this._register(
-      this.dispatcher.hooks.onDidRestore.register('plan', async (_ctx, next) => {
+      this.dispatcher.afterRestore('plan', () => {
         this.restoreTelemetryMode();
-        await next();
       }),
     );
     this._register(
@@ -143,6 +142,16 @@ export class AgentPlanService extends Service implements IAgentPlanService {
       return legacyStartingDecision(context, {
         veto: denyToolExecution(
           this.toolApproval.formatDenyMessage(planModeWriteDeniedMessage(plan.path)),
+        ),
+      });
+    }
+
+    if (toolName === 'CreateMarketCard' || toolName === 'RefreshMarketCard') {
+      return legacyStartingDecision(context, {
+        veto: denyToolExecution(
+          this.toolApproval.formatDenyMessage(
+            `${toolName} is not available in plan mode because it saves card data to the workspace. Call ExitPlanMode first.`,
+          ),
         ),
       });
     }

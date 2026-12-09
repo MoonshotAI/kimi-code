@@ -24,6 +24,11 @@ const fakes = vi.hoisted(() => ({
     workspaces: Array<{ id: string }>;
   },
   client: null as unknown as Record<string, unknown>,
+  cliImport: {
+    desktopApp: false,
+    candidateCount: 0,
+    openDialog: vi.fn(async () => {}),
+  },
 }));
 
 vi.mock('@moonshot-ai/app-client/stores', () => ({
@@ -31,6 +36,7 @@ vi.mock('@moonshot-ai/app-client/stores', () => ({
   sessionsStore: () => fakes.sessions,
   workspacesStore: () => fakes.workspaces,
   hostsStore: () => ({ displayState: () => 'local', unavailable: () => false, blocked: () => false }),
+  cliSessionImportStore: () => fakes.cliImport,
 }));
 
 vi.mock('@moonshot-ai/app-client/client', () => ({
@@ -46,6 +52,7 @@ const PER_GROUP = 3;
 
 let app: App | null = null;
 let host: HTMLDivElement;
+const mainView = ref('chat');
 
 function session(groupIndex: number, index: number): Session {
   return {
@@ -117,6 +124,7 @@ let renders: ReturnType<typeof countGroupRenders>;
 
 beforeEach(() => {
   localStorage.clear();
+  mainView.value = 'chat';
   host = document.createElement('div');
   document.body.append(host);
   const workspaceGroups = Array.from({ length: GROUPS }, (_, i) => group(i));
@@ -136,6 +144,7 @@ beforeEach(() => {
     workspaces: Array.from({ length: GROUPS }, (_, i) => ({ id: `ws-${i}` })),
   });
   fakes.client = {
+    mainView,
     flatSessions: ref([]),
     flatSessionsHasMore: ref(false),
     flatSessionsLoadingMore: ref(false),
@@ -165,6 +174,19 @@ afterEach(() => {
 describe('SessionListPanel re-render scope', () => {
   it('renders every workspace group', () => {
     expect(host.querySelectorAll('[data-ws-id]')).toHaveLength(GROUPS);
+    expect(rowOf('s-0-0')?.classList.contains('on')).toBe(true);
+  });
+
+  it('shows the dashboard as the main view without highlighting the background chat or project', async () => {
+    expect(rowOf('s-0-0')?.classList.contains('on')).toBe(true);
+    mainView.value = 'dashboard';
+    await nextTick();
+    expect(rowOf('s-0-0')?.classList.contains('on')).toBe(false);
+    expect(headerOf('ws-0').classList.contains('on')).toBe(false);
+    expect(fakes.sessions.activeSessionId).toBe('s-0-0');
+    expect(fakes.workspaces.activeWorkspaceId).toBe('ws-0');
+    mainView.value = 'chat';
+    await nextTick();
     expect(rowOf('s-0-0')?.classList.contains('on')).toBe(true);
   });
 
@@ -219,6 +241,28 @@ describe('SessionListPanel re-render scope', () => {
     await nextTick();
 
     expect(title()).toBe('sessions');
+  });
+
+  it.each([
+    { scenario: 'in the desktop app', desktopApp: true },
+    { scenario: 'outside the desktop app', desktopApp: false },
+  ])('shows the import entry in the view menu only $scenario', async ({ desktopApp }) => {
+    app?.unmount();
+    fakes.cliImport.desktopApp = desktopApp;
+    fakes.cliImport.openDialog.mockClear();
+    onTestFinished(() => {
+      fakes.cliImport.desktopApp = false;
+    });
+    app = installTestPlugins(createApp(SessionListPanel, { statusTab: 'open', canEditWorkspace: true }));
+    app.mount(host);
+
+    host.querySelector<HTMLButtonElement>('.side-section-view')!.click();
+    await vi.waitFor(() => expect(host.querySelector('.view-menu')).not.toBeNull());
+    const importItem = host.querySelector<HTMLButtonElement>('.view-menu .view-menu-import-cli');
+    expect(importItem !== null).toBe(desktopApp);
+
+    importItem?.click();
+    expect(fakes.cliImport.openDialog).toHaveBeenCalledTimes(desktopApp ? 1 : 0);
   });
 
   it('shows pinned workspaces in the pinned section with working group actions', async () => {

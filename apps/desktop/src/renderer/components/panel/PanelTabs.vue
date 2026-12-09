@@ -1,18 +1,18 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useConfirmDialog, useIsMobile, usePanelSlide, useWarningActions } from '@moonshot-ai/app-client/composables';
+import { useConfirmDialog, useIsMobile, useWarningActions } from '@moonshot-ai/app-client/composables';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
-import type { useFilePreview, usePanelTabs } from '@moonshot-ai/app-client/composables';
-import type { FilePreviewRequest } from '@moonshot-ai/app-core/client';
+import type { usePanelTabs } from '@moonshot-ai/app-client/composables';
+import type { FileData, FilePreviewRequest } from '@moonshot-ai/app-core/client';
 import { hasDesktopBridge } from '@moonshot-ai/app-core/lib';
 import { ResizeHandle, useFileStaleness } from '@moonshot-ai/app-components';
-import { Icon, Kbd } from '@moonshot-ai/app-ui';
 import { useNativeTerminal } from '../../composables/useNativeTerminal';
 import { createTerminalCloseGuard } from '../../lib/terminalCloseGuard';
 import { focusAfterTabClose } from './tabCloseFocus';
 import PanelTabBar from './PanelTabBar.vue';
 import PanelLauncher from './PanelLauncher.vue';
+import FilePreviewTab from './FilePreviewTab.vue';
 import PanelTermTab from '../terminal/PanelTermTab.vue';
 import PanelBrowserTab from '../browser/PanelBrowserTab.vue';
 import type {
@@ -36,8 +36,7 @@ import type { BrowserSettingsSection } from '../../../shared/browser-data';
 
 const props = defineProps<{
   panel: ReturnType<typeof usePanelTabs>;
-  sidebarCollapsed: boolean;
-  filePreview: ReturnType<typeof useFilePreview>;
+  layoutMoving?: boolean;
   openFile?: (target: FilePreviewRequest) => void;
   onOpenMedia: (payload: OpenMediaRequest) => void;
   onOpenBtw: () => Promise<unknown> | void;
@@ -57,19 +56,10 @@ const isMobile = useIsMobile();
 const client = useKimiWebClient();
 const rootEl = ref<HTMLElement | null>(null);
 const shellEl = ref<HTMLElement | null>(null);
-const slideEnabled = computed(() => !isMobile.value && !props.panel.panelExpanded.value && !props.panel.panelDragging.value);
-const { contentVisible, sliding, onTransitionEnd } = usePanelSlide({
-  visible: props.panel.panelVisible,
-  enabled: slideEnabled,
-  element: rootEl,
-  onGeometryChange: syncActiveBrowserBounds,
-  context: () => client.activeSessionId.value ?? client.activeWorkspaceId.value,
-});
-const { sliding: sidebarSliding } = usePanelSlide({
-  visible: computed(() => !props.sidebarCollapsed),
-  enabled: slideEnabled,
-  element: rootEl,
-  onGeometryChange: syncActiveBrowserBounds,
+const contentVisible = ref(props.panel.panelVisible.value);
+watch([props.panel.panelVisible, () => props.layoutMoving === true], ([visible, moving]) => {
+  if (visible) contentVisible.value = true;
+  else if (!moving) contentVisible.value = false;
 });
 const terminalStore = useNativeTerminal();
 const desktopBridge = hasDesktopBridge();
@@ -117,27 +107,6 @@ async function requestClose(action: PanelCloseAction, id?: string): Promise<void
 
 const staleness = useFileStaleness({ turns: client.turns, sessionId: client.activeSessionId, cwd: computed(() => client.status.value.cwd) });
 
-const previewTracker = staleness.createTracker('preview', () => {
-  const target = props.filePreview.previewTarget.value;
-  if (!target || typeof target.content === 'string') return [];
-  return [
-    props.filePreview.previewAbsolutePath.value,
-    props.filePreview.previewNormalizedPath.value,
-    target.path,
-  ];
-});
-let previewStartMarkers: ReadonlyMap<string, string> | undefined;
-watch(props.filePreview.previewLoadStartedSeq, () => {
-  previewStartMarkers = staleness.markers.value;
-});
-watch(props.filePreview.previewLoadedSeq, () => previewTracker.markLoaded(previewStartMarkers));
-watch(
-  () => props.filePreview.previewTarget.value,
-  (target) => {
-    if (target && typeof target.content === 'string') previewTracker.markLoaded();
-  },
-);
-
 const diffTracker = staleness.createTracker('diff', () => {
   const rel = client.selectedDiffPath.value;
   if (!rel) return [];
@@ -158,8 +127,6 @@ if (client.selectedDiffPath.value) void client.loadFileDiff(client.selectedDiffP
 const adapterCtx: PanelAdapterCtx = {
   panel: props.panel,
   client,
-  filePreview: props.filePreview,
-  previewStale: previewTracker.stale,
   diffStale: diffTracker.stale,
   onOpenMedia: props.onOpenMedia,
   openFile: (target) => (props.openFile ?? props.panel.openFilePreview)(target),
@@ -170,6 +137,7 @@ const activeBinding = computed(() => {
   const tab = props.panel.activeTab.value;
   if (
     !tab ||
+    tab.type === 'file' ||
     tab.type === 'term' ||
     tab.type === 'browser'
   ) {
@@ -185,6 +153,14 @@ const activeBinding = computed(() => {
       : tab.id;
   const cache = tab.type === 'agent' || tab.type === 'turn-diff' ? tab.type : null;
   return { tabId: tab.id, key, component, props: bindings, cache };
+});
+
+const fileTabs = computed(() => props.panel.panelTabs.value.filter(tab => tab.type === 'file'));
+const previewFiles = ref<Record<string, FileData | null>>({});
+const activeFile = computed(() => previewFiles.value[props.panel.activeTabId.value ?? ''] ?? null);
+watch(fileTabs, tabs => {
+  const ids = new Set(tabs.map(tab => tab.id));
+  previewFiles.value = Object.fromEntries(Object.entries(previewFiles.value).filter(([id]) => ids.has(id)));
 });
 
 const termBindings = computed(() =>
@@ -313,18 +289,6 @@ async function runBrowserTabAction(tabId: string, action: BrowserTabAction): Pro
 }
 
 watch(
-  () => [props.panel.activeTab.value, contentVisible.value] as const,
-  ([tab, visible]) => {
-    if (visible && tab?.type === 'file' && tab.payload !== undefined) {
-      void props.filePreview.openFilePreview(tab.payload as FilePreviewRequest);
-    } else {
-      props.filePreview.closeFilePreview();
-    }
-  },
-  { immediate: true },
-);
-
-watch(
   () => isTraceEnabled() ? null : props.panel.panelTabs.value.find((tab) => tab.type === 'inspector')?.id,
   (id) => {
     if (id !== null && id !== undefined) props.panel.closeTab(id);
@@ -333,6 +297,7 @@ watch(
 );
 
 async function onAddTab(type: PanelLauncherType): Promise<void> {
+  if (type === 'dashboard' && !client.activeWorkspaceId.value) return;
   const launcherHadFocus =
     document.activeElement instanceof HTMLElement &&
     document.activeElement.closest('.pl') !== null;
@@ -349,6 +314,7 @@ async function onAddTab(type: PanelLauncherType): Promise<void> {
   let landed: Promise<unknown> | void = undefined;
   if (type === 'diff') props.panel.openDiffDetail();
   else if (type === 'files') props.panel.openFilesPanel();
+  else if (type === 'dashboard') props.panel.openTab('dashboard');
   else if (type === 'inspector') props.panel.openTab('inspector');
   else if (type === 'term') landed = props.onOpenTerm();
   else landed = props.onOpenBtw();
@@ -365,7 +331,7 @@ async function onAddTab(type: PanelLauncherType): Promise<void> {
     window.removeEventListener('blur', onUserAction);
     document.removeEventListener('visibilitychange', onUserAction);
   };
-  if (type !== 'diff' && type !== 'files' && type !== 'inspector') {
+  if (type !== 'diff' && type !== 'files' && type !== 'dashboard' && type !== 'inspector') {
     document.addEventListener('pointerdown', onUserAction, true);
     document.addEventListener('keydown', onUserAction, true);
     window.addEventListener('blur', onUserAction);
@@ -420,7 +386,7 @@ async function browserShortcut(action: 'reload' | 'new-tab' | 'focus-address'): 
 }
 
 const pfcHostEl = ref<HTMLElement | null>(null);
-defineExpose({ focusSideChatInput, openBrowserUrl, browserShortcut, requestClose, openLauncherTab: onAddTab, rootEl, pfcHostEl });
+defineExpose({ focusSideChatInput, openBrowserUrl, browserShortcut, requestClose, openLauncherTab: onAddTab, rootEl, pfcHostEl, activeFile });
 const pfcHostH = ref(0);
 let pfcHostRO: ResizeObserver | null = null;
 watch(pfcHostEl, (el, prev) => {
@@ -439,6 +405,20 @@ function syncActiveBrowserBounds(): void {
   const activeId = props.panel.activeTabId.value;
   if (activeId !== null) browserPanelRefs.get(activeId)?.syncBoundsNow();
 }
+watch(() => props.layoutMoving === true, (moving, _wasMoving, onCleanup) => {
+  if (!moving) {
+    void nextTick(syncActiveBrowserBounds);
+    return;
+  }
+  let frame = 0;
+  const follow = (): void => {
+    syncActiveBrowserBounds();
+    frame = requestAnimationFrame(follow);
+  };
+  follow();
+  onCleanup(() => cancelAnimationFrame(frame));
+});
+watch([props.panel.panelVisible, props.panel.panelExpanded], () => void nextTick(syncActiveBrowserBounds));
 function setPreviewWidth(width: number): void {
   rootEl.value?.style.setProperty('--preview-w', `${width}px`);
   shellEl.value?.style.setProperty('--preview-w', `${width}px`);
@@ -461,8 +441,7 @@ watch(
   <aside
     ref="rootEl"
     class="global-preview"
-    :class="{ open: panel.panelVisible.value, mobile: isMobile, expanded: panel.panelExpanded.value, sliding, 'sidebar-sliding': sidebarSliding }"
-    @transitionend="onTransitionEnd"
+    :class="{ open: panel.panelVisible.value, mobile: isMobile, expanded: panel.panelExpanded.value, moving: layoutMoving && !panel.panelDragging.value }"
     role="complementary"
     :aria-label="t('layout.detailPanelAria')"
     :aria-hidden="!panel.panelVisible.value"
@@ -491,6 +470,7 @@ watch(
         :can-expand="!isMobile && props.panel.panelCanExpand.value"
         :can-open-diff="Boolean(client.activeSessionId.value)"
         :can-open-files="Boolean(client.activeWorkspaceId.value)"
+        :can-open-dashboard="Boolean(client.activeWorkspaceId.value)"
         :can-open-term="canOpenTerm"
         :can-open-browser="canOpenBrowser"
         :can-fork-browser="Boolean(client.activeSessionId.value)"
@@ -509,6 +489,16 @@ watch(
         @hide="panel.hidePanel()"
       />
       <div class="pt-body">
+        <FilePreviewTab
+          v-for="tab in fileTabs"
+          v-show="contentVisible && tab.id === panel.activeTabId.value"
+          :key="tab.id"
+          :tab="tab"
+          :panel="panel"
+          :active="client.mainView.value !== 'dashboard' && contentVisible && tab.id === panel.activeTabId.value"
+          :open-file="adapterCtx.openFile"
+          @file-change="previewFiles[tab.id] = $event"
+        />
         <PanelBrowserTab
           v-for="binding in browserBindings"
           @state-change="state => onBrowserStateChange(binding.tabId, state)"
@@ -563,24 +553,13 @@ watch(
           v-if="!activeBinding && panel.panelTabs.value.length === 0"
           :can-open-diff="Boolean(client.activeSessionId.value)"
           :can-open-files="Boolean(client.activeWorkspaceId.value)"
+          :can-open-dashboard="Boolean(client.activeWorkspaceId.value)"
           :can-open-term="canOpenTerm"
           :can-open-browser="canOpenBrowser"
           :can-open-btw="Boolean(client.activeSessionId.value)"
           @open="onAddTab"
         />
       </div>
-      <button
-        v-if="!isMobile && panel.panelExpanded.value && panel.activeTab.value?.type !== 'browser'"
-        type="button"
-        class="pt-restore"
-        :aria-label="t('panel.collapse')"
-        :title="t('panel.collapse')"
-        @click="panel.toggleExpanded()"
-      >
-        <Icon name="collapse" size="sm" />
-        <span>{{ t('panel.collapse') }}</span>
-        <Kbd :keys="['escape']" />
-      </button>
       <div ref="pfcHostEl" class="pfc-host" />
     </div>
   </aside>
@@ -604,12 +583,9 @@ watch(
   overflow: hidden;
   position: relative;
 }
-.global-preview.sliding {
-  transition: width var(--duration-slow) var(--ease-in-out);
-}
-.global-preview.sidebar-sliding,
-.global-preview.sidebar-sliding .pt-shell {
-  transition: var(--side-width-anim);
+.global-preview.moving:not(.mobile),
+.global-preview.moving:not(.mobile) .pt-shell {
+  transition: width var(--motion-layout);
 }
 .global-preview.open {
   width: var(--preview-w);
@@ -668,44 +644,6 @@ watch(
   flex: 1;
   min-height: 0;
 }
-.pt-restore {
-  position: absolute;
-  top: calc(var(--panel-head-h, 48px) * 2 + var(--space-4));
-  right: var(--space-4);
-  z-index: var(--z-sticky);
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  height: 28px;
-  padding: 0 var(--space-2) 0 var(--space-3);
-  border: var(--p-hairline) solid var(--color-line);
-  border-radius: var(--radius-full);
-  background: var(--color-surface);
-  box-shadow: var(--shadow-sm);
-  color: var(--color-text-muted);
-  font-family: var(--font-ui);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
-  line-height: 1;
-  white-space: nowrap;
-  cursor: pointer;
-  user-select: none;
-  -webkit-app-region: no-drag;
-  transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
-}
-.pt-restore:hover {
-  background: var(--color-surface-raised);
-  color: var(--color-text);
-}
-.pt-restore:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 1px;
-}
-.pt-restore :deep(svg) {
-  width: var(--p-ic-md);
-  height: var(--p-ic-md);
-  flex: none;
-}
 .pfc-host {
   position: absolute;
   left: 0;
@@ -720,6 +658,9 @@ watch(
 }
 .pfc-host:empty {
   padding: 0;
+}
+.pfc-host:has(.preview-chat-overlay) {
+  pointer-events: none;
 }
 .pt-body > * {
   height: 100%;

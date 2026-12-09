@@ -36,6 +36,7 @@ const NESTED_TOOLTIP_SELECTOR = [
 
 function hasNestedEscapeOwner(node: EventTarget | null): boolean {
   if (!(node instanceof Element)) return false;
+  if (node.closest('[data-preview-chat-open="true"]') !== null) return true;
   if (node.closest(NESTED_TOOLTIP_SELECTOR) !== null) return true;
   const approval = node.closest('.appr');
   return approval !== null && approval.querySelector('.ab.has-feedback') !== null;

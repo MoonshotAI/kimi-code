@@ -1,0 +1,26 @@
+diff --git a/dist/index.cjs b/dist/index.cjs
+index 84cf1b868aff0f2af06b1b2cd452d5a89acabfda..acfc01ba77db5fd37be714175a271ee90151db31 100644
+--- a/dist/index.cjs
++++ b/dist/index.cjs
+@@ -11374,7 +11374,7 @@ async function renderDocx(panel, arrayBuffer, fit, docxOptions) {
+   content.className = "ofv-docx-document";
+   const styleContainer = document.createElement("style");
+   styleContainer.className = "ofv-docx-style-container";
+-  document.head.append(styleContainer);
++  panel.append(styleContainer);
+   let disposeFit;
+   try {
+     await withTimeout(
+diff --git a/dist/index.js b/dist/index.js
+index bab01e5e375cbce7c3298288ced8d058ce60a28d..262037d3dfa626645084dfd96e3aaf8f8d1ff1f5 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -6856,7 +6856,7 @@ async function renderDocx(panel, arrayBuffer, fit, docxOptions) {
+   content.className = "ofv-docx-document";
+   const styleContainer = document.createElement("style");
+   styleContainer.className = "ofv-docx-style-container";
+-  document.head.append(styleContainer);
++  panel.append(styleContainer);
+   let disposeFit;
+   try {
+     await withTimeout(

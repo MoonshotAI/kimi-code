@@ -4,7 +4,6 @@ import {
   isBusinessMembershipRevokedCode,
 } from './business-membership';
 import {
-  OAuthConnectionError,
   OAuthError,
   OAuthUnauthorizedError,
   OAuthWorkspaceSwitchError,
@@ -12,7 +11,7 @@ import {
 } from './errors';
 import type { WorkspaceTarget } from './managed-workspaces';
 import type { DeviceAuthorization, DeviceHeaders, OAuthFlowConfig, OAuthRequestHeaders, TokenInfo } from './types';
-import { isRecord } from './utils';
+import { postOAuthForm, tokenFromResponse } from './oauth-transport';
 
 export const WORKSPACE_SWITCH_GRANT_TYPE = 'urn:kimi:params:oauth:grant-type:workspace_switch';
 
@@ -22,87 +21,12 @@ function pickErrorDetail(data: Record<string, unknown>): string {
   return extractApiErrorMessage(data) ?? 'unknown';
 }
 
-function tokenFromResponse(payload: Record<string, unknown>): TokenInfo {
-  const accessToken = payload['access_token'];
-  if (typeof accessToken !== 'string' || accessToken.length === 0) {
-    throw new OAuthError('OAuth response missing access_token');
-  }
-  const refreshToken = payload['refresh_token'];
-  if (typeof refreshToken !== 'string' || refreshToken.length === 0) {
-    throw new OAuthError('OAuth response missing refresh_token');
-  }
-  const expiresInRaw = payload['expires_in'];
-  const expiresIn = Number(expiresInRaw);
-  if (!Number.isFinite(expiresIn) || expiresIn <= 0) {
-    throw new OAuthError('OAuth response missing or invalid expires_in');
-  }
-  return {
-    accessToken,
-    refreshToken,
-    expiresAt: Math.floor(Date.now() / 1000) + expiresIn,
-    scope: typeof payload['scope'] === 'string' ? payload['scope'] : '',
-    tokenType: typeof payload['token_type'] === 'string' ? payload['token_type'] : 'Bearer',
-    expiresIn,
-  };
-}
-
-const DEFAULT_HTTP_TIMEOUT_MS = 30_000;
-
-async function postForm(
-  url: string,
-  params: Record<string, string>,
-  deviceHeaders?: OAuthRequestHeaders,
-  options?: { timeoutMs?: number; signal?: AbortSignal },
-): Promise<{ status: number; data: Record<string, unknown> }> {
-  const timeoutMs = options?.timeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS;
-  const body = new URLSearchParams(params).toString();
-  const signals: AbortSignal[] = [AbortSignal.timeout(timeoutMs)];
-  if (options?.signal !== undefined) signals.push(options.signal);
-  const signal = AbortSignal.any(signals);
-  let response: Response;
-  try {
-    response = await fetch(url, {
-      method: 'POST',
-      headers: {
-        ...deviceHeaders,
-        'Content-Type': 'application/x-www-form-urlencoded',
-        Accept: 'application/json',
-      },
-      body,
-      signal,
-    });
-  } catch (error) {
-    throw new OAuthConnectionError(
-      `OAuth request to ${url} failed: ${describeFetchFailure(error)}`,
-      { cause: error },
-    );
-  }
-  const status = response.status;
-  let data: Record<string, unknown> = {};
-  try {
-    const parsed: unknown = await response.json();
-    if (isRecord(parsed)) data = parsed;
-  } catch {}
-  return { status, data };
-}
-
-function describeFetchFailure(error: unknown): string {
-  if (!(error instanceof Error)) return String(error);
-  const messages = new Set<string>();
-  let current: Error | undefined = error;
-  while (current !== undefined) {
-    messages.add(current.message);
-    current = current.cause instanceof Error ? current.cause : undefined;
-  }
-  return [...messages].join(': ');
-}
-
 export async function requestDeviceAuthorization(
   config: OAuthFlowConfig,
   options: { readonly deviceHeaders?: OAuthRequestHeaders | undefined },
 ): Promise<DeviceAuthorization> {
   const url = `${config.oauthHost.replace(/\/$/, '')}/api/oauth/device_authorization`;
-  const { status, data } = await postForm(
+  const { status, data } = await postOAuthForm(
     url,
     { client_id: config.clientId },
     options.deviceHeaders,
@@ -149,7 +73,7 @@ export async function pollDeviceToken(
   options: { readonly deviceHeaders?: OAuthRequestHeaders | undefined },
 ): Promise<DevicePollResult> {
   const url = `${config.oauthHost.replace(/\/$/, '')}/api/oauth/token`;
-  const { status, data } = await postForm(
+  const { status, data } = await postOAuthForm(
     url,
     {
       client_id: config.clientId,
@@ -220,7 +144,7 @@ async function postTokenGrantWithRetry(
     let status: number;
     let data: Record<string, unknown>;
     try {
-      ({ status, data } = await postForm(url, params, options.deviceHeaders));
+      ({ status, data } = await postOAuthForm(url, params, options.deviceHeaders));
     } catch (error) {
       lastError = error instanceof Error ? error : new OAuthError(String(error));
       if (attempt < maxRetries - 1) {

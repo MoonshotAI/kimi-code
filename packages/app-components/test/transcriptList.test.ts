@@ -30,7 +30,7 @@ let scroller: HTMLElement;
 let rawTop = 0;
 let app: App | null = null;
 let scroll: TranscriptScroll;
-const props = reactive<{ scope: string; items: string[]; renderAll: boolean }>({ scope: 's1', items: [], renderAll: false });
+const props = reactive<{ scope: string; items: string[]; stateKeys?: string[]; renderAll: boolean }>({ scope: 's1', items: [], renderAll: false });
 const stateMap = new Map<string, unknown>();
 const injectedStates = new Map<string, Map<string, unknown>[]>();
 
@@ -165,6 +165,7 @@ beforeEach(async () => {
   injectedStates.clear();
   props.scope = 's1';
   props.items = keys('a', 0, 50);
+  props.stateKeys = undefined;
   props.renderAll = false;
   selectionListeners = 0;
   vi.stubGlobal('ResizeObserver', FakeResizeObserver);
@@ -200,6 +201,7 @@ beforeEach(async () => {
           scope: props.scope,
           state: stateMap,
           items: props.items,
+          stateKeys: props.stateKeys,
           itemKey: (item: string) => item,
           estimate: () => 100,
           renderAll: props.renderAll,
@@ -304,6 +306,37 @@ describe('TranscriptList', () => {
     const seen = injectedStates.get('a45')!;
     expect(seen.length).toBe(2);
     expect(seen[1]).toBe(seen[0]);
+  });
+
+  it('retains filtered row state and removes it when the complete item keys change', async () => {
+    const saved = injectedStates.get('a45')![0]!;
+    saved.set('expanded', true);
+    props.stateKeys = [...props.items];
+    props.items = ['a49'];
+    await settle();
+    expect(rowEl('a45')).toBeNull();
+    const rows = stateMap.get('transcript:s1') as Map<string, Map<string, unknown>>;
+    expect(rows.get('a45')).toBe(saved);
+
+    props.stateKeys = props.stateKeys.filter(key => key !== 'a45');
+    await settle();
+    expect(renderedKeys()).toEqual(['a49']);
+    expect(rows.has('a45')).toBe(false);
+  });
+
+  it('discards removed row state when no complete item keys are supplied', async () => {
+    const saved = injectedStates.get('a45')![0]!;
+    saved.set('expanded', true);
+    props.items = ['a49'];
+    await settle();
+    const rows = stateMap.get('transcript:s1') as Map<string, Map<string, unknown>>;
+    expect(rows.has('a45')).toBe(false);
+
+    props.items = ['a45', 'a49'];
+    await settle();
+    const restored = injectedStates.get('a45')!.at(-1)!;
+    expect(restored).not.toBe(saved);
+    expect(restored.has('expanded')).toBe(false);
   });
 
   it('uses one resize observer and one set of document listeners', () => {

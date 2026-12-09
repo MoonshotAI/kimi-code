@@ -1,6 +1,5 @@
-import { computed, onScopeDispose, ref, watch, type Ref } from 'vue';
-import { loadSessionInfoPanelEnabled, saveSessionInfoPanelEnabled } from '@moonshot-ai/app-core/lib';
-import { useContextSwitchFrame } from '@moonshot-ai/app-client/composables';
+import { computed, readonly, ref, watch, type Ref } from 'vue';
+import { loadSessionInfoBesidePanel, loadSessionInfoPanelEnabled, saveSessionInfoBesidePanel, saveSessionInfoPanelEnabled } from '@moonshot-ai/app-core/lib';
 
 export const SESSION_INFO_SIDEBAR_WIDTH = 280;
 export const SESSION_INFO_MIN_CONVERSATION_WIDTH = 680;
@@ -20,92 +19,69 @@ export function sessionInfoPanelVisible(input: {
   return input.enabled && input.eligible && input.activeSessionId !== undefined;
 }
 
-function trailingSpace(element: HTMLElement): number {
-  const parent = element.parentElement;
-  if (!parent) return 0;
-  const rect = element.getBoundingClientRect();
-  if (rect.width === 0) return 0;
-  return Math.max(0, parent.getBoundingClientRect().right - rect.right);
-}
-
 export function useSessionInfoLayout(input: {
-  host: Ref<HTMLElement | null>;
-  activeSessionId: Ref<string | undefined>;
-  rightPanelOpen: Ref<boolean>;
-  eligible: Ref<boolean>;
+  conversationWidth: Readonly<Ref<number>>;
+  activeSessionId: Readonly<Ref<string | undefined>>;
+  rightPanelOpen: Readonly<Ref<boolean>>;
+  eligible: Readonly<Ref<boolean>>;
 }) {
   const enabled = ref(loadSessionInfoPanelEnabled());
-  const rightPanelCollapsed = ref(false);
-  const floatingExpanded = ref(false);
-  const switching = useContextSwitchFrame(input.activeSessionId);
-  const hostWidth = ref(0);
-  const unobstructedWidth = ref(0);
-  let observer: ResizeObserver | null = null;
+  const besidePanel = ref(loadSessionInfoBesidePanel());
+  const floatingOpen = ref(false);
+  const mode = computed<SessionInfoMode>(() => sessionInfoModeForWidth(input.conversationWidth.value));
 
-  function measure(element: HTMLElement, width: number): void {
-    hostWidth.value = width;
-    unobstructedWidth.value = width + trailingSpace(element);
-  }
-
-  watch(input.host, (element) => {
-    observer?.disconnect();
-    observer = null;
-    hostWidth.value = 0;
-    unobstructedWidth.value = 0;
-    if (!element) return;
-    measure(element, element.clientWidth);
-    if (typeof ResizeObserver === 'function') {
-      observer = new ResizeObserver((entries) => {
-        measure(element, entries[0]?.contentRect.width ?? element.clientWidth);
-      });
-      observer.observe(element);
-    }
-  }, { immediate: true, flush: 'post' });
-
-  watch(input.rightPanelOpen, (open) => {
-    rightPanelCollapsed.value = open;
-  }, { immediate: true, flush: 'sync' });
-
-  onScopeDispose(() => {
-    observer?.disconnect();
-    observer = null;
-  });
-
-  const mode = computed<SessionInfoMode>(() => sessionInfoModeForWidth(
-    input.rightPanelOpen.value ? hostWidth.value : unobstructedWidth.value,
-  ));
-  watch(mode, () => {
-    floatingExpanded.value = false;
+  watch([mode, input.rightPanelOpen], () => {
+    floatingOpen.value = false;
   }, { flush: 'sync' });
 
   const visible = computed(() => sessionInfoPanelVisible({
-    enabled: mode.value === 'sidebar' ? enabled.value : floatingExpanded.value,
+    enabled: mode.value === 'floating'
+      ? floatingOpen.value
+      : enabled.value && (!input.rightPanelOpen.value || besidePanel.value),
     eligible: input.eligible.value,
     activeSessionId: input.activeSessionId.value,
-  }) && !rightPanelCollapsed.value);
+  }));
 
-  function toggle(): void {
-    if (!input.rightPanelOpen.value && mode.value === 'sidebar') {
-      enabled.value = !enabled.value;
-      saveSessionInfoPanelEnabled(enabled.value);
-      return;
-    }
-    if (input.rightPanelOpen.value) {
-      if (!enabled.value) {
-        enabled.value = true;
-        saveSessionInfoPanelEnabled(true);
-      }
-      if (mode.value === 'floating') {
-        const expand = rightPanelCollapsed.value || !floatingExpanded.value;
-        rightPanelCollapsed.value = !expand;
-        floatingExpanded.value = expand;
-      } else {
-        rightPanelCollapsed.value = !rightPanelCollapsed.value;
-      }
-      return;
-    }
-    floatingExpanded.value = !floatingExpanded.value;
+  function setEnabled(value: boolean): void {
+    enabled.value = value;
+    saveSessionInfoPanelEnabled(value);
   }
 
-  return { enabled, hostWidth, mode, visible, switching, toggle };
+  function toggle(): void {
+    if (mode.value === 'floating') {
+      floatingOpen.value = !floatingOpen.value;
+      if (floatingOpen.value && input.rightPanelOpen.value && !enabled.value) setEnabled(true);
+      return;
+    }
+    if (!input.rightPanelOpen.value) {
+      setEnabled(!enabled.value);
+      return;
+    }
+    const show = !(enabled.value && besidePanel.value);
+    besidePanel.value = show;
+    saveSessionInfoBesidePanel(show);
+    if (show && !enabled.value) setEnabled(true);
+  }
+
+  return { enabled, mode, visible, toggle };
+}
+
+export function useSessionInfoMotion(input: {
+  shown: Readonly<Ref<boolean>>;
+  mode: Readonly<Ref<SessionInfoMode>>;
+  activeSessionId: Readonly<Ref<string | undefined>>;
+  eligible: Readonly<Ref<boolean>>;
+  rightPanelOpen: Readonly<Ref<boolean>>;
+  layoutMoving: Readonly<Ref<boolean>>;
+}): Readonly<Ref<boolean>> {
+  const animated = ref(false);
+  watch(
+    () => [input.shown.value, input.mode.value, input.activeSessionId.value, input.eligible.value, input.rightPanelOpen.value] as const,
+    ([shown, mode, sessionId, eligible, panelOpen], [wasShown, wasMode, wasSessionId, wasEligible, wasPanelOpen]) => {
+      const sameContext = sessionId === wasSessionId && eligible === wasEligible;
+      const followsLayout = mode !== wasMode || panelOpen !== wasPanelOpen;
+      animated.value = (shown !== wasShown || mode !== wasMode) && sameContext && (!followsLayout || input.layoutMoving.value);
+    },
+  );
+  return readonly(animated);
 }

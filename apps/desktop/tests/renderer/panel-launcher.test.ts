@@ -16,7 +16,7 @@ afterEach(() => {
 });
 
 const t = (key: string) => key;
-const allOpen = { diff: true, browser: true, term: true, btw: true, files: true };
+const allOpen = { diff: true, browser: true, term: true, btw: true, files: true, dashboard: true };
 
 describe('panelLauncherShortcutKeys', () => {
   it('renders the resolved macOS glyphs for each launcher entry', () => {
@@ -48,24 +48,27 @@ describe('panelLauncherShortcutKeys', () => {
 });
 
 describe('panelLauncherItems', () => {
-  it('orders entries as diff, browser, term, files, btw and applies availability', () => {
+  it('orders dashboard with the other launcher entries and applies availability', () => {
     vi.stubGlobal('kimiDesktop', {});
     const items = panelLauncherItems({ ...allOpen, term: false }, t);
-    expect(items.map((item) => item.type)).toEqual(['diff', 'browser', 'term', 'files', 'btw']);
-    expect(items.map((item) => item.disabled)).toEqual([false, false, true, false, false]);
+    expect(items.map((item) => item.type)).toEqual(['diff', 'browser', 'term', 'files', 'dashboard', 'btw']);
+    expect(items.map((item) => item.disabled)).toEqual([false, false, true, false, false, false]);
     expect(items.map((item) => item.label)).toEqual([
       'panel.tabs.diff',
       'panel.tabs.browser',
       'panel.tabs.term',
       'panel.tabs.files',
+      'panel.tabs.dashboard',
       'sideChat.title',
     ]);
   });
 
-  it('carries a shortcut hint for every entry', () => {
+  it('carries configured shortcut hints without inventing one for the dashboard', () => {
     stubPlatform('MacIntel');
     vi.stubGlobal('kimiDesktop', {});
-    for (const item of panelLauncherItems(allOpen, t)) {
+    const items = panelLauncherItems(allOpen, t);
+    expect(items.find(item => item.type === 'dashboard')?.keys).toEqual([]);
+    for (const item of items.filter(item => item.type !== 'dashboard')) {
       expect(item.keys.length, item.type).toBeGreaterThan(0);
     }
   });
@@ -73,17 +76,17 @@ describe('panelLauncherItems', () => {
   it('hides native entries and shortcut hints without the desktop bridge', () => {
     stubPlatform('MacIntel');
     const items = panelLauncherItems(allOpen, t);
-    expect(items.map((item) => item.type)).toEqual(['diff', 'files', 'btw']);
-    expect(items.map((item) => item.disabled)).toEqual([false, false, false]);
+    expect(items.map((item) => item.type)).toEqual(['diff', 'files', 'dashboard', 'btw']);
+    expect(items.map((item) => item.disabled)).toEqual([false, false, false, false]);
     for (const item of items) {
       expect(item.keys, item.type).toEqual([]);
     }
   });
 
   it('keeps availability flags on the remaining entries without the desktop bridge', () => {
-    const items = panelLauncherItems({ ...allOpen, diff: false }, t);
-    expect(items.map((item) => item.type)).toEqual(['diff', 'files', 'btw']);
-    expect(items.map((item) => item.disabled)).toEqual([true, false, false]);
+    const items = panelLauncherItems({ ...allOpen, diff: false, dashboard: false }, t);
+    expect(items.map((item) => item.type)).toEqual(['diff', 'files', 'dashboard', 'btw']);
+    expect(items.map((item) => item.disabled)).toEqual([true, false, true, false]);
   });
 
   it('lists the inspector last only while debug mode is on', () => {

@@ -424,12 +424,12 @@ describe('session conversion', () => {
     const bytes = await readFile(reference.path!);
     expect(bytes).toEqual(Buffer.from(png, 'base64'));
     expect(createHash('sha256').update(bytes).digest('hex')).toBe(reference.sha256);
-    expect(body(result.messages)).toContain(reference.path!);
+    expect(body(result.messages)).toContain(JSON.stringify(reference.path!));
     expect(body(result.messages)).toContain(result.imageReferenceIndexPath!);
     expect(body(result.messages)).not.toContain(png);
     await rm(paths.sourcePath);
     expect(await readFile(reference.path!)).toEqual(bytes);
-    expect(await readFile(result.historyPath, 'utf8')).toContain(reference.path!);
+    expect(await readFile(result.historyPath, 'utf8')).toContain(JSON.stringify(reference.path!));
   });
 
   it('uses source metadata only in the archive without consuming the history budget', async () => {

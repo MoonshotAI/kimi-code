@@ -1,4 +1,4 @@
-import { panelRegistry, type PanelTabType } from './panelRegistry';
+import { panelRegistry, parseDashboardTabPayload, type PanelTabType } from './panelRegistry';
 
 export interface StoredPanelTab {
   type: PanelTabType;
@@ -127,6 +127,11 @@ function payloadOf(type: PanelTabType, value: unknown): Record<string, unknown> 
   switch (type) {
     case 'diff': return {};
     case 'files': return {};
+    case 'dashboard': {
+      if (Object.keys(value).length === 0) return {};
+      const payload = parseDashboardTabPayload(value);
+      return payload ? { ...payload } : null;
+    }
     case 'inspector': return {};
     case 'context': return {};
     case 'browser': return string('browserId') && /^[A-Za-z0-9:_-]{1,128}$/.test(value['browserId'] as string) ? { browserId: value['browserId'], ...(string('title') ? { title: (value['title'] as string).slice(0, 512) } : {}), ...(string('customTitle') ? { customTitle: (value['customTitle'] as string).slice(0, 512) } : {}) } : null;
@@ -165,8 +170,9 @@ export function readPanelSnapshot(storage: PanelStorage | undefined, key: string
     for (const [index, item] of data['tabs'].entries()) {
       if (!object(item) || typeof item['type'] !== 'string' || !Object.hasOwn(panelRegistry, item['type'])) continue;
       const type = item['type'] as PanelTabType;
-      const payload = payloadOf(type, item['payload']);
+      let payload = payloadOf(type, item['payload']);
       if (payload === null) continue;
+      if (type === 'dashboard' && payload['workspaceId'] !== undefined && payload['workspaceId'] !== data['workspaceId']) payload = {};
       if (index === data['activeIndex']) activeIndex = tabs.length;
       tabs.push({ type, payload });
     }

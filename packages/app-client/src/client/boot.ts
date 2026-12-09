@@ -2,7 +2,7 @@ import { getClientApi } from './api';
 import { ref } from 'vue';
 import type { ReadRequestOptions } from '@moonshot-ai/app-core/api';
 import type { BootStage } from '@moonshot-ai/app-core/lib';
-import { isSessionAdminLocation, logError, logInfo, logWarn, readSessionIdFromLocation } from '@moonshot-ai/app-core/lib';
+import { isSessionAdminLocation, logError, logInfo, logWarn, readDashboardTargetFromLocation, readSessionIdFromLocation } from '@moonshot-ai/app-core/lib';
 import { traceKeyEvent } from '../lib/trace';
 import { authStore, type AuthCheckResult } from '../stores/auth';
 import { agentRunsSsoStore } from '../stores/agentrunsSso';
@@ -19,7 +19,7 @@ import { useWorkspaceLoader } from '../composables/useWorkspaceLoader';
 import type { UseModelProviderState } from './useModelProviderState';
 import type { ExtendedState } from './types';
 import type { UseSessionSelection } from './sessionSelection';
-import { routeLocation } from './sessionRoute';
+import { routeLocation, showDashboard } from './sessionRoute';
 import { resetObservationScopes } from './observationScope';
 import { followUiPreferences, loadPinnedSessions, UI_PREFERENCE_KEYS } from '@moonshot-ai/app-core/lib';
 
@@ -93,10 +93,9 @@ async function traceBootStep<T>(
 export interface WorkspaceBootDeps {
   connectEventsIfNeeded?: () => void;
   modelProvider: UseModelProviderState;
-  bindSessionRoute: () => void;
-  writeSessionUrl: (sessionId: string | undefined, mode: 'push' | 'replace') => void;
+  bindSessionRoute: () => Promise<void>;
+  leaveToDraft: () => void;
   unpinSessions: (ids: string[]) => void;
-  setActiveSessionId: (id: string | undefined) => void;
   sessionSelection: UseSessionSelection;
   resumeObservationReads?: () => void;
 }
@@ -190,13 +189,17 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
       void deps.modelProvider.loadProviders();
       void modelSwitchConfirmStore().refresh({ signal: run.signal });
       void effortSwitchStore().refresh({ signal: run.signal });
-      void agentRunsSsoStore().refreshStatus();
       await Promise.all([
         trace('server', 'health', () => api.getHealth()).catch(() => null),
         trace('server', 'server-meta', (reportError) => configStore().refreshServerMeta(reportError)),
         trace('server', 'models', (reportError) => deps.modelProvider.loadModels(reportError)),
       ]);
       options.signal.throwIfAborted();
+      if (configStore().experimentalFlags['agentruns_sso'] === true) {
+        void agentRunsSsoStore().refreshStatus();
+      } else {
+        agentRunsSsoStore().reset();
+      }
 
       if (!firstLoad) await trace('auth', 'check', (reportError) => authStore().checkAuth(reportError));
       options.signal.throwIfAborted();
@@ -238,8 +241,7 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
         const outcome = await trace(bootStage.value, 'fetch', () => deps.sessionSelection.fetchSessionIntoList(missingActiveId, options));
         options.signal.throwIfAborted();
         if (outcome === 'not-found' && sessionsStore().activeSessionId === missingActiveId) {
-          deps.setActiveSessionId(undefined);
-          deps.writeSessionUrl(undefined, 'replace');
+          deps.leaveToDraft();
         }
       }
       const statusActiveId = sessionsStore().activeSessionId;
@@ -249,15 +251,18 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
       }
 
       bootStage.value = 'session';
+      const dashboard = typeof window === 'undefined' ? undefined : readDashboardTargetFromLocation(routeLocation());
+      if (dashboard !== undefined) showDashboard(rawState, dashboard);
+      const permitsSessionSelection = () => rawState.mainView !== 'dashboard';
       const mostRecent = sessionsStore().sessions[0];
       const persisted = workspacesStore().storedActiveWorkspaceId;
       const persistedStillExists =
         persisted !== null && workspacesStore().mergedWorkspaces.some((w) => w.id === persisted);
-      if (!persistedStillExists && mostRecent) {
+      if (permitsSessionSelection() && !persistedStillExists && mostRecent) {
         workspacesStore().selectWorkspace(workspacesStore().workspaceIdForSession(mostRecent));
       }
 
-      deps.bindSessionRoute();
+      await deps.bindSessionRoute();
       const sessionAdminDeepLink =
         typeof window !== 'undefined' && isSessionAdminLocation(routeLocation());
       if (sessionAdminDeepLink) rawState.mainView = 'sessionAdmin';
@@ -272,7 +277,7 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
         allowMostRecent = outcome === 'not-found';
         if (outcome === 'ok' && !sessionsStore().activeSessionId) {
           await hydrateTarget(urlSessionId);
-          if (!sessionsStore().activeSessionId && !sessionListStore().hasDeletedTombstone(urlSessionId)) {
+          if (permitsSessionSelection() && !sessionsStore().activeSessionId && !sessionListStore().hasDeletedTombstone(urlSessionId)) {
             await trace('session', 'select', () => deps.sessionSelection.selectSession(urlSessionId, { urlMode: 'replace', skipTrack: true }));
             options.signal.throwIfAborted();
           }
@@ -280,9 +285,9 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
       }
 
       const nextSession = sessionsStore().sessions[0];
-      if (firstLoad && !sessionsStore().activeSessionId && allowMostRecent && nextSession !== undefined) {
+      if (firstLoad && permitsSessionSelection() && !sessionsStore().activeSessionId && allowMostRecent && nextSession !== undefined) {
         await hydrateTarget(nextSession.id);
-        if (!sessionsStore().activeSessionId && !sessionListStore().hasDeletedTombstone(nextSession.id)) {
+        if (permitsSessionSelection() && !sessionsStore().activeSessionId && !sessionListStore().hasDeletedTombstone(nextSession.id)) {
           await trace('session', 'select', () => deps.sessionSelection.selectSession(nextSession.id, {
             urlMode: sessionAdminDeepLink ? 'none' : 'replace',
             skipTrack: true,

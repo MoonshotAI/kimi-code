@@ -10,7 +10,10 @@ vi.mock('@moonshot-ai/app-markdown', () => ({
   Markdown: { template: '<div />' },
 }));
 
-vi.mock('@moonshot-ai/app-client/stores', () => ({ useWarningsStore: () => ({ pushWarning: () => {} }) }));
+vi.mock('@moonshot-ai/app-client/stores', () => ({
+  useWarningsStore: () => ({ pushWarning: () => {} }),
+  workspacesStore: () => ({ isLocalWorkspace: true }),
+}));
 
 let app: App | null = null;
 let host: HTMLDivElement;

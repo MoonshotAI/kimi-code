@@ -1,4 +1,6 @@
 import { appendFileSync } from 'node:fs';
+import { realpath, writeFile } from 'node:fs/promises';
+import { isAbsolute, join, parse, relative, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -11,11 +13,20 @@ export type FakeMcpText =
   | { readonly cwd: true }
   | { readonly clientName: true };
 
+export interface FakeMcpOutputFile {
+  readonly pathArgument: readonly string[];
+  readonly allowedRoot: string;
+  readonly content: string;
+  readonly encoding?: 'utf8' | 'base64';
+  readonly suffix?: string;
+}
+
 export interface FakeMcpReply {
   readonly text?: FakeMcpText;
   readonly structuredContent?: Readonly<Record<string, unknown>>;
   readonly meta?: Readonly<Record<string, unknown>>;
   readonly isError?: boolean;
+  readonly files?: readonly FakeMcpOutputFile[];
 }
 
 export interface FakeMcpTool {
@@ -69,20 +80,49 @@ export function serveFakeMcpCatalog<Tool extends FakeMcpTool>(mcp: McpServer, se
     const tool = served.tools().find((candidate) => candidate.name === name);
     if (tool === undefined) return { isError: true, content: [{ type: 'text' as const, text: `The fake MCP server ${served.name} has no tool ${name}` }] };
     if (tool.delayMs !== undefined) await sleep(tool.delayMs);
-    const result = resultOf(tool, args, mcp);
+    const reply: FakeMcpReply = typeof tool.reply === 'object' ? tool.reply : { text: tool.reply ?? `${tool.name} done` };
+    try {
+      for (const file of reply.files ?? []) await writeOutputFile(file, args);
+    } catch (error) {
+      return { isError: true, content: [{ type: 'text' as const, text: `Fake MCP file output failed: ${String(error)}` }] };
+    }
+    const result = resultOf(reply, args, mcp);
     served.afterReply?.(tool);
     return result;
   });
 }
 
-function resultOf(tool: FakeMcpTool, args: Readonly<Record<string, unknown>>, mcp: McpServer): CallToolResult {
-  const reply: FakeMcpReply = typeof tool.reply === 'object' ? tool.reply : { text: tool.reply ?? `${tool.name} done` };
+function resultOf(reply: FakeMcpReply, args: Readonly<Record<string, unknown>>, mcp: McpServer): CallToolResult {
   return {
     ...(reply.text === undefined ? {} : { content: [{ type: 'text', text: textOf(reply.text, args, mcp) }] }),
     ...(reply.structuredContent === undefined ? {} : { structuredContent: { ...reply.structuredContent } }),
     ...(reply.meta === undefined ? {} : { _meta: { ...reply.meta } }),
     ...(reply.isError === true ? { isError: true } : {}),
   } as CallToolResult;
+}
+
+async function writeOutputFile(file: FakeMcpOutputFile, args: Readonly<Record<string, unknown>>): Promise<void> {
+  let destination: unknown = args;
+  for (const key of file.pathArgument) {
+    if (typeof destination !== 'object' || destination === null || !Object.hasOwn(destination, key)) {
+      throw new Error(`Missing path argument ${file.pathArgument.join('.')}`);
+    }
+    destination = (destination as Record<string, unknown>)[key];
+  }
+  if (typeof destination !== 'string' || !isAbsolute(destination) || !isAbsolute(file.allowedRoot)) {
+    throw new Error('The destination and allowed root must be absolute paths');
+  }
+  const { dir, name, ext, base } = parse(destination);
+  const suffix = file.suffix ?? '';
+  if (base === '' || base === '.' || base === '..' || (sep === '\\' && base.includes(':')) || /[/\\:]/.test(suffix) || suffix.includes('\0')) {
+    throw new Error('Invalid destination filename or suffix');
+  }
+  const [root, parent] = await Promise.all([realpath(file.allowedRoot), realpath(dir)]);
+  const fromRoot = relative(root, parent);
+  if (fromRoot === '..' || fromRoot.startsWith(`..${sep}`) || isAbsolute(fromRoot)) {
+    throw new Error('Destination parent is outside the allowed root');
+  }
+  await writeFile(join(parent, `${name}${suffix}${ext}`), file.content, { encoding: file.encoding ?? 'utf8', flag: 'wx' });
 }
 
 function textOf(text: FakeMcpText, args: Readonly<Record<string, unknown>>, mcp: McpServer): string {

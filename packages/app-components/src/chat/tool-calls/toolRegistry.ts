@@ -6,6 +6,8 @@ import AskUserTool from './AskUserTool.vue';
 import BashTool from './BashTool.vue';
 import EditTool from './EditTool.vue';
 import McpAuthorizationTool from './McpAuthorizationTool.vue';
+import { parseMarketCardArtifact } from '@moonshot-ai/app-core/client';
+import MarketCardTool from './MarketCardTool.vue';
 import GenericTool from './GenericTool.vue';
 import BrowserTool from './BrowserTool.vue';
 import { isBrowserTool } from './browserToolPresentation';
@@ -28,6 +30,7 @@ import SelectToolsTool from './SelectToolsTool.vue';
 type ToolRenderer = Component;
 
 export function resolveToolRenderer(tool: ToolCall, options?: { notifyUserEnabled?: boolean }): ToolRenderer {
+  if (tool.status === 'ok' && parseMarketCardArtifact(tool.name, tool.output ?? [])) return MarketCardTool as ToolRenderer;
   if (tool.mcpAuth) return McpAuthorizationTool as ToolRenderer;
   if (isBrowserTool(tool)) return BrowserTool;
   if (tool.media && tool.status === 'ok') return MediaTool;

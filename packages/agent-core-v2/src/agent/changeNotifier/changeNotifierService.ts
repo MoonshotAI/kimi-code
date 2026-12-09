@@ -116,8 +116,7 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
     super();
     this.states.contributeState(changeNotifierSnapshotKey);
     this._register(
-      this.dispatcher.hooks.onDidRestore.register('changeNotifier', async (_ctx, next) => {
-        await next();
+      this.dispatcher.afterRestore('changeNotifier', () => {
         this.armRestoredChangesCheck();
       }),
     );

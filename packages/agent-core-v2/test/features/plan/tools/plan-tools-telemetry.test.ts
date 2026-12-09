@@ -10,8 +10,8 @@ import { executeLegacyTool } from '../../../agent/toolExecutor/execute';
 import { executeTool } from '../../../tools/fixtures/execute-tool';
 import { createFakeHostFs } from '../../../tools/fixtures/fake-exec';
 import {
-  createTestAgent,
   execEnvServices,
+  openTestAgent,
   permissionModeServices,
   telemetryServices,
   type TestAgentContext,
@@ -53,9 +53,9 @@ describe('AgentPlanService without an EnterPlanMode tool', () => {
       let toolExecutor: IAgentToolExecutorService;
       const records: TelemetryRecord[] = [];
 
-      beforeEach(() => {
+      beforeEach(async () => {
         records.splice(0);
-        ctx = createTestAgent(
+        ctx = await openTestAgent(
           execEnvServices({
             hostFs: createFakeHostFs({
               mkdir: vi.fn().mockResolvedValue(undefined),

@@ -10,7 +10,7 @@ import { mcpResultToExecutableOutput } from '@moonshot-ai/agent-core-v2/agent/mc
 import { renderToolResultForModel } from '@moonshot-ai/agent-core-v2/agent/contextMemory/toolResultRender';
 import { IReadTool, ReadInputSchema, type ReadInput } from '@moonshot-ai/agent-core-v2/agent/tools/os/read/read';
 
-import { bashPathOf, createGitWorktree, deferred, FAKE_MCP_SERVER, fakeMcpServer, slashPathOf } from '@moonshot-ai/testkit/fixtures';
+import { bashPathOf, createGitWorktree, deferred, FAKE_MCP_SERVER, fakeMcpServer, removeDirectory, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import type { KapFrame, KapHarness, KapItem } from '@moonshot-ai/testkit/kap';
 import { startKimiServices } from '@moonshot-ai/testkit/services';
 import {
@@ -69,6 +69,7 @@ import {
   IProjectInstanceManager,
   IProjectService,
   MAIN_AGENT_ID,
+  SESSION_INDEX_STORE_FILE,
   closeSessionById,
   getLiveSessionById,
   resumeSessionById,
@@ -190,7 +191,7 @@ describe('server-v2 /api/v1/sessions', () => {
     }
     if (home !== undefined) {
       await new Promise((resolve) => setTimeout(resolve, 25));
-      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 } as never);
+      await removeDirectory(home);
       home = undefined;
     }
   });
@@ -202,7 +203,7 @@ describe('server-v2 /api/v1/sessions', () => {
     }
     if (home !== undefined) {
       await new Promise((resolve) => setTimeout(resolve, 25));
-      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 } as never);
+      await removeDirectory(home);
     }
     home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-sessions-'));
     await seed?.(home);
@@ -629,7 +630,7 @@ describe('server-v2 /api/v1/sessions', () => {
     expect(created.body.code).toBe(40409);
 
     const sessions = await getJson<PageWire>('/api/v1/sessions');
-    expect(sessions.body.data.items.some((s) => s.cwd === missing)).toBe(false);
+    expect(sessions.body.data.items.some((s) => s.cwd === slashPathOf(missing))).toBe(false);
   });
 
   it('rejects create when metadata.cwd is not a directory (40409)', async () => {
@@ -2277,6 +2278,7 @@ describe('server-v2 /api/v1/sessions', () => {
 
     afterEach(async () => {
       for (const id of opened) await closeSessionById((server as RunningServer).core.accessor, id);
+      await Promise.all(spawned.map((child) => child.wait()));
       await rm(root, { recursive: true, force: true });
     });
 
@@ -2341,6 +2343,8 @@ describe('server-v2 /api/v1/sessions', () => {
         expect(inMain[0]!.statuses()).toEqual({ home: 'connected' });
         expect(spawned[1]!.exitCode).toBeNull();
       } finally {
+        for (const id of opened) await closeSessionById((server as RunningServer).core.accessor, id);
+        await Promise.all(spawned.map((child) => child.wait()));
         await rm(lab, { recursive: true, force: true });
       }
     }, 30_000);
@@ -4329,7 +4333,7 @@ describe('server-v2 /api/v1/sessions status context window', () => {
     }
     if (home !== undefined) {
       await new Promise((resolve) => setTimeout(resolve, 25));
-      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 } as never);
+      await removeDirectory(home);
       home = undefined;
     }
   });
@@ -4378,19 +4382,49 @@ describe('server-v2 /api/v1/sessions status context window', () => {
     expect(() => readContextState(agent)).toThrow('provider settings are invalid');
   });
 
-  it('keeps rejecting a removed model alias for a subagent', async () => {
+  it.each([
+    {
+      name: 'a subagent whose model alias was removed',
+      agentId: 'agent-removed-model',
+      message: 'Model "legacy-provider/retired-model" is not configured in config.toml.',
+      details: { model: 'legacy-provider/retired-model' },
+    },
+    {
+      name: 'a side chat whose provider was removed',
+      agentId: 'btw-removed-model',
+      message: 'Provider "legacy-provider" referenced by model "legacy-provider/retired-model" is not configured.',
+      details: { model: 'legacy-provider/retired-model', provider: 'legacy-provider' },
+    },
+  ])('falls back to the default model context window for $name', async ({ agentId, message, details }) => {
     const cwd = home as string;
     const created = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd } });
     const session = getLiveSessionById((server as RunningServer).core.accessor, created.body.data.id)!;
     const lifecycle = session.accessor.get(IAgentLifecycleService);
-    const child = await lifecycle.create({ agentId: 'agent-removed-model' });
+    const child = await lifecycle.create({ agentId });
     const handle = lifecycle.handleOf(child.agentId)!;
     const loop = handle.accessor.get(IAgentLoopService);
-    vi.spyOn(loop, 'getModel').mockReturnValue('removed');
+    vi.spyOn(loop, 'getModel').mockReturnValue('legacy-provider/retired-model');
     vi.spyOn(loop, 'resolveModelContext').mockImplementation(() => {
-      throw new Error2(ErrorCodes.CONFIG_INVALID, 'Model "removed" is not configured in config.toml.', { details: { model: 'removed' } });
+      throw new Error2(ErrorCodes.CONFIG_INVALID, message, { details });
     });
-    expect(() => readContextState(handle)).toThrow('Model "removed" is not configured in config.toml.');
+    expect(readContextState(handle)).toEqual({ context_tokens: 0, max_context_tokens: 131072 });
+  });
+
+  it('keeps rejecting model configuration errors other than a removed model or provider for a subagent', async () => {
+    const cwd = home as string;
+    const created = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd } });
+    const session = getLiveSessionById((server as RunningServer).core.accessor, created.body.data.id)!;
+    const lifecycle = session.accessor.get(IAgentLifecycleService);
+    const child = await lifecycle.create({ agentId: 'agent-invalid-model' });
+    const handle = lifecycle.handleOf(child.agentId)!;
+    const loop = handle.accessor.get(IAgentLoopService);
+    vi.spyOn(loop, 'getModel').mockReturnValue('legacy-provider/retired-model');
+    vi.spyOn(loop, 'resolveModelContext').mockImplementation(() => {
+      throw new Error2(ErrorCodes.CONFIG_INVALID, 'provider settings are invalid', {
+        details: { model: 'legacy-provider/retired-model' },
+      });
+    });
+    expect(() => readContextState(handle)).toThrow('provider settings are invalid');
   });
 });
 
@@ -4442,7 +4476,7 @@ describe('server-v2 /api/v1/sessions (node:sqlite read model)', () => {
     }
     if (home !== undefined) {
       await new Promise((resolve) => setTimeout(resolve, 25));
-      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 } as never);
+      await removeDirectory(home);
       home = undefined;
     }
   });
@@ -4554,8 +4588,8 @@ describe('server-v2 /api/v1/sessions (node:sqlite read model)', () => {
   it('serves session routes from the authoritative store when the read model cannot open', async () => {
     await (server as RunningServer).close();
     server = undefined;
-    await rm(join(home as string, 'cache', 'session-index-v1.sqlite'), { recursive: true, force: true });
-    await mkdir(join(home as string, 'cache', 'session-index-v1.sqlite'), { recursive: true });
+    await rm(join(home as string, 'database', SESSION_INDEX_STORE_FILE), { recursive: true, force: true });
+    await mkdir(join(home as string, 'database', SESSION_INDEX_STORE_FILE), { recursive: true });
 
     server = await startServer({
       hostIdentity: TEST_HOST_IDENTITY,
@@ -4644,7 +4678,7 @@ describe('server-v2 /api/v1/sessions:btw', () => {
     await model.close();
     if (home !== undefined) {
       await new Promise((resolve) => setTimeout(resolve, 25));
-      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 } as never);
+      await removeDirectory(home);
       home = undefined;
     }
   });
@@ -4807,8 +4841,54 @@ describe('POST /api/v1/sessions/{id}:wait and live turns buffer flush', () => {
     await model.close();
     if (home !== undefined) {
       await new Promise((resolve) => setTimeout(resolve, 25));
-      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 } as never);
+      await removeDirectory(home);
       home = undefined;
+    }
+  });
+
+  it('keeps the model, thinking level and permission mode in a fork taken while the first turn runs', async () => {
+    const post = async <T>(path: string, payload: unknown): Promise<Envelope<T>> => {
+      const res = await fetch(`${base}${path}`, {
+        method: 'POST',
+        headers: authHeaders(server as RunningServer, { 'content-type': 'application/json' }),
+        body: JSON.stringify(payload),
+      } as never);
+      return (await res.json()) as Envelope<T>;
+    };
+    const created = await post<SessionWire>('/api/v1/sessions', {
+      metadata: { cwd: home },
+      agent_config: { permission_mode: 'yolo', thinking: 'high' },
+    });
+    const sid = created.data.id;
+    const main = await ensureMainAgent(getLiveSessionById((server as RunningServer).core.accessor, sid)!);
+    const loop = main.accessor.get(IAgentLoopService);
+    const settings = (state: ReturnType<typeof readAgentState>) => ({
+      model: state.model,
+      thinking: state.thinking,
+      permission_mode: state.permission_mode,
+      plan_mode: state.plan_mode,
+    });
+    const source = settings(readAgentState(main, false));
+    expect(source).toEqual({ model: 'fake', thinking: 'high', permission_mode: 'yolo', plan_mode: false });
+
+    model.script(held('fork-first-turn-gate', say('first answer')));
+    try {
+      await post(`/api/v1/sessions/${sid}/prompts`, {
+        prompt_id: 'p-fork-first-turn',
+        content: [{ type: 'text', text: 'first question' }],
+      });
+      await vi.waitFor(() => {
+        expect(loop.snapshot().activeTurnId).toBe(0);
+      });
+
+      const forked = await post<SessionWire>(`/api/v1/sessions/${sid}:fork`, {});
+      expect(forked.code).toBe(0);
+      const resumed = await resumeSessionById((server as RunningServer).core.accessor, forked.data.id);
+      const forkMain = resumed!.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
+      expect(settings(readAgentState(forkMain, false))).toEqual(source);
+    } finally {
+      model.hold('fork-first-turn-gate').release();
+      await loop.settled();
     }
   });
 

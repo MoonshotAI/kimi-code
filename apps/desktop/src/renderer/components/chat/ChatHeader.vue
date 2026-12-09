@@ -24,10 +24,8 @@ const sessionViews = sessionViewsStore();
 
 const props = withDefaults(defineProps<{
   sessionInfoEnabled?: boolean;
-  sessionInfoDisabled?: boolean;
 }>(), {
   sessionInfoEnabled: true,
-  sessionInfoDisabled: false,
 });
 
 const emit = defineEmits<{
@@ -43,10 +41,9 @@ const panelRoot = computed(() => workspacesStore().activePanelRoot);
 const sessionTitle = computed(() => sessionViews.activeSessionTitle);
 const archived = client.activeSessionArchived;
 const pinned = computed(() => sessionViews.activeSessionPinned);
-const sessionInfoTooltip = computed(() => {
-  if (props.sessionInfoDisabled) return t('header.sessionInfoWideTable');
-  return props.sessionInfoEnabled ? t('header.hideSessionInfo') : t('header.showSessionInfo');
-});
+const sessionInfoTooltip = computed(() =>
+  props.sessionInfoEnabled ? t('header.hideSessionInfo') : t('header.showSessionInfo'),
+);
 
 const menuOpen = ref(false);
 const kebabRef = ref<InstanceType<typeof IconButton> | null>(null);
@@ -423,7 +420,6 @@ const isDev = import.meta.env.DEV;
       :label="sessionInfoTooltip"
       :tooltip="sessionInfoTooltip"
       :aria-pressed="sessionInfoEnabled"
-      :disabled="sessionInfoDisabled"
       @click="emit('toggleSessionInfo')"
     >
       <Icon name="session-info" size="sm" />
@@ -456,20 +452,17 @@ const isDev = import.meta.env.DEV;
 .chat-header.macos-desktop input {
   -webkit-app-region: no-drag;
 }
-:global(.app:not(.mobile) .chat-header) {
-  transition: padding-left 0.28s cubic-bezier(0.4, 0, 0.2, 1);
-}
 :global(.app.sidebar-collapsed .chat-header) {
-  padding-left: 78px;
+  padding-left: var(--header-collapsed-clearance);
 }
 :global(.app.sidebar-collapsed.custom-titlebar .chat-header) {
   padding-left: var(--space-4);
 }
 :global(.app.sidebar-collapsed.macos-desktop .chat-header) {
-  padding-left: 146px;
+  padding-left: var(--header-collapsed-clearance-macos);
 }
 :global(.app.fullscreen.sidebar-collapsed.macos-desktop .chat-header) {
-  padding-left: 78px;
+  padding-left: var(--header-collapsed-clearance);
 }
 .ch-id { display: flex; align-items: center; gap: 6px; min-width: 0; flex: none; max-width: 46%; }
 .ch-ws { color: var(--color-text-muted); font-size: var(--text-base); font-weight: var(--weight-medium); flex: none; }

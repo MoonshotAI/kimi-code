@@ -191,7 +191,7 @@ interface Kept {
 }
 
 async function keptFrom(baseline: SentRequest, next: SentRequest): Promise<Kept> {
-  const judge = createFakeModel({ checkMessages: false, checkCalls: false, sideReply: JUDGE_REPLY });
+  const judge = createFakeModel({ checkMessages: false, checkCalls: false, checkRequests: false, sideReply: JUDGE_REPLY });
   judge.lane('main').unscripted({ reply: say(JUDGE_REPLY) });
   try {
     await replay(judge, baseline);

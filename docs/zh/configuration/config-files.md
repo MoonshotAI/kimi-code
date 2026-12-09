@@ -468,7 +468,7 @@ max_chars = 100000
 
 ## `database`
 
-`database` 控制会话索引背后的嵌入式存储引擎。会话索引默认开启，使用基于 Node.js 内置 `node:sqlite` 的单一 SQLite 后端（存储于 `cache/session-index-v1.sqlite`），旧版 minidb 存储已移除。索引不可用时，Kimi Code 会自动回退为直接读取会话文件。
+`database` 控制会话索引背后的嵌入式存储引擎。会话索引默认开启，使用基于 Node.js 内置 `node:sqlite` 的单一 SQLite 后端（存储于 `database/session-index-v4.sqlite`）。索引不可用时，Kimi Code 会自动回退为直接读取会话文件。
 
 | 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -529,6 +529,8 @@ context_inspector = true
 notify_user = true
 wait_for = true
 ```
+
+桌面端、Web 界面和 Remote Control 现已默认启用 [文档预览](../guides/web.md#预览文档)、文件标签页和最大化文件面板中的聊天功能。如果之前配置过，可删除 `[experimental.cli]` 或 `[experimental.desktop]` 下的 `document_preview`，并移除环境变量 `KIMI_CODE_EXPERIMENTAL_DOCUMENT_PREVIEW`。这些设置不再控制预览，设为 `false` 也不会关闭功能。
 
 ## `services`
 

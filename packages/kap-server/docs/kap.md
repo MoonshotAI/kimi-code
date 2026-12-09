@@ -61,6 +61,7 @@ Omitting `workspace_id` on `GET /api/v1/sessions` queries across all workspaces 
 - **Rename vague titles**: Inspect `GET .../agents/main/turns?page_size=5`, then update via `POST /api/v1/sessions/{session_id}/profile` (`{ "title": "..." }`, omitting `metadata` unless replacing custom keys) or `POST /api/v1/sessions/{session_id}/title/generate`.
 - **Batch archive / restore**: `POST /api/v1/sessions:archive` (or `:restore`) with `{ "ids": ["s1", "s2"] }` -- inspect `data.results` and `data.failed`.
 - **Client visibility**: Each server filters `GET /sessions`, `GET /workspaces`, `POST /search` (unless `container.session_id` is set), and global WebSocket `session` / `workspace` events by its host view: a Desktop server (including Desktop Remote Control) requires `"desktop"` in `visibility`, and a CLI Web / CLI Remote Control server requires `"cli"` (so terminal CLI sessions stay listed there, while new VS Code / ACP sessions do not). Sessions and workspaces created through Web or Remote Control carry `client_kind` `"cli/web"`, `"cli/rc"`, or `"desktop/rc"` and default to `visibility: ["desktop", "cli"]`. When proxying or fanning out to SSH hosts (`hosts=include`, `/hosts/{id}/proxy/*`), the calling server forwards its own host kind in `x-kimi-caller-client-kind` so remote hosts tag, filter, count, and prompt-widen for the upstream client. Direct access by ID (`GET /sessions/{id}`, turns, WebSocket `subscribe`) still works; submitting a main-agent prompt or steer from a Desktop host adds `"desktop"` to that session's and its workspace's `visibility` (a CLI Web / RC host does not add `"desktop"`). A `deleted` event for a session hidden from the current host is sent only to WebSocket connections subscribed to that session, and a `deleted` event for a hidden workspace is not broadcast globally.
+- **Import hidden sessions**: `GET /api/v1/sessions:importable?target=desktop` lists sessions hidden from `target` that have a prompt (`last_prompt`), archived ones included, grouped by working directory: `client_kinds` (repeatable, default every importable kind, currently `"cli"`), `q` over title / directory / id or an exact `session_id`, `limit` <= `100` (default `50`), and `cursor` from `next_cursor` (restart from the first page on `40922`); it returns `{ total, groups: [{ key, cwd?, workspace_id, total, items }], next_cursor? }`. `POST /api/v1/sessions:import` with `{ "ids": ["s1", "s2"], "target": "desktop" }` adds `target` to each session's and its workspace's `visibility` -- inspect `data.results` and `data.failed`.
 
 ### C. Multi-turn Agent-to-Agent discussion & interactive turn loop
 
@@ -165,10 +166,37 @@ curl -sf "${ORIGIN}/api/v1/sessions/${SID}/agents/main/turns?page_size=5" \
 | `POST /api/v1/sessions/{session_id}/profile` & `/title/generate` | `baseline` | Update `title`, `metadata`, or `agent_config`, or generate a session title |
 | `GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns` | `baseline` | Read turns (`before_ordinal?`, `page_size` <= 200; flushes live streaming items on read) |
 | `GET` / `POST /api/v1/sessions/{session_id}/prompts` | `baseline` | Read active/queued prompts or submit a prompt (`prompt_id`, `content`, `skills?`). The setting fields on a prompt are deprecated: change settings with `agent_config` on `POST /api/v1/sessions/{session_id}/profile`. `model`, `thinking`, `permission_mode`, and `swarm_mode` still update the session when the prompt is submitted; `plan_mode`, `goal_objective`, and `goal_control` are ignored |
-| `POST /api/v1/sessions/{session_id}/steer` & `/prompts:steer` & `/prompts/{prompt_id}:abort` | `baseline` | Steer mid-turn, promote queued prompts to steers, or abort a prompt |
+| `POST /api/v1/sessions/{session_id}/steer` & `/prompts:steer` & `/prompts/{prompt_id}:abort` | `baseline` | Steer mid-turn, promote queued prompts to steers, or abort a prompt. An abort of a `POST .../prompts` submission with that `prompt_id` that the server is still preparing answers `{ aborted: true }` at once; the server then retracts the prompt as it hands it to the agent, before any `UserPromptSubmit` hook or model request. It still answers `40402` while a `skills/{name}:activate` request with that `prompt_id` is being prepared, when the abort reaches the server before the submission, and when no prompt with that `prompt_id` is being submitted, queued, held, or running |
 | `GET /api/v1/sessions/{session_id}/interactions` | `interactions_list` | List pending `approval` and `question` interactions (`{ items }`) |
 | `POST /api/v1/sessions/{session_id}/interactions/{interaction_id}` | `baseline` | Answer a pending `approval` or `question` interaction |
 | `GET /api/v1/sessions/{session_id}/skills` & `POST .../skills/{name}:activate` | `baseline` | List or invoke session skills |
 | `GET /api/v1/sessions/{session_id}/file-history/changes` & `/content` | `baseline` | Inspect per-turn file diffs and snapshots |
 | `POST /api/v1/files` & `GET` / `DELETE /api/v1/files/{file_id}` | `file_upload` | Upload, download, or delete prompt attachments |
 | `POST /api/v1/shutdown` | `baseline` | Gracefully stop a loopback server |
+
+### Workspace market cards
+
+A host advertising `capabilities.market_cards` supports the following authenticated routes under
+`/api/v1/workspaces/{workspace_id}/market-cards`. Resolve the workspace on its owning host.
+Creating or refreshing a card requires effective workspace trust. Saved records and committed
+artifacts remain readable after execution trust or datasource access is revoked.
+
+| Method | Path relative to the collection | Result |
+| --- | --- | --- |
+| GET | collection | `{items: [card, …]}` |
+| POST | collection | `{run_id, card}` |
+| GET | `/{card_id}` | Card |
+| POST | `/{card_id}:refresh` | `{run_id, card}` |
+| GET | `/{card_id}/runs/{run_id}` | Run |
+| GET | `/{card_id}/runs/{run_id}/artifacts/{kind}` | Complete binary attachment |
+
+Create accepts `security_code`, `requested_date` (YYYY-MM-DD), `adjustment` (unadjusted,
+forward or backward), `idempotency_key` and optional `title`. Refresh accepts only
+`idempotency_key`. A conversation-created identity can report `source_session_id`.
+Run `query_parameters` retains the original source metadata keys and casing.
+Accepted runs continue after the HTTP request ends. Read `last_attempt` for progress and
+`last_success` for the most recent validated quote. An unreadable card reports
+`integrity_error`. Fixed artifact kinds are `raw`, `table` (CSV) and `response` (text).
+JSON routes return KAP envelopes. A binary download failure returns an HTTP error with a
+JSON error envelope. Missing workspace, missing market item, trust denial and conflicting
+admission use codes 40410, 40424, 40303 and 40944 respectively.

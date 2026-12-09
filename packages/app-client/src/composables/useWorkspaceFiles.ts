@@ -1,5 +1,5 @@
 import { watch } from 'vue';
-import { isDaemonApiError, type AppSession, type FsEntry, type KimiWebApi, type ReadRequestOptions } from '@moonshot-ai/app-core/api';
+import { isDaemonApiError, type AppSession, type FileDownloadOptions, type FileMediaSource, type FsEntry, type KimiWebApi, type ReadRequestOptions } from '@moonshot-ai/app-core/api';
 import { isAbsoluteLocalPath, logWarn, pathRelativeTo, workspaceRootKey } from '@moonshot-ai/app-core/lib';
 import { getClientApi, getDeviceApi } from '../client/api';
 import { filesStore, type FileTreeWorkspaceScope } from '../stores/files';
@@ -170,11 +170,12 @@ export function useWorkspaceFiles() {
     );
   }
 
-  async function readWorkspaceFileBlob(path: string, opts?: { prefixBytes?: number }): Promise<Blob | null> {
+  async function readWorkspaceFileBlob(path: string, opts?: FileDownloadOptions): Promise<Blob | null> {
     const sid = sessionsStore().activeSessionId;
     if (sid) {
       return getClientApi().downloadSessionFile(sid, path, {
         prefixBytes: opts?.prefixBytes,
+        ...opts,
         allowExternalSymlinks: true,
       });
     }
@@ -182,6 +183,23 @@ export function useWorkspaceFiles() {
     if (!workspace?.root) return null;
     const absolutePath = isAbsoluteLocalPath(path) ? path : `${workspace.root.replace(/[\\/]+$/, '')}/${path}`;
     return getDeviceApi(workspace.hostId).downloadHostFile(absolutePath, opts);
+  }
+
+  async function createWorkspaceFileMediaSource(path: string): Promise<FileMediaSource | null> {
+    const sid = sessionsStore().activeSessionId;
+    if (sid) return getClientApi().createSessionFileMediaSource(sid, path, { allowExternalSymlinks: true });
+    const workspace = workspacesStore().visibleWorkspace;
+    if (!workspace?.root) return null;
+    const absolutePath = isAbsoluteLocalPath(path) ? path : `${workspace.root.replace(/[\\/]+$/, '')}/${path}`;
+    return getDeviceApi(workspace.hostId).createHostFileMediaSource(absolutePath);
+  }
+
+  async function createHostFileMediaSource(path: string): Promise<FileMediaSource> {
+    return workspaceMachineApi(workspacesStore().activeWorkspaceId).createHostFileMediaSource(path);
+  }
+
+  async function readHostFileBlob(path: string, opts?: FileDownloadOptions): Promise<Blob> {
+    return workspaceMachineApi(workspacesStore().activeWorkspaceId).downloadHostFile(path, opts);
   }
 
   async function readHostFileContent(path: string) {
@@ -326,6 +344,9 @@ export function useWorkspaceFiles() {
     toggleFileTreeDir,
     refreshFileTree,
     observeSessionMoves,
+    createHostFileMediaSource,
+    createWorkspaceFileMediaSource,
+    readHostFileBlob,
     readWorkspaceFileBlob,
     readHostFileContent,
     probeWorkspacePath,

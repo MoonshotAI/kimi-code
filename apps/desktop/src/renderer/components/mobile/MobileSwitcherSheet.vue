@@ -43,6 +43,7 @@ const emit = defineEmits<{
   'update:modelValue': [open: boolean];
   select: [selection: { sessionId: string; source: SessionCreatedSource }];
   create: [];
+  openDashboard: [];
   createInWorkspace: [workspaceId: string];
   addWorkspace: [];
   rename: [id: string, title: string];
@@ -221,6 +222,7 @@ function onDeleteWorkspace(ws: WorkspaceView): void {
     <RcDeviceSwitcher />
 
     <div class="actions">
+      <button type="button" class="newrow secondary" @click="emit('openDashboard'); close()">{{ t('workspace.market.dashboard') }}</button>
       <button type="button" class="newrow" @click="onCreate">
         <Icon name="chat-new" size="sm" />
         {{ t('sidebar.newChat') }}

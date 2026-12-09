@@ -4,6 +4,7 @@ import { computed, createApp, defineComponent, h, nextTick, ref, type App } from
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
 import type { SwitchManagedWorkspaceOutcome } from '@moonshot-ai/app-client/stores';
+import { agentRunsSsoStore, configStore } from '@moonshot-ai/app-client/stores';
 import { BUSINESS_WORKSPACE_DISABLED_ERROR_CODE } from '@moonshot-ai/app-core/api';
 import type { ManagedUserInfo, ManagedWorkspace, ManagedWorkspaceTarget } from '../../src/renderer/api/types';
 
@@ -109,11 +110,11 @@ const businessWorkspace: ManagedWorkspace = {
   roles: ['ROLE_MEMBER'],
 };
 
-function mountUserMenu(locale: 'zh' | 'en' = 'zh'): { el: HTMLDivElement } {
+function mountUserMenu(locale: 'zh' | 'en' = 'zh', props: Record<string, unknown> = {}): { el: HTMLDivElement } {
   host = document.createElement('div');
   document.body.append(host);
   app = createApp({
-    render: () => h(UserMenu),
+    render: () => h(UserMenu, props),
   });
   app.use(createKimiI18n({ locale }));
   app.provide(IconResolverKey, (name: string) =>
@@ -137,6 +138,8 @@ async function openMenu(el: HTMLElement): Promise<HTMLElement> {
 }
 
 beforeEach(() => {
+  configStore().experimentalFlags = {};
+  agentRunsSsoStore().reset();
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -162,12 +165,92 @@ beforeEach(() => {
   mockGetUsage.mockClear();
 });
 
+describe('UserMenu AgentRuns SSO experiment', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each([false, true])('shows and refreshes AgentRuns only when the experiment is %s', async (enabled) => {
+    configStore().experimentalFlags = { agentruns_sso: enabled };
+    const refresh = vi.spyOn(agentRunsSsoStore(), 'refreshStatus').mockResolvedValue(undefined);
+    const { el } = mountUserMenu('en');
+    const menu = await openMenu(el);
+
+    expect(menu.textContent?.includes('Sign in with AgentRuns')).toBe(enabled);
+    expect(refresh).toHaveBeenCalledTimes(enabled ? 1 : 0);
+  });
+
+  it('keeps a cached AgentRuns account hidden after its experiment is disabled', async () => {
+    mockManagedProviderStatus.value = null;
+    agentRunsSsoStore().signedIn = true;
+    const refresh = vi.spyOn(agentRunsSsoStore(), 'refreshStatus').mockResolvedValue(undefined);
+    const { el } = mountUserMenu('en');
+    const menu = await openMenu(el);
+
+    expect(menu.textContent).not.toContain('AgentRuns');
+    expect(el.querySelector('.user-menu-trigger')?.textContent).not.toContain('AgentRuns');
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it('reports an AgentRuns logout failure and keeps the signed-in account visible', async () => {
+    configStore().experimentalFlags = { agentruns_sso: true };
+    mockManagedProviderStatus.value = null;
+    const sso = agentRunsSsoStore();
+    sso.signedIn = true;
+    vi.spyOn(sso, 'refreshStatus').mockResolvedValue(undefined);
+    const logout = vi.spyOn(sso, 'logout').mockRejectedValue(new Error('SSO unavailable'));
+    const { el } = mountUserMenu('en');
+    const menu = await openMenu(el);
+    const signOut = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+      .find((item) => item.textContent?.includes('Sign out of AgentRuns'));
+    if (!signOut) throw new Error('Expected AgentRuns sign-out entry');
+
+    signOut.click();
+    await vi.waitFor(() => {
+      expect(mockToast).toHaveBeenCalledWith({
+        variant: 'danger',
+        position: 'bottom-right',
+        title: 'Operation failed',
+        message: 'SSO unavailable',
+      });
+    });
+
+    expect(logout).toHaveBeenCalledOnce();
+    expect(el.querySelector('.user-menu-trigger')?.textContent).toContain('AgentRuns account');
+    expect(sso.signedIn).toBe(true);
+  });
+});
+
 afterEach(() => {
   app?.unmount();
   host?.remove();
   app = undefined;
   host = undefined;
   document.body.innerHTML = '';
+});
+
+describe('UserMenu feedback entry', () => {
+  it.each([
+    ['signed in', 'authenticated'],
+    ['signed out', null],
+  ])('lists Feedback after Settings, Appearance and Language when %s and asks the app to open feedback when chosen', async (_state, providerStatus) => {
+    mockManagedProviderStatus.value = providerStatus;
+    const onOpenFeedback = vi.fn();
+    const { el } = mountUserMenu('en', { onOpenFeedback });
+    await nextTick();
+
+    const menu = await openMenu(el);
+    const labels = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"] .user-menu-item-label')].map((label) => label.textContent?.trim());
+    expect(labels.filter((label) => label === 'Settings' || label === 'Appearance' || label === 'Language' || label === 'Feedback')).toEqual(['Settings', 'Appearance', 'Language', 'Feedback']);
+    const feedback = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.querySelector('.user-menu-item-label')?.textContent?.trim() === 'Feedback');
+    if (!feedback) throw new Error('Expected a Feedback menu item');
+
+    feedback.click();
+    await nextTick();
+
+    expect(onOpenFeedback).toHaveBeenCalledTimes(1);
+    expect(el.querySelector('.user-menu-trigger')?.getAttribute('aria-expanded')).toBe('false');
+  });
 });
 
 describe('UserMenu enterprise workspace behavior', () => {
@@ -281,6 +364,86 @@ describe('UserMenu enterprise workspace behavior', () => {
     });
     expect(el.querySelector('.user-menu-trigger')?.getAttribute('aria-expanded')).toBe('false');
   });
+
+  it.each([
+    {
+      locale: 'zh' as const,
+      fallback: '未设置',
+      moreLabel: '更多工作空间',
+      toastTitle: '当前身份已切换为「未设置」，后续用量计入对应空间',
+    },
+    {
+      locale: 'en' as const,
+      fallback: 'Not set',
+      moreLabel: 'More workspaces',
+      toastTitle: 'Switched to Not set. Usage will be billed accordingly.',
+    },
+  ])(
+    'renders $fallback for unnamed business workspaces in $locale and matches the fallback in search',
+    async ({ locale, fallback, moreLabel, toastTitle }) => {
+      const unnamed: ManagedWorkspace = {
+        kind: 'business',
+        key: 'business:biz_unnamed',
+        businessId: 'biz_unnamed',
+        name: '',
+        status: 'STATUS_ACTIVE',
+        current: false,
+        disabled: false,
+        switchable: true,
+        roles: ['ROLE_OWNER'],
+      };
+      const blankNamed: ManagedWorkspace = {
+        ...unnamed,
+        key: 'business:biz_blank',
+        businessId: 'biz_blank',
+        name: '   ',
+      };
+      mockManagedWorkspaces.value = [personalWorkspace, businessWorkspace, unnamed, blankNamed];
+      mockSwitchManagedWorkspace.mockResolvedValue({ ok: true });
+
+      const { el } = mountUserMenu(locale);
+      const menu = await openMenu(el);
+
+      const inlineItems = [...menu.querySelectorAll<HTMLElement>('.user-menu-ws-item')];
+      expect(inlineItems).toHaveLength(3);
+      expect(inlineItems[1]?.querySelector('.user-menu-ws-name')?.textContent).toBe('Acme Studio');
+      expect(inlineItems[2]?.querySelector('.user-menu-ws-name')?.textContent).toBe(fallback);
+      expect(inlineItems[2]?.getAttribute('title')).toContain(`${fallback} · `);
+
+      const moreRow = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"], button')].find(
+        (row) => row.textContent?.includes(moreLabel),
+      );
+      if (!moreRow) throw new Error('Expected overflow workspaces trigger row');
+      moreRow.click();
+      await nextTick();
+      await nextTick();
+
+      const submenu = document.body.querySelector<HTMLElement>('.user-submenu--workspaces');
+      const searchInput = submenu?.querySelector<HTMLInputElement>('input');
+      if (!searchInput) throw new Error('Expected workspace search input');
+      searchInput.value = fallback;
+      searchInput.dispatchEvent(new Event('input'));
+      await nextTick();
+
+      const matches = [...submenu!.querySelectorAll<HTMLButtonElement>('.user-menu-ws-item')];
+      expect(matches).toHaveLength(1);
+      expect(matches[0]?.querySelector('.user-menu-ws-name')?.textContent).toBe(fallback);
+
+      matches[0]!.click();
+      await Promise.resolve();
+      await nextTick();
+
+      expect(mockSwitchManagedWorkspace).toHaveBeenCalledExactlyOnceWith(
+        { kind: 'business', businessId: 'biz_blank' },
+        '   ',
+      );
+      expect(mockToast).toHaveBeenCalledExactlyOnceWith({
+        variant: 'success',
+        position: 'bottom-right',
+        title: toastTitle,
+      });
+    },
+  );
 
   it('keeps showing the error notice and retry button when an enterprise workspace user fails to load workspaces', async () => {
     mockManagedUserInfo.value = {

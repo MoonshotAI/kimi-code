@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { WorkspaceView } from '@moonshot-ai/app-core/client/types';
 import type { SessionDisplayStatus } from '@moonshot-ai/app-core/lib';
@@ -7,9 +6,10 @@ import { Badge, Icon, IconButton, Spinner, StatusDot } from '@moonshot-ai/app-ui
 
 const { t } = useI18n();
 
-const props = withDefaults(
+withDefaults(
   defineProps<{
     workspace: WorkspaceView | null;
+    label?: string;
     sessionTitle?: string;
     status?: SessionDisplayStatus;
   }>(),
@@ -21,7 +21,6 @@ const emit = defineEmits<{
   openSettings: [];
 }>();
 
-const wsName = computed<string>(() => props.workspace?.name ?? t('workspace.noWorkspace'));
 </script>
 
 <template>
@@ -40,7 +39,7 @@ const wsName = computed<string>(() => props.workspace?.name ?? t('workspace.noWo
         <StatusDot v-else-if="status === 'unread'" status="unread" />
       </span>
       <span class="tb-line">
-        <span class="dir" :class="{ solo: !sessionTitle }">{{ wsName }}</span>
+        <span class="dir" :class="{ solo: !sessionTitle }">{{ label || (workspace?.name ?? t('workspace.noWorkspace')) }}</span>
         <template v-if="sessionTitle">
           <span class="sl">/</span>
           <span class="tt">{{ sessionTitle }}</span>

@@ -1,0 +1,3 @@
+Refresh a saved market card in the current workspace when the user asks to update its quote. Use the exact card ID from a previous market-card reference; ask the user to identify the card if it is unclear. This keeps the card's security, title, and adjustment and queries the current date in the exchange's time zone without falling back to an earlier trading day.
+
+A successful result is a JSON reference to the card and its accepted refresh run. It confirms that the refresh was accepted, not that a new closing price is ready. Do not report a closing price or a completed refresh from the reference. The card keeps its last successful quote if the new query cannot produce a verified closing price.

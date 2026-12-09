@@ -9,6 +9,7 @@ import {
   OAuthUnauthorizedError,
 } from './errors';
 import { defaultRefreshThreshold } from './oauth-manager';
+import { postOAuthForm, tokenFromResponse } from './oauth-transport';
 import type { TokenStorage } from './storage';
 import type { DeviceAuthorization, TokenInfo } from './types';
 import { isRecord } from './utils';
@@ -42,10 +43,20 @@ export interface AgentRunsSsoEnv {
 export function resolveAgentRunsSsoConfig(
   env: AgentRunsSsoEnv = process.env as AgentRunsSsoEnv,
 ): AgentRunsSsoConfig {
-  const host = (env.AGENTRUNS_OAUTH_HOST ?? DEFAULT_AGENTRUNS_OAUTH_HOST).trim().replace(/\/+$/, '');
+  const host = (env.AGENTRUNS_OAUTH_HOST ?? DEFAULT_AGENTRUNS_OAUTH_HOST).trim();
   const clientId = (env.AGENTRUNS_OAUTH_CLIENT_ID ?? DEFAULT_AGENTRUNS_OAUTH_CLIENT_ID).trim();
+  const oauthHost = (host.length > 0 ? host : DEFAULT_AGENTRUNS_OAUTH_HOST).replace(/\/+$/, '');
+  let url: URL;
+  try {
+    url = new URL(oauthHost);
+  } catch {
+    throw new OAuthError('AGENTRUNS_OAUTH_HOST must be an HTTP or HTTPS URL without credentials');
+  }
+  if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.username !== '' || url.password !== '') {
+    throw new OAuthError('AGENTRUNS_OAUTH_HOST must be an HTTP or HTTPS URL without credentials');
+  }
   return {
-    oauthHost: host.length > 0 ? host : DEFAULT_AGENTRUNS_OAUTH_HOST,
+    oauthHost,
     clientId: clientId.length > 0 ? clientId : DEFAULT_AGENTRUNS_OAUTH_CLIENT_ID,
     scope: DEFAULT_AGENTRUNS_SSO_SCOPE,
   };
@@ -105,59 +116,6 @@ export interface AgentRunsFetchOptions {
   readonly signal?: AbortSignal;
 }
 
-async function postOAuthForm(
-  url: string,
-  params: Record<string, string>,
-  options: AgentRunsFetchOptions = {},
-): Promise<{ status: number; data: Record<string, unknown> }> {
-  const fetchImpl = options.fetchImpl ?? fetch;
-  const timeoutMs = options.timeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS;
-  const signals: AbortSignal[] = [AbortSignal.timeout(timeoutMs)];
-  if (options.signal !== undefined) signals.push(options.signal);
-  let response: Response;
-  try {
-    response = await fetchImpl(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-        Accept: 'application/json',
-      },
-      body: new URLSearchParams(params).toString(),
-      signal: AbortSignal.any(signals),
-    });
-  } catch (error) {
-    throw new OAuthConnectionError(
-      `AgentRuns OAuth request to ${url} failed: ${error instanceof Error ? error.message : String(error)}`,
-      { cause: error },
-    );
-  }
-  let data: Record<string, unknown> = {};
-  try {
-    const parsed: unknown = await response.json();
-    if (isRecord(parsed)) data = parsed;
-  } catch {}
-  return { status: response.status, data };
-}
-
-function parseTokenPayload(payload: Record<string, unknown>, nowSec: number): TokenInfo {
-  const accessToken = readString(payload, 'access_token');
-  const refreshToken = readString(payload, 'refresh_token');
-  const expiresIn = Number(payload['expires_in']);
-  if (!accessToken) throw new OAuthError('AgentRuns OAuth response missing access_token');
-  if (!refreshToken) throw new OAuthError('AgentRuns OAuth response missing refresh_token');
-  if (!Number.isFinite(expiresIn) || expiresIn <= 0) {
-    throw new OAuthError('AgentRuns OAuth response missing valid expires_in');
-  }
-  return {
-    accessToken,
-    refreshToken,
-    expiresAt: nowSec + expiresIn,
-    expiresIn,
-    scope: readString(payload, 'scope') ?? '',
-    tokenType: readString(payload, 'token_type') ?? 'Bearer',
-  };
-}
-
 export async function requestAgentRunsDeviceAuthorization(
   config: AgentRunsSsoConfig,
   options: AgentRunsFetchOptions = {},
@@ -166,7 +124,8 @@ export async function requestAgentRunsDeviceAuthorization(
   const { status, data } = await postOAuthForm(
     url,
     { client_id: config.clientId, scope: config.scope },
-    options,
+    undefined,
+    { ...options, requestName: 'AgentRuns OAuth' },
   );
   if (status !== 200) {
     const detail = readString(data, 'error_description') ?? readString(data, 'error') ?? `HTTP ${status}`;
@@ -207,11 +166,19 @@ export async function pollAgentRunsDeviceToken(
       device_code: deviceCode,
       grant_type: DEVICE_CODE_GRANT_TYPE,
     },
-    options,
+    undefined,
+    { ...options, requestName: 'AgentRuns OAuth' },
   );
   if (status === 200 && typeof data['access_token'] === 'string') {
     const nowSec = options.nowSec ?? Math.floor(Date.now() / 1000);
-    return { kind: 'success', token: parseTokenPayload(data, nowSec) };
+    return {
+      kind: 'success',
+      token: tokenFromResponse(data, {
+        nowSec,
+        responseName: 'AgentRuns OAuth response',
+        defaultEmptyTokenType: true,
+      }),
+    };
   }
   const errorCode = readString(data, 'error') ?? 'unknown_error';
   const description = readString(data, 'error_description') ?? '';
@@ -241,11 +208,16 @@ export async function refreshAgentRunsToken(
       grant_type: 'refresh_token',
       refresh_token: refreshToken,
     },
-    options,
+    undefined,
+    { ...options, requestName: 'AgentRuns OAuth' },
   );
   if (status === 200 && typeof data['access_token'] === 'string') {
     const nowSec = options.nowSec ?? Math.floor(Date.now() / 1000);
-    return parseTokenPayload(data, nowSec);
+    return tokenFromResponse(data, {
+      nowSec,
+      responseName: 'AgentRuns OAuth response',
+      defaultEmptyTokenType: true,
+    });
   }
   const errorCode = readString(data, 'error') ?? 'unknown_error';
   const description = readString(data, 'error_description') ?? `HTTP ${status}`;
@@ -308,7 +280,8 @@ export async function revokeAgentRunsToken(
       token: refreshToken,
       token_type_hint: 'refresh_token',
     },
-    options,
+    undefined,
+    { ...options, requestName: 'AgentRuns OAuth' },
   );
 }
 

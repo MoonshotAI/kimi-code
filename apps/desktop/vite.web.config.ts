@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, type Plugin } from 'vite';
 import { kimiRendererViteConfig } from '@moonshot-ai/vite-preset';
+import { documentPreviewAssetsPlugin } from './scripts/document-preview-assets';
 
 const root = fileURLToPath(new URL('./src/renderer', import.meta.url));
 const outDir = fileURLToPath(new URL('./web-dist', import.meta.url));
@@ -98,6 +99,7 @@ export default defineConfig({
   },
   plugins: [
     ...(preset.plugins ?? []),
+    documentPreviewAssetsPlugin(),
     rcDevicesStubPlugin(),
     {
       name: 'kimi-web-html-variant',

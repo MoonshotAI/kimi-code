@@ -1,6 +1,10 @@
+import { createTestHome } from '@moonshot-ai/testkit/fixtures';
 import { AgentRunsSsoManager, type TokenInfo, type TokenStorage } from '@moonshot-ai/kimi-code-oauth';
 import { describe, expect, it, vi } from 'vitest';
 
+import { startServer } from '../src/start';
+import { authHeaders } from './helpers/auth';
+import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 import { registerAgentRunsSsoRoutes } from '../src/routes/agentrunsSso';
 
 type Handler = (
@@ -68,7 +72,7 @@ describe('kap-server /sso/agentruns/* routes', () => {
   it('supports login, poll, status, userinfo, and logout without touching Kimi OAuth', async () => {
     const storage = createMemoryStorage();
     const fetchImpl = vi.fn<typeof fetch>(async (input) => {
-      const url = String(input);
+      const url = input instanceof Request ? input.url : input.toString();
       expect(url).not.toContain('kimi.com');
       if (url.endsWith('/api/oauth/device_authorization')) {
         return jsonResponse({
@@ -117,7 +121,7 @@ describe('kap-server /sso/agentruns/* routes', () => {
     });
 
     const host = createMockRouteHost();
-    registerAgentRunsSsoRoutes(host, '/tmp/unused', { manager });
+    registerAgentRunsSsoRoutes(host, '/tmp/unused', { manager, enabled: () => true });
 
     const startRes = await host.invoke('POST', '/sso/agentruns/login');
     expect((startRes['data'] as Record<string, unknown>)['user_code']).toBe('QWER-TYUI');
@@ -132,10 +136,10 @@ describe('kap-server /sso/agentruns/* routes', () => {
     expect((statusRes['data'] as Record<string, unknown>)['signed_in']).toBe(true);
 
     const userRes = await host.invoke('GET', '/sso/agentruns/userinfo');
-    const userPayload = userRes['data'] as { kind: string; userInfo?: { displayName: string; tenantName: string } };
+    const userPayload = userRes['data'] as { kind: string; user_info?: { display_name: string; tenant_name: string } };
     expect(userPayload.kind).toBe('ok');
-    expect(userPayload.userInfo?.displayName).toBe('Bob');
-    expect(userPayload.userInfo?.tenantName).toBe('Example Org');
+    expect(userPayload.user_info?.display_name).toBe('Bob');
+    expect(userPayload.user_info?.tenant_name).toBe('Example Org');
 
     const logoutRes = await host.invoke('POST', '/sso/agentruns/logout');
     expect((logoutRes['data'] as Record<string, unknown>)['logged_out']).toBe(true);
@@ -143,4 +147,98 @@ describe('kap-server /sso/agentruns/* routes', () => {
     const afterLogout = await host.invoke('GET', '/sso/agentruns/status');
     expect((afterLogout['data'] as Record<string, unknown>)['signed_in']).toBe(false);
   });
+});
+
+
+it('requires bearer authentication and explicit experimental opt-in on every SSO endpoint', async () => {
+  const home = await createTestHome('agentruns-access');
+  vi.stubEnv('KIMI_CODE_EXPERIMENTAL_FLAG', '1');
+  vi.stubEnv('KIMI_CODE_EXPERIMENTAL_AGENTRUNS_SSO', undefined);
+  const server = await startServer({ host: '127.0.0.1', port: 0, homeDir: home.home, hostIdentity: TEST_HOST_IDENTITY, logLevel: 'silent' });
+  const base = `http://127.0.0.1:${server.port}/api/v1`;
+  try {
+    const endpoints = [
+      ['POST', 'login'], ['GET', 'login'], ['DELETE', 'login'],
+      ['GET', 'status'], ['GET', 'userinfo'], ['POST', 'logout'],
+    ];
+    for (const [method, path] of endpoints) {
+      const url = `${base}/sso/agentruns/${path}`;
+      const anonymous = await fetch(url, { method });
+      expect(anonymous.status).toBe(401);
+      const denied = await fetch(url, { method, headers: authHeaders(server) });
+      expect(await denied.json()).toMatchObject({ code: 40001, data: null, msg: expect.stringContaining('disabled') });
+    }
+    const meta = await (await fetch(`${base}/meta`, { headers: authHeaders(server) })).json() as {
+      data: { experimental_flags: Record<string, boolean>; experimental_features: Array<{ id: string; stage: string }> };
+    };
+    expect(meta.data.experimental_flags['agentruns_sso']).toBe(false);
+    expect(meta.data.experimental_features).toContainEqual(expect.objectContaining({ id: 'agentruns_sso', stage: 'experimental' }));
+    const invalid = await fetch(`${base}/config`, {
+      method: 'POST', headers: authHeaders(server, { 'content-type': 'application/json' }),
+      body: JSON.stringify({ experimental: { cli: { agentruns_sso: 'yes' } } }),
+    });
+    expect(await invalid.json()).toMatchObject({ code: 40001 });
+  } finally {
+    await server.close();
+    await home.remove();
+  }
+});
+
+it('enables SSO via the host profile and serializes account data as snake_case over real HTTP', async () => {
+  const home = await createTestHome('agentruns-http');
+  vi.stubEnv('KIMI_CODE_EXPERIMENTAL_AGENTRUNS_SSO', undefined);
+  vi.stubEnv('AGENTRUNS_OAUTH_HOST', 'https://sso.example.com');
+  let pending = false;
+  const provider = vi.fn(async (url: string) => {
+    if (url.endsWith('/device_authorization')) return jsonResponse({
+      device_code: 'device-code', user_code: 'CODE', verification_uri_complete: 'https://sso.example.com/device?code=CODE', expires_in: 600, interval: 1,
+    });
+    if (url.endsWith('/token') && pending) return jsonResponse({ error: 'authorization_pending' }, 400);
+    if (url.endsWith('/token')) return jsonResponse({ access_token: 'test-access', refresh_token: 'test-refresh', expires_in: 3600 });
+    if (url.endsWith('/userinfo')) return jsonResponse({
+      sub: 'user-1', preferred_username: 'alice', display_name: 'Alice', tenant_id: 'tenant-1', tenant_name: 'Example Org', roles: ['member'],
+    });
+    if (url.endsWith('/revoke')) return jsonResponse({});
+    throw new Error(`Unexpected SSO request: ${url}`);
+  });
+  const localFetch = fetch;
+  vi.stubGlobal('fetch', (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const url = input instanceof Request ? input.url : input.toString();
+    return url.startsWith('https://sso.example.com/') ? provider(url) : localFetch(input, init);
+  });
+  const server = await startServer({ host: '127.0.0.1', port: 0, homeDir: home.home, hostIdentity: TEST_HOST_IDENTITY, logLevel: 'silent' });
+  const base = `http://127.0.0.1:${server.port}/api/v1`;
+  const headers = authHeaders(server, { 'content-type': 'application/json' });
+  const setEnabled = (enabled: boolean) => fetch(`${base}/config`, {
+    method: 'POST', headers, body: JSON.stringify({ experimental: { cli: { agentruns_sso: enabled } } }),
+  });
+  try {
+    expect(await (await setEnabled(true)).json()).toMatchObject({ code: 0 });
+    const start = await fetch(`${base}/sso/agentruns/login`, { method: 'POST', headers, body: '{}' });
+    expect(await start.json()).toMatchObject({ code: 0, data: { user_code: 'CODE' } });
+    await vi.waitFor(async () => {
+      const poll = await fetch(`${base}/sso/agentruns/login`, { headers });
+      expect(await poll.json()).toMatchObject({ code: 0, data: { status: 'authenticated' } });
+    });
+    const status = await (await fetch(`${base}/sso/agentruns/status`, { headers })).json() as { data: Record<string, unknown> };
+    expect(status.data).toMatchObject({ signed_in: true, user_info: { preferred_username: 'alice', display_name: 'Alice', tenant_name: 'Example Org' } });
+    const info = await (await fetch(`${base}/sso/agentruns/userinfo`, { headers })).json() as { data: Record<string, unknown> };
+    expect(info.data).toEqual({ kind: 'ok', user_info: {
+      sub: 'user-1', preferred_username: 'alice', username: 'alice', name: 'Alice', display_name: 'Alice',
+      is_platform_admin: false, tenant_id: 'tenant-1', tenant_code: '', tenant_name: 'Example Org', roles: ['member'],
+    } });
+    const logout = await fetch(`${base}/sso/agentruns/logout`, { method: 'POST', headers, body: '{}' });
+    expect(await logout.json()).toMatchObject({ code: 0, data: { logged_out: true } });
+    expect(provider).toHaveBeenCalledWith('https://sso.example.com/api/oauth/revoke');
+    pending = true;
+    const secondStart = await fetch(`${base}/sso/agentruns/login`, { method: 'POST', headers, body: '{}' });
+    expect(await secondStart.json()).toMatchObject({ code: 0, data: { status: 'pending' } });
+    expect(await (await setEnabled(false)).json()).toMatchObject({ code: 0 });
+    expect(await (await fetch(`${base}/sso/agentruns/status`, { headers })).json()).toMatchObject({ code: 40001 });
+    expect(await (await setEnabled(true)).json()).toMatchObject({ code: 0 });
+    expect(await (await fetch(`${base}/sso/agentruns/login`, { headers })).json()).toMatchObject({ code: 0, data: { status: 'cancelled' } });
+  } finally {
+    await server.close();
+    await home.remove();
+  }
 });

@@ -479,6 +479,33 @@ describe('ChatPane skill editing', () => {
 });
 
 describe('ChatPane final summary', () => {
+  it('shows saved market cards once at the end of a completed assistant run before its footer', async () => {
+    const output = JSON.stringify({ kind: 'market_card', schema_version: 1, workspace_id: 'research', card_id: '00000000-0000-4000-8000-000000000001', run_id: '00000000-0000-4000-8000-000000000002', title: 'Example close' });
+    const turns = ref([
+      turn({ id: 'a-created', role: 'assistant', tools: [{ id: 'created-card', name: 'CreateMarketCard', arg: '{}', status: 'ok', output: [output] }] }),
+      turn({ id: 'a-answer', role: 'assistant', text: 'The card is saved.' }),
+    ]);
+    const working = ref(true);
+    mount(turns, undefined, working);
+    await nextTick();
+    expect(host.querySelector('article')).toBeNull();
+
+    working.value = false;
+    await nextTick();
+
+    expect(host.querySelectorAll('article')).toHaveLength(1);
+    const article = host.querySelector('article')!;
+    expect(article.textContent).toContain('Example close');
+    const owner = article.closest('.a-msg')!;
+    expect(owner.getAttribute('data-turn-id')).toBe('a-answer');
+    expect(article.compareDocumentPosition(owner.querySelector('.a-msg-ft')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    turns.value.push(turn({ id: 'next-user', text: 'Thanks' }), turn({ id: 'next-answer', role: 'assistant', text: 'You are welcome.' }));
+    await nextTick();
+    expect(host.querySelectorAll('article')).toHaveLength(1);
+    expect(host.querySelector('article')?.closest('.a-msg')?.getAttribute('data-turn-id')).toBe('a-answer');
+  });
+
   it('copies only the latest final answer across an assistant run', async () => {
     clipboard.copy.mockResolvedValue(true);
     const first = turn({

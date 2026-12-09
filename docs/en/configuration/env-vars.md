@@ -107,10 +107,18 @@ This group of variables redirects OAuth authentication and managed service endpo
 | `KIMI_OAUTH_HOST` | OAuth auth host; fallback for `KIMI_CODE_OAUTH_HOST` | Falls back to `https://auth.kimi.com` when unset |
 | `KIMI_CODE_BASE_URL` | Managed API base URL used after OAuth login | `https://api.kimi.com/coding/v1` |
 | `KIMI_CODE_REGION_MARKER` | Install-channel marker and logged-out local region inference | Enabled; set `off` to disable both and use the `mainland-cn` default |
+| `AGENTRUNS_OAUTH_HOST` | OAuth service URL for independent enterprise SSO | `http://127.0.0.1:5173`; custom builds can override the default |
+| `AGENTRUNS_OAUTH_CLIENT_ID` | OAuth client ID for enterprise SSO | `kimi-code-desktop` |
 
 ::: warning
 `KIMI_CODE_BASE_URL` (OAuth-managed service, targeting `kimi.com`) and `KIMI_BASE_URL` (direct API key connection, targeting `moonshot.ai`) are two distinct variables. Use each one in its appropriate context.
 :::
+
+Enterprise SSO (single sign-on) maintains its own login state alongside your Kimi account and does not configure a model provider. Before using it, deploy an authentication service that supports device authorization and point `AGENTRUNS_OAUTH_HOST` at it, for example `https://sso.example.com`. The default local address requires a locally running authentication service.
+
+The feature is off by default, including when the Beta master switch is on. Set `agentruns_sso = true` under `[experimental.desktop]` (desktop) or `[experimental.cli]` (`kimi web`) in `config.toml`, restart the host, then choose enterprise SSO in the sign-in dialog. Alternatively, set `KIMI_CODE_EXPERIMENTAL_AGENTRUNS_SSO=1` in the host process environment. Desktop does not import experimental flags from the login shell, so prefer the configuration file. Kimi login, custom providers, and enterprise SSO can coexist; the enterprise SSO account menu has its own sign-out action.
+
+Development and Canary desktop builds accept the two `AGENTRUNS_*` variables in the test environment editor's JSON. Save and restart to apply them; the client ID is plain text. Stable builds do not offer this editor, so set the environment variables when starting the host.
 
 ## Define a model from environment variables (`KIMI_MODEL_*`)
 
@@ -180,7 +188,7 @@ Switches that control the behavior of subsystems such as telemetry, background t
 | `KIMI_CODE_EXPERIMENTAL_TOWER` | Enable experimental [Tower multi-agent coordination](../guides/tower.md) and the `/tower` command; set it before launch. Persistent equivalent: `tower = true` under `[experimental.cli]` or `[experimental.desktop]` in `config.toml`; changing that setting in a running process requires a restart | Truthy: `1`/`true`/`yes`/`on`; falsy: `0`/`false`/`no`/`off` |
 | `KIMI_CODE_EXPERIMENTAL_WAIT_FOR` | Enable the experimental [`WaitFor`](../reference/tools.md#background-tasks) tool in the TUI, desktop app, and web UI so the agent can wait for background tasks inside the current turn (persistent equivalent: `wait_for = true` under `[experimental.cli]` or `[experimental.desktop]` in `config.toml`) | Truthy: `1`/`true`/`yes`/`on`; falsy: `0`/`false`/`no`/`off` |
 | `KIMI_CODE_WATCH` | Attach filesystem watchers that reload config and workspace files; higher priority than `[watch] enabled` (default `true`) | Truthy: `1`/`true`/`yes`/`on`; falsy: `0`/`false`/`no`/`off` |
-| `KIMI_CODE_PERSISTENCE_MINIDB_READMODEL` | Use the built-in `node:sqlite` single-backend read model for session indexing (minidb has been removed); higher priority than `[database] base` (default `true`) | Truthy: `1`/`true`/`yes`/`on`; falsy: `0`/`false`/`no`/`off` |
+| `KIMI_CODE_PERSISTENCE_MINIDB_READMODEL` | Use the built-in `node:sqlite` single-backend read model for session indexing; higher priority than `[database] base` (default `true`) | Truthy: `1`/`true`/`yes`/`on`; falsy: `0`/`false`/`no`/`off` |
 | `KIMI_CODE_SESSION_INDEX_WAL` | Enable SQLite WAL mode for the session index; network filesystems disable WAL automatically (default `true`) | Truthy: `1`/`true`/`yes`/`on`; falsy: `0`/`false`/`no`/`off` |
 | `KIMI_MCP_STARTUP_TIMEOUT_MS` | Global default connection timeout (ms) for MCP servers; overrides the config file, but `mcp.json` `startupTimeoutMs` still wins | Integer from `1` to `2147483647`; invalid values are ignored |
 | `KIMI_MCP_STARTUP_WAIT_MS` | Maximum time (ms) session initialization waits for initial MCP discovery before proceeding without terminating pending servers; overrides `[mcp] startup_wait_ms` (default `2000`, `0` skips waiting) | Integer from `0` to `2147483647`; invalid values are ignored |

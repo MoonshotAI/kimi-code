@@ -74,6 +74,20 @@ describe('usePanelTabs open policies', () => {
     expect(first.title).toBe('panel.tabs.files');
   });
 
+  it('reopens a single dashboard tab and preserves its translated title', async () => {
+    const locale = ref('en');
+    const panel = usePanelTabs({ client: createClient() as never, sideWidth: ref(280), t: key => `${locale.value}:${key}`, locale });
+    const first = panel.openTab('dashboard');
+    panel.openTab('files');
+    const reopened = panel.openTab('dashboard');
+    expect(reopened.id).toBe(first.id);
+    expect(panel.panelTabs.value.filter(tab => tab.type === 'dashboard')).toHaveLength(1);
+    expect(panel.activeTab.value?.title).toBe('en:panel.tabs.dashboard');
+    locale.value = 'zh';
+    await nextTick();
+    expect(panel.activeTab.value?.title).toBe('zh:panel.tabs.dashboard');
+  });
+
   it('always: browser tabs keep independent page identities and live titles', () => {
     const panel = createPanel(createClient());
     const first = panel.openTab('browser', { browserId: 'browser-1' });
@@ -105,6 +119,64 @@ describe('usePanelTabs open policies', () => {
     expect(panel.panelTabs.value).toHaveLength(2);
     expect(again.id).toBe(a.id);
     expect(panel.activeTabId.value).toBe(a.id);
+  });
+
+  it.each([
+    { root: '/repo', relative: 'src/report.pdf', absolute: '/repo/src/report.pdf', other: '/shared/src/report.pdf' },
+    { root: 'C:\\Repo', relative: 'src\\Report.pdf', absolute: 'c:/repo/SRC/report.PDF', other: 'D:\\Shared\\src\\report.pdf' },
+  ])('reuses path aliases under $root and keeps files from other roots separate', ({ root, relative, absolute, other }) => {
+    const panel = usePanelTabs({ client: createClient() as never, fileRoot: ref(root), sideWidth: ref(280), t });
+    panel.openFilePreview({ path: relative });
+    const first = panel.activeTabId.value;
+    panel.openFilePreview({ path: other });
+    panel.openFilePreview({ path: absolute, line: 7 });
+
+    expect(panel.panelTabs.value).toHaveLength(2);
+    expect(panel.activeTabId.value).toBe(first);
+    expect(panel.activeTab.value?.payload).toEqual({ path: relative, line: 7 });
+  });
+
+  it('replaces the requested file tab without changing unrelated tabs', () => {
+    const panel = createPanel(createClient());
+    const file = panel.openTab('file', { path: '/repo/before.txt' });
+    const browser = panel.openTab('browser', { browserId: 'browser-1' });
+
+    panel.openFilePreview({ path: '/repo/after.txt', line: 7 }, { replaceTabId: file.id });
+
+    expect(panel.panelTabs.value).toHaveLength(2);
+    expect(panel.activeTabId.value).toBe(file.id);
+    expect(panel.activeTab.value).toMatchObject({ title: 'after.txt', payload: { path: '/repo/after.txt', line: 7 } });
+    expect(panel.panelTabs.value.find(tab => tab.id === browser.id)).toBe(browser);
+  });
+
+  it.each([
+    { root: '/repo', relative: 'src/report.pdf', absolute: '/repo/src/report.pdf' },
+    { root: 'C:\\Repo', relative: 'src\\Report.pdf', absolute: 'c:/repo/SRC/report.PDF' },
+  ])('activates and refreshes an existing path alias instead of replacing another file under $root', ({ root, relative, absolute }) => {
+    const panel = usePanelTabs({ client: createClient() as never, fileRoot: ref(root), sideWidth: ref(280), t });
+    panel.openFilePreview({ path: relative });
+    const first = panel.activeTab.value!;
+    panel.openFilePreview({ path: 'other.txt' });
+    const other = panel.activeTab.value!;
+
+    panel.openFilePreview({ path: absolute, line: 7 }, { replaceTabId: other.id });
+
+    expect(panel.panelTabs.value).toHaveLength(2);
+    expect(panel.activeTabId.value).toBe(first.id);
+    expect(panel.activeTab.value?.payload).toEqual({ path: relative, line: 7 });
+    expect(panel.activeTab.value?.payload).not.toBe(first.payload);
+    expect(panel.panelTabs.value.find(tab => tab.id === other.id)).toBe(other);
+  });
+
+  it.each(['missing', 'browser'])('opens a new file when the replacement target is %s', (target) => {
+    const panel = createPanel(createClient());
+    const browser = panel.openTab('browser', { browserId: 'browser-1' });
+
+    panel.openFilePreview({ path: '/repo/notes.txt' }, { replaceTabId: target === 'missing' ? 'missing' : browser.id });
+
+    expect(panel.panelTabs.value).toHaveLength(2);
+    expect(panel.activeTab.value).toMatchObject({ type: 'file', payload: { path: '/repo/notes.txt' } });
+    expect(panel.panelTabs.value.find(tab => tab.id === browser.id)).toBe(browser);
   });
 
   it('keyed: re-opening with fresh data refreshes the payload in place', () => {
@@ -663,6 +735,7 @@ describe('usePanelTabs session snapshots', () => {
     panel.openTab('file', { path: '/a.ts' });
     panel.openTab('diff', {});
     panel.openFilesPanel();
+    panel.openTab('dashboard');
     const agentTab = panel.panelTabs.value.find((tab) => tab.type === 'agent')!;
     panel.activateTab(agentTab.id);
 
@@ -676,7 +749,7 @@ describe('usePanelTabs session snapshots', () => {
     client.activeSessionId.value = 'session-1';
     await nextTick();
 
-    expect(panel.panelTabs.value.map((tab) => tab.type)).toEqual(['compaction', 'agent', 'btw', 'file', 'diff', 'files']);
+    expect(panel.panelTabs.value.map((tab) => tab.type)).toEqual(['compaction', 'agent', 'btw', 'file', 'diff', 'files', 'dashboard']);
     expect(panel.activeTab.value?.type).toBe('agent');
     expect(panel.panelVisible.value).toBe(true);
     expect(client.auxiliaryConversations.activate).toHaveBeenLastCalledWith('session-1', 'agent-1');
@@ -1693,6 +1766,36 @@ describe('panel tab persistence', () => {
       removeItem: (key: string) => { values.delete(key); } };
   }
 
+  it('retargets one dashboard tab and restores its selected card after session switches and page reloads', async () => {
+    const storage = memoryStorage();
+    const scope = effectScope();
+    const client = createClient();
+    client.activeWorkspaceId.value = 'project-a';
+    const panel = scope.run(() => usePanelTabs({ client, sideWidth: ref(280), t, storage }))!;
+    const first = panel.openTab('dashboard', { workspaceId: 'project-a', cardId: 'one' });
+    const second = panel.openTab('dashboard', { workspaceId: 'project-a', cardId: 'two' });
+    expect(second.id).toBe(first.id);
+    expect(panel.panelTabs.value).toHaveLength(1);
+    panel.updateTabPayload(first.id, { workspaceId: 'project-a' });
+    panel.openTab('dashboard', { workspaceId: 'project-a', cardId: 'two' });
+    expect(panel.activeTab.value?.payload).toEqual({ workspaceId: 'project-a', cardId: 'two' });
+    client.activeSessionId.value = 'session-2';
+    client.activeWorkspaceId.value = 'project-b';
+    await nextTick();
+    expect(panel.panelTabs.value).toEqual([]);
+    client.activeSessionId.value = 'session-1';
+    client.activeWorkspaceId.value = 'project-a';
+    await nextTick();
+    expect(panel.activeTab.value?.payload).toEqual({ workspaceId: 'project-a', cardId: 'two' });
+    scope.stop();
+    const restoredScope = effectScope();
+    const restored = restoredScope.run(() => usePanelTabs({ client, sideWidth: ref(280), t, storage }))!;
+    expect(restored.activeTab.value?.type).toBe('dashboard');
+    expect(restored.activeTab.value?.payload).toEqual({ workspaceId: 'project-a', cardId: 'two' });
+    expect(restored.panelVisible.value).toBe(true);
+    restoredScope.stop();
+  });
+
   it('restores mixed browser and terminal ordering alongside native browser persistence', async () => {
     const storage = memoryStorage();
     let saved: import('@moonshot-ai/app-core/client').BrowserPanelSession[] = [];
@@ -1909,6 +2012,49 @@ describe('panel tab persistence', () => {
     expect(restore).not.toHaveBeenCalled();
     expect(panel.panelTabs.value).toEqual([]);
     expect(panel.panelVisible.value).toBe(false);
+    scope.stop();
+  });
+
+  it('marks panel changes made through its actions as animated and restored layouts as snapped', async () => {
+    const storage = memoryStorage();
+    const scope = effectScope();
+    const client = createClient();
+    const panel = scope.run(() => usePanelTabs({ client, sideWidth: ref(280), t, storage }))!;
+    panel.openDiffDetail();
+    expect(panel.panelMotion.value).toBe('animate');
+    await nextTick();
+
+    client.activeSessionId.value = 'session-2';
+    await nextTick();
+    expect(panel.panelVisible.value).toBe(false);
+    expect(panel.panelMotion.value).toBe('snap');
+    panel.showPanel();
+    expect(panel.panelMotion.value).toBe('animate');
+    panel.withoutMotion(() => panel.hidePanel());
+    expect(panel.panelMotion.value).toBe('snap');
+
+    client.activeSessionId.value = 'session-1';
+    await nextTick();
+    expect(panel.panelVisible.value).toBe(true);
+    expect(panel.panelMotion.value).toBe('snap');
+    panel.hidePanel();
+    expect(panel.panelMotion.value).toBe('animate');
+    scope.stop();
+  });
+
+  it('snaps a panel layout that native browser persistence restores after mount', async () => {
+    const storage = memoryStorage();
+    const native = {
+      load: async () => [{ sessionId: 'session-1', tabs: [{ browserId: 'saved-browser' }], activeBrowserId: 'saved-browser', visible: true }],
+      save: async () => {},
+      onError: vi.fn(),
+    };
+    const scope = effectScope();
+    const panel = scope.run(() => usePanelTabs({ client: createClient(), sideWidth: ref(280), t, storage, browserPersistence: native }))!;
+    expect(panel.panelVisible.value).toBe(false);
+    await panel.browserPersistenceReady;
+    expect(panel.panelVisible.value).toBe(true);
+    expect(panel.panelMotion.value).toBe('snap');
     scope.stop();
   });
 });

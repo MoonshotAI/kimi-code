@@ -16,3 +16,4 @@ export * from './sessionTasks';
 export * from './browserPanelState';
 export * from './rowMemo';
 export * from './workspaceFolders';
+export * from './marketCardArtifact';

@@ -4,23 +4,16 @@ import { useI18n } from 'vue-i18n';
 import { useAppearance, type ColorScheme } from '@moonshot-ai/app-core/composables';
 import { Button } from '@moonshot-ai/app-ui';
 import { availableLocales, setLocale, type LocaleCode } from '../../i18n';
-import { type OAuthLoginFlowCallbacks, type OAuthRegion } from '@moonshot-ai/app-client/composables';
+import { type OAuthLoginProviderCallbacks } from '@moonshot-ai/app-client/composables';
 import { track } from '../../lib/track';
 import BrandLogo from './BrandLogo.vue';
 import OnboardingLoginStep from './OnboardingLoginStep.vue';
 
 const { t, locale } = useI18n();
 
-const props = defineProps<{
+const props = defineProps<OAuthLoginProviderCallbacks & {
   signedIn: boolean;
   agentRunsSignedIn?: boolean;
-  onStartOAuthLogin: OAuthLoginFlowCallbacks['onStartOAuthLogin'];
-  onPollOAuthLogin: OAuthLoginFlowCallbacks['onPollOAuthLogin'];
-  onCancelOAuthLogin: () => Promise<void>;
-  onGetOAuthRegion?: () => Promise<OAuthRegion | null>;
-  onStartAgentRunsLogin?: () => ReturnType<OAuthLoginFlowCallbacks['onStartOAuthLogin']>;
-  onPollAgentRunsLogin?: OAuthLoginFlowCallbacks['onPollOAuthLogin'];
-  onCancelAgentRunsLogin?: () => Promise<void>;
 }>();
 
 const emit = defineEmits<{ complete: []; loginSuccess: []; agentRunsLoginSuccess: []; addProvider: [] }>();

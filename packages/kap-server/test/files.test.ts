@@ -374,6 +374,10 @@ describe('POST /api/v1/files (server-v2)', () => {
     expect(tail.statusCode).toBe(206);
     expect(tail.headers['content-range']).toBe(`bytes 30-${data.length - 1}/${data.length}`);
     expect(tail.rawPayload).toEqual(data.subarray(30));
+    const invalid = await appOf(r).inject({ method: 'GET', url: `/api/v1/files/${meta.id}`, headers: { range: 'bytes=100-' } });
+    expect(invalid.statusCode).toBe(416);
+    expect(invalid.headers['content-range']).toBe(`bytes */${String(data.length)}`);
+    expect(invalid.rawPayload.length).toBe(0);
   });
 
   it('missing file part → 40001 validation error', async () => {
@@ -542,6 +546,10 @@ describe('GET /api/v1/sessions/{session_id}/media/{file_id} (server-v2)', () => 
     expect(res.headers['content-range']).toBe(`bytes 4-9/${data.length}`);
     expect(res.headers['content-length']).toBe('6');
     expect(res.rawPayload).toEqual(data.subarray(4, 10));
+    const invalid = await appOf(r).inject({ method: 'GET', url: `/api/v1/sessions/${sessionId}/media/${meta.id}`, headers: { range: 'bytes=100-' } });
+    expect(invalid.statusCode).toBe(416);
+    expect(invalid.headers['content-range']).toBe(`bytes */${String(data.length)}`);
+    expect(invalid.rawPayload.length).toBe(0);
   });
 
   it('serves the session copy after a server restart', async () => {
