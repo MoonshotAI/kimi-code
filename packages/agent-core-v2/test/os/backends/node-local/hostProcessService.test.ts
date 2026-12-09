@@ -224,13 +224,15 @@ const timer = setInterval(() => {
       const grandchildScript = `const fs = require('node:fs');
 fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
 let writeError = null;
-process.stdout.on('error', (err) => { writeError = err.code || err.message; });
-process.stderr.on('error', (err) => { writeError = err.code || err.message; });
+process.stdout.on('error', (err) => { writeError ??= err.code || err.message; });
+process.stderr.on('error', (err) => { writeError ??= err.code || err.message; });
 const timer = setInterval(() => {
   if (!fs.existsSync(${JSON.stringify(triggerFile)})) return;
   clearInterval(timer);
-  process.stdout.write('grandchild-stdout-after-dispose\\n', () => {
-    process.stderr.write('grandchild-stderr-after-dispose\\n', () => {
+  process.stdout.write('grandchild-stdout-after-dispose\\n', (stdoutErr) => {
+    if (stdoutErr) writeError ??= stdoutErr.code || stdoutErr.message;
+    process.stderr.write('grandchild-stderr-after-dispose\\n', (stderrErr) => {
+      if (stderrErr) writeError ??= stderrErr.code || stderrErr.message;
       fs.writeFileSync(${JSON.stringify(resultFile)}, JSON.stringify({ ok: writeError === null, writeError }));
       process.exit(0);
     });

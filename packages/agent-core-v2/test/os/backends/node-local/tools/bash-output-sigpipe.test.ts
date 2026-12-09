@@ -393,15 +393,17 @@ const timer = setInterval(() => {
       'service.cjs',
       `const fs = require('node:fs');
 let writeError = null;
-process.stdout.on('error', (err) => { writeError = err.code || err.message; });
-process.stderr.on('error', (err) => { writeError = err.code || err.message; });
+process.stdout.on('error', (err) => { writeError ??= err.code || err.message; });
+process.stderr.on('error', (err) => { writeError ??= err.code || err.message; });
 process.stdout.write('heartbeat-before-kill\\n');
 fs.writeFileSync(${JSON.stringify(serviceInfoFile)}, JSON.stringify({ pid: process.pid }));
 const timer = setInterval(() => {
   if (!fs.existsSync(${JSON.stringify(afterKillTriggerFile)})) return;
   clearInterval(timer);
-  process.stdout.write('heartbeat-after-kill-1\\n', () => {
-    process.stderr.write('heartbeat-after-kill-2\\n', () => {
+  process.stdout.write('heartbeat-after-kill-1\\n', (stdoutErr) => {
+    if (stdoutErr) writeError ??= stdoutErr.code || stdoutErr.message;
+    process.stderr.write('heartbeat-after-kill-2\\n', (stderrErr) => {
+      if (stderrErr) writeError ??= stderrErr.code || stderrErr.message;
       fs.writeFileSync(${JSON.stringify(afterKillResultFile)}, JSON.stringify({ alive: true, writeError }));
       process.exit(0);
     });
@@ -491,13 +493,15 @@ setInterval(() => {}, 1000);
       `const fs = require('node:fs');
 fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
 let writeError = null;
-process.stdout.on('error', (err) => { writeError = err.code || err.message; });
-process.stderr.on('error', (err) => { writeError = err.code || err.message; });
+process.stdout.on('error', (err) => { writeError ??= err.code || err.message; });
+process.stderr.on('error', (err) => { writeError ??= err.code || err.message; });
 const timer = setInterval(() => {
   if (!fs.existsSync(${JSON.stringify(triggerFile)})) return;
   clearInterval(timer);
-  process.stdout.write('grandchild-post-return-stdout\\n' + 'z'.repeat(65536) + '\\n', () => {
-    process.stderr.write('grandchild-post-return-stderr\\n', () => {
+  process.stdout.write('grandchild-post-return-stdout\\n' + 'z'.repeat(65536) + '\\n', (stdoutErr) => {
+    if (stdoutErr) writeError ??= stdoutErr.code || stdoutErr.message;
+    process.stderr.write('grandchild-post-return-stderr\\n', (stderrErr) => {
+      if (stderrErr) writeError ??= stderrErr.code || stderrErr.message;
       fs.writeFileSync(${JSON.stringify(resultFile)}, JSON.stringify({ survived: true, writeError }));
       process.exit(0);
     });
