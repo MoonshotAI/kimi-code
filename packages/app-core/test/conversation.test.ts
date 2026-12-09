@@ -297,6 +297,25 @@ describe('conversationToTurns', () => {
     });
   });
 
+  it('leaves no result text when a ReadMediaFile result only wraps its image', () => {
+    const media = { kind: 'image' as const, file_id: 'f_1', media_type: 'image/png' };
+    const [read, other] = toolsOf(project([
+      turn(0, [
+        opener('p0', 'Look at the screenshot'),
+        tool('read-1', {
+          name: 'ReadMediaFile',
+          input: { path: '/tmp/shot.png' },
+          output: '<image path="/tmp/shot.png"></image>',
+          media: [media],
+        }),
+        tool('mcp-1', { name: 'mcp__screenshots__take', output: 'Size: 99 bytes', media: [media] }),
+      ]),
+    ]));
+
+    expect(read?.resultText).toBe('');
+    expect(other?.resultText).toBe('Size: 99 bytes');
+  });
+
   it.each([
     {
       label: 'native-resolution region crop',
