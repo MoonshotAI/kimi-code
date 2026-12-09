@@ -452,9 +452,6 @@ const isDev = import.meta.env.DEV;
 .chat-header.macos-desktop input {
   -webkit-app-region: no-drag;
 }
-:global(.app:not(.mobile) .chat-header) {
-  transition: padding-left 0.28s cubic-bezier(0.4, 0, 0.2, 1);
-}
 :global(.app.sidebar-collapsed .chat-header) {
   padding-left: var(--header-collapsed-clearance);
 }
