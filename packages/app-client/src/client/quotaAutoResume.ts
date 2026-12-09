@@ -16,6 +16,7 @@ export const QUOTA_AUTO_RESUME_FALLBACK_DELAYS_MS = [60 * 1000, 5 * 60 * 1000, Q
 const SAME_WINDOW_TOLERANCE_MS = 60 * 1000;
 const SCHEDULER_LOCK_NAME = 'kimi-web.quota-auto-resume.fire';
 const PROMPT_ID_CONFLICT_CODE = 40927;
+const MAX_CANCEL_ENTRIES = 64;
 const MANAGED_QUOTA_MESSAGE_PATTERN = /usage limit|quota|5-hour|7-day|weekly|monthly|billing cycle/i;
 
 export interface QuotaAutoResumeHost {
@@ -59,6 +60,23 @@ export interface QuotaAutoResumePendingRecord {
   readonly recoveredAt?: string;
   readonly consumedAt?: string;
   readonly dispatchedAt?: string;
+}
+
+interface CancelSessionEntry {
+  readonly gen: number;
+  readonly at: number;
+}
+
+interface QuotaAutoResumeCancelState {
+  readonly seq: number;
+  readonly globalGen: number;
+  readonly evictedGen: number;
+  readonly sessions: Record<string, CancelSessionEntry>;
+}
+
+interface CancelSnapshot {
+  readonly globalGen: number;
+  readonly sessionGen: number;
 }
 
 interface PendingResume {
@@ -153,6 +171,137 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
   let ticker: ReturnType<typeof setInterval> | undefined;
   let consumedResetAtMs: number[] = [];
   let lastNullResetAtMs: number | undefined;
+
+  function parseCancelState(raw: unknown, currentNow: number): QuotaAutoResumeCancelState {
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+      return { seq: 0, globalGen: 0, evictedGen: 0, sessions: {} };
+    }
+    const obj = raw as Record<string, unknown>;
+    const seq = typeof obj.seq === 'number' && Number.isSafeInteger(obj.seq) && obj.seq >= 0 ? obj.seq : 0;
+    const globalGen =
+      typeof obj.globalGen === 'number' && Number.isSafeInteger(obj.globalGen) && obj.globalGen >= 0 && obj.globalGen <= seq
+        ? obj.globalGen
+        : 0;
+    let evictedGen =
+      typeof obj.evictedGen === 'number' &&
+      Number.isSafeInteger(obj.evictedGen) &&
+      obj.evictedGen >= 0 &&
+      obj.evictedGen <= seq
+        ? obj.evictedGen
+        : 0;
+    const sessions: Record<string, CancelSessionEntry> = {};
+    if (obj.sessions !== null && typeof obj.sessions === 'object' && !Array.isArray(obj.sessions)) {
+      for (const [sid, value] of Object.entries(obj.sessions as Record<string, unknown>)) {
+        if (sid === '' || value === null || typeof value !== 'object' || Array.isArray(value)) continue;
+        const entry = value as Record<string, unknown>;
+        if (
+          typeof entry.gen !== 'number' ||
+          !Number.isSafeInteger(entry.gen) ||
+          entry.gen < 0 ||
+          entry.gen > seq ||
+          typeof entry.at !== 'number' ||
+          !Number.isFinite(entry.at)
+        ) {
+          continue;
+        }
+        if (currentNow - entry.at > QUOTA_AUTO_RESUME_MAX_WAIT_MS) {
+          evictedGen = Math.max(evictedGen, entry.gen);
+          continue;
+        }
+        sessions[sid] = { gen: entry.gen, at: entry.at };
+      }
+    }
+    return { seq, globalGen, evictedGen, sessions };
+  }
+
+  function readCancelState(currentNow: number): QuotaAutoResumeCancelState {
+    return parseCancelState(safeGetJson<unknown>(STORAGE_KEYS.quotaAutoResumeCancel), currentNow);
+  }
+
+  function effectiveSessionGen(state: QuotaAutoResumeCancelState, sessionId: string): number {
+    return state.sessions[sessionId]?.gen ?? state.evictedGen;
+  }
+
+  function snapshotCancelState(sessionId: string, currentNow: number): CancelSnapshot {
+    const state = readCancelState(currentNow);
+    return {
+      globalGen: state.globalGen,
+      sessionGen: effectiveSessionGen(state, sessionId),
+    };
+  }
+
+  function isAdmissionCancelled(sessionId: string, snapshot: CancelSnapshot, currentNow: number): boolean {
+    const state = readCancelState(currentNow);
+    return (
+      state.globalGen !== snapshot.globalGen || effectiveSessionGen(state, sessionId) !== snapshot.sessionGen
+    );
+  }
+
+  function writeVerifiedCancelState(next: QuotaAutoResumeCancelState, currentNow: number): boolean {
+    safeSetJson(STORAGE_KEYS.quotaAutoResumeCancel, next);
+    const verified = readCancelState(currentNow);
+    return verified.seq === next.seq;
+  }
+
+  function recordCancellation(opts: { global?: boolean; sessionIds?: readonly string[] }): boolean {
+    const currentNow = now();
+    const prev = readCancelState(currentNow);
+    const nextSeq = prev.seq + 1;
+    const nextGlobalGen = opts.global === true ? nextSeq : prev.globalGen;
+    let nextEvictedGen = prev.evictedGen;
+    const mergedSessions: Record<string, CancelSessionEntry> = { ...prev.sessions };
+    for (const sid of opts.sessionIds ?? []) {
+      if (sid !== '') mergedSessions[sid] = { gen: nextSeq, at: currentNow };
+    }
+    const sessionEntries = Object.entries(mergedSessions).toSorted((a, b) => b[1].gen - a[1].gen);
+    const cappedSessions: Record<string, CancelSessionEntry> = {};
+    for (const [index, [sid, entry]] of sessionEntries.entries()) {
+      if (index < MAX_CANCEL_ENTRIES) {
+        cappedSessions[sid] = entry;
+      } else {
+        nextEvictedGen = Math.max(nextEvictedGen, entry.gen);
+      }
+    }
+    const fullNext: QuotaAutoResumeCancelState = {
+      seq: nextSeq,
+      globalGen: nextGlobalGen,
+      evictedGen: nextEvictedGen,
+      sessions: cappedSessions,
+    };
+    if (writeVerifiedCancelState(fullNext, currentNow)) return true;
+    const minimalSessions: Record<string, CancelSessionEntry> = {};
+    for (const sid of opts.sessionIds ?? []) {
+      if (sid !== '') minimalSessions[sid] = { gen: nextSeq, at: currentNow };
+    }
+    let minimalEvictedGen = nextEvictedGen;
+    for (const [sid, entry] of Object.entries(prev.sessions)) {
+      if (minimalSessions[sid] === undefined) minimalEvictedGen = Math.max(minimalEvictedGen, entry.gen);
+    }
+    return writeVerifiedCancelState(
+      {
+        seq: nextSeq,
+        globalGen: nextGlobalGen,
+        evictedGen: minimalEvictedGen,
+        sessions: minimalSessions,
+      },
+      currentNow,
+    );
+  }
+
+  function collectSessionIdsFor(predicate: (sessionId: string) => boolean): string[] {
+    const ids = new Set<string>();
+    for (const sid of checkingSessions.keys()) {
+      if (predicate(sid)) ids.add(sid);
+    }
+    if (pending !== undefined && predicate(pending.sessionId)) ids.add(pending.sessionId);
+    if (running !== undefined && predicate(running.sessionId)) ids.add(running.sessionId);
+    const stored = parseStoredReservation(safeGetString(STORAGE_KEYS.quotaAutoResumePending));
+    if (stored !== null && stored.consumedAt === undefined && predicate(stored.sessionId)) ids.add(stored.sessionId);
+    for (const sid of Object.keys(readCancelState(now()).sessions)) {
+      if (predicate(sid)) ids.add(sid);
+    }
+    return [...ids];
+  }
 
   function isSameReservation(record: QuotaAutoResumePendingRecord, sessionId: string, failedTurnId: string): boolean {
     return record.sessionId === sessionId && record.failedTurnId === failedTurnId;
@@ -587,11 +736,15 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     maybeStopWatchdog();
   }
 
-  async function claimReservation(task: PendingResume): Promise<'claimed' | 'rejected' | 'storage_failed'> {
+  async function claimReservation(
+    task: PendingResume,
+    cancelSnap: CancelSnapshot,
+  ): Promise<'claimed' | 'rejected' | 'storage_failed'> {
     if (!isEnabled()) return 'rejected';
     try {
       return await withLock(async () => {
         if (!isCurrent(task)) return 'rejected';
+        if (isAdmissionCancelled(task.sessionId, cancelSnap, now())) return 'rejected';
         const active = readActiveReservation();
         if (active !== null) {
           if (active.consumedAt !== undefined) {
@@ -613,6 +766,10 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
         }
         if (!writeStoredReservation(task)) {
           return isWriteSuperseded(task) ? 'rejected' : 'storage_failed';
+        }
+        if (isAdmissionCancelled(task.sessionId, cancelSnap, now())) {
+          releaseStoredReservation(task);
+          return 'rejected';
         }
         task.hasStoredReservation = true;
         return 'claimed';
@@ -1706,6 +1863,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     const currentNow = now();
     const parsedEndedAt = endedAt === undefined ? NaN : Date.parse(endedAt);
     const failedAt = Number.isFinite(parsedEndedAt) ? Math.min(parsedEndedAt, currentNow) : currentNow;
+    const cancelSnap = snapshotCancelState(sessionId, currentNow);
     const token = (checkSeq += 1);
     checkingSessions.set(sessionId, token);
     host.onAdmissionChecking?.(sessionId, failedTurnId, true);
@@ -1737,6 +1895,10 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
         return;
       }
       checkingSessions.delete(sessionId);
+      if (isAdmissionCancelled(sessionId, cancelSnap, now())) {
+        settleAdmission(false);
+        return;
+      }
       if (!isEnabled() || (!managed && !lookupFailed)) {
         settleAdmission(false);
         return;
@@ -1776,7 +1938,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
       };
       pending = task;
       startWatchdog();
-      const claim = await claimReservation(task);
+      const claim = await claimReservation(task, cancelSnap);
       if (claim !== 'claimed' || !isCurrent(task)) {
         const storageFailed = claim === 'storage_failed' && isCurrent(task);
         if (isCurrent(task)) dropPending(task, { release: false });
@@ -1823,19 +1985,29 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
   }
 
   function cancelSession(sessionId: string): void {
+    const cancelOpts = { sessionIds: [sessionId] };
+    const persisted = recordCancellation(cancelOpts);
     checkingSessions.delete(sessionId);
     if (pending?.sessionId === sessionId) dropPending(pending);
     if (running?.sessionId === sessionId) cancelRunning(running);
     releaseMatchingStoredReservation((record) => record.sessionId === sessionId);
+    if (!persisted) recordCancellation(cancelOpts);
   }
 
-  function clearAll(shouldClear: (sessionId: string) => boolean = () => true): void {
+  function clearAll(shouldClear?: (sessionId: string) => boolean): void {
+    const isGlobal = shouldClear === undefined;
+    const predicate = shouldClear ?? (() => true);
+    const sessionIds = isGlobal ? [] : collectSessionIdsFor(predicate);
+    const cancelOpts = isGlobal ? { global: true } : { sessionIds };
+    const shouldRecord = isGlobal || sessionIds.length > 0;
+    const persisted = shouldRecord ? recordCancellation(cancelOpts) : true;
     for (const sessionId of checkingSessions.keys()) {
-      if (shouldClear(sessionId)) checkingSessions.delete(sessionId);
+      if (predicate(sessionId)) checkingSessions.delete(sessionId);
     }
-    if (pending !== undefined && shouldClear(pending.sessionId)) dropPending(pending);
-    if (running !== undefined && shouldClear(running.sessionId)) cancelRunning(running);
-    releaseMatchingStoredReservation((record) => shouldClear(record.sessionId));
+    if (pending !== undefined && predicate(pending.sessionId)) dropPending(pending);
+    if (running !== undefined && predicate(running.sessionId)) cancelRunning(running);
+    releaseMatchingStoredReservation((record) => predicate(record.sessionId));
+    if (shouldRecord && !persisted) recordCancellation(cancelOpts);
     maybeStopWatchdog();
   }
 

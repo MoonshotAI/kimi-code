@@ -9325,4 +9325,205 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
     expect(submitResume).toHaveBeenCalledTimes(2);
     expect(submitResume.mock.calls[1]![0]).toBe('sB');
   });
+
+  it.each(['isManagedKimiSession', 'captureIdentity'] as const)(
+    'does not let a tab finishing %s reclaim a session cancelled by another tab',
+    async (suspendedStep) => {
+      const resetAt = new Date(BASE_MS + 60_000).toISOString();
+      let releaseManagedB!: (managed: boolean) => void;
+      let releaseIdentityB!: (identity: string | undefined) => void;
+      const submitA = vi.fn(async () => true);
+      const submitB = vi.fn(async () => true);
+      const settledB = vi.fn();
+      const tabA = createQuotaAutoResume({
+        enabled: () => true,
+        isManagedKimiSession: () => true,
+        captureIdentity: async () => 'acct-1',
+        getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+        checkSessionReady: async () => true,
+        submitResume: submitA,
+        random: () => 0,
+      });
+      const tabB = createQuotaAutoResume({
+        enabled: () => true,
+        isManagedKimiSession: () =>
+          suspendedStep === 'isManagedKimiSession'
+            ? new Promise<boolean>((resolve) => {
+                releaseManagedB = resolve;
+              })
+            : true,
+        captureIdentity: () =>
+          suspendedStep === 'captureIdentity'
+            ? new Promise<string | undefined>((resolve) => {
+                releaseIdentityB = resolve;
+              })
+            : Promise.resolve('acct-1'),
+        getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+        checkSessionReady: async () => true,
+        submitResume: submitB,
+        onAdmissionSettled: settledB,
+        random: () => 0,
+      });
+
+      expect(tabA.handleTurnFailed('s1', 't1', QUOTA_403)).toBe(true);
+      expect(tabB.handleTurnFailed('s1', 't1', QUOTA_403)).toBe(true);
+      await flushAsync();
+      expect(storedPending()).toMatchObject({ sessionId: 's1', failedTurnId: 't1', resetAt });
+      expect(tabB.hasPending()).toBe(false);
+
+      tabA.cancelSession('s1');
+      expect(storedPending()).toBeNull();
+
+      if (suspendedStep === 'isManagedKimiSession') releaseManagedB(true);
+      else releaseIdentityB('acct-1');
+      await flushAsync();
+      expect(tabB.hasPending()).toBe(false);
+      expect(storedPending()).toBeNull();
+      expect(settledB).toHaveBeenCalledWith('s1', 't1', false);
+
+      await vi.advanceTimersByTimeAsync(60_000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+      await flushAsync();
+      expect(submitA).not.toHaveBeenCalled();
+      expect(submitB).not.toHaveBeenCalled();
+
+      expect(tabA.handleTurnFailed('s1', 't2', QUOTA_403)).toBe(true);
+      await flushAsync();
+      expect(tabA.hasPending()).toBe(true);
+      expect(storedPending()).toMatchObject({ sessionId: 's1', failedTurnId: 't2' });
+      tabA.clearAll();
+      tabB.clearAll();
+      vi.clearAllTimers();
+    },
+  );
+
+  it('rejects an in-flight admission when another tab cancels via clearAll or while waiting for the claim lock', async () => {
+    const resetAt = new Date(BASE_MS + 60_000).toISOString();
+    let releaseLockB!: () => void;
+    const lockEnteredB = new Promise<void>((resolve) => {
+      releaseLockB = resolve;
+    });
+    let resumeLockB!: () => void;
+    const lockGateB = new Promise<void>((resolve) => {
+      resumeLockB = resolve;
+    });
+    const submitB = vi.fn(async () => true);
+    const tabA = createQuotaAutoResume({
+      enabled: () => true,
+      isManagedKimiSession: () => true,
+      getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      checkSessionReady: async () => true,
+      submitResume: async () => true,
+      random: () => 0,
+    });
+    const tabB = createQuotaAutoResume({
+      enabled: () => true,
+      isManagedKimiSession: () => true,
+      getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      checkSessionReady: async () => true,
+      submitResume: submitB,
+      withLock: async <T>(fn: () => Promise<T>): Promise<T> => {
+        releaseLockB();
+        await lockGateB;
+        return fn();
+      },
+      random: () => 0,
+    });
+
+    expect(tabA.handleTurnFailed('s1', 't1', QUOTA_403)).toBe(true);
+    expect(tabB.handleTurnFailed('s1', 't1', QUOTA_403)).toBe(true);
+    await lockEnteredB;
+    await flushAsync();
+    expect(storedPending()).toMatchObject({ sessionId: 's1', failedTurnId: 't1' });
+
+    tabA.clearAll();
+    expect(storedPending()).toBeNull();
+
+    resumeLockB();
+    await flushAsync();
+    expect(tabB.hasPending()).toBe(false);
+    expect(storedPending()).toBeNull();
+
+    await vi.advanceTimersByTimeAsync(60_000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    await flushAsync();
+    expect(submitB).not.toHaveBeenCalled();
+    vi.clearAllTimers();
+  });
+
+  it('keeps filtered clearAll scoped to matching sessions while rejecting their in-flight cross-tab admissions', async () => {
+    const resetAt = new Date(BASE_MS + 60_000).toISOString();
+    let releaseManagedS1!: (managed: boolean) => void;
+    let releaseManagedS2!: (managed: boolean) => void;
+    const submitS1 = vi.fn(async () => true);
+    const submitS2 = vi.fn(async () => true);
+    const tabA = createQuotaAutoResume({
+      enabled: () => true,
+      isManagedKimiSession: () => true,
+      getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      checkSessionReady: async () => true,
+      submitResume: async () => true,
+      random: () => 0,
+    });
+    let firstS1 = true;
+    let firstS2 = true;
+    const tabBLocal = createQuotaAutoResume({
+      enabled: () => true,
+      isManagedKimiSession: () => {
+        if (firstS1) {
+          firstS1 = false;
+          return new Promise<boolean>((resolve) => {
+            releaseManagedS1 = resolve;
+          });
+        }
+        return true;
+      },
+      getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      checkSessionReady: async () => true,
+      submitResume: submitS1,
+      random: () => 0,
+    });
+    const tabBSsh = createQuotaAutoResume({
+      enabled: () => true,
+      isManagedKimiSession: () => {
+        if (firstS2) {
+          firstS2 = false;
+          return new Promise<boolean>((resolve) => {
+            releaseManagedS2 = resolve;
+          });
+        }
+        return true;
+      },
+      getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      checkSessionReady: async () => true,
+      submitResume: submitS2,
+      random: () => 0,
+    });
+
+    expect(tabA.handleTurnFailed('s1', 't1', QUOTA_403)).toBe(true);
+    expect(tabBLocal.handleTurnFailed('s1', 't1', QUOTA_403)).toBe(true);
+    expect(tabBSsh.handleTurnFailed('ssh:s2', 't2', QUOTA_403)).toBe(true);
+    await flushAsync();
+    expect(storedPending()).toMatchObject({ sessionId: 's1', failedTurnId: 't1' });
+
+    tabA.clearAll((sid) => !sid.startsWith('ssh:'));
+    expect(storedPending()).toBeNull();
+
+    releaseManagedS1(true);
+    await flushAsync();
+    expect(tabBLocal.hasPending()).toBe(false);
+    expect(storedPending()).toBeNull();
+
+    releaseManagedS2(true);
+    await flushAsync();
+    expect(tabBSsh.hasPending()).toBe(true);
+    expect(storedPending()).toMatchObject({ sessionId: 'ssh:s2', failedTurnId: 't2' });
+
+    await vi.advanceTimersByTimeAsync(60_000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    await flushAsync();
+    expect(submitS1).not.toHaveBeenCalled();
+    expect(submitS2).toHaveBeenCalledTimes(1);
+    tabA.clearAll();
+    tabBLocal.clearAll();
+    tabBSsh.clearAll();
+    vi.clearAllTimers();
+  });
 });

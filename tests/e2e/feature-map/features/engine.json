@@ -76,6 +76,7 @@
     {"id": "X05", "feature": "开启 agent 实时进度通知工具", "surfaces": ["tui", "desktop", "web", "acp", "cli", "kap"], "risk": "P2", "sources": ["flag:notify_user"], "tests": ["packages/agent-core-v2/test/features/notify/tools/notify-user.test.ts"], "flag": "notify_user"},
     {"id": "X06", "feature": "开启空闲时预测下一条提示词", "surfaces": ["tui", "desktop", "web"], "risk": "P2", "sources": ["flag:prompt_prediction"], "tests": ["packages/agent-core-v2/test/features/promptPrediction/promptPrediction.test.ts"], "flag": "prompt_prediction"},
     {"id": "X07", "feature": "开启上下文组成和请求条目的检查", "surfaces": ["desktop", "web"], "risk": "P2", "sources": ["flag:context_inspector"], "tests": ["packages/agent-core-v2/test/features/tokenCounting/agent/tokenCounting.test.ts"], "flag": "context_inspector"},
-    {"id": "X08", "feature": "开启 Tower 多 agent 工作与评审流程", "surfaces": ["tui", "desktop", "web", "kap"], "risk": "P2", "sources": ["flag:tower"], "tests": ["packages/agent-core-v2/test/features/tower/towerFeature.test.ts"], "flag": "tower"}
+    {"id": "X08", "feature": "开启 Tower 多 agent 工作与评审流程", "surfaces": ["tui", "desktop", "web", "kap"], "risk": "P2", "sources": ["flag:tower"], "tests": ["packages/agent-core-v2/test/features/tower/towerFeature.test.ts"], "flag": "tower"},
+    {"id": "X09", "feature": "开启额度恢复后自动继续", "surfaces": ["desktop", "web"], "risk": "P2", "sources": ["flag:quota_auto_resume"], "tests": ["packages/app-client/test/quotaAutoResume.test.ts", "apps/desktop/tests/renderer/quotaAutoResumeLabGate.test.ts"], "flag": "quota_auto_resume"}
   ]
 }
