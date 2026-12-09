@@ -13,6 +13,7 @@ import {
   gateImageFormatParts,
   IMAGE_BYTE_BUDGET,
   MAX_IMAGE_EDGE_PX,
+  READ_IMAGE_BYTE_BUDGET,
 } from '#/agent/media/image-compress';
 import type { ITelemetryService } from '#/app/telemetry/telemetry';
 import { sniffImageDimensions } from '#/agent/media/file-type';

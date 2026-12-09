@@ -497,11 +497,12 @@ describe('ReadMediaFileTool', () => {
     const png = Buffer.from(await image.getBuffer('image/png'));
     const budget = (await image.getBuffer('image/jpeg', { quality: 60 })).length + 256;
     expect(png.length).toBeGreaterThan(budget);
-    setConfiguredReadImageByteBudget(budget);
-
-    const result = await execute(makeTool({ '/workspace/shot.png': { data: png } }), {
-      path: '/workspace/shot.png',
-    });
+    const result = await execute(
+      makeTool({ '/workspace/shot.png': { data: png } }, undefined, testMediaStore(), stubImageLimits({ readByteBudget: budget })),
+      {
+        path: '/workspace/shot.png',
+      },
+    );
 
     const systemText = noteText(result);
     expect(systemText).toContain('Original dimensions: 1200x800');
@@ -524,10 +525,8 @@ describe('ReadMediaFileTool', () => {
     const png = Buffer.from(await image.getBuffer('image/png'));
     const rgbSize = (await image.getBuffer('image/png', { deflateLevel: 9, colorType: 2 })).length;
     expect(png.length).toBeGreaterThan(rgbSize);
-    setConfiguredReadImageByteBudget(rgbSize);
-
     const store = testMediaStore();
-    const result = await execute(makeTool({ '/workspace/ui.png': { data: png } }, undefined, store), {
+    const result = await execute(makeTool({ '/workspace/ui.png': { data: png } }, undefined, store, stubImageLimits({ readByteBudget: rgbSize })), {
       path: '/workspace/ui.png',
     });
 
