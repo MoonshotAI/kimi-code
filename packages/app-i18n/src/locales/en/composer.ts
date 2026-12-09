@@ -83,6 +83,5 @@ export default {
   linkEditInvalidUrl: 'Enter a valid http(s) URL',
   linkEditSave: 'Save',
   linkCopy: 'Copy link',
-  linkOpen: 'Open link',
   linkRemove: 'Remove link',
 } as const;

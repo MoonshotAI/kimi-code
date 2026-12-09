@@ -66,13 +66,13 @@ export interface MentionTooltipHost {
   linkUrlLabel?: () => string;
   editLinkLabel?: () => string;
   copyLinkLabel?: () => string;
-  openLinkLabel?: () => string;
   removeLinkLabel?: () => string;
   linkEditTextLabel?: () => string;
   linkEditUrlLabel?: () => string;
   linkEditSaveLabel?: () => string;
   linkEditCancelLabel?: () => string;
   linkEditInvalidUrlLabel?: () => string;
+  attachTooltip?: (target: HTMLElement, text: string) => () => void;
   viewPastedTextLabel?: () => string;
   openPastedText?: (text: string, save?: (text: string) => void) => void;
   pastedTextStats?: (lineCount: number, charCount: number) => string;
@@ -452,12 +452,27 @@ export function buildPastedTextTooltip(
   return card;
 }
 
-function buildLinkCardButton(className: string, label: string, run: (button: HTMLButtonElement) => void): HTMLButtonElement {
+type AttachTooltip = (target: HTMLElement, text: string) => void;
+
+function buildLinkCardIconButton(label: string, icon: string, tooltip: AttachTooltip | undefined, run: (button: HTMLButtonElement) => void): HTMLButtonElement {
+  const button = buildLinkCardButton('link-card-icon', run);
+  button.setAttribute('aria-label', label);
+  button.innerHTML = icon;
+  tooltip?.(button, label);
+  return button;
+}
+
+function tooltipWhenTruncated(target: HTMLElement, text: string, tooltip: AttachTooltip | undefined): void {
+  if (tooltip === undefined) return;
+  target.addEventListener('pointerenter', () => {
+    if (target.scrollWidth > target.clientWidth) tooltip(target, text);
+  }, { once: true });
+}
+
+function buildLinkCardButton(className: string, run: (button: HTMLButtonElement) => void): HTMLButtonElement {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = className;
-  button.title = label;
-  button.setAttribute('aria-label', label);
   button.addEventListener('click', (event) => {
     event.preventDefault();
     event.stopPropagation();
@@ -473,8 +488,8 @@ export function buildLinkCard(
     urlLabel?: string;
     editLabel?: string;
     copyLabel?: string;
-    openLabel?: string;
     removeLabel?: string;
+    tooltip?: AttachTooltip;
     onEdit?: () => void;
     onRemove?: () => void;
   } = {},
@@ -489,22 +504,22 @@ export function buildLinkCard(
   const textValue = document.createElement('span');
   textValue.className = 'link-card-value';
   textValue.textContent = attrs.label;
-  textValue.title = attrs.label;
+  tooltipWhenTruncated(textValue, attrs.label, opts.tooltip);
   const urlKey = document.createElement('span');
   urlKey.className = 'link-card-key';
   urlKey.textContent = opts.urlLabel ?? 'URL:';
-  const urlValue = buildLinkCardButton('link-card-value link-card-url', opts.openLabel ?? 'Open link', () => {
+  const urlValue = buildLinkCardButton('link-card-value link-card-url', () => {
     window.open(attrs.href, '_blank', 'noopener');
   });
   urlValue.textContent = attrs.href;
-  urlValue.title = attrs.href;
+  tooltipWhenTruncated(urlValue, attrs.href, opts.tooltip);
   rows.append(textKey, textValue, urlKey, urlValue);
   card.append(rows);
 
   const actions = document.createElement('div');
   actions.className = 'link-card-actions';
   const copyIcon = iconSvg('copy', 'sm');
-  const copy = buildLinkCardButton('link-card-icon', opts.copyLabel ?? 'Copy link', (button) => {
+  const copy = buildLinkCardIconButton(opts.copyLabel ?? 'Copy link', copyIcon, opts.tooltip, (button) => {
     void (async () => {
       if (!(await copyTextToClipboard(attrs.href))) return;
       button.innerHTML = iconSvg('check', 'sm');
@@ -513,17 +528,14 @@ export function buildLinkCard(
       }, COPY_FEEDBACK_MS());
     })();
   });
-  copy.innerHTML = copyIcon;
   actions.append(copy);
   if (opts.onRemove !== undefined) {
     const onRemove = opts.onRemove;
-    const remove = buildLinkCardButton('link-card-icon', opts.removeLabel ?? 'Remove link', () => onRemove());
-    remove.innerHTML = iconSvg('close', 'sm');
-    actions.append(remove);
+    actions.append(buildLinkCardIconButton(opts.removeLabel ?? 'Remove link', iconSvg('close', 'sm'), opts.tooltip, () => onRemove()));
   }
   if (opts.onEdit !== undefined) {
     const onEdit = opts.onEdit;
-    const edit = buildLinkCardButton('link-card-edit', opts.editLabel ?? 'Edit link', () => onEdit());
+    const edit = buildLinkCardButton('link-card-edit', () => onEdit());
     edit.textContent = opts.editLabel ?? 'Edit link';
     actions.append(edit);
   }
@@ -576,14 +588,14 @@ export function buildLinkEditForm(
 
   const actions = document.createElement('div');
   actions.className = 'link-card-actions';
-  const cancel = buildLinkCardButton('link-card-edit', opts.cancelLabel ?? 'Cancel', () => opts.onCancel());
+  const cancel = buildLinkCardButton('link-card-edit', () => opts.onCancel());
   cancel.textContent = opts.cancelLabel ?? 'Cancel';
   const parsed = (): LinkAttrs | null => parseEditedLink(urlInput.value, labelInput.value);
   const save = (): void => {
     const next = parsed();
     if (next !== null) opts.onSave({ ...next, customLabel: next.label !== attrs.label ? true : undefined });
   };
-  const confirm = buildLinkCardButton('link-card-edit link-edit-save', opts.saveLabel ?? 'Save', save);
+  const confirm = buildLinkCardButton('link-card-edit link-edit-save', save);
   confirm.textContent = opts.saveLabel ?? 'Save';
   actions.append(cancel, confirm);
   root.append(actions);
@@ -682,6 +694,7 @@ export function startMentionTooltip(host: MentionTooltipHost): () => void {
   let linkEditing = false;
   let bubbleComposing = false;
   let bubbleCompositionEndedAt = 0;
+  const contentTooltipDisposers: Array<() => void> = [];
   const probeCache = new Map<string, number>();
   const probeInflight = new Map<string, Promise<boolean>>();
 
@@ -747,7 +760,16 @@ export function startMentionTooltip(host: MentionTooltipHost): () => void {
     pill.classList.add('mention-inert');
   }
 
+  function attachContentTooltip(target: HTMLElement, text: string): void {
+    if (host.attachTooltip !== undefined) contentTooltipDisposers.push(host.attachTooltip(target, text));
+  }
+
+  function disposeContentTooltips(): void {
+    for (const dispose of contentTooltipDisposers.splice(0)) dispose();
+  }
+
   function contentFor(pill: HTMLElement): HTMLElement {
+    disposeContentTooltips();
     if (mediaPopoverCtl?.mintedUrl != null) URL.revokeObjectURL(mediaPopoverCtl.mintedUrl);
     mediaPopoverCtl = null;
     if (pill.classList.contains('browser-reference-pill')) return browserReferenceTooltip(pill);
@@ -877,8 +899,8 @@ export function startMentionTooltip(host: MentionTooltipHost): () => void {
           urlLabel: host.linkUrlLabel?.(),
           editLabel: host.editLinkLabel?.(),
           copyLabel: host.copyLinkLabel?.(),
-          openLabel: host.openLinkLabel?.(),
           removeLabel: host.removeLinkLabel?.(),
+          tooltip: attachContentTooltip,
           ...(inComposer ? {
             onEdit: () => startLinkEdit(pill, attrs),
             onRemove: () => {
@@ -971,6 +993,7 @@ export function startMentionTooltip(host: MentionTooltipHost): () => void {
       if (next !== undefined) updateComposerLink(pill, next);
       editor?.focus();
     };
+    disposeContentTooltips();
     const form = buildLinkEditForm(attrs, {
       textLabel: host.linkEditTextLabel?.(),
       urlLabel: host.linkEditUrlLabel?.(),
@@ -1182,6 +1205,7 @@ export function startMentionTooltip(host: MentionTooltipHost): () => void {
     pinnedByClick = false;
     linkEditing = false;
     bubbleComposing = false;
+    disposeContentTooltips();
     clearShowTimer();
     clearHideTimer();
     anchor?.removeAttribute('aria-describedby');

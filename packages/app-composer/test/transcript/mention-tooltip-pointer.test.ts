@@ -126,7 +126,19 @@ describe('composer link tooltip', () => {
   it('turns the hover card into an inline edit form for branded links inside the composer', async () => {
     vi.useFakeTimers();
     stop?.();
-    stop = startMentionTooltip({ editLinkLabel: () => 'Edit link', linkEditTextLabel: () => 'Text', linkEditUrlLabel: () => 'URL' });
+    const tooltips: Array<{ target: HTMLElement; text: string; disposed: boolean }> = [];
+    stop = startMentionTooltip({
+      editLinkLabel: () => 'Edit link',
+      copyLinkLabel: () => 'Copy link',
+      removeLinkLabel: () => 'Remove link',
+      linkEditTextLabel: () => 'Text',
+      linkEditUrlLabel: () => 'URL',
+      attachTooltip: (target, text) => {
+        const entry = { target, text, disposed: false };
+        tooltips.push(entry);
+        return () => { entry.disposed = true; };
+      },
+    });
     const editor = document.createElement('div');
     editor.className = 'ProseMirror ProseMirror-focused';
     const pill = buildLinkPill({ href: 'https://www.kimi.com/chat/abc', label: 'Kimi Chat', kind: 'kimi' });
@@ -136,9 +148,16 @@ describe('composer link tooltip', () => {
     move(pill, 20, 20);
     await vi.runOnlyPendingTimersAsync();
     expect(document.querySelector('.mention-tip')?.classList.contains('mention-tip--card')).toBe(true);
+    const iconButtons = [...document.querySelectorAll<HTMLButtonElement>('.link-card .link-card-icon')];
+    expect(tooltips.map(({ target, text }) => [target, text])).toEqual([[iconButtons[0], 'Copy link'], [iconButtons[1], 'Remove link']]);
+    expect(document.querySelector('.mention-tip [title]')).toBeNull();
     const editBtn = document.querySelector<HTMLButtonElement>('.link-card .link-card-edit');
     expect(editBtn?.textContent).toBe('Edit link');
+    expect(editBtn?.hasAttribute('aria-label')).toBe(false);
     editBtn!.click();
+    expect(tooltips.every((entry) => entry.disposed)).toBe(true);
+    expect(tooltips).toHaveLength(2);
+    expect(document.querySelector('.mention-tip [title]')).toBeNull();
 
     const inputs = [...document.querySelectorAll<HTMLInputElement>('.mention-tip .link-edit-form .link-edit-input')];
     expect(inputs.map((input) => input.value)).toEqual(['Kimi Chat', 'https://www.kimi.com/chat/abc']);

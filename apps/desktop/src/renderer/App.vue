@@ -78,7 +78,7 @@ import { stripSkillPrefix, skillCommandArgs } from '@moonshot-ai/app-core/lib';
 import { TOWER_STATUS_PROMPT, TOWER_TEARDOWN_PROMPT } from '@moonshot-ai/app-core/lib';
 import { useContextInspector } from '@moonshot-ai/app-core/composables';
 import { sessionDisplayStatus, type SessionDisplayStatus } from '@moonshot-ai/app-core/lib';
-import { Icon, IconButton, installImeCompositionLatch, StatusDot } from '@moonshot-ai/app-ui';
+import { attachTooltip, Icon, IconButton, installImeCompositionLatch, StatusDot } from '@moonshot-ai/app-ui';
 import { hasCustomTitleBar, hasDesktopBridge, isMacosDesktop, isWindowsDesktop } from '@moonshot-ai/app-core/lib';
 import CustomTitleBar from './components/window/CustomTitleBar.vue';
 import TerminalDropZone from './components/terminal/TerminalDropZone.vue';
@@ -1261,13 +1261,13 @@ onMounted(() => {
     linkUrlLabel: () => t('composer.linkUrlLabel'),
     editLinkLabel: () => t('composer.linkEditTitle'),
     copyLinkLabel: () => t('composer.linkCopy'),
-    openLinkLabel: () => t('composer.linkOpen'),
     removeLinkLabel: () => t('composer.linkRemove'),
     linkEditTextLabel: () => t('composer.linkEditTextField'),
     linkEditUrlLabel: () => t('composer.linkEditUrlField'),
     linkEditSaveLabel: () => t('composer.linkEditSave'),
     linkEditCancelLabel: () => t('common.cancel'),
     linkEditInvalidUrlLabel: () => t('composer.linkEditInvalidUrl'),
+    attachTooltip,
     pastedTextStats,
     copyCommentLabel: () => t('selection.copyComment'),
     quoteBlockLabel: () => t('selection.quoteLabel'),
