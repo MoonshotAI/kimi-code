@@ -21,15 +21,17 @@ export const MAX_IMAGE_EDGE_PX = 2000;
 
 export const IMAGE_BYTE_BUDGET = DEFAULT_INLINE_IMAGE_BYTE_BUDGET;
 
-export const READ_IMAGE_BYTE_BUDGET = 256 * 1024;
+export const READ_IMAGE_BYTE_BUDGET = 500 * 1024;
 
-const JPEG_QUALITY_STEPS = [80, 60, 40, 20] as const;
+const JPEG_MAX_QUALITY = 90;
+
+const JPEG_MIN_QUALITY = 1;
+
+const JPEG_QUALITY_SEARCH_STEPS = 5;
 
 const DOWNSCALE_RATIO = 0.75;
 
 const MIN_DOWNSCALE_EDGE_PX = 256;
-
-const PNG_RESCALE_FLOOR_PX = 1000;
 
 const PNG_COLOR_TYPE_RGB = 2;
 
@@ -642,8 +644,6 @@ async function decodeToJimp(bytes: Uint8Array, normalizedMime: string): Promise<
 
 async function encodeWithinBudget(image: JimpImage, opts: EncodeOptions): Promise<EncodedImage> {
   const { preferLossless, byteBudget } = opts;
-  const preserveAlpha = preferLossless && image.hasAlpha();
-  const edges = downscaleEdges(Math.max(image.width, image.height));
   let smallest: EncodedImage | null = null;
 
   const consider = (candidate: EncodedImage): EncodedImage | null => {
@@ -652,43 +652,71 @@ async function encodeWithinBudget(image: JimpImage, opts: EncodeOptions): Promis
     }
     return candidate.data.length <= byteBudget ? candidate : null;
   };
-  const tryPng = async (scaled: JimpImage): Promise<EncodedImage | null> =>
-    consider({
-      data: await scaled.getBuffer('image/png', {
+
+  if (preferLossless) {
+    const png = consider({
+      data: await image.getBuffer('image/png', {
         deflateLevel: 9,
-        colorType: preserveAlpha ? PNG_COLOR_TYPE_RGBA : PNG_COLOR_TYPE_RGB,
+        colorType: image.hasAlpha() ? PNG_COLOR_TYPE_RGBA : PNG_COLOR_TYPE_RGB,
       }),
       mimeType: 'image/png',
-      width: scaled.width,
-      height: scaled.height,
+      width: image.width,
+      height: image.height,
     });
-
-  if (preserveAlpha) {
-    for (const edge of edges) {
-      const png = await tryPng(scaledToEdge(image, edge));
-      if (png !== null) return png;
-      if (edge < PNG_RESCALE_FLOOR_PX) break;
-    }
-  } else if (preferLossless) {
-    const png = await tryPng(image);
     if (png !== null) return png;
   }
 
-  for (const edge of edges) {
-    const scaled = scaledToEdge(image, edge);
-    for (const quality of JPEG_QUALITY_STEPS) {
-      const jpeg = consider({
-        data: await scaled.getBuffer('image/jpeg', { quality }),
-        mimeType: 'image/jpeg',
-        width: scaled.width,
-        height: scaled.height,
-        jpegQuality: quality,
-      });
-      if (jpeg !== null) return jpeg;
-    }
+  const opaque = image.hasAlpha() ? flattenOntoWhite(image) : image;
+  for (const edge of downscaleEdges(Math.max(opaque.width, opaque.height))) {
+    const jpeg = await searchJpegQuality(scaledToEdge(opaque, edge), consider);
+    if (jpeg !== null) return jpeg;
   }
 
   return smallest!;
+}
+
+async function searchJpegQuality(
+  image: JimpImage,
+  consider: (candidate: EncodedImage) => EncodedImage | null,
+): Promise<EncodedImage | null> {
+  const encodeAt = async (quality: number): Promise<EncodedImage | null> =>
+    consider({
+      data: await image.getBuffer('image/jpeg', { quality }),
+      mimeType: 'image/jpeg',
+      width: image.width,
+      height: image.height,
+      jpegQuality: quality,
+    });
+
+  const top = await encodeAt(JPEG_MAX_QUALITY);
+  if (top !== null) return top;
+  let best: EncodedImage | null = null;
+  let low = JPEG_MIN_QUALITY;
+  let high = JPEG_MAX_QUALITY - 1;
+  for (let step = 0; step < JPEG_QUALITY_SEARCH_STEPS && low <= high; step++) {
+    const quality = Math.floor((low + high) / 2);
+    const fitted = await encodeAt(quality);
+    if (fitted === null) {
+      high = quality - 1;
+    } else {
+      best = fitted;
+      low = quality + 1;
+    }
+  }
+  return best;
+}
+
+function flattenOntoWhite(image: JimpImage): JimpImage {
+  const flattened = image.clone();
+  const data = flattened.bitmap.data;
+  for (let offset = 0; offset < data.length; offset += 4) {
+    const alpha = data[offset + 3]! / 255;
+    for (let channel = offset; channel < offset + 3; channel++) {
+      data[channel] = Math.round(data[channel]! * alpha + 255 * (1 - alpha));
+    }
+    data[offset + 3] = 255;
+  }
+  return flattened;
 }
 
 function downscaleEdges(longest: number): number[] {

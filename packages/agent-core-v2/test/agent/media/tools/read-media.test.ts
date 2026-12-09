@@ -378,7 +378,7 @@ describe('ReadMediaFileTool', () => {
   });
 
   it('returns an actionable error when compression cannot meet the byte budget', async () => {
-    const oversized = Buffer.concat([pngBuffer(), Buffer.alloc(256 * 1024, 1)]);
+    const oversized = Buffer.concat([pngBuffer(), Buffer.alloc(500 * 1024, 1)]);
 
     const result = await execute(
       makeTool({ '/workspace/oversized.png': { data: oversized } }),
@@ -388,7 +388,7 @@ describe('ReadMediaFileTool', () => {
     expect(result).toEqual({
       isError: true,
       output:
-        'Image is too large to send safely after compression (262168 bytes; limit 262144 bytes and 2000px on the longest edge). ' +
+        'Image is too large to send safely after compression (512024 bytes; limit 512000 bytes and 2000px on the longest edge). ' +
         'The original image was not sent to the model. Do not retry the same file unchanged. ' +
         'Use Bash or an available image-processing tool to create a smaller copy within both limits, ' +
         'then read the smaller copy.',
@@ -404,7 +404,7 @@ describe('ReadMediaFileTool', () => {
     expect(result).toEqual({
       isError: true,
       output:
-        'Image is too large to send safely after compression (24 bytes; limit 262144 bytes and 2000px on the longest edge). ' +
+        'Image is too large to send safely after compression (24 bytes; limit 512000 bytes and 2000px on the longest edge). ' +
         'The original image was not sent to the model. Do not retry the same file unchanged. ' +
         'Use Bash or an available image-processing tool to create a smaller copy within both limits, ' +
         'then read the smaller copy.',
@@ -422,7 +422,7 @@ describe('ReadMediaFileTool', () => {
     expect(result).toEqual({
       isError: true,
       output:
-        'Image is too large to send safely after compression (67108865 bytes; limit 262144 bytes and 2000px on the longest edge). ' +
+        'Image is too large to send safely after compression (67108865 bytes; limit 512000 bytes and 2000px on the longest edge). ' +
         'The original image was not sent to the model. Do not retry the same file unchanged. ' +
         'Use Bash or an available image-processing tool to create a smaller copy within both limits, ' +
         'then read the smaller copy.',

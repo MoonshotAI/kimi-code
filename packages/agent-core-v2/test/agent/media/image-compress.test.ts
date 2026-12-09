@@ -285,45 +285,53 @@ describe('compressImageForModel — byte budget', () => {
   );
 
   it(
-    'downscales progressively when native-resolution JPEG still exceeds the budget',
+    'downscales only when even the lowest JPEG quality at native resolution exceeds the budget',
     async () => {
       const png = await randomNoisePng(1920, 1080);
       const probe = await Jimp.fromBuffer(Buffer.from(png));
-      const nativeQ20Size = (await probe.getBuffer('image/jpeg', { quality: 20 })).length;
+      const nativeLowestSize = (await probe.getBuffer('image/jpeg', { quality: 1 })).length;
       probe.resize({ w: 1440, h: 810 });
-      const stepQ40Size = (await probe.getBuffer('image/jpeg', { quality: 40 })).length;
-      expect(nativeQ20Size).toBeGreaterThan(stepQ40Size + 256);
+      const stepLowestSize = (await probe.getBuffer('image/jpeg', { quality: 1 })).length;
+      expect(nativeLowestSize).toBeGreaterThan(stepLowestSize + 256);
 
       const result = await compressImageForModel(png, 'image/png', {
-        byteBudget: stepQ40Size + 256,
+        byteBudget: nativeLowestSize - 1,
       });
       expect(result.changed).toBe(true);
       expect(result.mimeType).toBe('image/jpeg');
       expect(result.width).toBe(1440);
       expect(result.height).toBe(810);
+      expect(result.finalByteLength).toBeLessThan(nativeLowestSize);
     },
-    15_000,
+    20_000,
   );
 
   it(
-    'preserves alpha on an over-budget transparent PNG while downscaling progressively',
+    'flattens an over-budget transparent PNG onto white at native resolution instead of shrinking it to stay lossless',
     async () => {
-      const png = await texturedPng(1920, 1080, true);
-      const probe = await Jimp.fromBuffer(Buffer.from(png));
-      probe.resize({ w: 1440, h: 810 });
-      const stepPngSize = (await probe.getBuffer('image/png', { deflateLevel: 9 })).length;
-      expect(png.length).toBeGreaterThan(stepPngSize + 1024);
+      const source = await Jimp.fromBuffer(Buffer.from(await texturedPng(1920, 1080, true)));
+      const pixels = source.bitmap.data;
+      for (let i = 0; i < pixels.length; i += 4) {
+        if (pixels[i + 3] === 0) pixels.fill(0, i, i + 3);
+      }
+      const png = new Uint8Array(await source.getBuffer('image/png'));
+      const belowFloor = source.clone();
+      belowFloor.resize({ w: 810, h: 456 });
+      const budget = (await belowFloor.getBuffer('image/png', { deflateLevel: 9 })).length - 1;
+      expect(png.length).toBeGreaterThan(budget);
 
-      const result = await compressImageForModel(png, 'image/png', {
-        byteBudget: stepPngSize + 1024,
-      });
+      const result = await compressImageForModel(png, 'image/png', { byteBudget: budget });
       expect(result.changed).toBe(true);
-      expect(result.mimeType).toBe('image/png');
-      expect(result.width).toBe(1440);
-      expect(result.height).toBe(810);
-      expect(await decodeAlpha(result.data)).toBe(true);
+      expect(result.mimeType).toBe('image/jpeg');
+      expect(result.width).toBe(1920);
+      expect(result.height).toBe(1080);
+      const decoded = await Jimp.fromBuffer(Buffer.from(result.data));
+      const transparentPixel = (900 * 1920 + 1700) * 4;
+      for (let channel = 0; channel < 3; channel++) {
+        expect(decoded.bitmap.data[transparentPixel + channel]).toBeGreaterThanOrEqual(245);
+      }
     },
-    15_000,
+    20_000,
   );
 
   it(
@@ -348,25 +356,31 @@ describe('compressImageForModel — byte budget', () => {
   );
 
   it(
-    'resizes each fallback size from the capped image instead of from the previous size',
+    'resizes each fallback size from the capped image and searches its JPEG quality again',
     async () => {
       const png = await randomNoisePng(1920, 1080);
       const capped = await Jimp.fromBuffer(Buffer.from(png));
       const firstStep = capped.clone();
       firstStep.resize({ w: 1440, h: 810 });
-      const firstStepQ20Size = (await firstStep.getBuffer('image/jpeg', { quality: 20 })).length;
+      const firstStepLowestSize = (await firstStep.getBuffer('image/jpeg', { quality: 1 })).length;
       const secondStep = capped.clone();
       secondStep.resize({ w: 1080, h: 608 });
-      const secondStepQ20 = await secondStep.getBuffer('image/jpeg', { quality: 20 });
-      expect(firstStepQ20Size).toBeGreaterThan(secondStepQ20.length + 256);
+      const secondStepLowestSize = (await secondStep.getBuffer('image/jpeg', { quality: 1 })).length;
+      expect(firstStepLowestSize).toBeGreaterThan(secondStepLowestSize + 256);
 
+      const { telemetry, events } = captureTelemetry();
       const result = await compressImageForModel(png, 'image/png', {
-        byteBudget: secondStepQ20.length + 256,
+        byteBudget: firstStepLowestSize - 1,
+        telemetry,
+        telemetrySource: 'read_media',
       });
       expect(result.mimeType).toBe('image/jpeg');
       expect(result.width).toBe(1080);
       expect(result.height).toBe(608);
-      expect(Buffer.from(result.data).equals(secondStepQ20)).toBe(true);
+      const quality = events[0]!.props['jpeg_quality'] as number;
+      expect(quality).toBeGreaterThan(1);
+      const expected = await secondStep.getBuffer('image/jpeg', { quality });
+      expect(Buffer.from(result.data).equals(expected)).toBe(true);
     },
     20_000,
   );
@@ -406,26 +420,27 @@ describe('compressImageForModel — byte budget', () => {
   });
 
   it(
-    're-runs the JPEG quality ladder at fallback sizes instead of jumping to q20',
+    'keeps a JPEG source in JPEG and searches the quality again at the fallback size',
     async () => {
       const jpeg = await randomNoiseJpeg(2400, 300);
       const probe = await Jimp.fromBuffer(Buffer.from(jpeg));
       probe.resize({ w: 2000, h: 250 });
-      const cappedQ20Size = (await probe.getBuffer('image/jpeg', { quality: 20 })).length;
+      const cappedLowestSize = (await probe.getBuffer('image/jpeg', { quality: 1 })).length;
       probe.resize({ w: 1500, h: 188 });
-      const q40Size = (await probe.getBuffer('image/jpeg', { quality: 40 })).length;
-      const q20Size = (await probe.getBuffer('image/jpeg', { quality: 20 })).length;
-      expect(q40Size).toBeGreaterThan(q20Size);
-      expect(cappedQ20Size).toBeGreaterThan(q40Size + 256);
+      const stepLowestSize = (await probe.getBuffer('image/jpeg', { quality: 1 })).length;
+      expect(cappedLowestSize).toBeGreaterThan(stepLowestSize + 256);
 
+      const { telemetry, events } = captureTelemetry();
       const result = await compressImageForModel(jpeg, 'image/jpeg', {
-        byteBudget: q40Size + 256,
+        byteBudget: cappedLowestSize - 1,
+        telemetry,
+        telemetrySource: 'read_media',
       });
       expect(result.changed).toBe(true);
       expect(result.mimeType).toBe('image/jpeg');
       expect(result.width).toBe(1500);
       expect(result.height).toBe(188);
-      expect(result.finalByteLength).toBe(q40Size);
+      expect(events[0]!.props['jpeg_quality']).toBeGreaterThan(1);
     },
     15_000,
   );
@@ -1438,8 +1453,6 @@ interface CapturedEvent {
   readonly props: Readonly<Record<string, unknown>>;
 }
 
-const JPEG_QUALITY_LADDER: readonly unknown[] = [80, 60, 40, 20];
-
 function captureTelemetry(): { telemetry: ITelemetryService; events: CapturedEvent[] } {
   const events: CapturedEvent[] = [];
   return {
@@ -1480,7 +1493,8 @@ describe('compressImageForModel — telemetry', () => {
 
   it('reports the JPEG quality of a re-encoded JPEG output', async () => {
     const { telemetry, events } = captureTelemetry();
-    const result = await compressImageForModel(await noisePng(500, 500), 'image/png', {
+    const png = await noisePng(500, 500);
+    const result = await compressImageForModel(png, 'image/png', {
       byteBudget: 8 * 1024,
       telemetry,
       telemetrySource: 'read_media',
@@ -1488,7 +1502,27 @@ describe('compressImageForModel — telemetry', () => {
     expect(result.mimeType).toBe('image/jpeg');
 
     expect(events).toHaveLength(1);
-    expect(JPEG_QUALITY_LADDER).toContain(events[0]!.props['jpeg_quality']);
+    const quality = events[0]!.props['jpeg_quality'] as number;
+    const probe = await Jimp.fromBuffer(Buffer.from(png));
+    if (probe.width !== result.width) probe.resize({ w: result.width, h: result.height });
+    const expected = await probe.getBuffer('image/jpeg', { quality });
+    expect(Buffer.from(result.data).equals(expected)).toBe(true);
+  });
+
+  it('keeps JPEG quality 90 when it already fits the budget', async () => {
+    const { telemetry, events } = captureTelemetry();
+    const png = await texturedPng(1600, 900);
+    const q90Size = (await (await Jimp.fromBuffer(Buffer.from(png))).getBuffer('image/jpeg', { quality: 90 })).length;
+    expect(png.length).toBeGreaterThan(q90Size + 256);
+
+    const result = await compressImageForModel(png, 'image/png', {
+      byteBudget: q90Size + 256,
+      telemetry,
+      telemetrySource: 'read_media',
+    });
+    expect(result.mimeType).toBe('image/jpeg');
+    expect(result.width).toBe(1600);
+    expect(events[0]!.props['jpeg_quality']).toBe(90);
   });
 
   it('reports the fast path as passthrough_fast', async () => {
