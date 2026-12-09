@@ -82,15 +82,13 @@ export function buildContextCompactionShape(
     };
   }
 
-  const compactableUserMessages = collectCompactableUserMessages(history);
-  const selection = selectCompactionUserMessages(
-    compactableUserMessages,
-    COMPACT_USER_MESSAGE_MAX_TOKENS,
-    COMPACT_USER_MESSAGE_HEAD_TOKENS,
-    estimate.message,
-  );
+  const selection = selectHandoffUserMessages(history, input, estimate);
   const elisionMessage = selection.elided
-    ? createCompactionElisionMessage(selection.omittedTokens, selection.head.length > 0)
+    ? createCompactionElisionMessage(
+        selection.omittedTokens,
+        selection.head.length > 0,
+        selection.uncoveredOmittedTokens,
+      )
     : undefined;
   const keptMessages = elisionMessage === undefined
     ? [...selection.head, ...selection.tail]
@@ -142,18 +140,77 @@ export function createCompactionSummaryMessage(text: string): ContextMessage {
   };
 }
 
+function selectHandoffUserMessages(
+  history: readonly ContextMessage[],
+  input: ContextCompactionShapeInput,
+  estimate: TokenEstimate,
+): CompactionUserSelection<ContextMessage> & { readonly uncoveredOmittedTokens: number } {
+  const summarizedStart = Math.min(Math.max(input.droppedCount ?? 0, 0), input.compactedCount);
+  if (summarizedStart === 0) {
+    return {
+      ...selectCompactionUserMessages(
+        collectCompactableUserMessages(history),
+        COMPACT_USER_MESSAGE_MAX_TOKENS,
+        COMPACT_USER_MESSAGE_HEAD_TOKENS,
+        estimate.message,
+      ),
+      uncoveredOmittedTokens: 0,
+    };
+  }
+
+  const unsummarized = selectCompactionUserMessages(
+    collectCompactableUserMessages(history.slice(0, summarizedStart)),
+    COMPACT_USER_MESSAGE_MAX_TOKENS,
+    0,
+    estimate.message,
+  );
+  let unsummarizedKeptTokens = 0;
+  for (const message of unsummarized.tail) unsummarizedKeptTokens += estimate.message(message);
+  const remainingBudget = Math.max(0, COMPACT_USER_MESSAGE_MAX_TOKENS - unsummarizedKeptTokens);
+  const covered = selectCompactionUserMessages(
+    collectCompactableUserMessages(history.slice(summarizedStart)),
+    remainingBudget,
+    Math.min(COMPACT_USER_MESSAGE_HEAD_TOKENS, remainingBudget),
+    estimate.message,
+  );
+  return {
+    head: [...unsummarized.tail, ...covered.head],
+    tail: covered.tail,
+    elided: unsummarized.elided || covered.elided,
+    omittedTokens: unsummarized.omittedTokens + covered.omittedTokens,
+    uncoveredOmittedTokens: unsummarized.omittedTokens,
+  };
+}
+
 export function createCompactionElisionMessage(
   omittedTokens: number,
   hasHead = true,
+  uncoveredOmittedTokens = 0,
 ): ContextMessage {
   return {
     role: 'user',
-    content: [{ type: 'text', text: buildCompactionElisionText(omittedTokens, hasHead) }],
+    content: [
+      { type: 'text', text: buildCompactionElisionText(omittedTokens, hasHead, uncoveredOmittedTokens) },
+    ],
     origin: { kind: 'injection', variant: COMPACTION_ELISION_VARIANT },
   };
 }
 
-export function buildCompactionElisionText(omittedTokens: number, hasHead = true): string {
+export function buildCompactionElisionText(
+  omittedTokens: number,
+  hasHead = true,
+  uncoveredOmittedTokens = 0,
+): string {
+  if (uncoveredOmittedTokens > 0) {
+    const coveredOmittedTokens = omittedTokens - uncoveredOmittedTokens;
+    const coveredClause =
+      coveredOmittedTokens > 0
+        ? ` Another roughly ${String(coveredOmittedTokens)} omitted tokens are covered by the compaction summary at the end of the conversation.`
+        : '';
+    return wrapSystemReminder(
+      `Context limits during compaction forced roughly ${String(uncoveredOmittedTokens)} tokens of earlier user messages to be dropped before they could be summarized, so they are not covered by the compaction summary.${coveredClause} Any user messages kept in this context are preserved verbatim.`,
+    );
+  }
   if (!hasHead) {
     return wrapSystemReminder(
       `Some of this conversation's earlier user messages were omitted here during compaction: roughly ${String(omittedTokens)} tokens of older user input were dropped, and any user messages below this note are the most recent ones kept verbatim. The omitted content is covered by the compaction summary at the end of the conversation.`,

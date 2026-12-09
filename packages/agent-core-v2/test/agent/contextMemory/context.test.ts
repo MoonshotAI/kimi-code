@@ -944,6 +944,54 @@ describe('Agent context', () => {
       expect(textOf(elision!)).not.toContain('above this note');
       expect(textOf(elision!)).toContain('covered by the compaction summary');
     });
+
+    it('prioritizes user messages dropped from an overflow-shrunk summary request over summarized ones', () => {
+      const unsummarizedFirst = userMessage(`first ${'a'.repeat(40_000)}`);
+      const summarizedMiddle = userMessage(`middle ${'b'.repeat(60_000)}`);
+      const summarizedRecent = userMessage('recent');
+      const history = [
+        unsummarizedFirst,
+        { role: 'assistant', content: [{ type: 'text', text: 'a1' }], toolCalls: [] } as ContextMessage,
+        summarizedMiddle,
+        { role: 'assistant', content: [{ type: 'text', text: 'a2' }], toolCalls: [] } as ContextMessage,
+        summarizedRecent,
+      ];
+
+      const shape = buildContextCompactionShape(history, {
+        summary: 'summary of recent messages',
+        compactedCount: history.length,
+        tokensBefore: 30_000,
+        droppedCount: 2,
+      });
+
+      const kept = shape.messages.filter((message) => message.origin === undefined);
+      expect(kept[0]).toBe(unsummarizedFirst);
+      expect(kept).toContain(summarizedRecent);
+      expect(kept).not.toContain(summarizedMiddle);
+    });
+
+    it('states when omitted user messages were dropped before summarization rather than covered by the summary', () => {
+      const hugeFirst = userMessage(`huge ${'x'.repeat(120_000)}`);
+      const recent = userMessage('recent');
+      const history = [
+        hugeFirst,
+        { role: 'assistant', content: [{ type: 'text', text: 'a1' }], toolCalls: [] } as ContextMessage,
+        recent,
+      ];
+
+      const shape = buildContextCompactionShape(history, {
+        summary: 'summary of recent messages',
+        compactedCount: history.length,
+        tokensBefore: 40_000,
+        droppedCount: 2,
+      });
+
+      const elision = shape.messages.find(
+        (message) => message.origin?.kind === 'injection' && message.origin.variant === 'compaction_elision',
+      );
+      expect(elision).toBeDefined();
+      expect(textOf(elision!)).toContain('not covered by the compaction summary');
+    });
   });
 
   describe('legacy compaction layout', () => {

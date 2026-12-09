@@ -2145,6 +2145,48 @@ describe('FullCompaction', () => {
     await ctx.expectResumeMatches();
   });
 
+  it('retains unsummarized early user messages whole when overflow shrinks the summary request', async () => {
+    const firstPrompt = `Original task requirements ${'r'.repeat(40_000)} original-requirements-end`;
+    const middlePrompt = `Middle user request ${'m'.repeat(40_000)} middle-request-end`;
+    const recentPrompt = 'Recent user request.';
+    model().lane('compaction').script(
+      httpError(400, { message: 'Context length exceeded', requestId: 'req-overflow-shrink' }),
+      say('Summary of the recent conversation only.'),
+    );
+    const ctx = await openTestAgent({ model: model() });
+    ctx.configure({
+      provider: CATALOGUED_PROVIDER,
+      modelCapabilities: {
+        ...CATALOGUED_MODEL_CAPABILITIES,
+        maxContextSize: 60_000,
+      },
+      tools: SNAPSHOT_VISIBLE_TOOLS,
+    });
+    ctx.appendExchange(1, firstPrompt, 'first reply', 12_000);
+    ctx.appendExchange(2, middlePrompt, 'middle reply', 24_000);
+    ctx.appendExchange(3, recentPrompt, 'recent reply', 48_000);
+
+    const compacted = ctx.once('full_compaction.complete');
+    const completed = ctx.once('compaction.completed');
+    await ctx.rpc.beginCompaction({});
+    await compacted;
+    await completed;
+
+    model().script(say('Answer after overflow compaction.'));
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Continue.' }] });
+    await ctx.untilTurnEnd();
+
+    const compactionCalls = model().requests('compaction');
+    expect(compactionCalls).toHaveLength(2);
+    expect(sentTexts(compactionCalls[0])).toContain(firstPrompt);
+    expect(sentTexts(compactionCalls[1])).not.toContain(firstPrompt);
+
+    const followUpTexts = sentTexts(model().requests().at(-1));
+    expect(followUpTexts).toContain(firstPrompt);
+    expect(followUpTexts).toContain(recentPrompt);
+    await ctx.expectResumeMatches();
+  });
+
   it('cancels when the compacted prefix changes before completion', async () => {
     const ctx = await openTestAgent({ model: model() });
     ctx.configure({
