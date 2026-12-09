@@ -11,6 +11,9 @@ import { IInstantiationService } from '#/_base/di/instantiation';
 import type { InstantiationService } from '#/_base/di/instantiationService';
 import type { IAgentScopeHandle } from '#/_base/di/scope';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
+import { drainLogCloses } from '#/_base/log/logService';
+import { drainSessionIndexMirror } from '#/app/sessionIndex/sessionIndexMirrorService';
+import { drainQueryStoreDisposals } from '#/persistence/backends/sqlite/sqliteQueryStore';
 import { drainSessionMetadataWrites } from '#/session/sessionMetadata/sessionMetadataService';
 import { IFeatureManager } from '#/app/feature/featureManager';
 import { IFlagService } from '#/app/flag/flag';
@@ -2556,7 +2559,10 @@ export class AgentTestContext {
         this.session.instantiation.disposeAsync(),
         this.root.instantiation.disposeAsync(),
       ]);
+      await drainSessionIndexMirror();
+      await drainQueryStoreDisposals();
       await drainSessionMetadataWrites();
+      await drainLogCloses();
       await this.releaseTwin?.();
     }
   }

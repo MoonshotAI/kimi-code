@@ -4384,19 +4384,49 @@ describe('server-v2 /api/v1/sessions status context window', () => {
     expect(() => readContextState(agent)).toThrow('provider settings are invalid');
   });
 
-  it('keeps rejecting a removed model alias for a subagent', async () => {
+  it.each([
+    {
+      name: 'a subagent whose model alias was removed',
+      agentId: 'agent-removed-model',
+      message: 'Model "legacy-provider/retired-model" is not configured in config.toml.',
+      details: { model: 'legacy-provider/retired-model' },
+    },
+    {
+      name: 'a side chat whose provider was removed',
+      agentId: 'btw-removed-model',
+      message: 'Provider "legacy-provider" referenced by model "legacy-provider/retired-model" is not configured.',
+      details: { model: 'legacy-provider/retired-model', provider: 'legacy-provider' },
+    },
+  ])('falls back to the default model context window for $name', async ({ agentId, message, details }) => {
     const cwd = home as string;
     const created = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd } });
     const session = getLiveSessionById((server as RunningServer).core.accessor, created.body.data.id)!;
     const lifecycle = session.accessor.get(IAgentLifecycleService);
-    const child = await lifecycle.create({ agentId: 'agent-removed-model' });
+    const child = await lifecycle.create({ agentId });
     const handle = lifecycle.handleOf(child.agentId)!;
     const loop = handle.accessor.get(IAgentLoopService);
-    vi.spyOn(loop, 'getModel').mockReturnValue('removed');
+    vi.spyOn(loop, 'getModel').mockReturnValue('legacy-provider/retired-model');
     vi.spyOn(loop, 'resolveModelContext').mockImplementation(() => {
-      throw new Error2(ErrorCodes.CONFIG_INVALID, 'Model "removed" is not configured in config.toml.', { details: { model: 'removed' } });
+      throw new Error2(ErrorCodes.CONFIG_INVALID, message, { details });
     });
-    expect(() => readContextState(handle)).toThrow('Model "removed" is not configured in config.toml.');
+    expect(readContextState(handle)).toEqual({ context_tokens: 0, max_context_tokens: 131072 });
+  });
+
+  it('keeps rejecting model configuration errors other than a removed model or provider for a subagent', async () => {
+    const cwd = home as string;
+    const created = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd } });
+    const session = getLiveSessionById((server as RunningServer).core.accessor, created.body.data.id)!;
+    const lifecycle = session.accessor.get(IAgentLifecycleService);
+    const child = await lifecycle.create({ agentId: 'agent-invalid-model' });
+    const handle = lifecycle.handleOf(child.agentId)!;
+    const loop = handle.accessor.get(IAgentLoopService);
+    vi.spyOn(loop, 'getModel').mockReturnValue('legacy-provider/retired-model');
+    vi.spyOn(loop, 'resolveModelContext').mockImplementation(() => {
+      throw new Error2(ErrorCodes.CONFIG_INVALID, 'provider settings are invalid', {
+        details: { model: 'legacy-provider/retired-model' },
+      });
+    });
+    expect(() => readContextState(handle)).toThrow('provider settings are invalid');
   });
 });
 

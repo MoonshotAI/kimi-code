@@ -46,6 +46,16 @@ describe('resolveLegacySourceHome', () => {
 });
 
 describe('sameLegacyPath', () => {
+  it('treats source and target paths with different casing as the same on Windows', () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+    try {
+      expect(sameLegacyPath('C:\\Users\\Example\\.kimi-code', 'c:\\users\\example\\.kimi-code')).toBe(true);
+    } finally {
+      Object.defineProperty(process, 'platform', platform);
+    }
+  });
+
   it('matches identical and redundant forms', () => {
     expect(sameLegacyPath('/a/b', '/a/b')).toBe(true);
     expect(sameLegacyPath('/a/b/', '/a/b')).toBe(true);

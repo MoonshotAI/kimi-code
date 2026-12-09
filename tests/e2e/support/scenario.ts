@@ -4,23 +4,30 @@ import { dirname, isAbsolute, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
+  childProcessTree,
   contentDigest,
   createGitRepository,
   createTestHome,
+  gate,
   directoryChanges,
   mergeKimiConfig,
   productRecords,
   snapshotDirectory,
+  stopLeftoverProcesses,
   startFakeMcpHttpServer,
   startBrowserSite,
   type BrowserSite,
   writeKimiConfig,
   writeMcpConfig,
   type DirectorySnapshot,
+  type FakeMcpHttpRequest,
+  type FakeMcpHttpResponse,
   type FakeMcpHttpServer,
   type FakeMcpTool,
+  type Gate,
   type KimiConfig,
   type McpRemoteServerEntry,
+  type ProcessEntry,
   runGit,
   type TestHome,
   until,
@@ -88,6 +95,7 @@ export type ScenarioProvider = Pick<FakeProviderOptions, 'type' | 'capabilities'
 export interface ScenarioMcpServer {
   readonly tools: readonly FakeMcpTool[];
   readonly startupDelayMs?: number;
+  readonly neverReady?: true;
   readonly deferred?: boolean;
   readonly from?: 'config' | 'editor';
 }
@@ -97,6 +105,7 @@ export interface McpServerHandle {
   updateTool(name: string, change: Partial<Omit<FakeMcpTool, 'name'>>): Promise<void>;
   removeTool(name: string): Promise<void>;
   disconnect(): Promise<void>;
+  unansweredInitializes(): number;
 }
 
 export interface ScenarioGit {
@@ -199,6 +208,7 @@ const DRIVER_ARGS: ReadonlySet<string> = new Set(['-c', '--continue', '-C', '-S'
 
 const SELF_TEST_KINDS = ['positive', 'negative'] as const;
 const SIGNED_IN_TOKEN = 'e2e-signed-in-token';
+const LEFTOVER_AFTER_KILL_MS = 1_000;
 const NO_AUTO_TITLES: KimiConfig = { extra: { auto_session_title: false } };
 const GOAL_SUBCOMMANDS: ReadonlySet<string> = new Set(['status', 'next', 'replace', 'pause', 'resume', 'cancel', '--']);
 const SELF_TEST_DIRECTORY = fileURLToPath(new URL('../self-test/', import.meta.url));
@@ -569,6 +579,7 @@ class ScenarioSession {
   private kimiOnly = false;
   private readonly mcpServers = new Map<string, FakeMcpHttpServer>();
   private readonly editorMcpServers: EditorMcpServer[] = [];
+  private readonly mcpStartups: Gate[] = [];
   private driver: SurfaceDriver<Surface> | undefined;
   private baseline: DirectorySnapshot | undefined;
   private gitWorkspace = false;
@@ -662,13 +673,29 @@ class ScenarioSession {
   private async startMcpServers(home: TestHome, servers: ScenarioOptions['mcp']): Promise<void> {
     if (servers === undefined) return;
     const entries: Record<string, McpRemoteServerEntry> = {};
-    for (const [name, { tools, startupDelayMs, deferred, from }] of Object.entries(servers)) {
-      const server = await startFakeMcpHttpServer(startupDelayMs === undefined ? { name, tools } : { name, tools, initializeDelayMs: startupDelayMs });
+    for (const [name, { tools, startupDelayMs, neverReady, deferred, from }] of Object.entries(servers)) {
+      const startup = neverReady === undefined ? undefined : this.heldStartup();
+      const server = await startFakeMcpHttpServer({
+        name,
+        tools,
+        ...(startupDelayMs === undefined ? {} : { initializeDelayMs: startupDelayMs }),
+        ...(startup === undefined ? {} : { intercept: startup }),
+      });
       this.mcpServers.set(name, server);
       if (from === 'editor') this.editorMcpServers.push({ name, url: server.url });
       else entries[name] = deferred === undefined ? { transport: 'http', url: server.url } : { transport: 'http', url: server.url, deferred };
     }
     if (Object.keys(entries).length > 0) await writeMcpConfig(join(home.dataDir, 'mcp.json'), entries);
+  }
+
+  private heldStartup(): (request: FakeMcpHttpRequest) => Promise<FakeMcpHttpResponse | undefined> {
+    const ended = gate();
+    this.mcpStartups.push(ended);
+    return async (request) => {
+      if (!request.rpcMethods.includes('initialize')) return undefined;
+      await ended.wait();
+      return { status: 503, text: 'The scenario ended before this MCP server finished starting.' };
+    };
   }
 
   private mcpServer(name: string): McpServerHandle {
@@ -701,6 +728,7 @@ class ScenarioSession {
             return initialized !== -1 && since.slice(initialized).some((request) => request.rpcMethods.includes('tools/list'));
           });
         }),
+      unansweredInitializes: () => server.requests.filter((request) => request.rpcMethods.includes('initialize') && !server.answered.includes(request)).length,
     };
   }
 
@@ -717,9 +745,11 @@ class ScenarioSession {
       if (problems.length > 0) throw new Error(`The scenario body passed, but the closing checks failed:\n\n${problems.join('\n\n')}`);
       clean = passed;
     } finally {
-      await this.driver?.kill();
+      const left = this.driver === undefined ? [] : await this.killProduct(this.driver);
+      if (left.length > 0) testInfo.annotations.push({ type: 'leftover processes', description: left.join('\n\n') });
       await model?.close();
       await this.kimi?.close();
+      for (const startup of this.mcpStartups) startup.open();
       for (const server of this.mcpServers.values()) await server.close();
       await this.site?.close();
       if (clean) await home.remove();
@@ -868,7 +898,7 @@ class ScenarioSession {
     const state = driver.reopenState();
     const problems = await this.shutdownProblems(driver, quit);
     for (const diagnostic of await driver.diagnostics()) this.earlierDiagnostics.push({ ...diagnostic, name: `launch-${this.launches}-${diagnostic.name}` });
-    await driver.kill();
+    problems.push(...(await this.killProduct(driver)));
     this.driver = undefined;
     if (problems.length > 0) throw new Error(`The product did not shut down cleanly before ${verb}():\n\n${problems.join('\n\n')}`);
     this.launches += 1;
@@ -883,10 +913,24 @@ class ScenarioSession {
 
   private async shutdownProblems(driver: SurfaceDriver<Surface>, quit: () => Promise<void>): Promise<string[]> {
     const problems: string[] = [];
+    let running: readonly ProcessEntry[] = [];
+    try {
+      running = await childProcessTree(driver.processId());
+    } catch (error) {
+      problems.push(`The product's processes could not be listed before it closed:\n${problemOf(error)}`);
+    }
     try {
       await quit();
     } catch (error) {
       problems.push(`The product did not shut down cleanly:\n${problemOf(error)}`);
+    }
+    if (driver.processId() === undefined) {
+      try {
+        const left = await stopLeftoverProcesses(running);
+        if (left !== undefined) problems.push(`The product exited but left processes it had started still running: ${left}`);
+      } catch (error) {
+        problems.push(`The processes the product had started could not be checked after it exited:\n${problemOf(error)}`);
+      }
     }
     try {
       const violations = await driver.networkViolations();
@@ -897,6 +941,24 @@ class ScenarioSession {
       }
     } catch (error) {
       problems.push(`The network guard record could not be read:\n${problemOf(error)}`);
+    }
+    return problems;
+  }
+
+  private async killProduct(driver: SurfaceDriver<Surface>): Promise<string[]> {
+    const problems: string[] = [];
+    let running: readonly ProcessEntry[] = [];
+    try {
+      running = await childProcessTree(driver.processId());
+    } catch (error) {
+      problems.push(`The product's processes could not be listed before it was killed:\n${problemOf(error)}`);
+    }
+    await driver.kill();
+    try {
+      const left = await stopLeftoverProcesses(running, { timeoutMs: LEFTOVER_AFTER_KILL_MS });
+      if (left !== undefined) problems.push(`Processes the product had started were still running after it was killed: ${left}`);
+    } catch (error) {
+      problems.push(`The processes the product had started could not be checked after it was killed:\n${problemOf(error)}`);
     }
     return problems;
   }
@@ -1093,6 +1155,10 @@ function assertScenarioOptions(title: string, options: ScenarioOptions): void {
   }
   if (fromEditor.some(([, server]) => server.deferred !== undefined)) {
     throw new Error(`Scenario "${title}" sets deferred on an MCP server the editor passes; an ACP editor cannot mark a server as deferred.`);
+  }
+  const contradictory = Object.entries(options.mcp ?? {}).filter(([, server]) => server.neverReady !== undefined && server.startupDelayMs !== undefined);
+  if (contradictory.length > 0) {
+    throw new Error(`Scenario "${title}" gives MCP server(s) ${contradictory.map(([name]) => name).join(', ')} both startupDelayMs and neverReady; a server that never answers initialize has no startup delay.`);
   }
   if (options.args !== undefined) {
     if (options.onlyOn?.length !== 1 || options.onlyOn[0] !== 'tui') {

@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
 import { failureCard, readResults } from './e2e-nightly-notify.mjs';
-import { nightlyResults, RESULTS_FILE } from './vitest-nightly-results.mjs';
+import { nightlyResults, RESULTS_FILE, runEnvironment } from './vitest-nightly-results.mjs';
 
 const REPORTER = fileURLToPath(new URL('./vitest-nightly-results.mjs', import.meta.url));
 const VITEST = join(dirname(createRequire(import.meta.url).resolve('vitest/package.json')), 'vitest.mjs');
@@ -53,16 +53,22 @@ function vitestRun(args) {
 await test('writes the failed cases, hook and import errors and unhandled errors of a real Vitest run in the shape the Feishu card reads', () => {
   const { written, read } = vitestRun([]);
   assert.deepEqual(written, {
+    schema: 2,
     suite: 'unit',
     platform: process.platform,
     shard: null,
     status: 'failed',
+    environment: runEnvironment(),
     errors: ['fixture broken.test.mjs：Error: import broke', 'fixture cases.test.mjs > hooked：Error: setup broke', '用例以外的未处理错误：Error: stray rejection'],
     failures: [{ project: 'fixture', file: 'cases.test.mjs', title: 'cases.test.mjs > group > fails', status: 'failed', note: 'AssertionError: expected 1 to be 2 // Object.is equality' }],
+    files: [
+      { project: 'fixture', file: 'broken.test.mjs', passed: 0, failed: 0, skipped: 0 },
+      { project: 'fixture', file: 'cases.test.mjs', passed: 2, failed: 1, skipped: 1 },
+    ],
   });
   assert.deepEqual(read, [written]);
   const card = JSON.stringify(failureCard({ run, jobs: [], results: read }));
-  assert.match(card, /【Windows 单元测试】/);
+  assert.match(card, /【单元测试】/);
   assert.match(card, /cases\.test\.mjs > group > fails：AssertionError: expected 1 to be 2/);
   assert.match(card, /用例以外的未处理错误：Error: stray rejection/);
 });
@@ -72,6 +78,12 @@ await test('records the shard of a split run', () => {
 });
 
 await test('records a run of one shard as not split, and an interrupted run as an error', () => {
-  const results = nightlyResults({ modules: [], unhandledErrors: [], reason: 'interrupted', shard: { index: 1, count: 1 }, platform: 'win32' });
-  assert.deepEqual(results, { suite: 'unit', platform: 'win32', shard: null, status: 'failed', errors: ['运行被中断，有些用例可能没跑'], failures: [] });
+  const environment = { node: 'v24.16.0', arch: 'x64', image: 'win25 20251201.1' };
+  const results = nightlyResults({ modules: [], unhandledErrors: [], reason: 'interrupted', shard: { index: 1, count: 1 }, platform: 'win32', environment });
+  assert.deepEqual(results, { schema: 2, suite: 'unit', platform: 'win32', shard: null, status: 'failed', environment, errors: ['运行被中断，有些用例可能没跑'], failures: [], files: [] });
+});
+
+await test('names the runner image only when GitHub sets both of its variables, and the Node version and architecture always', () => {
+  assert.deepEqual(runEnvironment({ ImageOS: 'ubuntu24', ImageVersion: '20251201.1' }), { node: process.version, arch: process.arch, image: 'ubuntu24 20251201.1' });
+  assert.deepEqual(runEnvironment({}), { node: process.version, arch: process.arch, image: null });
 });

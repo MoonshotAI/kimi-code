@@ -86,6 +86,14 @@ await test('mutates source files of packages with a Vitest config and reports th
   assert.match(skipped[0].reason, /packages\/bare has no Vitest config/);
 });
 
+await test('mutates files below a nested package.json that only maps imports, with the package that has the Vitest config', () => {
+  const files = new Set(['packages/kit/package.json', 'packages/kit/vitest.config.ts', 'packages/kit/src/human/package.json']);
+  const changes = new Map([['packages/kit/src/human/utils/watch.ts', [[79, 80]]]]);
+  const { packages, skipped } = mutationTargets(changes, path => files.has(path), () => 'export const value = 1;\n');
+  assert.deepEqual([...packages], [['packages/kit', { config: 'vitest.config.ts', mutate: ['src/human/utils/watch.ts:79-80'] }]]);
+  assert.deepEqual(skipped, []);
+});
+
 await test('does not mutate code that starts or stops processes, because a mutant there can kill the runner', () => {
   const files = new Set(['packages/kit/package.json', 'packages/kit/vitest.config.ts']);
   const sources = new Map([

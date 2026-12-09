@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { FakeModelClosedError, FakeModelVerificationError, TestkitError } from '#/errors';
 import { deferred } from '#/fixtures/wait';
+import { requestCost } from '#/model/cost';
 import { createFakeModel, type FakeModel } from '#/model/fake-model';
 import {
   after,
@@ -476,6 +477,24 @@ describe('requests', () => {
     expect(request.remindersSinceReply).toEqual(['stay focused']);
     expect(request.texts('assistant')).toEqual(['', 'done']);
     model.verify();
+  });
+
+  it('measures the system prompt, the tool definitions and the messages of a request apart', async () => {
+    const model = fakeModel();
+    model.script(say('ok'));
+    const system: ChatCompletionMessageParam = { role: 'system', content: 'You are a test.' };
+    const user: ChatCompletionMessageParam = { role: 'user', content: 'hello' };
+    await collect(clientOf(model), [system, user]);
+    const request = model.request(0);
+    expect(requestCost(request)).toEqual({
+      lane: 'main',
+      bytes: Buffer.byteLength(request.rawBody),
+      systemBytes: Buffer.byteLength(JSON.stringify(system)),
+      toolCount: 1,
+      toolBytes: Buffer.byteLength(JSON.stringify(TOOLS[0])),
+      messageCount: 1,
+      messageBytes: Buffer.byteLength(JSON.stringify(user)),
+    });
   });
 
   it('names the kinds of history items a request carries', async () => {
