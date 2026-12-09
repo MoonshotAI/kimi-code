@@ -799,6 +799,11 @@ export interface SessionIndexSqliteQuarantinedEvent {
   duration_ms: number;
 }
 
+export interface SessionIndexSqliteSlowEvent {
+  operation: string;
+  duration_ms: number;
+}
+
 export interface SessionIndexMirrorOverflowEvent {
   pending_count: number;
 }
@@ -1881,6 +1886,14 @@ export const telemetryEventDefinitions = {
     properties: {
       operation: 'SQLite operation that encountered the corruption',
       duration_ms: 'Wall-clock time to confirm corruption, quarantine, and reopen in milliseconds',
+    },
+  }),
+  session_index_sqlite_slow: defineTelemetryEvent<SessionIndexSqliteSlowEvent>({
+    owner: 'kimi-code',
+    comment: 'A synchronous SQLite call on the event-loop thread takes at least 200ms to return, reported at most once per minute per operation.',
+    properties: {
+      operation: 'SQLite operation that ran slowly',
+      duration_ms: 'Synchronous call wall-clock duration in milliseconds',
     },
   }),
   session_index_mirror_overflow: defineTelemetryEvent<SessionIndexMirrorOverflowEvent>({

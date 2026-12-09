@@ -2973,6 +2973,37 @@ describe('FileSessionIndex (read model)', () => {
     expect(serialized).not.toContain(projectId);
   });
 
+  it('classifies degraded telemetry with the specific SQLite error code when the store cannot open', async () => {
+    await seedSession('a', { title: 'alpha', createdAt: 1, updatedAt: 2 });
+    await fsp.mkdir(join(homeDir, 'database', SESSION_INDEX_STORE_FILE), { recursive: true });
+    const events: { event: string; properties: Record<string, unknown> }[] = [];
+    const telemetry = {
+      ...noopTelemetryService,
+      track2: (event: string, properties?: Record<string, unknown>) => {
+        events.push({ event, properties: properties ?? {} });
+      },
+    } as unknown as typeof noopTelemetryService;
+    const fileStorage = new FileStorageService(homeDir);
+    const host = createScopedTestHost([
+      stubPair(ISessionLockService, new SessionLockService(stubBootstrap(homeDir), stubLog())),
+      stubPair(IFileSystemStorageService, fileStorage),
+      stubPair(IAtomicDocumentStore, new JsonAtomicDocumentStore(fileStorage)),
+      stubPair(IBootstrapService, stubBootstrap(homeDir)),
+      stubPair(ILogService, stubLog()),
+      stubPair(IConfigService, stubConfigService({ [DATABASE_SECTION]: { base: true } })),
+      stubPair(ITelemetryService, telemetry),
+    ]);
+    disposeHost = () => {
+      host.dispose();
+    };
+    const store = host.app.accessor.get(ISessionIndex) as FileSessionIndex;
+
+    expect(await store.prepare()).toMatchObject({ state: 'degraded' });
+    expect((await store.listRecent({ projectIds: [projectId] })).items.map((s) => s.id)).toEqual(['a']);
+    const degraded = events.find((entry) => entry.event === 'session_index_degraded');
+    expect(degraded?.properties['error_type']).toMatch(/^sqlite_(cantopen|ioerr)$/);
+  });
+
   it('the resume-startup sequence pays one scan: point lookup, projection, then warm lists', async () => {
     await seedSession('a', { title: 'a', createdAt: 1, updatedAt: 3 });
     await seedSession('b', { title: 'b', createdAt: 2, updatedAt: 2 });

@@ -45,6 +45,7 @@ import {
   type ValueIndexDef,
   type WriteOp,
 } from '#/persistence/interface/queryStore';
+import { classifySqliteError, isTransientSqliteOpenError } from '#/persistence/sqliteError';
 
 const CHECKPOINT_COLLECTION = '__checkpoint__';
 export const SESSION_INDEX_STORE_FILE = `session-index-v${SESSION_INDEX_SCHEMA_VERSION}.sqlite`;
@@ -54,7 +55,10 @@ const CORRUPTION_CHECK_WORKER_START_TIMEOUT_MS = 10_000;
 const QUICK_CHECK_TIMEOUT_MS = 5_000;
 const BUSY_RETRY_DELAYS_MS = [50, 100, 200, 400, 800, 1_000, 1_000, 1_000] as const;
 const BUSY_RETRY_TELEMETRY_THRESHOLD = 3;
+const OPEN_IO_RETRY_DELAYS_MS = [200, 500, 1_000] as const;
 const SLOW_SYNC_CALL_THRESHOLD_MS = 20;
+const SLOW_SYNC_TELEMETRY_THRESHOLD_MS = 200;
+const SLOW_SYNC_TELEMETRY_INTERVAL_MS = 60_000;
 const NETWORK_FS_MAGIC = new Set([0x6969, 0x517b, 0xff534d42, 0xfe534d42, 0x564c]);
 
 const SCHEMA_V1 = `
@@ -110,49 +114,6 @@ const SCHEMA_V1 = `
     PRIMARY KEY (collection, kind, name)
   );
 `;
-
-type SqliteErrorKind = 'busy' | 'corrupt' | 'io' | 'schema' | 'other';
-
-function sqliteErrcode(error: unknown): number | undefined {
-  if (error === null || typeof error !== 'object') return undefined;
-  const candidate = error as { code?: unknown; errcode?: unknown };
-  if (candidate.code === 'ERR_SQLITE_ERROR' && typeof candidate.errcode === 'number') {
-    return candidate.errcode;
-  }
-  if (typeof candidate.code === 'string' && candidate.code.startsWith('SQLITE_')) {
-    const named: Record<string, number> = {
-      SQLITE_ERROR: 1,
-      SQLITE_BUSY: 5,
-      SQLITE_BUSY_SNAPSHOT: 517,
-      SQLITE_LOCKED: 6,
-      SQLITE_READONLY: 8,
-      SQLITE_IOERR: 10,
-      SQLITE_CORRUPT: 11,
-      SQLITE_FULL: 13,
-      SQLITE_CANTOPEN: 14,
-      SQLITE_CONSTRAINT: 19,
-      SQLITE_NOTADB: 26,
-    };
-    return named[candidate.code];
-  }
-  return undefined;
-}
-
-function classifySqliteError(error: unknown): SqliteErrorKind {
-  if (error instanceof AggregateError) {
-    return error.errors.some((inner) => classifySqliteError(inner) === 'corrupt')
-      ? 'corrupt'
-      : 'other';
-  }
-  const errcode = sqliteErrcode(error);
-  if (errcode === undefined) return 'other';
-  const primary = errcode & 0xff;
-  if (primary === 5 || primary === 6) return 'busy';
-  if (primary === 11 || primary === 26) return 'corrupt';
-  if (primary === 8 || primary === 10 || primary === 13 || primary === 14) return 'io';
-  if (primary === 1) return 'schema';
-  return 'other';
-}
 
 let nodeSqlitePromise: Promise<typeof import('node:sqlite')> | undefined;
 
@@ -911,6 +872,7 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
   private storeEpochCounter = 0;
   private networkFs = false;
   private closed = false;
+  private readonly lastSlowTelemetryAt = new Map<string, number>();
 
   constructor(
     @IBootstrapService private readonly bootstrap: IBootstrapService,
@@ -944,6 +906,32 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
   }
 
   private async openFresh(): Promise<DatabaseSync> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const db = await this.openFreshOnce();
+        if (attempt > 0) {
+          this.log.info('sqlite query-store open recovered after transient I/O error', {
+            file: this.file,
+            retries: attempt,
+          });
+        }
+        return db;
+      } catch (error) {
+        if (!isTransientSqliteOpenError(error) || attempt >= OPEN_IO_RETRY_DELAYS_MS.length || this.closed) {
+          throw error;
+        }
+        const retryInMs = OPEN_IO_RETRY_DELAYS_MS[attempt]!;
+        this.log.warn('sqlite query-store open hit transient I/O error; retrying', {
+          file: this.file,
+          error: String(error),
+          retryInMs,
+        });
+        await delay(retryInMs);
+      }
+    }
+  }
+
+  private async openFreshOnce(): Promise<DatabaseSync> {
     this.log.info('sqlite query-store opening', { file: this.file });
     const dir = dirname(this.file);
     await fsp.mkdir(dir, { recursive: true });
@@ -1009,6 +997,18 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
           durationMs: Math.round(durationMs * 10) / 10,
           thresholdMs: SLOW_SYNC_CALL_THRESHOLD_MS,
         });
+        const now = Date.now();
+        const lastReported = this.lastSlowTelemetryAt.get(operation) ?? Number.NEGATIVE_INFINITY;
+        if (
+          durationMs >= SLOW_SYNC_TELEMETRY_THRESHOLD_MS &&
+          now - lastReported >= SLOW_SYNC_TELEMETRY_INTERVAL_MS
+        ) {
+          this.lastSlowTelemetryAt.set(operation, now);
+          this.telemetry.track2('session_index_sqlite_slow', {
+            operation,
+            duration_ms: Math.round(durationMs),
+          });
+        }
       }
     }
   }

@@ -14,7 +14,7 @@ import {
   registerScopedService,
 } from '#/_base/di/scope';
 import { createScopedTestHost, stubPair } from '#/_base/di/test';
-import { ILogService } from '#/_base/log/log';
+import { ILogService, type ILogService as LogService } from '#/_base/log/log';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import { SESSION_COLLECTION } from '#/app/sessionIndex/sessionIndexModel';
@@ -72,10 +72,14 @@ describe('SqliteQueryStore', () => {
     await fsp.rm(homeDir, { recursive: true, force: true });
   });
 
-  function build(env: NodeJS.ProcessEnv = {}, telemetry: ITelemetryService = noopTelemetryService): IQueryStore {
+  function build(
+    env: NodeJS.ProcessEnv = {},
+    telemetry: ITelemetryService = noopTelemetryService,
+    log: LogService = stubLog(),
+  ): IQueryStore {
     const host = createScopedTestHost([
       stubPair(IBootstrapService, stubBootstrap(homeDir, env)),
-      stubPair(ILogService, stubLog()),
+      stubPair(ILogService, log),
       stubPair(ITelemetryService, telemetry),
     ]);
     disposeHost = () => {
@@ -396,6 +400,73 @@ setTimeout(() => { db.exec('COMMIT'); db.close(); }, 50);
     expect(events).toHaveLength(1);
     expect(events[0]?.event).toBe('session_index_sqlite_quarantined');
     expect(events[0]?.properties).toMatchObject({ operation: 'get' });
+  });
+
+  it('retries a transient open I/O error and recovers once the store path becomes readable', async () => {
+    const warnings: string[] = [];
+    const log: LogService = {
+      ...stubLog(),
+      warn: (message: string) => {
+        warnings.push(message);
+      },
+    };
+    const storePath = join(homeDir, 'database', SESSION_INDEX_STORE_FILE);
+    await fsp.mkdir(storePath, { recursive: true });
+    const store = build({}, noopTelemetryService, log);
+
+    const pending = store.put(SESSION_COLLECTION, 'a', session('a'));
+    await vi.waitFor(() => {
+      expect(warnings).toContain('sqlite query-store open hit transient I/O error; retrying');
+    });
+    await fsp.rm(storePath, { recursive: true, force: true });
+    await pending;
+
+    expect(await store.get(SESSION_COLLECTION, 'a')).toMatchObject({ id: 'a' });
+    const artifacts = await fsp.readdir(join(homeDir, 'database'));
+    expect(artifacts.some((name) => name.includes('.corrupt-'))).toBe(false);
+  });
+
+  it('reports synchronous SQLite calls slower than 200ms at most once per minute per operation', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const events: { event: string; properties: Record<string, unknown> }[] = [];
+      const telemetry = {
+        ...noopTelemetryService,
+        track2: (event: string, properties?: Record<string, unknown>) => {
+          events.push({ event, properties: properties ?? {} });
+        },
+      } as unknown as ITelemetryService;
+      const store = build({}, telemetry);
+      await store.put(SESSION_COLLECTION, 'a', session('a'));
+      const db = await connectionOf(store);
+      const realPrepare = db.prepare.bind(db);
+      let slow = true;
+      const waitArray = new Int32Array(new SharedArrayBuffer(4));
+      (db as unknown as { prepare: unknown }).prepare = (sql: string) => {
+        if (slow && sql.startsWith('SELECT * FROM session_summary WHERE id = ?')) {
+          Atomics.wait(waitArray, 0, 0, 210);
+        }
+        return realPrepare(sql);
+      };
+
+      await store.get(SESSION_COLLECTION, 'a');
+      await store.get(SESSION_COLLECTION, 'a');
+      expect(events).toHaveLength(1);
+      expect(events[0]?.event).toBe('session_index_sqlite_slow');
+      expect(events[0]?.properties['operation']).toBe('get');
+      expect(events[0]?.properties['duration_ms']).toBeGreaterThanOrEqual(200);
+
+      vi.setSystemTime(Date.now() + 61_000);
+      await store.get(SESSION_COLLECTION, 'a');
+      expect(events).toHaveLength(2);
+
+      slow = false;
+      vi.setSystemTime(Date.now() + 61_000);
+      await store.get(SESSION_COLLECTION, 'a');
+      expect(events).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('never wipes the database on BUSY, IO, schema or unconfirmed corruption errors', async () => {

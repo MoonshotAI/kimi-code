@@ -24,6 +24,7 @@ import {
 import { isVisibleToClient } from '#/app/clientKind/clientKind';
 import { isError2 } from '#/errors';
 import { databaseBaseEnabled } from '#/persistence/configSection';
+import { sqliteErrorType } from '#/persistence/sqliteError';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { ISessionLockService } from '#/persistence/interface/sessionLock';
 import { SessionErrors } from '#/session/errors';
@@ -694,9 +695,7 @@ export class FileSessionIndex implements ISessionIndex {
     if (error !== undefined) {
       properties.error_type = isError2(error)
         ? error.code
-        : error instanceof Error
-          ? error.name
-          : 'Unknown';
+        : (sqliteErrorType(error) ?? (error instanceof Error ? error.name : 'Unknown'));
     }
     this.telemetry.track2('session_index_degraded', properties);
   }
