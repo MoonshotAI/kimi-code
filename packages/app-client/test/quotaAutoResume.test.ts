@@ -2477,10 +2477,14 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     second.storage.set(STORAGE_KEYS.quotaAutoResumePending, rawDispatched!);
     expect(await second.configStore.setExperimentalFlag('quota_auto_resume', true)).toBe(true);
     await flushAsync();
-    expect(second.abortPrompt).toHaveBeenCalledTimes(1);
+    expect(second.abortPrompt).not.toHaveBeenCalled();
     expect(second.storage.get(STORAGE_KEYS.quotaAutoResumePending)).toBe(rawDispatched);
 
     expect(await second.configStore.setExperimentalFlag('quota_auto_resume', false)).toBe(true);
+    await flushAsync();
+    expect(second.abortPrompt).toHaveBeenCalledTimes(1);
+    expect(second.storage.get(STORAGE_KEYS.quotaAutoResumePending)).toBe(rawDispatched);
+
     await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_RETRY_DELAYS_MS[0]!);
     await flushAsync();
     expect(second.abortPrompt).toHaveBeenCalledTimes(2);
@@ -10408,6 +10412,152 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
     expect(submitS0).not.toHaveBeenCalled();
 
     tabCancel.clearAll();
+    vi.clearAllTimers();
+  });
+
+  it('blocks a late quota turn.ended delivered after user stop and still allows a subsequent turn', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({ enabled: true, usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }) });
+    h.startLiveTurn('s1', 't1');
+    await flushAsync();
+
+    const endedAt = new Date(BASE_MS + 1_000).toISOString();
+    vi.setSystemTime(BASE_MS + 2_000);
+    await expect(h.client.abortCurrentPrompt()).resolves.toBe(true);
+    await flushAsync();
+
+    vi.setSystemTime(BASE_MS + 3_000);
+    h.failLiveTurn('s1', 't1', QUOTA_403, endedAt);
+    await flushAsync();
+    expect(h.storage.get(STORAGE_KEYS.quotaAutoResumePending)).toBeUndefined();
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    await flushAsync();
+    expect(h.submitPrompt).not.toHaveBeenCalled();
+
+    const nextResetAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    h.getUsage.mockResolvedValue(quotaOk({ limit5h: { usedRatio: 1, resetAt: nextResetAt } }));
+    h.startLiveTurn('s1', 't2');
+    await flushAsync();
+    h.failLiveTurn('s1', 't2', QUOTA_403, new Date(Date.now()).toISOString());
+    await flushAsync();
+    expect(h.storage.get(STORAGE_KEYS.quotaAutoResumePending)).toBeDefined();
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    await flushAsync();
+    expect(h.submitPrompt).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects late handleTurnFailed after cross-tab or timestamp-prior cancelSession', async () => {
+    const resetAt = new Date(BASE_MS + 60_000).toISOString();
+    const submitA = vi.fn(async () => true);
+    const tabA = createQuotaAutoResume({
+      enabled: () => true,
+      isManagedKimiSession: () => true,
+      getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      checkSessionReady: async () => true,
+      submitResume: submitA,
+      random: () => 0,
+    });
+    const tabB = createQuotaAutoResume({
+      enabled: () => true,
+      isManagedKimiSession: () => true,
+      getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      checkSessionReady: async () => true,
+      submitResume: async () => true,
+      random: () => 0,
+    });
+
+    tabA.observeTurnRunning('s1', 't1');
+    tabB.cancelSession('s1');
+    expect(tabA.handleTurnFailed('s1', 't1', QUOTA_403)).toBe(false);
+    await flushAsync();
+    expect(tabA.hasPending()).toBe(false);
+    expect(storedPending()).toBeNull();
+
+    const directEndedAt = new Date(BASE_MS + 1_000).toISOString();
+    vi.setSystemTime(BASE_MS + 2_000);
+    tabB.cancelSession('s2');
+    vi.setSystemTime(BASE_MS + 3_000);
+    expect(tabA.handleTurnFailed('s2', 't2', QUOTA_403, directEndedAt)).toBe(false);
+    await flushAsync();
+    expect(tabA.hasPending()).toBe(false);
+    expect(storedPending()).toBeNull();
+    expect(submitA).not.toHaveBeenCalled();
+
+    tabA.clearAll();
+    tabB.clearAll();
+    vi.clearAllTimers();
+  });
+
+  it('waits for the active dispatch lock when an enabled tab restores a dispatched reservation', async () => {
+    const resetAt = new Date(BASE_MS + 60_000).toISOString();
+    let releaseSubmit!: () => void;
+    let submitStarted!: () => void;
+    const submitStartedPromise = new Promise<void>((resolve) => {
+      submitStarted = resolve;
+    });
+    const submitGate = new Promise<void>((resolve) => {
+      releaseSubmit = resolve;
+    });
+    const submitA = vi.fn(async (_sid, _input, opts) => {
+      opts?.onBeforeSubmit?.();
+      submitStarted();
+      await submitGate;
+      return true;
+    });
+    const cleanupA = vi.fn(async () => false);
+    const cleanupB = vi.fn(async () => false);
+    const giveUpA = vi.fn();
+    const giveUpB = vi.fn();
+
+    const tabA = createQuotaAutoResume({
+      enabled: () => true,
+      isManagedKimiSession: () => true,
+      getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      checkSessionReady: async () => true,
+      confirmSessionResumed: async () => false,
+      submitResume: submitA,
+      cleanupResume: cleanupA,
+      onGiveUp: giveUpA,
+      random: () => 0,
+    });
+    const tabB = createQuotaAutoResume({
+      enabled: () => true,
+      isManagedKimiSession: () => true,
+      getUsage: async () => quotaOk({ limit5h: { usedRatio: 0.1, resetAt } }),
+      checkSessionReady: async () => true,
+      confirmSessionResumed: async () => false,
+      submitResume: vi.fn(async () => true),
+      cleanupResume: cleanupB,
+      onGiveUp: giveUpB,
+      random: () => 0,
+    });
+
+    expect(tabA.handleTurnFailed('s1', 't1', QUOTA_403)).toBe(true);
+    await flushAsync();
+
+    await vi.advanceTimersByTimeAsync(60_000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    await submitStartedPromise;
+    expect(storedPending()?.dispatchedAt).toBeDefined();
+
+    tabB.restore();
+    await flushAsync();
+    expect(cleanupB).not.toHaveBeenCalled();
+    expect(storedPending()?.dispatchedAt).toBeDefined();
+
+    releaseSubmit();
+    await flushAsync();
+    expect(submitA).toHaveBeenCalledTimes(1);
+    expect(cleanupA).not.toHaveBeenCalled();
+    expect(cleanupB).not.toHaveBeenCalled();
+    expect(giveUpA).not.toHaveBeenCalled();
+    expect(giveUpB).not.toHaveBeenCalled();
+    expect(storedPending()).toBeNull();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).not.toBeNull();
+
+    tabA.clearAll();
+    tabB.clearAll();
     vi.clearAllTimers();
   });
 });

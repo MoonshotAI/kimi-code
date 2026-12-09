@@ -17,6 +17,7 @@ const SAME_WINDOW_TOLERANCE_MS = 60 * 1000;
 const SCHEDULER_LOCK_NAME = 'kimi-web.quota-auto-resume.fire';
 const PROMPT_ID_CONFLICT_CODE = 40927;
 const MAX_CANCEL_ENTRIES = 64;
+const MAX_TURN_CANCEL_SNAPSHOTS = 128;
 const CANCEL_SESSION_KEY_PREFIX = `${STORAGE_KEYS.quotaAutoResumeCancel}.s.`;
 const CANCEL_EVICT_STORAGE_KEY = `${STORAGE_KEYS.quotaAutoResumeCancel}.evict`;
 const MANAGED_QUOTA_MESSAGE_PATTERN = /usage limit|quota|5-hour|7-day|weekly|monthly|billing cycle/i;
@@ -70,6 +71,8 @@ interface CancelSnapshot {
   readonly globalToken: string | null;
   readonly evictToken: string | null;
   readonly sessionToken: string | null;
+  readonly localGlobalSeq: number;
+  readonly localSessionSeq: number;
 }
 
 interface StoredCancelSessionEntry {
@@ -99,6 +102,7 @@ interface PendingResume {
   cleaningUp: boolean;
   cancelled: boolean;
   readonly restored: boolean;
+  fromStoredDispatch: boolean;
   hasStoredReservation: boolean;
   consumptionSettled: boolean;
   timer: ReturnType<typeof setTimeout> | undefined;
@@ -168,6 +172,12 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
   const unverifiedConsumptions = new Set<PendingResume>();
   let unsettledDispatch: PendingResume | undefined;
   const checkingSessions = new Map<string, { readonly token: number; readonly failedTurnId: string; readonly promptId: string }>();
+  const runningTurnCancelSnaps = new Map<string, { readonly sessionId: string; readonly snapshot: CancelSnapshot }>();
+  const localSessionCancelSeq = new Map<string, number>();
+  const localSessionCancelAt = new Map<string, number>();
+  let localGlobalCancelSeq = 0;
+  let localGlobalCancelAt: number | undefined;
+  let restoringDispatched = false;
   let checkSeq = 0;
   let ticker: ReturnType<typeof setInterval> | undefined;
   let consumedResetAtMs: number[] = [];
@@ -313,15 +323,53 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     runPrune();
   }
 
+  function turnCancelKey(sessionId: string, turnId: string): string {
+    return JSON.stringify([sessionId, turnId]);
+  }
+
   function snapshotCancelState(sessionId: string): CancelSnapshot {
     return {
       globalToken: readCancelToken(STORAGE_KEYS.quotaAutoResumeCancel),
       evictToken: readCancelToken(CANCEL_EVICT_STORAGE_KEY),
       sessionToken: sessionId === '' ? null : readCancelToken(cancelSessionStorageKey(sessionId)),
+      localGlobalSeq: localGlobalCancelSeq,
+      localSessionSeq: sessionId === '' ? 0 : (localSessionCancelSeq.get(sessionId) ?? 0),
     };
   }
 
+  function observeTurnRunning(sessionId: string, turnId: string): void {
+    if (sessionId === '' || turnId === '') return;
+    const key = turnCancelKey(sessionId, turnId);
+    if (runningTurnCancelSnaps.has(key)) return;
+    runningTurnCancelSnaps.set(key, { sessionId, snapshot: snapshotCancelState(sessionId) });
+    while (runningTurnCancelSnaps.size > MAX_TURN_CANCEL_SNAPSHOTS) {
+      const oldest = runningTurnCancelSnaps.keys().next().value;
+      if (oldest === undefined) break;
+      runningTurnCancelSnaps.delete(oldest);
+    }
+  }
+
+  function clearTurnObservation(sessionId: string, turnId?: string): void {
+    if (turnId !== undefined) {
+      runningTurnCancelSnaps.delete(turnCancelKey(sessionId, turnId));
+      return;
+    }
+    for (const [key, entry] of runningTurnCancelSnaps.entries()) {
+      if (entry.sessionId === sessionId) runningTurnCancelSnaps.delete(key);
+    }
+  }
+
+  function consumeTurnCancelSnapshot(sessionId: string, turnId: string): CancelSnapshot | undefined {
+    const key = turnCancelKey(sessionId, turnId);
+    const entry = runningTurnCancelSnaps.get(key);
+    if (entry === undefined) return undefined;
+    runningTurnCancelSnaps.delete(key);
+    return entry.snapshot;
+  }
+
   function isAdmissionCancelled(sessionId: string, snapshot: CancelSnapshot): boolean {
+    if (localGlobalCancelSeq !== snapshot.localGlobalSeq) return true;
+    if (sessionId !== '' && (localSessionCancelSeq.get(sessionId) ?? 0) !== snapshot.localSessionSeq) return true;
     if (readCancelToken(STORAGE_KEYS.quotaAutoResumeCancel) !== snapshot.globalToken) return true;
     const currentSession = sessionId === '' ? null : readCancelToken(cancelSessionStorageKey(sessionId));
     if (currentSession !== snapshot.sessionToken) return true;
@@ -329,9 +377,21 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     return false;
   }
 
+  function isCancelledAfter(sessionId: string, snapshot: CancelSnapshot, failedAt: number): boolean {
+    if (localGlobalCancelAt !== undefined && localGlobalCancelAt > failedAt) return true;
+    const localSessionAt = localSessionCancelAt.get(sessionId);
+    if (localSessionAt !== undefined && localSessionAt > failedAt) return true;
+    if (snapshot.globalToken !== null && parseCancelRecordOrder(snapshot.globalToken).at > failedAt) return true;
+    if (snapshot.sessionToken !== null && parseCancelRecordOrder(snapshot.sessionToken).at > failedAt) return true;
+    return false;
+  }
+
   function recordCancellation(opts: { global?: boolean; sessionIds?: readonly string[] }): boolean {
     const currentNow = now();
     if (opts.global === true) {
+      localGlobalCancelSeq += 1;
+      localGlobalCancelAt =
+        localGlobalCancelAt === undefined ? currentNow : Math.max(localGlobalCancelAt, currentNow);
       return writeCancelMarker(STORAGE_KEYS.quotaAutoResumeCancel, makeCancelRecord(currentNow));
     }
     const sessionIds = [...new Set((opts.sessionIds ?? []).filter((sid) => sid !== ''))];
@@ -339,6 +399,16 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     let allPersisted = true;
     let wrotePerSession = false;
     for (const sid of sessionIds) {
+      localSessionCancelSeq.set(sid, (localSessionCancelSeq.get(sid) ?? 0) + 1);
+      const prevAt = localSessionCancelAt.get(sid);
+      localSessionCancelAt.set(sid, prevAt === undefined ? currentNow : Math.max(prevAt, currentNow));
+      if (localSessionCancelSeq.size > MAX_TURN_CANCEL_SNAPSHOTS) {
+        const oldest = localSessionCancelSeq.keys().next().value;
+        if (oldest !== undefined && oldest !== sid) {
+          localSessionCancelSeq.delete(oldest);
+          localSessionCancelAt.delete(oldest);
+        }
+      }
       if (writeCancelMarker(cancelSessionStorageKey(sid), makeCancelRecord(currentNow))) {
         wrotePerSession = true;
       } else {
@@ -357,6 +427,9 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     const ids = new Set<string>();
     for (const sid of checkingSessions.keys()) {
       if (predicate(sid)) ids.add(sid);
+    }
+    for (const entry of runningTurnCancelSnaps.values()) {
+      if (predicate(entry.sessionId)) ids.add(entry.sessionId);
     }
     if (pending !== undefined && predicate(pending.sessionId)) ids.add(pending.sessionId);
     if (running !== undefined && predicate(running.sessionId)) ids.add(running.sessionId);
@@ -512,7 +585,10 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     return record;
   }
 
-  function taskFromRecord(record: QuotaAutoResumePendingRecord): PendingResume {
+  function taskFromRecord(
+    record: QuotaAutoResumePendingRecord,
+    opts?: { fromStoredDispatch?: boolean },
+  ): PendingResume {
     const resetAtMs = record.resetAt === null ? null : parseResetMs(record.resetAt);
     return {
       sessionId: record.sessionId,
@@ -533,10 +609,46 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
       cleaningUp: false,
       cancelled: false,
       restored: true,
+      fromStoredDispatch: opts?.fromStoredDispatch === true,
       hasStoredReservation: true,
       consumptionSettled: false,
       timer: undefined,
     };
+  }
+
+  function restoreDispatchedAfterLock(): void {
+    if (restoringDispatched || !hasLock() || host.cleanupResume === undefined) return;
+    restoringDispatched = true;
+    let shouldRestoreAfterLock = false;
+    let attemptedTask: PendingResume | undefined;
+    void withLock(async () => {
+      if (pending !== undefined || running !== undefined || unsettledDispatch !== undefined) return;
+      const latest = readActiveReservation();
+      if (latest === null || latest.consumedAt !== undefined) return;
+      if (latest.dispatchedAt === undefined) {
+        shouldRestoreAfterLock = true;
+        return;
+      }
+      if (keepsUnverifiedReservation(latest, now())) return;
+      const latestTask = taskFromRecord(latest, { fromStoredDispatch: true });
+      if (expiryDeadlineMs(latestTask) - now() <= 1) return;
+      attemptedTask = latestTask;
+      unsettledDispatch = latestTask;
+      startWatchdog();
+      await settleUnsettledDispatch(latestTask, { lockHeld: true });
+    })
+      .catch(() => undefined)
+      .finally(() => {
+        restoringDispatched = false;
+        if (pending === undefined && running === undefined && unsettledDispatch === undefined) {
+          if (shouldRestoreAfterLock) {
+            restore();
+          } else {
+            adoptStoredUnsettledDispatch(attemptedTask);
+          }
+        }
+        maybeStopWatchdog();
+      });
   }
 
   function restore(): void {
@@ -554,9 +666,15 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     const task = taskFromRecord(record);
     const { resetAtMs } = task;
     if (record.dispatchedAt !== undefined && host.cleanupResume !== undefined) {
-      unsettledDispatch = task;
-      startWatchdog();
-      void settleUnsettledDispatch(task);
+      if (!isEnabled()) {
+        task.fromStoredDispatch = true;
+        task.cancelled = true;
+        unsettledDispatch = task;
+        startWatchdog();
+        void settleUnsettledDispatch(task);
+        return;
+      }
+      restoreDispatchedAfterLock();
       return;
     }
     if (!isEnabled()) {
@@ -750,10 +868,11 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     if (pending !== undefined && isSameReservation(record, pending.sessionId, pending.failedTurnId)) {
       const current = pending;
       syncStoredPromptId(current, record);
-      handOffDispatchedReservation(current, record);
+      handOffDispatchedReservation(current, record, { cancelled: true });
       return unsettledDispatch === current;
     }
-    const task = taskFromRecord(record);
+    const task = taskFromRecord(record, { fromStoredDispatch: true });
+    task.cancelled = true;
     unsettledDispatch = task;
     startWatchdog();
     void settleUnsettledDispatch(task);
@@ -793,8 +912,14 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     );
   }
 
-  function handOffDispatchedReservation(task: PendingResume, stored: QuotaAutoResumePendingRecord): void {
+  function handOffDispatchedReservation(
+    task: PendingResume,
+    stored: QuotaAutoResumePendingRecord,
+    opts?: { cancelled?: boolean },
+  ): void {
     task.dispatchedAtMs = parseResetMs(stored.dispatchedAt) ?? undefined;
+    task.fromStoredDispatch = true;
+    if (opts?.cancelled === true) task.cancelled = true;
     if (pending === task) pending = undefined;
     clearTaskTimer(task);
     retainUnsettledDispatch(task);
@@ -1203,13 +1328,25 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     }).catch(() => {});
   }
 
-  function settleConsumption(task: PendingResume): void {
+  function settleConsumption(task: PendingResume, opts?: { lockHeld?: boolean }): void {
     task.consumptionSettled = true;
     task.consumedAtMs ??= now();
     if (unsettledDispatch === task) {
       unsettledDispatch = undefined;
       task.dueAtMs = null;
       clearTaskTimer(task);
+    }
+    if (opts?.lockHeld === true) {
+      if (isExpiredConsumptionTask(task, now()) || persistConsumption(task)) {
+        unverifiedConsumptions.delete(task);
+        maybeStopWatchdog();
+        return;
+      }
+      if (!unverifiedConsumptions.has(task)) {
+        unverifiedConsumptions.add(task);
+        startWatchdog();
+      }
+      return;
     }
     if (unverifiedConsumptions.has(task)) return;
     unverifiedConsumptions.add(task);
@@ -1304,7 +1441,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     if (unsettledDispatch === task) unsettledDispatch = undefined;
     task.dueAtMs = null;
     clearTaskTimer(task);
-    adoptStoredUnsettledDispatch();
+    adoptStoredUnsettledDispatch(task);
     maybeStopWatchdog();
   }
 
@@ -1319,13 +1456,14 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     if (stored !== null && isSameDispatch(stored, task) && stored.consumedAt === undefined) {
       safeRemove(STORAGE_KEYS.quotaAutoResumePending);
     }
-    adoptStoredUnsettledDispatch();
+    adoptStoredUnsettledDispatch(task);
   }
 
-  function adoptStoredUnsettledDispatch(): void {
+  function adoptStoredUnsettledDispatch(exclude?: PendingResume): void {
     if (unsettledDispatch !== undefined || host.cleanupResume === undefined) return;
     const record = readActiveReservation();
     if (record === null || record.consumedAt !== undefined || record.dispatchedAt === undefined) return;
+    if (exclude !== undefined && isSameDispatch(record, exclude)) return;
     if (keepsUnverifiedReservation(record, now())) return;
     if (
       (running !== undefined && isSameReservation(record, running.sessionId, running.failedTurnId)) ||
@@ -1333,8 +1471,13 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     ) {
       return;
     }
-    const next = taskFromRecord(record);
+    const next = taskFromRecord(record, { fromStoredDispatch: true });
     if (expiryDeadlineMs(next) - now() <= 1) return;
+    if (isEnabled() && hasLock()) {
+      restoreDispatchedAfterLock();
+      return;
+    }
+    next.cancelled = true;
     unsettledDispatch = next;
     startWatchdog();
     void settleUnsettledDispatch(next);
@@ -1392,7 +1535,36 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     }, delay);
   }
 
-  async function settleUnsettledDispatch(task: PendingResume): Promise<void> {
+  async function runUnsettledCleanup(task: PendingResume, lockHeld: boolean): Promise<void> {
+    if (unsettledDispatch !== task || host.cleanupResume === undefined) return;
+    const currentNow = now();
+    if (isExpired(task, currentNow)) {
+      stopUnsettledCleanup(task);
+      return;
+    }
+    const launched = await host.cleanupResume(
+      task.sessionId,
+      {
+        turnId: task.failedTurnId,
+        resetAt: task.resetAt,
+        promptId: task.promptId,
+      },
+      { mayBeInFlight: true },
+    );
+    if (unsettledDispatch !== task) return;
+    unsettledDispatch = undefined;
+    task.dueAtMs = null;
+    if (launched) {
+      settleConsumption(task, { lockHeld });
+    } else {
+      const stored = parseStoredReservation(safeGetString(STORAGE_KEYS.quotaAutoResumePending));
+      if (stored !== null && isSameDispatch(stored, task)) {
+        safeRemove(STORAGE_KEYS.quotaAutoResumePending);
+      }
+    }
+  }
+
+  async function settleUnsettledDispatch(task: PendingResume, opts?: { lockHeld?: boolean }): Promise<void> {
     if (unsettledDispatch !== task || task.cleaningUp || host.cleanupResume === undefined) return;
     const currentNow = now();
     if (isExpired(task, currentNow)) {
@@ -1400,33 +1572,44 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
       return;
     }
     if (task.dueAtMs !== null && currentNow < task.dueAtMs) return;
+    const shouldGuardWithLock =
+      opts?.lockHeld !== true && task.fromStoredDispatch && !task.cancelled && isEnabled() && hasLock();
     task.cleaningUp = true;
+    let shouldRestoreAfterLock = false;
     try {
-      const launched = await host.cleanupResume(
-        task.sessionId,
-        {
-          turnId: task.failedTurnId,
-          resetAt: task.resetAt,
-          promptId: task.promptId,
-        },
-        { mayBeInFlight: true },
-      );
-      if (unsettledDispatch !== task) return;
-      unsettledDispatch = undefined;
-      task.dueAtMs = null;
-      if (launched) {
-        settleConsumption(task);
+      if (shouldGuardWithLock) {
+        await withLock(async () => {
+          if (unsettledDispatch !== task) return;
+          const latest = readActiveReservation();
+          if (
+            latest === null ||
+            latest.consumedAt !== undefined ||
+            latest.dispatchedAt === undefined ||
+            !isSameDispatch(latest, task)
+          ) {
+            unsettledDispatch = undefined;
+            task.dueAtMs = null;
+            clearTaskTimer(task);
+            shouldRestoreAfterLock =
+              latest !== null && latest.consumedAt === undefined && latest.dispatchedAt === undefined;
+            return;
+          }
+          await runUnsettledCleanup(task, true);
+        });
       } else {
-        const stored = parseStoredReservation(safeGetString(STORAGE_KEYS.quotaAutoResumePending));
-        if (stored !== null && isSameDispatch(stored, task)) {
-          safeRemove(STORAGE_KEYS.quotaAutoResumePending);
-        }
+        await runUnsettledCleanup(task, opts?.lockHeld === true);
       }
-      adoptStoredUnsettledDispatch();
     } catch {
       if (unsettledDispatch === task) scheduleUnsettledCleanup(task);
     } finally {
       task.cleaningUp = false;
+      if (opts?.lockHeld !== true) {
+        if (shouldRestoreAfterLock) {
+          restore();
+        } else if (unsettledDispatch === undefined) {
+          adoptStoredUnsettledDispatch(task);
+        }
+      }
       maybeStopWatchdog();
     }
   }
@@ -1707,7 +1890,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
             task.cleaningUp = false;
           }
           if (launched) {
-            settleConsumption(task);
+            settleConsumption(task, { lockHeld: true });
             return;
           }
           if (!stillEligible() || unsettledDispatch === task) {
@@ -1738,7 +1921,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
             stillEligible() &&
             (await host.confirmSessionResumed(task.sessionId, task.failedTurnId, task.promptId))
           ) {
-            if (stillEligible()) settleConsumption(task);
+            if (stillEligible()) settleConsumption(task, { lockHeld: true });
             return;
           }
           releaseAndStop();
@@ -1856,7 +2039,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
                 task.cleaningUp = false;
               }
               if (conflictingLaunched) {
-                settleConsumption(task);
+                settleConsumption(task, { lockHeld: true });
                 return;
               }
               if (!stillEligible() || unsettledDispatch === task) {
@@ -1870,8 +2053,8 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
             return;
           }
         }
-        if (resumed) {
-          settleConsumption(task);
+        if (resumed || task.consumptionSettled) {
+          settleConsumption(task, { lockHeld: true });
           return;
         }
         if (unsettledDispatch === task) {
@@ -1952,6 +2135,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     error: ConversationError | undefined,
     endedAt?: string,
   ): boolean {
+    const turnCancelSnap = consumeTurnCancelSnapshot(sessionId, failedTurnId);
     if (!isEnabled()) return false;
     pruneStalePending();
     if (pending !== undefined || running !== undefined) return false;
@@ -1959,7 +2143,13 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     const currentNow = now();
     const parsedEndedAt = endedAt === undefined ? NaN : Date.parse(endedAt);
     const failedAt = Number.isFinite(parsedEndedAt) ? Math.min(parsedEndedAt, currentNow) : currentNow;
-    const cancelSnap = snapshotCancelState(sessionId);
+    const cancelSnap = turnCancelSnap ?? snapshotCancelState(sessionId);
+    if (
+      (turnCancelSnap !== undefined && isAdmissionCancelled(sessionId, turnCancelSnap)) ||
+      (turnCancelSnap === undefined && Number.isFinite(parsedEndedAt) && isCancelledAfter(sessionId, cancelSnap, failedAt))
+    ) {
+      return false;
+    }
     const promptId = stablePromptId(`kimi-quota-auto-resume:${sessionId}:${failedTurnId}`);
     const token = (checkSeq += 1);
     checkingSessions.set(sessionId, { token, failedTurnId, promptId });
@@ -2029,6 +2219,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
         cleaningUp: false,
         cancelled: false,
         restored: false,
+        fromStoredDispatch: false,
         hasStoredReservation: false,
         consumptionSettled: false,
         timer: undefined,
@@ -2086,6 +2277,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     checkingSessions.delete(sessionId);
     if (pending?.sessionId === sessionId) dropPending(pending);
     if (running?.sessionId === sessionId) cancelRunning(running);
+    if (unsettledDispatch?.sessionId === sessionId) unsettledDispatch.cancelled = true;
     releaseMatchingStoredReservation((record) => record.sessionId === sessionId);
     if (!persisted) recordCancellation(cancelOpts);
   }
@@ -2102,6 +2294,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     }
     if (pending !== undefined && predicate(pending.sessionId)) dropPending(pending);
     if (running !== undefined && predicate(running.sessionId)) cancelRunning(running);
+    if (unsettledDispatch !== undefined && predicate(unsettledDispatch.sessionId)) unsettledDispatch.cancelled = true;
     releaseMatchingStoredReservation((record) => predicate(record.sessionId));
     if (shouldRecord && !persisted) recordCancellation(cancelOpts);
     maybeStopWatchdog();
@@ -2137,6 +2330,8 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
   }
 
   return {
+    observeTurnRunning,
+    clearTurnObservation,
     handleTurnFailed,
     markTurnStarted,
     cancelSession,

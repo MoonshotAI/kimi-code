@@ -572,7 +572,8 @@ const {
 } = usePinnedOrdering();
 
 function forgetSession(sessionId: string): void {
-  quotaAutoResumeController.cancelSession(sessionId);
+  cancelQuotaAutoResumeSession(sessionId);
+  quotaAutoResumeController.clearTurnObservation(sessionId);
   sessionReadScope.forget(sessionId);
   composerAttachmentStore.clear(sessionId);
   connectionStore().forgetSession(sessionId);
@@ -727,7 +728,7 @@ async function writeSessionProfile(
   tokens: ProfileWriteTokens,
   preserveDraftThinking: boolean,
 ): Promise<boolean> {
-  if (patch.model !== undefined) quotaAutoResumeController.cancelSession(sid);
+  if (patch.model !== undefined) cancelQuotaAutoResumeSession(sid);
   let ok = true;
   try {
     const updated = await getClientApi().updateSession(sid, patch);
@@ -1095,8 +1096,10 @@ function pinQuotaResumeIdentityAtTurnStart(sessionId: string, turnId: string): v
 function pinRunningQuotaResumeTurns(sessionId: string): void {
   for (const turn of mainTurnsOf(sessionId)) {
     if (turn.status !== 'running') continue;
-    if (quotaResumeIdentityPins.has(quotaResumePinKey(sessionId, turn.turn_id))) continue;
+    const pinKey = quotaResumePinKey(sessionId, turn.turn_id);
+    if (quotaResumeIdentityPins.has(pinKey) || invalidatedQuotaResumePinKeys.has(pinKey)) continue;
     pinQuotaResumeIdentityAtTurnStart(sessionId, turn.turn_id);
+    quotaAutoResumeController.observeTurnRunning(sessionId, turn.turn_id);
   }
 }
 
@@ -1640,7 +1643,7 @@ function sessionIdOfQuotaResumePinKey(key: string): string {
   return key.slice(0, key.lastIndexOf(':'));
 }
 
-function invalidateQuotaResumePinsForAuthChange(shouldInvalidate: (sessionId: string) => boolean): void {
+function invalidateQuotaResumePins(shouldInvalidate: (sessionId: string) => boolean): void {
   for (const key of admittingQuotaResumePinKeys) {
     if (shouldInvalidate(sessionIdOfQuotaResumePinKey(key))) admittingQuotaResumePinKeys.delete(key);
   }
@@ -1664,6 +1667,11 @@ function invalidateQuotaResumePinsForAuthChange(shouldInvalidate: (sessionId: st
   }
 }
 
+function cancelQuotaAutoResumeSession(sessionId: string): void {
+  quotaAutoResumeController.cancelSession(sessionId);
+  invalidateQuotaResumePins((sid) => sid === sessionId);
+}
+
 watch(
   localManagedAuthIdentity,
   (next, prev) => {
@@ -1671,7 +1679,7 @@ watch(
     if (hasLocalManagedAuthIdentityChanged(prev, next)) {
       const isLocalSession = (sessionId: string): boolean => chatHostId(sessionId) === undefined;
       quotaAutoResumeController.clearAll(isLocalSession);
-      invalidateQuotaResumePinsForAuthChange(isLocalSession);
+      invalidateQuotaResumePins(isLocalSession);
     }
   },
   { flush: 'sync' },
@@ -1786,7 +1794,7 @@ function mainCompacting(sessionId: string): boolean {
 
 function observeMainCompaction(sessionId: string): void {
   if (!mainCompacting(sessionId)) return;
-  if (!autoResumeSubmitStates.has(sessionId)) quotaAutoResumeController.cancelSession(sessionId);
+  if (!autoResumeSubmitStates.has(sessionId)) cancelQuotaAutoResumeSession(sessionId);
   failedCompactionSettled.delete(sessionId);
   failedCompactionErrorDue.delete(sessionId);
   promptStore().noteCompactionStarted(sessionId);
@@ -2887,6 +2895,11 @@ function onMainPage(entry: ConversationEntry, previous: readonly ConversationTur
     else phases.set(turn.turn_id, 'settled');
   }
   reconcileQuotaAutoResumePage(entry, previous, initial);
+  for (const turn of entry.view.turns) {
+    if (turn.status === 'running') {
+      quotaAutoResumeController.observeTurnRunning(sessionId, turn.turn_id);
+    }
+  }
   if (initial || mainTurnRunning(sessionId) || promptStore().inFlightBySession[sessionId] === true || promptStore().isSteerInFlight(sessionId)) {
     pruneEchoedPrompts(sessionId);
     return;
@@ -2901,6 +2914,7 @@ function onMainTurnsRemoved(entry: ConversationEntry, turnIds: readonly string[]
   const phases = turnPhasesOf(entry);
   for (const turnId of turnIds) {
     phases.delete(turnId);
+    quotaAutoResumeController.clearTurnObservation(entry.sessionId, turnId);
     const pinKey = quotaResumePinKey(entry.sessionId, turnId);
     quotaResumeIdentityPins.delete(pinKey);
     invalidatedQuotaResumePinKeys.delete(pinKey);
@@ -2913,6 +2927,7 @@ function onMainTurnsRemoved(entry: ConversationEntry, turnIds: readonly string[]
 function onMainTurnStarted(entry: ConversationEntry, turn: ConversationTurn): void {
   pinQuotaResumeIdentityAtTurnStart(entry.sessionId, turn.turn_id);
   observeMainTurnForAutoResume(entry, turn);
+  quotaAutoResumeController.observeTurnRunning(entry.sessionId, turn.turn_id);
   promptPredictionController.handleTurnStarted(entry.sessionId);
   turnPhasesOf(entry).set(turn.turn_id, 'running');
   scheduleSessionRowRefresh(entry.sessionId);
@@ -2953,11 +2968,15 @@ function settleMainTurnEnd(entry: ConversationEntry, turn: ConversationTurn): vo
       provableIdentity &&
       !compactionPending &&
       quotaAutoResumeController.handleTurnFailed(sessionId, turn.turn_id, turn.error, turn.ended_at);
-    if (!admittedForCheck && pinKey !== activeQuotaResumePinKey) {
-      quotaResumeIdentityPins.delete(pinKey);
+    if (!admittedForCheck) {
+      quotaAutoResumeController.clearTurnObservation(sessionId, turn.turn_id);
+      if (pinKey !== activeQuotaResumePinKey) {
+        quotaResumeIdentityPins.delete(pinKey);
+      }
     }
   } else {
     cancelQuotaAutoResumeForTurnActivity(sessionId);
+    quotaAutoResumeController.clearTurnObservation(sessionId, turn.turn_id);
     const pinKey = quotaResumePinKey(sessionId, turn.turn_id);
     if (pinKey !== activeQuotaResumePinKey) quotaResumeIdentityPins.delete(pinKey);
   }
@@ -4047,8 +4066,8 @@ const promptPipeline = usePromptPipeline(rawState, {
   isMainWaitForWaiting: mainWaitForWaiting,
   promptIdToAbort: mainPromptIdToAbort,
   lastAgentTurnId: (sessionId) => mainTurnsOf(sessionId).findLast((turn) => turn.kind === 'agent')?.turn_id,
-  onPromptInitiated: (sessionId) => quotaAutoResumeController.cancelSession(sessionId),
-  onCompactInitiated: (sessionId) => quotaAutoResumeController.cancelSession(sessionId),
+  onPromptInitiated: (sessionId) => cancelQuotaAutoResumeSession(sessionId),
+  onCompactInitiated: (sessionId) => cancelQuotaAutoResumeSession(sessionId),
   selectSession: sessionSelection.selectSession,
   upsertSessionSorted,
   watchDraftEntry: sessionRoute.watchDraftEntry,
@@ -4120,8 +4139,8 @@ const sessionActions = createSessionActions({
   isCompactionRunning: (sessionId) =>
     promptStore().isCompactFlushHeld(sessionId) || isMainCompactingOrStarting(sessionId),
   flushQueue: promptPipeline.flushQueueHead,
-  onUndoInitiated: (sessionId) => quotaAutoResumeController.cancelSession(sessionId),
-  onCompactInitiated: (sessionId) => quotaAutoResumeController.cancelSession(sessionId),
+  onUndoInitiated: (sessionId) => cancelQuotaAutoResumeSession(sessionId),
+  onCompactInitiated: (sessionId) => cancelQuotaAutoResumeSession(sessionId),
 });
 
 const workspaceBoot = createWorkspaceBoot(rawState, {
@@ -4182,8 +4201,8 @@ setWorkspacesHooks({
 
 setSessionListHooks({
   pushOperationFailure,
-  onSessionArchiveStart: (id) => quotaAutoResumeController.cancelSession(id),
-  onSessionDeleteStart: (id) => quotaAutoResumeController.cancelSession(id),
+  onSessionArchiveStart: (id) => cancelQuotaAutoResumeSession(id),
+  onSessionDeleteStart: (id) => cancelQuotaAutoResumeSession(id),
   onSessionsArchivedLocally: async (ids) => {
     const idSet = new Set(ids);
     for (const id of ids) forgetSession(id);
@@ -4206,7 +4225,7 @@ const sessionAdmin = useSessionAdmin({
   pushOperationFailure,
   applySessionsArchivedLocally: sessionListStore().applySessionsArchivedLocally,
   onSessionsArchiveStart: (ids) => {
-    for (const id of ids) quotaAutoResumeController.cancelSession(id);
+    for (const id of ids) cancelQuotaAutoResumeSession(id);
   },
 });
 watch(
@@ -4817,7 +4836,7 @@ export function useKimiWebClient() {
     clearSideChatDraftIfUnchanged: sideChat.clearSideChatDraftIfUnchanged,
     uploadImage: promptPipeline.uploadImage,
     abortCurrentPrompt: async () => {
-      if (rawState.activeSessionId !== undefined) quotaAutoResumeController.cancelSession(rawState.activeSessionId);
+      if (rawState.activeSessionId !== undefined) cancelQuotaAutoResumeSession(rawState.activeSessionId);
       return promptPipeline.abortCurrentPrompt();
     },
     activeSessionWorktree,
