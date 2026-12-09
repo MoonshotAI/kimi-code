@@ -145,6 +145,11 @@ concurrency:
   group: e2e-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name == 'push' && github.sha || (github.event_name == 'schedule' || inputs.notify_run_id != '') && github.run_id || (github.event.action == 'labeled' && github.event.label.name != 'e2e' && github.event.label.name != 'e2e-macos') && github.run_id || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Run records and the case catalog name the commit under test. On a pull
+# request that is its head, not the merge commit GitHub builds for the run.
+env:
+  E2E_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+
 jobs:
   gate:
     name: Decide whether E2E runs

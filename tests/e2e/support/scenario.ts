@@ -1144,7 +1144,7 @@ class ScenarioSession {
     }
     const options = this.options;
     const data: RecordData = {
-      timeOrigin: performance.timeOrigin,
+      timeOrigin: Date.now() - performance.now(),
       launches: this.launches,
       steps: this.stepRequests,
       requests: this.model === undefined ? [] : requestSummaries(this.model),

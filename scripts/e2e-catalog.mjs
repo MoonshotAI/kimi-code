@@ -168,7 +168,7 @@ export function main(args) {
     rowsOf: readmeRows(),
     scenarioFeatures: new Map(featureMap.scenarios.map((scenario) => [scenario.file, scenario.features])),
     journeys: JSON.parse(readFileSync(join(E2E, 'feature-map/journeys.json'), 'utf8')).journeys,
-    commit: process.env.GITHUB_SHA ?? gitCommit(),
+    commit: process.env.E2E_COMMIT ?? process.env.GITHUB_SHA ?? gitCommit(),
     generatedAt: new Date().toISOString(),
   });
   mkdirSync(dirname(resolve(values.out)), { recursive: true });

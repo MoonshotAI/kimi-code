@@ -75,7 +75,7 @@ function environmentRun(shard: ReportedConfig['shard']): RecordRun {
   const attempt = Number(process.env['GITHUB_RUN_ATTEMPT']);
   const pr = PULL_REF.exec(process.env['GITHUB_REF'] ?? '')?.[1];
   return {
-    commit: process.env['GITHUB_SHA'] ?? null,
+    commit: process.env['E2E_COMMIT'] ?? process.env['GITHUB_SHA'] ?? null,
     runId: process.env['GITHUB_RUN_ID'] ?? null,
     runAttempt: Number.isInteger(attempt) && attempt > 0 ? attempt : null,
     event: process.env['GITHUB_EVENT_NAME'] ?? 'local',
