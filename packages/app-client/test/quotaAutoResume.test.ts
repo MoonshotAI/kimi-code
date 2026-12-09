@@ -1100,6 +1100,10 @@ describe('createQuotaAutoResume', () => {
 function stubStorage(initial: Record<string, string> = {}, existing?: Map<string, string>): Map<string, string> {
   const map = existing ?? new Map(Object.entries(initial));
   vi.stubGlobal('localStorage', {
+    get length() {
+      return map.size;
+    },
+    key: (index: number) => [...map.keys()][index] ?? null,
     getItem: (key: string) => map.get(key) ?? null,
     setItem: (key: string, value: string) => void map.set(key, value),
     removeItem: (key: string) => void map.delete(key),
@@ -9703,6 +9707,253 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
     tabA.clearAll();
     tabBLocal.clearAll();
     tabBSsh.clearAll();
+    vi.clearAllTimers();
+  });
+
+  it('preserves both cancellations when two tabs cancel different sessions with interleaved storage access', async () => {
+    const resetAt = new Date(BASE_MS + 60_000).toISOString();
+    let releaseManagedS1!: (managed: boolean) => void;
+    let releaseManagedS2!: (managed: boolean) => void;
+    let releaseManagedS3!: (managed: boolean) => void;
+    const submitS1 = vi.fn(async () => true);
+    const submitS2 = vi.fn(async () => true);
+    const submitS3 = vi.fn(async () => true);
+    const tabCancelS1 = createQuotaAutoResume({
+      enabled: () => true,
+      isManagedKimiSession: () => true,
+      getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      checkSessionReady: async () => true,
+      submitResume: async () => true,
+      random: () => 0,
+    });
+    const tabCancelS2 = createQuotaAutoResume({
+      enabled: () => true,
+      isManagedKimiSession: () => true,
+      getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      checkSessionReady: async () => true,
+      submitResume: async () => true,
+      random: () => 0,
+    });
+    const tabAdmitS1 = createQuotaAutoResume({
+      enabled: () => true,
+      isManagedKimiSession: () =>
+        new Promise<boolean>((resolve) => {
+          releaseManagedS1 = resolve;
+        }),
+      getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      checkSessionReady: async () => true,
+      submitResume: submitS1,
+      random: () => 0,
+    });
+    const tabAdmitS2 = createQuotaAutoResume({
+      enabled: () => true,
+      isManagedKimiSession: () =>
+        new Promise<boolean>((resolve) => {
+          releaseManagedS2 = resolve;
+        }),
+      getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      checkSessionReady: async () => true,
+      submitResume: submitS2,
+      random: () => 0,
+    });
+    let firstS3 = true;
+    const tabAdmitS3 = createQuotaAutoResume({
+      enabled: () => true,
+      isManagedKimiSession: () => {
+        if (firstS3) {
+          firstS3 = false;
+          return new Promise<boolean>((resolve) => {
+            releaseManagedS3 = resolve;
+          });
+        }
+        return true;
+      },
+      getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      checkSessionReady: async () => true,
+      submitResume: submitS3,
+      random: () => 0,
+    });
+
+    expect(tabAdmitS1.handleTurnFailed('s1', 't1', QUOTA_403)).toBe(true);
+    expect(tabAdmitS2.handleTurnFailed('s2', 't2', QUOTA_403)).toBe(true);
+    expect(tabAdmitS3.handleTurnFailed('s3', 't3', QUOTA_403)).toBe(true);
+    await flushAsync();
+
+    const baseGetItem = globalThis.localStorage.getItem.bind(globalThis.localStorage);
+    let interleaved = false;
+    vi.spyOn(globalThis.localStorage, 'getItem').mockImplementation((key: string) => {
+      const value = baseGetItem(key);
+      if (!interleaved && key.startsWith(STORAGE_KEYS.quotaAutoResumeCancel)) {
+        interleaved = true;
+        tabCancelS1.cancelSession('s1');
+      }
+      return value;
+    });
+
+    tabCancelS2.cancelSession('s2');
+    expect(interleaved).toBe(true);
+
+    releaseManagedS1(true);
+    releaseManagedS2(true);
+    await flushAsync();
+    expect(tabAdmitS1.hasPending()).toBe(false);
+    expect(tabAdmitS2.hasPending()).toBe(false);
+    expect(storedPending()).toBeNull();
+
+    releaseManagedS3(true);
+    await flushAsync();
+    expect(tabAdmitS3.hasPending()).toBe(true);
+    expect(storedPending()).toMatchObject({ sessionId: 's3', failedTurnId: 't3' });
+
+    await vi.advanceTimersByTimeAsync(60_000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    await flushAsync();
+    expect(submitS1).not.toHaveBeenCalled();
+    expect(submitS2).not.toHaveBeenCalled();
+    expect(submitS3).toHaveBeenCalledTimes(1);
+
+    tabCancelS1.clearAll();
+    tabCancelS2.clearAll();
+    tabAdmitS3.clearAll();
+    vi.clearAllTimers();
+  });
+
+  it('preserves concurrent cancellations across storage-full fallback and global clearAll', async () => {
+    const resetAt = new Date(BASE_MS + 60_000).toISOString();
+    let releaseManagedS1!: (managed: boolean) => void;
+    let releaseManagedS2!: (managed: boolean) => void;
+    const submitS1 = vi.fn(async () => true);
+    const submitS2 = vi.fn(async () => true);
+    const tabCancelS1 = createQuotaAutoResume({
+      enabled: () => true,
+      isManagedKimiSession: () => true,
+      getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      checkSessionReady: async () => true,
+      submitResume: async () => true,
+      random: () => 0,
+    });
+    const tabCancelS2 = createQuotaAutoResume({
+      enabled: () => true,
+      isManagedKimiSession: () => true,
+      getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      checkSessionReady: async () => true,
+      submitResume: async () => true,
+      random: () => 0,
+    });
+    const tabAdmitS1 = createQuotaAutoResume({
+      enabled: () => true,
+      isManagedKimiSession: () =>
+        new Promise<boolean>((resolve) => {
+          releaseManagedS1 = resolve;
+        }),
+      getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      checkSessionReady: async () => true,
+      submitResume: submitS1,
+      random: () => 0,
+    });
+    const tabAdmitS2 = createQuotaAutoResume({
+      enabled: () => true,
+      isManagedKimiSession: () =>
+        new Promise<boolean>((resolve) => {
+          releaseManagedS2 = resolve;
+        }),
+      getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      checkSessionReady: async () => true,
+      submitResume: submitS2,
+      random: () => 0,
+    });
+
+    expect(tabAdmitS1.handleTurnFailed('s1', 't1', QUOTA_403)).toBe(true);
+    expect(tabAdmitS2.handleTurnFailed('s2', 't2', QUOTA_403)).toBe(true);
+    await flushAsync();
+
+    const baseSetItem = globalThis.localStorage.setItem.bind(globalThis.localStorage);
+    const baseGetItem = globalThis.localStorage.getItem.bind(globalThis.localStorage);
+    let interleavedFallback = false;
+    vi.spyOn(globalThis.localStorage, 'setItem').mockImplementation((key: string, value: string) => {
+      if (key.startsWith(`${STORAGE_KEYS.quotaAutoResumeCancel}.s.`)) {
+        throw new DOMException('full', 'QuotaExceededError');
+      }
+      baseSetItem(key, value);
+    });
+    vi.spyOn(globalThis.localStorage, 'getItem').mockImplementation((key: string) => {
+      const value = baseGetItem(key);
+      if (!interleavedFallback && key === STORAGE_KEYS.quotaAutoResumeCancel) {
+        interleavedFallback = true;
+        tabCancelS1.cancelSession('s1');
+      }
+      return value;
+    });
+
+    tabCancelS2.cancelSession('s2');
+    expect(interleavedFallback).toBe(true);
+
+    releaseManagedS1(true);
+    releaseManagedS2(true);
+    await flushAsync();
+    expect(tabAdmitS1.hasPending()).toBe(false);
+    expect(tabAdmitS2.hasPending()).toBe(false);
+    expect(storedPending()).toBeNull();
+
+    await vi.advanceTimersByTimeAsync(60_000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    await flushAsync();
+    expect(submitS1).not.toHaveBeenCalled();
+    expect(submitS2).not.toHaveBeenCalled();
+
+    tabCancelS1.clearAll();
+    tabCancelS2.clearAll();
+    vi.clearAllTimers();
+  });
+
+  it('prunes excess per-session cancel keys under lock while fencing in-flight admissions', async () => {
+    const resetAt = new Date(BASE_MS + 60_000).toISOString();
+    let releaseManagedS0!: (managed: boolean) => void;
+    const submitS0 = vi.fn(async () => true);
+    const tabCancel = createQuotaAutoResume({
+      enabled: () => true,
+      isManagedKimiSession: () => true,
+      getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      checkSessionReady: async () => true,
+      submitResume: async () => true,
+      random: () => 0,
+    });
+    const tabAdmitS0 = createQuotaAutoResume({
+      enabled: () => true,
+      isManagedKimiSession: () =>
+        new Promise<boolean>((resolve) => {
+          releaseManagedS0 = resolve;
+        }),
+      getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      checkSessionReady: async () => true,
+      submitResume: submitS0,
+      random: () => 0,
+    });
+
+    expect(tabAdmitS0.handleTurnFailed('s0', 't0', QUOTA_403)).toBe(true);
+    await flushAsync();
+
+    tabCancel.cancelSession('s0');
+    for (let i = 1; i <= 70; i += 1) {
+      vi.advanceTimersByTime(10);
+      tabCancel.cancelSession(`s-other-${i}`);
+    }
+    await flushAsync();
+
+    let sessionCancelKeys = 0;
+    for (let i = 0; i < globalThis.localStorage.length; i += 1) {
+      const key = globalThis.localStorage.key(i);
+      if (key !== null && key.startsWith(`${STORAGE_KEYS.quotaAutoResumeCancel}.s.`)) {
+        sessionCancelKeys += 1;
+      }
+    }
+    expect(sessionCancelKeys).toBe(64);
+
+    releaseManagedS0(true);
+    await flushAsync();
+    expect(tabAdmitS0.hasPending()).toBe(false);
+    expect(storedPending()).toBeNull();
+    expect(submitS0).not.toHaveBeenCalled();
+
+    tabCancel.clearAll();
     vi.clearAllTimers();
   });
 });
