@@ -795,6 +795,68 @@ describe('TuiRendererSession', () => {
     assertDeferredMouseTracking();
   });
 
+  it('re-asserts fullscreen mouse tracking on Windows and cancels pending timers when switching to regular mode', () => {
+    const platformDescriptor = Object.getOwnPropertyDescriptor(process, 'platform');
+    expect(platformDescriptor).toBeDefined();
+    const writes: string[] = [];
+    class WriteRecordingTerminal extends VirtualTerminal {
+      override write(data: string): void {
+        writes.push(data);
+        super.write(data);
+      }
+    }
+    const mouseEnablePattern = /\u001B\[\?(?:1000|1002|1003|1006)h/;
+    const countMouseWrites = (): number => writes.filter((data) => mouseEnablePattern.test(data)).length;
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    Object.defineProperty(process, 'platform', { configurable: true, value: 'win32' });
+    const vt = new WriteRecordingTerminal(60, 12);
+    const session = new TuiRendererSession({
+      terminal: vt,
+      initialMode: 'fullscreen',
+      copyOnSelect: true,
+    });
+    onTestFinished(() => {
+      session.ui.stop();
+      vi.useRealTimers();
+      if (platformDescriptor !== undefined) {
+        Object.defineProperty(process, 'platform', platformDescriptor);
+      }
+    });
+
+    session.ui.start();
+    expect(countMouseWrites()).toBe(1);
+    vi.advanceTimersByTime(50);
+    expect(countMouseWrites()).toBe(2);
+    vi.advanceTimersByTime(150);
+    expect(countMouseWrites()).toBe(3);
+
+    writes.length = 0;
+    expect(
+      session.switchMode('regular', {
+        copyOnSelect: true,
+        onBeforeStart: () => {},
+      }),
+    ).toEqual({ status: 'switched', from: 'fullscreen', to: 'regular' });
+    expect(
+      session.switchMode('fullscreen', {
+        copyOnSelect: true,
+        onBeforeStart: () => {},
+      }),
+    ).toEqual({ status: 'switched', from: 'regular', to: 'fullscreen' });
+    expect(countMouseWrites()).toBe(1);
+    vi.advanceTimersByTime(25);
+    expect(
+      session.switchMode('regular', {
+        copyOnSelect: true,
+        onBeforeStart: () => {},
+      }),
+    ).toEqual({ status: 'switched', from: 'fullscreen', to: 'regular' });
+    writes.length = 0;
+    vi.advanceTimersByTime(1000);
+    expect(countMouseWrites()).toBe(0);
+  });
+
   it('applies wheelScrollLines when switching to fullscreen and migrates suspend signal handlers', async () => {
     const vt = new VirtualTerminal(60, 12);
     const session = new TuiRendererSession({
