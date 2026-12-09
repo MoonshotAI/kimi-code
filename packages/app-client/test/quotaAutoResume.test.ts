@@ -10733,6 +10733,7 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
     });
     try {
       tabA.cancelOtherTurns('s1', 't1', 0);
+      await flushAsync();
     } finally {
       setItemSpy.mockRestore();
     }
@@ -10899,6 +10900,7 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
     });
 
     ctrl.cancelOtherTurns('s-old', 't-old', 0);
+    await flushAsync();
     expect(globalThis.localStorage.getItem(`${STORAGE_KEYS.quotaAutoResumeCancel}.t.s-old`)).not.toBeNull();
 
     clock += QUOTA_AUTO_RESUME_MAX_WAIT_MS + 60_000;
@@ -11060,6 +11062,7 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
     const tabOther = makeTab();
 
     tabOther.cancelOtherTurns('s-expired', 't-expired', 0);
+    await flushAsync();
     expect(globalThis.localStorage.getItem(`${STORAGE_KEYS.quotaAutoResumeCancel}.t.s-expired`)).not.toBeNull();
     clock += QUOTA_AUTO_RESUME_MAX_WAIT_MS + 60_000;
 
@@ -11078,6 +11081,7 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
     tabA.cancelSession('s-live-exp');
 
     tabA.cancelOtherTurns('s-stale-self', 't-old-self', 0);
+    await flushAsync();
     clock += QUOTA_AUTO_RESUME_MAX_WAIT_MS + 60_000;
     tabA.observeTurnRunning('s-stale-self', 't-fresh-self');
     tabB.observeTurnRunning('s-stale-self', 't-fresh-self');
@@ -11123,6 +11127,120 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
     tabA.clearAll();
     tabB.clearAll();
     tabOther.clearAll();
+    vi.clearAllTimers();
+  });
+
+  it('serializes observed session fence initialization across concurrent windows so neither overwrites the winning generation', async () => {
+    const resetAt = new Date(BASE_MS + 60_000).toISOString();
+    const makeTab = () =>
+      createQuotaAutoResume({
+        enabled: () => true,
+        isManagedKimiSession: () => true,
+        getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+        checkSessionReady: async () => true,
+        submitResume: vi.fn(async () => true),
+        now: () => BASE_MS,
+        random: () => 0,
+      });
+
+    const tabA = makeTab();
+    const tabB = makeTab();
+    const originalSetItem = globalThis.localStorage.setItem.bind(globalThis.localStorage);
+    let interleavedObserve = false;
+    const observeSpy = vi.spyOn(globalThis.localStorage, 'setItem').mockImplementation((key: string, value: string) => {
+      if (!interleavedObserve && key === `${STORAGE_KEYS.quotaAutoResumeCancel}.t.s-race-1`) {
+        interleavedObserve = true;
+        tabB.observeTurnRunning('s-race-1', 't-race-1');
+      }
+      originalSetItem(key, value);
+    });
+    try {
+      tabA.observeTurnRunning('s-race-1', 't-race-1');
+      await flushAsync();
+    } finally {
+      observeSpy.mockRestore();
+    }
+    expect(interleavedObserve).toBe(true);
+    expect(tabA.handleTurnFailed('s-race-1', 't-race-1', QUOTA_403)).toBe(true);
+    await flushAsync();
+    expect(storedPending()?.sessionId).toBe('s-race-1');
+    expect(storedPending()?.failedTurnId).toBe('t-race-1');
+    tabA.cancelSession('s-race-1');
+
+    const tabC = makeTab();
+    const tabD = makeTab();
+    let interleavedSurvivor = false;
+    const survivorSpy = vi.spyOn(globalThis.localStorage, 'setItem').mockImplementation((key: string, value: string) => {
+      if (!interleavedSurvivor && key === `${STORAGE_KEYS.quotaAutoResumeCancel}.t.s-race-2`) {
+        interleavedSurvivor = true;
+        tabD.observeTurnRunning('s-race-2', 't-race-2');
+      }
+      originalSetItem(key, value);
+    });
+    try {
+      tabC.observeTurnRunning('s-race-2', 't-race-2');
+      await flushAsync();
+    } finally {
+      survivorSpy.mockRestore();
+    }
+    expect(interleavedSurvivor).toBe(true);
+    expect(tabD.handleTurnFailed('s-race-2', 't-race-2', QUOTA_403)).toBe(true);
+    await flushAsync();
+    expect(storedPending()?.sessionId).toBe('s-race-2');
+    expect(storedPending()?.failedTurnId).toBe('t-race-2');
+    tabD.cancelSession('s-race-2');
+
+    const tabE = makeTab();
+    const tabF = makeTab();
+    let interleavedCancelOther = false;
+    const cancelOtherSpy = vi.spyOn(globalThis.localStorage, 'setItem').mockImplementation((key: string, value: string) => {
+      if (!interleavedCancelOther && key === `${STORAGE_KEYS.quotaAutoResumeCancel}.t.s-race-3`) {
+        interleavedCancelOther = true;
+        tabF.cancelOtherTurns('s-race-3', 't-newer', 1);
+      }
+      originalSetItem(key, value);
+    });
+    try {
+      tabE.observeTurnRunning('s-race-3', 't-older');
+      await flushAsync();
+    } finally {
+      cancelOtherSpy.mockRestore();
+    }
+    expect(interleavedCancelOther).toBe(true);
+    expect(tabE.handleTurnFailed('s-race-3', 't-older', QUOTA_403)).toBe(false);
+    await flushAsync();
+    expect(storedPending()).toBeNull();
+
+    const tabG = makeTab();
+    const tabH = makeTab();
+    let interleavedDirect = false;
+    let interleavedDirectAdmitted = false;
+    const directSpy = vi.spyOn(globalThis.localStorage, 'setItem').mockImplementation((key: string, value: string) => {
+      if (!interleavedDirect && key === `${STORAGE_KEYS.quotaAutoResumeCancel}.t.s-race-4`) {
+        interleavedDirect = true;
+        interleavedDirectAdmitted = tabH.handleTurnFailed('s-race-4', 't-direct', QUOTA_403);
+      }
+      originalSetItem(key, value);
+    });
+    try {
+      expect(tabG.handleTurnFailed('s-race-4', 't-direct', QUOTA_403)).toBe(true);
+      await flushAsync();
+    } finally {
+      directSpy.mockRestore();
+    }
+    expect(interleavedDirect).toBe(true);
+    expect(interleavedDirectAdmitted).toBe(true);
+    expect(storedPending()?.sessionId).toBe('s-race-4');
+    expect(storedPending()?.failedTurnId).toBe('t-direct');
+
+    tabA.clearAll();
+    tabB.clearAll();
+    tabC.clearAll();
+    tabD.clearAll();
+    tabE.clearAll();
+    tabF.clearAll();
+    tabG.clearAll();
+    tabH.clearAll();
     vi.clearAllTimers();
   });
 });

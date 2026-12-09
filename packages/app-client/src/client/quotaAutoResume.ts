@@ -84,6 +84,15 @@ interface CancelSnapshot {
   readonly localSessionSeq: number;
 }
 
+interface RunningTurnObservation {
+  readonly sessionId: string;
+  readonly turnId: string;
+  readonly baseSnapshot: CancelSnapshot;
+  snapshot: CancelSnapshot;
+  fenceReady: Promise<void> | undefined;
+  cleared: boolean;
+}
+
 interface ParsedExplicitCancelRecord {
   readonly explicitToken: string | null;
   readonly updatedAt: number;
@@ -206,10 +215,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
   const unverifiedConsumptions = new Set<PendingResume>();
   let unsettledDispatch: PendingResume | undefined;
   const checkingSessions = new Map<string, { readonly token: number; readonly failedTurnId: string; readonly promptId: string }>();
-  const runningTurnCancelSnaps = new Map<
-    string,
-    { readonly sessionId: string; readonly turnId: string; readonly snapshot: CancelSnapshot }
-  >();
+  const runningTurnCancelSnaps = new Map<string, RunningTurnObservation>();
   const localObservedTurns = new Map<string, LocalObservedTurns>();
   const localSessionCancelSeq = new Map<string, number>();
   const localSessionCancelAt = new Map<string, number>();
@@ -559,66 +565,140 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     };
   }
 
-  function writeObservedSessionRecord(
+  function isExplicitCancelChanged(sessionId: string, snapshot: CancelSnapshot): boolean {
+    if (localGlobalCancelSeq !== snapshot.localGlobalSeq) return true;
+    if (sessionId !== '' && (localSessionCancelSeq.get(sessionId) ?? 0) !== snapshot.localSessionSeq) return true;
+    if (readCancelToken(STORAGE_KEYS.quotaAutoResumeCancel) !== snapshot.globalToken) return true;
+    const explicitRaw = sessionId === '' ? null : readCancelToken(cancelSessionStorageKey(sessionId));
+    const currentExplicit = parseExplicitCancelRecord(explicitRaw);
+    if (explicitRaw === null) {
+      return (
+        (snapshot.sessionToken !== null && readCancelToken(CANCEL_EVICT_STORAGE_KEY) === snapshot.evictToken) ||
+        hasEvictionAtOrAfter(CANCEL_EVICT_STORAGE_KEY, snapshot.evictToken, snapshot.capturedAt)
+      );
+    }
+    return currentExplicit.explicitToken !== snapshot.sessionToken;
+  }
+
+  function writeObservedSessionRecordLocked(
     storageKey: string,
+    sessionId: string,
     stored: ParsedObservedSessionRecord,
+    observedAt: number,
     maxOrdinal: number | undefined,
     seenTurns: readonly string[],
-  ): void {
+    cancelSnap: CancelSnapshot,
+  ): string | null {
     const currentNow = now();
+    const recordAt = Number.isFinite(stored.updatedAt) ? Math.max(stored.updatedAt, observedAt) : observedAt;
     const seq = (cancelWriteSeq += 1);
     const fenceGen = stored.fenceGen ?? `${seq}-${randomCancelToken()}`;
     const createdEvictToken =
       stored.fenceGen === null ? readCancelToken(OBSERVED_EVICT_STORAGE_KEY) : stored.createdEvictToken;
     const nextValue = formatObservedSessionRecord(
-      currentNow,
+      recordAt,
       seq,
       fenceGen,
       createdEvictToken,
       maxOrdinal,
       seenTurns,
     );
-    if (writeCancelMarker(storageKey, nextValue) && hasCancelKeysToPrune(currentNow)) {
+    const wrote = writeCancelMarker(storageKey, nextValue);
+    if (isExplicitCancelChanged(sessionId, cancelSnap)) {
+      if (wrote && safeGetString(storageKey) === nextValue) {
+        safeRemove(storageKey);
+      }
+      return null;
+    }
+    if (wrote && hasCancelKeysToPrune(currentNow)) {
       scheduleCancelPrune();
     }
+    return wrote ? fenceGen : stored.fenceGen;
   }
 
-  function ensureObservedSessionFence(sessionId: string): void {
-    if (sessionId === '') return;
+  function ensureObservedSessionFenceLocked(
+    sessionId: string,
+    observedAt: number,
+    baseSnapshot: CancelSnapshot,
+    turnId: string,
+  ): string | null {
+    if (sessionId === '') return null;
+    if (isAdmissionCancelled(sessionId, baseSnapshot, turnId)) return null;
     const storageKey = observedSessionStorageKey(sessionId);
     const stored = parseObservedSessionRecord(readCancelToken(storageKey));
-    writeObservedSessionRecord(storageKey, stored, stored.maxOrdinal, stored.seenTurns);
+    const fenceGen = writeObservedSessionRecordLocked(
+      storageKey,
+      sessionId,
+      stored,
+      observedAt,
+      stored.maxOrdinal,
+      stored.seenTurns,
+      baseSnapshot,
+    );
+    if (fenceGen === null) return null;
+    if (isAdmissionCancelled(sessionId, baseSnapshot, turnId)) return null;
+    return fenceGen;
   }
 
   function observeTurnRunning(sessionId: string, turnId: string): void {
     if (sessionId === '' || turnId === '') return;
     const key = turnCancelKey(sessionId, turnId);
     if (runningTurnCancelSnaps.has(key)) return;
-    ensureObservedSessionFence(sessionId);
-    runningTurnCancelSnaps.set(key, { sessionId, turnId, snapshot: snapshotCancelState(sessionId) });
+    const observedAt = now();
+    const baseSnapshot = snapshotCancelState(sessionId);
+    const entry: RunningTurnObservation = {
+      sessionId,
+      turnId,
+      baseSnapshot,
+      snapshot: baseSnapshot,
+      fenceReady: undefined,
+      cleared: false,
+    };
+    runningTurnCancelSnaps.set(key, entry);
     while (runningTurnCancelSnaps.size > MAX_TURN_CANCEL_SNAPSHOTS) {
       const oldest = runningTurnCancelSnaps.keys().next().value;
       if (oldest === undefined) break;
+      const evicted = runningTurnCancelSnaps.get(oldest);
+      if (evicted !== undefined) evicted.cleared = true;
       runningTurnCancelSnaps.delete(oldest);
+    }
+    if (hasLock()) {
+      entry.fenceReady = withLock(async () => {
+        if (entry.cleared) return;
+        const fenceGen = ensureObservedSessionFenceLocked(sessionId, observedAt, entry.baseSnapshot, turnId);
+        if (fenceGen === null || entry.cleared) return;
+        entry.snapshot = {
+          ...entry.baseSnapshot,
+          sessionFenceGen: fenceGen,
+        };
+      }).catch(() => undefined);
     }
   }
 
   function clearTurnObservation(sessionId: string, turnId?: string): void {
     if (turnId !== undefined) {
-      runningTurnCancelSnaps.delete(turnCancelKey(sessionId, turnId));
+      const key = turnCancelKey(sessionId, turnId);
+      const entry = runningTurnCancelSnaps.get(key);
+      if (entry !== undefined) {
+        entry.cleared = true;
+        runningTurnCancelSnaps.delete(key);
+      }
       return;
     }
     for (const [key, entry] of runningTurnCancelSnaps.entries()) {
-      if (entry.sessionId === sessionId) runningTurnCancelSnaps.delete(key);
+      if (entry.sessionId === sessionId) {
+        entry.cleared = true;
+        runningTurnCancelSnaps.delete(key);
+      }
     }
   }
 
-  function consumeTurnCancelSnapshot(sessionId: string, turnId: string): CancelSnapshot | undefined {
+  function consumeTurnCancelSnapshot(sessionId: string, turnId: string): RunningTurnObservation | undefined {
     const key = turnCancelKey(sessionId, turnId);
     const entry = runningTurnCancelSnaps.get(key);
     if (entry === undefined) return undefined;
     runningTurnCancelSnaps.delete(key);
-    return entry.snapshot;
+    return entry;
   }
 
   function hasEvictionAtOrAfter(
@@ -634,22 +714,12 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
   }
 
   function isAdmissionCancelled(sessionId: string, snapshot: CancelSnapshot, failedTurnId?: string): boolean {
-    if (localGlobalCancelSeq !== snapshot.localGlobalSeq) return true;
-    if (sessionId !== '' && (localSessionCancelSeq.get(sessionId) ?? 0) !== snapshot.localSessionSeq) return true;
-    if (readCancelToken(STORAGE_KEYS.quotaAutoResumeCancel) !== snapshot.globalToken) return true;
+    if (isExplicitCancelChanged(sessionId, snapshot)) return true;
     const explicitRaw = sessionId === '' ? null : readCancelToken(cancelSessionStorageKey(sessionId));
     const currentExplicit = parseExplicitCancelRecord(explicitRaw);
     if (failedTurnId !== undefined && snapshot.sessionCancelledTurns.includes(failedTurnId)) return true;
-    if (explicitRaw === null) {
-      if (
-        (snapshot.sessionToken !== null && readCancelToken(CANCEL_EVICT_STORAGE_KEY) === snapshot.evictToken) ||
-        hasEvictionAtOrAfter(CANCEL_EVICT_STORAGE_KEY, snapshot.evictToken, snapshot.capturedAt)
-      ) {
-        return true;
-      }
-    } else {
-      if (currentExplicit.explicitToken !== snapshot.sessionToken) return true;
-      if (failedTurnId !== undefined && currentExplicit.cancelledTurns.includes(failedTurnId)) return true;
+    if (explicitRaw !== null && failedTurnId !== undefined && currentExplicit.cancelledTurns.includes(failedTurnId)) {
+      return true;
     }
 
     const observedRaw = sessionId === '' ? null : readCancelToken(observedSessionStorageKey(sessionId));
@@ -2478,29 +2548,49 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     error: ConversationError | undefined,
     endedAt?: string,
   ): boolean {
-    const turnCancelSnap = consumeTurnCancelSnapshot(sessionId, failedTurnId);
-    if (!isEnabled()) return false;
+    const turnObservation = consumeTurnCancelSnapshot(sessionId, failedTurnId);
+    if (!isEnabled()) {
+      if (turnObservation !== undefined) turnObservation.cleared = true;
+      return false;
+    }
     pruneStalePending();
-    if (pending !== undefined || running !== undefined) return false;
-    if (!isManagedQuotaError(error)) return false;
+    if (pending !== undefined || running !== undefined) {
+      if (turnObservation !== undefined) turnObservation.cleared = true;
+      return false;
+    }
+    if (!isManagedQuotaError(error)) {
+      if (turnObservation !== undefined) turnObservation.cleared = true;
+      return false;
+    }
     const currentNow = now();
     const parsedEndedAt = endedAt === undefined ? NaN : Date.parse(endedAt);
     const failedAt = Number.isFinite(parsedEndedAt) ? Math.min(parsedEndedAt, currentNow) : currentNow;
-    let cancelSnap = turnCancelSnap ?? snapshotCancelState(sessionId);
+    const baseSnap = turnObservation?.snapshot ?? snapshotCancelState(sessionId);
     if (
-      (turnCancelSnap !== undefined && isAdmissionCancelled(sessionId, turnCancelSnap, failedTurnId)) ||
-      (turnCancelSnap === undefined && Number.isFinite(parsedEndedAt) && isCancelledAfter(sessionId, cancelSnap, failedAt))
+      (turnObservation !== undefined && isAdmissionCancelled(sessionId, baseSnap, failedTurnId)) ||
+      (turnObservation === undefined &&
+        (isAdmissionCancelled(sessionId, baseSnap, failedTurnId) ||
+          (Number.isFinite(parsedEndedAt) && isCancelledAfter(sessionId, baseSnap, failedAt))))
     ) {
+      if (turnObservation !== undefined) turnObservation.cleared = true;
       return false;
-    }
-    if (turnCancelSnap === undefined) {
-      ensureObservedSessionFence(sessionId);
-      cancelSnap = snapshotCancelState(sessionId);
     }
     const promptId = stablePromptId(`kimi-quota-auto-resume:${sessionId}:${failedTurnId}`);
     const token = (checkSeq += 1);
     checkingSessions.set(sessionId, { token, failedTurnId, promptId });
     host.onAdmissionChecking?.(sessionId, failedTurnId, true);
+    const directFenceReady =
+      turnObservation !== undefined
+        ? undefined
+        : withLock(async () => {
+            if (checkingSessions.get(sessionId)?.token !== token) return baseSnap;
+            const fenceGen = ensureObservedSessionFenceLocked(sessionId, currentNow, baseSnap, failedTurnId);
+            if (fenceGen === null || checkingSessions.get(sessionId)?.token !== token) return baseSnap;
+            return {
+              ...baseSnap,
+              sessionFenceGen: fenceGen,
+            };
+          }).catch(() => baseSnap);
     const settleAdmission = (admitted: boolean): void => {
       host.onAdmissionChecking?.(sessionId, failedTurnId, false);
       host.onAdmissionSettled?.(sessionId, failedTurnId, admitted);
@@ -2523,6 +2613,15 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
           identity = undefined;
           identityCaptureFailed = true;
         }
+      }
+      let cancelSnap = baseSnap;
+      if (turnObservation !== undefined) {
+        if (turnObservation.fenceReady !== undefined) {
+          await turnObservation.fenceReady;
+        }
+        cancelSnap = turnObservation.snapshot;
+      } else if (directFenceReady !== undefined) {
+        cancelSnap = await directFenceReady;
       }
       if (checkingSessions.get(sessionId)?.token !== token) {
         settleAdmission(false);
@@ -2620,6 +2719,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
 
   function cancelOtherTurns(sessionId: string, activeTurnId: string, ordinal?: number): void {
     if (sessionId === '' || activeTurnId === '') return;
+    const observedAt = now();
     const validOrdinal = ordinal !== undefined && Number.isInteger(ordinal) && ordinal >= 0 ? ordinal : undefined;
     const storageKey = observedSessionStorageKey(sessionId);
     const storedRaw = readCancelToken(storageKey);
@@ -2683,13 +2783,47 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     const alreadyStored =
       stored.seenTurns.includes(activeTurnId) &&
       (nextMaxOrdinal === undefined || stored.maxOrdinal === nextMaxOrdinal);
-    if (alreadyStored) return;
+    if (alreadyStored || !hasLock()) return;
 
-    const nextStoredTurns = [...stored.seenTurns];
-    if (!nextStoredTurns.includes(activeTurnId)) {
-      nextStoredTurns.push(activeTurnId);
-    }
-    writeObservedSessionRecord(storageKey, stored, nextMaxOrdinal, nextStoredTurns);
+    const cancelSnap = snapshotCancelState(sessionId);
+    void withLock(async () => {
+      if (isExplicitCancelChanged(sessionId, cancelSnap)) return;
+      const freshObservedRaw = readCancelToken(storageKey);
+      const freshStored = parseObservedSessionRecord(freshObservedRaw);
+      const freshExplicitRaw = readCancelToken(cancelSessionStorageKey(sessionId));
+      const freshExplicit = parseExplicitCancelRecord(freshExplicitRaw);
+      const freshLocal = readLocalObservedTurns(sessionId, freshObservedRaw, freshExplicitRaw, freshExplicit);
+      const freshMaxOrdinal =
+        freshStored.maxOrdinal !== undefined && freshLocal?.maxOrdinal !== undefined
+          ? Math.max(freshStored.maxOrdinal, freshLocal.maxOrdinal)
+          : (freshStored.maxOrdinal ?? freshLocal?.maxOrdinal);
+      if (validOrdinal !== undefined && freshMaxOrdinal !== undefined && validOrdinal < freshMaxOrdinal) {
+        return;
+      }
+      const mergedMaxOrdinal =
+        validOrdinal === undefined
+          ? freshStored.maxOrdinal
+          : freshStored.maxOrdinal === undefined
+            ? validOrdinal
+            : Math.max(freshStored.maxOrdinal, validOrdinal);
+      const alreadyPersisted =
+        freshStored.seenTurns.includes(activeTurnId) &&
+        (mergedMaxOrdinal === undefined || freshStored.maxOrdinal === mergedMaxOrdinal);
+      if (alreadyPersisted) return;
+      const nextStoredTurns = [...freshStored.seenTurns];
+      if (!nextStoredTurns.includes(activeTurnId)) {
+        nextStoredTurns.push(activeTurnId);
+      }
+      writeObservedSessionRecordLocked(
+        storageKey,
+        sessionId,
+        freshStored,
+        observedAt,
+        mergedMaxOrdinal,
+        nextStoredTurns,
+        cancelSnap,
+      );
+    }).catch(() => undefined);
   }
 
   function cancelSession(sessionId: string): void {
