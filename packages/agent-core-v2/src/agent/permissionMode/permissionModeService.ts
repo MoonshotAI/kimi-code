@@ -58,11 +58,10 @@ export class AgentPermissionModeService extends Service implements IAgentPermiss
     if (parseBooleanEnv(bootstrap.getEnv(PERMISSION_MODE_REMINDER_ENV)) !== false) {
       this._register(new PermissionModeInjection(this, reminder, this.agentState));
     }
-    if (this.dispatcher.hooks?.onDidRestore !== undefined) {
+    if (this.dispatcher.afterRestore !== undefined) {
       this._register(
-        this.dispatcher.hooks.onDidRestore.register('permissionMode.managed', async (_ctx, next) => {
+        this.dispatcher.afterRestore('permissionMode.managed', () => {
           if (this.hasManagedConstraint) this.alignMode();
-          await next();
         }),
       );
     }

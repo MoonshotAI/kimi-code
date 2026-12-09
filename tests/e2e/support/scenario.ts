@@ -4,23 +4,30 @@ import { dirname, isAbsolute, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
+  childProcessTree,
   contentDigest,
   createGitRepository,
   createTestHome,
+  gate,
   directoryChanges,
   mergeKimiConfig,
   productRecords,
   snapshotDirectory,
+  stopLeftoverProcesses,
   startFakeMcpHttpServer,
   startBrowserSite,
   type BrowserSite,
   writeKimiConfig,
   writeMcpConfig,
   type DirectorySnapshot,
+  type FakeMcpHttpRequest,
+  type FakeMcpHttpResponse,
   type FakeMcpHttpServer,
   type FakeMcpTool,
+  type Gate,
   type KimiConfig,
   type McpRemoteServerEntry,
+  type ProcessEntry,
   runGit,
   type TestHome,
   until,
@@ -34,6 +41,7 @@ import { startDesktop } from '../surfaces/desktop';
 import { clockFileOf } from '../surfaces/environment';
 import { startTui } from '../surfaces/tui';
 import { startWeb } from '../surfaces/web';
+import { attachMetric } from './metrics';
 import { REBUILD_COVERAGE, rebuildCoverage, uncomparedRebuilds, type Rebuild } from './rebuilds';
 import { CLOCK_TITLE, CONFIG_TITLE, DISK_TITLES, GIT_TITLE, MCP_TITLES, STEP_TITLES } from './steps';
 import {
@@ -88,6 +96,7 @@ export type ScenarioProvider = Pick<FakeProviderOptions, 'type' | 'capabilities'
 export interface ScenarioMcpServer {
   readonly tools: readonly FakeMcpTool[];
   readonly startupDelayMs?: number;
+  readonly neverReady?: true;
   readonly deferred?: boolean;
   readonly from?: 'config' | 'editor';
 }
@@ -97,6 +106,7 @@ export interface McpServerHandle {
   updateTool(name: string, change: Partial<Omit<FakeMcpTool, 'name'>>): Promise<void>;
   removeTool(name: string): Promise<void>;
   disconnect(): Promise<void>;
+  unansweredInitializes(): number;
 }
 
 export interface ScenarioGit {
@@ -116,6 +126,7 @@ export interface ScenarioOptions {
   readonly kimiAccount?: true | 'only';
   readonly workspaceTrust?: SurfaceLaunch['workspaceTrust'];
   readonly args?: readonly string[];
+  readonly terminalLagMs?: number;
   readonly except?: Readonly<Partial<Record<Surface, string>>>;
   readonly onlyOn?: readonly Surface[];
   readonly reason?: string;
@@ -199,6 +210,7 @@ const DRIVER_ARGS: ReadonlySet<string> = new Set(['-c', '--continue', '-C', '-S'
 
 const SELF_TEST_KINDS = ['positive', 'negative'] as const;
 const SIGNED_IN_TOKEN = 'e2e-signed-in-token';
+const LEFTOVER_AFTER_KILL_MS = 1_000;
 const NO_AUTO_TITLES: KimiConfig = { extra: { auto_session_title: false } };
 const GOAL_SUBCOMMANDS: ReadonlySet<string> = new Set(['status', 'next', 'replace', 'pause', 'resume', 'cancel', '--']);
 const SELF_TEST_DIRECTORY = fileURLToPath(new URL('../self-test/', import.meta.url));
@@ -538,6 +550,10 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
 };
 
 
+function onlyObserves(verb: Verb): boolean {
+  return verb.startsWith('expect') || verb === 'waitIdle' || verb === 'waitForUsageUpdates';
+}
+
 function timeOf(time: string): string {
   if (Number.isNaN(Date.parse(time))) throw new Error(`A clock time must be an ISO-8601 time like 2030-01-01T12:00:00Z, got ${JSON.stringify(time)}`);
   return time;
@@ -569,6 +585,7 @@ class ScenarioSession {
   private kimiOnly = false;
   private readonly mcpServers = new Map<string, FakeMcpHttpServer>();
   private readonly editorMcpServers: EditorMcpServer[] = [];
+  private readonly mcpStartups: Gate[] = [];
   private driver: SurfaceDriver<Surface> | undefined;
   private baseline: DirectorySnapshot | undefined;
   private gitWorkspace = false;
@@ -578,6 +595,9 @@ class ScenarioSession {
   private steps = 0;
   private failedStep: string | undefined;
   private launches = 1;
+  private startupMs: number | undefined;
+  private firstSend: { readonly at: number; readonly requestIndex: number } | undefined;
+  private actedAfterFirstSend: number | undefined;
   private conversation: Conversation = {};
   private readonly conversations: Conversation[] = [this.conversation];
   private workspaceTrust: SurfaceLaunch['workspaceTrust'];
@@ -586,6 +606,7 @@ class ScenarioSession {
   private readonly rebuilds: Rebuild[] = [];
   private kind: CaseKind = 'self-test';
   private noRequestAfterRebuild: string | undefined;
+  private terminalLagMs: number | undefined;
   private exceptPlatforms: readonly string[] = [];
 
   constructor(surface: Surface, variant: Variant | undefined) {
@@ -597,6 +618,7 @@ class ScenarioSession {
     this.frames = frames;
     this.kind = kind;
     this.noRequestAfterRebuild = options.noRequestAfterRebuild;
+    this.terminalLagMs = options.terminalLagMs;
     this.exceptPlatforms = Object.keys(options.exceptPlatforms ?? {});
     this.testInfo = testInfo;
     this.workspaceTrust = options.workspaceTrust;
@@ -624,7 +646,9 @@ class ScenarioSession {
     if (options.clock !== undefined) await writeFile(clockFileOf(home), timeOf(options.clock));
     const startupStep = this.workspaceTrust === undefined ? '启动产品，等到可以输入' : '启动产品，处理工作区信任提示';
     await base.step(startupStep, async () => {
+      const launched = performance.now();
       this.driver = await this.launch({ home, model, workspaceTrust: this.workspaceTrust, ...(options.args === undefined ? {} : { args: options.args }), ...this.launchOptions() });
+      this.startupMs = performance.now() - launched;
       this.baseline = await this.workTreeSnapshot(home.workspace);
       if (frames === 'every-step') await this.show('00 启动完成');
     });
@@ -662,13 +686,29 @@ class ScenarioSession {
   private async startMcpServers(home: TestHome, servers: ScenarioOptions['mcp']): Promise<void> {
     if (servers === undefined) return;
     const entries: Record<string, McpRemoteServerEntry> = {};
-    for (const [name, { tools, startupDelayMs, deferred, from }] of Object.entries(servers)) {
-      const server = await startFakeMcpHttpServer(startupDelayMs === undefined ? { name, tools } : { name, tools, initializeDelayMs: startupDelayMs });
+    for (const [name, { tools, startupDelayMs, neverReady, deferred, from }] of Object.entries(servers)) {
+      const startup = neverReady === undefined ? undefined : this.heldStartup();
+      const server = await startFakeMcpHttpServer({
+        name,
+        tools,
+        ...(startupDelayMs === undefined ? {} : { initializeDelayMs: startupDelayMs }),
+        ...(startup === undefined ? {} : { intercept: startup }),
+      });
       this.mcpServers.set(name, server);
       if (from === 'editor') this.editorMcpServers.push({ name, url: server.url });
       else entries[name] = deferred === undefined ? { transport: 'http', url: server.url } : { transport: 'http', url: server.url, deferred };
     }
     if (Object.keys(entries).length > 0) await writeMcpConfig(join(home.dataDir, 'mcp.json'), entries);
+  }
+
+  private heldStartup(): (request: FakeMcpHttpRequest) => Promise<FakeMcpHttpResponse | undefined> {
+    const ended = gate();
+    this.mcpStartups.push(ended);
+    return async (request) => {
+      if (!request.rpcMethods.includes('initialize')) return undefined;
+      await ended.wait();
+      return { status: 503, text: 'The scenario ended before this MCP server finished starting.' };
+    };
   }
 
   private mcpServer(name: string): McpServerHandle {
@@ -701,6 +741,7 @@ class ScenarioSession {
             return initialized !== -1 && since.slice(initialized).some((request) => request.rpcMethods.includes('tools/list'));
           });
         }),
+      unansweredInitializes: () => server.requests.filter((request) => request.rpcMethods.includes('initialize') && !server.answered.includes(request)).length,
     };
   }
 
@@ -713,13 +754,18 @@ class ScenarioSession {
       if (!passed) await this.show(this.failedStep === undefined ? `${this.nextStep()} 失败时的画面` : `${this.failedStep}：失败时的画面`);
       const problems = passed ? await this.closingProblems() : [];
       if (!passed || problems.length > 0) await this.attachDiagnostics(testInfo);
-      else if (this.kind === 'scenario' && model !== undefined) await this.attachRebuildCoverage(testInfo, model);
+      else if (this.kind === 'scenario' && model !== undefined) {
+        await this.attachRebuildCoverage(testInfo, model);
+        await this.attachTimings(testInfo, model);
+      }
       if (problems.length > 0) throw new Error(`The scenario body passed, but the closing checks failed:\n\n${problems.join('\n\n')}`);
       clean = passed;
     } finally {
-      await this.driver?.kill();
+      const left = this.driver === undefined ? [] : await this.killProduct(this.driver);
+      if (left.length > 0) testInfo.annotations.push({ type: 'leftover processes', description: left.join('\n\n') });
       await model?.close();
       await this.kimi?.close();
+      for (const startup of this.mcpStartups) startup.open();
       for (const server of this.mcpServers.values()) await server.close();
       await this.site?.close();
       if (clean) await home.remove();
@@ -759,6 +805,10 @@ class ScenarioSession {
   }
 
   private async dispatch(verb: Verb, args: readonly unknown[]): Promise<void> {
+    const dispatchedAt = performance.now();
+    if (this.firstSend === undefined) {
+      if (verb === 'send' && this.model !== undefined) this.firstSend = { at: dispatchedAt, requestIndex: this.model.requests('main').length };
+    } else if (this.actedAfterFirstSend === undefined && !onlyObserves(verb)) this.actedAfterFirstSend = dispatchedAt;
     if (verb === 'restart') {
       await this.restart();
       return;
@@ -819,7 +869,7 @@ class ScenarioSession {
     }
   }
 
-  private launchOptions(): Pick<SurfaceLaunch, 'variant' | 'editorMcpServers' | 'kimiAccount'> {
+  private launchOptions(): Pick<SurfaceLaunch, 'variant' | 'editorMcpServers' | 'kimiAccount' | 'terminalLagMs'> {
     const kimi = this.kimi;
     return {
       ...(this.variant === undefined ? {} : { variant: this.variant }),
@@ -827,6 +877,7 @@ class ScenarioSession {
         ? {}
         : { kimiAccount: { baseUrl: kimi.baseUrl, oauthHost: kimi.origin, modelName: kimi.modelName, modelDisplayName: kimi.modelDisplayName, nickname: kimi.nickname, only: this.kimiOnly, signIns: () => kimi.signIns() } }),
       ...(this.editorMcpServers.length === 0 ? {} : { editorMcpServers: this.editorMcpServers }),
+      ...(this.terminalLagMs === undefined ? {} : { terminalLagMs: this.terminalLagMs }),
     };
   }
 
@@ -868,7 +919,7 @@ class ScenarioSession {
     const state = driver.reopenState();
     const problems = await this.shutdownProblems(driver, quit);
     for (const diagnostic of await driver.diagnostics()) this.earlierDiagnostics.push({ ...diagnostic, name: `launch-${this.launches}-${diagnostic.name}` });
-    await driver.kill();
+    problems.push(...(await this.killProduct(driver)));
     this.driver = undefined;
     if (problems.length > 0) throw new Error(`The product did not shut down cleanly before ${verb}():\n\n${problems.join('\n\n')}`);
     this.launches += 1;
@@ -883,10 +934,24 @@ class ScenarioSession {
 
   private async shutdownProblems(driver: SurfaceDriver<Surface>, quit: () => Promise<void>): Promise<string[]> {
     const problems: string[] = [];
+    let running: readonly ProcessEntry[] = [];
+    try {
+      running = await childProcessTree(driver.processId());
+    } catch (error) {
+      problems.push(`The product's processes could not be listed before it closed:\n${problemOf(error)}`);
+    }
     try {
       await quit();
     } catch (error) {
       problems.push(`The product did not shut down cleanly:\n${problemOf(error)}`);
+    }
+    if (driver.processId() === undefined) {
+      try {
+        const left = await stopLeftoverProcesses(running);
+        if (left !== undefined) problems.push(`The product exited but left processes it had started still running: ${left}`);
+      } catch (error) {
+        problems.push(`The processes the product had started could not be checked after it exited:\n${problemOf(error)}`);
+      }
     }
     try {
       const violations = await driver.networkViolations();
@@ -897,6 +962,24 @@ class ScenarioSession {
       }
     } catch (error) {
       problems.push(`The network guard record could not be read:\n${problemOf(error)}`);
+    }
+    return problems;
+  }
+
+  private async killProduct(driver: SurfaceDriver<Surface>): Promise<string[]> {
+    const problems: string[] = [];
+    let running: readonly ProcessEntry[] = [];
+    try {
+      running = await childProcessTree(driver.processId());
+    } catch (error) {
+      problems.push(`The product's processes could not be listed before it was killed:\n${problemOf(error)}`);
+    }
+    await driver.kill();
+    try {
+      const left = await stopLeftoverProcesses(running, { timeoutMs: LEFTOVER_AFTER_KILL_MS });
+      if (left !== undefined) problems.push(`Processes the product had started were still running after it was killed: ${left}`);
+    } catch (error) {
+      problems.push(`The processes the product had started could not be checked after it was killed:\n${problemOf(error)}`);
     }
     return problems;
   }
@@ -1030,6 +1113,15 @@ class ScenarioSession {
     );
   }
 
+  private async attachTimings(testInfo: TestInfo, model: FakeModel): Promise<void> {
+    if (this.startupMs !== undefined) await attachMetric(testInfo, 'e2e.startup.ready', { value: this.startupMs, unit: 'ms', kind: 'wallclock' });
+    const send = this.firstSend;
+    const request = send === undefined ? undefined : model.requests('main')[send.requestIndex];
+    if (send !== undefined && request !== undefined && request.receivedAt < (this.actedAfterFirstSend ?? Number.POSITIVE_INFINITY)) {
+      await attachMetric(testInfo, 'e2e.send.first_request', { value: request.receivedAt - send.at, unit: 'ms', kind: 'wallclock' });
+    }
+  }
+
   private async attachRebuildCoverage(testInfo: TestInfo, model: FakeModel): Promise<void> {
     const coverage = rebuildCoverage(model.promptCache(), this.rebuilds, (request) => historyFeatures(model.request(request).view.messages));
     await testInfo.attach(REBUILD_COVERAGE, { body: JSON.stringify(coverage), contentType: 'application/json' });
@@ -1094,6 +1186,10 @@ function assertScenarioOptions(title: string, options: ScenarioOptions): void {
   if (fromEditor.some(([, server]) => server.deferred !== undefined)) {
     throw new Error(`Scenario "${title}" sets deferred on an MCP server the editor passes; an ACP editor cannot mark a server as deferred.`);
   }
+  const contradictory = Object.entries(options.mcp ?? {}).filter(([, server]) => server.neverReady !== undefined && server.startupDelayMs !== undefined);
+  if (contradictory.length > 0) {
+    throw new Error(`Scenario "${title}" gives MCP server(s) ${contradictory.map(([name]) => name).join(', ')} both startupDelayMs and neverReady; a server that never answers initialize has no startup delay.`);
+  }
   if (options.args !== undefined) {
     if (options.onlyOn?.length !== 1 || options.onlyOn[0] !== 'tui') {
       throw new Error(`Scenario "${title}" passes command-line arguments, which only the terminal UI takes from the user; limit the scenario to TUI.`);
@@ -1101,6 +1197,14 @@ function assertScenarioOptions(title: string, options: ScenarioOptions): void {
     const owned = options.args.filter((arg) => DRIVER_ARGS.has(arg.split('=')[0] ?? arg));
     if (owned.length > 0) {
       throw new Error(`Scenario "${title}" passes ${owned.join(', ')}: the driver starts the product interactively and reopens it with --continue, so it owns these arguments.`);
+    }
+  }
+  if (options.terminalLagMs !== undefined) {
+    if (options.onlyOn?.length !== 1 || options.onlyOn[0] !== 'tui') {
+      throw new Error(`Scenario "${title}" sets terminalLagMs, which only the terminal UI driver applies to what it reads; limit the scenario to TUI.`);
+    }
+    if (!Number.isInteger(options.terminalLagMs) || options.terminalLagMs <= 0) {
+      throw new Error(`Scenario "${title}" sets terminalLagMs to ${options.terminalLagMs}; give a whole number of milliseconds above 0.`);
     }
   }
   if (options.workspaceTrust !== undefined) {

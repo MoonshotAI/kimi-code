@@ -2717,6 +2717,16 @@ describe('AgentTowerService', () => {
       expect(formatDenyMessage).not.toHaveBeenCalled();
     });
 
+    it.runIf(process.platform === 'win32')('allows a worker Write inside its own worktree spelled in another case on Windows', async () => {
+      ix.get(IAgentTowerService);
+
+      const decision = await fire(writeHookContext('Write', [`${worktree.toUpperCase()}/src/gemm.cpp`]));
+
+      expect(decision).toBeUndefined();
+      expect(permissionGateRan).toBe(true);
+      expect(formatDenyMessage).not.toHaveBeenCalled();
+    });
+
     it('denies a worker Write outside its worktree', async () => {
       ix.get(IAgentTowerService);
 

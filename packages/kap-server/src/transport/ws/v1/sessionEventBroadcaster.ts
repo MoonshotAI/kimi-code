@@ -509,6 +509,8 @@ export class SessionEventBroadcaster {
         });
         return toDisposable(() => subscription?.dispose());
       },
+      undefined,
+      this.opts.logger,
     );
     state.tasks = tasks;
     state.agents = agentStates;

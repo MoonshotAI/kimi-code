@@ -47,30 +47,33 @@ describe('browser control ownership', () => {
     state.takeOver(control.browserId);
     state.sync([{ ...control, status: 'idle', turnId: null }]);
     expect(state.isBlocked(control.sessionId)).toBe(true);
-    state.observeTurn(control.sessionId, 'turn-1');
+    state.observeTurn(control.sessionId, 1);
     expect(state.isBlocked(control.sessionId)).toBe(true);
-    state.observeTurn(control.sessionId, 'turn-2');
+    state.observeTurn(control.sessionId, 2);
     expect(state.isBlocked(control.sessionId)).toBe(false);
   });
 
   it('does not allow an old queued input after the user starts a new turn', () => {
     const state = new BrowserControlOwnershipState();
+    state.observeTurn(control.sessionId, 1);
     state.sync([control]);
     const revision = state.revision(control.sessionId);
     state.takeOver(control.browserId);
-    state.observeTurn(control.sessionId, 'turn-2');
+    state.observeTurn(control.sessionId, 2);
     expect(() => state.assertAllowed(control.sessionId, revision)).toThrow('manually taken over');
     expect(() => state.assertAllowed(control.sessionId, state.revision(control.sessionId))).not.toThrow();
   });
 
   it('keeps elapsed control time across tabs and excludes time waiting for input', () => {
     const state = new BrowserControlOwnershipState();
+    state.observeTurn(control.sessionId, 1);
     state.sync([control], 1000);
     state.sync([{ ...control, browserId: 'browser-2' }], 3000);
     expect(state.startedAt(control.sessionId)).toBe(1000);
     state.sync([{ ...control, status: 'paused' }], 5000);
     state.sync([{ ...control, status: 'running' }], 15000);
     expect(state.startedAt(control.sessionId)).toBe(11000);
+    state.observeTurn(control.sessionId, 2);
     state.sync([{ ...control, turnId: 'turn-2' }], 20000);
     expect(state.startedAt(control.sessionId)).toBe(20000);
   });

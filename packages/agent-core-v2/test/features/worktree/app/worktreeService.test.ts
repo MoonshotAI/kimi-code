@@ -722,6 +722,22 @@ describe('WorktreeService', () => {
       expect(branches(repo)).toEqual(['main']);
     });
 
+    it.skipIf(isWindows)('leaves no registration behind when git leaves the half-written worktree locked', async () => {
+      const hook = join(repo, '.git', 'hooks', 'post-checkout');
+      writeFileSync(
+        hook,
+        '#!/bin/sh\nadmin=$(git rev-parse --git-dir)\nprintf initializing > "$admin/locked"\nrm -f "$admin/HEAD"\nexit 1\n',
+      );
+      chmodSync(hook, 0o755);
+
+      const error = await failure(create({ name: 'broken', branch: 'broken-branch' }));
+
+      expect(error.code).toBe('worktree.git_failed');
+      expect(existsSync(join(kimiDir(), 'broken'))).toBe(false);
+      expect(registeredPaths(repo)).toEqual([realRepo]);
+      expect(branches(repo)).toEqual(['main']);
+    });
+
     it('honors a cancel that lands after git worktree add finished', async () => {
       const controller = new AbortController();
 

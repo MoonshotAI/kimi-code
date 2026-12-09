@@ -216,6 +216,10 @@ class WebDriver extends PageDriver {
     if (!this.server.exited) await this.server.forceKill();
   }
 
+  processId(): number | undefined {
+    return this.server.exited ? undefined : this.server.pid;
+  }
+
   async networkViolations(): Promise<readonly string[]> {
     const servers = [...this.stoppedServers, this.server];
     return [...(await Promise.all(servers.map((server) => server.networkViolations()))).flat(), ...this.beyond];

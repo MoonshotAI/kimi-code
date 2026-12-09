@@ -90,10 +90,7 @@ describe('useKimiWebClient session work reconnect baseline', () => {
     vi.useRealTimers();
   });
 
-  it(
-    'reconciles after replay without overwriting live events or stranding the queue',
-    { timeout: 30_000 },
-    async () => {
+  it('reconciles after replay without overwriting live events or stranding the queue', async () => {
     vi.stubGlobal('WebSocket', class {});
     vi.resetModules();
     const { initClientApi: initFreshClientApi } = await import('../src/client/api');
