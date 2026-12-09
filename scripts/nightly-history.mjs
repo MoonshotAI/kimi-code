@@ -2,6 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { SUITES } from './vitest-nightly-results.mjs';
+
 export const RECORD_ARTIFACT = 'nightly-record';
 export const RECORD_FILE = 'night.json';
 export const MOST_NIGHTS = 14;
@@ -15,7 +17,7 @@ function identity(parts) {
 
 export function resultPart(result) {
   if (result.suite === 'artifacts' || result.source?.startsWith(ARTIFACT_RESULTS)) return 'artifacts';
-  if (result.suite === 'unit') return 'unit';
+  if (SUITES.includes(result.suite)) return result.suite;
   return (result.repeatEach ?? 1) > 1 ? 'repeat' : 'e2e';
 }
 
@@ -66,7 +68,7 @@ export function nightIndex(record) {
 export function statusOn(index, result, failure) {
   if (index.missing) return 'unknown';
   if (index.failed.has(failureIdentity(result, failure))) return 'failed';
-  if (result.suite === 'unit') return index.files.has(fileIdentity(result, failure)) ? 'passed' : 'absent';
+  if (SUITES.includes(result.suite)) return index.files.has(fileIdentity(result, failure)) ? 'passed' : 'absent';
   return index.passed.has(failureIdentity(result, failure)) ? 'passed' : 'absent';
 }
 

@@ -41,6 +41,15 @@ name: E2E
 # operation sequences on each protocol for twenty minutes, from seeds the run
 # number picks, shrinks the first failure it finds and replays it three times.
 # Its failures reach the same Feishu card as the surface jobs.
+# The perf job runs every night and on manual runs, never on pushes or pull
+# requests. On one runner it starts the build and the last release on npm in
+# turns, through --version, --print, web and acp, and compares how long each
+# takes. Then it runs a long session on the build, and compares its late turns
+# with its early ones and reopening it with reopening shorter sessions. It
+# hands every number to the scorecard as nightly-metrics-perf and fails only
+# when one of those ratios crosses its limit, never on a number alone. The
+# card lists it in a part of its own, with the commits since it last passed;
+# like the repeat job, it does not count against the green nights.
 # The unit jobs run every night and on manual runs with the notify input. They
 # call unit-tests.yml, which runs the whole Vitest unit suite on six Windows
 # runners, on two macOS runners and on four Linux runners with the latest LTS
@@ -646,6 +655,54 @@ jobs:
           path: ${{ runner.temp }}/e2e-results/
           retention-days: 7
 
+  perf:
+    name: Performance (optional)
+    needs: [gate, build]
+    if: ${{ needs.gate.outputs.run == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v8
+        with:
+          name: e2e-cli
+          path: apps/kimi-code
+      - name: Install the last release
+        id: release
+        run: |
+          version=$(npm view @moonshot-ai/kimi-code dist-tags.latest)
+          npm install --prefix "$RUNNER_TEMP/release" --ignore-scripts --no-audit --no-fund "@moonshot-ai/kimi-code@$version"
+          echo "entry=$RUNNER_TEMP/release/node_modules/@moonshot-ai/kimi-code/dist/main.mjs" >> "$GITHUB_OUTPUT"
+      - name: Compare startup with the release and measure a long session
+        run: >-
+          pnpm exec vitest run --config tests/scenarios/perf/vitest.config.ts
+          --reporter=default --reporter=./scripts/vitest-nightly-results.mjs
+        env:
+          TESTKIT_CLI_BUILD: dist
+          PERF_RELEASE_ENTRY: ${{ steps.release.outputs.entry }}
+          PERF_STARTUP_ROUNDS: '15'
+          PERF_METRICS_DIR: ${{ runner.temp }}/nightly-metrics
+          NIGHTLY_RESULTS_FILE: ${{ runner.temp }}/e2e-results/perf.json
+          NIGHTLY_RESULTS_SUITE: perf
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: nightly-metrics-perf
+          path: ${{ runner.temp }}/nightly-metrics/
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: e2e-results-perf
+          path: ${{ runner.temp }}/e2e-results/
+          retention-days: 7
+
   windows-unit:
     name: Windows unit tests
     needs: gate
@@ -904,7 +961,7 @@ jobs:
 
   notify:
     name: Notify Feishu about nightly failures
-    needs: [gate, build, tui, acp, desktop, web, windows, macos, engine-random, windows-unit, macos-unit, node-unit, unit-coverage, code-coverage, code-coverage-report, repeat, artifacts, macos-artifacts]
+    needs: [gate, build, tui, acp, desktop, web, windows, macos, engine-random, perf, windows-unit, macos-unit, node-unit, unit-coverage, code-coverage, code-coverage-report, repeat, artifacts, macos-artifacts]
     if: ${{ always() && (github.event_name == 'schedule' || inputs.notify || inputs.notify_run_id != '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10

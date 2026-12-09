@@ -33,7 +33,7 @@ function find(card, name, labels = {}) {
 
 await test('counts a night green when every suite job passed or was skipped, whatever the finder jobs found', () => {
   assert.equal(greenNight(night(1, 1, [], [{ name: 'Web (optional, 1/4)', conclusion: 'success' }, { name: 'Windows acp (optional)', conclusion: 'skipped' }])), true);
-  assert.equal(greenNight(night(1, 1, [], [{ name: 'Engine random sequences', conclusion: 'failure' }, { name: 'Repeat cases three times (optional, web)', conclusion: 'failure' }])), true);
+  assert.equal(greenNight(night(1, 1, [], [{ name: 'Engine random sequences', conclusion: 'failure' }, { name: 'Repeat cases three times (optional, web)', conclusion: 'failure' }, { name: 'Performance (optional)', conclusion: 'failure' }])), true);
   assert.equal(greenNight(night(1, 1, [], [{ name: 'Windows unit tests / shard 2/6', conclusion: 'failure' }])), false);
   assert.equal(greenNight(night(1, 1, [], [{ name: 'Build (optional)', conclusion: 'cancelled' }])), false);
 });
@@ -100,6 +100,7 @@ await test('keeps the repeat jobs out of the pass rates and the cases that went 
 await test('puts each result in one part of the card, and counts the suite pass rate and the unit tests only from their own parts', () => {
   const unit = { schema: 2, suite: 'unit', platform: 'win32', shard: null, status: 'passed', errors: [], failures: [], files: [] };
   assert.equal(resultPart(unit), 'unit');
+  assert.equal(resultPart({ ...unit, suite: 'perf', platform: 'linux' }), 'perf');
   assert.equal(resultPart({ ...e2e('linux', []), repeatEach: 3 }), 'repeat');
   assert.equal(resultPart(e2e('linux', [])), 'e2e');
   assert.equal(resultPart({ platform: 'linux', shard: null, errors: [], failures: [] }), 'e2e');
@@ -156,8 +157,10 @@ await test('counts the Windows unit tests by file, and carries the metrics that 
   const unit = { schema: 2, suite: 'unit', platform: 'win32', shard: { current: 1, total: 6 }, status: 'failed', errors: [], failures: [], files: [{ project: 'core', file: 'test/a.test.ts', passed: 5, failed: 1, skipped: 2 }, { project: 'core', file: 'test/b.test.ts', passed: 3, failed: 0, skipped: 0 }] };
   const timed = e2e('linux', [entry('a', 'passed', { metrics: [{ name: 'startup.tui.ready', value: 1.4, unit: 'ratio', kind: 'ratio', baseline: 1, labels: { against: '2.9.1' } }] })]);
   const coverage = { schema: 1, source: 'unit-coverage', commit: 'sha5', platform: 'linux', metrics: [{ name: 'unit.coverage.lines', value: 0.61, unit: 'ratio', kind: 'ratio', baseline: null, labels: { package: 'packages/core' } }] };
-  const card = scorecard({ record: night(5, 8, [unit, timed], green), history: [], metricDocuments: [coverage], problems: ['broken.json：不是 schema 1 的指标文件'] });
+  const perf = { schema: 2, suite: 'perf', platform: 'linux', shard: null, status: 'passed', errors: [], failures: [], files: [{ project: 'scenarios-perf', file: 'long-session.perf.ts', passed: 2, failed: 0, skipped: 0 }] };
+  const card = scorecard({ record: night(5, 8, [unit, timed, perf], green), history: [], metricDocuments: [coverage], problems: ['broken.json：不是 schema 1 的指标文件'] });
   assert.equal(find(card, 'unit.files.ran', { platform: 'win32' }), 2);
+  assert.deepEqual(card.metrics.filter(item => item.name === 'unit.files.ran').map(item => item.labels.platform), ['win32']);
   assert.equal(find(card, 'unit.tests.ran', { platform: 'win32' }), 9);
   assert.equal(find(card, 'unit.tests.failed', { platform: 'win32' }), 1);
   assert.deepEqual(

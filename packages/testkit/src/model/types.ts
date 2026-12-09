@@ -146,6 +146,7 @@ export type RequestState = 'pending' | 'streaming' | 'held' | 'finished' | 'abor
 
 export interface ModelRequest {
   readonly index: number;
+  readonly receivedAt: number;
   readonly lane: string;
   readonly laneIndex: number;
   readonly protocol: ProtocolName;

@@ -41,6 +41,7 @@ import { startDesktop } from '../surfaces/desktop';
 import { clockFileOf } from '../surfaces/environment';
 import { startTui } from '../surfaces/tui';
 import { startWeb } from '../surfaces/web';
+import { attachMetric } from './metrics';
 import { REBUILD_COVERAGE, rebuildCoverage, uncomparedRebuilds, type Rebuild } from './rebuilds';
 import { CLOCK_TITLE, CONFIG_TITLE, DISK_TITLES, GIT_TITLE, MCP_TITLES, STEP_TITLES } from './steps';
 import {
@@ -548,6 +549,10 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
 };
 
 
+function onlyObserves(verb: Verb): boolean {
+  return verb.startsWith('expect') || verb === 'waitIdle' || verb === 'waitForUsageUpdates';
+}
+
 function timeOf(time: string): string {
   if (Number.isNaN(Date.parse(time))) throw new Error(`A clock time must be an ISO-8601 time like 2030-01-01T12:00:00Z, got ${JSON.stringify(time)}`);
   return time;
@@ -589,6 +594,9 @@ class ScenarioSession {
   private steps = 0;
   private failedStep: string | undefined;
   private launches = 1;
+  private startupMs: number | undefined;
+  private firstSend: { readonly at: number; readonly requestIndex: number } | undefined;
+  private actedAfterFirstSend: number | undefined;
   private conversation: Conversation = {};
   private readonly conversations: Conversation[] = [this.conversation];
   private workspaceTrust: SurfaceLaunch['workspaceTrust'];
@@ -635,7 +643,9 @@ class ScenarioSession {
     if (options.clock !== undefined) await writeFile(clockFileOf(home), timeOf(options.clock));
     const startupStep = this.workspaceTrust === undefined ? '启动产品，等到可以输入' : '启动产品，处理工作区信任提示';
     await base.step(startupStep, async () => {
+      const launched = performance.now();
       this.driver = await this.launch({ home, model, workspaceTrust: this.workspaceTrust, ...(options.args === undefined ? {} : { args: options.args }), ...this.launchOptions() });
+      this.startupMs = performance.now() - launched;
       this.baseline = await this.workTreeSnapshot(home.workspace);
       if (frames === 'every-step') await this.show('00 启动完成');
     });
@@ -741,7 +751,10 @@ class ScenarioSession {
       if (!passed) await this.show(this.failedStep === undefined ? `${this.nextStep()} 失败时的画面` : `${this.failedStep}：失败时的画面`);
       const problems = passed ? await this.closingProblems() : [];
       if (!passed || problems.length > 0) await this.attachDiagnostics(testInfo);
-      else if (this.kind === 'scenario' && model !== undefined) await this.attachRebuildCoverage(testInfo, model);
+      else if (this.kind === 'scenario' && model !== undefined) {
+        await this.attachRebuildCoverage(testInfo, model);
+        await this.attachTimings(testInfo, model);
+      }
       if (problems.length > 0) throw new Error(`The scenario body passed, but the closing checks failed:\n\n${problems.join('\n\n')}`);
       clean = passed;
     } finally {
@@ -789,6 +802,10 @@ class ScenarioSession {
   }
 
   private async dispatch(verb: Verb, args: readonly unknown[]): Promise<void> {
+    const dispatchedAt = performance.now();
+    if (this.firstSend === undefined) {
+      if (verb === 'send' && this.model !== undefined) this.firstSend = { at: dispatchedAt, requestIndex: this.model.requests('main').length };
+    } else if (this.actedAfterFirstSend === undefined && !onlyObserves(verb)) this.actedAfterFirstSend = dispatchedAt;
     if (verb === 'restart') {
       await this.restart();
       return;
@@ -1090,6 +1107,15 @@ class ScenarioSession {
         `After step ${rebuild.step}, no main request extended a main request sent before it, so the prompt cache ledger never compared the rebuilt history with the history sent before. ` +
         'Send another message after the rebuild and let its turn finish, or give the scenario noRequestAfterRebuild with the reason it cannot.',
     );
+  }
+
+  private async attachTimings(testInfo: TestInfo, model: FakeModel): Promise<void> {
+    if (this.startupMs !== undefined) await attachMetric(testInfo, 'e2e.startup.ready', { value: this.startupMs, unit: 'ms', kind: 'wallclock' });
+    const send = this.firstSend;
+    const request = send === undefined ? undefined : model.requests('main')[send.requestIndex];
+    if (send !== undefined && request !== undefined && request.receivedAt < (this.actedAfterFirstSend ?? Number.POSITIVE_INFINITY)) {
+      await attachMetric(testInfo, 'e2e.send.first_request', { value: request.receivedAt - send.at, unit: 'ms', kind: 'wallclock' });
+    }
   }
 
   private async attachRebuildCoverage(testInfo: TestInfo, model: FakeModel): Promise<void> {

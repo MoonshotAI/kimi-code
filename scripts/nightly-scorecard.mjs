@@ -7,7 +7,8 @@ import { crossNight, EARLIER_NIGHTS, nightIndex, resultPart } from './nightly-hi
 export const METRICS_SCHEMA = 1;
 export const GREEN_RATE_TARGET = 0.8;
 export const REPEAT_JOB = 'Repeat cases three times';
-export const FINDER_JOBS = ['Engine random sequences', REPEAT_JOB];
+export const PERF_JOB = 'Performance';
+export const FINDER_JOBS = ['Engine random sequences', REPEAT_JOB, PERF_JOB];
 
 const KINDS = ['count', 'ratio', 'wallclock'];
 const METRIC_NAME = /^[a-z][a-z0-9_]*(?:\.[a-z0-9_]+)*$/;

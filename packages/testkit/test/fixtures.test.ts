@@ -556,7 +556,7 @@ describe('process tree', () => {
 
   it('reports a process that outlived the process that started it, until it is stopped', async () => {
     const leftoverCode = "process.stdout.write(String(process.pid) + '\\n'); setInterval(() => {}, 60_000)";
-    const parentCode = `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(leftoverCode)}], { stdio: ['ignore', 1, 2] }); setInterval(() => {}, 60_000)`;
+    const parentCode = `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(leftoverCode)}], { stdio: ['ignore', 1, 2], detached: process.platform === 'win32' }); setInterval(() => {}, 60_000)`;
     const parent = spawn(process.execPath, ['-e', parentCode], { detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'inherit'] });
     let leftoverPid: number | undefined;
     try {
