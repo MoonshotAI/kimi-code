@@ -8,7 +8,6 @@ import { useSidebarTabs } from '@moonshot-ai/app-core/composables';
 import { ChatPane, JumpToBottomPill } from '@moonshot-ai/app-components';
 import { HostNotice, resolveCompactPhase, WorkspaceIcon } from '@moonshot-ai/app-components/support';
 import { hostsStore } from '@moonshot-ai/app-client/stores';
-import { isWideTableLayoutActive, useWideTableToc } from '@moonshot-ai/app-components';
 import { ErrorBoundary } from '@moonshot-ai/app-components';
 import ChatHeader from './ChatHeader.vue';
 import ViewToggles from './ViewToggles.vue';
@@ -17,7 +16,7 @@ import { WorkspaceTrustDialog } from '@moonshot-ai/app-components';
 import ChatDock from './ChatDock.vue';
 import PreviewChatOverlay from './PreviewChatOverlay.vue';
 import SessionInfoPanel from './SessionInfoPanel.vue';
-import { useSessionInfoLayout } from '../../composables/useSessionInfoLayout';
+import { useSessionInfoLayout, useSessionInfoMotion } from '../../composables/useSessionInfoLayout';
 import { toHtmlEl, useTranscriptScrollBinding } from '../../composables/useTranscriptScroll';
 import { useTranscriptStabilityProbe } from '../../composables/useTranscriptStabilityProbe';
 import WorkspaceHome from './WorkspaceHome.vue';
@@ -74,6 +73,8 @@ const props = defineProps<{
   mobile?: boolean;
   loadingMoreError?: boolean;
   rightPanelOpen?: boolean;
+  conversationWidth?: number;
+  layoutMoving?: boolean;
   mainView?: import('@moonshot-ai/app-client/client').MainView;
   panelTabs?: PanelTab[];
   availableTabs?: PanelLauncherItem[];
@@ -191,21 +192,21 @@ const showTrustDialog = computed(
   () => trustDenied.value && (trustGateOpen.value || (isEmptyDraft.value && !trustRejected.value)),
 );
 
-const conversationRootRef = ref<HTMLElement | null>(null);
 const sessionInfoSessionId = computed(() => props.sessionId ?? '');
 const sessionInfoEligible = computed(() =>
   !props.mobile && (props.mainView ?? 'chat') === 'chat' && !isEmptyDraft.value,
 );
+const conversationWidth = computed(() => props.conversationWidth ?? 0);
+const activeSessionId = computed(() => props.sessionId);
+const rightPanelOpen = computed(() => props.rightPanelOpen === true);
 const {
-  hostWidth: conversationHostWidth,
   mode: sessionInfoMode,
   visible: sessionInfoVisible,
-  switching: sessionInfoSwitching,
   toggle: toggleSessionInfo,
 } = useSessionInfoLayout({
-  host: conversationRootRef,
-  activeSessionId: computed(() => props.sessionId),
-  rightPanelOpen: computed(() => props.rightPanelOpen === true),
+  conversationWidth,
+  activeSessionId,
+  rightPanelOpen,
   eligible: sessionInfoEligible,
 });
 
@@ -495,13 +496,14 @@ const conversationTocItems = computed<ConversationTocItem[]>(() =>
     })),
 );
 
-const { tocHidden: tocHiddenByWideTable, syncWideTable } = useWideTableToc();
-const wideTableActive = computed(() => isWideTableLayoutActive(tocHiddenByWideTable.value, conversationHostWidth.value));
-const sessionInfoPanelVisible = computed(() => sessionInfoVisible.value && !wideTableActive.value);
-
-function syncWideTableToc(): void {
-  syncWideTable(panesRef.value);
-}
+const sessionInfoAnimated = useSessionInfoMotion({
+  shown: sessionInfoVisible,
+  mode: sessionInfoMode,
+  activeSessionId,
+  eligible: sessionInfoEligible,
+  rightPanelOpen,
+  layoutMoving: computed(() => props.layoutMoving === true),
+});
 
 const pendingQuestion = computed<UIQuestion | undefined>(() =>
   questions.value.length > 0 ? questions.value[0] : undefined,
@@ -586,7 +588,6 @@ const {
   loadingMore,
   conversationTocItems,
   loadOlderMessages: (sessionId) => client.loadOlderMessages(sessionId),
-  syncWideTableToc,
   keyScrollBlocked: (event) => isComposingKeyEvent(event) || anyOverlayOpen.value || composerPopupOpen(),
 });
 useTranscriptStabilityProbe(panesRef);
@@ -885,11 +886,10 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
 </script>
 
 <template>
-  <section ref="conversationRootRef" class="con conversation-layout" :class="{ mobile }">
+  <section class="con conversation-layout" :class="{ mobile }">
     <ChatHeader
       v-if="!mobile && !(turns.length === 0 && !sessionLoading)"
-      :session-info-enabled="sessionInfoPanelVisible"
-      :session-info-disabled="wideTableActive"
+      :session-info-enabled="sessionInfoVisible"
       @copy-all="(onCopied) => chatPaneRef?.copyConversation(onCopied)"
       @copy-final-summary="(onCopied) => chatPaneRef?.copyFinalSummary(onCopied)"
       @toggle-pin="(id) => emit('togglePin', id)"
@@ -908,7 +908,6 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
       :active-turn-id="activeTurnId"
       :mobile="mobile"
       :session-loading="sessionLoading"
-      :table-expanded="wideTableActive"
       :window-history="!mobile && turns.length > 40"
       @select="scrollToTurn"
     />
@@ -933,6 +932,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
         :ref="bindChatPane"
         class="panes chat-scroll conversation-scroll"
         :class="{
+          'is-transcript': !isEmptyDraft,
           'is-following': following,
           scrolling: panesScrolling,
         }"
@@ -1167,9 +1167,9 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
         @click="scrollToBottom(true)"
       />
       </div>
-      <Transition name="session-info-slide" :css="!sessionInfoSwitching">
+      <Transition name="session-info-slide" :css="sessionInfoAnimated">
       <SessionInfoPanel
-        v-if="sessionInfoPanelVisible && !previewChatActive"
+        v-if="sessionInfoVisible && !previewChatActive"
         :key="sessionInfoMode"
         :session-id="sessionInfoSessionId"
         :mode="sessionInfoMode"
@@ -1217,6 +1217,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
 <style scoped>
 .con {
   --read-max: 760px;
+  --transcript-gutter: 36px;
   container-type: inline-size;
 }
 
@@ -1232,6 +1233,12 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
 .panes {
   overflow-anchor: none;
   scrollbar-gutter: stable;
+}
+.panes.is-transcript {
+  container-type: inline-size;
+}
+.con:not(.mobile) .panes.is-transcript {
+  padding-inline: var(--transcript-gutter);
 }
 
 .panes::-webkit-scrollbar {
@@ -1294,7 +1301,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
 .chat-layout > .session-info-slide-enter-active.is-sidebar,
 .chat-layout > .session-info-slide-leave-active.is-sidebar {
   overflow: hidden;
-  transition: width var(--duration-slow) var(--ease-in-out);
+  transition: width var(--motion-layout);
 }
 .chat-layout > .session-info-slide-enter-from.is-sidebar,
 .chat-layout > .session-info-slide-leave-to.is-sidebar {

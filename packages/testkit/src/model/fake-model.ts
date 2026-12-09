@@ -1,6 +1,7 @@
 import { FakeModelClosedError, FakeModelVerificationError, TestkitError } from '#/errors';
 import { TIMEOUTS } from '#/fixtures/timeouts';
 import { deferred } from '#/fixtures/wait';
+import { SentReplies } from '#/model/acceptance/sent';
 import { callProblems, messageProblems } from '#/model/checks';
 import { byteSplitter, validateChunking, type ChunkingOptions } from '#/model/chunking';
 import { resolveUsage } from '#/model/emission';
@@ -25,6 +26,7 @@ export interface FakeModelOptions {
   readonly models?: readonly string[];
   readonly intervalMs?: number;
   readonly checkMessages?: boolean;
+  readonly checkRequests?: boolean;
   readonly checkCalls?: boolean;
   readonly checkPromptCache?: boolean;
   readonly requirePromptCacheKey?: boolean;
@@ -40,6 +42,7 @@ export interface FakeModel {
   readonly origin: string;
   readonly baseUrl: string;
   listen(): Promise<string>;
+  serve(incoming: IncomingRequest, sink: PlaybackSink): Promise<void>;
   script(...steps: readonly Step[]): Lane;
   scriptFor(firstUserTextIncludes: string, ...steps: readonly Step[]): Lane;
   lane(name: string): Lane;
@@ -83,6 +86,7 @@ export class FakeModelImpl implements FakeModel {
   private readonly routes: LaneState[] = [];
   private readonly records: RecordedRequest[] = [];
   private readonly recordedProblems: string[] = [];
+  private readonly sent = new SentReplies();
   private readonly cache: PromptCacheLedger;
   private readonly arrivalListeners = new Set<() => void>();
   private readonly stateListeners = new Set<() => void>();
@@ -120,6 +124,10 @@ export class FakeModelImpl implements FakeModel {
     this.starting ??= serveHttp((incoming, sink) => this.handle(incoming, sink));
     this.endpoint = await this.starting;
     return this.baseUrl;
+  }
+
+  serve(incoming: IncomingRequest, sink: PlaybackSink): Promise<void> {
+    return this.handle(incoming, sink);
   }
 
   script(...steps: readonly Step[]): Lane {
@@ -280,6 +288,7 @@ export class FakeModelImpl implements FakeModel {
   }
 
   private async dispatch(incoming: IncomingRequest, sink: PlaybackSink): Promise<void> {
+    const receivedAt = performance.now();
     const path = incoming.path.split('?')[0] ?? incoming.path;
     if (incoming.method === 'GET' && path.endsWith('/models')) {
       this.respondModels(incoming, sink);
@@ -333,7 +342,7 @@ export class FakeModelImpl implements FakeModel {
       respondEncoded(sink, codec, { status: 400, message: 'testkit could not route this request', type: 'testkit_error' });
       return;
     }
-    const record = new RecordedRequest(this.records.length, lane.name, lane.nextIndex, facts, () => this.notify(this.stateListeners));
+    const record = new RecordedRequest(this.records.length, lane.name, lane.nextIndex, facts, receivedAt, () => this.notify(this.stateListeners));
     this.records.push(record);
     lane.record(record);
     this.cache.observe(
@@ -344,6 +353,9 @@ export class FakeModelImpl implements FakeModel {
     if (this.options.checkMessages !== false) {
       for (const problem of messageProblems(view.messages)) this.problem(`request #${record.index} (${lane.name}): ${problem}`);
     }
+    if (this.options.checkRequests !== false) {
+      for (const problem of codec.requestProblems({ body, dialect: facts.metadata === undefined ? 'openai' : 'kimi', model: view.model, sent: this.sent })) this.problem(`request #${record.index} (${lane.name}): ${problem}`);
+    }
     const step = await this.resolveStep(lane, record, codec, sink);
     if (step === undefined) {
       if (record.state === 'failed') this.cache.reject(record.index);
@@ -353,6 +365,7 @@ export class FakeModelImpl implements FakeModel {
     if (step.kind === 'reply' && this.options.checkCalls !== false) {
       for (const problem of callProblems(step, record.view.tools)) this.problem(`request #${record.index} (${lane.name}): ${problem}`);
     }
+    if (step.kind === 'reply') this.sent.record(record.view.model, step, (callIndex, call) => call.id ?? this.callId(record.index, callIndex));
     record.playing(step);
     try {
       await play(step, this.playbackOf(step, record, codec, sink));

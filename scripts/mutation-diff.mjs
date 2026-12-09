@@ -94,10 +94,13 @@ export function mutationTargets(changes, exists = path => existsSync(join(root, 
 }
 
 function packageOf(file, exists) {
+  let nearest;
   for (let dir = posix.dirname(file); dir !== '.'; dir = posix.dirname(dir)) {
-    if (exists(`${dir}/package.json`)) return dir;
+    if (!exists(`${dir}/package.json`)) continue;
+    if (VITEST_CONFIGS.some(name => exists(`${dir}/${name}`))) return dir;
+    nearest ??= dir;
   }
-  return undefined;
+  return nearest;
 }
 
 export function strykerConfig(target, reportBase, { vitestRunner, includeStatic = false }) {

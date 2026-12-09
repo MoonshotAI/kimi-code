@@ -50,7 +50,7 @@ import {
   permissionModeServices,
   sessionServices,
   telemetryServices,
-  testAgent,
+  openTestAgent,
   testkitAgentFixtures,
   useTestkitModel,
   type TestAgentContext,
@@ -192,12 +192,12 @@ describe('subagent task reminders and btw request parity', () => {
     });
   }
 
-  function createSubagentTestCtx(
+  async function createSubagentTestCtx(
     flags: IFlagService = stubFlag(true),
     telemetry: TelemetryRecord[] = [],
-  ): void {
+  ): Promise<void> {
     store = new ScopedAppendLogStore();
-    ctx = testAgent(
+    ctx = await openTestAgent(
       { model: model() },
       appService(IAppendLogStore, store),
       appService(IFlagService, flags),
@@ -229,7 +229,7 @@ describe('subagent task reminders and btw request parity', () => {
       binding: { profile, model: 'mock-model' },
     });
     const child = lifecycle.handleOf(childContext.agentId)!;
-    await child.accessor.get(IAgentLoopService).start();
+    await child.accessor.get(IAgentLoopService).ready();
     return child;
   }
 
@@ -255,7 +255,7 @@ describe('subagent task reminders and btw request parity', () => {
   it.each(['coder', TOWER_WORKER_PROFILE])(
     'keeps guidance across steps and turns for a directly created %s',
     async (profile) => {
-      createSubagentTestCtx();
+      await createSubagentTestCtx();
       const child = await createDirectChild(profile);
       child.accessor.get(IAgentPermissionModeService).setMode('yolo');
       model().lane('subagent').script(call('WaitFor', { timeout: 1 }, { id: 'call_wait' }));
@@ -275,7 +275,7 @@ describe('subagent task reminders and btw request parity', () => {
   it.each([false, true])(
     'restores a child with a persisted reminder=%s without losing or duplicating guidance',
     async (hasReminder) => {
-      createSubagentTestCtx();
+      await createSubagentTestCtx();
       const original = await createDirectChild();
       appendContext(original.accessor.get(IAgentLoopService),{
         role: 'user',
@@ -313,7 +313,7 @@ describe('subagent task reminders and btw request parity', () => {
   );
 
   it('sends a restored child the history the live child sent, background task guidance included', async () => {
-    createSubagentTestCtx();
+    await createSubagentTestCtx();
     const original = await createDirectChild();
     await runPrompt(original, 'start the task');
     const lifecycle = ctx.get(IAgentLifecycleService);
@@ -329,7 +329,7 @@ describe('subagent task reminders and btw request parity', () => {
   it.each([false, true])(
     're-injects after compaction, including inside the next step hook chain=%s',
     async (insideStep) => {
-      createSubagentTestCtx();
+      await createSubagentTestCtx();
       const child = await createDirectChild();
       const context = child.accessor.get(IAgentLoopService);
       await runPrompt(child);
@@ -367,7 +367,7 @@ describe('subagent task reminders and btw request parity', () => {
     'omits guidance when the registered WaitFor tool is disabled by %s',
     async (restriction) => {
       let waitForEnabled = true;
-      createSubagentTestCtx(stubFlag((id) => id !== WAIT_FOR_FLAG_ID || waitForEnabled));
+      await createSubagentTestCtx(stubFlag((id) => id !== WAIT_FOR_FLAG_ID || waitForEnabled));
       const child = await createDirectChild();
       expect(child.accessor.get(IAgentToolRegistryService).resolve('WaitFor')).toBeDefined();
       if (restriction === 'flag') {
@@ -386,7 +386,7 @@ describe('subagent task reminders and btw request parity', () => {
 
   it('waits for WaitFor activation instead of deciding availability when the agent is created', async () => {
     let waitForEnabled = false;
-    createSubagentTestCtx(stubFlag((id) => id !== WAIT_FOR_FLAG_ID || waitForEnabled));
+    await createSubagentTestCtx(stubFlag((id) => id !== WAIT_FOR_FLAG_ID || waitForEnabled));
     const child = await createDirectChild();
     waitForEnabled = true;
     expect(child.accessor.get(IAgentToolRegistryService).resolve('WaitFor')).toBeUndefined();
@@ -400,7 +400,7 @@ describe('subagent task reminders and btw request parity', () => {
   });
 
   it('does not depend on unrelated tool descriptions when checking WaitFor availability', async () => {
-    createSubagentTestCtx();
+    await createSubagentTestCtx();
     const child = await createDirectChild();
     const list = vi.spyOn(child.accessor.get(IAgentToolRegistryService), 'list').mockImplementation(() => {
       throw new Error('unexpected unrelated tool description evaluation');
@@ -429,7 +429,7 @@ describe('subagent task reminders and btw request parity', () => {
   });
 
   it('keeps btw system, tools and inherited history identical to main', async () => {
-    createSubagentTestCtx();
+    await createSubagentTestCtx();
     await ctx.get(IAgentLoopService).bindProfile({ profile: 'agent', model: 'mock-model' });
     ctx.get(IAgentLoopService).update({ activeToolNames: contributedToolNames() });
     const lifecycle = ctx.get(IAgentLifecycleService);
@@ -515,7 +515,7 @@ describe('subagent task reminders and btw request parity', () => {
 
   it('keeps btw cache probes usage-driven when main compacts', async () => {
     const telemetry: TelemetryRecord[] = [];
-    createSubagentTestCtx(stubFlag(true), telemetry);
+    await createSubagentTestCtx(stubFlag(true), telemetry);
     await ctx.get(IAgentLoopService).bindProfile({ profile: 'agent', model: 'mock-model' });
     ctx.get(IAgentLoopService).update({ activeToolNames: contributedToolNames() });
     const lifecycle = ctx.get(IAgentLifecycleService);
@@ -547,7 +547,7 @@ describe('subagent task reminders and btw request parity', () => {
   });
 
   it('hands a stopped background subagent its run text back through TaskStop without extra requests', async () => {
-    createSubagentTestCtx();
+    await createSubagentTestCtx();
     const childWroteDraft = childWrote(STOPPED_CHILD_DRAFT);
     const profile = ctx.get(IAgentLoopService);
     await ctx.get(IAgentLoopService).bindProfile({ profile: 'agent', model: 'mock-model' });
@@ -599,7 +599,7 @@ describe('subagent task reminders and btw request parity', () => {
   });
 
   it('records the text a foreground subagent wrote when the user interrupts the parent turn', async () => {
-    createSubagentTestCtx();
+    await createSubagentTestCtx();
     const childWroteFinding = childWrote(STOPPED_CHILD_FINDING);
     const profile = ctx.get(IAgentLoopService);
     await ctx.get(IAgentLoopService).bindProfile({ profile: 'agent', model: 'mock-model' });

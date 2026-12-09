@@ -1,5 +1,4 @@
 import { readFileSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import { kimiRendererViteConfig } from '@moonshot-ai/vite-preset';
@@ -7,22 +6,6 @@ import { documentPreviewAssetsPlugin } from './scripts/document-preview-assets';
 
 const root = fileURLToPath(new URL('./src/renderer', import.meta.url));
 const outDir = fileURLToPath(new URL('./desktop-dist', import.meta.url));
-const coreDir = fileURLToPath(new URL('../../kimi-code', import.meta.url));
-
-function resolveCoreRef(): string {
-  try {
-    const commit = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: coreDir, encoding: 'utf8' }).trim();
-    let branch = '';
-    try {
-      branch = execFileSync('git', ['symbolic-ref', '--short', 'HEAD'], { cwd: coreDir, encoding: 'utf8' }).trim();
-    } catch {
-      branch = '';
-    }
-    return branch === '' ? commit : `${branch}@${commit}`;
-  } catch {
-    return '';
-  }
-}
 
 const iconsDir = fileURLToPath(
   new URL('./src/icons/kimi', import.meta.resolve('@moonshot-ai/app-ui/package.json')),
@@ -38,7 +21,6 @@ const preset = kimiRendererViteConfig({
   defines: {
     __KIMI_DEV_PROXY_TARGET__: JSON.stringify(''),
     __KIMI_CLIENT_VERSION__: JSON.stringify(pkg.version),
-    __KIMI_CORE_REF__: JSON.stringify(resolveCoreRef()),
     __KIMI_CODE_DESKTOP__: JSON.stringify(true),
   },
 });

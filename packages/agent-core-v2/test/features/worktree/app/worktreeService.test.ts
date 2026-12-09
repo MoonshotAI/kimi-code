@@ -16,7 +16,8 @@ import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices } from '#/_base/di/test';
@@ -225,22 +226,22 @@ describe('WorktreeService', () => {
 
       const path = join(kimiDir(), 'fix-login');
       expect(created.worktree).toEqual({
-        path,
+        path: slashPathOf(path),
         name: 'fix-login',
         head,
         branch: undefined,
         missing: false,
         managed: true,
       });
-      expect(created.repoRoot).toBe(realRepo);
-      expect(created.sourceRoot).toBe(realRepo);
-      expect(created.cwd).toBe(path);
+      expect(created.repoRoot).toBe(slashPathOf(realRepo));
+      expect(created.sourceRoot).toBe(slashPathOf(realRepo));
+      expect(created.cwd).toBe(slashPathOf(path));
       expect(created.cwdFallback).toBe(false);
       expect(created.sourceDirty).toBe(false);
       expect(git(path, 'rev-parse', 'HEAD')).toBe(head);
       expect(() => git(path, 'symbolic-ref', '-q', 'HEAD')).toThrow();
       expect(branches(repo)).toEqual(['main']);
-      expect(registeredPaths(repo)).toEqual([realRepo, path]);
+      expect(registeredPaths(repo)).toEqual([slashPathOf(realRepo), slashPathOf(path)]);
       expect(events.filter((event) => event.type === 'step')).toEqual(
         (['check', 'add', 'include'] as const).flatMap((step) => [
           { type: 'step', step, status: 'started' },
@@ -251,7 +252,7 @@ describe('WorktreeService', () => {
         events.some((event) => event.type === 'output' && event.step === 'add' && event.text.includes('HEAD is now at')),
       ).toBe(true);
       const planned = events.findIndex((event) => event.type === 'planned');
-      expect(events[planned]).toEqual({ type: 'planned', name: 'fix-login', path, head });
+      expect(events[planned]).toEqual({ type: 'planned', name: 'fix-login', path: slashPathOf(path), head });
       expect(events[planned - 1]).toEqual({ type: 'step', step: 'check', status: 'finished' });
       expect(events[planned + 1]).toEqual({ type: 'step', step: 'add', status: 'started' });
     });
@@ -291,7 +292,7 @@ describe('WorktreeService', () => {
     it('accepts the name of the branch checked out in the main checkout', async () => {
       const created = await create({ name: 'main' });
 
-      expect(created.worktree.path).toBe(join(kimiDir(), 'main'));
+      expect(created.worktree.path).toBe(slashPathOf(join(kimiDir(), 'main')));
       expect(git(repo, 'symbolic-ref', '--short', 'HEAD')).toBe('main');
     });
 
@@ -365,11 +366,11 @@ describe('WorktreeService', () => {
         git(bare, 'worktree', 'add', '-q', '--detach', linked, 'HEAD');
 
         const created = await service.create({ cwd: linked, name: 'from-bare' });
-        expect(created.repoRoot).toBe(realBare);
-        expect(created.sourceRoot).toBe(realpathSync(linked));
+        expect(created.repoRoot).toBe(slashPathOf(realBare));
+        expect(created.sourceRoot).toBe(slashPathOf(realpathSync(linked)));
 
         const listing = await service.list(created.worktree.path);
-        expect(listing.repoRoot).toBe(realBare);
+        expect(listing.repoRoot).toBe(slashPathOf(realBare));
         expect(listing.currentCheckoutRoot).toBe(created.worktree.path);
         expect(listing.bare).toBe(true);
         expect(listing.repoBranch).toBeUndefined();
@@ -399,11 +400,11 @@ describe('WorktreeService', () => {
         const realSub = realpathSync(sub);
 
         const created = await service.create({ cwd: sub, name: 'sub-wt' });
-        expect(created.repoRoot).toBe(realSub);
-        expect(created.sourceRoot).toBe(realSub);
+        expect(created.repoRoot).toBe(slashPathOf(realSub));
+        expect(created.sourceRoot).toBe(slashPathOf(realSub));
 
         const listing = await service.list(created.worktree.path);
-        expect(listing.repoRoot).toBe(realSub);
+        expect(listing.repoRoot).toBe(slashPathOf(realSub));
         expect(listing.bare).toBe(false);
         expect(listing.worktrees.map((worktree) => worktree.name)).toEqual(['sub-wt']);
 
@@ -428,10 +429,10 @@ describe('WorktreeService', () => {
         const realSeparate = realpathSync(separateCheckout);
 
         const created = await service.create({ cwd: separateCheckout, name: 'sep-wt' });
-        expect(created.repoRoot).toBe(realSeparate);
+        expect(created.repoRoot).toBe(slashPathOf(realSeparate));
 
         const listing = await service.list(created.worktree.path);
-        expect(listing.repoRoot).toBe(realSeparate);
+        expect(listing.repoRoot).toBe(slashPathOf(realSeparate));
         expect(listing.bare).toBe(false);
         expect(listing.worktrees.map((worktree) => worktree.name)).toEqual(['sep-wt']);
 
@@ -450,7 +451,7 @@ describe('WorktreeService', () => {
       mkdirSync(join(repo, 'scratch', 'deep'), { recursive: true });
 
       const mapped = await create({ name: 'mapped', cwd: join(repo, 'packages', 'foo') });
-      expect(mapped.cwd).toBe(join(mapped.worktree.path, 'packages', 'foo'));
+      expect(mapped.cwd).toBe(slashPathOf(join(mapped.worktree.path, 'packages', 'foo')));
       expect(mapped.cwdFallback).toBe(false);
 
       const fallback = await create({ name: 'fallback', cwd: join(repo, 'scratch', 'deep') });
@@ -459,7 +460,7 @@ describe('WorktreeService', () => {
 
       commitFile(repo, '..cache/data.txt', 'ok\n');
       const dotdot = await create({ name: 'dotdot', cwd: join(repo, '..cache') });
-      expect(dotdot.cwd).toBe(join(dotdot.worktree.path, '..cache'));
+      expect(dotdot.cwd).toBe(slashPathOf(join(dotdot.worktree.path, '..cache')));
       expect(dotdot.cwdFallback).toBe(false);
     });
 
@@ -564,7 +565,7 @@ describe('WorktreeService', () => {
       expect(error.details?.['stderr']).toContain('hook refused');
       expect(outputs.join('')).toContain('hook refused');
       expect(existsSync(join(kimiDir(), 'broken'))).toBe(false);
-      expect(registeredPaths(repo)).toEqual([realRepo]);
+      expect(registeredPaths(repo)).toEqual([slashPathOf(realRepo)]);
       expect(branches(repo)).toEqual(['main']);
     });
 
@@ -704,13 +705,29 @@ describe('WorktreeService', () => {
       expect(error.code).toBe('worktree.cancelled');
       expect(Date.now() - started).toBeLessThan(15_000);
       expect(existsSync(join(kimiDir(), 'cancelled'))).toBe(false);
-      expect(registeredPaths(repo)).toEqual([realRepo]);
+      expect(registeredPaths(repo)).toEqual([slashPathOf(realRepo)]);
       expect(branches(repo)).toEqual(['main']);
     });
 
     it.skipIf(isWindows)('leaves no registration behind when git cannot remove the half-written worktree', async () => {
       const hook = join(repo, '.git', 'hooks', 'post-checkout');
       writeFileSync(hook, '#!/bin/sh\nrm -f .git\nexit 1\n');
+      chmodSync(hook, 0o755);
+
+      const error = await failure(create({ name: 'broken', branch: 'broken-branch' }));
+
+      expect(error.code).toBe('worktree.git_failed');
+      expect(existsSync(join(kimiDir(), 'broken'))).toBe(false);
+      expect(registeredPaths(repo)).toEqual([realRepo]);
+      expect(branches(repo)).toEqual(['main']);
+    });
+
+    it.skipIf(isWindows)('leaves no registration behind when git leaves the half-written worktree locked', async () => {
+      const hook = join(repo, '.git', 'hooks', 'post-checkout');
+      writeFileSync(
+        hook,
+        '#!/bin/sh\nadmin=$(git rev-parse --git-dir)\nprintf initializing > "$admin/locked"\nrm -f "$admin/HEAD"\nexit 1\n',
+      );
       chmodSync(hook, 0o755);
 
       const error = await failure(create({ name: 'broken', branch: 'broken-branch' }));
@@ -738,7 +755,7 @@ describe('WorktreeService', () => {
 
       expect(error.code).toBe('worktree.cancelled');
       expect(existsSync(join(kimiDir(), 'late'))).toBe(false);
-      expect(registeredPaths(repo)).toEqual([realRepo]);
+      expect(registeredPaths(repo)).toEqual([slashPathOf(realRepo)]);
     });
 
     it('cancels before git runs when the signal is already aborted', async () => {
@@ -748,7 +765,7 @@ describe('WorktreeService', () => {
       const error = await failure(service.create({ cwd: repo, name: 'early' }, { signal: controller.signal }));
 
       expect(error.code).toBe('worktree.cancelled');
-      expect(registeredPaths(repo)).toEqual([realRepo]);
+      expect(registeredPaths(repo)).toEqual([slashPathOf(realRepo)]);
     });
   });
 
@@ -762,8 +779,8 @@ describe('WorktreeService', () => {
 
       const listing = await service.list(join(repo));
 
-      expect(listing.repoRoot).toBe(realRepo);
-      expect(listing.currentCheckoutRoot).toBe(realRepo);
+      expect(listing.repoRoot).toBe(slashPathOf(realRepo));
+      expect(listing.currentCheckoutRoot).toBe(slashPathOf(realRepo));
       expect(listing.bare).toBe(false);
       expect(listing.repoBranch).toBe('main');
       expect(listing.repoHead).toBe(alpha.worktree.head);
@@ -771,7 +788,7 @@ describe('WorktreeService', () => {
         { ...alpha.worktree, branch: 'alpha-branch' },
         { ...beta.worktree, missing: true },
         {
-          path: realpathSync(external),
+          path: slashPathOf(realpathSync(external)),
           name: 'aaa-user-worktree',
           head: alpha.worktree.head,
           branch: undefined,
@@ -781,7 +798,7 @@ describe('WorktreeService', () => {
       ]);
 
       const fromExternal = await service.list(external);
-      expect(fromExternal.currentCheckoutRoot).toBe(realpathSync(external));
+      expect(fromExternal.currentCheckoutRoot).toBe(slashPathOf(realpathSync(external)));
       expect(fromExternal.repoBranch).toBe('main');
       expect(fromExternal.repoHead).toBe(alpha.worktree.head);
       expect(fromExternal.worktrees).toEqual(listing.worktrees);
@@ -808,7 +825,7 @@ describe('WorktreeService', () => {
 
       const created = await create({ name: 'shared-name' });
       expect(created.worktree.managed).toBe(true);
-      expect(created.worktree.path).toBe(join(kimiDir(), 'shared-name'));
+      expect(created.worktree.path).toBe(slashPathOf(join(kimiDir(), 'shared-name')));
     });
 
     it('lists the same worktrees from inside a Kimi worktree', async () => {
@@ -816,7 +833,7 @@ describe('WorktreeService', () => {
 
       const listing = await service.list(created.worktree.path);
 
-      expect(listing.repoRoot).toBe(realRepo);
+      expect(listing.repoRoot).toBe(slashPathOf(realRepo));
       expect(listing.currentCheckoutRoot).toBe(created.worktree.path);
       expect(listing.worktrees.map((worktree) => worktree.name)).toEqual(['inside']);
     });
@@ -861,15 +878,15 @@ describe('WorktreeService', () => {
       commitFile(repo, 'packages/foo/index.ts', 'export {};\n');
 
       expect(await service.resolveCheckout(repo)).toEqual({
-        repoRoot: realRepo,
-        checkoutRoot: realRepo,
+        repoRoot: slashPathOf(realRepo),
+        checkoutRoot: slashPathOf(realRepo),
         relativePath: '',
         kind: 'main',
         bare: false,
       });
       expect(await service.resolveCheckout(join(repo, 'packages', 'foo'))).toEqual({
-        repoRoot: realRepo,
-        checkoutRoot: realRepo,
+        repoRoot: slashPathOf(realRepo),
+        checkoutRoot: slashPathOf(realRepo),
         relativePath: 'packages/foo',
         kind: 'main',
         bare: false,
@@ -883,15 +900,15 @@ describe('WorktreeService', () => {
       git(repo, 'worktree', 'add', '-q', '--detach', userWorktree, 'HEAD');
 
       expect(await service.resolveCheckout(join(created.worktree.path, 'packages', 'foo'))).toEqual({
-        repoRoot: realRepo,
+        repoRoot: slashPathOf(realRepo),
         checkoutRoot: created.worktree.path,
         relativePath: 'packages/foo',
         kind: 'managed',
         bare: false,
       });
       expect(await service.resolveCheckout(userWorktree)).toEqual({
-        repoRoot: realRepo,
-        checkoutRoot: realpathSync(userWorktree),
+        repoRoot: slashPathOf(realRepo),
+        checkoutRoot: slashPathOf(realpathSync(userWorktree)),
         relativePath: '',
         kind: 'linked',
         bare: false,
@@ -909,8 +926,8 @@ describe('WorktreeService', () => {
       expect(await service.resolveCheckout(plain)).toBeUndefined();
       expect(await service.resolveCheckout(bare)).toBeUndefined();
       expect(await service.resolveCheckout(linked)).toEqual({
-        repoRoot: realpathSync(bare),
-        checkoutRoot: realpathSync(linked),
+        repoRoot: slashPathOf(realpathSync(bare)),
+        checkoutRoot: slashPathOf(realpathSync(linked)),
         relativePath: '',
         kind: 'linked',
         bare: true,
@@ -925,23 +942,23 @@ describe('WorktreeService', () => {
       mkdirSync(join(created.worktree.path, 'scratch'));
       const link = join(root, 'located-link');
       symlinkSync(created.worktree.path, link);
-      const worktree = { root: created.worktree.path, name: 'located', repoRoot: realRepo };
+      const worktree = { root: created.worktree.path, name: 'located', repoRoot: slashPathOf(realRepo) };
 
       expect(await service.locate(join(created.worktree.path, 'packages', 'foo'))).toEqual({
-        cwd: join(created.worktree.path, 'packages', 'foo'),
-        projectRoot: realRepo,
+        cwd: slashPathOf(join(created.worktree.path, 'packages', 'foo')),
+        projectRoot: slashPathOf(realRepo),
         isGitRepo: true,
         worktree,
       });
       expect(await service.locate(join(created.worktree.path, 'scratch'))).toEqual({
-        cwd: join(created.worktree.path, 'scratch'),
-        projectRoot: realRepo,
+        cwd: slashPathOf(join(created.worktree.path, 'scratch')),
+        projectRoot: slashPathOf(realRepo),
         isGitRepo: true,
         worktree,
       });
       expect(await service.locate(`${link}/packages/foo/`)).toEqual({
-        cwd: join(created.worktree.path, 'packages', 'foo'),
-        projectRoot: realRepo,
+        cwd: slashPathOf(join(created.worktree.path, 'packages', 'foo')),
+        projectRoot: slashPathOf(realRepo),
         isGitRepo: true,
         worktree,
       });
@@ -951,7 +968,7 @@ describe('WorktreeService', () => {
       const plain = join(root, 'plain');
       mkdirSync(plain);
 
-      expect(await service.locate(repo)).toEqual({ cwd: repo, projectRoot: realRepo, isGitRepo: true });
+      expect(await service.locate(repo)).toEqual({ cwd: repo, projectRoot: slashPathOf(realRepo), isGitRepo: true });
       expect(await service.locate(plain)).toEqual({ cwd: plain, projectRoot: plain, isGitRepo: false });
     });
 
@@ -986,7 +1003,7 @@ describe('WorktreeService', () => {
       await service.remove(removal(created.worktree.path));
 
       expect(existsSync(created.worktree.path)).toBe(false);
-      expect(registeredPaths(repo)).toEqual([realRepo]);
+      expect(registeredPaths(repo)).toEqual([slashPathOf(realRepo)]);
     });
 
     it.skipIf(isWindows)('ignores copied ignored files when counting uncommitted work', async () => {
@@ -1019,7 +1036,7 @@ describe('WorktreeService', () => {
 
       await service.remove(removal(wt, { discard: { uncommittedFiles: 4, uniqueCommits: 0 } }));
       expect(existsSync(wt)).toBe(false);
-      expect(registeredPaths(repo)).toEqual([realRepo]);
+      expect(registeredPaths(repo)).toEqual([slashPathOf(realRepo)]);
     });
 
     it('refuses to discard files or commits that appeared after the caller looked', async () => {
@@ -1184,7 +1201,7 @@ describe('WorktreeService', () => {
       });
       await service.remove(removal(created.worktree.path, { deleteBranch: true }));
 
-      expect(registeredPaths(repo)).toEqual([realRepo]);
+      expect(registeredPaths(repo)).toEqual([slashPathOf(realRepo)]);
       expect(branches(repo)).toEqual(['main']);
     });
 
@@ -1200,6 +1217,84 @@ describe('WorktreeService', () => {
       expect(branches(repo)).toContain('locked-branch');
     });
 
+    it.skipIf(isWindows)('finishes a removal when the worktree folder itself is briefly undeletable', async () => {
+      const created = await create({ name: 'held-folder', branch: 'held-folder-branch' });
+      const wt = created.worktree.path;
+      writeFileSync(join(wt, 'notes.md'), 'uncommitted\n');
+      const parent = kimiDir();
+      chmodSync(parent, 0o555);
+      onTestFinished(() => {
+        if (existsSync(parent)) chmodSync(parent, 0o755);
+      });
+
+      const pending = service.remove({ ...removal(wt, { deleteBranch: true, discard: 'all' }), force: true });
+      await expect.poll(() => existsSync(join(wt, '.git'))).toBe(false);
+      chmodSync(parent, 0o755);
+      await pending;
+
+      expect(existsSync(wt)).toBe(false);
+      expect(registeredPaths(repo)).toEqual([slashPathOf(realRepo)]);
+      expect(branches(repo)).toEqual(['main']);
+    });
+
+    it.runIf(isWindows)('removes a worktree that another process briefly uses as its working directory', async () => {
+      const created = await create({ name: 'in-use', branch: 'in-use-branch' });
+      const wt = created.worktree.path;
+      writeFileSync(join(wt, 'notes.md'), 'uncommitted\n');
+      const holder = spawn(
+        process.execPath,
+        [
+          '-e',
+          "const fs = require('node:fs'); const gone = setInterval(() => { if (!fs.existsSync('.git')) { clearInterval(gone); setTimeout(() => process.exit(0), 1000); } }, 10); setTimeout(() => process.exit(1), 30000);",
+        ],
+        { cwd: wt, stdio: 'ignore' },
+      );
+      const exited = new Promise<void>((resolve) => holder.once('exit', () => resolve()));
+      onTestFinished(() => exited);
+      await new Promise((resolve, reject) => {
+        holder.once('spawn', resolve);
+        holder.once('error', reject);
+      });
+
+      await service.remove({ ...removal(wt, { deleteBranch: true, discard: 'all' }), force: true });
+
+      expect(existsSync(wt)).toBe(false);
+      expect(registeredPaths(repo)).toEqual([slashPathOf(realRepo)]);
+      expect(branches(repo)).toEqual(['main']);
+    });
+
+    it('leaves a worktree folder alone when git refuses before deleting anything', async () => {
+      const nested = join(repo, 'nested-worktree');
+      git(repo, 'worktree', 'add', '-q', '--detach', nested, 'HEAD');
+      git(repo, 'worktree', 'lock', nested);
+      rmSync(join(nested, '.git'));
+      writeFileSync(join(nested, 'draft.txt'), 'draft\n');
+      const unregistered = join(root, 'unregistered-git');
+      git(repo, 'worktree', 'add', '-q', '--detach', unregistered, 'HEAD');
+      rmSync(join(unregistered, '.git'));
+      writeFileSync(join(unregistered, 'draft.txt'), 'draft\n');
+
+      const locked = await failure(service.remove(removal(nested, { discard: 'all' })));
+      const prunable = await failure(service.remove({ ...removal(unregistered, { discard: 'all' }), force: true }));
+
+      expect([locked.code, prunable.code]).toEqual(['worktree.git_failed', 'worktree.git_failed']);
+      expect(readFileSync(join(nested, 'draft.txt'), 'utf8')).toBe('draft\n');
+      expect(readFileSync(join(unregistered, 'draft.txt'), 'utf8')).toBe('draft\n');
+    });
+
+    it('keeps the files of a managed worktree whose .git file was gone before removal', async () => {
+      const created = await create({ name: 'lost-git-file' });
+      const wt = created.worktree.path;
+      rmSync(join(wt, '.git'));
+      writeFileSync(join(wt, 'notes.md'), 'uncommitted\n');
+
+      const error = await failure(service.remove(removal(wt)));
+
+      expect(error.code).toBe('worktree.git_failed');
+      expect(readFileSync(join(wt, 'notes.md'), 'utf8')).toBe('uncommitted\n');
+      expect(readFileSync(join(wt, 'README.md'), 'utf8')).toBe('hello\n');
+    });
+
     it('inspects and removes external linked worktrees of the repository', async () => {
       const userWorktree = join(root, 'user-worktree');
       git(repo, 'worktree', 'add', '-q', '-b', 'user-branch', userWorktree, 'HEAD');
@@ -1212,7 +1307,7 @@ describe('WorktreeService', () => {
         deleteBranch: true,
       });
       expect(check).toMatchObject({
-        path: realUserWorktree,
+        path: slashPathOf(realUserWorktree),
         missing: false,
         branch: 'user-branch',
         uncommittedFiles: 1,
@@ -1257,7 +1352,7 @@ describe('WorktreeService', () => {
 
       await service.remove(removal(wt, { deleteBranch: true }));
       expect(existsSync(wt)).toBe(false);
-      expect(registeredPaths(repo)).toEqual([realRepo]);
+      expect(registeredPaths(repo)).toEqual([slashPathOf(realRepo)]);
     });
 
     it.skipIf(isWindows)('ignores a managed worktree path replaced by a symlink to a sibling worktree', async () => {
@@ -1310,7 +1405,7 @@ describe('WorktreeService', () => {
 
         await service.remove({ ...removal(wt), force: true });
         expect(existsSync(wt)).toBe(false);
-        expect(registeredPaths(repo)).toEqual([realRepo]);
+        expect(registeredPaths(repo)).toEqual([slashPathOf(realRepo)]);
       } finally {
         rmSync(subSource, { recursive: true, force: true });
       }
@@ -1339,7 +1434,7 @@ describe('WorktreeService', () => {
       expect(checkMissing.missing).toBe(true);
 
       await service.remove({ ...removal(wt), force: true });
-      expect(registeredPaths(repo)).toEqual([realRepo]);
+      expect(registeredPaths(repo)).toEqual([slashPathOf(realRepo)]);
     });
   });
 

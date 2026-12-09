@@ -5,6 +5,18 @@
       "rule": "no-flake-masking",
       "pattern": ".skip(",
       "reason": "scenario() reports a surface that a scenario declares as not applicable (except / onlyOn, each with a mandatory reason) as skipped with that reason. Scenarios, self-tests and drivers still cannot skip."
+    },
+    {
+      "file": "tests/e2e/surfaces/system-browser.ts",
+      "rule": "backdoor",
+      "pattern": "fetch(",
+      "reason": "loadSignInPage() does what the user's browser does with the sign-in page the product opened: it loads the verification page of the testkit Kimi services, which stands for the user approving the sign-in. The drivers pass it only the verification URL of a sign-in that the fake services issued. It is needed because nothing else loads that page: the TUI and ACP open it through a stand-in on PATH that only records it (open, xdg-open, or on Windows a powershell.exe that records what Start-Process would open), and Desktop through a shell.openExternal that only records it. It never reaches the product's HTTP or WebSocket API."
+    },
+    {
+      "file": "tests/e2e/surfaces/terminal-lag.ts",
+      "rule": "no-flake-masking",
+      "pattern": "setTimeout(",
+      "reason": "lagged() postpones what the TUI driver reads from the terminal, its output and its exit alike, by the terminalLagMs a scenario gives, the way a terminal on a loaded machine shows the CLI late. Nothing waits on the timer and the product gets every key at once: the delay only makes a driver wait that leans on timing instead of on what the screen shows fail, so it uncovers flakiness instead of hiding it. Only scenarios limited to the TUI can set the option."
     }
   ],
   "testSwitches": [

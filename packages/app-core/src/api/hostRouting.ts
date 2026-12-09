@@ -51,6 +51,8 @@ const ROUTES = {
   sessionWorktreeAction: 'session',
   archiveSessions: 'custom',
   restoreSessions: 'custom',
+  listImportableSessions: 'local',
+  importSessions: 'local',
   getAgentTurns: 'session',
   exportSession: 'session',
   submitPrompt: 'session',

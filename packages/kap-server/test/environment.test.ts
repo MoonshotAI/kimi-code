@@ -1,3 +1,4 @@
+import { existsSync, mkdtempSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -8,7 +9,7 @@ import {
   ISessionIndex,
   IProjectInstanceManager,
 } from '@moonshot-ai/agent-core-v2';
-import { fakeMcpServer } from '@moonshot-ai/testkit/fixtures';
+import { fakeMcpServer, removeDirectory, slashPathOf, until } from '@moonshot-ai/testkit/fixtures';
 import { say } from '@moonshot-ai/testkit/model';
 import { kapFixtures, type KapFixtures } from '@moonshot-ai/testkit/vitest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, test as base, vi } from 'vitest';
@@ -19,6 +20,7 @@ import { authHeaders } from './helpers/auth';
 import { PRODUCT_DEFAULT_READ_MODEL } from './helpers/readModel';
 
 const require = createRequire(import.meta.url);
+const environmentCwd = process.platform === 'win32' ? tmpdir() : '/tmp';
 
 interface Envelope<T> {
   code: number;
@@ -73,7 +75,7 @@ function configToml(): string {
     `command = ${JSON.stringify(node)}`,
     `args = ${JSON.stringify([tsx, fixture])}`,
     'env = { EXEC_SERVER_VERSION = "9.9.9-test" }',
-    'defaultCwd = "/tmp"',
+    `defaultCwd = ${JSON.stringify(environmentCwd)}`,
     '',
   ].join('\n');
 }
@@ -108,7 +110,7 @@ describe('server-v2 /api/v1 environment routes', () => {
         server = undefined;
       }
       if (home !== undefined) {
-        await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+        await removeDirectory(home);
         home = undefined;
       }
     });
@@ -165,27 +167,27 @@ describe('server-v2 /api/v1 environment routes', () => {
       });
       expect(created.body.code).toBe(0);
       expect(created.body.data).toMatchObject({
-        workspace_root: home,
+        workspace_root: slashPathOf(home!),
         environment_id: 'loop',
-        environment_cwd: '/tmp',
+        environment_cwd: environmentCwd,
       });
       const id = created.body.data.id;
 
       const binding = await call<EnvironmentBindingWire>('GET', `/api/v1/sessions/${id}/environment`);
       expect(binding.body.code).toBe(0);
-      expect(binding.body.data).toMatchObject({ environment_id: 'loop', environment_cwd: '/tmp', cwd: '/tmp' });
+      expect(binding.body.data).toMatchObject({ environment_id: 'loop', environment_cwd: environmentCwd, cwd: environmentCwd });
 
       const withCwd = await call<SessionWire>('POST', '/api/v1/sessions', {
         metadata: { cwd: home as string },
         environment_id: 'loop',
-        environment_cwd: '/tmp',
+        environment_cwd: environmentCwd,
       });
       expect(withCwd.body.code).toBe(0);
       const withCwdBinding = await call<EnvironmentBindingWire>(
         'GET',
         `/api/v1/sessions/${withCwd.body.data.id}/environment`,
       );
-      expect(withCwdBinding.body.data).toMatchObject({ environment_id: 'loop', cwd: '/tmp' });
+      expect(withCwdBinding.body.data).toMatchObject({ environment_id: 'loop', cwd: environmentCwd });
     }, 90_000);
 
     it('rejects session creation with an undeclared environment or a lone environment_cwd', async () => {
@@ -206,6 +208,27 @@ describe('server-v2 /api/v1 environment routes', () => {
   });
 });
 
+const gateDir = mkdtempSync(join(tmpdir(), 'kimi-environment-gate-'));
+const environmentLaunched = join(gateDir, 'launched');
+const environmentReleased = join(gateDir, 'released');
+const holdEnvironmentUntilReleased = `data:text/javascript,${encodeURIComponent(`
+  import { existsSync, watch, writeFileSync } from 'node:fs';
+  writeFileSync(${JSON.stringify(environmentLaunched)}, '');
+  await new Promise((resolve) => {
+    const watcher = watch(${JSON.stringify(gateDir)}, check);
+    function check() {
+      if (!existsSync(${JSON.stringify(environmentReleased)})) return;
+      watcher.close();
+      resolve();
+    }
+    check();
+  });
+`)}`;
+
+afterAll(async () => {
+  await rm(gateDir, { recursive: true, force: true });
+});
+
 const kapTest = base.extend<KapFixtures<RunningServer>>(kapFixtures({
   startServer,
   env: PRODUCT_DEFAULT_READ_MODEL,
@@ -213,8 +236,8 @@ const kapTest = base.extend<KapFixtures<RunningServer>>(kapFixtures({
     extra: {
       environments: {
         slow: {
-          command: '/bin/sh',
-          args: ['-c', 'sleep 1; exec "$@"', 'sh', process.execPath, resolveTsxCli(), resolveExecServerFixture()],
+          command: process.execPath,
+          args: ['--import', holdEnvironmentUntilReleased, resolveTsxCli(), resolveExecServerFixture()],
           env: { EXEC_SERVER_VERSION: '9.9.9-test' },
         },
       },
@@ -227,11 +250,14 @@ kapTest('offers the MCP tools of the project in the first request of a session w
     mcpServers: { slow: fakeMcpServer('slow', { tools: [{ name: 'echo', description: 'Echoes input text', inputSchema: { properties: { text: { type: 'string' } }, required: ['text'] }, reply: { text: { argument: 'text' } } }], startDelayMs: 300 }) },
   }));
   model.script(say('done'));
-  const session = await kap.rest.post<SessionWire>('/api/v1/sessions', {
+  const creating = kap.rest.post<SessionWire>('/api/v1/sessions', {
     cwd: kap.home.workspace,
     environment_id: 'slow',
     environment_cwd: kap.home.workspace,
   });
+  await until('the slow environment to launch', () => existsSync(environmentLaunched));
+  await writeFile(environmentReleased, '');
+  const session = await creating;
   await kap.prompt(session.id, 'hi');
   await kap.waitIdle(session.id);
 

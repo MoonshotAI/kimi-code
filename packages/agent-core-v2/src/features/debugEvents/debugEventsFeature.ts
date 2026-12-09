@@ -12,7 +12,7 @@ export class DebugEventsFeature extends Feature {
   constructor() {
     super();
     this.contributeService(LifecycleScope.App, IDebugEventsService, DebugEventsService, {
-      activation: ScopeActivation.OnDemand,
+      activation: ScopeActivation.OnScopeCreated,
     });
   }
 }

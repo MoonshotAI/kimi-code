@@ -600,6 +600,7 @@ describe('remote chat isolation', () => {
     clientApiMock.getConfig = vi.fn(async () => ({ providers: {}, defaultModel: 'openai/gpt-4o' }));
     clientApiMock.setConfig = vi.fn(async (patch) => patch);
     await client.selectModel('managed:kimi-code/kimi-k2');
+    await client.saveModelSelection('managed:kimi-code/kimi-k2');
     expect(clientApiMock.setConfig).not.toHaveBeenCalled();
     expect(models.defaultModel).toBe('openai/gpt-4o');
     workspaces.workspaces = [];
@@ -607,7 +608,50 @@ describe('remote chat isolation', () => {
     models.setDefaultModel(null);
     await nextTick();
     await client.selectModel('openai/gpt-4o');
-    expect(clientApiMock.setConfig).toHaveBeenCalledWith({ defaultModel: 'openai/gpt-4o' });
+    await client.saveModelSelection('openai/gpt-4o');
+    expect(clientApiMock.setConfig).toHaveBeenCalledWith(expect.objectContaining({ defaultModel: 'openai/gpt-4o' }));
+  });
+});
+
+describe('model picker default persistence', () => {
+  const efforts = { maxContextSize: 128_000, capabilities: ['thinking'], supportEfforts: ['low', 'high', 'max'], defaultEffort: 'high' };
+  const SUBSCRIPTION_MODEL = { id: 'managed:kimi-code/effort-model', model: 'effort-model', provider: 'managed:kimi-code', ...efforts } as never;
+  const OTHER_MODEL = { id: 'openai/effort-model', model: 'effort-model', provider: 'openai', ...efforts } as never;
+
+  async function localFacade() {
+    const facade = await freshFacade();
+    stubEventConnection();
+    const { configStore } = await import('../src/stores/config');
+    facade.models.setModels([SUBSCRIPTION_MODEL, OTHER_MODEL]);
+    clientApiMock.setConfig = vi.fn(async (patch) => patch);
+    return { ...facade, config: configStore() };
+  }
+
+  it.each([
+    ['the model default for an effort above the default of a Kimi subscription model', SUBSCRIPTION_MODEL, 'max', { enabled: true, effort: 'high' }],
+    ['the model default when the default effort of a Kimi subscription model is picked', SUBSCRIPTION_MODEL, 'high', { enabled: true, effort: 'high' }],
+    ['an effort below the default of a Kimi subscription model as picked', SUBSCRIPTION_MODEL, 'low', { enabled: true, effort: 'low' }],
+    ['thinking off for a Kimi subscription model as picked', SUBSCRIPTION_MODEL, 'off', { enabled: false }],
+    ['an effort above the default of another provider model as picked', OTHER_MODEL, 'max', { enabled: true, effort: 'max' }],
+  ])('saves %s together with the model', async (_label, model, level, thinking) => {
+    const { client } = await localFacade();
+    const { id } = model as { id: string };
+    await client.setThinking(level);
+    await client.saveModelSelection(id);
+    expect(clientApiMock.setConfig).toHaveBeenCalledWith({ defaultModel: id, thinking });
+  });
+
+  it('skips the write when the config already holds the picked model and effort', async () => {
+    const { client, config } = await localFacade();
+    clientApiMock.getConfig = vi.fn(async () => ({
+      providers: {},
+      defaultModel: 'openai/effort-model',
+      thinking: { enabled: true, effort: 'low' },
+    }));
+    await config.loadConfig();
+    await client.setThinking('low');
+    await client.saveModelSelection('openai/effort-model');
+    expect(clientApiMock.setConfig).not.toHaveBeenCalled();
   });
 });
 
@@ -1066,6 +1110,23 @@ describe('send-failure → verdict channel (§2.2)', () => {
       severity: 'error',
       title: 'warnings.daemonApiTitle',
     });
+  });
+
+  it('skill activation claims the session before it looks up a referenced session', async () => {
+    const f = await freshFacade();
+    await seedIdleSession(f);
+    const { promptStore } = await import('../src/stores/prompt');
+    const lookup = Promise.withResolvers<AppSession>();
+    clientApiMock.getSession = vi.fn(() => lookup.promise);
+    clientApiMock.activateSkill = vi.fn(async () => ({}));
+
+    const activating = f.client.activateSkill('agent-browser', 'compare [Other](kimi-code://sessions/s_other)');
+    await vi.waitFor(() => expect(clientApiMock.getSession).toHaveBeenCalled());
+    expect(promptStore().inFlightBySession.s1).toBe(true);
+
+    lookup.resolve(session('s_other'));
+    await expect(activating).resolves.toBe(true);
+    expect(promptStore().inFlightBySession.s1).toBeFalsy();
   });
 
   it('skill activation 40113 toasts the default-model guidance like a plain send', async () => {

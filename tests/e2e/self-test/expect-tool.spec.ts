@@ -7,6 +7,8 @@ const PRINT_TWO_LINES_THEN_WAIT = `printf 'st%s\\n' art; ${PRINT_READY}; sleep 3
 
 const PRINT_ROWS = 'for ((i = 1; i <= 60; i++)); do echo row$i; done';
 const LONG_ANSWER = Array.from({ length: 40 }, (_, index) => `Paragraph number ${index + 1}.`).join('\n\n');
+const TERMINAL_LAG_MS = 45;
+const LAG_ONLY_ON_TUI = 'Only the terminal UI driver can see the output of the product late; the case before it reads the same transcript on every surface.';
 
 const GATED_BUILD = "printf 'rea%s\\n' dy; while [ ! -f gate.txt ]; do sleep 0.1; done; printf 'don%s\\n' e";
 const LONG_BUILD = "printf 'rea%s\\n' dy; sleep 300";
@@ -109,6 +111,14 @@ selfTest('expectTool', {
         await product.expectReply('Paragraph number 40.');
       },
     },
+    'finds a command and the last line it printed after a long answer pushed them off the screen, while the terminal shows the output late': selfTestCase({ terminalLagMs: TERMINAL_LAG_MS, onlyOn: ['tui'], reason: LAG_ONLY_ON_TUI }, async ({ product, model }) => {
+      model.script(bash(PRINT_ROWS), say(LONG_ANSWER));
+      await product.send('Print sixty rows, then answer at length.');
+      await product.approve();
+      await product.waitIdle();
+      await product.expectTool({ name: 'Bash', target: PRINT_ROWS, status: 'done', output: 'row60' });
+      await product.expectReply('Paragraph number 40.');
+    }),
     'finds a read that a long reply pushed off the screen while a background agent still runs': selfTestCase({ workspace: { 'a.txt': 'hello\n' }, except: { acp: NO_AGENT_OPENED_TURN_ON_ACP } }, async ({ product, model }) => {
       model.script(agent({ ...COUNT, run_in_background: true }), read('a.txt'), say(LONG_ANSWER), say('The count is done: 42 files.'));
       model.scriptFor(COUNT.prompt, held('counting', say('Counted 42 files.')));

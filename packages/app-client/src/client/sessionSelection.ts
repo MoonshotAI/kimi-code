@@ -181,13 +181,22 @@ export function createSessionSelection(deps: SessionSelectionDeps) {
     await selectSession(sessionId, { source });
   }
 
+  function beginNavigation(): number {
+    return ++navigationAttempt;
+  }
+
+  function isCurrentNavigation(navigation: number): boolean {
+    return navigation === navigationAttempt;
+  }
+
   return {
-    invalidateNavigation: () => { navigationAttempt++; },
     refreshSessionSidecars,
     fetchSessionIntoList,
     backfillPinnedSession,
     selectSession,
     openSessionLink,
+    beginNavigation,
+    isCurrentNavigation,
   };
 }
 

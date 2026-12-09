@@ -6,6 +6,8 @@ export const VISIBILITY_CLIENT_KINDS = ['desktop', 'cli', 'vscode', 'acp'] as co
 
 export type VisibilityClientKind = (typeof VISIBILITY_CLIENT_KINDS)[number];
 
+export const IMPORTABLE_CLIENT_KINDS = ['cli'] as const satisfies readonly ClientKind[];
+
 export function initialVisibility(
   clientKind: ClientKind | undefined,
 ): readonly VisibilityClientKind[] | undefined {

@@ -107,6 +107,7 @@ function makeHost() {
 describe('WorktreeCreationController', () => {
   beforeEach(() => {
     vi.stubEnv('HOME', '/home/me');
+    vi.stubEnv('USERPROFILE', '/home/me');
   });
 
   it('creates and enters the worktree', async () => {
@@ -139,7 +140,7 @@ describe('WorktreeCreationController', () => {
         '',
         '✓ Entered worktree fix-login',
         '  Uncommitted changes in /repo stay there.',
-        "  packages/foo doesn't exist at this commit, so the session starts at the worktree root.",
+        `  ${join('packages', 'foo')} doesn't exist at this commit, so the session starts at the worktree root.`,
       ].join('\n'),
     );
     expect(controller.busy).toBe(false);

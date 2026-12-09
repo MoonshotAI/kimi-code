@@ -12,10 +12,12 @@ beforeEach(() => {
 
 import {
   legacyUiPreferenceValues,
+  loadCliSessionImportNoticeDismissed,
   loadOnboarded,
   loadPinnedSessions,
   loadSidebarViewMode,
   loadWorkspaceRecencyFloor,
+  saveCliSessionImportNoticeDismissed,
   saveOnboarded,
   savePinnedSessions,
   saveSidebarViewMode,
@@ -214,6 +216,17 @@ describe('UI preference sync', () => {
     expect(memStorage.get(STORAGE_KEYS.pinnedSessions)).toBe('["a","b"]');
     expect(memStorage.get(STORAGE_KEYS.onboarded)).toBe('1');
     expect(memStorage.has(STORAGE_KEYS.sidebarViewMode)).toBe(false);
+  });
+
+  it('persists the CLI session import notice dismissal locally and from server snapshots', () => {
+    expect(loadCliSessionImportNoticeDismissed()).toBe(false);
+
+    saveCliSessionImportNoticeDismissed(true);
+    expect(loadCliSessionImportNoticeDismissed()).toBe(true);
+    expect(memStorage.get(STORAGE_KEYS.cliSessionImportNoticeDismissed)).toBe('1');
+
+    serverMode({ [UI_PREFERENCE_KEYS.cliSessionImportNoticeDismissed]: true });
+    expect(loadCliSessionImportNoticeDismissed()).toBe(true);
   });
 });
 

@@ -468,7 +468,7 @@ max_chars = 100000
 
 ## `database`
 
-`database` 控制会话索引背后的嵌入式存储引擎。会话索引默认开启，使用基于 Node.js 内置 `node:sqlite` 的单一 SQLite 后端（存储于 `cache/session-index-v1.sqlite`），旧版 minidb 存储已移除。索引不可用时，Kimi Code 会自动回退为直接读取会话文件。
+`database` 控制会话索引背后的嵌入式存储引擎。会话索引默认开启，使用基于 Node.js 内置 `node:sqlite` 的单一 SQLite 后端（存储于 `database/session-index-v4.sqlite`）。索引不可用时，Kimi Code 会自动回退为直接读取会话文件。
 
 | 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |

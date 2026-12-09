@@ -1,6 +1,6 @@
 {
   "name": "kimi-code-app",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "private": true,
   "description": "Kimi Code Desktop — Everything you love about Kimi Code, now on desktop",
   "author": "Moonshot AI",
@@ -24,8 +24,6 @@
     "typecheck:renderer": "vue-tsc --noEmit -p tsconfig.renderer.json",
     "verify:document-preview": "node scripts/verify-document-preview.mjs",
     "test": "vitest run",
-    "e2e": "node e2e/run.mjs",
-    "e2e:headless": "node e2e/run.mjs",
     "postinstall": "node scripts/rebuild-native.mjs",
     "dist": "npm run build:renderer && npm run dist:prebuilt-renderer --",
     "dist:prebuilt-renderer": "npm run build:native:screenshot && npm run build:native:clamshell && tsdown && electron-builder --config electron-builder.config.cjs"
@@ -58,7 +56,6 @@
     "@moonshot-ai/kimi-code-sdk": "workspace:^",
     "@moonshot-ai/testkit": "workspace:^",
     "@moonshot-ai/vite-preset": "workspace:*",
-    "@playwright/test": "1.63.0",
     "@rive-app/canvas": "2.38.5",
     "@types/qrcode": "^1.5.6",
     "@types/semver": "^7.7.0",

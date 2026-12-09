@@ -1,12 +1,38 @@
+import { spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, open, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, sep } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+import { TestkitError } from '#/errors';
 
 export const PRODUCT_RECORD_MAX_BYTES = 16 * 1024 * 1024;
 
 export const UNUSUAL_PATH_PART = ' 测';
 
+export function shortPathOf(longPath: string): string {
+  if (process.platform !== 'win32') throw new TestkitError(`8.3 short names exist only on Windows, so ${longPath} has none here`);
+  const result = spawnSync('cmd.exe', ['/d', '/u', '/v:off', '/s', '/c', '"for %I in ("%TESTKIT_LONG_PATH%") do @echo %~sI"'], {
+    env: { ...process.env, TESTKIT_LONG_PATH: longPath },
+    windowsVerbatimArguments: true,
+  });
+  const stderr = result.stderr.toString('utf16le').trim();
+  if (result.status !== 0 || stderr !== '') {
+    throw new TestkitError(`cmd.exe could not give the 8.3 short name of ${longPath} (exit ${result.status}): ${stderr}`, { cause: result.error });
+  }
+  const shortPath = result.stdout.toString('utf16le').trim();
+  if (shortPath === longPath) {
+    throw new TestkitError(`${longPath} has no 8.3 short name: every part already fits 8.3, or the volume does not create short names`);
+  }
+  return shortPath;
+}
+
 const SESSION_FOLDERS_LEFT_OUT = new Set(['file-history', 'presence']);
+
+const REMOVE_RETRY_BUDGET_MS = 5_000;
+const REMOVE_RETRY_DELAY_MS = 100;
+const REMOVE_ATTEMPTS = REMOVE_RETRY_BUDGET_MS / REMOVE_RETRY_DELAY_MS + 1;
+const HELD_FILE_CODES = new Set(['EBUSY', 'EPERM', 'ENOTEMPTY', 'EMFILE', 'ENFILE']);
 
 export interface TestHome {
   readonly root: string;
@@ -90,5 +116,20 @@ export function osHomeEnv(home: string) {
 }
 
 export async function removeDirectory(path: string): Promise<void> {
-  await rm(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  const deadline = Date.now() + REMOVE_RETRY_BUDGET_MS;
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await rm(path, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      if (!HELD_FILE_CODES.has((error as NodeJS.ErrnoException).code ?? '')) throw error;
+      if (attempt === REMOVE_ATTEMPTS || Date.now() >= deadline) {
+        throw new TestkitError(
+          `Could not remove ${path} within ${REMOVE_RETRY_BUDGET_MS / 1000} s, because something still holds or protects a file in it: ${(error as Error).message}`,
+          { cause: error },
+        );
+      }
+      await sleep(REMOVE_RETRY_DELAY_MS);
+    }
+  }
 }

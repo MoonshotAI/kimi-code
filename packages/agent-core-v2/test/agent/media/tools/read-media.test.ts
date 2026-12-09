@@ -8,7 +8,6 @@ import { Jimp } from 'jimp';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { Emitter, Event } from '#/_base/event';
-import { OrderedHookSlot } from '#/hooks';
 import type { IEventDispatcher } from '#/state/eventDispatcher';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import type { IHostEnvironment } from '#/os/interface/hostEnvironment';
@@ -542,7 +541,7 @@ describe('ReadMediaFileTool', () => {
     );
 
     const stored = await store.get(mediaUrl(outputParts(result)[1]));
-    expect(Buffer.from(stored!.bytes)).toEqual(data);
+    expect(Buffer.from(stored!.bytes).equals(data)).toBe(true);
     expect(noteText(result)).toMatch(/native resolution/);
   });
 
@@ -556,7 +555,7 @@ describe('ReadMediaFileTool', () => {
     );
 
     const stored = await store.get(mediaUrl(outputParts(result)[1]));
-    expect(Buffer.from(stored!.bytes)).toEqual(data);
+    expect(Buffer.from(stored!.bytes).equals(data)).toBe(true);
   });
 
   it('returns the per-image full_resolution limit error before loading an over-budget image', async () => {
@@ -951,8 +950,13 @@ describe('AgentMediaToolsRegistrar', () => {
   ) {
     const registry = new AgentToolRegistryService();
     const eventBus = new EventBusService();
-    const onDidRestore = new OrderedHookSlot();
-    const dispatcher = { hooks: { onDidRestore } } as unknown as IEventDispatcher;
+    let runAfterRestore = (): void | Promise<void> => {};
+    const dispatcher = {
+      afterRestore: (_id: string, task: () => void | Promise<void>) => {
+        runAfterRestore = task;
+        return { dispose: () => {} };
+      },
+    } as unknown as IEventDispatcher;
     const agentContext = stubAgentContext('main', 1);
     eventBus.activateAgent(agentContext);
     const state: ProfileState = {
@@ -1007,7 +1011,7 @@ describe('AgentMediaToolsRegistrar', () => {
       environmentAvailable = available;
       environmentChanges.fire();
     };
-    return { registry, registrar, state, onDidRestore, bindModel, setEnvironmentAvailable };
+    return { registry, registrar, state, runAfterRestore: () => runAfterRestore(), bindModel, setEnvironmentAvailable };
   }
 
   it('registers before model binding and keeps the same tool across model updates', () => {
@@ -1022,13 +1026,13 @@ describe('AgentMediaToolsRegistrar', () => {
   });
 
   it('keeps ReadMediaFile registered after a silent profile restore', async () => {
-    const { registry, state, onDidRestore } = createRegistrarHarness();
+    const { registry, state, runAfterRestore } = createRegistrarHarness();
     state.alias = 'vision-model';
     state.capabilities = capabilities({ image_in: true, video_in: false });
     const first = registry.resolve('ReadMediaFile');
     expect(first).toBeInstanceOf(ReadMediaFileTool);
 
-    await onDidRestore.run({});
+    await runAfterRestore();
 
     expect(registry.resolve('ReadMediaFile')).toBe(first);
   });

@@ -14,7 +14,7 @@ export class WorktreeFeature extends Feature {
   constructor() {
     super();
     this.contributeService(LifecycleScope.App, IWorktreeService, WorktreeService, {
-      activation: ScopeActivation.OnDemand,
+      activation: ScopeActivation.OnScopeCreated,
     });
     this.contributeAgentService(IAgentWorkdirMoveService, AgentWorkdirMoveService);
   }

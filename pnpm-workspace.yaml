@@ -33,4 +33,6 @@ overrides:
 
 patchedDependencies:
   '@open-file-viewer/core@1.0.0': patches/@open-file-viewer__core@1.0.0.patch
+  chokidar@4.0.3: patches/chokidar@4.0.3.patch
   markstream-vue@2.0.19: patches/markstream-vue@2.0.19.patch
+  playwright-core@1.63.0: patches/playwright-core@1.63.0.patch
