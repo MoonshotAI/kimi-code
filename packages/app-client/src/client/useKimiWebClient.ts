@@ -1410,13 +1410,19 @@ function observeAutoResumeTurn(entry: ConversationEntry, turn: ConversationTurn)
   }
 }
 
-function observeMainTurnForAutoResume(entry: ConversationEntry, turn: ConversationTurn): void {
+function observeMainTurnForAutoResume(
+  entry: ConversationEntry,
+  turn: ConversationTurn,
+  options?: { waitForOpener?: boolean },
+): void {
   if (autoResumeSubmitStates.has(entry.sessionId)) {
     observeAutoResumeTurn(entry, turn);
   } else if (hasQuotaAutoResumeMetadata(turn)) {
     if (!isBlockedAutoResumeTurn(turn)) {
       quotaAutoResumeController.markTurnStarted(entry.sessionId, openerPromptId(turn));
     }
+  } else if (options?.waitForOpener === true && turn.kind === 'agent' && turnOpenerItem(turn) === undefined) {
+    return;
   } else {
     quotaAutoResumeController.cancelOtherTurns(entry.sessionId, turn.turn_id, turn.ordinal);
   }
@@ -1469,7 +1475,7 @@ function isCancelledAutoResumeTurn(turn: ConversationTurnHeader): boolean {
 }
 
 function cancelQuotaAutoResumeForTurnActivity(sessionId: string, turn: ConversationTurn): void {
-  if (!autoResumeSubmitStates.has(sessionId)) {
+  if (!autoResumeSubmitStates.has(sessionId) && !(hasQuotaAutoResumeMetadata(turn) && isBlockedAutoResumeTurn(turn))) {
     quotaAutoResumeController.cancelOtherTurns(sessionId, turn.turn_id, turn.ordinal);
   }
 }
@@ -1755,8 +1761,10 @@ const mainConversations = createConversationPool({
       if (item.type === 'user_message') {
         pruneEchoedPrompts(entry.sessionId);
         if (item.placement === 'opener') {
-          const tail = entry.view.turns.at(-1);
-          if (tail !== undefined) observeAutoResumeTurn(entry, tail);
+          const turn =
+            entry.view.turns.findLast((candidate) => candidate.items.some((entryItem) => entryItem.item_id === item.item_id)) ??
+            entry.view.turns.at(-1);
+          if (turn !== undefined) observeMainTurnForAutoResume(entry, turn);
         }
       }
       if (item.type === 'system' && item.kind === 'compaction') settleMainCompaction(entry, false);
@@ -2934,8 +2942,8 @@ function onMainTurnsRemoved(entry: ConversationEntry, turnIds: readonly string[]
 
 function onMainTurnStarted(entry: ConversationEntry, turn: ConversationTurn): void {
   pinQuotaResumeIdentityAtTurnStart(entry.sessionId, turn.turn_id);
-  observeMainTurnForAutoResume(entry, turn);
   quotaAutoResumeController.observeTurnRunning(entry.sessionId, turn.turn_id);
+  observeMainTurnForAutoResume(entry, turn, { waitForOpener: true });
   promptPredictionController.handleTurnStarted(entry.sessionId);
   turnPhasesOf(entry).set(turn.turn_id, 'running');
   scheduleSessionRowRefresh(entry.sessionId);
@@ -2965,6 +2973,9 @@ function settleMainTurnEnd(entry: ConversationEntry, turn: ConversationTurn): vo
     turn.end_reason !== 'user_cancelled' &&
     turn.end_reason !== 'aborted'
   ) {
+    if (turnOpenerItem(turn) === undefined) {
+      observeMainTurnForAutoResume(entry, turn);
+    }
     const pinKey = quotaResumePinKey(sessionId, turn.turn_id);
     const authInvalidated = invalidatedQuotaResumePinKeys.delete(pinKey);
     const provableIdentity = !authInvalidated && quotaResumeIdentityPins.has(pinKey);

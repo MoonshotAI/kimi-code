@@ -10698,4 +10698,190 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
     tabC.clearAll();
     vi.clearAllTimers();
   });
+
+  it('does not let interleaved cancelOtherTurns overwrite another window explicit cancel or admit the stopped turn', async () => {
+    const resetAt = new Date(BASE_MS + 60_000).toISOString();
+    const submitA = vi.fn(async () => true);
+    const submitB = vi.fn(async () => true);
+    const tabA = createQuotaAutoResume({
+      enabled: () => true,
+      isManagedKimiSession: () => true,
+      getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      checkSessionReady: async () => true,
+      submitResume: submitA,
+      random: () => 0,
+    });
+    const tabB = createQuotaAutoResume({
+      enabled: () => true,
+      isManagedKimiSession: () => true,
+      getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      checkSessionReady: async () => true,
+      submitResume: submitB,
+      random: () => 0,
+    });
+
+    const originalSetItem = globalThis.localStorage.setItem.bind(globalThis.localStorage);
+    let interleaved = false;
+    const setItemSpy = vi.spyOn(globalThis.localStorage, 'setItem').mockImplementation((key: string, value: string) => {
+      if (!interleaved && key === `${STORAGE_KEYS.quotaAutoResumeCancel}.t.s1`) {
+        interleaved = true;
+        tabB.cancelOtherTurns('s1', 't1', 0);
+        tabB.observeTurnRunning('s1', 't1');
+        tabB.cancelSession('s1');
+      }
+      originalSetItem(key, value);
+    });
+    try {
+      tabA.cancelOtherTurns('s1', 't1', 0);
+    } finally {
+      setItemSpy.mockRestore();
+    }
+    expect(interleaved).toBe(true);
+    expect(globalThis.localStorage.getItem(`${STORAGE_KEYS.quotaAutoResumeCancel}.s.s1`)).not.toBeNull();
+
+    tabA.observeTurnRunning('s1', 't1');
+    expect(tabA.handleTurnFailed('s1', 't1', QUOTA_403)).toBe(false);
+    await flushAsync();
+    expect(storedPending()).toBeNull();
+
+    await vi.advanceTimersByTimeAsync(60_000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    await flushAsync();
+    expect(submitA).not.toHaveBeenCalled();
+    expect(submitB).not.toHaveBeenCalled();
+
+    const nextResetAt = new Date(Date.now() + 60_000).toISOString();
+    const tabNext = createQuotaAutoResume({
+      enabled: () => true,
+      isManagedKimiSession: () => true,
+      getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt: nextResetAt } }),
+      checkSessionReady: async () => true,
+      submitResume: submitA,
+      random: () => 0,
+    });
+    tabNext.cancelOtherTurns('s1', 't2', 1);
+    tabNext.observeTurnRunning('s1', 't2');
+    expect(tabNext.handleTurnFailed('s1', 't2', QUOTA_403)).toBe(true);
+    await flushAsync();
+    expect(storedPending()?.failedTurnId).toBe('t2');
+
+    await vi.advanceTimersByTimeAsync(60_000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    await flushAsync();
+    expect(submitA).toHaveBeenCalledTimes(1);
+
+    tabA.clearAll();
+    tabB.clearAll();
+    tabNext.clearAll();
+    vi.clearAllTimers();
+  });
+
+  it('waits for live opener before classifying another window turn so blocked auto-resume still retries and normal user turns still cancel', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const shared = new Map<string, string>();
+    const winB = await bootClient({
+      enabled: true,
+      managedAuth: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      storage: shared,
+    });
+    const winA = await bootClient({
+      enabled: true,
+      managedAuth: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      storage: shared,
+    });
+
+    const firstPromptId = stablePromptId('kimi-quota-auto-resume:s1:t-live-blocked');
+    let blockedTurnPresent = false;
+    winA.abortPrompt.mockRejectedValue(new DaemonApiError({ code: 40402, msg: 'prompt not found', requestId: 'r40402' }));
+    winA.submitPrompt.mockImplementationOnce(async () => {
+      blockedTurnPresent = true;
+      const blockedHeader: ConversationTurnHeader = {
+        turn_id: 't-blocked-auto-live',
+        ordinal: 1,
+        kind: 'agent',
+        status: 'ended',
+        outcome: 'failed',
+        end_reason: 'blocked',
+        started_at: new Date(Date.now()).toISOString(),
+        ended_at: new Date(Date.now() + 50).toISOString(),
+        steps: [],
+      };
+      winB.emitConversation('s1', { type: 'turn.started', turn: blockedHeader });
+      winB.emitConversation('s1', {
+        type: 'item.ended',
+        turn_id: 't-blocked-auto-live',
+        item: openerItem(firstPromptId, { kimi_quota_auto_resume: { turnId: 't-live-blocked', resetAt } }),
+      });
+      winB.emitConversation('s1', { type: 'turn.ended', turn: blockedHeader });
+      throw new Error('network offline');
+    });
+    const baseGetAgentTurns = winA.getAgentTurns.getMockImplementation()!;
+    winA.getAgentTurns.mockImplementation(async (sid: string) => {
+      const base = await baseGetAgentTurns(sid);
+      if (sid !== 's1' || !blockedTurnPresent) return base;
+      return {
+        turns: [
+          ...base.turns,
+          {
+            turn_id: 't-blocked-auto-live',
+            ordinal: base.turns.length,
+            kind: 'agent',
+            status: 'ended',
+            outcome: 'failed',
+            end_reason: 'blocked',
+            started_at: new Date(BASE_MS + 60 * 60 * 1000 + 15_000).toISOString(),
+            ended_at: new Date(BASE_MS + 60 * 60 * 1000 + 15_050).toISOString(),
+            steps: [],
+            items: [openerItem(firstPromptId, { kimi_quota_auto_resume: { turnId: 't-live-blocked', resetAt } })],
+          },
+        ],
+        has_more: false,
+      };
+    });
+
+    winA.startLiveTurn('s1', 't-live-blocked');
+    winA.failLiveTurn('s1', 't-live-blocked', QUOTA_403);
+    await flushAsync();
+    expect(shared.has(STORAGE_KEYS.quotaAutoResumePending)).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    await flushAsync();
+    expect(winA.submitPrompt).toHaveBeenCalledTimes(1);
+    expect(shared.has(STORAGE_KEYS.quotaAutoResumePending)).toBe(true);
+    expect(shared.has(STORAGE_KEYS.quotaAutoResumeConsumed)).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_RETRY_DELAYS_MS[0]);
+    await flushAsync();
+    expect(winA.submitPrompt).toHaveBeenCalledTimes(2);
+    expect(winA.submitPrompt.mock.calls[1]![1].promptId).not.toBe(firstPromptId);
+    expect(shared.has(STORAGE_KEYS.quotaAutoResumeConsumed)).toBe(true);
+    expect(shared.has(STORAGE_KEYS.quotaAutoResumePending)).toBe(false);
+
+    const nextResetAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    winA.getUsage.mockResolvedValue(quotaOk({ limit5h: { usedRatio: 1, resetAt: nextResetAt } }));
+    winA.startLiveTurn('s1', 't-cancel-on-opener');
+    winA.failLiveTurn('s1', 't-cancel-on-opener', QUOTA_403);
+    await flushAsync();
+    expect(shared.has(STORAGE_KEYS.quotaAutoResumePending)).toBe(true);
+
+    winB.emitConversation('s1', {
+      type: 'turn.started',
+      turn: {
+        turn_id: 't-user-next',
+        ordinal: 3,
+        kind: 'agent',
+        status: 'running',
+        started_at: new Date(Date.now()).toISOString(),
+        steps: [],
+      },
+    });
+    expect(shared.has(STORAGE_KEYS.quotaAutoResumePending)).toBe(true);
+
+    winB.emitConversation('s1', {
+      type: 'item.started',
+      turn_id: 't-user-next',
+      item: openerItem('msg_user_next_0000000000000001'),
+    });
+    expect(shared.has(STORAGE_KEYS.quotaAutoResumePending)).toBe(false);
+  });
 });
