@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
+import { deferred } from '@moonshot-ai/testkit/fixtures';
 
 import { OAuthTokenTransaction } from '../src/oauth-token-transaction';
+import type { OAuthTokenTransactionOptions } from '../src/oauth-token-transaction';
 
 interface TestTokens {
   access_token: string;
@@ -202,13 +204,194 @@ describe('OAuthTokenTransaction', () => {
     await expect(rejected.clearIfCurrent(snapshot)).resolves.toBe(false);
     expect(stored).toEqual(tokens('access-1', 'refresh-1'));
   });
+
+  it.each([
+    { operation: 'insert', initial: undefined, next: tokens('access-1', 'refresh-1') },
+    {
+      operation: 'replace',
+      initial: tokens('access-0', 'refresh-0'),
+      next: tokens('access-1', 'refresh-1'),
+    },
+    { operation: 'remove', initial: tokens('access-0', 'refresh-0'), next: undefined },
+  ])('commits a matching snapshot to $operation tokens', async ({ initial, next }) => {
+    let stored: TestTokens | undefined = initial;
+    const adopt = vi.fn();
+    const onCommit = vi.fn(() => expect(stored).toEqual(next));
+    const afterCommit = vi.fn(async () => expect(onCommit).toHaveBeenCalledTimes(1));
+    const subject = transaction('conditional-commit', () => stored, (value) => (stored = value), {
+      adopt,
+      afterCommit,
+    });
+    const expected = initial === undefined ? undefined : { ...initial };
+
+    await expect(subject.compareAndSet(expected, next, { onCommit })).resolves.toBe(true);
+
+    await expect(subject.read()).resolves.toEqual(next);
+    expect(adopt).toHaveBeenCalledExactlyOnceWith(next);
+    expect(onCommit).toHaveBeenCalledExactlyOnceWith();
+    expect(afterCommit).toHaveBeenCalledExactlyOnceWith(next);
+  });
+
+  it.each([
+    { operation: 'replace', next: tokens('access-2', 'refresh-2') },
+    { operation: 'remove', next: undefined },
+  ])('rejects a stale snapshot when asked to $operation tokens', async ({ next }) => {
+    const stored = tokens('access-0', 'refresh-1');
+    const write = vi.fn();
+    const adopt = vi.fn();
+    const onCommit = vi.fn();
+    const afterCommit = vi.fn();
+    const subject = transaction('stale-snapshot', () => stored, write, { adopt, afterCommit });
+
+    await expect(
+      subject.compareAndSet(tokens('access-0', 'refresh-0'), next, { onCommit }),
+    ).resolves.toBe(false);
+
+    await expect(subject.read()).resolves.toEqual(stored);
+    expect(write).not.toHaveBeenCalled();
+    expect(adopt).toHaveBeenCalledExactlyOnceWith(stored);
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(afterCommit).not.toHaveBeenCalled();
+  });
+
+  it('does not write a matching snapshot after its guard is revoked', async () => {
+    const stored = tokens('access-0', 'refresh-0');
+    const write = vi.fn();
+    const onCommit = vi.fn();
+    const afterCommit = vi.fn();
+    const subject = transaction('revoked-before-write', () => stored, write, { afterCommit });
+
+    await expect(
+      subject.compareAndSet({ ...stored }, tokens('access-1', 'refresh-1'), {
+        isCurrent: () => false,
+        onCommit,
+      }),
+    ).resolves.toBe(false);
+
+    expect(write).not.toHaveBeenCalled();
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(afterCommit).not.toHaveBeenCalled();
+    await expect(subject.read()).resolves.toEqual(stored);
+  });
+
+  it.each([
+    { original: 'existing credentials', initial: tokens('access-0', 'refresh-0') },
+    { original: 'an empty store', initial: undefined },
+  ])('restores $original after a delayed write is revoked', async ({ initial }) => {
+    let stored: TestTokens | undefined = initial;
+    let isCurrent = true;
+    const entered = deferred();
+    const release = deferred();
+    const cancelled = tokens('access-cancelled', 'refresh-cancelled');
+    const winner = tokens('access-winner', 'refresh-winner');
+    const adopt = vi.fn();
+    const onCommit = vi.fn();
+    const afterCommit = vi.fn();
+    const subject = transaction('cancelled-write', () => stored, (value) => (stored = value), {
+      write: async (value) => {
+        if (value === cancelled) {
+          entered.resolve();
+          await release.promise;
+        }
+        stored = value;
+      },
+      adopt,
+      afterCommit,
+    });
+    const peer = transaction('cancelled-write', () => stored, (value) => (stored = value));
+
+    const cancelledWrite = subject.compareAndSet(initial, cancelled, {
+      isCurrent: () => isCurrent,
+      onCommit,
+    });
+    await entered.promise;
+    isCurrent = false;
+    const restoredSnapshot = peer.read();
+    const nextWrite = peer.save(winner);
+    const finalSnapshot = peer.read();
+    release.resolve();
+
+    await expect(cancelledWrite).resolves.toBe(false);
+    await expect(restoredSnapshot).resolves.toEqual(initial);
+    await expect(nextWrite).resolves.toEqual(winner);
+    await expect(finalSnapshot).resolves.toEqual(winner);
+    expect(stored).toEqual(winner);
+    expect(adopt).toHaveBeenCalledExactlyOnceWith(initial);
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(afterCommit).not.toHaveBeenCalled();
+  });
+
+  it('restores credentials when a delayed removal is revoked', async () => {
+    const initial = tokens('access-0', 'refresh-0');
+    let stored: TestTokens | undefined = initial;
+    let isCurrent = true;
+    const entered = deferred();
+    const release = deferred();
+    const onCommit = vi.fn();
+    const afterCommit = vi.fn();
+    const subject = transaction('cancelled-removal', () => stored, (value) => (stored = value), {
+      remove: async () => {
+        entered.resolve();
+        await release.promise;
+        stored = undefined;
+      },
+      afterCommit,
+    });
+
+    const removal = subject.compareAndSet(initial, undefined, {
+      isCurrent: () => isCurrent,
+      onCommit,
+    });
+    await entered.promise;
+    isCurrent = false;
+    release.resolve();
+
+    await expect(removal).resolves.toBe(false);
+    await expect(subject.read()).resolves.toEqual(initial);
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(afterCommit).not.toHaveBeenCalled();
+  });
+
+  it('serializes snapshots and competing writes across instances with the same key', async () => {
+    const initial = tokens('access-0', 'refresh-0');
+    const winner = tokens('access-1', 'refresh-1');
+    let stored: TestTokens | undefined = initial;
+    const entered = deferred();
+    const release = deferred();
+    const first = transaction('shared-write', () => stored, (value) => (stored = value), {
+      write: async (value) => {
+        entered.resolve();
+        await release.promise;
+        stored = value;
+      },
+    });
+    const secondWrite = vi.fn((value: TestTokens | undefined) => (stored = value));
+    const second = transaction('shared-write', () => stored, secondWrite);
+
+    const firstWrite = first.compareAndSet(initial, winner);
+    await entered.promise;
+    const snapshot = second.read();
+    const competingWrite = second.compareAndSet(initial, tokens('access-2', 'refresh-2'));
+    release.resolve();
+
+    await expect(firstWrite).resolves.toBe(true);
+    await expect(snapshot).resolves.toEqual(winner);
+    await expect(competingWrite).resolves.toBe(false);
+    expect(secondWrite).not.toHaveBeenCalled();
+    await expect(second.read()).resolves.toEqual(winner);
+  });
 });
 
 function transaction(
   key: string,
   read: () => TestTokens | undefined,
   write: (tokens: TestTokens | undefined) => void,
-  extras?: { readonly normalize?: (tokens: TestTokens) => TestTokens },
+  extras?: Partial<
+    Pick<
+      OAuthTokenTransactionOptions<TestTokens>,
+      'normalize' | 'adopt' | 'afterCommit' | 'write' | 'remove'
+    >
+  >,
 ): OAuthTokenTransaction<TestTokens> {
   return new OAuthTokenTransaction({
     key,
@@ -220,7 +403,7 @@ function transaction(
       write(undefined);
     },
     parse: parseTokens,
-    normalize: extras?.normalize,
+    ...extras,
   });
 }
 

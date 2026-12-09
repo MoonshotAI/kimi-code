@@ -1,4 +1,4 @@
-import { createTestHome } from '@moonshot-ai/testkit/fixtures';
+import { createTestHome, deferred } from '@moonshot-ai/testkit/fixtures';
 import { AgentRunsSsoManager, type TokenInfo, type TokenStorage } from '@moonshot-ai/kimi-code-oauth';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -238,6 +238,56 @@ it('enables SSO via the host profile and serializes account data as snake_case o
     expect(await (await setEnabled(true)).json()).toMatchObject({ code: 0 });
     expect(await (await fetch(`${base}/sso/agentruns/login`, { headers })).json()).toMatchObject({ code: 0, data: { status: 'cancelled' } });
   } finally {
+    await server.close();
+    await home.remove();
+  }
+});
+
+it('cancels a device authorization request when SSO is disabled before the provider responds', async () => {
+  const home = await createTestHome('agentruns-disable-start');
+  vi.stubEnv('KIMI_CODE_EXPERIMENTAL_AGENTRUNS_SSO', undefined);
+  vi.stubEnv('AGENTRUNS_OAUTH_HOST', 'https://sso.example.com');
+  const deviceEntered = deferred();
+  const releaseDevice = deferred();
+  const provider = vi.fn(async (url: string) => {
+    if (url.endsWith('/device_authorization')) {
+      deviceEntered.resolve();
+      await releaseDevice.promise;
+      return jsonResponse({
+        device_code: 'late-device-code', user_code: 'LATE', verification_uri_complete: 'https://sso.example.com/device?code=LATE', expires_in: 600, interval: 1,
+      });
+    }
+    if (url.endsWith('/token')) return jsonResponse({ access_token: 'late-access', refresh_token: 'late-refresh', expires_in: 3600 });
+    if (url.endsWith('/userinfo')) return jsonResponse({ sub: 'user-1', preferred_username: 'alice' });
+    throw new Error(`Unexpected SSO request: ${url}`);
+  });
+  const localFetch = fetch;
+  vi.stubGlobal('fetch', (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const url = input instanceof Request ? input.url : input.toString();
+    return url.startsWith('https://sso.example.com/') ? provider(url) : localFetch(input, init);
+  });
+  const server = await startServer({ host: '127.0.0.1', port: 0, homeDir: home.home, hostIdentity: TEST_HOST_IDENTITY, logLevel: 'silent' });
+  const base = `http://127.0.0.1:${server.port}/api/v1`;
+  const headers = authHeaders(server, { 'content-type': 'application/json' });
+  const setEnabled = (enabled: boolean) => fetch(`${base}/config`, {
+    method: 'POST', headers, body: JSON.stringify({ experimental: { cli: { agentruns_sso: enabled } } }),
+  });
+  let loginRequest: Promise<Response> | undefined;
+  try {
+    expect(await (await setEnabled(true)).json()).toMatchObject({ code: 0 });
+    loginRequest = fetch(`${base}/sso/agentruns/login`, { method: 'POST', headers, body: '{}' });
+    await deviceEntered.promise;
+    expect(await (await setEnabled(false)).json()).toMatchObject({ code: 0 });
+    releaseDevice.resolve();
+    const started = await (await loginRequest).json() as { code: number };
+    expect.soft(started).toMatchObject({ code: expect.any(Number) });
+    expect.soft(started.code).not.toBe(0);
+    expect.soft(provider).not.toHaveBeenCalledWith('https://sso.example.com/api/oauth/token');
+    expect(await (await setEnabled(true)).json()).toMatchObject({ code: 0 });
+    expect(await (await fetch(`${base}/sso/agentruns/status`, { headers })).json()).toMatchObject({ code: 0, data: { signed_in: false } });
+  } finally {
+    releaseDevice.resolve();
+    await loginRequest;
     await server.close();
     await home.remove();
   }

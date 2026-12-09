@@ -316,6 +316,7 @@ export { OAuthTokenTransaction } from './oauth-token-transaction';
 
 export {
   AGENTRUNS_SSO_STORAGE_KEY,
+  resolveAgentRunsSsoStorageKey,
   AgentRunsSsoManager,
   agentRunsUserInfoSchema,
   DEFAULT_AGENTRUNS_OAUTH_CLIENT_ID,

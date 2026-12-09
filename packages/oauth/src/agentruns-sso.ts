@@ -1,4 +1,5 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 
 import {
@@ -10,6 +11,7 @@ import {
 } from './errors';
 import { defaultRefreshThreshold } from './oauth-manager';
 import { postOAuthForm, tokenFromResponse } from './oauth-transport';
+import { OAuthTokenTransaction } from './oauth-token-transaction';
 import type { TokenStorage } from './storage';
 import type { DeviceAuthorization, TokenInfo } from './types';
 import { isRecord } from './utils';
@@ -56,10 +58,24 @@ export function resolveAgentRunsSsoConfig(
     throw new OAuthError('AGENTRUNS_OAUTH_HOST must be an HTTP or HTTPS URL without credentials');
   }
   return {
-    oauthHost,
+    oauthHost: url.toString().replace(/\/+$/, ''),
     clientId: clientId.length > 0 ? clientId : DEFAULT_AGENTRUNS_OAUTH_CLIENT_ID,
     scope: DEFAULT_AGENTRUNS_SSO_SCOPE,
   };
+}
+
+export function resolveAgentRunsSsoStorageKey(
+  config: AgentRunsSsoConfig,
+  namespace = AGENTRUNS_SSO_STORAGE_KEY,
+): string {
+  const normalized = resolveAgentRunsSsoConfig({
+    AGENTRUNS_OAUTH_HOST: config.oauthHost,
+    AGENTRUNS_OAUTH_CLIENT_ID: config.clientId,
+  });
+  const digest = createHash('sha256')
+    .update(JSON.stringify([normalized.oauthHost, normalized.clientId]))
+    .digest('hex');
+  return `${namespace}-${digest}`;
 }
 
 export const agentRunsUserInfoSchema = z.object({
@@ -323,6 +339,18 @@ interface ActiveFlowState {
   gcTimer?: ReturnType<typeof setTimeout>;
 }
 
+interface AgentRunsSsoSession {
+  readonly config: AgentRunsSsoConfig;
+  readonly key: string;
+  readonly tokens: OAuthTokenTransaction<TokenInfo>;
+}
+
+interface LoginOperation {
+  readonly controller: AbortController;
+  readonly session: AgentRunsSsoSession;
+  flow?: ActiveFlowState;
+}
+
 export interface AgentRunsSsoManagerOptions {
   readonly storage: TokenStorage;
   readonly config?: AgentRunsSsoConfig;
@@ -361,8 +389,15 @@ export class AgentRunsSsoManager {
   private readonly deviceCodeTimeoutMs: number;
 
   private activeFlow: ActiveFlowState | undefined;
-  private cachedUserInfo: AgentRunsUserInfo | null = null;
-  private inFlightRefresh: Promise<TokenInfo> | undefined;
+  private loginOperation: LoginOperation | undefined;
+  private session: AgentRunsSsoSession | undefined;
+  private cachedUserInfo: { readonly token: TokenInfo; readonly info: AgentRunsUserInfo } | undefined;
+  private inFlightRefresh: {
+    readonly session: AgentRunsSsoSession;
+    readonly generation: number;
+    readonly token: TokenInfo;
+    readonly promise: Promise<TokenInfo | undefined>;
+  } | undefined;
   private sessionGeneration = 0;
 
   constructor(options: AgentRunsSsoManagerOptions) {
@@ -376,35 +411,94 @@ export class AgentRunsSsoManager {
   }
 
   getConfig(): AgentRunsSsoConfig {
-    return this.configOverride ?? resolveAgentRunsSsoConfig();
+    if (this.configOverride === undefined) return resolveAgentRunsSsoConfig();
+    return {
+      ...resolveAgentRunsSsoConfig({
+        AGENTRUNS_OAUTH_HOST: this.configOverride.oauthHost,
+        AGENTRUNS_OAUTH_CLIENT_ID: this.configOverride.clientId,
+      }),
+      scope: this.configOverride.scope,
+    };
+  }
+
+  private getSession(): AgentRunsSsoSession {
+    const config = this.getConfig();
+    const key = resolveAgentRunsSsoStorageKey(config, this.storageKey);
+    if (this.session?.key !== key) {
+      this.cancelCurrentFlow();
+      this.sessionGeneration += 1;
+      this.cachedUserInfo = undefined;
+      this.session = {
+        config,
+        key,
+        tokens: new OAuthTokenTransaction<TokenInfo>({
+          key,
+          read: () => this.storage.load(key),
+          write: (token) => this.storage.save(key, token),
+          remove: () => this.storage.remove(key),
+          parse: () => undefined,
+        }),
+      };
+    }
+    return this.session;
+  }
+
+  private isCurrentSession(session: AgentRunsSsoSession, generation: number): boolean {
+    return this.isConfiguredSession(session) && this.sessionGeneration === generation;
+  }
+
+  private isCurrentLogin(operation: LoginOperation): boolean {
+    return this.isConfiguredSession(operation.session) && this.loginOperation === operation &&
+      !operation.controller.signal.aborted;
+  }
+
+  private isConfiguredSession(session: AgentRunsSsoSession): boolean {
+    try {
+      return this.getSession() === session;
+    } catch {
+      this.cancelCurrentFlow();
+      return false;
+    }
   }
 
   async startLogin(): Promise<AgentRunsSsoFlowSnapshot> {
+    const session = this.getSession();
     this.cancelCurrentFlow();
-    const config = this.getConfig();
-    const device = await requestAgentRunsDeviceAuthorization(config, {
-      fetchImpl: this.fetchImpl,
-    });
-    const expiresIn = device.expiresIn ?? Math.ceil(this.deviceCodeTimeoutMs / 1000);
-    const expiresAtMs = this.nowSec() * 1000 + expiresIn * 1000;
-    const flow: ActiveFlowState = {
-      flowId: `agentruns_${randomUUID()}`,
-      controller: new AbortController(),
-      device,
-      expiresAtMs,
-      status: 'pending',
-    };
-    this.activeFlow = flow;
-    void this.pollLoop(flow, config);
-    return this.toSnapshot(flow);
+    if (this.activeFlow?.gcTimer !== undefined) clearTimeout(this.activeFlow.gcTimer);
+    this.activeFlow = undefined;
+    const operation: LoginOperation = { session, controller: new AbortController() };
+    this.loginOperation = operation;
+    try {
+      const device = await requestAgentRunsDeviceAuthorization(session.config, {
+        fetchImpl: this.fetchImpl,
+        signal: operation.controller.signal,
+      });
+      if (!this.isCurrentLogin(operation)) throw new OAuthError('AgentRuns login was cancelled');
+      const expiresIn = device.expiresIn ?? Math.ceil(this.deviceCodeTimeoutMs / 1000);
+      const flow: ActiveFlowState = {
+        flowId: `agentruns_${randomUUID()}`,
+        controller: operation.controller,
+        device,
+        expiresAtMs: this.nowSec() * 1000 + expiresIn * 1000,
+        status: 'pending',
+      };
+      operation.flow = flow;
+      this.activeFlow = flow;
+      void this.pollLoop(operation, flow);
+      return this.toSnapshot(flow);
+    } catch (error) {
+      if (this.loginOperation === operation) this.loginOperation = undefined;
+      throw error;
+    }
   }
 
   getFlow(): AgentRunsSsoFlowSnapshot | null {
+    this.getSession();
     return this.activeFlow ? this.toSnapshot(this.activeFlow) : null;
   }
 
   cancelLogin(): { readonly cancelled: boolean; readonly status: AgentRunsSsoFlowStatus } {
-    if (!this.activeFlow || this.activeFlow.status !== 'pending') {
+    if (this.loginOperation === undefined) {
       return { cancelled: false, status: this.activeFlow?.status ?? 'cancelled' };
     }
     this.cancelCurrentFlow();
@@ -412,138 +506,148 @@ export class AgentRunsSsoManager {
   }
 
   async getStatus(): Promise<AgentRunsSsoStatus> {
-    const config = this.getConfig();
-    const token = await this.storage.load(this.storageKey);
-    const signedIn = token !== undefined && token.accessToken.length > 0;
-    if (!signedIn) {
-      this.cachedUserInfo = null;
-    }
+    const session = this.getSession();
+    const token = await session.tokens.read();
     return {
-      signedIn,
-      oauthHost: config.oauthHost,
-      clientId: config.clientId,
-      userInfo: signedIn ? this.cachedUserInfo : null,
+      signedIn: token !== undefined && token.accessToken.length > 0,
+      oauthHost: session.config.oauthHost,
+      clientId: session.config.clientId,
+      userInfo: isDeepStrictEqual(this.cachedUserInfo?.token, token)
+        ? this.cachedUserInfo?.info ?? null : null,
     };
   }
 
   async getUserInfo(options: { readonly forceRefresh?: boolean } = {}): Promise<AgentRunsSsoUserInfoResult> {
-    const config = this.getConfig();
-    const stored = await this.storage.load(this.storageKey);
-    if (!stored || !stored.accessToken) {
-      this.cachedUserInfo = null;
-      return { kind: 'unauthenticated' };
-    }
-
-    let token = stored;
+    const session = this.getSession();
+    const generation = this.sessionGeneration;
+    let token = await session.tokens.read();
+    if (!this.isCurrentSession(session, generation)) return this.sessionChangedResult();
+    if (!token?.accessToken) return { kind: 'unauthenticated' };
     try {
-      token = await this.ensureFreshToken(config, stored, options.forceRefresh === true);
-    } catch (error) {
-      if (error instanceof OAuthUnauthorizedError) {
-        await this.clearLocalSession();
-        return { kind: 'unauthenticated', reason: error.message };
+      const remaining = token.expiresAt - this.nowSec();
+      if (options.forceRefresh === true || remaining < defaultRefreshThreshold(token.expiresIn)) {
+        token = await this.performRefresh(session, generation, token);
       }
-      return { kind: 'error', message: error instanceof Error ? error.message : String(error) };
-    }
-
-    try {
-      const info = await fetchAgentRunsUserInfo(config, token.accessToken, {
-        fetchImpl: this.fetchImpl,
-      });
-      this.cachedUserInfo = info;
-      return { kind: 'ok', userInfo: info };
-    } catch (error) {
-      if (error instanceof OAuthUnauthorizedError) {
-        if (token.refreshToken) {
-          try {
-            const refreshed = await this.performRefresh(config, token.refreshToken);
-            const info = await fetchAgentRunsUserInfo(config, refreshed.accessToken, {
-              fetchImpl: this.fetchImpl,
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        if (!token || !this.isCurrentSession(session, generation)) return await this.sessionChangedResult();
+        const requestedToken = token;
+        try {
+          const info = await fetchAgentRunsUserInfo(session.config, requestedToken.accessToken, {
+            fetchImpl: this.fetchImpl,
+          });
+          const current = await session.tokens.read();
+          if (!this.isCurrentSession(session, generation)) return await this.sessionChangedResult();
+          if (!isDeepStrictEqual(current, requestedToken)) {
+            token = current;
+            continue;
+          }
+          this.cachedUserInfo = { token: requestedToken, info };
+          return { kind: 'ok', userInfo: info };
+        } catch (error) {
+          if (!(error instanceof OAuthUnauthorizedError)) throw error;
+          if (attempt === 0) {
+            token = await this.performRefresh(session, generation, requestedToken);
+          } else {
+            await session.tokens.compareAndSet(requestedToken, undefined, {
+              isCurrent: () => this.isCurrentSession(session, generation),
             });
-            this.cachedUserInfo = info;
-            return { kind: 'ok', userInfo: info };
-          } catch (retryError) {
-            if (retryError instanceof OAuthUnauthorizedError) {
-              await this.clearLocalSession();
-              return { kind: 'unauthenticated', reason: retryError.message };
-            }
-            return {
-              kind: 'error',
-              message: retryError instanceof Error ? retryError.message : String(retryError),
-            };
+            return await this.sessionChangedResult();
           }
         }
-        await this.clearLocalSession();
-        return { kind: 'unauthenticated', reason: error.message };
       }
+      return { kind: 'error', message: 'AgentRuns credentials changed during account lookup; retry' };
+    } catch (error) {
+      if (!this.isCurrentSession(session, generation)) return this.sessionChangedResult();
       return { kind: 'error', message: error instanceof Error ? error.message : String(error) };
     }
+  }
+
+  private async sessionChangedResult(): Promise<AgentRunsSsoUserInfoResult> {
+    const status = await this.getStatus();
+    return status.signedIn
+      ? { kind: 'error', message: 'AgentRuns session changed during account lookup; retry' }
+      : { kind: 'unauthenticated' };
   }
 
   async logout(): Promise<{ readonly loggedOut: true }> {
+    const session = this.getSession();
     this.cancelCurrentFlow();
-    const config = this.getConfig();
-    const stored = await this.storage.load(this.storageKey);
-    this.sessionGeneration += 1;
+    const generation = ++this.sessionGeneration;
+    let stored: TokenInfo | undefined;
+    while (this.isCurrentSession(session, generation)) {
+      stored = await session.tokens.read();
+      if (!this.isCurrentSession(session, generation)) return { loggedOut: true };
+      const cleared = await session.tokens.compareAndSet(stored, undefined, {
+        isCurrent: () => this.isCurrentSession(session, generation),
+        onCommit: () => { this.cachedUserInfo = undefined; },
+      });
+      if (cleared) break;
+    }
     if (stored?.refreshToken) {
       try {
-        await revokeAgentRunsToken(config, stored.refreshToken, { fetchImpl: this.fetchImpl });
-      } catch {
-      }
+        await revokeAgentRunsToken(session.config, stored.refreshToken, { fetchImpl: this.fetchImpl });
+      } catch {}
     }
-    await this.clearLocalSession();
     return { loggedOut: true };
   }
 
-  private async clearLocalSession(): Promise<void> {
-    this.sessionGeneration += 1;
-    this.cachedUserInfo = null;
-    await this.storage.remove(this.storageKey);
-  }
-
-  private async ensureFreshToken(
-    config: AgentRunsSsoConfig,
+  private performRefresh(
+    session: AgentRunsSsoSession,
+    generation: number,
     token: TokenInfo,
-    force: boolean,
-  ): Promise<TokenInfo> {
-    const remaining = token.expiresAt - this.nowSec();
-    const threshold = defaultRefreshThreshold(token.expiresIn);
-    if (!force && token.expiresAt > 0 && remaining >= threshold) {
-      return token;
+  ): Promise<TokenInfo | undefined> {
+    const active = this.inFlightRefresh;
+    if (active?.session === session && active.generation === generation && isDeepStrictEqual(active.token, token)) {
+      return active.promise;
     }
-    if (!token.refreshToken) {
-      if (remaining > 0) return token;
-      throw new OAuthUnauthorizedError('AgentRuns session expired without refresh_token');
-    }
-    return this.performRefresh(config, token.refreshToken);
+    const promise = session.tokens.serializeRefresh(token.refreshToken, () => this.refreshCurrentToken(session, generation, token)).finally(() => {
+      if (this.inFlightRefresh?.promise === promise) this.inFlightRefresh = undefined;
+    });
+    this.inFlightRefresh = { session, generation, token, promise };
+    return promise;
   }
 
-  private async performRefresh(config: AgentRunsSsoConfig, refreshToken: string): Promise<TokenInfo> {
-    if (this.inFlightRefresh !== undefined) {
-      return this.inFlightRefresh;
+  private async refreshCurrentToken(
+    session: AgentRunsSsoSession,
+    generation: number,
+    token: TokenInfo,
+  ): Promise<TokenInfo | undefined> {
+    const current = await session.tokens.read();
+    if (!this.isCurrentSession(session, generation)) return undefined;
+    if (!isDeepStrictEqual(current, token)) return current;
+    if (!token.refreshToken) {
+      if (token.expiresAt > this.nowSec()) return token;
+      await session.tokens.compareAndSet(token, undefined, {
+        isCurrent: () => this.isCurrentSession(session, generation),
+      });
+      return undefined;
     }
-    const generation = this.sessionGeneration;
-    const task = (async () => {
-      const next = await refreshAgentRunsToken(config, refreshToken, {
+    let next: TokenInfo;
+    try {
+      next = await refreshAgentRunsToken(session.config, token.refreshToken, {
         fetchImpl: this.fetchImpl,
         nowSec: this.nowSec(),
       });
-      if (this.sessionGeneration !== generation) {
-        throw new OAuthUnauthorizedError('AgentRuns session changed during token refresh');
-      }
-      await this.storage.save(this.storageKey, next);
-      return next;
-    })().finally(() => {
-      this.inFlightRefresh = undefined;
+    } catch (error) {
+      if (!this.isCurrentSession(session, generation)) return undefined;
+      if (!(error instanceof OAuthUnauthorizedError)) throw error;
+      await session.tokens.compareAndSet(token, undefined, {
+        isCurrent: () => this.isCurrentSession(session, generation),
+      });
+      return session.tokens.read();
+    }
+    await session.tokens.compareAndSet(token, next, {
+      isCurrent: () => this.isCurrentSession(session, generation),
     });
-    this.inFlightRefresh = task;
-    return task;
+    return this.isCurrentSession(session, generation) ? session.tokens.read() : undefined;
   }
 
   private cancelCurrentFlow(): void {
-    if (this.activeFlow && this.activeFlow.status === 'pending') {
-      this.activeFlow.controller.abort();
-      this.finishFlow(this.activeFlow, 'cancelled');
-    }
+    const operation = this.loginOperation;
+    if (operation === undefined) return;
+    this.loginOperation = undefined;
+    operation.controller.abort();
+    if (operation.flow !== undefined) this.finishFlow(operation.flow, 'cancelled');
   }
 
   private finishFlow(
@@ -564,24 +668,25 @@ export class AgentRunsSsoManager {
     flow.gcTimer = timer;
   }
 
-  private async pollLoop(flow: ActiveFlowState, config: AgentRunsSsoConfig): Promise<void> {
+  private async pollLoop(operation: LoginOperation, flow: ActiveFlowState): Promise<void> {
+    const { session } = operation;
     let intervalSec = Math.max(1, flow.device.interval || 5);
     let consecutiveNetworkErrors = 0;
     try {
-      while (!flow.controller.signal.aborted) {
+      while (this.isCurrentLogin(operation)) {
         if (this.nowSec() * 1000 >= flow.expiresAtMs) {
           throw new DeviceCodeTimeoutError('AgentRuns device authorization timed out');
         }
         let result: AgentRunsPollResult;
         try {
-          result = await pollAgentRunsDeviceToken(config, flow.device.deviceCode, {
+          result = await pollAgentRunsDeviceToken(session.config, flow.device.deviceCode, {
             fetchImpl: this.fetchImpl,
             signal: flow.controller.signal,
             nowSec: this.nowSec(),
           });
           consecutiveNetworkErrors = 0;
         } catch (error) {
-          if (flow.controller.signal.aborted) return;
+          if (!this.isCurrentLogin(operation)) return;
           if (error instanceof OAuthConnectionError) {
             consecutiveNetworkErrors += 1;
             if (consecutiveNetworkErrors < MAX_CONSECUTIVE_POLL_NETWORK_ERRORS) {
@@ -591,17 +696,28 @@ export class AgentRunsSsoManager {
           }
           throw error;
         }
-        if (flow.controller.signal.aborted) return;
+        if (!this.isCurrentLogin(operation)) return;
         if (result.kind === 'success') {
-          this.sessionGeneration += 1;
-          await this.storage.save(this.storageKey, result.token);
+          let info: AgentRunsUserInfo | undefined;
           try {
-            this.cachedUserInfo = await fetchAgentRunsUserInfo(config, result.token.accessToken, {
+            info = await fetchAgentRunsUserInfo(session.config, result.token.accessToken, {
               fetchImpl: this.fetchImpl,
+              signal: flow.controller.signal,
             });
-          } catch {
+          } catch {}
+          while (this.isCurrentLogin(operation)) {
+            const previous = await session.tokens.read();
+            const committed = await session.tokens.compareAndSet(previous, result.token, {
+              isCurrent: () => this.isCurrentLogin(operation),
+              onCommit: () => {
+                this.sessionGeneration += 1;
+                this.cachedUserInfo = info === undefined ? undefined : { token: result.token, info };
+                this.loginOperation = undefined;
+                this.finishFlow(flow, 'authenticated');
+              },
+            });
+            if (committed) return;
           }
-          this.finishFlow(flow, 'authenticated');
           return;
         }
         if (result.kind === 'denied') {
@@ -610,13 +726,12 @@ export class AgentRunsSsoManager {
         if (result.kind === 'expired') {
           throw new DeviceCodeTimeoutError('Device code expired');
         }
-        if (result.errorCode === 'slow_down') {
-          intervalSec += 5;
-        }
+        if (result.errorCode === 'slow_down') intervalSec += 5;
         await this.sleep(intervalSec * 1000, flow.controller.signal);
       }
     } catch (error) {
-      if (flow.controller.signal.aborted) return;
+      if (!this.isCurrentLogin(operation)) return;
+      this.loginOperation = undefined;
       if (error instanceof DeviceCodeTimeoutError) {
         this.finishFlow(flow, 'expired', error.message);
       } else if (error instanceof OAuthAccessDeniedError) {

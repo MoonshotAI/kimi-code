@@ -118,6 +118,8 @@ Enterprise SSO (single sign-on) maintains its own login state alongside your Kim
 
 The feature is off by default, including when the Beta master switch is on. Set `agentruns_sso = true` under `[experimental.desktop]` (desktop) or `[experimental.cli]` (`kimi web`) in `config.toml`, restart the host, then choose enterprise SSO in the sign-in dialog. Alternatively, set `KIMI_CODE_EXPERIMENTAL_AGENTRUNS_SSO=1` in the host process environment. Desktop does not import experimental flags from the login shell, so prefer the configuration file. Kimi login, custom providers, and enterprise SSO can coexist; the enterprise SSO account menu has its own sign-out action.
 
+Enterprise SSO credentials are stored separately for each authentication service URL and client ID. Changing either requires signing in for the new configuration; credentials from the original service are not sent to the new one. Switching back can restore that configuration's account. Credentials saved by earlier previews without a service identity are no longer reused; sign in again.
+
 Development and Canary desktop builds accept the two `AGENTRUNS_*` variables in the test environment editor's JSON. Save and restart to apply them; the client ID is plain text. Stable builds do not offer this editor, so set the environment variables when starting the host.
 
 ## Define a model from environment variables (`KIMI_MODEL_*`)

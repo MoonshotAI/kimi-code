@@ -1,4 +1,9 @@
-import { describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { deferred } from '@moonshot-ai/testkit/fixtures';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
   AGENTRUNS_SSO_STORAGE_KEY,
@@ -9,9 +14,10 @@ import {
   refreshAgentRunsToken,
   requestAgentRunsDeviceAuthorization,
   resolveAgentRunsSsoConfig,
+  resolveAgentRunsSsoStorageKey,
 } from '../src/agentruns-sso';
 import { OAuthConnectionError, OAuthError } from '../src/errors';
-import type { TokenStorage } from '../src/storage';
+import { FileTokenStorage, type TokenStorage } from '../src/storage';
 import type { TokenInfo } from '../src/types';
 
 function createMemoryStorage(): TokenStorage & { readonly entries: Map<string, TokenInfo> } {
@@ -39,6 +45,12 @@ function jsonResponse(body: unknown, status = 200): Response {
     headers: { 'Content-Type': 'application/json' },
   });
 }
+
+const configuredStorageKey = resolveAgentRunsSsoStorageKey({
+  oauthHost: 'https://sso.example.com',
+  clientId: DEFAULT_AGENTRUNS_OAUTH_CLIENT_ID,
+  scope: 'openid profile email',
+});
 
 describe('AgentRuns OAuth protocol', () => {
   const config = {
@@ -254,8 +266,8 @@ describe('AgentRunsSsoManager', () => {
     });
     expect(sleeps).toEqual([5000, 10000]);
 
-    expect([...storage.entries.keys()]).toEqual([AGENTRUNS_SSO_STORAGE_KEY]);
-    expect(storage.entries.get(AGENTRUNS_SSO_STORAGE_KEY)?.accessToken).toBe('oat-1');
+    expect([...storage.entries.keys()]).toEqual([configuredStorageKey]);
+    expect(storage.entries.get(configuredStorageKey)?.accessToken).toBe('oat-1');
 
     now += 2000;
     const infoResult = await manager.getUserInfo();
@@ -263,7 +275,7 @@ describe('AgentRunsSsoManager', () => {
       kind: 'ok',
       userInfo: { displayName: 'Alice', tenantName: 'Example Org' },
     });
-    expect(storage.entries.get(AGENTRUNS_SSO_STORAGE_KEY)?.refreshToken).toBe('ort-2');
+    expect(storage.entries.get(configuredStorageKey)?.refreshToken).toBe('ort-2');
 
     await manager.logout();
     expect(storage.entries.size).toBe(0);
@@ -278,7 +290,7 @@ describe('AgentRunsSsoManager', () => {
   it('clears local session when refresh returns invalid_grant', async () => {
     const storage = createMemoryStorage();
     const now = 1_700_000_000;
-    await storage.save(AGENTRUNS_SSO_STORAGE_KEY, {
+    await storage.save(configuredStorageKey, {
       accessToken: 'expired-oat',
       refreshToken: 'revoked-ort',
       expiresAt: now - 10,
@@ -440,7 +452,7 @@ describe('AgentRunsSsoManager', () => {
 
   it('completes local logout even when remote revoke fails offline', async () => {
     const storage = createMemoryStorage();
-    await storage.save(AGENTRUNS_SSO_STORAGE_KEY, {
+    await storage.save(configuredStorageKey, {
       accessToken: 'oat-offline',
       refreshToken: 'ort-offline',
       expiresAt: 1_700_003_600,
@@ -468,7 +480,7 @@ describe('AgentRunsSsoManager', () => {
   it('does not resurrect session if logout happens while refresh is in flight', async () => {
     const storage = createMemoryStorage();
     const now = 1_700_000_000;
-    await storage.save(AGENTRUNS_SSO_STORAGE_KEY, {
+    await storage.save(configuredStorageKey, {
       accessToken: 'expiring-oat',
       refreshToken: 'ort-race',
       expiresAt: now - 10,
@@ -514,5 +526,487 @@ describe('AgentRunsSsoManager', () => {
     const userInfoResult = await refreshPromise;
     expect(userInfoResult.kind).toBe('unauthenticated');
     expect(storage.entries.size).toBe(0);
+  });
+});
+
+const sessionConfig = {
+  oauthHost: 'https://sso.example.com',
+  clientId: 'example-desktop',
+  scope: 'openid profile email',
+};
+const sessionNow = 1_700_000_000;
+
+function deviceResponse(account: string): Response {
+  return jsonResponse({
+    device_code: account,
+    user_code: 'ABCD-EFGH',
+    verification_uri_complete: 'https://sso.example.com/verify?code=ABCD-EFGH',
+    expires_in: 600,
+    interval: 1,
+  });
+}
+
+function accountTokenResponse(account: string): Response {
+  return jsonResponse({
+    access_token: `at-${account}`,
+    refresh_token: `rt-${account}`,
+    expires_in: 3600,
+    token_type: 'Bearer',
+  });
+}
+
+function accountInfoResponse(account: string): Response {
+  return jsonResponse({ sub: account, preferred_username: account });
+}
+
+function createAccountServer(intercept?: (request: Request) => Promise<Response | undefined>) {
+  let account = 'old';
+  const requests: Request[] = [];
+  const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+    const request = new Request(input, init);
+    requests.push(request.clone());
+    const response = await intercept?.(request.clone());
+    if (response !== undefined) return response;
+    const pathname = new URL(request.url).pathname;
+    if (pathname.endsWith('/device_authorization')) return deviceResponse(account);
+    if (pathname.endsWith('/token')) {
+      const form = new URLSearchParams(await request.text());
+      const device = form.get('device_code');
+      const refresh = form.get('refresh_token');
+      if (device !== null) return accountTokenResponse(device);
+      if (refresh !== null) return accountTokenResponse(refresh.replace(/^rt-/, ''));
+    }
+    if (pathname.endsWith('/userinfo')) {
+      const name = request.headers.get('authorization')?.replace(/^Bearer at-/, '') ?? '';
+      return accountInfoResponse(name);
+    }
+    if (pathname.endsWith('/revoke')) return jsonResponse({});
+    throw new Error(`Unexpected request: ${request.url}`);
+  });
+  return { fetchImpl, requests, setAccount: (next: string) => { account = next; } };
+}
+
+async function signInAccount(
+  manager: AgentRunsSsoManager,
+  server: ReturnType<typeof createAccountServer>,
+  account: string,
+): Promise<void> {
+  server.setAccount(account);
+  await manager.startLogin();
+  await vi.waitFor(() => {
+    expect(manager.getFlow()?.status).toBe('authenticated');
+  });
+}
+
+async function storedAccountToken(storage: TokenStorage): Promise<TokenInfo | undefined> {
+  const names = await storage.list();
+  if (names.length !== 1 || names[0] === undefined) return undefined;
+  return storage.load(names[0]);
+}
+
+describe('AgentRuns session isolation', () => {
+  it('requires a new login for legacy credentials without an issuer identity', async () => {
+    const storage = createMemoryStorage();
+    await storage.save(AGENTRUNS_SSO_STORAGE_KEY, {
+      accessToken: 'at-legacy', refreshToken: 'rt-legacy', expiresAt: sessionNow + 3600,
+      expiresIn: 3600, tokenType: 'Bearer', scope: sessionConfig.scope,
+    });
+    const server = createAccountServer();
+    const manager = new AgentRunsSsoManager({ storage, config: sessionConfig, fetchImpl: server.fetchImpl, now: () => sessionNow });
+
+    expect((await manager.getStatus()).signedIn).toBe(false);
+    expect((await manager.getUserInfo()).kind).toBe('unauthenticated');
+    expect(server.requests).toEqual([]);
+  });
+
+  it.each([
+    { label: 'OAuth host', config: { ...sessionConfig, oauthHost: 'https://other.example.com' } },
+    { label: 'client ID', config: { ...sessionConfig, clientId: 'other-desktop' } },
+  ])('keeps persisted credentials isolated when the $label changes', async ({ config }) => {
+    const dir = mkdtempSync(join(tmpdir(), 'agentruns-isolation-'));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+    const server = createAccountServer();
+    const original = new AgentRunsSsoManager({
+      storage: new FileTokenStorage(dir), config: sessionConfig, fetchImpl: server.fetchImpl, now: () => sessionNow,
+    });
+    await signInAccount(original, server, 'old');
+    const changedServer = createAccountServer();
+    const changed = new AgentRunsSsoManager({
+      storage: new FileTokenStorage(dir), config, fetchImpl: changedServer.fetchImpl, now: () => sessionNow,
+    });
+
+    expect((await changed.getStatus()).signedIn).toBe(false);
+    expect((await changed.getUserInfo()).kind).toBe('unauthenticated');
+    expect(changedServer.requests).toEqual([]);
+    expect((await original.getStatus()).signedIn).toBe(true);
+  });
+
+  it('restores a session for equivalent URL spellings after reconstructing storage and manager', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agentruns-equivalent-'));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+    const server = createAccountServer();
+    const original = new AgentRunsSsoManager({
+      storage: new FileTokenStorage(dir), config: sessionConfig, fetchImpl: server.fetchImpl, now: () => sessionNow,
+    });
+    await signInAccount(original, server, 'old');
+    const equivalent = new AgentRunsSsoManager({
+      storage: new FileTokenStorage(dir),
+      config: { ...sessionConfig, oauthHost: 'https://SSO.EXAMPLE.COM:443/' },
+      fetchImpl: server.fetchImpl,
+      now: () => sessionNow,
+    });
+
+    expect((await equivalent.getStatus()).signedIn).toBe(true);
+    expect(await equivalent.getUserInfo()).toMatchObject({ kind: 'ok', userInfo: { sub: 'old' } });
+  });
+
+  it.each(['cancel', 'logout'] as const)('does not begin polling after %s during the device request', async (action) => {
+    const storage = createMemoryStorage();
+    const deviceRequested = deferred();
+    const deviceResponseReady = deferred<Response>();
+    const server = createAccountServer(async (request) => {
+      if (request.url.endsWith('/device_authorization')) {
+        deviceRequested.resolve();
+        return deviceResponseReady.promise;
+      }
+      return undefined;
+    });
+    const manager = new AgentRunsSsoManager({ storage, config: sessionConfig, fetchImpl: server.fetchImpl, now: () => sessionNow });
+    const starting = manager.startLogin().then((flow) => flow, () => undefined);
+    await deviceRequested.promise;
+    if (action === 'cancel') manager.cancelLogin();
+    else await manager.logout();
+    deviceResponseReady.resolve(deviceResponse('old'));
+    await starting;
+    await manager.getStatus();
+
+    expect(server.requests.filter((request) => request.url.endsWith('/token'))).toEqual([]);
+    expect((await manager.getStatus()).signedIn).toBe(false);
+    expect(manager.getFlow()?.status).not.toBe('authenticated');
+  });
+
+  it('keeps the second login when the first device request arrives last', async () => {
+    const storage = createMemoryStorage();
+    const firstDeviceRequested = deferred();
+    const firstDeviceResponse = deferred<Response>();
+    let deviceRequests = 0;
+    const server = createAccountServer(async (request) => {
+      if (request.url.endsWith('/device_authorization') && ++deviceRequests === 1) {
+        firstDeviceRequested.resolve();
+        return firstDeviceResponse.promise;
+      }
+      return undefined;
+    });
+    const manager = new AgentRunsSsoManager({ storage, config: sessionConfig, fetchImpl: server.fetchImpl, now: () => sessionNow });
+    const first = manager.startLogin().then((flow) => flow, () => undefined);
+    await firstDeviceRequested.promise;
+    await signInAccount(manager, server, 'new');
+    const winningFlow = manager.getFlow()?.flowId;
+    firstDeviceResponse.resolve(deviceResponse('old'));
+    await first;
+    await manager.getStatus();
+
+    expect(manager.getFlow()?.flowId).toBe(winningFlow);
+    expect((await storedAccountToken(storage))?.accessToken).toBe('at-new');
+    expect((await manager.getStatus()).userInfo?.sub).toBe('new');
+  });
+
+  it.each([200, 401])('ignores an old userinfo %s response after another account signs in', async (status) => {
+    const storage = createMemoryStorage();
+    const oldInfoRequested = deferred();
+    const oldInfoResponse = deferred<Response>();
+    let holdOldInfo = false;
+    const server = createAccountServer(async (request) => {
+      if (holdOldInfo && request.url.endsWith('/userinfo') && request.headers.get('authorization') === 'Bearer at-old') {
+        oldInfoRequested.resolve();
+        return oldInfoResponse.promise;
+      }
+      return undefined;
+    });
+    const manager = new AgentRunsSsoManager({ storage, config: sessionConfig, fetchImpl: server.fetchImpl, now: () => sessionNow });
+    await signInAccount(manager, server, 'old');
+    holdOldInfo = true;
+    const previous = manager.getUserInfo();
+    await oldInfoRequested.promise;
+    await signInAccount(manager, server, 'new');
+    holdOldInfo = false;
+    oldInfoResponse.resolve(status === 200 ? accountInfoResponse('old') : jsonResponse({ error: 'invalid_token' }, 401));
+    const result = await previous;
+
+    expect(result).not.toMatchObject({ kind: 'ok', userInfo: { sub: 'old' } });
+    expect((await storedAccountToken(storage))?.accessToken).toBe('at-new');
+    expect((await manager.getStatus()).userInfo?.sub).toBe('new');
+  });
+
+  it.each(['success', 'invalid_grant'] as const)('preserves a new login after an old refresh returns %s', async (result) => {
+    const storage = createMemoryStorage();
+    const refreshRequested = deferred();
+    const refreshResponseReady = deferred<Response>();
+    const server = createAccountServer(async (request) => {
+      if (request.url.endsWith('/token')) {
+        const body = new URLSearchParams(await request.text());
+        if (body.get('refresh_token') === 'rt-old') {
+          refreshRequested.resolve();
+          return refreshResponseReady.promise;
+        }
+      }
+      return undefined;
+    });
+    const manager = new AgentRunsSsoManager({ storage, config: sessionConfig, fetchImpl: server.fetchImpl, now: () => sessionNow });
+    await signInAccount(manager, server, 'old');
+    const previous = manager.getUserInfo({ forceRefresh: true });
+    await refreshRequested.promise;
+    await signInAccount(manager, server, 'new');
+    refreshResponseReady.resolve(result === 'success'
+      ? accountTokenResponse('old-refreshed')
+      : jsonResponse({ error: 'invalid_grant' }, 400));
+    await previous;
+
+    expect((await storedAccountToken(storage))?.accessToken).toBe('at-new');
+    expect((await manager.getStatus()).userInfo?.sub).toBe('new');
+  });
+
+  it('keeps a new account when an earlier remote logout response arrives', async () => {
+    const storage = createMemoryStorage();
+    const revokeRequested = deferred();
+    const revokeResponseReady = deferred<Response>();
+    const server = createAccountServer(async (request) => {
+      if (request.url.endsWith('/revoke')) {
+        revokeRequested.resolve();
+        return revokeResponseReady.promise;
+      }
+      return undefined;
+    });
+    const manager = new AgentRunsSsoManager({ storage, config: sessionConfig, fetchImpl: server.fetchImpl, now: () => sessionNow });
+    await signInAccount(manager, server, 'old');
+    const logout = manager.logout();
+    await revokeRequested.promise;
+    await signInAccount(manager, server, 'new');
+    revokeResponseReady.resolve(jsonResponse({}));
+    await logout;
+
+    expect((await storedAccountToken(storage))?.accessToken).toBe('at-new');
+    expect((await manager.getStatus()).userInfo?.sub).toBe('new');
+  });
+
+  it('does not share old refresh work with a newly signed-in account', async () => {
+    const storage = createMemoryStorage();
+    const oldRefreshRequested = deferred();
+    const oldRefreshResponse = deferred<Response>();
+    const newRefreshRequested = deferred();
+    const server = createAccountServer(async (request) => {
+      if (request.url.endsWith('/token')) {
+        const form = new URLSearchParams(await request.text());
+        if (form.get('refresh_token') === 'rt-old') {
+          oldRefreshRequested.resolve();
+          return oldRefreshResponse.promise;
+        }
+        if (form.get('refresh_token') === 'rt-new') {
+          newRefreshRequested.resolve();
+          return accountTokenResponse('new-refreshed');
+        }
+      }
+      return undefined;
+    });
+    const manager = new AgentRunsSsoManager({ storage, config: sessionConfig, fetchImpl: server.fetchImpl, now: () => sessionNow });
+    await signInAccount(manager, server, 'old');
+    const oldRefresh = manager.getUserInfo({ forceRefresh: true });
+    await oldRefreshRequested.promise;
+    await signInAccount(manager, server, 'new');
+    const newRefresh = manager.getUserInfo({ forceRefresh: true });
+    oldRefreshResponse.resolve(accountTokenResponse('old-refreshed'));
+    const results = await Promise.all([oldRefresh, newRefresh]);
+
+    expect(server.requests.filter((request) => request.url.endsWith('/token'))).toHaveLength(4);
+    expect(newRefreshRequested.settled).toBe(true);
+    expect(results[1]).toMatchObject({ kind: 'ok', userInfo: { sub: 'new-refreshed' } });
+    expect((await storedAccountToken(storage))?.accessToken).toBe('at-new-refreshed');
+  });
+
+  it('adopts the winner when two managers rotate the same persisted refresh token', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agentruns-rotation-'));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+    const firstRefreshRequested = deferred();
+    const firstRefreshResponse = deferred<Response>();
+    const refreshTokens: Array<string | null> = [];
+    const server = createAccountServer(async (request) => {
+      if (request.url.endsWith('/token')) {
+        const form = new URLSearchParams(await request.text());
+        if (form.get('grant_type') === 'refresh_token') {
+          const token = form.get('refresh_token');
+          refreshTokens.push(token);
+          if (refreshTokens.length === 1) {
+            firstRefreshRequested.resolve();
+            return firstRefreshResponse.promise;
+          }
+          if (token === 'rt-old') return jsonResponse({ error: 'invalid_grant' }, 400);
+        }
+      }
+      return undefined;
+    });
+    const firstStorage = new FileTokenStorage(dir);
+    const first = new AgentRunsSsoManager({ storage: firstStorage, config: sessionConfig, fetchImpl: server.fetchImpl, now: () => sessionNow });
+    const second = new AgentRunsSsoManager({ storage: new FileTokenStorage(dir), config: sessionConfig, fetchImpl: server.fetchImpl, now: () => sessionNow });
+    await signInAccount(first, server, 'old');
+    const firstRefresh = first.getUserInfo({ forceRefresh: true });
+    await firstRefreshRequested.promise;
+    const secondRefresh = second.getUserInfo({ forceRefresh: true });
+    firstRefreshResponse.resolve(accountTokenResponse('rotated'));
+    const results = await Promise.all([firstRefresh, secondRefresh]);
+
+    expect(results.map((result) => result.kind)).toEqual(['ok', 'ok']);
+    expect(refreshTokens.filter((token) => token === 'rt-old')).toHaveLength(1);
+    expect((await storedAccountToken(firstStorage))?.accessToken).toBe('at-rotated');
+  });
+
+  it('does not expose an old account after the active environment configuration changes', async () => {
+    vi.stubEnv('AGENTRUNS_OAUTH_HOST', sessionConfig.oauthHost);
+    vi.stubEnv('AGENTRUNS_OAUTH_CLIENT_ID', sessionConfig.clientId);
+    const storage = createMemoryStorage();
+    const oldInfoRequested = deferred();
+    const oldInfoResponse = deferred<Response>();
+    let holdInfo = false;
+    const server = createAccountServer(async (request) => {
+      if (holdInfo && request.url.endsWith('/userinfo')) {
+        oldInfoRequested.resolve();
+        return oldInfoResponse.promise;
+      }
+      return undefined;
+    });
+    const manager = new AgentRunsSsoManager({ storage, fetchImpl: server.fetchImpl, now: () => sessionNow });
+    await signInAccount(manager, server, 'old');
+    holdInfo = true;
+    const oldInfo = manager.getUserInfo();
+    await oldInfoRequested.promise;
+    vi.stubEnv('AGENTRUNS_OAUTH_HOST', 'https://other.example.com');
+    oldInfoResponse.resolve(accountInfoResponse('old'));
+    const previous = await oldInfo;
+    holdInfo = false;
+    const current = await manager.getUserInfo();
+
+    expect(previous).not.toMatchObject({ kind: 'ok', userInfo: { sub: 'old' } });
+    expect(current.kind).toBe('unauthenticated');
+    expect(await manager.getStatus()).toMatchObject({ signedIn: false, userInfo: null });
+    expect(server.requests.filter((request) => new URL(request.url).hostname === 'other.example.com')).toEqual([]);
+  });
+
+  it('does not restore a session when logout overlaps an awaited login save', async () => {
+    const storage = createMemoryStorage();
+    const saveStarted = deferred();
+    const saveAllowed = deferred();
+    const saveFinished = deferred();
+    const originalSave = storage.save.bind(storage);
+    storage.save = async (name, token) => {
+      if (token.accessToken === 'at-new') {
+        saveStarted.resolve();
+        await saveAllowed.promise;
+      }
+      await originalSave(name, token);
+      if (token.accessToken === 'at-new') saveFinished.resolve();
+    };
+    const server = createAccountServer();
+    const manager = new AgentRunsSsoManager({ storage, config: sessionConfig, fetchImpl: server.fetchImpl, now: () => sessionNow });
+    await signInAccount(manager, server, 'old');
+    const key = (await storage.list())[0];
+    const oldToken = await storedAccountToken(storage);
+    if (key === undefined || oldToken === undefined) throw new Error('Expected persisted account');
+    await storage.save(key, { ...oldToken, refreshToken: '' });
+    server.setAccount('new');
+    await manager.startLogin();
+    await saveStarted.promise;
+    const logout = manager.logout();
+    saveAllowed.resolve();
+    await Promise.all([saveFinished.promise, logout]);
+
+    expect(await storage.list()).toEqual([]);
+    expect(await manager.getStatus()).toMatchObject({ signedIn: false, userInfo: null });
+  });
+  it('cancels a pending device request when the environment switches issuer', async () => {
+    vi.stubEnv('AGENTRUNS_OAUTH_HOST', sessionConfig.oauthHost);
+    vi.stubEnv('AGENTRUNS_OAUTH_CLIENT_ID', sessionConfig.clientId);
+    const storage = createMemoryStorage();
+    const deviceRequested = deferred();
+    const deviceReady = deferred<Response>();
+    const server = createAccountServer(async (request) => {
+      if (request.url.endsWith('/device_authorization')) {
+        deviceRequested.resolve();
+        return deviceReady.promise;
+      }
+      return undefined;
+    });
+    const manager = new AgentRunsSsoManager({ storage, fetchImpl: server.fetchImpl, now: () => sessionNow });
+    const starting = manager.startLogin().then((flow) => flow, () => undefined);
+    await deviceRequested.promise;
+    vi.stubEnv('AGENTRUNS_OAUTH_HOST', 'https://other.example.com');
+    await manager.getStatus();
+    deviceReady.resolve(deviceResponse('old'));
+    await starting;
+
+    expect(server.requests.filter((request) => request.url.endsWith('/token'))).toEqual([]);
+    expect(await storage.list()).toEqual([]);
+    expect((await manager.getStatus()).signedIn).toBe(false);
+  });
+  it('finishes logout when a replacement login is only pending and then cancelled', async () => {
+    const storage = createMemoryStorage();
+    const deviceRequested = deferred();
+    const deviceReady = deferred<Response>();
+    let holdDevice = false;
+    const server = createAccountServer(async (request) => {
+      if (holdDevice && request.url.endsWith('/device_authorization')) {
+        deviceRequested.resolve();
+        return deviceReady.promise;
+      }
+      return undefined;
+    });
+    const manager = new AgentRunsSsoManager({ storage, config: sessionConfig, fetchImpl: server.fetchImpl, now: () => sessionNow });
+    await signInAccount(manager, server, 'old');
+    holdDevice = true;
+    const logout = manager.logout();
+    const starting = manager.startLogin().then((flow) => flow, () => undefined);
+    await deviceRequested.promise;
+    await logout;
+    manager.cancelLogin();
+    deviceReady.resolve(deviceResponse('new'));
+    await starting;
+
+    expect(await storage.list()).toEqual([]);
+    expect(await manager.getStatus()).toMatchObject({ signedIn: false, userInfo: null });
+  });
+  it('preserves a token rotation when a replacement login is cancelled before authorization', async () => {
+    const storage = createMemoryStorage();
+    const refreshRequested = deferred();
+    const refreshReady = deferred<Response>();
+    const deviceRequested = deferred();
+    const deviceReady = deferred<Response>();
+    let holdDevice = false;
+    const server = createAccountServer(async (request) => {
+      if (holdDevice && request.url.endsWith('/device_authorization')) {
+        deviceRequested.resolve();
+        return deviceReady.promise;
+      }
+      if (request.url.endsWith('/token')) {
+        const form = new URLSearchParams(await request.text());
+        if (form.get('refresh_token') === 'rt-old') {
+          refreshRequested.resolve();
+          return refreshReady.promise;
+        }
+      }
+      return undefined;
+    });
+    const manager = new AgentRunsSsoManager({ storage, config: sessionConfig, fetchImpl: server.fetchImpl, now: () => sessionNow });
+    await signInAccount(manager, server, 'old');
+    const refreshing = manager.getUserInfo({ forceRefresh: true });
+    await refreshRequested.promise;
+    holdDevice = true;
+    const starting = manager.startLogin().then((flow) => flow, () => undefined);
+    await deviceRequested.promise;
+    refreshReady.resolve(accountTokenResponse('old-rotated'));
+    await refreshing;
+    manager.cancelLogin();
+    deviceReady.resolve(deviceResponse('new'));
+    await starting;
+
+    expect((await storedAccountToken(storage))?.refreshToken).toBe('rt-old-rotated');
+    expect(await manager.getUserInfo()).toMatchObject({ kind: 'ok', userInfo: { sub: 'old-rotated' } });
   });
 });
