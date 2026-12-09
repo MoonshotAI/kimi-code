@@ -123,11 +123,10 @@ describe('composer link tooltip', () => {
     }
   });
 
-  it('shows the edit action for branded links such as Kimi inside the composer', async () => {
+  it('turns the hover card into an inline edit form for branded links inside the composer', async () => {
     vi.useFakeTimers();
-    const openLinkEdit = vi.fn();
     stop?.();
-    stop = startMentionTooltip({ openLinkEdit, editLinkLabel: () => 'Edit link' });
+    stop = startMentionTooltip({ editLinkLabel: () => 'Edit link', linkEditTextLabel: () => 'Text', linkEditUrlLabel: () => 'URL' });
     const editor = document.createElement('div');
     editor.className = 'ProseMirror ProseMirror-focused';
     const pill = buildLinkPill({ href: 'https://www.kimi.com/chat/abc', label: 'Kimi Chat', kind: 'kimi' });
@@ -140,22 +139,18 @@ describe('composer link tooltip', () => {
     const editBtn = document.querySelector<HTMLButtonElement>('.link-card .link-card-edit');
     expect(editBtn?.textContent).toBe('Edit link');
     editBtn!.click();
-    expect(openLinkEdit).toHaveBeenCalledWith(
-      { href: 'https://www.kimi.com/chat/abc', label: 'Kimi Chat' },
-      expect.any(Function),
-    );
+
+    const inputs = [...document.querySelectorAll<HTMLInputElement>('.mention-tip .link-edit-form .link-edit-input')];
+    expect(inputs.map((input) => input.value)).toEqual(['Kimi Chat', 'https://www.kimi.com/chat/abc']);
+    expect([...document.querySelectorAll('.link-edit-form .link-card-key')].map((el) => el.textContent)).toEqual(['Text', 'URL']);
+    expect(document.activeElement).toBe(inputs[0]);
+
+    move(document.body, 400, 400);
+    await vi.runOnlyPendingTimersAsync();
+    expect(document.querySelector('.mention-tip.positioned .link-edit-form')).not.toBeNull();
   });
 
-  it('shows display text and URL, and opens the edit dialog on Enter without submitting', async () => {
-    vi.useFakeTimers();
-    const openLinkEdit = vi.fn();
-    stop?.();
-    stop = startMentionTooltip({
-      openLinkEdit,
-      linkTextLabel: () => 'Text:',
-      linkUrlLabel: () => 'URL:',
-      editLinkLabel: () => 'Edit link',
-    });
+  it('opens the inline form on Enter for a selected link pill without submitting the message', async () => {
     const editor = document.createElement('div');
     editor.className = 'ProseMirror ProseMirror-focused';
     editor.tabIndex = 0;
@@ -163,26 +158,47 @@ describe('composer link tooltip', () => {
     pill.classList.add('ProseMirror-selectednode');
     editor.append(pill);
     document.body.append(editor);
-
-    move(pill, 20, 20);
-    await vi.runOnlyPendingTimersAsync();
-    const values = [...document.querySelectorAll<HTMLElement>('.link-card .link-card-value')].map((el) => el.textContent);
-    expect([...document.querySelectorAll('.link-card .link-card-key')].map((el) => el.textContent)).toEqual(['Text:', 'URL:']);
-    expect(values).toEqual(['#5501 Add link pills', 'https://github.com/example-org/example-repo/pull/5501']);
+    const composerEnter = vi.fn();
+    editor.addEventListener('keydown', composerEnter);
 
     const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
     editor.dispatchEvent(enter);
     expect(enter.defaultPrevented).toBe(true);
-    expect(openLinkEdit).toHaveBeenCalledTimes(1);
-    const [attrs, save] = openLinkEdit.mock.calls[0] as [{ href: string; label: string }, (next: LinkAttrs | null) => void];
-    expect(attrs).toEqual({ href: 'https://github.com/example-org/example-repo/pull/5501', label: '#5501 Add link pills' });
-    expect(typeof save).toBe('function');
+    expect(composerEnter).not.toHaveBeenCalled();
+    const inputs = [...document.querySelectorAll<HTMLInputElement>('.mention-tip.positioned .link-edit-input')];
+    expect(inputs.map((input) => input.value)).toEqual(['#5501 Add link pills', 'https://github.com/example-org/example-repo/pull/5501']);
+  });
+
+  it('guards the inline form against invalid URLs and IME keys, and cancels on Escape', () => {
+    const editor = document.createElement('div');
+    editor.className = 'ProseMirror ProseMirror-focused';
+    editor.tabIndex = 0;
+    const pill = buildLinkPill({ href: 'https://example.com/docs', label: 'Docs', kind: 'web' });
+    pill.classList.add('ProseMirror-selectednode');
+    editor.append(pill);
+    document.body.append(editor);
+    editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+
+    const [, urlInput] = [...document.querySelectorAll<HTMLInputElement>('.link-edit-input')];
+    const confirm = document.querySelector<HTMLButtonElement>('.link-edit-save')!;
+    const error = document.querySelector<HTMLElement>('.link-edit-error')!;
+    expect(confirm.disabled).toBe(false);
+    expect(error.hidden).toBe(true);
+    urlInput!.value = 'not a url';
+    urlInput!.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(confirm.disabled).toBe(true);
+    expect(error.hidden).toBe(false);
+    expect(urlInput!.hasAttribute('aria-invalid')).toBe(true);
+
+    urlInput!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, isComposing: true }));
+    expect(document.querySelector('.mention-tip.positioned .link-edit-form')).not.toBeNull();
+    urlInput!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(document.querySelector('.mention-tip.positioned')).toBeNull();
+    expect(document.activeElement).toBe(editor);
   });
 
   it('hides edit and remove actions for links rendered in sent messages', async () => {
     vi.useFakeTimers();
-    stop?.();
-    stop = startMentionTooltip({ openLinkEdit: vi.fn() });
     const pill = buildLinkPill({ href: 'https://example.com/docs', label: 'Docs', kind: 'web' });
     document.body.append(pill);
 

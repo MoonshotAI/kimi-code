@@ -1509,6 +1509,51 @@ a.mention-folder {
   outline: none;
   box-shadow: var(--p-focus-ring);
 }
+.link-edit-form .link-card-rows {
+  align-items: center;
+}
+.link-edit-input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: var(--space-8);
+  padding: 0 var(--space-2);
+  border: var(--p-hairline) solid var(--color-line-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  color: var(--color-text);
+  font: inherit;
+  outline: none;
+  transition:
+    border-color var(--duration-fast) var(--ease-out),
+    box-shadow var(--duration-fast) var(--ease-out);
+}
+.link-edit-input:focus {
+  border-color: var(--color-accent);
+  box-shadow: var(--p-focus-ring);
+}
+.link-edit-input[aria-invalid] {
+  border-color: var(--color-danger);
+}
+.link-edit-error {
+  grid-column: 2;
+  margin-top: calc(-1 * var(--space-1));
+  color: var(--color-danger);
+  font-size: var(--text-xs);
+}
+.link-edit-save {
+  border-color: transparent;
+  background: var(--color-send-bg);
+  color: var(--color-send-icon);
+}
+.link-edit-save:not(:disabled):hover {
+  background: var(--color-send-bg-hover);
+}
+.link-edit-save:disabled {
+  background: var(--color-send-bg-disabled);
+  color: var(--color-send-icon-disabled);
+  cursor: default;
+}
 .mention-tip-browser {
   display: flex;
   flex-direction: column;

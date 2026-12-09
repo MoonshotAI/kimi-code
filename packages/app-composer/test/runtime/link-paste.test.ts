@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createComposerEditor } from '../../src/runtime/createEditor';
 import { runComposerMenuEdit, updateComposerLink } from '../../src/runtime/editorRegistry';
 import type { ComposerEditorApi, ComposerEditorOptions } from '../../src/runtime/contracts';
+import { startMentionTooltip } from '../../src/transcript/mentionTooltip';
 const editors: ComposerEditorApi[] = [];
 
 function mountEditor(options: Partial<ComposerEditorOptions> = {}): ComposerEditorApi {
@@ -197,6 +198,37 @@ describe('pasting links into the composer', () => {
     expect(editor.getText()).toBe(`[Renamed Kimi chat](${url})`);
     expect(updateComposerLink(editor.dom.querySelector<HTMLElement>('.link-pill')!, null)).toBe(true);
     expect(editor.getText()).toBe(url);
+  });
+
+  it('saves edits from the inline hover-card form back into the composer', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} });
+    const stopTooltip = startMentionTooltip({});
+    try {
+      const editor = mountEditor();
+      const url = 'https://github.com/example-org/example-repo/issues/2333';
+      pasteData(editor, { 'text/plain': url });
+      const pill = editor.dom.querySelector<HTMLElement>('.link-pill')!;
+      for (const [target, x] of [[document.body, 1], [document.body, 2], [pill, 10]] as const) {
+        target.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: x, clientY: x }));
+      }
+      await vi.runOnlyPendingTimersAsync();
+      document.querySelector<HTMLButtonElement>('.link-card .link-card-edit')!.click();
+
+      const [labelInput] = [...document.querySelectorAll<HTMLInputElement>('.link-edit-input')];
+      labelInput!.value = 'Tracking issue';
+      labelInput!.dispatchEvent(new Event('input', { bubbles: true }));
+      labelInput!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+
+      expect(editor.getText()).toBe(`[Tracking issue](${url}) `);
+      expect(editor.dom.querySelector<HTMLElement>('.link-pill')?.dataset.linkCustomLabel).toBe('true');
+      expect(document.querySelector('.mention-tip.positioned')).toBeNull();
+      expect(document.activeElement).toBe(editor.dom);
+    } finally {
+      stopTooltip();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
   });
 
   it('unlinks back to a plain URL and re-resolves when the URL is edited without a custom label', async () => {
