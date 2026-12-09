@@ -50,6 +50,7 @@
 - Test files get relaxed rules (no-explicit-any off, no-console off, test-globals overrides)
 - `packages/kosong/src/providers/` gets relaxed unsafety rules
 - For full config with all overrides, see `.oxlintrc.json`
+- **Added-line anti-shell gate**: staged files and PR diffs run `scripts/checks/anti-shell.mjs`, which rejects TODO or placeholder comments, lint/type suppressions, empty function bodies, `_`-silenced parameters, and constant returns that ignore their parameters. Test files skip the structural rules so a test double may pass an inert callback; comments and suppressions are still checked there.
 - Ignored: `dist/`, `dist-web/`, `coverage/`, `node_modules/`, `apps/*/scripts/`, `docs/smoke-archive/`, `packages/pi-tui/`, `*.generated.ts`, `参考目录/`
 - **Package publishing lint (`lint:pkg`)**: `publint` + `attw` on `@moonshot-ai/kimi-code`. Invoked only by `bun run publish` (the publish pipeline), not by the CI lint job — keep this in mind when chasing lint failures locally.
 
@@ -143,7 +144,7 @@ metrics, with the commands above as the evidence.
 
 ## Testing Rules
 
-- **`bun:test`** for every TypeScript/JavaScript suite except `apps/desktop`, whose main-process and composable suites are written for Vitest 4 (`apps/desktop/vitest.config.ts`) and run under Bun with `bun --bun vitest run --configLoader native`; that config disables `deps.interopDefault` under Bun because Bun's CJS shape otherwise hides zod's named exports. Its Vue/web suites use the Bun compatibility preload. Bun 1.4.4 is the runtime and runner for everything else.
+- **`bun:test`** for every TypeScript/JavaScript suite except `apps/desktop`, whose main-process and composable suites are written for Vitest 4 (`apps/desktop/vitest.config.ts`) and run under Bun with `bun --bun vitest run --configLoader native`; that config disables `deps.interopDefault` under Bun because Bun's CJS shape otherwise hides zod's named exports. Its Vue/web suites use the Bun compatibility preload. Bun 1.4.5 is the runtime and runner for everything else.
 - Each package's `bunfig.toml` owns `[test] preload` and `pathIgnorePatterns`; heavy/e2e sets are opt-in through `--path-ignore-patterns`, which overrides the file.
 - Package `test` scripts run pooled by default (`--parallel` implies `--isolate`), so each test file still starts from a fresh global and module registry and one file's `mock.module` cannot leak into the next.
 - **Never hand `.resolves`/`.rejects` a promise that has not settled.** Bun settles these matchers eagerly: creating `expect(promise).resolves…` blocks until the promise settles, so when the settlement needs the event loop — I/O, a timer, the test's own continuation — the test deadlocks and hangs with no output at all, the per-test timeout included. This is a Bun/vitest divergence, not a style choice: vitest returns a lazy chain, Bun settles eagerly (oven-sh/bun#45714; fixed in canary, absent from Bun 1.4.4). Await the promise and assert on the value — `await promise`, or `expect(await promise).toBeUndefined()` — and keep the matcher only for a promise already settled at the call. `scripts/scan-test-residue.mjs` fails the build on the captured form (`captured-promise-matcher`); the inline awaited form is not statically detectable, so it is a review decision.

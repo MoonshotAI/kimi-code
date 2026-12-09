@@ -35,7 +35,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.4
+          bun-version: 1.4.5
 
       - uses: actions/cache@v4
         with:
@@ -75,7 +75,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.4
+          bun-version: 1.4.5
 
       - uses: actions/cache@v4
         with:
@@ -111,7 +111,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.4
+          bun-version: 1.4.5
 
       - uses: actions/cache@v4
         with:
@@ -142,7 +142,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.4
+          bun-version: 1.4.5
 
       - uses: actions/cache@v4
         with:
@@ -170,7 +170,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.4
+          bun-version: 1.4.5
 
       - uses: actions/cache@v4
         with:
@@ -186,10 +186,12 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.4
+          bun-version: 1.4.5
 
       - uses: actions/cache@v4
         with:
@@ -198,6 +200,7 @@ jobs:
 
       - run: bun install --frozen-lockfile
       - run: bun run check:lint
+      - run: bun scripts/checks/anti-shell.mjs --changed origin/main
       - run: bun test scripts/checks/*.test.mjs
 
   # Structural review (tools/review): a Zig program that reads the repository
@@ -228,7 +231,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.4
+          bun-version: 1.4.5
 
       - uses: mlugg/setup-zig@v2
         with:
@@ -270,7 +273,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.4
+          bun-version: 1.4.5
 
       - uses: actions/cache@v4
         with:

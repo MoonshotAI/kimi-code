@@ -1,0 +1,81 @@
+{
+  "schemaVersion": 1,
+  "environment": {
+    "platform": "win32",
+    "bun": "1.4.4",
+    "cpu": "Intel(R) Core(TM) Ultra 9 285K",
+    "cpus": 24
+  },
+  "workloads": [
+    {
+      "id": "W6",
+      "gate": "session\\.replay\\.p50",
+      "runs": [
+        {
+          "repetition": 1,
+          "wallMs": 207.7442,
+          "metrics": {
+            "session.replay.p50": {
+              "medianMs": 11.25399999999999,
+              "p50Ms": 11.25399999999999,
+              "p95Ms": 22.558599999999995
+            },
+            "session.replay.p95": {
+              "medianMs": 22.558599999999995,
+              "p50Ms": 11.25399999999999,
+              "p95Ms": 22.558599999999995
+            }
+          }
+        },
+        {
+          "repetition": 2,
+          "wallMs": 199.5732,
+          "metrics": {
+            "session.replay.p50": {
+              "medianMs": 9.934200000000004,
+              "p50Ms": 9.934200000000004,
+              "p95Ms": 22.4249
+            },
+            "session.replay.p95": {
+              "medianMs": 22.4249,
+              "p50Ms": 9.934200000000004,
+              "p95Ms": 22.4249
+            }
+          }
+        },
+        {
+          "repetition": 3,
+          "wallMs": 207.58710000000002,
+          "metrics": {
+            "session.replay.p50": {
+              "medianMs": 10.6858,
+              "p50Ms": 10.6858,
+              "p95Ms": 22.3938
+            },
+            "session.replay.p95": {
+              "medianMs": 22.3938,
+              "p50Ms": 10.6858,
+              "p95Ms": 22.3938
+            }
+          }
+        }
+      ],
+      "gates": {
+        "session.replay.p50": {
+          "medianMs": 10.6858,
+          "p50Ms": 10.6858,
+          "p95Ms": 22.4249,
+          "class": "production",
+          "gate": true
+        },
+        "session.replay.p95": {
+          "medianMs": 22.4249,
+          "p50Ms": 10.6858,
+          "p95Ms": 22.4249,
+          "class": "production",
+          "gate": false
+        }
+      }
+    }
+  ]
+}

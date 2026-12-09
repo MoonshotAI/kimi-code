@@ -147,7 +147,7 @@ Spec 模式要求三份文档，任何一份缺失或为空时 `ExitSpecMode` �
 
 **`EnterSpecMode`** 不接受任何参数，进入成功后返回工作流指引及 spec 目录路径。已在 Spec 模式时再次进入会被拒绝。
 
-**`ExitSpecMode`** 先校验验收结构并运行独立预审，再把三份文档呈现给用户审批。预审有 blocking 时直接返回 findings，不弹审批框。驳回审阅会保持 Spec 模式开启，让 Agent 继续修订；"Reject and Exit" 则在未获批准的情况下直接关闭 Spec 模式。可选参数 `options` 的用法与 `ExitPlanMode` 完全一致——1–3 个备选方案供用户选择，唯一性与保留词规则相同。
+**`ExitSpecMode`** 先校验验收结构并运行独立预审，再把三份文档呈现给用户审批。预审有 blocking 时直接返回 findings，不弹审批框。驳回审阅会保持 Spec 模式开启，让 Agent 继续修订；"Reject and Exit" 则在未获批准的情况下直接关闭 Spec 模式。可选参数 `options` 的用法与 `ExitPlanMode` 完全一致——1–3 个备选方案供用户选择，唯一性与保留词规则相同。预审由一个可见的 `draft-reviewer` 子代理执行：它的思考、工具调用和结果会实时显示在一张 agent 卡片里，输入框上方另有一行当前阶段；取消本轮即可中止它。
 
 审批通过会**冻结**三份文档，并启动一个持久化的 **spec-goal** 运行。运行会跨轮次自动推进 `tasks.md`，把进度写进 `progress.md`，不会停下来询问是否继续。当 Agent 认为全部 requirement 与 task 都已满足时，调用 `SpecSubmitForReview`，提交覆盖每个 task id 的 Markdown 验收报告。一个全新的只读 `spec-verifier` 会重新跑验收命令并检查仓库；只有通过才完成运行。失败时返回缺失项并继续。`/spec resume` 在阻塞条件解除后恢复运行；`/spec off` 取消运行或丢弃 blocked 运行。
 
@@ -361,18 +361,27 @@ Tower 工具用于协调一次 [Tower 多 Agent 协作](../guides/tower.md)。�
 
 ## SuperAgent
 
-SuperAgent 工具服务于 [SuperAgent 模式](../guides/superagent.md) 的工单。只有 `superagent` 实验开关开启时才注册，并且只提供给专用 profile：router 会话拿到 route、stop 与 read 工具，worker 会话拿到 report、reply、handback 与 read 工具。你自己会话的主 Agent 不会获得这些工具。
+SuperAgent 工具服务于 [SuperAgent 模式](../guides/superagent.md) 的工单。只有 `superagent` 实验开关开启时才注册，并且只提供给专用 profile：router 会话拿到 route、stop 与 read 工具，worker 会话拿到 report、reply、handback 与 read 工具，SuperAgent 模式里的协调者拿到 dispatch、space、read、remember、accept、answer、stop ticket 与 mode exit 工具。你自己会话的主 Agent 不会获得这些工具。
 
 | 工具 | Profile | 描述 |
 | --- | --- | --- |
 | `SuperAgentRoute` | Router | 研判候选消息——接受、挂到已有工单、忽略或不可读——对每条启用规则恰好判断一次，并给出请求方向 |
 | `SuperAgentStop` | Router | 在人明确要求停止时停掉一张进行中的工单并撤回其 Mandate |
-| `SuperAgentRead` | Router 与 worker | 读取绑定的工单；没有绑定工单时读取策略与进行中的工单 |
+| `SuperAgentRead` | Router 与 worker | 读取绑定的工单；没有绑定工单时读取策略、工作线与进行中的工单 |
+| `SuperAgentDispatch` | 协调者（SuperAgent 模式） | 把人的请求直接变成一张工单，可选 `space` 归属到某条工作线 |
+| `SuperAgentSpace` | 协调者（SuperAgent 模式） | 列出、读取、创建或更新工作线；读取与写入持久上下文（写入需带 revision），`goal` 与 `context` 注入该工作线的 worker |
+| `SuperAgentRemember` | 协调者（SuperAgent 模式） | 记录一条持续约束或更正，可作用于全局、某张工单、某个线程或某条工作线 |
+| `SuperAgentAccept` | 协调者（SuperAgent 模式） | 验收一张已汇报 `ready` 的工单，记录验收理由并以 `completed` 结案；没有 ready 报告的工单会被拒绝 |
+| `SuperAgentAnswer` | 协调者（SuperAgent 模式） | 回答一张工单的待决问题 |
+| `SuperAgentStopTicket` | 协调者（SuperAgent 模式） | 停止一张工单并撤回其 Mandate |
+| `SuperAgentModeExit` | 协调者（SuperAgent 模式） | 退出 SuperAgent 协调模式，恢复主 Agent 的常规工具 |
 | `SuperAgentReport` | Worker | 汇报 `progress`、`waiting`、`ready`、`blocked`、`failed` 或 `dropped`，附摘要；`blocked` 与 `failed` 必须附一个具体问题 |
 | `SuperAgentReply` | Worker | 向工单线程上的人发送确认、回答或结果 |
 | `SuperAgentHandback` | Worker | 交还工单，并说明它为何超出 Mandate 范围 |
 
-`SuperAgentReport` 从不接受模型传入的 ticket id：工单绑定在 worker 会话上，报告只能描述该工单。`ready` 完成工单；报告里给了 Pull Request 时，工单改为跟随该 PR 直到它被合并或关闭。`blocked` 与 `failed` 会产生一条等待唯一回答的 Attention。
+`SuperAgentReport` 从不接受模型传入的 ticket id：工单绑定在 worker 会话上，报告只能描述该工单。`ready` 默认完成工单；把 `review_ready` 设为 `true` 时，没有 PR 的 ready 工单会停在 review，等待协调者用 `SuperAgentAccept` 验收。报告里给了 Pull Request 时，工单改为跟随该 PR 直到它被合并或关闭，验收会被拒绝。`blocked` 与 `failed` 会产生一条等待唯一回答的 Attention。
+
+`SuperAgentDispatch` 的 `space` 把工单放进一条工作线；space 的 `goal` 与 `context` 会注入该工作线的每个 worker assignment，`SuperAgentRemember` 可以用 `scope: "space"` 记录只作用于该工作线的约束。
 
 ## 下一步
 

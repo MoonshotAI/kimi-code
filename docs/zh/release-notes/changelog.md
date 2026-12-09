@@ -6,6 +6,29 @@ outline: 2
 
 本页记录 Kimi Code CLI 每个版本的变更内容。
 
+## 2.9.0（2026-12-03）
+
+### 新功能
+
+- 新增 `/workspace` 命令，可在个人空间与企业空间之间切换。
+- 支持组织受管策略，可约束配置、系统提示词指令、hooks、MCP server、受管插件以及模型、权限与工具。
+- 新增 Git worktree 会话：用 `kimi -w` 启动，或用 `/worktree` 创建、切换与删除 worktree。
+- 在全屏模式下用 `Ctrl+F` 或 `/find` 搜索会话。
+- 外部 hooks 可返回结构化的 `additionalContext`、`updatedInput` 与 `updatedToolOutput` 指令。
+
+### 优化
+
+- MCP 工具默认按需加载，启动发现最多等待两秒。
+- 终端 UI 现在默认以全屏模式启动；可在 `/settings` 中改回常规模式以保留终端回滚。
+- 设置 `KIMI_CODE_SWARM=1` 时，新会话默认开启 swarm 模式。
+
+### 修复
+
+- 上下文接近窗口上限时，压缩会总结最早的消息，而不是直接丢弃。
+- 在首个步骤前取消的提示词不再发送给模型。
+- 登录、登出或更新设置时，保留 `config.toml` 的注释与表顺序。
+- 修复了一些已知问题，并做了若干细节优化。更详细的变更记录见 [GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md)。
+
 ## 2.8.1（2026-11-26）
 
 ### 修复

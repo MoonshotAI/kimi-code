@@ -1,0 +1,305 @@
+{
+  "schemaVersion": 1,
+  "environment": {
+    "platform": "win32",
+    "bun": "1.4.4",
+    "cpu": "Intel(R) Core(TM) Ultra 9 285K",
+    "cpus": 24
+  },
+  "workloads": [
+    {
+      "id": "W2",
+      "gate": "tool-exchange heavy history.*current \\(single-pass\\)",
+      "runs": [
+        {
+          "repetition": 1,
+          "wallMs": 4225.4127,
+          "results": [
+            {
+              "label": "typical mid-session history (76 messages) > legacy (two-pass)",
+              "msPerOp": 0.074
+            },
+            {
+              "label": "typical mid-session history (76 messages) > current (single-pass)",
+              "msPerOp": 0.023
+            },
+            {
+              "label": "tool-exchange heavy history (6000 messages) > legacy (two-pass)",
+              "msPerOp": 0.684
+            },
+            {
+              "label": "tool-exchange heavy history (6000 messages) > current (single-pass)",
+              "msPerOp": 0.777
+            },
+            {
+              "label": "adjacent user-prompt merging (2000 messages x 500 chars) > legacy (O(k²) re-merge)",
+              "msPerOp": 72.357
+            },
+            {
+              "label": "adjacent user-prompt merging (2000 messages x 500 chars) > current (O(k) accumulation)",
+              "msPerOp": 0.241
+            }
+          ]
+        },
+        {
+          "repetition": 2,
+          "wallMs": 4292.139700000001,
+          "results": [
+            {
+              "label": "typical mid-session history (76 messages) > legacy (two-pass)",
+              "msPerOp": 0.067
+            },
+            {
+              "label": "typical mid-session history (76 messages) > current (single-pass)",
+              "msPerOp": 0.024
+            },
+            {
+              "label": "tool-exchange heavy history (6000 messages) > legacy (two-pass)",
+              "msPerOp": 0.694
+            },
+            {
+              "label": "tool-exchange heavy history (6000 messages) > current (single-pass)",
+              "msPerOp": 0.733
+            },
+            {
+              "label": "adjacent user-prompt merging (2000 messages x 500 chars) > legacy (O(k²) re-merge)",
+              "msPerOp": 73.297
+            },
+            {
+              "label": "adjacent user-prompt merging (2000 messages x 500 chars) > current (O(k) accumulation)",
+              "msPerOp": 0.214
+            }
+          ]
+        },
+        {
+          "repetition": 3,
+          "wallMs": 4045.3464000000004,
+          "results": [
+            {
+              "label": "typical mid-session history (76 messages) > legacy (two-pass)",
+              "msPerOp": 0.088
+            },
+            {
+              "label": "typical mid-session history (76 messages) > current (single-pass)",
+              "msPerOp": 0.025
+            },
+            {
+              "label": "tool-exchange heavy history (6000 messages) > legacy (two-pass)",
+              "msPerOp": 0.726
+            },
+            {
+              "label": "tool-exchange heavy history (6000 messages) > current (single-pass)",
+              "msPerOp": 0.776
+            },
+            {
+              "label": "adjacent user-prompt merging (2000 messages x 500 chars) > legacy (O(k²) re-merge)",
+              "msPerOp": 69.005
+            },
+            {
+              "label": "adjacent user-prompt merging (2000 messages x 500 chars) > current (O(k) accumulation)",
+              "msPerOp": 0.19
+            }
+          ]
+        }
+      ],
+      "gates": {
+        "adjacent user-prompt merging (2000 messages x 500 chars) > current (O(k) accumulation)": {
+          "medianMs": 0.214,
+          "samplesMs": [
+            0.241,
+            0.214,
+            0.19
+          ],
+          "class": "production",
+          "gate": false
+        },
+        "adjacent user-prompt merging (2000 messages x 500 chars) > legacy (O(k²) re-merge)": {
+          "medianMs": 72.357,
+          "samplesMs": [
+            72.357,
+            73.297,
+            69.005
+          ],
+          "class": "comparator",
+          "gate": false
+        },
+        "tool-exchange heavy history (6000 messages) > current (single-pass)": {
+          "medianMs": 0.776,
+          "samplesMs": [
+            0.777,
+            0.733,
+            0.776
+          ],
+          "class": "production",
+          "gate": true
+        },
+        "tool-exchange heavy history (6000 messages) > legacy (two-pass)": {
+          "medianMs": 0.694,
+          "samplesMs": [
+            0.684,
+            0.694,
+            0.726
+          ],
+          "class": "comparator",
+          "gate": false
+        },
+        "typical mid-session history (76 messages) > current (single-pass)": {
+          "medianMs": 0.024,
+          "samplesMs": [
+            0.023,
+            0.024,
+            0.025
+          ],
+          "class": "production",
+          "gate": false
+        },
+        "typical mid-session history (76 messages) > legacy (two-pass)": {
+          "medianMs": 0.074,
+          "samplesMs": [
+            0.074,
+            0.067,
+            0.088
+          ],
+          "class": "comparator",
+          "gate": false
+        }
+      }
+    },
+    {
+      "id": "W3",
+      "gate": "search\\.terms\\.400",
+      "runs": [
+        {
+          "repetition": 1,
+          "wallMs": 1006.6107999999986,
+          "metrics": {
+            "search.terms.400": {
+              "medianMs": 0.11189999999999145,
+              "p50Ms": 0.11189999999999145,
+              "p95Ms": 0.18070000000000164
+            },
+            "search.literal.400": {
+              "medianMs": 0.12229999999999563,
+              "p50Ms": 0.12229999999999563,
+              "p95Ms": 0.24559999999996762
+            },
+            "search.page1.400": {
+              "medianMs": 0.1087999999999738,
+              "p50Ms": 0.1087999999999738,
+              "p95Ms": 1.0483999999999014
+            },
+            "search.page10.400": {
+              "medianMs": 0.08229999999991833,
+              "p50Ms": 0.08229999999991833,
+              "p95Ms": 0.1710000000000491
+            },
+            "search.eventLoop.p99": {
+              "medianMs": 0,
+              "p50Ms": 0,
+              "p95Ms": 0
+            }
+          }
+        },
+        {
+          "repetition": 2,
+          "wallMs": 1010.5174999999999,
+          "metrics": {
+            "search.terms.400": {
+              "medianMs": 0.07690000000002328,
+              "p50Ms": 0.07690000000002328,
+              "p95Ms": 0.19399999999995998
+            },
+            "search.literal.400": {
+              "medianMs": 0.13639999999998054,
+              "p50Ms": 0.13639999999998054,
+              "p95Ms": 1.8922000000000025
+            },
+            "search.page1.400": {
+              "medianMs": 0.084699999999998,
+              "p50Ms": 0.084699999999998,
+              "p95Ms": 0.2017999999999347
+            },
+            "search.page10.400": {
+              "medianMs": 0.08350000000007185,
+              "p50Ms": 0.08350000000007185,
+              "p95Ms": 0.21609999999998308
+            },
+            "search.eventLoop.p99": {
+              "medianMs": 0,
+              "p50Ms": 0,
+              "p95Ms": 0
+            }
+          }
+        },
+        {
+          "repetition": 3,
+          "wallMs": 1013.3647999999994,
+          "metrics": {
+            "search.terms.400": {
+              "medianMs": 0.10379999999997835,
+              "p50Ms": 0.10379999999997835,
+              "p95Ms": 0.24450000000001637
+            },
+            "search.literal.400": {
+              "medianMs": 0.14829999999994925,
+              "p50Ms": 0.14829999999994925,
+              "p95Ms": 0.2842000000000553
+            },
+            "search.page1.400": {
+              "medianMs": 0.08259999999995671,
+              "p50Ms": 0.08259999999995671,
+              "p95Ms": 1.2028000000000247
+            },
+            "search.page10.400": {
+              "medianMs": 0.08820000000002892,
+              "p50Ms": 0.08820000000002892,
+              "p95Ms": 0.19209999999998217
+            },
+            "search.eventLoop.p99": {
+              "medianMs": 0,
+              "p50Ms": 0,
+              "p95Ms": 0
+            }
+          }
+        }
+      ],
+      "gates": {
+        "search.eventLoop.p99": {
+          "medianMs": 0,
+          "p50Ms": 0,
+          "p95Ms": 0,
+          "class": "production",
+          "gate": false
+        },
+        "search.literal.400": {
+          "medianMs": 0.13639999999998054,
+          "p50Ms": 0.13639999999998054,
+          "p95Ms": 0.2842000000000553,
+          "class": "production",
+          "gate": false
+        },
+        "search.page1.400": {
+          "medianMs": 0.084699999999998,
+          "p50Ms": 0.084699999999998,
+          "p95Ms": 1.0483999999999014,
+          "class": "production",
+          "gate": false
+        },
+        "search.page10.400": {
+          "medianMs": 0.08350000000007185,
+          "p50Ms": 0.08350000000007185,
+          "p95Ms": 0.19209999999998217,
+          "class": "production",
+          "gate": false
+        },
+        "search.terms.400": {
+          "medianMs": 0.10379999999997835,
+          "p50Ms": 0.10379999999997835,
+          "p95Ms": 0.19399999999995998,
+          "class": "production",
+          "gate": true
+        }
+      }
+    }
+  ]
+}

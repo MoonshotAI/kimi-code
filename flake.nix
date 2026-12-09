@@ -51,27 +51,27 @@
       # derivation shape as nixpkgs' bun package, with the version and source
       # swapped. Hashes are the official sha256 digests published on the
       # GitHub release (SRI form).
-      bunVersion = "1.4.4";
+      bunVersion = "1.4.5";
       bunSources = {
         "aarch64-darwin" = {
           url = "bun-darwin-aarch64.zip";
           sourceRoot = "bun-darwin-aarch64";
-          hash = "sha256-wkDX8My5DCY6hJ/NsJt+5iYw2SE0jtaq/ahrnVd7xRA=";
+          hash = "sha256-tda8LhPK8U5XyJZh6J79Bz/xYWW0G/5DiCYWQQYJzRA=";
         };
         "x86_64-darwin" = {
           url = "bun-darwin-x64-baseline.zip";
           sourceRoot = "bun-darwin-x64-baseline";
-          hash = "sha256-1KFVrfv9CRVes7oFyeOlRPOSl9emhhbTx3WfZ6tcR9w=";
+          hash = "sha256-+wEhc5p+gOdRG2v+TSEWQitIuhigE6yt7wxCU0jpWJE=";
         };
         "aarch64-linux" = {
           url = "bun-linux-aarch64.zip";
           sourceRoot = null;
-          hash = "sha256-uqa7NvUdblhWHgK76oJQOKnfRU9nPW13bou/hvjHhQ4=";
+          hash = "sha256-GGVqO/DqVkH1eWrkITt1JVV5pwoP3tLzN5M3hVaM34Q=";
         };
         "x86_64-linux" = {
           url = "bun-linux-x64.zip";
           sourceRoot = null;
-          hash = "sha256-v4zL+ysLgBWeD5ptFcVTF63YB3U028YTCj7bUvzLOVw=";
+          hash = "sha256-lFWbO1KJlaSUUvnyQEzsdPLv19BuCgAKjNIUsCw2Zus=";
         };
       };
 
@@ -281,7 +281,7 @@
             # "got: sha256-…"; paste that value here.
             outputHashMode = "recursive";
             outputHashAlgo = "sha256";
-            outputHash = "sha256-wAkkX9+Nt7Fq24Pf6nL9+K1QSUwr8W5JXsyk1yPOKVw=";
+            outputHash = lib.fakeSha256;
           });
 
           kimi-code = pkgs.stdenv.mkDerivation (finalAttrs: {
@@ -329,7 +329,7 @@
               # apps/kimi-code/dist-web and fails if that directory is
               # missing. The bundle is committed (synced from the code-app
               # repo) — verify it is in place before producing the binary.
-              node apps/kimi-code/scripts/check-web-assets.mjs
+              bun apps/kimi-code/scripts/check-web-assets.mjs
               (cd apps/kimi-code && bun run build:native:bun)
               runHook postBuild
             '';

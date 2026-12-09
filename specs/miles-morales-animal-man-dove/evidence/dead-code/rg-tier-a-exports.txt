@@ -1,0 +1,100 @@
+.\apps\vscode\webview-ui\src\services\config.ts:40:export const FILE_PICKER_CONFIG = {
+.\scripts\prompt-optimizer\src\benchmark\cases.ts:986:export function getCasesByCategory(category: string): BenchmarkCase[] {
+.\workbuddy-agents-all\agents\wb-customer-support-expert.md:105:    escalation_to_private: true
+.\apps\desktop\src\shared\browser-overlay.ts:81:export type BrowserOverlayDialogVariant = NonNullable<BrowserOverlayDialogRequest['variant']>;
+.\apps\desktop\src\shared\browser-device.ts:11:export type BrowserDeviceOrientation = Static<typeof BrowserDeviceOrientationSchema>;
+.\apps\desktop\src\shared\browser-device.ts:12:export type BrowserDeviceScaleMode = Static<typeof BrowserDeviceScaleModeSchema>;
+.\apps\desktop\src\shared\browser-device.ts:202:export const BrowserDeviceOrientationSchema = Type.Enum(['portrait', 'landscape']);
+.\apps\desktop\src\shared\browser-device.ts:203:export const BrowserDeviceScaleModeSchema = Type.Enum(['fit', 'fixed']);
+.\apps\desktop\src\shared\browser-device.ts:207:  profileId: BrowserDeviceProfileIdSchema, orientation: BrowserDeviceOrientationSchema,
+.\apps\desktop\src\shared\browser-device.ts:209:  mobile: Type.Boolean(), touch: Type.Boolean(), scaleMode: BrowserDeviceScaleModeSchema,
+.\apps\desktop\src\shared\browser-device.ts:228:const Base = { enabled: Type.Literal(true), orientation: BrowserDeviceOrientationSchema };
+.\apps\desktop\src\shared\browser-control.ts:29:export const BrowserControlLabelsSchema = Type.Object({
+.\apps\desktop\src\shared\browser-control.ts:39:  labels: BrowserControlLabelsSchema, colorScheme: Type.Enum(['light', 'dark']), reducedMotion: Type.Boolean(),
+.\apps\desktop\src\shared\browser-control.ts:47:export type BrowserControlLabels = Static<typeof BrowserControlLabelsSchema>;
+.\apps\desktop\src\shared\browser-control.ts:55:  browserId: BrowserIdSchema, revision: Revision, startedAt: Type.Number(), labels: BrowserControlLabelsSchema,
+.\apps\desktop\src\shared\browser-automation.ts:37:export type BrowserElementsScope = Static<typeof ElementsScope>;
+.\apps\desktop\src\shared\browser-automation.ts:109:export type BrowserPoint = Static<typeof Point>;
+.\apps\desktop\src\shared\browser-automation.ts:110:export type BrowserLoadState = Static<typeof LoadState>;
+.\apps\desktop\src\shared\browser-automation.ts:111:export type BrowserMouseButton = Static<typeof MouseButton>;
+.\apps\desktop\src\shared\browser-automation.ts:519:export type BrowserClickCandidate = Static<typeof ClickCandidate>;
+.\apps\desktop\src\shared\browser-annotation.ts:71:export function isBrowserAnnotationCaptureAction(value: unknown): value is BrowserAnnotationCaptureAction {
+.\apps\desktop\src\shared\action-ids.ts:64:export type ActionInvokedId = (typeof ACTION_INVOKED_IDS)[number];
+.\apps\desktop\src\backend\desktopBackend.ts:55:export function createDesktopBackendAuth(token: string): DesktopBackendAuth {
+.\packages\kap-server\src\services\hosts\hostFanout.ts:142:export async function findOnHosts<T extends object>(
+.\packages\pi-tui\native\linux\src\clipboard-worker.h:27:static void* read_on_private_thread(void* unused) {
+.\packages\pi-tui\native\linux\src\clipboard-worker.h:53:        if (pthread_create(&thread, 0, read_on_private_thread, 0) == 0) {
+.\apps\desktop\src\main\ipc\ipc-channels.ts:195:export interface WindowsMenuPopupRequest {
+.\apps\kimi-code\src\utils\region.ts:35:export function currentKimiManagedRuntimeAuth(): ManagedKimiRuntimeAuth {
+.\apps\kimi-code\src\tui\utils\terminal-focus.ts:73:export function isSettlingKey(since: number, now = Date.now()): boolean {
+.\apps\kimi-code\src\cli\sub\web\shared.ts:15:export const DEFAULT_SERVER_ORIGIN = serverOrigin(DEFAULT_SERVER_HOST, DEFAULT_SERVER_PORT);
+.\apps\kimi-code\src\tui\utils\model-switch.ts:17:export const MODEL_SWITCH_CACHE_WARNING = (): string => t('tui.messages.configModelCachedWarning');
+.\apps\kimi-code\src\cli\sub\web\legacy-kill.ts:51:export const LEGACY_SERVER_MAX_VERSION = '0.28.0';
+.\apps\kimi-code\src\utils\model-switch-confirm-config.ts:113:export function needsModelSwitchConfirmConfigRefresh(): boolean {
+.\apps\kimi-code\src\tui\utils\capability-marketplace.ts:30:export function marketplaceEntryIdForInstalledPlugin(
+.\apps\kimi-code\src\tui\utils\capability-marketplace.ts:37:export function dedupeCapabilityMarketplaceEntries(
+.\apps\kimi-code\src\tui\utils\capability-marketplace.ts:52:export function installedPluginForMarketplaceEntry(
+.\apps\kimi-code\src\cli\sub\superagent\client.ts:141:export function newestServer(servers: readonly SuperAgentServer[]): SuperAgentServer | undefined {
+.\apps\kimi-code\src\tui\utils\background-task-status.ts:16:export type BackgroundTaskTranscriptPhase = 'started' | 'updated' | 'terminal';
+.\apps\kimi-code\src\tui\theme\index.ts:31:export function isThemeName(_value: string): _value is ThemeName {
+.\apps\kimi-code\src\tui\theme\index.ts:61:export function getColorPaletteSync(theme: ThemeName): ResolvedPalette {
+.\apps\kimi-code\src\utils\clipboard\clipboard-common.ts:97:export interface RunCommandAsyncOptions extends RunCommandOptions {
+.\apps\kimi-code\src\utils\clipboard\clipboard-common.ts:102:export type RunCommandAsync = (
+.\apps\kimi-code\src\utils\clipboard\clipboard-common.ts:105:  options?: RunCommandAsyncOptions,
+.\apps\kimi-code\src\utils\clipboard\clipboard-common.ts:167:  options?: RunCommandAsyncOptions,
+.\apps\desktop\src\main\browser\browser-automation.ts:929:export function browserAutomationGeneration(browserId: string): number | null {
+.\apps\desktop\src\main\browser\browser-automation.ts:933:export function browserAutomationState(browserId: string) {
+.\packages\kap-server\src\middleware\schema.ts:60:export function buildRouteSchema(options: RouteSchemaOptions): Record<string, unknown> {
+.\packages\kap-server\src\lib\fileLaunch.ts:91:export function getAvailableOpenInApps(
+.\apps\kimi-code\src\tui\constant\rendering.ts:25:export const NOTIFY_PANEL_PAGE_LINES = 8;
+.\packages\node-sdk\src\types.ts:302:export type TextPromptPart = Extract<ContentPart, { type: 'text' }>;
+.\packages\node-sdk\src\model-provider.ts:140:export type OAuthTokenProviderResolver = (
+.\apps\kimi-code\src\tui\components\dialogs\model-selector.ts:70:export function createModelChoiceOptions(
+.\apps\kimi-code\src\tui\components\dialogs\hover-row.ts:4:export function paintHoverRow(line: string, width: number, background: string): string {
+.\packages\minidb\src\worker\text-build-core.ts:444:export function readBaseDocsImage(r: ByteReader): {
+.\packages\minidb\src\worker\text-build-core.ts:471:export async function readBaseDocsImageAsync(
+.\packages\minidb\src\worker\text-build-core.ts:814:export function isTextBuildSegmentFile(name: string): boolean {
+.\packages\minidb\src\text-index\image.ts:154: *  readTextDictionaryImageAsync / readTextDocsImageAsync output, structurally
+.\packages\minidb\src\stats.ts:8:export function createMiniDbStats() {
+.\packages\minidb\src\stats.ts:103:export type MiniDbStats = ReturnType<typeof createMiniDbStats>;
+.\packages\migration-legacy\test\kimi-cli-schema.test.ts:3:import { OldKimiJsonSchema, OldSessionStateSchema } from '../src/kimi-cli-schema.js';
+.\packages\migration-legacy\test\kimi-cli-schema.test.ts:5:describe('OldKimiJsonSchema', () => {
+.\packages\migration-legacy\test\kimi-cli-schema.test.ts:13:    const parsed = OldKimiJsonSchema.parse(input);
+.\packages\migration-legacy\test\kimi-cli-schema.test.ts:20:    expect(() => OldKimiJsonSchema.parse(input)).not.toThrow();
+.\packages\minidb\src\generation-loader.ts:28:  readTextDictionaryImageAsync,
+.\packages\minidb\src\generation-loader.ts:534:          const dictEntries = await readTextDictionaryImageAsync(dictPayload);
+.\packages\minidb\src\crc32.ts:42:export const _private = {
+.\packages\minidb\src\generation-builder.ts:41:  readTextDictionaryImageAsync,
+.\packages\minidb\src\generation-builder.ts:92:  readBaseDocsImageAsync,
+.\packages\minidb\src\generation-builder.ts:711:          const dictEntries = (await readTextDictionaryImageAsync(dictPayload)).map(
+.\packages\minidb\src\generation-builder.ts:720:          const baseDocs = await readBaseDocsImageAsync(baseDocsPayload);
+.\packages\minidb\src\codec.ts:507:export function scanFrameRefsFile(
+.\packages\minidb\src\codec.ts:877:export function parseBuffer(
+.\packages\minidb\src\mini-db.ts:25:import { readGenerationFileCheckedAsync, readTextDictionaryImageAsync } from './gen-codec.js';
+.\packages\minidb\src\mini-db.ts:64:import { createMiniDbStats } from './stats.js';
+.\packages\minidb\src\mini-db.ts:89:  readBaseDocsImageAsync,
+.\packages\minidb\src\mini-db.ts:303:  readonly stats = createMiniDbStats();
+.\packages\minidb\src\mini-db.ts:1014:      const dictEntries = (await readTextDictionaryImageAsync(dictPayload)).map(
+.\packages\minidb\src\mini-db.ts:1023:      const baseDocs = await readBaseDocsImageAsync(baseDocsPayload);
+.\packages\minidb\src\gen-codec.ts:1003:export function readTextDictionaryImage(r: ByteReader): TextDictImageEntry[] {
+.\packages\minidb\src\gen-codec.ts:1012:export async function readTextDictionaryImageAsync(
+.\apps\kimi-code\src\native\native-assets.ts:392:export function nativeAssetCacheExists(
+.\apps\kimi-code\src\constant\app.ts:52:export const KIMI_CODE_LOG_DIR_NAME = 'logs';
+.\packages\migration-legacy\src\sessions\index.ts:4:import { OldKimiJsonSchema } from '../kimi-cli-schema.js';
+.\packages\migration-legacy\src\sessions\index.ts:255:    const parsed = OldKimiJsonSchema.parse(JSON.parse(text));
+.\packages\migration-legacy\src\paths.ts:11:export const sourceMcpOauthDir = (src: string): string => join(src, 'mcp-oauth');
+.\packages\migration-legacy\src\kimi-cli-schema.ts:3:export const OldWorkDirMetaSchema = z.object({
+.\packages\migration-legacy\src\kimi-cli-schema.ts:9:export const OldKimiJsonSchema = z.object({
+.\packages\migration-legacy\src\kimi-cli-schema.ts:10:  work_dirs: z.array(OldWorkDirMetaSchema).default([]),
+.\packages\migration-legacy\src\kimi-cli-schema.ts:52:export type OldKimiJson = z.infer<typeof OldKimiJsonSchema>;
+.\packages\migration-legacy\src\kimi-cli-schema.ts:53:export type OldWorkDirMeta = z.infer<typeof OldWorkDirMetaSchema>;
+.\packages\migration-legacy\src\imported-session.ts:49:export function forgetImportedProjectIds(targetHome?: string): void {
+.\packages\migration-legacy\src\detect.ts:5:import { OldKimiJsonSchema } from './kimi-cli-schema.js';
+.\packages\migration-legacy\src\detect.ts:77:    const parsed = OldKimiJsonSchema.parse(JSON.parse(text));
+.\packages\app-components\src\composer\modelMenuLayout.ts:5:export const MODEL_MENU_TWO_LINE_ROW_HEIGHT = 46;
+.\packages\app-client\src\icons\icons.ts:94:import KimiBrowserPointer from '~icons/kimi/browser-pointer';
+.\packages\app-client\src\icons\icons.ts:339:import RawKimiBrowserPointer from '~icons/kimi/browser-pointer?raw';
+.\packages\app-client\src\icons\icons.ts:901:  'browser-pointer': entry(KimiBrowserPointer, RawKimiBrowserPointer),
+.\packages\app-client\src\client\promptPrediction.ts:6:export interface PromptPredictionSuggestion {
+.\packages\app-client\src\client\sessionActions.ts:245:export type UseSessionActions = ReturnType<typeof createSessionActions>;
+.\packages\app-client\src\client\usePromptPipeline.ts:874:export type UsePromptPipeline = ReturnType<typeof usePromptPipeline>;

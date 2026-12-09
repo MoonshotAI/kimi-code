@@ -1,0 +1,160 @@
+ M .upstream/PLAYBOOK.md
+ M .upstream/ledger.tsv
+ M .upstream/release-ledger.tsv
+ M DEVELOP.md
+ M apps/desktop/src/backend/desktopBackend.ts
+ M apps/desktop/src/main/browser/browser-automation.ts
+ M apps/desktop/src/main/ipc/ipc-channels.ts
+ M apps/desktop/src/main/terminal/manager.ts
+ M apps/desktop/src/shared/action-ids.ts
+ M apps/desktop/src/shared/browser-annotation.ts
+ M apps/desktop/src/shared/browser-automation.ts
+ M apps/desktop/src/shared/browser-control.ts
+ M apps/desktop/src/shared/browser-device.ts
+ M apps/desktop/src/shared/browser-overlay.ts
+ M apps/desktop/tests/main/terminal/manager.test.ts
+ M apps/kimi-code/src/cli/commands.ts
+ M apps/kimi-code/src/cli/main.ts
+ M apps/kimi-code/src/cli/run-shell.ts
+ M apps/kimi-code/src/cli/sub/doctor.ts
+ M apps/kimi-code/src/cli/sub/login.ts
+ M apps/kimi-code/src/cli/sub/superagent/client.ts
+ M apps/kimi-code/src/cli/sub/web/legacy-kill.ts
+ M apps/kimi-code/src/cli/sub/web/shared.ts
+ M apps/kimi-code/src/constant/app.ts
+ M apps/kimi-code/src/i18n/index.ts
+ M apps/kimi-code/src/i18n/locales/en.ts
+ M apps/kimi-code/src/i18n/locales/zh.ts
+ M apps/kimi-code/src/main.ts
+ M apps/kimi-code/src/native/native-assets.ts
+ M apps/kimi-code/src/tui/commands/info.ts
+ M apps/kimi-code/src/tui/commands/prompts.ts
+ M apps/kimi-code/src/tui/components/chrome/prompt-optimizer-activity-line.ts
+ D apps/kimi-code/src/tui/components/dialogs/hover-row.ts
+ M apps/kimi-code/src/tui/components/dialogs/model-selector.ts
+ M apps/kimi-code/src/tui/components/messages/tool-call.ts
+ M apps/kimi-code/src/tui/components/messages/tool-renderers/registry.ts
+ M apps/kimi-code/src/tui/components/panes/btw-panel.ts
+ M apps/kimi-code/src/tui/constant/rendering.ts
+ M apps/kimi-code/src/tui/controllers/btw-panel.ts
+ M apps/kimi-code/src/tui/controllers/prompt-optimizer-activity.ts
+ M apps/kimi-code/src/tui/controllers/session-event-handler.ts
+ M apps/kimi-code/src/tui/controllers/streaming-ui.ts
+ M apps/kimi-code/src/tui/controllers/subagent-event-handler.ts
+ M apps/kimi-code/src/tui/kimi-tui.ts
+ M apps/kimi-code/src/tui/theme/index.ts
+ M apps/kimi-code/src/tui/utils/background-task-status.ts
+ M apps/kimi-code/src/tui/utils/capability-marketplace.ts
+ M apps/kimi-code/src/tui/utils/model-switch.ts
+ M apps/kimi-code/src/tui/utils/terminal-focus.ts
+ M apps/kimi-code/src/utils/clipboard/clipboard-common.ts
+ M apps/kimi-code/src/utils/model-switch-confirm-config.ts
+ M apps/kimi-code/src/utils/region.ts
+ M apps/kimi-code/test/tui/commands/spec.test.ts
+ M apps/kimi-code/test/tui/components/messages/tool-call.test.ts
+ M apps/kimi-code/test/tui/components/messages/tool-renderers/registry.test.ts
+ M apps/kimi-code/test/tui/controllers/session-event-handler-compaction.test.ts
+ M apps/kimi-code/test/tui/controllers/session-event-handler-goal-queue.test.ts
+ M apps/kimi-code/test/tui/controllers/subagent-event-handler.test.ts
+ M apps/kimi-code/test/tui/kimi-tui-message-flow.test.ts
+ M apps/kimi-code/test/tui/signal-handlers.test.ts
+ M apps/vscode/webview-ui/src/services/config.ts
+ M docs/en/customization/hooks.md
+ M docs/en/reference/tools.md
+ M docs/en/release-notes/changelog.md
+ M docs/zh/customization/hooks.md
+ M docs/zh/reference/tools.md
+ M docs/zh/release-notes/changelog.md
+ M packages/acp-server/src/start.ts
+ M packages/agent-core-v2/docs/config-manifest.toml
+ M packages/agent-core-v2/src/agent/contextMemory/toolResultRender.ts
+ M packages/agent-core-v2/src/app/sessionIndex/sessionIndexProjector.ts
+ M packages/agent-core-v2/src/app/sessionIndex/sessionIndexService.ts
+ M packages/agent-core-v2/src/features/draftReview/draftReview.ts
+ M packages/agent-core-v2/src/features/draftReview/draftReviewPrompt.ts
+ M packages/agent-core-v2/src/features/draftReview/draftReviewService.ts
+ M packages/agent-core-v2/src/features/operationLog/operationService.ts
+ M packages/agent-core-v2/src/features/plan/tools/exit-plan-mode/exitPlanModeTool.ts
+ M packages/agent-core-v2/src/features/spec/injection/specModeInjection.ts
+ M packages/agent-core-v2/src/features/spec/run/specRunInjection.ts
+ M packages/agent-core-v2/src/features/spec/run/specVerifierService.ts
+ M packages/agent-core-v2/src/features/spec/tools/exit-spec-mode/exitSpecModeTool.ts
+ M packages/agent-core-v2/src/index.ts
+ M packages/agent-core-v2/src/session/subagent/runAgentTurn.ts
+ M packages/agent-core-v2/src/tool/executor/legacy-adapter.ts
+ M packages/agent-core-v2/src/tool/toolContract.ts
+ M packages/agent-core-v2/test/agent/contextProjector/contextProjector.bench.ts
+ M packages/agent-core-v2/test/agent/modeMutex/modeMutex.test.ts
+ M packages/agent-core-v2/test/app/sessionIndex/sessionIndex.test.ts
+ M packages/agent-core-v2/test/features/externalHooks/integration.test.ts
+ M packages/agent-core-v2/test/features/modeEntry/modeEntryTools.test.ts
+ M packages/agent-core-v2/test/features/plan/stubs.ts
+ M packages/agent-core-v2/test/features/spec/enterSpecModeTool.test.ts
+ M packages/agent-core-v2/test/features/spec/exitSpecModeTool.test.ts
+ M packages/agent-core-v2/test/features/spec/specGoalGuard.test.ts
+ M packages/agent-core-v2/test/features/spec/specRun.test.ts
+ M packages/agent-core-v2/test/remote/protocol.test.ts
+ M packages/app-client/src/client/promptPrediction.ts
+ M packages/app-client/src/client/sessionActions.ts
+ M packages/app-client/src/client/usePromptPipeline.ts
+ M packages/app-components/package.json
+ M packages/app-components/src/chat/ThinkingBlock.vue
+ M packages/app-components/src/composer/modelMenuLayout.ts
+ M packages/app-markdown/src/Markdown.vue
+ M packages/app-markdown/src/lib/codeFences.ts
+ M packages/app-markdown/src/lib/imageSources.ts
+ M packages/app-markdown/src/lib/textScanning.test.ts
+ M packages/core/src/loop/loop-actor.ts
+ M packages/core/src/loop/state.ts
+ M packages/kap-server/package.json
+ M packages/kap-server/src/lib/fileLaunch.ts
+ M packages/kap-server/src/middleware/schema.ts
+ M packages/kap-server/src/routes/superagent.ts
+ M packages/kap-server/src/services/hosts/hostFanout.ts
+ M packages/kap-server/src/transport/ws/v1/sessionEventBroadcaster.ts
+ M packages/kap-server/test/search/searchService.bench.ts
+ M packages/klient/src/transports/memory/dispatcher.ts
+ M packages/klient/src/transports/memory/index.ts
+ M packages/klient/test/memory.test.ts
+ M packages/migration-legacy/src/imported-session.ts
+ M packages/migration-legacy/src/kimi-cli-schema.ts
+ M packages/migration-legacy/src/paths.ts
+ M packages/minidb/src/codec.ts
+ M packages/minidb/src/crc32.ts
+ M packages/minidb/src/gen-codec.ts
+ M packages/minidb/src/stats.ts
+ M packages/minidb/src/worker/text-build-core.ts
+ M packages/node-sdk/src/events.ts
+ M packages/node-sdk/src/model-provider.ts
+ M packages/node-sdk/src/sdk-rpc-client-v2.ts
+ M packages/node-sdk/src/types.ts
+ M scripts/checks/baselines/oxlint-ratchet.json
+ M scripts/prompt-optimizer/src/benchmark/cases.ts
+ M tools/review/upstream-drift-allow.txt
+?? .changeset/desktop-windows-ssh-terminal-path.md
+?? .changeset/draft-review-visibility.md
+?? .changeset/feedback-attachment-preview.md
+?? apps/kimi-code/src/cli/sub/doctor-command.ts
+?? apps/kimi-code/src/tui/components/messages/tool-renderers/preflight.ts
+?? apps/kimi-code/src/tui/controllers/draft-review-activity.ts
+?? apps/kimi-code/src/tui/controllers/helper-activity.ts
+?? apps/kimi-code/test/tui/controllers/draft-review-activity.test.ts
+?? packages/agent-core-v2/src/features/draftReview/configSection.ts
+?? packages/agent-core-v2/test/agent/replayBuilder/replay.bench.ts
+?? packages/agent-core-v2/test/app/sessionIndex/sessionIndexList.bench.ts
+?? packages/agent-core-v2/test/features/draftReview/
+?? packages/app-components/test/helpers/
+?? packages/app-components/test/thinkingBlock.test.ts
+?? packages/core/test/llm/delta/adversarial.test.ts
+?? packages/kap-server/test/search/benchSupport.ts
+?? packages/kap-server/test/search/search.bench.ts
+?? release-notes/1.6.0/
+?? scripts/audit/
+?? scripts/perf/
+?? scripts/test/bench-output.test.ts
+?? scripts/test/dead-code-audit.test.ts
+?? scripts/test/export-surface.test.ts
+?? scripts/test/loc-audit.test.ts
+?? scripts/test/package-graph.test.ts
+?? scripts/test/startup-output.test.ts
+?? specs/miles-morales-animal-man-dove/

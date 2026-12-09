@@ -1,0 +1,581 @@
+{
+  "schemaVersion": 1,
+  "environment": {
+    "platform": "win32",
+    "bun": "1.4.4",
+    "cpu": "Intel(R) Core(TM) Ultra 9 285K",
+    "cpus": 24
+  },
+  "workloads": [
+    {
+      "id": "W2",
+      "gate": "tool-exchange heavy history.*current \\(single-pass\\)",
+      "runs": [
+        {
+          "repetition": 1,
+          "wallMs": 5158.576,
+          "results": [
+            {
+              "label": "typical mid-session history (76 messages) > legacy (two-pass)",
+              "msPerOp": 0.095
+            },
+            {
+              "label": "typical mid-session history (76 messages) > current (single-pass)",
+              "msPerOp": 0.038
+            },
+            {
+              "label": "tool-exchange heavy history (6000 messages) > legacy (two-pass)",
+              "msPerOp": 0.812
+            },
+            {
+              "label": "tool-exchange heavy history (6000 messages) > current (single-pass)",
+              "msPerOp": 0.891
+            },
+            {
+              "label": "adjacent user-prompt merging (2000 messages x 500 chars) > legacy (O(k²) re-merge)",
+              "msPerOp": 88.672
+            },
+            {
+              "label": "adjacent user-prompt merging (2000 messages x 500 chars) > current (O(k) accumulation)",
+              "msPerOp": 0.22
+            }
+          ]
+        },
+        {
+          "repetition": 2,
+          "wallMs": 4757.928000000001,
+          "results": [
+            {
+              "label": "typical mid-session history (76 messages) > legacy (two-pass)",
+              "msPerOp": 0.08
+            },
+            {
+              "label": "typical mid-session history (76 messages) > current (single-pass)",
+              "msPerOp": 0.024
+            },
+            {
+              "label": "tool-exchange heavy history (6000 messages) > legacy (two-pass)",
+              "msPerOp": 0.741
+            },
+            {
+              "label": "tool-exchange heavy history (6000 messages) > current (single-pass)",
+              "msPerOp": 0.856
+            },
+            {
+              "label": "adjacent user-prompt merging (2000 messages x 500 chars) > legacy (O(k²) re-merge)",
+              "msPerOp": 81.534
+            },
+            {
+              "label": "adjacent user-prompt merging (2000 messages x 500 chars) > current (O(k) accumulation)",
+              "msPerOp": 0.224
+            }
+          ]
+        },
+        {
+          "repetition": 3,
+          "wallMs": 4801.0286,
+          "results": [
+            {
+              "label": "typical mid-session history (76 messages) > legacy (two-pass)",
+              "msPerOp": 0.076
+            },
+            {
+              "label": "typical mid-session history (76 messages) > current (single-pass)",
+              "msPerOp": 0.026
+            },
+            {
+              "label": "tool-exchange heavy history (6000 messages) > legacy (two-pass)",
+              "msPerOp": 0.734
+            },
+            {
+              "label": "tool-exchange heavy history (6000 messages) > current (single-pass)",
+              "msPerOp": 0.821
+            },
+            {
+              "label": "adjacent user-prompt merging (2000 messages x 500 chars) > legacy (O(k²) re-merge)",
+              "msPerOp": 82.415
+            },
+            {
+              "label": "adjacent user-prompt merging (2000 messages x 500 chars) > current (O(k) accumulation)",
+              "msPerOp": 0.249
+            }
+          ]
+        }
+      ],
+      "gates": {
+        "adjacent user-prompt merging (2000 messages x 500 chars) > current (O(k) accumulation)": {
+          "medianMs": 0.224,
+          "samplesMs": [
+            0.22,
+            0.224,
+            0.249
+          ],
+          "class": "production",
+          "gate": false
+        },
+        "adjacent user-prompt merging (2000 messages x 500 chars) > legacy (O(k²) re-merge)": {
+          "medianMs": 82.415,
+          "samplesMs": [
+            88.672,
+            81.534,
+            82.415
+          ],
+          "class": "comparator",
+          "gate": false
+        },
+        "tool-exchange heavy history (6000 messages) > current (single-pass)": {
+          "medianMs": 0.856,
+          "samplesMs": [
+            0.891,
+            0.856,
+            0.821
+          ],
+          "class": "production",
+          "gate": true
+        },
+        "tool-exchange heavy history (6000 messages) > legacy (two-pass)": {
+          "medianMs": 0.741,
+          "samplesMs": [
+            0.812,
+            0.741,
+            0.734
+          ],
+          "class": "comparator",
+          "gate": false
+        },
+        "typical mid-session history (76 messages) > current (single-pass)": {
+          "medianMs": 0.026,
+          "samplesMs": [
+            0.038,
+            0.024,
+            0.026
+          ],
+          "class": "production",
+          "gate": false
+        },
+        "typical mid-session history (76 messages) > legacy (two-pass)": {
+          "medianMs": 0.08,
+          "samplesMs": [
+            0.095,
+            0.08,
+            0.076
+          ],
+          "class": "comparator",
+          "gate": false
+        }
+      }
+    },
+    {
+      "id": "W3",
+      "gate": "search\\.terms\\.400",
+      "runs": [
+        {
+          "repetition": 1,
+          "wallMs": 1100.566499999999,
+          "metrics": {
+            "search.terms.400": {
+              "medianMs": 0.08899999999994179,
+              "p50Ms": 0.08899999999994179,
+              "p95Ms": 0.22460000000000946
+            },
+            "search.literal.400": {
+              "medianMs": 0.12940000000003238,
+              "p50Ms": 0.12940000000003238,
+              "p95Ms": 0.29339999999990596
+            },
+            "search.page1.400": {
+              "medianMs": 0.11850000000004002,
+              "p50Ms": 0.11850000000004002,
+              "p95Ms": 1.754699999999957
+            },
+            "search.page10.400": {
+              "medianMs": 0.0745000000000573,
+              "p50Ms": 0.0745000000000573,
+              "p95Ms": 0.20580000000006748
+            },
+            "search.eventLoop.p99": {
+              "medianMs": 0,
+              "p50Ms": 0,
+              "p95Ms": 0
+            }
+          }
+        },
+        {
+          "repetition": 2,
+          "wallMs": 1100.3692999999985,
+          "metrics": {
+            "search.terms.400": {
+              "medianMs": 0.12259999999992033,
+              "p50Ms": 0.12259999999992033,
+              "p95Ms": 0.2338000000000875
+            },
+            "search.literal.400": {
+              "medianMs": 0.14229999999997744,
+              "p50Ms": 0.14229999999997744,
+              "p95Ms": 0.26139999999998054
+            },
+            "search.page1.400": {
+              "medianMs": 0.058300000000031105,
+              "p50Ms": 0.058300000000031105,
+              "p95Ms": 1.5674999999999955
+            },
+            "search.page10.400": {
+              "medianMs": 0.10609999999996944,
+              "p50Ms": 0.10609999999996944,
+              "p95Ms": 0.2115000000000009
+            },
+            "search.eventLoop.p99": {
+              "medianMs": 0,
+              "p50Ms": 0,
+              "p95Ms": 0
+            }
+          }
+        },
+        {
+          "repetition": 3,
+          "wallMs": 1107.3955999999998,
+          "metrics": {
+            "search.terms.400": {
+              "medianMs": 0.11599999999998545,
+              "p50Ms": 0.11599999999998545,
+              "p95Ms": 0.3169000000000324
+            },
+            "search.literal.400": {
+              "medianMs": 0.1571999999999889,
+              "p50Ms": 0.1571999999999889,
+              "p95Ms": 1.4764999999999873
+            },
+            "search.page1.400": {
+              "medianMs": 0.10359999999991487,
+              "p50Ms": 0.10359999999991487,
+              "p95Ms": 0.2663000000000011
+            },
+            "search.page10.400": {
+              "medianMs": 0.12250000000005912,
+              "p50Ms": 0.12250000000005912,
+              "p95Ms": 0.18269999999995434
+            },
+            "search.eventLoop.p99": {
+              "medianMs": 0,
+              "p50Ms": 0,
+              "p95Ms": 0
+            }
+          }
+        }
+      ],
+      "gates": {
+        "search.eventLoop.p99": {
+          "medianMs": 0,
+          "p50Ms": 0,
+          "p95Ms": 0,
+          "class": "production",
+          "gate": false
+        },
+        "search.literal.400": {
+          "medianMs": 0.14229999999997744,
+          "p50Ms": 0.14229999999997744,
+          "p95Ms": 0.29339999999990596,
+          "class": "production",
+          "gate": false
+        },
+        "search.page1.400": {
+          "medianMs": 0.10359999999991487,
+          "p50Ms": 0.10359999999991487,
+          "p95Ms": 1.5674999999999955,
+          "class": "production",
+          "gate": false
+        },
+        "search.page10.400": {
+          "medianMs": 0.10609999999996944,
+          "p50Ms": 0.10609999999996944,
+          "p95Ms": 0.20580000000006748,
+          "class": "production",
+          "gate": false
+        },
+        "search.terms.400": {
+          "medianMs": 0.11599999999998545,
+          "p50Ms": 0.11599999999998545,
+          "p95Ms": 0.2338000000000875,
+          "class": "production",
+          "gate": true
+        }
+      }
+    },
+    {
+      "id": "W4",
+      "gate": "session\\.list\\.p50",
+      "runs": [
+        {
+          "repetition": 1,
+          "wallMs": 8857.875600000003,
+          "metrics": {
+            "session.list.p50": {
+              "medianMs": 376.53440000000046,
+              "p50Ms": 376.53440000000046,
+              "p95Ms": 418.90440000000035
+            },
+            "session.list.p95": {
+              "medianMs": 418.90440000000035,
+              "p50Ms": 376.53440000000046,
+              "p95Ms": 418.90440000000035
+            }
+          }
+        },
+        {
+          "repetition": 2,
+          "wallMs": 8851.807999999997,
+          "metrics": {
+            "session.list.p50": {
+              "medianMs": 375.20719999999983,
+              "p50Ms": 375.20719999999983,
+              "p95Ms": 426.90360000000055
+            },
+            "session.list.p95": {
+              "medianMs": 426.90360000000055,
+              "p50Ms": 375.20719999999983,
+              "p95Ms": 426.90360000000055
+            }
+          }
+        },
+        {
+          "repetition": 3,
+          "wallMs": 8978.278600000005,
+          "metrics": {
+            "session.list.p50": {
+              "medianMs": 376.77090000000044,
+              "p50Ms": 376.77090000000044,
+              "p95Ms": 415.0813999999996
+            },
+            "session.list.p95": {
+              "medianMs": 415.0813999999996,
+              "p50Ms": 376.77090000000044,
+              "p95Ms": 415.0813999999996
+            }
+          }
+        }
+      ],
+      "gates": {
+        "session.list.p50": {
+          "medianMs": 376.53440000000046,
+          "p50Ms": 376.53440000000046,
+          "p95Ms": 418.90440000000035,
+          "class": "production",
+          "gate": true
+        },
+        "session.list.p95": {
+          "medianMs": 418.90440000000035,
+          "p50Ms": 376.53440000000046,
+          "p95Ms": 418.90440000000035,
+          "class": "production",
+          "gate": false
+        }
+      }
+    },
+    {
+      "id": "W5",
+      "gate": "one spinner line change per frame",
+      "runs": [
+        {
+          "repetition": 1,
+          "wallMs": 1915.0812000000005,
+          "results": [
+            {
+              "label": "render memo — flat child render > cached (warm)",
+              "msPerOp": 0.015
+            },
+            {
+              "label": "render memo — flat child render > uncached",
+              "msPerOp": 4.221
+            },
+            {
+              "label": "render memo — via GutterContainer > cached (warm)",
+              "msPerOp": 0.03
+            },
+            {
+              "label": "render memo — via GutterContainer > uncached",
+              "msPerOp": 4.578
+            },
+            {
+              "label": "TUI steady-state frame > 30000-line transcript, one spinner line change per frame",
+              "msPerOp": 0.992
+            }
+          ]
+        },
+        {
+          "repetition": 2,
+          "wallMs": 1897.9075000000012,
+          "results": [
+            {
+              "label": "render memo — flat child render > cached (warm)",
+              "msPerOp": 0.016
+            },
+            {
+              "label": "render memo — flat child render > uncached",
+              "msPerOp": 3.983
+            },
+            {
+              "label": "render memo — via GutterContainer > cached (warm)",
+              "msPerOp": 0.029
+            },
+            {
+              "label": "render memo — via GutterContainer > uncached",
+              "msPerOp": 4.302
+            },
+            {
+              "label": "TUI steady-state frame > 30000-line transcript, one spinner line change per frame",
+              "msPerOp": 1.023
+            }
+          ]
+        },
+        {
+          "repetition": 3,
+          "wallMs": 1947.5169999999998,
+          "results": [
+            {
+              "label": "render memo — flat child render > cached (warm)",
+              "msPerOp": 0.016
+            },
+            {
+              "label": "render memo — flat child render > uncached",
+              "msPerOp": 4.166
+            },
+            {
+              "label": "render memo — via GutterContainer > cached (warm)",
+              "msPerOp": 0.032
+            },
+            {
+              "label": "render memo — via GutterContainer > uncached",
+              "msPerOp": 4.784
+            },
+            {
+              "label": "TUI steady-state frame > 30000-line transcript, one spinner line change per frame",
+              "msPerOp": 0.885
+            }
+          ]
+        }
+      ],
+      "gates": {
+        "TUI steady-state frame > 30000-line transcript, one spinner line change per frame": {
+          "medianMs": 0.992,
+          "samplesMs": [
+            0.992,
+            1.023,
+            0.885
+          ],
+          "class": "production",
+          "gate": true
+        },
+        "render memo — flat child render > cached (warm)": {
+          "medianMs": 0.016,
+          "samplesMs": [
+            0.015,
+            0.016,
+            0.016
+          ],
+          "class": "production",
+          "gate": false
+        },
+        "render memo — flat child render > uncached": {
+          "medianMs": 4.166,
+          "samplesMs": [
+            4.221,
+            3.983,
+            4.166
+          ],
+          "class": "comparator",
+          "gate": false
+        },
+        "render memo — via GutterContainer > cached (warm)": {
+          "medianMs": 0.03,
+          "samplesMs": [
+            0.03,
+            0.029,
+            0.032
+          ],
+          "class": "production",
+          "gate": false
+        },
+        "render memo — via GutterContainer > uncached": {
+          "medianMs": 4.578,
+          "samplesMs": [
+            4.578,
+            4.302,
+            4.784
+          ],
+          "class": "comparator",
+          "gate": false
+        }
+      }
+    },
+    {
+      "id": "W6",
+      "gate": "session\\.replay\\.p50",
+      "runs": [
+        {
+          "repetition": 1,
+          "wallMs": 135.9670000000042,
+          "metrics": {
+            "session.replay.p50": {
+              "medianMs": 6.4818,
+              "p50Ms": 6.4818,
+              "p95Ms": 15.228300000000004
+            },
+            "session.replay.p95": {
+              "medianMs": 15.228300000000004,
+              "p50Ms": 6.4818,
+              "p95Ms": 15.228300000000004
+            }
+          }
+        },
+        {
+          "repetition": 2,
+          "wallMs": 144.26529999999912,
+          "metrics": {
+            "session.replay.p50": {
+              "medianMs": 7.4228999999999985,
+              "p50Ms": 7.4228999999999985,
+              "p95Ms": 16.776700000000005
+            },
+            "session.replay.p95": {
+              "medianMs": 16.776700000000005,
+              "p50Ms": 7.4228999999999985,
+              "p95Ms": 16.776700000000005
+            }
+          }
+        },
+        {
+          "repetition": 3,
+          "wallMs": 138.2390000000014,
+          "metrics": {
+            "session.replay.p50": {
+              "medianMs": 6.813900000000004,
+              "p50Ms": 6.813900000000004,
+              "p95Ms": 17.8109
+            },
+            "session.replay.p95": {
+              "medianMs": 17.8109,
+              "p50Ms": 6.813900000000004,
+              "p95Ms": 17.8109
+            }
+          }
+        }
+      ],
+      "gates": {
+        "session.replay.p50": {
+          "medianMs": 6.813900000000004,
+          "p50Ms": 6.813900000000004,
+          "p95Ms": 16.776700000000005,
+          "class": "production",
+          "gate": true
+        },
+        "session.replay.p95": {
+          "medianMs": 16.776700000000005,
+          "p50Ms": 6.813900000000004,
+          "p95Ms": 16.776700000000005,
+          "class": "production",
+          "gate": false
+        }
+      }
+    }
+  ]
+}

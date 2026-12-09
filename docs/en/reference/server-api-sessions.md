@@ -14,12 +14,13 @@ These endpoints create, list, and inspect sessions, drive session-level actions 
 | `GET /api/v1/sessions/{session_id}/profile` | Read the session profile |
 | `POST /api/v1/sessions/{session_id}/profile` | Update title, metadata, agent config |
 | `POST /api/v1/sessions/{session_id}/title/generate` | Generate a title via the managed `chat_title` tool |
-| `POST /api/v1/sessions/{session_id}:{action}` | Session actions: `fork` / `compact` / `undo` / `abort` / `btw` / `archive` / `restore` |
+| `POST /api/v1/sessions/{session_id}:{action}` | Session actions: `fork` / `compact` / `undo` / `abort` / `btw` / `move` / `archive` / `restore` |
 | `GET /api/v1/sessions/{session_id}/children` | List child sessions |
 | `POST /api/v1/sessions/{session_id}/children` | Create a child session (fork with a tag) |
 | `GET /api/v1/sessions/{session_id}/goal` | Current goal snapshot (`null` when none) |
 | `PATCH /api/v1/sessions/{session_id}/goal` | Edit the current goal's objective in place |
 | `GET /api/v1/sessions/{session_id}/warnings` | Session-level warnings |
+| `GET /api/v1/sessions/{session_id}/tower` | Tower status summary (requires the Tower experiment) |
 | `GET /api/v1/sessions/{session_id}/runtime` | Read the main agent's runtime binding |
 | `POST /api/v1/sessions/{session_id}/runtime` | Switch the main agent's runtime binding |
 | `POST /api/v1/sessions/{session_id}/export` | Export the session with diagnostics (zip stream, not enveloped) |
@@ -217,6 +218,20 @@ On success, `data` is `{ aborted: true }`.
 Starts a "by the way" side conversation: forks the main agent into a child agent whose tool calls are limited to the read-only tools `Read`, `Grep`, and `Glob`, so quick side questions run in isolation without touching the working context. Requires a usable model configuration.
 
 On success, `data` is `{ agent_id }` — the id of the new child agent.
+
+### `POST /api/v1/sessions/{session_id}:move`
+
+Moves an idle session to another working directory — the REST equivalent of moving the current session into a worktree from the worktree dialog. A live session moves with its id, history, and runtime state; a cold session is moved without being resumed. The target directory must exist and belong to this workspace (including an additional directory) or to a worktree of the workspace's repository.
+
+| Parameter | In | Type | Description |
+| --- | --- | --- | --- |
+| `work_dir` | body | string | **Required.** Absolute path of the destination directory |
+
+On success, `data` is [the session object](#the-session-object) with `cwd` set to the new directory.
+
+- `40001`: `work_dir` is missing, relative, or not a directory; the target belongs to another project; or the worktree no longer exists
+- `40401`: session not found
+- `40901`: the session is busy — a turn is running, prompts are pending, a compaction is in progress, or scheduled work is active
 
 ### `POST /api/v1/sessions/{session_id}:archive`
 

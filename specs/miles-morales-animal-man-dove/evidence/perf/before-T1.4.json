@@ -1,0 +1,147 @@
+{
+  "schemaVersion": 1,
+  "environment": {
+    "platform": "win32",
+    "bun": "1.4.4",
+    "cpu": "Intel(R) Core(TM) Ultra 9 285K",
+    "cpus": 24
+  },
+  "workloads": [
+    {
+      "id": "W3",
+      "gate": "search\\.terms\\.400",
+      "runs": [
+        {
+          "repetition": 1,
+          "wallMs": 1051.0415,
+          "metrics": {
+            "search.terms.400": {
+              "medianMs": 0.08420000000000982,
+              "p50Ms": 0.08420000000000982,
+              "p95Ms": 0.29759999999998854
+            },
+            "search.literal.400": {
+              "medianMs": 0.12199999999995725,
+              "p50Ms": 0.12199999999995725,
+              "p95Ms": 0.26689999999996417
+            },
+            "search.page1.400": {
+              "medianMs": 0.10800000000006094,
+              "p50Ms": 0.10800000000006094,
+              "p95Ms": 1.1196999999999662
+            },
+            "search.page10.400": {
+              "medianMs": 0.08929999999998017,
+              "p50Ms": 0.08929999999998017,
+              "p95Ms": 0.4052000000000362
+            },
+            "search.eventLoop.p99": {
+              "medianMs": 0,
+              "p50Ms": 0,
+              "p95Ms": 0
+            }
+          }
+        },
+        {
+          "repetition": 2,
+          "wallMs": 1117.5440999999998,
+          "metrics": {
+            "search.terms.400": {
+              "medianMs": 0.10000000000002274,
+              "p50Ms": 0.10000000000002274,
+              "p95Ms": 0.16300000000001091
+            },
+            "search.literal.400": {
+              "medianMs": 0.1312000000000353,
+              "p50Ms": 0.1312000000000353,
+              "p95Ms": 0.28330000000005384
+            },
+            "search.page1.400": {
+              "medianMs": 0.12459999999998672,
+              "p50Ms": 0.12459999999998672,
+              "p95Ms": 1.7449999999998909
+            },
+            "search.page10.400": {
+              "medianMs": 0.06820000000004711,
+              "p50Ms": 0.06820000000004711,
+              "p95Ms": 0.2825000000000273
+            },
+            "search.eventLoop.p99": {
+              "medianMs": 0,
+              "p50Ms": 0,
+              "p95Ms": 0
+            }
+          }
+        },
+        {
+          "repetition": 3,
+          "wallMs": 1047.2400000000002,
+          "metrics": {
+            "search.terms.400": {
+              "medianMs": 0.10739999999998417,
+              "p50Ms": 0.10739999999998417,
+              "p95Ms": 0.161200000000008
+            },
+            "search.literal.400": {
+              "medianMs": 0.12850000000003092,
+              "p50Ms": 0.12850000000003092,
+              "p95Ms": 0.30339999999989686
+            },
+            "search.page1.400": {
+              "medianMs": 0.09300000000007458,
+              "p50Ms": 0.09300000000007458,
+              "p95Ms": 1.4578000000000202
+            },
+            "search.page10.400": {
+              "medianMs": 0.07819999999992433,
+              "p50Ms": 0.07819999999992433,
+              "p95Ms": 0.18780000000003838
+            },
+            "search.eventLoop.p99": {
+              "medianMs": 0,
+              "p50Ms": 0,
+              "p95Ms": 0
+            }
+          }
+        }
+      ],
+      "gates": {
+        "search.eventLoop.p99": {
+          "medianMs": 0,
+          "p50Ms": 0,
+          "p95Ms": 0,
+          "class": "production",
+          "gate": false
+        },
+        "search.literal.400": {
+          "medianMs": 0.12850000000003092,
+          "p50Ms": 0.12850000000003092,
+          "p95Ms": 0.28330000000005384,
+          "class": "production",
+          "gate": false
+        },
+        "search.page1.400": {
+          "medianMs": 0.10800000000006094,
+          "p50Ms": 0.10800000000006094,
+          "p95Ms": 1.4578000000000202,
+          "class": "production",
+          "gate": false
+        },
+        "search.page10.400": {
+          "medianMs": 0.07819999999992433,
+          "p50Ms": 0.07819999999992433,
+          "p95Ms": 0.2825000000000273,
+          "class": "production",
+          "gate": false
+        },
+        "search.terms.400": {
+          "medianMs": 0.10000000000002274,
+          "p50Ms": 0.10000000000002274,
+          "p95Ms": 0.16300000000001091,
+          "class": "production",
+          "gate": true
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,151 @@
+{
+  "schemaVersion": 1,
+  "environment": {
+    "platform": "win32",
+    "bun": "1.4.4",
+    "cpu": "Intel(R) Core(TM) Ultra 9 285K",
+    "cpus": 24
+  },
+  "workloads": [
+    {
+      "id": "W4",
+      "gate": "session\\.list\\.p50",
+      "runs": [
+        {
+          "repetition": 1,
+          "wallMs": 9866.4237,
+          "metrics": {
+            "session.list.p50": {
+              "medianMs": 330.82880000000023,
+              "p50Ms": 330.82880000000023,
+              "p95Ms": 494.7637
+            },
+            "session.list.p95": {
+              "medianMs": 494.7637,
+              "p50Ms": 330.82880000000023,
+              "p95Ms": 494.7637
+            }
+          }
+        },
+        {
+          "repetition": 2,
+          "wallMs": 8157.7572,
+          "metrics": {
+            "session.list.p50": {
+              "medianMs": 309.19640000000004,
+              "p50Ms": 309.19640000000004,
+              "p95Ms": 324.6436999999996
+            },
+            "session.list.p95": {
+              "medianMs": 324.6436999999996,
+              "p50Ms": 309.19640000000004,
+              "p95Ms": 324.6436999999996
+            }
+          }
+        },
+        {
+          "repetition": 3,
+          "wallMs": 8117.168800000003,
+          "metrics": {
+            "session.list.p50": {
+              "medianMs": 311.3764000000001,
+              "p50Ms": 311.3764000000001,
+              "p95Ms": 318.10239999999976
+            },
+            "session.list.p95": {
+              "medianMs": 318.10239999999976,
+              "p50Ms": 311.3764000000001,
+              "p95Ms": 318.10239999999976
+            }
+          }
+        }
+      ],
+      "gates": {
+        "session.list.p50": {
+          "medianMs": 311.3764000000001,
+          "p50Ms": 311.3764000000001,
+          "p95Ms": 324.6436999999996,
+          "class": "production",
+          "gate": true
+        },
+        "session.list.p95": {
+          "medianMs": 324.6436999999996,
+          "p50Ms": 311.3764000000001,
+          "p95Ms": 324.6436999999996,
+          "class": "production",
+          "gate": false
+        }
+      }
+    },
+    {
+      "id": "W6",
+      "gate": "session\\.replay\\.p50",
+      "runs": [
+        {
+          "repetition": 1,
+          "wallMs": 205.0184999999983,
+          "metrics": {
+            "session.replay.p50": {
+              "medianMs": 12.024699999999996,
+              "p50Ms": 12.024699999999996,
+              "p95Ms": 24.4434
+            },
+            "session.replay.p95": {
+              "medianMs": 24.4434,
+              "p50Ms": 12.024699999999996,
+              "p95Ms": 24.4434
+            }
+          }
+        },
+        {
+          "repetition": 2,
+          "wallMs": 202.46280000000115,
+          "metrics": {
+            "session.replay.p50": {
+              "medianMs": 12.527500000000003,
+              "p50Ms": 12.527500000000003,
+              "p95Ms": 21.7677
+            },
+            "session.replay.p95": {
+              "medianMs": 21.7677,
+              "p50Ms": 12.527500000000003,
+              "p95Ms": 21.7677
+            }
+          }
+        },
+        {
+          "repetition": 3,
+          "wallMs": 196.3089,
+          "metrics": {
+            "session.replay.p50": {
+              "medianMs": 11.064799999999991,
+              "p50Ms": 11.064799999999991,
+              "p95Ms": 23.922900000000002
+            },
+            "session.replay.p95": {
+              "medianMs": 23.922900000000002,
+              "p50Ms": 11.064799999999991,
+              "p95Ms": 23.922900000000002
+            }
+          }
+        }
+      ],
+      "gates": {
+        "session.replay.p50": {
+          "medianMs": 12.024699999999996,
+          "p50Ms": 12.024699999999996,
+          "p95Ms": 23.922900000000002,
+          "class": "production",
+          "gate": true
+        },
+        "session.replay.p95": {
+          "medianMs": 23.922900000000002,
+          "p50Ms": 12.024699999999996,
+          "p95Ms": 23.922900000000002,
+          "class": "production",
+          "gate": false
+        }
+      }
+    }
+  ]
+}

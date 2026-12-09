@@ -1,0 +1,147 @@
+{
+  "schemaVersion": 1,
+  "environment": {
+    "platform": "win32",
+    "bun": "1.4.4",
+    "cpu": "Intel(R) Core(TM) Ultra 9 285K",
+    "cpus": 24
+  },
+  "workloads": [
+    {
+      "id": "W5",
+      "gate": "one spinner line change per frame",
+      "runs": [
+        {
+          "repetition": 1,
+          "wallMs": 1882.8733,
+          "results": [
+            {
+              "label": "render memo — flat child render > cached (warm)",
+              "msPerOp": 0.016
+            },
+            {
+              "label": "render memo — flat child render > uncached",
+              "msPerOp": 3.67
+            },
+            {
+              "label": "render memo — via GutterContainer > cached (warm)",
+              "msPerOp": 0.038
+            },
+            {
+              "label": "render memo — via GutterContainer > uncached",
+              "msPerOp": 4.084
+            },
+            {
+              "label": "TUI steady-state frame > 30000-line transcript, one spinner line change per frame",
+              "msPerOp": 0.931
+            }
+          ]
+        },
+        {
+          "repetition": 2,
+          "wallMs": 1811.1397,
+          "results": [
+            {
+              "label": "render memo — flat child render > cached (warm)",
+              "msPerOp": 0.014
+            },
+            {
+              "label": "render memo — flat child render > uncached",
+              "msPerOp": 3.684
+            },
+            {
+              "label": "render memo — via GutterContainer > cached (warm)",
+              "msPerOp": 0.034
+            },
+            {
+              "label": "render memo — via GutterContainer > uncached",
+              "msPerOp": 3.864
+            },
+            {
+              "label": "TUI steady-state frame > 30000-line transcript, one spinner line change per frame",
+              "msPerOp": 0.97
+            }
+          ]
+        },
+        {
+          "repetition": 3,
+          "wallMs": 1814.9829999999997,
+          "results": [
+            {
+              "label": "render memo — flat child render > cached (warm)",
+              "msPerOp": 0.017
+            },
+            {
+              "label": "render memo — flat child render > uncached",
+              "msPerOp": 3.686
+            },
+            {
+              "label": "render memo — via GutterContainer > cached (warm)",
+              "msPerOp": 0.03
+            },
+            {
+              "label": "render memo — via GutterContainer > uncached",
+              "msPerOp": 3.993
+            },
+            {
+              "label": "TUI steady-state frame > 30000-line transcript, one spinner line change per frame",
+              "msPerOp": 0.962
+            }
+          ]
+        }
+      ],
+      "gates": {
+        "render memo — flat child render > cached (warm)": {
+          "medianMs": 0.016,
+          "samplesMs": [
+            0.016,
+            0.014,
+            0.017
+          ],
+          "class": "production",
+          "gate": false
+        },
+        "render memo — flat child render > uncached": {
+          "medianMs": 3.684,
+          "samplesMs": [
+            3.67,
+            3.684,
+            3.686
+          ],
+          "class": "comparator",
+          "gate": false
+        },
+        "render memo — via GutterContainer > cached (warm)": {
+          "medianMs": 0.034,
+          "samplesMs": [
+            0.038,
+            0.034,
+            0.03
+          ],
+          "class": "production",
+          "gate": false
+        },
+        "render memo — via GutterContainer > uncached": {
+          "medianMs": 3.993,
+          "samplesMs": [
+            4.084,
+            3.864,
+            3.993
+          ],
+          "class": "comparator",
+          "gate": false
+        },
+        "TUI steady-state frame > 30000-line transcript, one spinner line change per frame": {
+          "medianMs": 0.962,
+          "samplesMs": [
+            0.931,
+            0.97,
+            0.962
+          ],
+          "class": "production",
+          "gate": true
+        }
+      }
+    }
+  ]
+}

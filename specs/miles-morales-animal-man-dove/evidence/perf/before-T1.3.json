@@ -1,0 +1,169 @@
+{
+  "schemaVersion": 1,
+  "environment": {
+    "platform": "win32",
+    "bun": "1.4.4",
+    "cpu": "Intel(R) Core(TM) Ultra 9 285K",
+    "cpus": 24
+  },
+  "workloads": [
+    {
+      "id": "W2",
+      "gate": "tool-exchange heavy history.*current \\(single-pass\\)",
+      "runs": [
+        {
+          "repetition": 1,
+          "wallMs": 5035.4692000000005,
+          "results": [
+            {
+              "label": "typical mid-session history (76 messages) > legacy (two-pass)",
+              "msPerOp": 0.083
+            },
+            {
+              "label": "typical mid-session history (76 messages) > current (single-pass)",
+              "msPerOp": 0.025
+            },
+            {
+              "label": "tool-exchange heavy history (6000 messages) > legacy (two-pass)",
+              "msPerOp": 0.726
+            },
+            {
+              "label": "tool-exchange heavy history (6000 messages) > current (single-pass)",
+              "msPerOp": 0.822
+            },
+            {
+              "label": "adjacent user-prompt merging (2000 messages x 500 chars) > legacy (O(k²) re-merge)",
+              "msPerOp": 86.682
+            },
+            {
+              "label": "adjacent user-prompt merging (2000 messages x 500 chars) > current (O(k) accumulation)",
+              "msPerOp": 0.211
+            }
+          ]
+        },
+        {
+          "repetition": 2,
+          "wallMs": 5060.474400000001,
+          "results": [
+            {
+              "label": "typical mid-session history (76 messages) > legacy (two-pass)",
+              "msPerOp": 0.08
+            },
+            {
+              "label": "typical mid-session history (76 messages) > current (single-pass)",
+              "msPerOp": 0.027
+            },
+            {
+              "label": "tool-exchange heavy history (6000 messages) > legacy (two-pass)",
+              "msPerOp": 0.769
+            },
+            {
+              "label": "tool-exchange heavy history (6000 messages) > current (single-pass)",
+              "msPerOp": 0.78
+            },
+            {
+              "label": "adjacent user-prompt merging (2000 messages x 500 chars) > legacy (O(k²) re-merge)",
+              "msPerOp": 87.286
+            },
+            {
+              "label": "adjacent user-prompt merging (2000 messages x 500 chars) > current (O(k) accumulation)",
+              "msPerOp": 0.236
+            }
+          ]
+        },
+        {
+          "repetition": 3,
+          "wallMs": 5119.6579,
+          "results": [
+            {
+              "label": "typical mid-session history (76 messages) > legacy (two-pass)",
+              "msPerOp": 0.092
+            },
+            {
+              "label": "typical mid-session history (76 messages) > current (single-pass)",
+              "msPerOp": 0.031
+            },
+            {
+              "label": "tool-exchange heavy history (6000 messages) > legacy (two-pass)",
+              "msPerOp": 0.778
+            },
+            {
+              "label": "tool-exchange heavy history (6000 messages) > current (single-pass)",
+              "msPerOp": 0.805
+            },
+            {
+              "label": "adjacent user-prompt merging (2000 messages x 500 chars) > legacy (O(k²) re-merge)",
+              "msPerOp": 88.303
+            },
+            {
+              "label": "adjacent user-prompt merging (2000 messages x 500 chars) > current (O(k) accumulation)",
+              "msPerOp": 0.221
+            }
+          ]
+        }
+      ],
+      "gates": {
+        "adjacent user-prompt merging (2000 messages x 500 chars) > current (O(k) accumulation)": {
+          "medianMs": 0.221,
+          "samplesMs": [
+            0.211,
+            0.236,
+            0.221
+          ],
+          "class": "production",
+          "gate": false
+        },
+        "adjacent user-prompt merging (2000 messages x 500 chars) > legacy (O(k²) re-merge)": {
+          "medianMs": 87.286,
+          "samplesMs": [
+            86.682,
+            87.286,
+            88.303
+          ],
+          "class": "comparator",
+          "gate": false
+        },
+        "tool-exchange heavy history (6000 messages) > current (single-pass)": {
+          "medianMs": 0.805,
+          "samplesMs": [
+            0.822,
+            0.78,
+            0.805
+          ],
+          "class": "production",
+          "gate": true
+        },
+        "tool-exchange heavy history (6000 messages) > legacy (two-pass)": {
+          "medianMs": 0.769,
+          "samplesMs": [
+            0.726,
+            0.769,
+            0.778
+          ],
+          "class": "comparator",
+          "gate": false
+        },
+        "typical mid-session history (76 messages) > current (single-pass)": {
+          "medianMs": 0.027,
+          "samplesMs": [
+            0.025,
+            0.027,
+            0.031
+          ],
+          "class": "production",
+          "gate": false
+        },
+        "typical mid-session history (76 messages) > legacy (two-pass)": {
+          "medianMs": 0.083,
+          "samplesMs": [
+            0.083,
+            0.08,
+            0.092
+          ],
+          "class": "comparator",
+          "gate": false
+        }
+      }
+    }
+  ]
+}

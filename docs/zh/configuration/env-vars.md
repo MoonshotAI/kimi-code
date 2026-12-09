@@ -205,6 +205,9 @@ kimi
 | `KIMI_SUPERAGENT_WORKSPACE_ID` | SuperAgent 运行时绑定的工作区；优先级高于 `[superagent] workspace_id` | 非空字符串 |
 | `KIMI_SUPERAGENT_ACCEPT_MODE` | SuperAgent 准入模式；优先级高于 `[superagent] accept_mode` | `off`、`observe` 或 `auto`；其他值被忽略 |
 | `KIMI_SUPERAGENT_MAX_WORKERS` | worker 会话上限；优先级高于 `[superagent] max_workers` | 正整数；其他值被忽略 |
+| `KIMI_SUPERAGENT_REVIEW_READY` | 是否要求协调者验收 `ready` 报告；优先级高于 `[superagent] review_ready` | 真值：`1`/`true`；假值：`0`/`false` |
+| `KIMI_SUPERAGENT_ROUTER_MODEL` | router 会话绑定的模型别名；优先级高于 `[superagent] router_model` | 非空字符串 |
+| `KIMI_SUPERAGENT_WORKER_MODEL` | worker 会话绑定的模型别名；优先级高于 `[superagent] worker_model` | 非空字符串 |
 | `KIMI_SUPERAGENT_INBOX_DIR` | 本地 inbox 目录；优先级高于 `[superagent] inbox_dir` | 非空路径 |
 | `KIMI_SUPERAGENT_GITHUB_REPO` | GitHub 事件源仓库，`owner/name` 形式；优先级高于 `[superagent.github] repo` | 非空字符串 |
 | `KIMI_SUPERAGENT_GITHUB_TOKEN_ENV` | 保存 GitHub token 的环境变量名；优先级高于 `[superagent.github] token_env` | 环境变量名 |

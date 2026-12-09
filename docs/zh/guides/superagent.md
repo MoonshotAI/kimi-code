@@ -14,7 +14,7 @@ worker 在自己的 Git worktree 中运行，但仍以你当前的 OS 用户身�
 2. Gate 把事件判为 `explicit` 请求（allowlist 中的人 address 了 Agent，或已有参与中的线程继续）或 `inferred` 候选。
 3. 只有通过 Gate 的候选才进入模型研判。研判对每条启用的策略规则恰好判断一次，然后接受、忽略，或报告候选不可读。
 4. 接受会生成不可变 Mandate、工单、订阅和第一次 Assignment，并从该 Assignment 启动 worker 会话与 worktree。
-5. worker 汇报 `progress`、`waiting`、`ready`、`blocked`、`failed` 或 `dropped`。`ready` 即完成工单；报告里给了 PR 时，工单改为跟随该 PR 直到它被合并或关闭。`blocked` 与 `failed` 会提出一个具体问题并等待回答。
+5. worker 汇报 `progress`、`waiting`、`ready`、`blocked`、`failed` 或 `dropped`。`ready` 默认即完成工单；打开 `review_ready` 时改为停在 review，等待协调者验收。报告里给了 PR 时，工单改为跟随该 PR 直到它被合并或关闭。`blocked` 与 `failed` 会提出一个具体问题并等待回答。
 
 router 对候选给出四种决定：`accept` 接单、`attach` 把明确指向某张已有工单的消息挂到那张工单（工单已结束且 Mandate 仍有效时恢复它）、`ignore` 忽略、`unavailable` 表示候选读不了。已经被执行器拥有的 follow-up 不走研判：消息直接投递给执行器，同时给 router 会话发一条通知，router 只能在人明确要求停止时用 `SuperAgentStop` 停掉那张工单。
 
@@ -77,6 +77,8 @@ repo = "owner/name"
 token_env = "SUPERAGENT_GITHUB_TOKEN"
 mention = "@kimi-agent"
 ```
+
+`router_model` 与 `worker_model` 可以把研判会话和执行会话绑到不同模型别名；未设置时二者都跟随默认模型。设置后只影响之后新建的会话，已存在的 router 或 worker 会保留原绑定。
 
 `allowed` 是必填项：它列出消息可以成为 explicit 工作的人，本地 inbox 与 GitHub 共用这份名单，除非 `[superagent.github] allowed` 单独覆盖。名单为空时没有任何发送者在 allowlist 中，但显式配置的 admission 单元格仍可准入；`accept_mode` 不是 `off` 时，列出的 bot 或已参与线程中非直接定向的 follow-up 也能通过 Gate。
 
@@ -180,12 +182,23 @@ KAP 服务的所有 REST 路由都要求 bearer token，而飞书无法在回调
 
 ## 使用工单
 
-每张工单自持状态，不跟随 worker 会话。一张工单在其生命周期内可以有多次 Assignment；只有 worker 的最终报告才会结束它。`ready` 报告本身就会完成工单；报告里给出 PR 时，该 PR 绑定到工单，工单改为等 PR 的结果——worker 还在运行时观察到的 merge/close 会先记录在工单上，等工单进入 ready 时立即应用。
+每张工单自持状态，不跟随 worker 会话。一张工单在其生命周期内可以有多次 Assignment；只有 worker 的最终报告，或评审门打开时协调者的验收，才会结束它。`ready` 报告默认就会完成工单；把 `review_ready` 设为 `true` 时，没有 PR 的 ready 工单会停在 review，等待协调者用 `SuperAgentAccept` 验收后以 `completed` 结束。报告里给出 PR 时，该 PR 绑定到工单，工单改为等 PR 的结果——worker 还在运行时观察到的 merge/close 会先记录在工单上，等工单进入 ready 时立即应用。
 
 - worker 槽位默认 3 个；人的消息可以额外占一个槽位，并优先于新任务。
 - 空闲的 worker 会话与其他会话一样会被回收，下一次输入时恢复。
 - `stop` 立即撤回 Mandate；`retry` 为 blocked/failed 的工单重开 Assignment；`pause` 停止 dispatch 和新研判，但不会结束任何东西。
 - 工单结束后，下一次健康巡检会尝试清理它的 worktree；只有 worktree 干净、且分支没有超出基线的独有 commit 时才会删除。有未提交改动或存在独有 commit 的 worktree 会保留，分支本身从不删除。
+
+## 工作线（Spaces）
+
+Space 是一条命名工作线，用来把相关工单和它们的长期上下文放在一起；它不改变执行隔离——每张工单仍在自己的 git worktree 中运行。
+
+- `SuperAgentSpace` 的 `list` / `get` 读取工作线，`create` 创建（名称必填，可带 `goal`、`projects`、`context`），`update` 按 id 或名称修改。名称唯一，比较时不区分大小写。
+- `SuperAgentDispatch` 的 `space` 接受 space id 或名称；工单会记在该 space 下。派单到不存在的 space 会被拒绝，且不会建单。
+- space 的 `goal` 与 `context` 会随 assignment 注入该 space 的每个 worker；`SuperAgentRemember` 的 `scope: "space"` 可以记录只作用于该工作线的约束。
+- `SuperAgentSpace` 的 `context` 读取当前上下文与 revision；`context-write` 必须带上读到的 revision，过期写入会被拒绝。上下文变更会进入之后的 assignment 与 resume，不会打断正在执行的 turn。
+- 协调模式的状态块会显示 space 名称与每个 space 的 open 工单数；`SuperAgentRead` 的概览也会列出 space。
+- 删除或归档暂未提供；space 记录与工单归属会随状态持久化。
 
 ## 在 TUI 中控制
 
@@ -195,6 +208,7 @@ KAP 服务的所有 REST 路由都要求 bearer token，而飞书无法在回调
 | --- | --- |
 | `/superagent` 或 `/superagent status` | 显示工作区、运行状态、准入模式、工单计数与健康状态 |
 | `/superagent tickets` | 列出进行中的工单及其阶段与 id |
+| `/superagent spaces` | 列出工作线、每个工作线的进行中工单数与 goal |
 | `/superagent ticket <ticket-id>` | 显示一张工单的授权、worker 会话、最新汇报、PR 与结束状态 |
 | `/superagent sources` | 列出事件源、启用状态、失败次数与最后一次错误 |
 | `/superagent poll <source-id>` | 立即轮询一个事件源 |
@@ -206,7 +220,7 @@ KAP 服务的所有 REST 路由都要求 bearer token，而飞书无法在回调
 | `/superagent panel` | 打开全屏面板 |
 | `/superagent start` | 报告运行时是否可达，或说明如何启用并启动 |
 
-面板有五个页签：概览、工单、事件源、策略、健康。用 <kbd>Tab</kbd> 切换页签，<kbd>↑</kbd>/<kbd>↓</kbd> 移动选择；<kbd>S</kbd> 停止选中工单，<kbd>R</kbd> 重试，<kbd>A</kbd> 输入回答，<kbd>O</kbd> 显示其 worker 会话 id，<kbd>P</kbd> 暂停或恢复运行时，<kbd>F</kbd> 立即轮询选中的事件源，<kbd>C</kbd> 按配置重置策略，<kbd>M</kbd> 循环切换 accept mode，<kbd>Space</kbd> 开关规则或循环切换选中的准入单元格，<kbd>E</kbd> 编辑规则指令，<kbd>N</kbd> 新建条目，<kbd>X</kbd> 删除选中的 allowlist 成员、bot 或准入行，<kbd>Ctrl+R</kbd> 刷新，<kbd>Esc</kbd> 关闭面板。工单页签会在选中工单上方显示它的授权、最新汇报、PR 与结束状态。
+面板有六个页签：概览、工单、工作线、事件源、策略、健康。用 <kbd>Tab</kbd> 切换页签，<kbd>↑</kbd>/<kbd>↓</kbd> 移动选择；<kbd>S</kbd> 停止选中工单，<kbd>R</kbd> 重试，<kbd>A</kbd> 输入回答，<kbd>O</kbd> 显示其 worker 会话 id，<kbd>P</kbd> 暂停或恢复运行时，<kbd>F</kbd> 立即轮询选中的事件源，<kbd>C</kbd> 按配置重置策略，<kbd>M</kbd> 循环切换 accept mode，<kbd>Space</kbd> 开关规则或循环切换选中的准入单元格，<kbd>E</kbd> 编辑规则指令，<kbd>N</kbd> 新建条目，<kbd>X</kbd> 删除选中的 allowlist 成员、bot 或准入行，<kbd>Ctrl+R</kbd> 刷新，<kbd>Esc</kbd> 关闭面板。工单页签会在选中工单上方显示它的授权、最新汇报、PR 与结束状态；工作线页签显示每条工作线的进行中/已结束工单数，以及选中工作线的 goal、projects 与 context revision。
 
 在策略页签里，选择先走规则，然后依次是每个事件源的 allowlist 成员、bot 与准入单元格。<kbd>N</kbd> 接受 `rule <id> | <name> | <instruction>`（或省略前缀的 `id | name | instruction`）、`allow <source> | <id> [| <name>]`、`bot <source> | <id> [| <name>]` 与 `row <source> | <row>`。任何事件源侧的改动都会以完整的 `sources` 映射 PATCH `/policy`，策略随之归 API 所有。
 
@@ -218,8 +232,12 @@ KAP 服务的所有 REST 路由都要求 bearer token，而飞书无法在回调
 | --- | --- |
 | `GET /status` | 运行时状态与工单计数 |
 | `GET /events` | 实时快照的 Server-Sent Events 流（见 [Web 与桌面端事件流](#web-与桌面端事件流)） |
-| `GET /tickets?state=` | 列出工单，可按阶段（`person`、`working`、`idle`、`ended`）、`action`、`attention_only` 或 `limit` 过滤 |
+| `GET /tickets?state=` | 列出工单，可按阶段（`person`、`working`、`idle`、`ended`）、`action`、`attention_only`、`space_id` 或 `limit` 过滤 |
 | `GET /tickets/{id}` | 读取单张工单 |
+| `GET /spaces` | 列出工作线、每个工作线的进行中/已结束工单数与上下文 |
+| `POST /spaces` | 创建一条工作线（`name` 必填，可带 `goal`、`projects`、`context`） |
+| `PATCH /spaces/{id}` | 更新工作线的名称、goal、projects 或 context |
+| `POST /spaces/{id}/context` | 用读到的 `revision` 写入上下文；revision 过期返回 `40903` |
 | `POST /tickets/{id}:stop` | 停止工单；请求体 `{ "reason": "..." }` 可选 |
 | `POST /tickets/{id}:retry` | 为 blocked/failed 的工单重开 Assignment |
 | `POST /tickets/{id}:resume` | 重新校验 Mandate 后恢复工单 |
@@ -347,10 +365,10 @@ ws://<host>:<port>/api/v1/superagent/ws
 
 ## 协调模式（主智能体只协调）
 
-除了常驻运行时之外，当前窗口的主智能体还可以进入**协调模式**：`/superagent mode on` 之后，主智能体只能协调——把请求转成工单、跟进工单、回答工单提问、停止工单；它不再自己读代码、改文件或跑命令。`/superagent mode off` 退出，主智能体恢复正常工具。
+除了常驻运行时之外，当前窗口的主智能体还可以进入**协调模式**：`/superagent mode on` 之后，主智能体只能协调——把请求转成工单、组织工作线、跟进工单、回答工单提问、停止工单；它不再自己读代码、改文件或跑命令。`/superagent mode off` 退出，主智能体恢复正常工具。
 
 - 进入条件：实验开关开启、feature 已组装、协调工具未被禁用、SuperAgent 运行时可启动。任一不满足时拒绝进入并给出原因。
-- 模式内可用的工具：`SuperAgentDispatch`、`SuperAgentRead`、`SuperAgentAnswer`、`SuperAgentStopTicket`、`SuperAgentModeExit`，以及对人的 `AskUserQuestion` 与 `NotifyUser`。其余工具在披露与执行两侧都被拒绝。
+- 模式内可用的工具：`SuperAgentDispatch`、`SuperAgentRead`、`SuperAgentRemember`、`SuperAgentSpace`、`SuperAgentAccept`、`SuperAgentAnswer`、`SuperAgentStopTicket`、`SuperAgentModeExit`，以及对人的 `AskUserQuestion` 与 `NotifyUser`。其余工具在披露与执行两侧都被拒绝。
 - 派单是**显式**的：不经过 Gate、不经过模型研判，也不受 `superagent.allowed` 与 `accept_mode` 约束——键盘前的人就是授权人。运行时 paused 时拒绝派单。
 - 执行仍然发生在 `superagent-worker-*` 会话与各自的 worktree 中；模式只改变主智能体在这个会话里的姿态，不改变工单生命周期与策略归属。
 - 模式与 plan / spec / swarm / tower 互斥：进入时驱逐它们，它们进入时也会退出本模式。

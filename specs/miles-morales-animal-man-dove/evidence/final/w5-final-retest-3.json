@@ -1,0 +1,147 @@
+{
+  "schemaVersion": 1,
+  "environment": {
+    "platform": "win32",
+    "bun": "1.4.4",
+    "cpu": "Intel(R) Core(TM) Ultra 9 285K",
+    "cpus": 24
+  },
+  "workloads": [
+    {
+      "id": "W5",
+      "gate": "one spinner line change per frame",
+      "runs": [
+        {
+          "repetition": 1,
+          "wallMs": 1823.3833,
+          "results": [
+            {
+              "label": "render memo — flat child render > cached (warm)",
+              "msPerOp": 0.016
+            },
+            {
+              "label": "render memo — flat child render > uncached",
+              "msPerOp": 3.648
+            },
+            {
+              "label": "render memo — via GutterContainer > cached (warm)",
+              "msPerOp": 0.025
+            },
+            {
+              "label": "render memo — via GutterContainer > uncached",
+              "msPerOp": 3.893
+            },
+            {
+              "label": "TUI steady-state frame > 30000-line transcript, one spinner line change per frame",
+              "msPerOp": 0.992
+            }
+          ]
+        },
+        {
+          "repetition": 2,
+          "wallMs": 1814.9150000000002,
+          "results": [
+            {
+              "label": "render memo — flat child render > cached (warm)",
+              "msPerOp": 0.016
+            },
+            {
+              "label": "render memo — flat child render > uncached",
+              "msPerOp": 3.671
+            },
+            {
+              "label": "render memo — via GutterContainer > cached (warm)",
+              "msPerOp": 0.029
+            },
+            {
+              "label": "render memo — via GutterContainer > uncached",
+              "msPerOp": 3.914
+            },
+            {
+              "label": "TUI steady-state frame > 30000-line transcript, one spinner line change per frame",
+              "msPerOp": 0.911
+            }
+          ]
+        },
+        {
+          "repetition": 3,
+          "wallMs": 1822.3855999999996,
+          "results": [
+            {
+              "label": "render memo — flat child render > cached (warm)",
+              "msPerOp": 0.016
+            },
+            {
+              "label": "render memo — flat child render > uncached",
+              "msPerOp": 3.725
+            },
+            {
+              "label": "render memo — via GutterContainer > cached (warm)",
+              "msPerOp": 0.033
+            },
+            {
+              "label": "render memo — via GutterContainer > uncached",
+              "msPerOp": 3.957
+            },
+            {
+              "label": "TUI steady-state frame > 30000-line transcript, one spinner line change per frame",
+              "msPerOp": 0.973
+            }
+          ]
+        }
+      ],
+      "gates": {
+        "render memo — flat child render > cached (warm)": {
+          "medianMs": 0.016,
+          "samplesMs": [
+            0.016,
+            0.016,
+            0.016
+          ],
+          "class": "production",
+          "gate": false
+        },
+        "render memo — flat child render > uncached": {
+          "medianMs": 3.671,
+          "samplesMs": [
+            3.648,
+            3.671,
+            3.725
+          ],
+          "class": "comparator",
+          "gate": false
+        },
+        "render memo — via GutterContainer > cached (warm)": {
+          "medianMs": 0.029,
+          "samplesMs": [
+            0.025,
+            0.029,
+            0.033
+          ],
+          "class": "production",
+          "gate": false
+        },
+        "render memo — via GutterContainer > uncached": {
+          "medianMs": 3.914,
+          "samplesMs": [
+            3.893,
+            3.914,
+            3.957
+          ],
+          "class": "comparator",
+          "gate": false
+        },
+        "TUI steady-state frame > 30000-line transcript, one spinner line change per frame": {
+          "medianMs": 0.973,
+          "samplesMs": [
+            0.992,
+            0.911,
+            0.973
+          ],
+          "class": "production",
+          "gate": true
+        }
+      }
+    }
+  ]
+}

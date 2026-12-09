@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "command": "bun --version",
+  "repetitions": 1,
+  "runsPerRepetition": 3,
+  "warmup": 1,
+  "repetitionRuns": [
+    {
+      "samplesMs": [
+        29.323199999999993,
+        29.631199999999993,
+        30.012500000000003
+      ],
+      "exitCodes": [
+        0,
+        0,
+        0
+      ],
+      "stderrSamples": [],
+      "validRuns": 3,
+      "medianMs": 29.631199999999993,
+      "p95Ms": 30.012500000000003,
+      "minMs": 29.323199999999993,
+      "maxMs": 30.012500000000003
+    }
+  ],
+  "medianOfMediansMs": 29.631199999999993,
+  "p95Ms": 30.012500000000003,
+  "minMs": 29.323199999999993,
+  "maxMs": 30.012500000000003,
+  "validRuns": 3,
+  "expectedRuns": 3,
+  "environment": {
+    "platform": "win32",
+    "bun": "1.4.4",
+    "cpu": "Intel(R) Core(TM) Ultra 9 285K",
+    "cpus": 24
+  },
+  "artifactPath": null,
+  "artifactHash": null
+}

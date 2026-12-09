@@ -147,7 +147,7 @@ A fourth file, `progress.md`, is a working note that records implementation prog
 
 **`EnterSpecMode`** accepts no parameters; upon success it returns workflow guidance and the spec directory path. Entering while spec mode is already active is rejected.
 
-**`ExitSpecMode`** validates the acceptance structure, runs an independent draft preflight, and presents the three documents to the user for approval. Blocking preflight findings return to the Agent without showing the approval dialog. Rejecting the review keeps spec mode active so the Agent can revise; "Reject and Exit" deactivates spec mode without approval. The optional `options` parameter works exactly as it does for `ExitPlanMode` — 1–3 alternative approaches the user picks between, with the same uniqueness and reserved-word rules.
+**`ExitSpecMode`** validates the acceptance structure, runs an independent draft preflight, and presents the three documents to the user for approval. Blocking preflight findings return to the Agent without showing the approval dialog. Rejecting the review keeps spec mode active so the Agent can revise; "Reject and Exit" deactivates spec mode without approval. The optional `options` parameter works exactly as it does for `ExitPlanMode` — 1–3 alternative approaches the user picks between, with the same uniqueness and reserved-word rules. The preflight runs as a visible `draft-reviewer` subagent: its thinking, tool calls and result stream into a live agent card, a status row above the input shows the current phase, and cancelling the turn stops the reviewer.
 
 Approval **freezes** the three documents and starts a persistent **spec-goal run**. The run continues automatically across turns while it implements `tasks.md`, recording progress in `progress.md`; it does not stop to ask whether to continue. When the Agent believes every requirement and task is met, it calls `SpecSubmitForReview` with a Markdown acceptance report covering every task id. A fresh, read-only `spec-verifier` re-runs the checks and inspects the repository; only a pass completes the run. A failed verdict returns the missing items and the run continues. `/spec resume` resumes a blocked run after the blocker is cleared; `/spec off` cancels an active run or discards a blocked one.
 
@@ -361,18 +361,27 @@ Tower tools coordinate a [Tower multi-agent collaboration](../guides/tower.md) r
 
 ## SuperAgent
 
-SuperAgent tools support a [SuperAgent mode](../guides/superagent.md) ticket. They register only while the `superagent` experimental flag is on, and only for the dedicated profiles: the router session sees the route, stop, and read tools, the worker session sees the report, reply, handback, and read tools. The main agent of your own session never receives them.
+SuperAgent tools support a [SuperAgent mode](../guides/superagent.md) ticket. They register only while the `superagent` experimental flag is on, and only for the dedicated profiles: the router session sees the route, stop, and read tools, the worker session sees the report, reply, handback, and read tools, and the coordinator inside SuperAgent mode sees the dispatch, space, read, remember, accept, answer, stop-ticket, and mode-exit tools. The main agent of your own session never receives them.
 
 | Tool | Profile | Description |
 | --- | --- | --- |
 | `SuperAgentRoute` | Router | Decide a candidate message — accept, attach it to an existing ticket, ignore, or unavailable — with one judgement per enabled rule and the direction of the request |
 | `SuperAgentStop` | Router | Stop a live ticket and withdraw its mandate when a person asked to stop the work |
-| `SuperAgentRead` | Router and worker | Read the bound ticket, or the policy and open tickets when no ticket is bound |
+| `SuperAgentRead` | Router and worker | Read the bound ticket, or the policy, spaces, and open tickets when no ticket is bound |
+| `SuperAgentDispatch` | Coordinator (SuperAgent mode) | Turn a person's request directly into a ticket, optionally assigning it to a workline with `space` |
+| `SuperAgentSpace` | Coordinator (SuperAgent mode) | List, read, create or update spaces; read and write the durable context with a revision; the space `goal` and `context` are injected into its workers |
+| `SuperAgentRemember` | Coordinator (SuperAgent mode) | Record a durable constraint or correction for the whole runtime, one ticket, one thread, or one space |
+| `SuperAgentAccept` | Coordinator (SuperAgent mode) | Accept a ticket whose worker reported `ready`, recording the review reason and closing it as `completed`; a ticket without a ready report is refused |
+| `SuperAgentAnswer` | Coordinator (SuperAgent mode) | Answer a ticket's pending question |
+| `SuperAgentStopTicket` | Coordinator (SuperAgent mode) | Stop a ticket and withdraw its mandate |
+| `SuperAgentModeExit` | Coordinator (SuperAgent mode) | Leave SuperAgent coordination mode and restore the main agent's normal tools |
 | `SuperAgentReport` | Worker | Report `progress`, `waiting`, `ready`, `blocked`, `failed`, or `dropped`, with a summary and, for `blocked` and `failed`, one concrete question |
 | `SuperAgentReply` | Worker | Send an acknowledgement, an answer, or a result back to the person on the ticket thread |
 | `SuperAgentHandback` | Worker | Hand the ticket back with the reason it is outside the mandate |
 
-`SuperAgentReport` never accepts a ticket id from the model: the ticket is bound to the worker session, so a report can only describe that ticket. `ready` completes the ticket; when the report names a pull request, the ticket follows that pull request until it is merged or closed. `blocked` and `failed` raise an attention that waits for exactly one answer.
+`SuperAgentReport` never accepts a ticket id from the model: the ticket is bound to the worker session, so a report can only describe that ticket. `ready` completes the ticket by default; with `review_ready = true`, a ready ticket without a pull request waits in review until the coordinator accepts it with `SuperAgentAccept`. When the report names a pull request, the ticket follows that pull request until it is merged or closed, and acceptance is refused. `blocked` and `failed` raise an attention that waits for exactly one answer.
+
+`SuperAgentDispatch` with `space` records the ticket under a workline; the space `goal` and `context` are injected into every worker assignment for that space, and `SuperAgentRemember` with `scope: "space"` records a constraint that applies only to that workline.
 
 ## Next steps
 

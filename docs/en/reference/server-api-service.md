@@ -740,6 +740,10 @@ Workspaces are the registered project directories sessions live in. These endpoi
 | `POST /api/v1/workspaces/{workspace_id}/trust` | Grant trust |
 | `POST /api/v1/workspaces/{workspace_id}/untrust` | Revoke trust |
 | `POST /api/v1/workspaces/{workspace_id}/add-dir` | Add an additional directory |
+| `GET /api/v1/workspaces/{workspace_id}/worktrees` | List the repository's git worktrees |
+| `POST /api/v1/workspaces/{workspace_id}/worktrees` | Create a git worktree |
+| `POST /api/v1/workspaces/{workspace_id}/worktrees::inspect-removal` | Inspect what removing a worktree would discard |
+| `POST /api/v1/workspaces/{workspace_id}/worktrees::remove` | Remove a git worktree |
 
 ### The workspace object
 
@@ -755,6 +759,18 @@ Every endpoint that returns a workspace uses this wire shape. Registration and r
 | `created_at` | string | Registration time, ISO 8601 |
 | `last_opened_at` | string | Last time the workspace was opened or re-registered, ISO 8601 |
 | `session_count` | integer | Number of sessions in the workspace |
+
+### Worktrees
+
+These endpoints manage the git worktrees of a local workspace's repository; a remote workspace or a non-git root fails with `40001`. Every route resolves `workspace_id` first and returns `40410` when it does not exist. The desktop and web worktree dialog is a client of these routes.
+
+`GET /api/v1/workspaces/{workspace_id}/worktrees` returns `{ repo_root, current_checkout_root, bare, repo_branch?, repo_head?, worktrees }`, where each worktree is `{ path, name, head?, branch?, missing, managed }`.
+
+`POST /api/v1/workspaces/{workspace_id}/worktrees` accepts `{ name?, base?, branch? }` and returns `{ worktree, repo_root, source_root, cwd, cwd_fallback, copied_files, source_dirty }`; `cwd_fallback` is true when the new worktree could not become the session directory and the source checkout is used instead.
+
+`POST /api/v1/workspaces/{workspace_id}/worktrees::inspect-removal` accepts `{ path, delete_branch?, exclude_session_id? }` and returns `{ path, missing, branch?, uncommitted_files, unique_commits, open_session_ids, closed_session_count, has_submodules?, locked? }` so a client can show the delete confirmation.
+
+`POST /api/v1/workspaces/{workspace_id}/worktrees::remove` accepts `{ path, discard, force?, delete_branch?, exclude_session_id? }`, where `discard` is `"all"` or `{ uncommitted_files, unique_commits }` — the counts the caller reviewed. It returns `{ deleted: true }`. A dirty, locked, or still-open worktree is refused unless the caller passes the matching discard counts or `force: true`.
 
 ### `GET /api/v1/workspaces`
 

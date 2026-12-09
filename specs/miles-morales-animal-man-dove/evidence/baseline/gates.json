@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "capturedAt": "2026-12-08",
+  "commands": [
+    {
+      "name": "typecheck",
+      "command": "bun run typecheck",
+      "exitCode": 2,
+      "preExistingFailures": [
+        "@moonshot-ai/remote-control test/remote-control.test.ts(1412,62): error TS2367 (memoryPressure vs exit)",
+        "@moonshot-ai/remote-control test/remote-control.test.ts(1442,51): error TS2367 (memoryPressure vs exit)"
+      ]
+    },
+    {
+      "name": "check:lint",
+      "command": "bun run check:lint",
+      "exitCode": 0,
+      "ratchet": {
+        "findings": 40636,
+        "sha256": "32d2f9e471023e1ff9def1785db0c4c3dd7c1050b725cdbe488ad6224bf1883d"
+      }
+    },
+    {
+      "name": "sherif",
+      "command": "bun run sherif",
+      "exitCode": 0
+    },
+    {
+      "name": "scan:residue",
+      "command": "bun run scan:residue",
+      "exitCode": 0
+    },
+    {
+      "name": "build",
+      "command": "bun run build",
+      "exitCode": 1,
+      "preExistingFailures": [
+        "@moonshot-ai/kimi-code-sdk build:dts: api-extractor failed with exit code 1 (packages/node-sdk/scripts/build-dts.mjs:74)"
+      ]
+    },
+    {
+      "name": "test",
+      "command": "bun run test",
+      "exitCode": null,
+      "status": "running"
+    },
+    {
+      "name": "install",
+      "command": "bun install --frozen-lockfile",
+      "exitCode": 0
+    }
+  ],
+  "preExistingFailures": [
+    "typecheck: @moonshot-ai/remote-control test/remote-control.test.ts(1412,62) and (1442,51) TS2367",
+    "build: @moonshot-ai/kimi-code-sdk build:dts api-extractor failed (packages/node-sdk/scripts/build-dts.mjs:74)"
+  ],
+  "notes": [
+    "check:lint initially exposed new findings in the Phase 0 tooling; those were fixed before the recorded pass.",
+    "The ratchet baseline was pre-existing modified in the user worktree. `ratchet --update --allow-increase` absorbed the pre-existing WIP counts; net findings 40851 -> 40636. The exact prior text is not recoverable because Phase 0 deliberately does not copy user file content; the current baseline encodes the current tree.",
+    "Build and typecheck failures are pre-existing; they are recorded, not fixed."
+  ]
+}

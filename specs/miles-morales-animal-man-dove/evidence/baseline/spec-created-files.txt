@@ -1,0 +1,105 @@
+# 本 spec 新建/修改的文件登记（随实现追加）
+# 目录
+specs/miles-morales-animal-man-dove/evidence/
+specs/miles-morales-animal-man-dove/progress.md
+# 工具（待创建）
+scripts/audit/loc.mjs
+scripts/audit/lib/loc.mjs
+scripts/audit/dead-code.mjs
+scripts/audit/export-surface.mjs
+scripts/audit/package-graph.mjs
+scripts/perf/run-benches.mjs
+scripts/perf/lib/bench-output.mjs
+scripts/perf/startup.mjs
+scripts/perf/bench-manifest.json
+scripts/test/loc-audit.test.ts
+scripts/test/dead-code-audit.test.ts
+scripts/test/export-surface.test.ts
+scripts/test/package-graph.test.ts
+scripts/test/bench-output.test.ts
+scripts/test/startup-output.test.ts
+packages/kap-server/test/search/benchSupport.ts
+packages/kap-server/test/search/search.bench.ts
+packages/agent-core-v2/test/app/sessionIndex/sessionIndexList.bench.ts
+packages/agent-core-v2/test/agent/replayBuilder/replay.bench.ts
+scripts/audit/export-surface.mjs
+scripts/test/export-surface.test.ts
+scripts/audit/dead-code.mjs
+scripts/test/dead-code-audit.test.ts
+scripts/audit/package-graph.mjs
+scripts/test/package-graph.test.ts
+scripts/test/bench-output.test.ts
+scripts/test/startup-output.test.ts
+# 修改（非新建）
+packages/kap-server/package.json
+packages/kap-server/test/search/searchService.bench.ts
+packages/agent-core-v2/test/agent/contextProjector/contextProjector.bench.ts
+DEVELOP.md
+scripts/checks/baselines/oxlint-ratchet.json
+# 证据与台账
+specs/miles-morales-animal-man-dove/evidence/**
+
+# 2026-12-08 追加（T2.4/T3.1/T4.1/T5.2）
+# 新建
+packages/core/test/llm/delta/adversarial.test.ts
+apps/kimi-code/src/cli/sub/doctor-command.ts
+# 修改（本 spec 触碰）
+apps/kimi-code/src/main.ts
+apps/kimi-code/src/cli/main.ts
+apps/kimi-code/src/cli/commands.ts
+apps/kimi-code/src/cli/sub/doctor.ts
+packages/agent-core-v2/src/agent/contextMemory/toolResultRender.ts
+apps/kimi-code/src/cli/sub/superagent/client.ts
+apps/kimi-code/src/cli/sub/web/legacy-kill.ts
+apps/kimi-code/src/cli/sub/web/shared.ts
+apps/kimi-code/src/constant/app.ts
+apps/kimi-code/src/native/native-assets.ts
+apps/kimi-code/src/tui/components/dialogs/model-selector.ts
+apps/kimi-code/src/tui/constant/rendering.ts
+apps/kimi-code/src/tui/theme/index.ts
+apps/kimi-code/src/tui/utils/background-task-status.ts
+apps/kimi-code/src/tui/utils/capability-marketplace.ts
+apps/kimi-code/src/tui/utils/model-switch.ts
+apps/kimi-code/src/tui/utils/terminal-focus.ts
+apps/kimi-code/src/utils/clipboard/clipboard-common.ts
+apps/kimi-code/src/utils/model-switch-confirm-config.ts
+apps/kimi-code/src/utils/region.ts
+packages/app-client/src/client/promptPrediction.ts
+packages/agent-core-v2/src/app/sessionIndex/sessionIndexService.ts
+packages/agent-core-v2/test/agent/replayBuilder/replay.bench.ts
+packages/agent-core-v2/test/remote/protocol.test.ts
+scripts/audit/package-graph.mjs
+scripts/test/package-graph.test.ts
+# 删除（T2.4 pilot，可用 git show HEAD:<path> 恢复）
+apps/kimi-code/src/tui/components/dialogs/hover-row.ts
+
+# 2026-12-08 Batch C（剩余 36 个 Tier A）
+# 修改
+apps/desktop/src/backend/desktopBackend.ts
+apps/desktop/src/main/browser/browser-automation.ts
+apps/desktop/src/main/ipc/ipc-channels.ts
+apps/desktop/src/shared/action-ids.ts
+apps/desktop/src/shared/browser-annotation.ts
+apps/desktop/src/shared/browser-automation.ts
+apps/desktop/src/shared/browser-control.ts
+apps/desktop/src/shared/browser-device.ts
+apps/desktop/src/shared/browser-overlay.ts
+apps/vscode/webview-ui/src/services/config.ts
+packages/app-client/src/client/sessionActions.ts
+packages/app-client/src/client/usePromptPipeline.ts
+packages/app-components/src/composer/modelMenuLayout.ts
+packages/kap-server/src/lib/fileLaunch.ts
+packages/kap-server/src/middleware/schema.ts
+packages/kap-server/src/services/hosts/hostFanout.ts
+packages/migration-legacy/src/imported-session.ts
+packages/migration-legacy/src/kimi-cli-schema.ts
+packages/migration-legacy/src/paths.ts
+packages/minidb/src/codec.ts
+packages/minidb/src/crc32.ts
+packages/minidb/src/gen-codec.ts
+packages/minidb/src/stats.ts
+packages/minidb/src/worker/text-build-core.ts
+packages/node-sdk/src/model-provider.ts
+packages/node-sdk/src/types.ts
+scripts/prompt-optimizer/src/benchmark/cases.ts
+scripts/checks/baselines/oxlint-ratchet.json

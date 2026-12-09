@@ -983,10 +983,6 @@ export const BENCHMARK_CASES: BenchmarkCase[] = CASE_DATA.map((benchCase) => {
   return { ...benchCase, contractIds };
 });
 
-export function getCasesByCategory(category: string): BenchmarkCase[] {
-  return BENCHMARK_CASES.filter((c) => c.category === category);
-}
-
 export function getCasesBySection(section: string): BenchmarkCase[] {
   return BENCHMARK_CASES.filter((c) =>
     c.relevantSections.some((s) => s.toLowerCase().includes(section.toLowerCase())),

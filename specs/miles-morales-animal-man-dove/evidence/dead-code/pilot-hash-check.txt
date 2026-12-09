@@ -1,0 +1,30 @@
+T2.4 pilot pre-deletion verification (2026-12-08)
+
+Command per file: git hash-object <path> vs git rev-parse HEAD:<path>
+All 17 files identical to HEAD, i.e. no user edits since baseline and fully restorable.
+
+SAME apps/kimi-code/src/cli/sub/superagent/client.ts
+SAME apps/kimi-code/src/cli/sub/web/legacy-kill.ts
+SAME apps/kimi-code/src/cli/sub/web/shared.ts
+SAME apps/kimi-code/src/constant/app.ts
+SAME apps/kimi-code/src/native/native-assets.ts
+SAME apps/kimi-code/src/tui/components/dialogs/hover-row.ts
+SAME apps/kimi-code/src/tui/components/dialogs/model-selector.ts
+SAME apps/kimi-code/src/tui/constant/rendering.ts
+SAME apps/kimi-code/src/tui/theme/index.ts
+SAME apps/kimi-code/src/tui/utils/background-task-status.ts
+SAME apps/kimi-code/src/tui/utils/capability-marketplace.ts
+SAME apps/kimi-code/src/tui/utils/model-switch.ts
+SAME apps/kimi-code/src/tui/utils/terminal-focus.ts
+SAME apps/kimi-code/src/utils/clipboard/clipboard-common.ts
+SAME apps/kimi-code/src/utils/model-switch-confirm-config.ts
+SAME apps/kimi-code/src/utils/region.ts
+SAME packages/app-client/src/client/promptPrediction.ts
+
+Reference check: `Grep` over the whole repo (excluding specs/) for the 20 symbol names
+returns only each symbol's own declaration line. Internal exceptions:
+- clipboard-common.ts: RunCommandAsyncOptions still used by runCommandAsync (kept);
+  only the RunCommandAsync type alias is deleted.
+- promptPrediction.ts: only PromptPredictionSuggestion is deleted; the internal
+  PredictionSuggestion interface and createPromptPrediction stay.
+- hover-row.ts contains only paintHoverRow; the whole file is deleted (tracked).

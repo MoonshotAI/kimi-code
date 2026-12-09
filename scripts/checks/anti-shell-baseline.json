@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "keys": [
+    "apps/desktop/src/renderer/components/dialogs/WorktreeDialog.vue|empty-catch|95bc545467a5a96b",
+    "apps/desktop/src/renderer/composables/useCacheHint.ts|unused-param|c476be08d5ed244d",
+    "apps/kimi-code/src/main.ts|suppression|9a6a9c343b69b51b",
+    "apps/kimi-code/src/tui/commands/prompts.ts|empty-function|ca6f571551945919",
+    "apps/kimi-code/src/tui/commands/prompts.ts|empty-function|f574fa03b56de0da",
+    "apps/kimi-code/src/tui/components/chrome/prompt-optimizer-activity-line.ts|empty-function|77f3836615141411",
+    "apps/kimi-code/src/tui/components/dialogs/session-picker.ts|empty-function|e84493ea17f51bc2",
+    "apps/kimi-code/src/tui/controllers/helper-activity.ts|suppression|0fc557ca7e46a5d6",
+    "apps/kimi-code/src/tui/kimi-tui.ts|empty-catch|95bc545467a5a96b",
+    "packages/agent-core-v2/src/features/draftReview/draftReviewService.ts|empty-catch|ca33f970ce0c7be1",
+    "packages/agent-core-v2/src/index.ts|suppression|74ef0bfb8baff701",
+    "packages/agent-core-v2/test/agent/modeMutex/modeMutex.test.ts|suppression|228429e1104a705a",
+    "packages/agent-core-v2/test/features/spec/specGoalGuard.test.ts|suppression|228429e1104a705a",
+    "scripts/audit/dead-code.mjs|unused-param|92612d47e9969647",
+    "scripts/perf/lib/startup-output.mjs|underscore-param|dcd3dcaca0a05d75"
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "command": "KIMI_BENCH_W4_SESSIONS=2000 KIMI_BENCH_W4_ITERATIONS=20 bun packages/agent-core-v2/test/app/sessionIndex/sessionIndexList.bench.ts",
+  "workload": "W4",
+  "metrics": {
+    "session.list.p50": {
+      "medianMs": 39.766000000000076,
+      "p50Ms": 39.766000000000076,
+      "p95Ms": 43.92020000000002
+    },
+    "session.list.p95": {
+      "medianMs": 43.92020000000002,
+      "p50Ms": 39.766000000000076,
+      "p95Ms": 43.92020000000002
+    }
+  }
+}

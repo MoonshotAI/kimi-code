@@ -1,0 +1,394 @@
+[
+  {
+    "name": "_private",
+    "path": "packages/minidb/src/crc32.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "ActionInvokedId",
+    "path": "apps/desktop/src/shared/action-ids.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "BackgroundTaskTranscriptPhase",
+    "path": "apps/kimi-code/src/tui/utils/background-task-status.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "browserAutomationGeneration",
+    "path": "apps/desktop/src/main/browser/browser-automation.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "browserAutomationState",
+    "path": "apps/desktop/src/main/browser/browser-automation.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "BrowserClickCandidate",
+    "path": "apps/desktop/src/shared/browser-automation.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "BrowserControlLabels",
+    "path": "apps/desktop/src/shared/browser-control.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "BrowserDeviceOrientation",
+    "path": "apps/desktop/src/shared/browser-device.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "BrowserDeviceScaleMode",
+    "path": "apps/desktop/src/shared/browser-device.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "BrowserElementsScope",
+    "path": "apps/desktop/src/shared/browser-automation.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "BrowserLoadState",
+    "path": "apps/desktop/src/shared/browser-automation.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "BrowserMouseButton",
+    "path": "apps/desktop/src/shared/browser-automation.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "BrowserOverlayDialogVariant",
+    "path": "apps/desktop/src/shared/browser-overlay.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "BrowserPoint",
+    "path": "apps/desktop/src/shared/browser-automation.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "buildRouteSchema",
+    "path": "packages/kap-server/src/middleware/schema.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "createDesktopBackendAuth",
+    "path": "apps/desktop/src/backend/desktopBackend.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "createModelChoiceOptions",
+    "path": "apps/kimi-code/src/tui/components/dialogs/model-selector.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "currentKimiManagedRuntimeAuth",
+    "path": "apps/kimi-code/src/utils/region.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "dedupeCapabilityMarketplaceEntries",
+    "path": "apps/kimi-code/src/tui/utils/capability-marketplace.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "DEFAULT_SERVER_ORIGIN",
+    "path": "apps/kimi-code/src/cli/sub/web/shared.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "FILE_PICKER_CONFIG",
+    "path": "apps/vscode/webview-ui/src/services/config.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "findOnHosts",
+    "path": "packages/kap-server/src/services/hosts/hostFanout.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "forgetImportedProjectIds",
+    "path": "packages/migration-legacy/src/imported-session.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "getAvailableOpenInApps",
+    "path": "packages/kap-server/src/lib/fileLaunch.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "getCasesByCategory",
+    "path": "scripts/prompt-optimizer/src/benchmark/cases.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "getColorPaletteSync",
+    "path": "apps/kimi-code/src/tui/theme/index.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "installedPluginForMarketplaceEntry",
+    "path": "apps/kimi-code/src/tui/utils/capability-marketplace.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "isBrowserAnnotationCaptureAction",
+    "path": "apps/desktop/src/shared/browser-annotation.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "isSettlingKey",
+    "path": "apps/kimi-code/src/tui/utils/terminal-focus.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "isTextBuildSegmentFile",
+    "path": "packages/minidb/src/worker/text-build-core.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "isThemeName",
+    "path": "apps/kimi-code/src/tui/theme/index.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "KIMI_CODE_LOG_DIR_NAME",
+    "path": "apps/kimi-code/src/constant/app.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "LEGACY_SERVER_MAX_VERSION",
+    "path": "apps/kimi-code/src/cli/sub/web/legacy-kill.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "marketplaceEntryIdForInstalledPlugin",
+    "path": "apps/kimi-code/src/tui/utils/capability-marketplace.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "MiniDbStats",
+    "path": "packages/minidb/src/stats.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "MODEL_MENU_TWO_LINE_ROW_HEIGHT",
+    "path": "packages/app-components/src/composer/modelMenuLayout.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "MODEL_SWITCH_CACHE_WARNING",
+    "path": "apps/kimi-code/src/tui/utils/model-switch.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "nativeAssetCacheExists",
+    "path": "apps/kimi-code/src/native/native-assets.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "needsModelSwitchConfirmConfigRefresh",
+    "path": "apps/kimi-code/src/utils/model-switch-confirm-config.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "newestServer",
+    "path": "apps/kimi-code/src/cli/sub/superagent/client.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "NOTIFY_PANEL_PAGE_LINES",
+    "path": "apps/kimi-code/src/tui/constant/rendering.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "OAuthTokenProviderResolver",
+    "path": "packages/node-sdk/src/model-provider.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "OldKimiJson",
+    "path": "packages/migration-legacy/src/kimi-cli-schema.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "OldWorkDirMeta",
+    "path": "packages/migration-legacy/src/kimi-cli-schema.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "paintHoverRow",
+    "path": "apps/kimi-code/src/tui/components/dialogs/hover-row.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "parseBuffer",
+    "path": "packages/minidb/src/codec.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "PromptPredictionSuggestion",
+    "path": "packages/app-client/src/client/promptPrediction.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "readBaseDocsImage",
+    "path": "packages/minidb/src/worker/text-build-core.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "readTextDictionaryImage",
+    "path": "packages/minidb/src/gen-codec.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "RunCommandAsync",
+    "path": "apps/kimi-code/src/utils/clipboard/clipboard-common.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "scanFrameRefsFile",
+    "path": "packages/minidb/src/codec.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "sourceMcpOauthDir",
+    "path": "packages/migration-legacy/src/paths.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "TextPromptPart",
+    "path": "packages/node-sdk/src/types.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "UsePromptPipeline",
+    "path": "packages/app-client/src/client/usePromptPipeline.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "UseSessionActions",
+    "path": "packages/app-client/src/client/sessionActions.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  },
+  {
+    "name": "WindowsMenuPopupRequest",
+    "path": "apps/desktop/src/main/ipc/ipc-channels.ts",
+    "ownHits": 1,
+    "otherHits": 0,
+    "samples": []
+  }
+]

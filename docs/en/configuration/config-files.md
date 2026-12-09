@@ -681,6 +681,9 @@ Both fields can be overridden by `KIMI_CODE_MODEL_CATALOG_REFRESH_INTERVAL_MS` a
 | `workspace_id` | `string` | — | Workspace the runtime attaches to. When unset, the project containing the server's working directory is used, materialized from that directory when no record exists yet; starting does not fall back to another registered project |
 | `accept_mode` | `string` | `observe` | `off` admits no inferred candidates, but explicit requests (an allowlisted sender addressing the agent, an explicitly configured admission cell, or an allowlisted sender continuing a participating thread) still pass; `observe` records would-accept candidates without creating tickets; `auto` lets an inferred candidate become a ticket when a rule matches |
 | `max_workers` | `integer` | `3` | Maximum worker sessions running at once; a human message may take one extra slot |
+| `review_ready` | `boolean` | `false` | When `true`, a `ready` report without a pull request does not complete the ticket; the ticket waits in review until the coordinator accepts it with `SuperAgentAccept`. When `false`, a `ready` report completes the ticket directly |
+| `router_model` | `string` | — | Model alias (a key in `[models]`) bound to newly created router sessions; unset uses the default model |
+| `worker_model` | `string` | — | Model alias bound to newly created worker sessions; unset uses the default model. The typical pairing is a stronger model for routing and coordination and a faster or cheaper model for execution |
 | `poll_interval_ms` | `integer` | `30000` | Source poll cadence, at least `50` |
 | `drain_interval_ms` | `integer` | `1000` | Effect-drain cadence, at least `20` |
 | `source_stale_ms` | `integer` | `poll_interval_ms` × 3 | A source that has not polled within this window is reported unhealthy; at least `1` |

@@ -1,0 +1,52 @@
+{
+  "command": "bun packages/agent-core-v2/test/agent/replayBuilder/replay.bench.ts",
+  "repetitions": 3,
+  "runs": [
+    {
+      "workload": "W6",
+      "metrics": {
+        "session.replay.p50": {
+          "medianMs": 6.748999999999995,
+          "p50Ms": 6.748999999999995,
+          "p95Ms": 14.123000000000001
+        },
+        "session.replay.p95": {
+          "medianMs": 14.123000000000001,
+          "p50Ms": 6.748999999999995,
+          "p95Ms": 14.123000000000001
+        }
+      }
+    },
+    {
+      "workload": "W6",
+      "metrics": {
+        "session.replay.p50": {
+          "medianMs": 6.644799999999989,
+          "p50Ms": 6.644799999999989,
+          "p95Ms": 14.555400000000002
+        },
+        "session.replay.p95": {
+          "medianMs": 14.555400000000002,
+          "p50Ms": 6.644799999999989,
+          "p95Ms": 14.555400000000002
+        }
+      }
+    },
+    {
+      "workload": "W6",
+      "metrics": {
+        "session.replay.p50": {
+          "medianMs": 7.512600000000006,
+          "p50Ms": 7.512600000000006,
+          "p95Ms": 15.733599999999996
+        },
+        "session.replay.p95": {
+          "medianMs": 15.733599999999996,
+          "p50Ms": 7.512600000000006,
+          "p95Ms": 15.733599999999996
+        }
+      }
+    }
+  ],
+  "medianOfMediansMs": 6.748999999999995
+}

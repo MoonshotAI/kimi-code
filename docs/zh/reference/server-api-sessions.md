@@ -14,12 +14,13 @@
 | `GET /api/v1/sessions/{session_id}/profile` | 读取会话档案 |
 | `POST /api/v1/sessions/{session_id}/profile` | 更新标题、元数据、Agent 配置 |
 | `POST /api/v1/sessions/{session_id}/title/generate` | 通过托管的 `chat_title` 工具生成标题 |
-| `POST /api/v1/sessions/{session_id}:{action}` | 会话动作：`fork` / `compact` / `undo` / `abort` / `btw` / `archive` / `restore` |
+| `POST /api/v1/sessions/{session_id}:{action}` | 会话动作：`fork` / `compact` / `undo` / `abort` / `btw` / `move` / `archive` / `restore` |
 | `GET /api/v1/sessions/{session_id}/children` | 列出子会话 |
 | `POST /api/v1/sessions/{session_id}/children` | 创建子会话（fork 并打标） |
 | `GET /api/v1/sessions/{session_id}/goal` | 当前目标快照（无则 `null`） |
 | `PATCH /api/v1/sessions/{session_id}/goal` | 就地修改当前目标的 objective |
 | `GET /api/v1/sessions/{session_id}/warnings` | 会话级告警 |
+| `GET /api/v1/sessions/{session_id}/tower` | Tower 状态摘要（需要开启 Tower 实验功能） |
 | `GET /api/v1/sessions/{session_id}/runtime` | 读取 main agent 的运行时绑定 |
 | `POST /api/v1/sessions/{session_id}/runtime` | 切换 main agent 的运行时绑定 |
 | `POST /api/v1/sessions/{session_id}/export` | 导出会话与诊断信息（zip 流，不走信封） |
@@ -217,6 +218,20 @@ schema 还接受顶层 `permission_rules` 数组，但更新路由当前不会�
 开启一个 `"by the way"` 旁路对话：把 main agent fork 成一个仅可使用只读工具（`Read`、`Grep`、`Glob`）的子 Agent，让快速的临时问题在隔离环境中运行，不触碰工作上下文。需要可用的模型配置。
 
 成功时，`data` 为 `{ agent_id }`——新子 Agent 的 id。
+
+### `POST /api/v1/sessions/{session_id}:move`
+
+把空闲会话移动到另一个工作目录——相当于在工作树对话框中把当前会话移入工作树。在线会话会带着 id、历史和运行时状态一起移动；冷会话则直接迁移，不会因此恢复运行。目标目录必须存在，并且属于当前工作区（包括其附加目录）或该工作区仓库的某个工作树。
+
+| 参数 | 位置 | 类型 | 说明 |
+| --- | --- | --- | --- |
+| `work_dir` | body | string | **必填。** 目标目录的绝对路径 |
+
+成功时 `data` 为 [session 对象](#session-对象)，其中 `cwd` 指向新目录。
+
+- `40001`：`work_dir` 缺失、不是绝对路径或不是目录；目标属于其他项目；或工作树已不存在
+- `40401`：会话不存在
+- `40901`：会话正忙——有回合在运行、有待处理提示词、正在压缩上下文，或有定时任务在等待
 
 ### `POST /api/v1/sessions/{session_id}:archive`
 

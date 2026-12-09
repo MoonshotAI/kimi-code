@@ -1,0 +1,121 @@
+(fail) /effort support_efforts override > keeps rejecting efforts hidden by a Kimi support_efforts override
+(fail) /effort support_efforts override > offers no fallback efforts for a clearly non-Claude Anthropic-compatible model
+(fail) /effort support_efforts override > offers no fallback efforts for an unknown model on a Kimi provider using the Anthropic protocol
+(fail) /effort support_efforts override > offers the latest Opus efforts for a flat providerless Claude-marked Anthropic model
+(fail) /effort support_efforts override > offers the latest Opus efforts for an unknown Claude-marked Anthropic-compatible model
+(fail) /effort support_efforts override > warns and applies efforts hidden by an Anthropic support_efforts override
+(fail) /model status displayName override > shows the overridden display name in the switch status
+(fail) API surface snapshot > matches the documented v1 route table and meta endpoints
+(fail) Agent config > keeps turn-start config for later steps and applies updates to the next turn
+(fail) Agent context > clears context before the next LLM request
+(fail) Agent context > keeps system reminders separate from real user prompts
+(fail) Agent context > projects user, assistant, tool call, and tool result records into LLM history
+(fail) Agent loop > fails the turn after a filtered step completes
+(fail) Agent loop > runs a text-only agent turn from prompt to completion
+(fail) Agent loop > runs an agent turn through registered tool approval and execution
+(fail) Agent resume > closes a restored open tool call with an interrupted result before the next prompt
+(fail) Agent resume > replays inline skill reminders after pending tool results before the next prompt
+(fail) Agent tools > registered user tools > routes registered user tools through tool.call request/response
+(fail) AgentGoalService agent eligibility > does not continue a previously persisted goal when the agent is a subagent
+(fail) AgentProfileService.bind > preserves an explicit binding across a subagent allowlist refresh
+(fail) AgentProfileService.bind > recomputes the bound subagent allowlist when the catalog gains a profile after bind
+(fail) AgentProfileService.bind > unions discovered agent profiles into the bound subagents for the main agent
+(fail) KAP API contract > pins the host API level to the reviewed contract
+(fail) KAP API contract > publishes the reviewed REST and WebSocket contracts
+(fail) KimiHarness.createSession transport link > does not let sessionStartedProperties override canonical session_started fields
+(fail) KimiHarness.createSession transport link > emits session_fork with the forked session context
+(fail) KimiHarness.createSession transport link > emits session_started with client attribution when a session is opened
+(fail) KimiHarness.createSession transport link > merges process-level sessionStartedProperties into session_started
+(fail) KimiHarness.createSession transport link > merges session-level sessionStartedProperties and overrides process-level ones
+(fail) KimiHarness.createSession transport link > uses the configured UI mode for session_started attribution
+(fail) KimiTUI session rating survey > counts user-slash skill and plugin command turns toward the survey warmup
+(fail) KimiTUI session rating survey > ignores non-user turns for the survey warmup
+(fail) KimiTUI session rating survey > runs the end-to-end rating flow after five user turns
+(fail) KimiTUI session rating survey > shows the long-context survey once the context window crosses the threshold
+(fail) MCP OAuth facade (host-controlled browser flow) > reports authorization from real connections while preserving legacy status values
+(fail) McpManagementService > OAuth operations > begins authorization against the project-layer URL when cwd is provided
+(fail) McpManagementService > OAuth operations > resets credentials for the project-layer URL when cwd is provided
+(fail) McpManagementService > inspectServers > includes trusted project-layer entries when cwd is provided
+(fail) McpManagementService > read-only guards > rejects add when a trusted project-layer entry is read-only
+(fail) McpManagementService > read-only guards > rejects remove when a trusted project-layer entry is read-only
+(fail) McpManagementService > read-only guards > rejects update when a trusted project-layer entry is read-only
+(fail) McpManagementService > redaction > hides project-layer entries when the workspace is untrusted
+(fail) McpManagementService > redaction > lists project-layer entries as read-only redacted views when a cwd is given
+(fail) McpManagementService > resolveServerByName > resolves a project-layer-only name when cwd is provided
+(fail) McpManagementService > testServer > does not execute a project server while the workspace is untrusted
+(fail) McpRegistryService > list > checks trust at the queried cwd rather than the canonical git root
+(fail) McpRegistryService > list > lists project layers when the queried subdirectory cwd itself is trusted
+(fail) McpRegistryService > list > loads only user and plugin entries when the workspace is untrusted
+(fail) McpRegistryService > list > loads project layers for an untrusted workspace when KIMI_CODE_TRUST_WORKSPACE is set
+(fail) McpRegistryService > list > merges the three file layers with origin and mutability tracking when a cwd is given
+(fail) McpRegistryService > list > resolves a relative non-git cwd before checking workspace trust
+(fail) PluginService (plugin boundary) > hides an installed plugin the cached catalog marks for another client
+(fail) WorkspaceDirsService primary lifecycle > keeps the current primary for managed scopes and the associated primary for member scopes
+(fail) WorkspaceDirsService primary lifecycle > moves legacy local config and its watcher when the associated primary changes
+(fail) WorkspaceDirsService primary lifecycle > pins explicit local roots without expanding directory access
+(fail) acp-server real prompt turn (scripted LLM) > uses editor files for plan review and reports default after plan_approve
+(fail) acp-server real prompt turn (scripted LLM) > uses editor files for plan review and reports default after plan_reject_and_exit
+(fail) acp-server real prompt turn (scripted LLM) > uses editor files for plan review and reports yolo after plan_approve
+(fail) createPacProxyDispatcher > advances past an unreachable primary proxy to the secondary proxy
+(fail) createPacProxyDispatcher > bounds a hanging primary proxy by connectTimeoutMs and prefers the working hop on later requests
+(fail) createPacProxyDispatcher > continues PAC failover when an HTTPS proxy fails its own TLS certificate validation
+(fail) createPacProxyDispatcher > continues PAC failover when proxies drop or blackhole the tunnel during TLS setup
+(fail) createPacProxyDispatcher > does not connect directly when every proxy fails and the PAC chain has no DIRECT entry
+(fail) createPacProxyDispatcher > does not fail over to later proxies or DIRECT when target TLS certificate validation fails
+(fail) createPacProxyDispatcher > expires a preferred fallback proxy so a recovered primary is retried and stays preferred
+(fail) createPacProxyDispatcher > falls back from an unreachable HTTP proxy to a SOCKS5 proxy
+(fail) createPacProxyDispatcher > falls back to DIRECT when proxies refuse CONNECT or are unreachable
+(fail) createPacProxyDispatcher > records proxy usage only for proxied hops, not DIRECT fallbacks or NO_PROXY bypasses
+(fail) createPacProxyDispatcher > renews the fallback TTL only after probing an unreachable primary again
+(fail) createPacProxyDispatcher > retries a recovered primary proxy after falling back to DIRECT
+(fail) createPacProxyDispatcher > scopes proxy usage to tracked requests across proxied requests and a later DIRECT fallback
+(fail) createPacProxyDispatcher > tracks global env proxy usage only for proxied requests when NO_PROXY does not bypass the proxy
+(fail) experimental flag locale contract > keeps no feature copy for a flag the engine no longer registers
+(fail) footer ctrl+o hint > keeps the collapse hint for an expanded card that slid out of the expansion window
+(fail) footer ctrl+o hint > offers expand while a card hides output and collapse once it is shown
+(fail) footer ctrl+o hint > stays silent when every card shows its whole output
+(fail) i18n module-level translation guard > forbids evaluating t()/translateBatch() in module-top-level declarations
+(fail) icons pipeline smoke > resolves every composer icon to a sized svg string
+(fail) icons pipeline smoke > uses the exact same glyph geometry as the official app icon registry
+(fail) initializeServerTelemetry > configures the sink with ui_mode="web" and the CLI product identity
+(fail) initializeServerTelemetry > degrades to enabled with no model when config is unreadable
+(fail) initializeServerTelemetry > disables telemetry when config.toml sets telemetry = false
+(fail) keeps mixed normal, worker and cron turns aligned through live trimming
+(fail) kimi export > builds the harness through the SDK factory
+(fail) kimi export > initializes and flushes telemetry around default export tracking
+(fail) kimi export > parses --no-include-global-log as an option when no session id is given
+(fail) kimi export > parses options after an explicit session id
+(fail) kimi export > passes enabled false when default export config disables telemetry
+(fail) kimi export > tracks first launch around default export telemetry before harness construction can create the device id
+(fail) main entry command handling > initializes and flushes telemetry around the upgrade command
+(fail) module registration wiring > loads every registerConfigSection call site from a public entry point
+(fail) module registration wiring > loads every registerEvent2Class call site from a public entry point
+(fail) refreshConfigAfterLogin > propagates the activation result for the persisted default model
+(fail) refreshConfigAfterLogin > reports false without activating when no default model is configured
+(fail) refreshConfigAfterLogin with a matching cloud rule > forwards the caller picked effort to the gated dialog
+(fail) refreshConfigAfterLogin with a matching cloud rule > gates an alias introduced by this login that the stale catalog lacks
+(fail) refreshConfigAfterLogin with a matching cloud rule > gates the activation through the confirmation dialog and skips setModel
+(fail) repoMutation declarations > matches the reviewed set of tools that never mutate the repository
+(fail) runShell > constructs KimiHarness and KimiTUI with startup input
+(fail) server-v2 /api/v1 environment routes > with a loopback command environment > creates a session bound to a declared environment via POST /sessions
+(fail) server-v2 /api/v1 prompts > carries a server-local image by path as an internal kimi-file reference
+(fail) server-v2 /api/v1/config > accepts every config domain the engine resolves, so no resolvable key is unreachable by POST
+(fail) server-v2 /api/v1/config > reports the same domains on GET as it accepts on POST
+(fail) state manifest > docs/state-manifest.d.ts is up to date
+(fail) superagent runtime startup > starts from the cwd project without a pre-existing project instance
+(fail) transcript fold block clicks > closes a wide tool card that mounted while the transcript was expanded
+(fail) transcript fold block clicks > closes a wrapped ! card that was opened from its preview
+(fail) transcript fold block clicks > closes an aged-out open card and does not open it again
+(fail) transcript fold block clicks > does not change a fold block when the click lands on message text
+(fail) transcript fold block clicks > drops the collapse hint after every open card is clicked shut
+(fail) transcript fold block clicks > keeps the expand hint when clicked cards are all open
+(fail) transcript fold block clicks > lets ctrl+o overwrite a clicked card and keeps a neighbor open
+(fail) transcript fold block clicks > opens only the clicked tool card while the footer still offers expand
+(fail) transcript fold block clicks > toggles live and finalized thinking without advertising it in the footer
+(fail) transcript step and assistant folding > does not fold a turn within the caps
+(fail) transcript step and assistant folding > folds a completed turn down to its conclusion tail on turn end
+(fail) transcript step and assistant folding > folds the oldest assistant messages and steps beyond their per-turn caps
+(fail) v1 wire vocabulary > every durable event type is a known (v1 or v2) record type
+(fail) wire manifest > docs/wire-manifest.d.ts is up to date
+TEST TIMEOUT @moonshot-ai/kimi-code-sdk — aborted on the first timed-out test; stopping the run
+TEST TIMEOUT test/sdk-rpc-client-v2.test.ts — a test exceeded the 1000ms per-test budget; aborting the run

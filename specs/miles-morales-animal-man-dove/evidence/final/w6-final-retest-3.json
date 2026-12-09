@@ -1,0 +1,81 @@
+{
+  "schemaVersion": 1,
+  "environment": {
+    "platform": "win32",
+    "bun": "1.4.4",
+    "cpu": "Intel(R) Core(TM) Ultra 9 285K",
+    "cpus": 24
+  },
+  "workloads": [
+    {
+      "id": "W6",
+      "gate": "session\\.replay\\.p50",
+      "runs": [
+        {
+          "repetition": 1,
+          "wallMs": 205.952,
+          "metrics": {
+            "session.replay.p50": {
+              "medianMs": 9.802999999999997,
+              "p50Ms": 9.802999999999997,
+              "p95Ms": 22.398600000000002
+            },
+            "session.replay.p95": {
+              "medianMs": 22.398600000000002,
+              "p50Ms": 9.802999999999997,
+              "p95Ms": 22.398600000000002
+            }
+          }
+        },
+        {
+          "repetition": 2,
+          "wallMs": 204.31799999999998,
+          "metrics": {
+            "session.replay.p50": {
+              "medianMs": 11.1892,
+              "p50Ms": 11.1892,
+              "p95Ms": 23.048299999999998
+            },
+            "session.replay.p95": {
+              "medianMs": 23.048299999999998,
+              "p50Ms": 11.1892,
+              "p95Ms": 23.048299999999998
+            }
+          }
+        },
+        {
+          "repetition": 3,
+          "wallMs": 208.34900000000005,
+          "metrics": {
+            "session.replay.p50": {
+              "medianMs": 11.208399999999997,
+              "p50Ms": 11.208399999999997,
+              "p95Ms": 23.582600000000003
+            },
+            "session.replay.p95": {
+              "medianMs": 23.582600000000003,
+              "p50Ms": 11.208399999999997,
+              "p95Ms": 23.582600000000003
+            }
+          }
+        }
+      ],
+      "gates": {
+        "session.replay.p50": {
+          "medianMs": 11.1892,
+          "p50Ms": 11.1892,
+          "p95Ms": 23.048299999999998,
+          "class": "production",
+          "gate": true
+        },
+        "session.replay.p95": {
+          "medianMs": 23.048299999999998,
+          "p50Ms": 11.1892,
+          "p95Ms": 23.048299999999998,
+          "class": "production",
+          "gate": false
+        }
+      }
+    }
+  ]
+}

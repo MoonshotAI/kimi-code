@@ -41,6 +41,11 @@
       "why": "CI is the only place where lint blocks a merge; local runs and git hooks can be skipped."
     },
     {
+      "run": "bun scripts/checks/anti-shell.mjs --changed origin/main",
+      "in": ".github/workflows/ci.yml#jobs.lint",
+      "why": "CI runs the anti-shell check over the lines a pull request adds, where lint-staged can be skipped."
+    },
+    {
       "run": "bun test scripts/checks/*.test.mjs",
       "in": ".github/workflows/ci.yml#jobs.lint",
       "why": "The guards are code too. Their tests keep a broken guard from silently passing everything."
@@ -59,6 +64,11 @@
       "run": "bun scripts/check-no-comments.mjs",
       "in": "package.json#lint-staged",
       "why": "The pre-commit hook rejects comments in staged files before CI does."
+    },
+    {
+      "run": "bun scripts/checks/anti-shell.mjs",
+      "in": "package.json#lint-staged",
+      "why": "The pre-commit hook rejects new TODO or placeholder comments, suppression directives, empty functions, underscore-silenced inputs and constant-return shells in staged lines."
     },
     {
       "run": "oxlint --type-aware --deny-warnings",

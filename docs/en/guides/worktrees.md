@@ -6,6 +6,17 @@ A Git worktree (an extra, independent checkout linked to the same Git repository
 
 Run `/worktree` in a local Git repository to list, create, switch into, and delete worktrees for the current repository. When your current session already has an ongoing conversation, creating a new worktree lets you move that session into the new worktree or start a fresh session, while uncommitted file changes remain in the original checkout.
 
+## Managing worktrees on desktop and web with `/worktree`
+
+The desktop app and the web UI share the same renderer, so both offer the same worktree dialog. Run `/worktree` (or choose **Worktrees…** from the workspace menu) in a local workspace to list this repository's worktrees and to:
+
+- create a worktree from an optional name, base branch or commit, and branch;
+- open a session in a worktree;
+- move the current session into a worktree when no turn is running;
+- delete a worktree after a confirmation that reports uncommitted files, commits unique to that worktree, open sessions, submodules, and locks. Choose **Discard all local changes** or **Force removal** when the worktree is dirty, locked, or still has open sessions.
+
+Worktrees are only available for local workspaces. A remote workspace shows the dialog disabled with a note instead, because the server cannot run Git there.
+
 ## Starting in a worktree from the CLI with `kimi -w`
 
 Run `kimi -w` (or `kimi --worktree`) inside a local Git repository to create a managed worktree under `$KIMI_CODE_HOME/worktrees/` and start working there. Because managed worktrees live under your Kimi data directory, they never add untracked folders to your repository and require no `.gitignore` changes.

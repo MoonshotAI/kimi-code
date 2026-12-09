@@ -1,0 +1,193 @@
+{
+  "schemaVersion": 1,
+  "scope": "workspaces/*/src",
+  "workspaces": [
+    {
+      "path": "apps/desktop",
+      "files": 375,
+      "lines": 75204
+    },
+    {
+      "path": "apps/kimi-code",
+      "files": 484,
+      "lines": 125658
+    },
+    {
+      "path": "apps/vis",
+      "files": 0,
+      "lines": 0
+    },
+    {
+      "path": "apps/vis/server",
+      "files": 28,
+      "lines": 4245
+    },
+    {
+      "path": "apps/vis/web",
+      "files": 54,
+      "lines": 9462
+    },
+    {
+      "path": "apps/vscode",
+      "files": 38,
+      "lines": 9195
+    },
+    {
+      "path": "docs",
+      "files": 0,
+      "lines": 0
+    },
+    {
+      "path": "packages/acp-server",
+      "files": 27,
+      "lines": 6058
+    },
+    {
+      "path": "packages/agent-core-v2",
+      "files": 1568,
+      "lines": 239734
+    },
+    {
+      "path": "packages/app-client",
+      "files": 147,
+      "lines": 32996
+    },
+    {
+      "path": "packages/app-components",
+      "files": 253,
+      "lines": 59492
+    },
+    {
+      "path": "packages/app-composer",
+      "files": 58,
+      "lines": 7218
+    },
+    {
+      "path": "packages/app-core",
+      "files": 157,
+      "lines": 23608
+    },
+    {
+      "path": "packages/app-i18n",
+      "files": 92,
+      "lines": 7907
+    },
+    {
+      "path": "packages/app-markdown",
+      "files": 29,
+      "lines": 5419
+    },
+    {
+      "path": "packages/app-ui",
+      "files": 49,
+      "lines": 4391
+    },
+    {
+      "path": "packages/core",
+      "files": 158,
+      "lines": 24071
+    },
+    {
+      "path": "packages/i18n",
+      "files": 4,
+      "lines": 1687
+    },
+    {
+      "path": "packages/i18n-shared",
+      "files": 5,
+      "lines": 439
+    },
+    {
+      "path": "packages/kap-server",
+      "files": 222,
+      "lines": 50203
+    },
+    {
+      "path": "packages/klient",
+      "files": 52,
+      "lines": 6616
+    },
+    {
+      "path": "packages/kosong",
+      "files": 35,
+      "lines": 10507
+    },
+    {
+      "path": "packages/migration-legacy",
+      "files": 33,
+      "lines": 4122
+    },
+    {
+      "path": "packages/minidb",
+      "files": 62,
+      "lines": 21104
+    },
+    {
+      "path": "packages/node-sdk",
+      "files": 52,
+      "lines": 14604
+    },
+    {
+      "path": "packages/oauth",
+      "files": 36,
+      "lines": 9101
+    },
+    {
+      "path": "packages/pi-tui",
+      "files": 51,
+      "lines": 22538
+    },
+    {
+      "path": "packages/product",
+      "files": 20,
+      "lines": 2070
+    },
+    {
+      "path": "packages/remote-control",
+      "files": 5,
+      "lines": 2460
+    },
+    {
+      "path": "packages/runtime-shared",
+      "files": 6,
+      "lines": 72
+    },
+    {
+      "path": "packages/session-import",
+      "files": 11,
+      "lines": 3885
+    },
+    {
+      "path": "packages/telemetry",
+      "files": 10,
+      "lines": 1534
+    },
+    {
+      "path": "packages/testkit",
+      "files": 60,
+      "lines": 8089
+    },
+    {
+      "path": "packages/transcript",
+      "files": 27,
+      "lines": 4835
+    },
+    {
+      "path": "packages/tree-sitter-bash",
+      "files": 7,
+      "lines": 5259
+    },
+    {
+      "path": "packages/vite-preset",
+      "files": 1,
+      "lines": 103
+    }
+  ],
+  "declarations": {
+    "files": 16,
+    "lines": 764
+  },
+  "missing": [],
+  "totalFiles": 4216,
+  "totalLines": 803886
+}

@@ -73,11 +73,15 @@ How the two sides compare:
 | Streaming chat | ✓ | ✓ | Web renders rich formats incrementally (tables, code highlighting, diffs, tool cards) |
 | Session management | ✓ | ✓ | Web lets you archive less-used sessions away; the archive page sorts them by time and you can restore them anytime; the Open / Done / Workspaces tabs are a Lab experiment (off by default) — enable them on the settings Lab page |
 | Approvals | ✓ | ✓ | Web handles them with clicks in the UI — no commands needed |
+| Git worktrees | ✓ | ✓ | Run `/worktree` or use the workspace menu in a local workspace; list, create, open a session, move the current session, and delete with a confirmation |
 | Background tasks | ✓ | ✓ | Web shows live progress in the task panel |
 | Files and changes | ✓ | ✓ | Web has a changed-files summary card and per-file diffs |
 | Settings | ✓ | ✓ | Web adds a settings UI (providers, account & usage, Lab experiments) |
+| Prompt cache hint | ✓ | ✓ | Both warn before resending a long-idle session; turn it off in Settings → Chat |
 | Global search | — | ✓ | Set `[database] global_search = true` in `config.toml` first; Web then searches across sessions and workspaces |
 | Mobile layout | — | ✓ | With LAN sharing on (`--host`), it works in phone browsers on the same network |
+
+Desktop and Web are two shells over the same server implementation and the same Vue renderer, so a feature such as worktrees behaves identically in both; the Web build only replaces the terminal and built-in browser panels with stubs.
 
 </div>
 

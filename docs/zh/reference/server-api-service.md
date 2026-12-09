@@ -738,6 +738,10 @@
 | `POST /api/v1/workspaces/{workspace_id}/trust` | 授予信任 |
 | `POST /api/v1/workspaces/{workspace_id}/untrust` | 撤销信任 |
 | `POST /api/v1/workspaces/{workspace_id}/add-dir` | 添加附加目录 |
+| `GET /api/v1/workspaces/{workspace_id}/worktrees` | 列出仓库的 git 工作树 |
+| `POST /api/v1/workspaces/{workspace_id}/worktrees` | 创建 git 工作树 |
+| `POST /api/v1/workspaces/{workspace_id}/worktrees::inspect-removal` | 检查删除工作树会丢弃什么 |
+| `POST /api/v1/workspaces/{workspace_id}/worktrees::remove` | 删除 git 工作树 |
 
 ### workspace 对象
 
@@ -753,6 +757,18 @@
 | `created_at` | string | 注册时间，ISO 8601 |
 | `last_opened_at` | string | 最近一次打开或重新注册工作区的时间，ISO 8601 |
 | `session_count` | integer | 工作区内的会话数 |
+
+### 工作树
+
+这组接口管理本地工作区仓库的 git 工作树；远程工作区或非 git 根目录返回 `40001`。每个路由先解析 `workspace_id`，不存在时返回 `40410`。桌面端与 Web 端的工作树对话框就是这些路由的客户端。
+
+`GET /api/v1/workspaces/{workspace_id}/worktrees` 返回 `{ repo_root, current_checkout_root, bare, repo_branch?, repo_head?, worktrees }`，其中每个工作树为 `{ path, name, head?, branch?, missing, managed }`。
+
+`POST /api/v1/workspaces/{workspace_id}/worktrees` 接受 `{ name?, base?, branch? }`，返回 `{ worktree, repo_root, source_root, cwd, cwd_fallback, copied_files, source_dirty }`；当新工作树无法成为会话目录而回退到源检出目录时，`cwd_fallback` 为 true。
+
+`POST /api/v1/workspaces/{workspace_id}/worktrees::inspect-removal` 接受 `{ path, delete_branch?, exclude_session_id? }`，返回 `{ path, missing, branch?, uncommitted_files, unique_commits, open_session_ids, closed_session_count, has_submodules?, locked? }`，供客户端展示删除确认。
+
+`POST /api/v1/workspaces/{workspace_id}/worktrees::remove` 接受 `{ path, discard, force?, delete_branch?, exclude_session_id? }`，其中 `discard` 为 `"all"` 或 `{ uncommitted_files, unique_commits }`（调用方刚确认过的计数）；返回 `{ deleted: true }`。工作树有未提交改动、被锁定或仍有打开的会话时，除非传入匹配的丢弃计数或 `force: true`，否则拒绝删除。
 
 ### `GET /api/v1/workspaces`
 

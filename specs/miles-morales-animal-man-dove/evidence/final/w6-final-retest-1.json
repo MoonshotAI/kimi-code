@@ -1,0 +1,81 @@
+{
+  "schemaVersion": 1,
+  "environment": {
+    "platform": "win32",
+    "bun": "1.4.4",
+    "cpu": "Intel(R) Core(TM) Ultra 9 285K",
+    "cpus": 24
+  },
+  "workloads": [
+    {
+      "id": "W6",
+      "gate": "session\\.replay\\.p50",
+      "runs": [
+        {
+          "repetition": 1,
+          "wallMs": 200.1201,
+          "metrics": {
+            "session.replay.p50": {
+              "medianMs": 10.898300000000006,
+              "p50Ms": 10.898300000000006,
+              "p95Ms": 22.142999999999997
+            },
+            "session.replay.p95": {
+              "medianMs": 22.142999999999997,
+              "p50Ms": 10.898300000000006,
+              "p95Ms": 22.142999999999997
+            }
+          }
+        },
+        {
+          "repetition": 2,
+          "wallMs": 203.2714,
+          "metrics": {
+            "session.replay.p50": {
+              "medianMs": 10.5989,
+              "p50Ms": 10.5989,
+              "p95Ms": 22.9531
+            },
+            "session.replay.p95": {
+              "medianMs": 22.9531,
+              "p50Ms": 10.5989,
+              "p95Ms": 22.9531
+            }
+          }
+        },
+        {
+          "repetition": 3,
+          "wallMs": 210.50800000000004,
+          "metrics": {
+            "session.replay.p50": {
+              "medianMs": 11.705999999999989,
+              "p50Ms": 11.705999999999989,
+              "p95Ms": 22.8185
+            },
+            "session.replay.p95": {
+              "medianMs": 22.8185,
+              "p50Ms": 11.705999999999989,
+              "p95Ms": 22.8185
+            }
+          }
+        }
+      ],
+      "gates": {
+        "session.replay.p50": {
+          "medianMs": 10.898300000000006,
+          "p50Ms": 10.898300000000006,
+          "p95Ms": 22.8185,
+          "class": "production",
+          "gate": true
+        },
+        "session.replay.p95": {
+          "medianMs": 22.8185,
+          "p50Ms": 10.898300000000006,
+          "p95Ms": 22.8185,
+          "class": "production",
+          "gate": false
+        }
+      }
+    }
+  ]
+}

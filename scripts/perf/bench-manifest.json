@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "workloads": [
+    {
+      "id": "W2",
+      "cwd": "packages/agent-core-v2",
+      "command": "bun run test:bench",
+      "parser": "bench-stdout",
+      "repetitions": 3,
+      "gate": "tool-exchange heavy history.*current \\(single-pass\\)",
+      "production": [
+        "tool-exchange heavy history.*current \\(single-pass\\)",
+        "typical mid-session history.*current \\(single-pass\\)",
+        "adjacent user-prompt merging.*current \\(O\\(k\\) accumulation\\)"
+      ],
+      "comparator": ["legacy"]
+    },
+    {
+      "id": "W3",
+      "cwd": ".",
+      "command": "bun packages/kap-server/test/search/search.bench.ts",
+      "parser": "json-line",
+      "repetitions": 3,
+      "gate": "search\\.terms\\.400",
+      "production": [".*"],
+      "comparator": []
+    },
+    {
+      "id": "W4",
+      "cwd": "packages/agent-core-v2",
+      "command": "bun test/app/sessionIndex/sessionIndexList.bench.ts",
+      "parser": "json-line",
+      "repetitions": 3,
+      "gate": "session\\.list\\.p50",
+      "production": [".*"],
+      "comparator": []
+    },
+    {
+      "id": "W5",
+      "cwd": "apps/kimi-code",
+      "command": "bun run test:bench",
+      "parser": "bench-stdout",
+      "repetitions": 3,
+      "gate": "one spinner line change per frame",
+      "production": ["one spinner line change per frame", "cached \\(warm\\)"],
+      "comparator": ["uncached"]
+    },
+    {
+      "id": "W6",
+      "cwd": "packages/agent-core-v2",
+      "command": "bun test/agent/replayBuilder/replay.bench.ts",
+      "parser": "json-line",
+      "repetitions": 3,
+      "gate": "session\\.replay\\.p50",
+      "production": [".*"],
+      "comparator": []
+    }
+  ]
+}

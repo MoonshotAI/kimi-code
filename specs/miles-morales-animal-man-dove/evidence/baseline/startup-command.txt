@@ -1,0 +1,1 @@
+bun apps/kimi-code/dist/main.mjs doctor config

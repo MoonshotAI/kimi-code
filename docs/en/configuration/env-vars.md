@@ -205,6 +205,9 @@ Switches that control the behavior of subsystems such as telemetry, background t
 | `KIMI_SUPERAGENT_WORKSPACE_ID` | Workspace the SuperAgent runtime attaches to; higher priority than `[superagent] workspace_id` | Non-empty string |
 | `KIMI_SUPERAGENT_ACCEPT_MODE` | SuperAgent admission mode; higher priority than `[superagent] accept_mode` | `off`, `observe`, or `auto`; other values are ignored |
 | `KIMI_SUPERAGENT_MAX_WORKERS` | Worker-session cap; higher priority than `[superagent] max_workers` | Positive integer; other values are ignored |
+| `KIMI_SUPERAGENT_REVIEW_READY` | Require the coordinator to accept a `ready` report; higher priority than `[superagent] review_ready` | Truthy: `1`/`true`; falsy: `0`/`false` |
+| `KIMI_SUPERAGENT_ROUTER_MODEL` | Model alias bound to router sessions; higher priority than `[superagent] router_model` | Non-empty string |
+| `KIMI_SUPERAGENT_WORKER_MODEL` | Model alias bound to worker sessions; higher priority than `[superagent] worker_model` | Non-empty string |
 | `KIMI_SUPERAGENT_INBOX_DIR` | Local inbox directory; higher priority than `[superagent] inbox_dir` | Non-empty path |
 | `KIMI_SUPERAGENT_GITHUB_REPO` | GitHub source repository in `owner/name` form; higher priority than `[superagent.github] repo` | Non-empty string |
 | `KIMI_SUPERAGENT_GITHUB_TOKEN_ENV` | Name of the environment variable that holds the GitHub token; higher priority than `[superagent.github] token_env` | Environment variable name |

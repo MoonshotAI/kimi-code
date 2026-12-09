@@ -14,6 +14,7 @@ The `type` field in the `providers` table determines which protocol implementati
 | [`openai_responses`](#openai-responses) | OpenAI Responses API | OpenAI's newer Responses interface |
 | [`bedrock`](#bedrock) | Anthropic Messages / OpenAI-compatible (per model) | Amazon Bedrock |
 | [`google-genai`](#google-genai) | Google GenAI | Gemini API |
+| [`google-ai-plan`](#google-ai-plan) | Google Interactions (per-user quota) | Google AI Pro/Ultra plan (experimental) |
 | [`vertexai`](#vertexai) | Google GenAI on Vertex | Google Cloud Vertex AI |
 
 All providers communicate with models in streaming mode by default. Capabilities such as thinking, vision, and tool use are matched automatically by model name prefix, so you typically do not need to declare them manually.
@@ -298,6 +299,20 @@ type = "google-genai"
 api_key = "xxxxx"
 base_url = "https://your-gateway.example"
 ```
+
+## `google-ai-plan`
+
+Experimental. Signs in with a Google account that has an eligible Google AI Pro/Ultra plan and uses Google's per-user quota Interactions endpoint instead of a Gemini API key.
+
+In the TUI, run `/login` and choose Google AI Pro/Ultra. From the CLI, run:
+
+```sh
+kimi login --provider google-ai-plan
+```
+
+The command writes a `google-ai-plan` provider and the `gemini-4-hydrogen` (default), `gemini-4-neon`, and `gemini-4-carbon` models, then sets Hydrogen as the default model. Thinking levels: Hydrogen and Neon accept `low`, `medium`, `high`, and `xhigh`; Carbon accepts up to `high`; thinking cannot be disabled. Google returns plan and daily-quota errors as normal provider failures, so an ineligible account fails at the first request rather than at login.
+
+The provider is experimental and requires network access to `generativelanguage.googleapis.com`.
 
 ## `bedrock`
 

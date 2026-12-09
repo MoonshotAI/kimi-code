@@ -681,6 +681,9 @@ mode = "read-only"
 | `workspace_id` | `string` | — | 运行时绑定的工作区。未设置时使用包含服务工作目录的项目，没有记录时就从该目录建出隐式项目；启动时不会回落到其他已注册项目 |
 | `accept_mode` | `string` | `observe` | `off` 不接任何 inferred 候选，但显式请求（allowlist 中的发送者点名 Agent、显式配置的 admission 单元格，或 allowlist 中的发送者继续已参与的线程）仍会通过；`observe` 只记录 would-accept 候选、不建单；`auto` 允许 inferred 候选在命中规则时建单 |
 | `max_workers` | `integer` | `3` | 同时运行的 worker 会话上限；人的消息可以额外占一个槽位 |
+| `review_ready` | `boolean` | `false` | 设为 `true` 时，worker 汇报 `ready` 且没有 Pull Request 的工单不会自动完成，而是停在 review，等待协调者用 `SuperAgentAccept` 验收；设为 `false` 时 `ready` 报告直接完成工单 |
+| `router_model` | `string` | — | 创建 router 会话时绑定的模型别名（`[models]` 中的键）；未设置时使用默认模型 |
+| `worker_model` | `string` | — | 创建 worker 会话时绑定的模型别名；未设置时跟随默认模型。典型用法是研判/协调用强模型、执行用更快或更便宜的模型 |
 | `poll_interval_ms` | `integer` | `30000` | 事件源轮询间隔，最小 `50` |
 | `drain_interval_ms` | `integer` | `1000` | Effect 排空间隔，最小 `20` |
 | `source_stale_ms` | `integer` | `poll_interval_ms` × 3 | 事件源超过该窗口未轮询就报告为不健康，最小 `1` |

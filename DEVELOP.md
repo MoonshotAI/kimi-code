@@ -52,8 +52,8 @@ User-level global instructions (`~/.kimi-code/AGENTS.md`) and a local `SYSTEM.md
 |-------|-----------|
 | Primary language | **TypeScript** 6.0.2 (strict mode) — the JavaScript-API compiler the desktop test preload loads via `createRequire`; the `typescript-legacy` alias pins the same version for `scripts/check-no-comments.mjs`, which parses with the TS 6 compiler API |
 | Module system | ESM (`"type": "module"` in every package) |
-| Dev runtime | **Bun** >= 1.4.4 — install, build, lint, typecheck, and the test suites (`bun run test`) all run through bun |
-| Published CLI runtime | **Bun** >= 1.4.4 (`engines` floor of the published package) |
+| Dev runtime | **Bun** >= 1.4.5 — install, build, lint, typecheck, and the test suites (`bun run test`) all run through bun |
+| Published CLI runtime | **Bun** >= 1.4.5 (`engines` floor of the published package) |
 | Web UIs | **Vue 3.5** + **Vite** — the `apps/desktop` renderer and the shared `app-*` packages; **React 19** + **Vite** — `apps/vis/web` and the VS Code webview |
 | VS Code extension | **React 19** + **TailwindCSS 4** + **shadcn/ui** |
 
@@ -72,13 +72,15 @@ User-level global instructions (`~/.kimi-code/AGENTS.md`) and a local `SYSTEM.md
 |------|---------|
 | **oxlint** 1.59.0 | Linter — correctness (error), suspicious (warn), pedantic (warn), perf (warn) |
 | **oxfmt** | Formatter — 100 print width, single quotes, trailing commas, sorted imports |
-| **bun:test** (Bun 1.4.4) | Test runner and coverage (`bun test --coverage`, lcov) |
+| **bun:test** (Bun 1.4.5) | Test runner and coverage (`bun test --coverage`, lcov) |
 | **simple-git-hooks** | Pre-commit hooks (runs `lint-staged`) |
-| **lint-staged** | Lint staged files with `bun scripts/check-no-comments.mjs && oxlint --type-aware --deny-warnings` |
+| **lint-staged** | Lint staged files with `check-no-comments`, `anti-shell`, and `oxlint --type-aware --deny-warnings` |
 | **changesets** | Version management and changelog generation |
 | **sherif** 1.11.1 | Monorepo correctness checker |
 | **publint** + **attw** | Package publishing lint and type-checking |
 | **tsc** | Local and CI typechecking; upgrade the root `typescript` devDependency and regenerate `bun.lock` |
+
+`scripts/checks/anti-shell.mjs` covers the gap a normal linter leaves: it reads added lines (staged files through `lint-staged`, the PR diff through CI) and rejects TODO or placeholder comments, lint/type suppressions, empty function bodies, `_`-prefixed parameters that silence an unused-input check, and function bodies that only return a constant while ignoring their parameters. Test files skip the structural rules so a test double may pass an inert callback; comments and suppressions are still checked there.
 
 ---
 
@@ -248,7 +250,7 @@ scripts/
   gen-error-locale-skeleton.mjs  — Scaffold missing errorCodes.* locale entries
   measure-image-tokens.cjs       — Recalibrate the image-token formula against a live endpoint
   scan-hardcoded-v2.mjs          — Scan for hardcoded strings (i18n compliance)
-  checks/                        — The lint-chain checks: cli-dependencies, guards, ratchet, instructions (+ their tests and baselines)
+  checks/                        — The lint-chain checks: anti-shell, cli-dependencies, guards, ratchet, instructions (+ their tests and baselines)
   run-tests.mjs                  — Root test runner (every workspace suite plus the repository scripts)
   run-package-tests.mjs          — Per-package runner behind each package's `test` script
   run-split-suite.mjs            — Split Bun/Vitest runner used by the Vue/web packages
@@ -450,9 +452,9 @@ the `cwd` its script expects — `bun run` resolves relative to the package — 
 
 ## Environment Requirements
 
-- **Bun**: `>= 1.4.4` — required. Package manager, script runner, and dev-toolchain runtime (`bun.lock` is the lockfile, specified via `bunVersion` in `flake.nix`); build, lint, typecheck, locale checks, and the test suites (`bun run test`) all run through bun.
-- **Node.js**: not required for the Bun-based dev workflow — build, lint, typecheck, the native pipeline, and the test suites all run under Bun (pi-tui's bun:test suite included), and no CI job installs Node. The Nix build path is the exception: `flake.nix` pins `minNodeVersion = "24.16.0"` and fails evaluation below it, keeps `nodejs` in the derivation's `nativeBuildInputs` and the devShell, and runs `node apps/kimi-code/scripts/check-web-assets.mjs` as a build step, so `nix-build.yml` needs Node on every PR.
-- **Published package engines**: the published package declares `"bun": ">=1.4.4"` — the same floor the dev toolchain requires.
+- **Bun**: `>= 1.4.5` — required. Package manager, script runner, and dev-toolchain runtime (`bun.lock` is the lockfile, specified via `bunVersion` in `flake.nix`); build, lint, typecheck, locale checks, and the test suites (`bun run test`) all run through bun.
+- **Node.js**: not required for the Bun-based dev workflow — build, lint, typecheck, the native pipeline, and the test suites all run under Bun (pi-tui's bun:test suite included), and no CI job installs Node. The Nix build path is the exception: `flake.nix` pins `minNodeVersion = "24.16.0"` and fails evaluation below it, keeps `nodejs` in the derivation's `nativeBuildInputs` and the devShell for `npm_config_nodedir` and the native add-ons that build against Node headers, and runs the web-assets check with Bun, so `nix-build.yml` still needs Node on every PR.
+- **Published package engines**: the published package declares `"bun": ">=1.4.5"` — the same floor the dev toolchain requires.
 - **Git for Windows** (Windows only): Optional; used as the POSIX shell fallback when PowerShell is unavailable. Set `KIMI_SHELL_PATH` to pin a specific shell.
 
 ---
@@ -481,6 +483,8 @@ bun run lint                  # The lint chain: cli-dependencies, check-no-comme
                               # oxlint --type-aware, import boundaries, guards,
                               # ratchet, instructions
 bun run check:lint            # The complete local/CI lint chain in root package.json
+bun scripts/checks/anti-shell.mjs --changed origin/main
+                              # Reject shell patterns on the PR's added lines
 bun run lint:fix              # Auto-fix
 bun run sherif                # Monorepo correctness check
 bun run clean                 # Clean all dist directories
@@ -491,6 +495,27 @@ bun run changeset             # Generate a changeset
 bun run version               # Apply changesets (bump versions)
 bun run publish               # Full publish pipeline
 ```
+
+### Benchmark commands
+
+The performance suite is driven by a manifest. Benchmarks are excluded from the normal test suite and are not run by `bun run test`.
+
+```sh
+# Run the whole W2-W6 suite; each workload repeats its command three times.
+bun scripts/perf/run-benches.mjs --manifest scripts/perf/bench-manifest.json --out <result.json>
+
+# One workload (comma-separated ids are accepted).
+bun scripts/perf/run-benches.mjs --only W3
+
+# CLI cold start: build first so dist/main.mjs matches the working tree.
+cd apps/kimi-code && bun run build
+bun scripts/perf/startup.mjs \
+  --command "bun apps/kimi-code/dist/main.mjs doctor config" \
+  --repetitions 3 --runs 20 --artifact apps/kimi-code/dist/main.mjs \
+  --json <startup.json>
+```
+
+Workloads: W2 context projection (`packages/agent-core-v2`), W3 global search (`packages/kap-server/test/search/search.bench.ts`), W4 session list (`packages/agent-core-v2/test/app/sessionIndex/sessionIndexList.bench.ts`), W5 TUI frame and render memo (`apps/kimi-code/test/tui`), W6 session replay (`packages/agent-core-v2/test/agent/replayBuilder/replay.bench.ts`).
 
 #### Recovering an overwritten file
 
@@ -546,7 +571,7 @@ GitHub Actions (`ci.yml`) runs on every PR and push to `main`. No job installs N
 2. **build** — Install, `bun run build` across all workspaces, smoke test CLI bundle
 3. **test** — `bun run test --shard=N/5` split across 5 parallel Ubuntu shards; the root runner forwards the shard to every workspace suite and the repository-scripts suite
 4. **test-heavy** — `bun run test:heavy`, the suites the sharded job excludes through each package's `pathIgnorePatterns`
-5. **lint** — `bun run check:lint`, the same root-owned chain used locally, then `bun test scripts/checks/*.test.mjs`
+5. **lint** — `bun run check:lint`, the same root-owned chain used locally, then `bun scripts/checks/anti-shell.mjs --changed origin/main` over the PR's added lines, then `bun test scripts/checks/*.test.mjs`
 6. **typecheck** — `bun run typecheck`, using the root-pinned `typescript` version and each workspace's own complete `typecheck` script
 7. **review** — `zig build` and `zig build test` in `tools/review` (Zig installed via
    `mlugg/setup-zig`), then the structural checks described under "Structural review" above
@@ -580,7 +605,7 @@ The macOS and Windows signing steps degrade safely when their secrets are unset:
 
 ### Test Framework
 
-- **`bun:test`** for every TypeScript/JavaScript suite in the workspace except `apps/desktop`, whose main-process and composable suites are written for Vitest 4 (`apps/desktop/vitest.config.ts`) and run under Bun with `bun --bun vitest run --configLoader native`; the config disables `deps.interopDefault` under Bun because Bun's CJS module shape otherwise hides zod's named exports. Its Vue/web suites run under the Bun compatibility preload. Bun 1.4.4 is the runtime and runner for everything else.
+- **`bun:test`** for every TypeScript/JavaScript suite in the workspace except `apps/desktop`, whose main-process and composable suites are written for Vitest 4 (`apps/desktop/vitest.config.ts`) and run under Bun with `bun --bun vitest run --configLoader native`; the config disables `deps.interopDefault` under Bun because Bun's CJS module shape otherwise hides zod's named exports. Its Vue/web suites run under the Bun compatibility preload. Bun 1.4.5 is the runtime and runner for everything else.
 - **Most package `test` scripts are a one-line delegation to `scripts/run-package-tests.mjs`.** Each package passes only `--root=<dir>` (default `test`, plus `src/human/test` for `agent-core-v2`) and, where it wants a different bound, `--test-timeout`. By default the wrapper runs `bun test --parallel=<n> --timeout <n> ./<root>...`: Bun spawns `min(n, files)` worker processes once and feeds them file paths, each worker reusing its process for its slice. The per-file path (one `bun test --isolate --timeout <n> ./<file>` spawn per file) is used only for `--shard`, `--timings`, `--file-timeout`, `--retry`, `--report-slowest` and `--per-file`, and as the fallback when a pooled run fails — it re-runs each failing file alone to separate contention from a real failure. `pi-tui` is the exception — its suites mutate process-wide state, so it needs one process per test file and keeps its own `bun test --isolate --timeout 1000`, with its `bunfig.toml` supplying the test preload. The Vue/web packages (`app-ui`, `app-client`, `app-core`, `app-components`, `app-composer`, `app-markdown`) delegate to `scripts/run-split-suite.mjs`, which runs their Bun and Vitest legs; `app-i18n`, `core`, `testkit` and `vite-preset` run plain `bun test`. `apps/desktop` is the other exception: its `test` script runs `scripts/test.mjs`, which runs the Vitest main/composable suites and the Bun-preloaded Vue/web suites in one command.
 - **Six client packages split their files between the two runners.** `app-core`, `app-client`, `app-components`, `app-composer`, `app-ui` and `app-markdown` delegate to `scripts/run-split-suite.mjs` instead: every file that calls `vi.resetModules()`, plus whatever the package lists under `kimi.vitestSuites` in its `package.json`, goes to Vitest with `kimi.vitestEnvironment` as its environment; the rest run on `bun:test` with the compatibility preload, one process per file so a partial `vi.mock()` cannot leak into the next file. Both legs bound a test with `DEFAULT_TEST_TIMEOUT_MS` (30s) from `scripts/lib/test-timeout-guard.mjs` — the same default the package runner documents — and `--timeout=MS` overrides it on both legs. A timeout marker aborts the leg with exit 125 on the spot; the split runner does not retry, because at 30s a legitimate test has headroom and a second attempt could only mask a real failure.
 - **Isolation.** In the pooled default Bun's `--parallel` implies `--isolate`, so each test file still gets a fresh global and module registry; the worker process and its module cache are what is reused across files. In the per-file path every file gets its own process.

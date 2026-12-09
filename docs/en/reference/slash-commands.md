@@ -18,7 +18,7 @@ Some commands are only available in the idle state. Executing these commands whi
 | `/provider refresh [providerId]` | — | Re-fetch model lists from providers at runtime: without an argument, refresh every provider; with one, refresh only that provider. Added and removed models are reported per provider | Yes |
 | `/model` | — | Switch the LLM model used in the current session; while the agent is busy the switch applies from the next turn | Yes |
 | `/secondary-model` | `/subagent-model` | Pick the default model for subagents (writes `[secondary_model] default_model`; see the [subagent model pool](../configuration/config-files.md#subagent-model-pool)) | Yes |
-| `/advisor [<on \| off \| status \| model>]` | — | Configure or toggle Advisor Mode (`[advisor]`; see [advisor](../configuration/config-files.md#advisor)) | Yes |
+| `/advisor [<on \| off \| status \| model>]` | — | Configure or toggle Advisor Mode (`[advisor]`; see [advisor](../configuration/config-files.md#advisor)). Desktop and Web accept the same command: bare `/advisor` or a model alias opens Settings → Agent, while `on` / `off` / `status` read or write the config | Yes |
 | `/settings` | `/config` | Open the settings panel inside the TUI | Yes |
 | `/experiments` | `/experimental` | Open the experimental feature panel | No |
 | `/permission` | — | Select a permission mode | Yes |
@@ -33,6 +33,7 @@ Some commands are only available in the idle state. Executing these commands whi
 | `/sessions` | `/resume` | Browse historical sessions and switch to / restore one | No |
 | `/worktree` | — | List, create, switch into, and delete Git worktrees for the current repository. See [Worktrees](../guides/worktrees.md) | No |
 | `/tasks` | `/task` | Browse the background task list | Yes |
+| `/cron` | — | List scheduled cron tasks; in the panel, `n` creates a task, `x` deletes one, and `r` refreshes the list | Yes |
 | `/fork` | — | Fork a new session from the current one, preserving the full conversation history; you stay in the current session | No |
 | `/title [<text>]` | `/rename` | Without arguments, display the current session title; with an argument, set a new title (max 200 characters) | Yes |
 | `/compact [<instruction>]` | — | Compact the current conversation context to free up token usage; an optional custom instruction can hint to the model what to preserve; when used while the agent is busy, the command joins the message queue and runs in order; it is skipped if the context was auto-compacted while it waited | Yes |
@@ -146,7 +147,8 @@ Prompt mode exits with code `0` when the goal completes, `3` when it blocks, and
 | Command | Action | Always available |
 | --- | --- | --- |
 | `/superagent` or `/superagent status` | Show workspace, run state, accept mode, ticket counts, and health | Yes |
-| `/superagent tickets` | List open tickets with stage and id | Yes |
+| `/superagent tickets` | List open tickets with stage and id |
+| `/superagent spaces` | List spaces with their open-ticket count and goal | Yes |
 | `/superagent ticket <ticket-id>` | Show one ticket's mandate, worker session, latest report, pull request, and end state | Yes |
 | `/superagent sources` | List event sources with failures and the last error | Yes |
 | `/superagent poll <source-id>` | Poll one source now | Yes |
@@ -154,7 +156,7 @@ Prompt mode exits with code `0` when the goal completes, `3` when it blocks, and
 | `/superagent policy reset` | Rebuild the policy from the config file and hand ownership back to config | Yes |
 | `/superagent stop <ticket-id>` | Stop one ticket and withdraw its mandate | Yes |
 | `/superagent pause` or `/superagent resume` | Pause or resume dispatch and new evaluations | Yes |
-| `/superagent panel` | Open the full-screen panel: Overview, Tickets, Sources, Policy, Health | Yes |
+| `/superagent panel` | Open the full-screen panel: Overview, Tickets, Spaces, Sources, Policy, Health | Yes |
 | `/superagent start` | Report whether the runtime is reachable, or how to enable and start it | Yes |
 | `/superagent mode on\|off\|status` | Enter, leave or query coordination mode: the main agent only coordinates and workers run the tickets | Yes |
 

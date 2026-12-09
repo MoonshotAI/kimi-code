@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "findings": [
+    {
+      "id": "F-001",
+      "surface": "T4.1 package graph",
+      "severity": "medium",
+      "description": "workspaceOf used the first prefix match, so sources under nested workspaces apps/vis/server and apps/vis/web were attributed to the parent workspace apps/vis; every source edge of the two nested workspaces was reported from apps/vis.",
+      "location": "scripts/audit/package-graph.mjs:12",
+      "test": "scripts/test/package-graph.test.ts (attributes nested workspace sources to the longest workspace prefix)",
+      "status": "fixed",
+      "evidence": "evidence/audit/fail-before-package-graph.log (2 pass / 1 fail), evidence/audit/after-package-graph.log (3 pass / 0 fail)"
+    },
+    {
+      "id": "F-002",
+      "surface": "S1 remote NDJSON",
+      "severity": "low",
+      "description": "No max in-flight queue test exists for the remote connection; the frame size cap is covered but the pending-request budget is not.",
+      "location": "packages/agent-core-v2/src/remote/client/connection.ts:87",
+      "test": null,
+      "status": "accepted-risk",
+      "evidence": "evidence/audit/S1.md D8; follow-up"
+    },
+    {
+      "id": "F-003",
+      "surface": "S4 LLM stream",
+      "severity": "low",
+      "description": "No explicit cap on buffered SSE events; the stream is bounded only by the HTTP transport and the frame decoding path.",
+      "location": "packages/core/src/llm/policy/settle.ts",
+      "test": null,
+      "status": "accepted-risk",
+      "evidence": "evidence/audit/S4.md D8; follow-up"
+    }
+  ],
+  "residualUnknowns": [
+    "S2/S3/S5/S6/S7/S8/S9 matrices and adversarial tests are coverage plans only (T3.2-T3.5 follow-up).",
+    "S1 D8 and S4 D8 resource-cap behaviors remain untested; recorded as F-002/F-003 accepted-risk.",
+    "The audit is not a whole-repository proof; it covers S1, S4 and the package-graph tool."
+  ]
+}

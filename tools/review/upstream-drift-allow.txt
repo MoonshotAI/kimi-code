@@ -358,3 +358,23 @@ tests/e2e/surfaces/web.ts
 # Upstream #5767 registers its new asyncapi reader in this target selector; the fork
 # selects test targets through scripts/run-split-suite.mjs and run-package-tests.mjs.
 scripts/select-vitest-targets.mjs
+# Upstream #5300's HistoryWindow.vue is a different transcript-windowing component;
+# this fork's TranscriptList.vue carries the same protectInteraction popover guard.
+packages/app-components/src/chat/HistoryWindow.vue
+packages/app-components/test/historyWindowResize.test.ts
+# Upstream #5822 (via #5091) worktree session-info layer; this fork keeps session
+# observation in the renderer and deliberately does not carry the worktree panel.
+packages/app-client/src/composables/useSessionInfo.ts
+packages/app-i18n/src/locales/en/worktreeSession.ts
+packages/app-i18n/src/locales/zh/worktreeSession.ts
+# Upstream test-harness migrations (#5254, #5272, #5385, #5422, #5437, #5441,
+# #5445, #5657); this fork's runner, checks and suites are the equivalent.
+scripts/checks/test-doubles.mjs
+scripts/checks/test-doubles.test.mjs
+scripts/checks/fixed-waits.mjs
+scripts/checks/fixed-waits.test.mjs
+scripts/checks/baselines/legacy-e2e.json
+scripts/checks/legacy-e2e.mjs
+scripts/checks/legacy-e2e.test.mjs
+packages/agent-core-v2/test/harness/scripted-generate.test.ts
+tests/e2e/scenarios/config/invalid-config-sections-are-shown.spec.ts

@@ -14,7 +14,7 @@ A worker runs in its own Git worktree, but as your current OS user and outside a
 2. The gate admits the event as an `explicit` request (an allowlisted person addressed the agent, or a participating thread continues) or as an `inferred` candidate.
 3. Only an admitted candidate reaches the model assessment. The assessment judges every enabled policy rule exactly once and either accepts, ignores, or reports the candidate as unavailable.
 4. Accepting creates an immutable mandate, a ticket, a subscription, and the first assignment. A worker session and worktree start from that assignment.
-5. The worker reports `progress`, `waiting`, `ready`, `blocked`, `failed`, or `dropped`. `ready` completes the ticket; when the report names a pull request, the ticket instead follows that pull request until it is merged or closed. `blocked` and `failed` raise one concrete question and wait for an answer.
+5. The worker reports `progress`, `waiting`, `ready`, `blocked`, `failed`, or `dropped`. `ready` completes the ticket by default; with `review_ready` on, the ticket instead waits in review for the coordinator's acceptance. When the report names a pull request, the ticket instead follows that pull request until it is merged or closed. `blocked` and `failed` raise one concrete question and wait for an answer.
 
 The router answers a candidate with one of four decisions: `accept` takes the work, `attach` sends a message that explicitly points at an existing ticket to that ticket (resuming it when it ended and its mandate still revalidates), `ignore` declines, and `unavailable` means the candidate could not be read. A follow-up the executor already owns is not assessed: the message goes to the executor, and the router session receives a notice that allows only stopping that ticket with `SuperAgentStop` when the person asked to stop.
 
@@ -77,6 +77,8 @@ repo = "owner/name"
 token_env = "SUPERAGENT_GITHUB_TOKEN"
 mention = "@kimi-agent"
 ```
+
+`router_model` and `worker_model` bind the assessment and execution sessions to different model aliases; unset, both follow the default model. The change applies only to sessions created afterwards; an existing router or worker keeps its original binding.
 
 `allowed` is required. It names the people whose messages may become explicit work, both from the local inbox and from GitHub unless `[superagent.github] allowed` overrides the list. With an empty list no sender is on the allowlist, but an explicitly configured admission cell still admits work, and unless `accept_mode` is `off`, a listed bot or a non-direct follow-up in a participating thread also reaches the gate.
 
@@ -180,12 +182,23 @@ Policy changes bump the version and notify affected tickets. A live mandate is n
 
 ## Work with tickets
 
-Each ticket keeps its own state independent of the worker session. A ticket can have several assignments over its life; only the worker's final report ends it. A `ready` report completes the ticket on its own; when the report names a pull request, that pull request is bound to the ticket and the ticket waits for its outcome. A merge or close observed while the worker is still running is stored on the ticket and applied as soon as the ticket becomes ready.
+Each ticket keeps its own state independent of the worker session. A ticket can have several assignments over its life; only the worker's final report — or, with the review gate on, the coordinator's acceptance — ends it. A `ready` report completes the ticket on its own; with `review_ready = true`, a ready ticket without a pull request waits in review until the coordinator accepts it with `SuperAgentAccept`. When the report names a pull request, that pull request is bound to the ticket and the ticket waits for its outcome. A merge or close observed while the worker is still running is stored on the ticket and applied as soon as the ticket becomes ready.
 
 - Worker slots default to 3. A human message can take one extra slot and has priority over new work.
 - An idle worker session is reclaimed like any other session and resumes on the next input.
 - `stop` withdraws the mandate immediately. `retry` opens a new assignment for a blocked or failed ticket. `pause` stops dispatch and new evaluations without ending anything.
 - When a ticket ends, the next health sweep offers its worktree for cleanup and removes it only when the worktree is clean and its branch has no commits beyond the base; a dirty worktree or a branch with unique commits stays, and the branch is never deleted.
+
+## Spaces (worklines)
+
+A space is a named workline that groups related tickets and their durable context; it does not change execution isolation — every ticket still runs in its own git worktree.
+
+- `SuperAgentSpace` with `list` or `get` reads worklines; `create` needs a name and accepts `goal`, `projects`, and `context`; `update` changes one by id or name. Names are unique, compared case-insensitively.
+- `SuperAgentDispatch` accepts a space id or name in `space`; the ticket is recorded under that space. A dispatch into an unknown space is refused and creates no ticket.
+- The space `goal` and `context` are injected into every worker assignment for that space; `SuperAgentRemember` with `scope: "space"` records a constraint that applies only to that workline.
+- `SuperAgentSpace` with `context` reads the current context and its revision; `context-write` must carry the revision from that read, and a stale write is refused. Context changes reach later assignments and resumes, not a turn that is already running.
+- The coordination-mode state block shows space names and each space's open-ticket count; the `SuperAgentRead` overview lists spaces too.
+- Deleting or archiving a space is not offered yet; space records and ticket membership persist with the state.
 
 ## Control from the TUI
 
@@ -195,6 +208,7 @@ Each ticket keeps its own state independent of the worker session. A ticket can 
 | --- | --- |
 | `/superagent` or `/superagent status` | Show workspace, run state, accept mode, ticket counts, and health |
 | `/superagent tickets` | List open tickets with their stage and id |
+| `/superagent spaces` | List spaces with each one's open-ticket count and goal |
 | `/superagent ticket <ticket-id>` | Show one ticket's mandate, worker session, latest report, pull request, and end state |
 | `/superagent sources` | List sources with enabled state, failures, and last error |
 | `/superagent poll <source-id>` | Poll one source now |
@@ -206,7 +220,7 @@ Each ticket keeps its own state independent of the worker session. A ticket can 
 | `/superagent panel` | Open the full-screen panel |
 | `/superagent start` | Report whether the runtime is reachable, or how to enable and start it |
 
-The panel has five tabs — Overview, Tickets, Sources, Policy, and Health. Use <kbd>Tab</kbd> to switch tabs and <kbd>↑</kbd>/<kbd>↓</kbd> to move the selection. <kbd>S</kbd> stops the selected ticket, <kbd>R</kbd> retries it, <kbd>A</kbd> types an answer to its pending question, <kbd>O</kbd> shows its worker session id, <kbd>P</kbd> pauses or resumes the runtime, <kbd>F</kbd> polls the selected source now, <kbd>C</kbd> resets the policy to the config file, <kbd>M</kbd> cycles the accept mode, <kbd>Space</kbd> toggles a rule or cycles the selected admission cell, <kbd>E</kbd> edits a rule instruction, <kbd>N</kbd> creates an entry, <kbd>X</kbd> removes the selected allowlist actor, bot, or admission row, <kbd>Ctrl+R</kbd> refreshes, and <kbd>Esc</kbd> closes the panel. The Tickets tab shows the selected ticket's mandate, latest report, pull request, and end state above the list.
+The panel has six tabs — Overview, Tickets, Spaces, Sources, Policy, and Health. Use <kbd>Tab</kbd> to switch tabs and <kbd>↑</kbd>/<kbd>↓</kbd> to move the selection. <kbd>S</kbd> stops the selected ticket, <kbd>R</kbd> retries it, <kbd>A</kbd> types an answer to its pending question, <kbd>O</kbd> shows its worker session id, <kbd>P</kbd> pauses or resumes the runtime, <kbd>F</kbd> polls the selected source now, <kbd>C</kbd> resets the policy to the config file, <kbd>M</kbd> cycles the accept mode, <kbd>Space</kbd> toggles a rule or cycles the selected admission cell, <kbd>E</kbd> edits a rule instruction, <kbd>N</kbd> creates an entry, <kbd>X</kbd> removes the selected allowlist actor, bot, or admission row, <kbd>Ctrl+R</kbd> refreshes, and <kbd>Esc</kbd> closes the panel. The Tickets tab shows the selected ticket's mandate, latest report, pull request, and end state above the list; the Spaces tab shows each space's open/ended ticket counts and the selected space's goal, projects, and context revision.
 
 On the Policy tab the selection walks rules first, then each source's allowlist actors, bots, and admission cells. <kbd>N</kbd> accepts `rule <id> | <name> | <instruction>` (or the bare `id | name | instruction`), `allow <source> | <id> [| <name>]`, `bot <source> | <id> [| <name>]`, and `row <source> | <row>`. Every source change PATCHes `/policy` with the full `sources` map, which makes the policy API-owned.
 
@@ -218,8 +232,12 @@ All routes live under `/api/v1/superagent`, use snake_case bodies, and answer wi
 | --- | --- |
 | `GET /status` | Runtime status and ticket counts |
 | `GET /events` | Server-Sent Events stream of live snapshots (see [Web and desktop event stream](#web-and-desktop-event-stream)) |
-| `GET /tickets?state=` | List tickets, optionally filtered by stage (`person`, `working`, `idle`, `ended`), `action`, `attention_only`, or `limit` |
+| `GET /tickets?state=` | List tickets, optionally filtered by stage (`person`, `working`, `idle`, `ended`), `action`, `attention_only`, `space_id`, or `limit` |
 | `GET /tickets/{id}` | Read one ticket |
+| `GET /spaces` | List spaces with their open/ended ticket counts and context |
+| `POST /spaces` | Create a space (`name` required; optional `goal`, `projects`, `context`) |
+| `PATCH /spaces/{id}` | Update a space's name, goal, projects, or context |
+| `POST /spaces/{id}/context` | Write the context with the revision from a read; a stale revision returns `40903` |
 | `POST /tickets/{id}:stop` | Stop a ticket; body `{ "reason": "..." }` is optional |
 | `POST /tickets/{id}:retry` | Open a new assignment for a blocked or failed ticket |
 | `POST /tickets/{id}:resume` | Resume a ticket after revalidating its mandate |
@@ -347,10 +365,10 @@ A reconnect replaces the client state with the first frame it receives: there is
 
 ## Coordination mode (the main agent only coordinates)
 
-Besides the resident runtime, the main agent of the current window can enter **coordination mode**: after `/superagent mode on` the main agent only coordinates — it turns requests into tickets, follows tickets, answers a ticket's question and stops tickets; it no longer reads, edits or runs anything itself. `/superagent mode off` restores its normal tools.
+Besides the resident runtime, the main agent of the current window can enter **coordination mode**: after `/superagent mode on` the main agent only coordinates — it turns requests into tickets, organizes worklines, follows tickets, answers a ticket's question and stops tickets; it no longer reads, edits or runs anything itself. `/superagent mode off` restores its normal tools.
 
 - Entry requires the experiment flag, an assembled feature, enabled coordination tools and a startable SuperAgent runtime; any missing prerequisite refuses entry with a reason.
-- Tools available in the mode: `SuperAgentDispatch`, `SuperAgentRead`, `SuperAgentAnswer`, `SuperAgentStopTicket`, `SuperAgentModeExit`, plus `AskUserQuestion` and `NotifyUser` for talking to the person. Every other tool is denied on both the disclosure and the execution side.
+- Tools available in the mode: `SuperAgentDispatch`, `SuperAgentRead`, `SuperAgentRemember`, `SuperAgentSpace`, `SuperAgentAccept`, `SuperAgentAnswer`, `SuperAgentStopTicket`, `SuperAgentModeExit`, plus `AskUserQuestion` and `NotifyUser` for talking to the person. Every other tool is denied on both the disclosure and the execution side.
 - A dispatch is **explicit**: it passes no gate, no model assessment, and is not subject to `superagent.allowed` or `accept_mode` — the person at the keyboard is the authority. It is refused while the runtime is paused.
 - Execution still happens in `superagent-worker-*` sessions and their worktrees; the mode only changes the main agent's stance in this session, not the ticket lifecycle or policy ownership.
 - The mode is mutually exclusive with plan / spec / swarm / tower: entering evicts them, and entering them exits this mode.

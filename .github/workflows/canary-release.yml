@@ -37,7 +37,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.4
+          bun-version: 1.4.5
 
       - uses: actions/cache@v4
         with:
@@ -104,7 +104,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.4
+          bun-version: 1.4.5
 
       - uses: actions/cache@v4
         with:
@@ -113,6 +113,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
+          node-version: 24
           registry-url: https://registry.npmjs.org
 
       - name: Reject stale publish
@@ -120,7 +121,7 @@ jobs:
 
       - name: Publish to npm (canary dist-tag)
         run: |
-          if npm view "@moonshot-ai/kimi-code@$CANARY_VERSION" version >/dev/null 2>&1; then
+          if bunx npm@11 view "@moonshot-ai/kimi-code@$CANARY_VERSION" version >/dev/null 2>&1; then
             echo "@moonshot-ai/kimi-code@$CANARY_VERSION is already on npm"
             exit 0
           fi
@@ -131,7 +132,13 @@ jobs:
           export KIMI_CODE_BUILT_IN_CATALOG_FILE="$CATALOG_FILE"
           bun run build
           cd apps/kimi-code
-          bun publish --tag canary --access public
+          PUBLISH_DIR="$RUNNER_TEMP/kimi-code-publish"
+          mkdir -p "$PUBLISH_DIR"
+          # Bun resolves workspace/catalog protocols and packs — npm publishes the tarball so provenance and trusted publishing stay available.
+          bun pm pack --destination "$PUBLISH_DIR"
+          TARBALL="$(ls "$PUBLISH_DIR"/*.tgz | head -n 1)"
+          test -f "$TARBALL"
+          bunx npm@11 publish "$TARBALL" --provenance --access public --tag canary
 
       - name: Download native artifacts
         uses: actions/download-artifact@v8

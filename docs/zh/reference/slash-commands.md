@@ -18,7 +18,7 @@
 | `/provider refresh [providerId]` | — | 运行时重新拉取供应商的模型列表：不带参数时刷新全部供应商，带参数时只刷新该供应商；新增与移除的模型会按供应商分别报告 | 是 |
 | `/model` | — | 切换当前会话使用的 LLM 模型；agent 正在工作时，切换从下一轮生效 | 是 |
 | `/secondary-model` | `/subagent-model` | 选择 subagent 的默认模型（写入 `[secondary_model] default_model`，详见[subagent 模型池](../configuration/config-files.md#subagent-模型池)） | 是 |
-| `/advisor [<on \| off \| status \| model>]` | — | 配置或开关顾问模式（写入 `[advisor]`，详见 [`advisor`](../configuration/config-files.md#advisor)） | 是 |
+| `/advisor [<on \| off \| status \| model>]` | — | 配置或开关顾问模式（写入 `[advisor]`，详见 [`advisor`](../configuration/config-files.md#advisor)）。桌面端与 Web 端接受同一命令：不带参数或传入模型别名会打开「设置 → Agent」，`on` / `off` / `status` 则读写配置 | 是 |
 | `/settings` | `/config` | 打开 TUI 内的设置面板 | 是 |
 | `/experiments` | `/experimental` | 打开实验功能面板 | 否 |
 | `/permission` | — | 选择权限模式 | 是 |
@@ -33,6 +33,7 @@
 | `/sessions` | `/resume` | 浏览历史会话并切换/恢复 | 否 |
 | `/worktree` | — | 列出、创建、进入和删除当前仓库的 Git 工作树。详见[工作树](../guides/worktrees.md) | 否 |
 | `/tasks` | `/task` | 浏览后台任务列表 | 是 |
+| `/cron` | — | 列出定时 cron 任务；在面板中 `n` 新建、`x` 删除、`r` 刷新列表 | 是 |
 | `/fork` | — | 基于当前会话 fork 一份新会话，保留完整对话历史；fork 后仍停留在当前会话 | 否 |
 | `/title [<text>]` | `/rename` | 不带参数时显示当前会话标题；带参数时设置为新标题（最长 200 字符） | 是 |
 | `/compact [<instruction>]` | — | 压缩当前对话上下文，释放 token 占用；可附带自定义指令，提示模型压缩时保留哪些信息；Agent 运行期间使用会加入消息队列，轮到它时自动执行；等待期间若上下文已被自动压缩，该次排队会被跳过 | 是 |
@@ -145,6 +146,7 @@ Prompt 模式在目标完成时以退出码 `0` 退出，在目标阻塞时以 `
 | --- | --- | --- |
 | `/superagent` 或 `/superagent status` | 显示工作区、运行状态、准入模式、工单计数与健康状态 | 是 |
 | `/superagent tickets` | 列出进行中的工单及其阶段与 id | 是 |
+| `/superagent spaces` | 列出工作线及其进行中工单数与 goal | 是 |
 | `/superagent ticket <ticket-id>` | 显示一张工单的授权、worker 会话、最新汇报、PR 与结束状态 | 是 |
 | `/superagent sources` | 列出事件源、失败次数与最后一次错误 | 是 |
 | `/superagent poll <source-id>` | 立即轮询一个事件源 | 是 |
@@ -152,7 +154,7 @@ Prompt 模式在目标完成时以退出码 `0` 退出，在目标阻塞时以 `
 | `/superagent policy reset` | 按配置文件重建策略，并把所有权交还给配置 | 是 |
 | `/superagent stop <ticket-id>` | 停止一张工单并撤回其 Mandate | 是 |
 | `/superagent pause` 或 `/superagent resume` | 暂停或恢复 dispatch 与新研判 | 是 |
-| `/superagent panel` | 打开全屏面板：概览、工单、事件源、策略、健康 | 是 |
+| `/superagent panel` | 打开全屏面板：概览、工单、工作线、事件源、策略、健康 | 是 |
 | `/superagent start` | 报告运行时是否可达，或说明如何启用并启动 | 是 |
 | `/superagent mode on\|off\|status` | 进入、退出或查询协调模式：主智能体只协调，执行交给工单 worker | 是 |
 

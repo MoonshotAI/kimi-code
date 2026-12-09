@@ -6,6 +6,29 @@ outline: 2
 
 This page documents the changes in each Kimi Code CLI release.
 
+## 2.9.0 (2026-12-03)
+
+### Features
+
+- Add the `/workspace` command to switch between personal and business workspaces.
+- Support organization-managed policies for configuration, instructions, hooks, MCP servers, plugins, models, permissions, and tools.
+- Add Git worktree sessions: start with `kimi -w`, or use `/worktree` to create, switch, and delete worktrees.
+- Search conversations in fullscreen mode with `Ctrl+F` or `/find`.
+- Let external hooks return structured `additionalContext`, `updatedInput`, and `updatedToolOutput` instructions.
+
+### Polish
+
+- Load MCP tools on demand by default, with startup discovery capped at two seconds.
+- The terminal UI now starts in fullscreen mode by default; choose Regular in `/settings` to keep the conversation in scrollback.
+- Start new sessions with swarm mode on when `KIMI_CODE_SWARM=1` is set.
+
+### Bug Fixes
+
+- Summarize the earliest messages instead of dropping them when compaction approaches the context window.
+- Prevent prompts cancelled before their first step from reaching the model.
+- Preserve comments and table order in `config.toml` when logging in, logging out, or updating settings.
+- Fix several known issues and make various refinements. See the [changelog on GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md) for more technical entries.
+
 ## 2.8.1 (2026-11-26)
 
 ### Bug Fixes

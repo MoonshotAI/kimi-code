@@ -1,0 +1,91 @@
+{
+  "schemaVersion": 1,
+  "capturedAt": "2026-12-08T12:50:00+08:00",
+  "commands": [
+    {
+      "name": "build",
+      "command": "bun run build",
+      "exitCode": 1,
+      "artifactSha256": "2b66825c35999fd6f9d7613d3fe809d9c6af2cf402c4acfa47429f4d6f073cf2",
+      "preExistingFailures": [
+        "@moonshot-ai/kimi-code-sdk build:dts: api-extractor failed with exit code 1 (packages/node-sdk/scripts/build-dts.mjs:74)"
+      ],
+      "notes": "27 workspace builds exited 0 after Batch C, including @moonshot-ai/kimi-code and kimi-code-app; the only failure is the pre-existing sdk dts step."
+    },
+    {
+      "name": "loc",
+      "command": "bun scripts/audit/loc.mjs --json specs/miles-morales-animal-man-dove/evidence/final/loc.json",
+      "exitCode": 0,
+      "totalFiles": 4216,
+      "totalLines": 803431,
+      "declarations": { "files": 16, "lines": 764 },
+      "missing": [
+        "apps/kimi-code/src/tui/components/dialogs/hover-row.ts"
+      ],
+      "notes": "baseline 803,886 -> 803,431 = -455 lines (0.0566%) after the 56 Tier A deletions; missing is the pilot-deleted file still listed by the git index."
+    },
+    {
+      "name": "typecheck",
+      "command": "bun run typecheck",
+      "exitCode": 2,
+      "preExistingFailures": [
+        "@moonshot-ai/remote-control test/remote-control.test.ts(1412,62) TS2367",
+        "@moonshot-ai/remote-control test/remote-control.test.ts(1442,51) TS2367"
+      ],
+      "notes": "Final rerun after Batch C. All other workspaces exit 0, including kimi-code, kimi-code-app, agent-core-v2, core and kap-server."
+    },
+    {
+      "name": "check:lint",
+      "command": "bun run check:lint",
+      "exitCode": 0,
+      "ratchet": {
+        "findings": 40634,
+        "sha256": "78c2315e6a584fd892c2189655f1c3d3df57fe8781174d5cae49ee3329372955"
+      },
+      "notes": "Batch C deletions removed two frozen findings; the ratchet baseline was lowered 40,636 -> 40,634 (downward only, registered in spec-touched-user-files.md). No new findings."
+    },
+    {
+      "name": "sherif",
+      "command": "bun run sherif",
+      "exitCode": 0
+    },
+    {
+      "name": "scan:residue",
+      "command": "bun run scan:residue",
+      "exitCode": 0
+    },
+    {
+      "name": "test",
+      "command": "bun run test",
+      "exitCode": 1,
+      "packagesRun": 16,
+      "abortedAt": "@moonshot-ai/kimi-code-sdk",
+      "abortReason": "pre-existing 1000ms per-test budget timeout in test/sdk-rpc-client-v2.test.ts (exit 125)",
+      "uniqueFailures": 121,
+      "baselineUniqueFailures": 123,
+      "onlyInFinal": [],
+      "notes": "After Batch C the full command aborted at node-sdk, as the pre-change baseline did at VS Code. Its failing-test set is a subset of the pre-change baseline (121 vs 123), with zero final-only test failures; the only final-only strings are the two timeout messages themselves. Packages after node-sdk were not run by this command; they are covered by the earlier full run (before Batch C, which completed all 35 packages: 28 pass / 7 fail) and by the Batch C package runs: desktop 0, migration-legacy 0, minidb 0, repo-scripts 0, app-client 0; vscode only the pre-existing 30s init-command flake; kap-server and node-sdk only their known pre-existing groups; app-components only the 3 pre-existing composerMenuViewportClamp native-menu failures."
+    },
+    {
+      "name": "install",
+      "command": "bun install --frozen-lockfile",
+      "exitCode": 0,
+      "notes": "no changes"
+    }
+  ],
+  "benchmarks": {
+    "bench": "evidence/final/bench-final.json",
+    "startupW1a": "evidence/final/startup-final-w1a.json",
+    "startupW1b": "evidence/final/startup-final-w1b.json",
+    "artifactSha256": "2b66825c35999fd6f9d7613d3fe809d9c6af2cf402c4acfa47429f4d6f073cf2",
+    "w1a": 46.878,
+    "w1b": 398.896,
+    "w4": 10.51,
+    "verdict": "revised R1.3 satisfied: W1b 1.074x ceiling, W4 10.510x + approved deviation, production labels within 5% or noise-proven; 100x not achieved"
+  },
+  "preExistingFailuresSummary": [
+    "typecheck: remote-control TS2367 at test/remote-control.test.ts(1412,62) and (1442,51)",
+    "build: kimi-code-sdk api-extractor dts failure",
+    "test: acp-server, agent-core-v2, app-components, app-composer, kap-server, kimi-code and node-sdk (known/fixture-flaky) failures; the after-Batch-C failure set is a subset of the pre-change baseline"
+  ]
+}

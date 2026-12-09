@@ -1,0 +1,10 @@
+@moonshot-ai/minidb=0
+@moonshot-ai/migration-legacy=0
+@moonshot-ai/app-client=0
+@moonshot-ai/app-components=1
+@moonshot-ai/repo-scripts=0
+@moonshot-ai/kap-server=1
+@moonshot-ai/kimi-code-sdk=1
+kimi-code=1
+kimi-code-app=0
+done

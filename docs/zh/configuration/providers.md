@@ -14,6 +14,7 @@ Kimi Code CLI 支持同时接入多家模型供应商服务，模型在供应商
 | [`openai_responses`](#openai-responses) | OpenAI Responses API | OpenAI 较新的 Responses 接口 |
 | [`bedrock`](#bedrock) | Anthropic Messages / OpenAI 兼容（按模型区分） | Amazon Bedrock |
 | [`google-genai`](#google-genai) | Google GenAI | Gemini API |
+| [`google-ai-plan`](#google-ai-plan) | Google Interactions（按用户配额） | Google AI Pro/Ultra 会员（实验性） |
 | [`vertexai`](#vertexai) | Google GenAI on Vertex | Google Cloud Vertex AI |
 
 所有供应商默认以流式方式与模型交互。thinking、视觉、工具调用等能力按模型名前缀自动匹配，通常不需要手动声明。
@@ -311,6 +312,20 @@ type = "google-genai"
 api_key = "xxxxx"
 base_url = "https://your-gateway.example"
 ```
+
+## `google-ai-plan`
+
+实验性功能。使用具备 Google AI Pro/Ultra 资格的 Google 账号登录，走 Google 的按用户配额 Interactions 接口，而不是 Gemini API 密钥。
+
+在 TUI 里运行 `/login` 并选择 Google AI Pro/Ultra；在 CLI 里运行：
+
+```sh
+kimi login --provider google-ai-plan
+```
+
+该命令会写入 `google-ai-plan` provider，以及 `gemini-4-hydrogen`（默认）、`gemini-4-neon`、`gemini-4-carbon` 三个模型，并把 Hydrogen 设为默认模型。thinking 档位：Hydrogen 和 Neon 支持 `low`、`medium`、`high`、`xhigh`；Carbon 最高 `high`；thinking 不能关闭。Google 的计划资格和每日配额错误会作为普通 provider 失败返回，因此不合格的账号会在第一次请求时失败，而不是在登录时失败。
+
+该 provider 仍是实验性功能，需要能访问 `generativelanguage.googleapis.com`。
 
 ## `bedrock`
 

@@ -22,7 +22,9 @@ if (process.argv.includes('--stamp')) {
     const dir = mkdtempSync(join(tmpdir(), 'canary-plan-'));
     try {
       const output = join(dir, 'status.json');
-      execFileSync('pnpm', ['changeset', 'status', '--output', output], { stdio: ['ignore', 'ignore', 'inherit'] });
+      execFileSync(process.execPath, ['x', 'changeset', 'status', '--output', output], {
+        stdio: ['ignore', 'ignore', 'inherit'],
+      });
       const status = JSON.parse(readFileSync(output, 'utf8'));
       return status.releases.find((entry) => entry.name === 'kimi-code-app')?.newVersion;
     } finally {

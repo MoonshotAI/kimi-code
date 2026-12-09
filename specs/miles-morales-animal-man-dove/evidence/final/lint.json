@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "command": "bun run check:lint",
+  "exitCode": 0,
+  "ratchet": {
+    "findings": 40634,
+    "baselineBefore": 40636,
+    "delta": -2,
+    "sha256": "78c2315e6a584fd892c2189655f1c3d3df57fe8781174d5cae49ee3329372955",
+    "reason": "Batch C deletions removed two frozen findings; the baseline was lowered by ratchet --update (downward only)."
+  },
+  "residue": "exit 0 (see residue-final.log / lint-final.log)"
+}

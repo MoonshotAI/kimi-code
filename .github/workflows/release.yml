@@ -26,7 +26,7 @@ jobs:
           fetch-depth: 0
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.4
+          bun-version: 1.4.5
       - run: bun install --frozen-lockfile
       - uses: changesets/action@v1
         id: version
@@ -60,7 +60,7 @@ jobs:
           ref: ${{ github.sha }}
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.4
+          bun-version: 1.4.5
       - name: Wait for merged version commit CI
         id: trigger
         env:
@@ -102,7 +102,7 @@ jobs:
       - name: Setup Bun (package manager)
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.4
+          bun-version: 1.4.5
 
       - name: Cache Bun packages
         uses: actions/cache@v4
@@ -187,7 +187,7 @@ jobs:
       - name: Setup Bun (package manager)
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.4
+          bun-version: 1.4.5
 
       - name: Download native artifacts
         uses: actions/download-artifact@v8

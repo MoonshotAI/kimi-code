@@ -37,7 +37,7 @@ Kimi Code 对 CLI/TUI 行为、agent 工作流和公开 API 已有自己的主�
 
 ## 开发环境
 
-前置要求：Bun >= 1.4.4、Git。Bun 开发流程不再需要 Node.js——测试套件由 Bun 的原生 `bun test` 执行（`bun run test` 逐包跑完整套件，不需要 Node）。Nix 构建路径（`flake.nix`、`nix-build.yml`）仍要求 Node.js >= 24.15.0。
+前置要求：Bun >= 1.4.5、Git。Bun 开发流程不再需要 Node.js——测试套件由 Bun 的原生 `bun test` 执行（`bun run test` 逐包跑完整套件，不需要 Node）。Nix 构建路径（`flake.nix`、`nix-build.yml`）仍要求 Node.js >= 24.15.0。
 
 ```sh
 git clone https://github.com/7723qqq/kimi-code.git
@@ -100,7 +100,7 @@ cd apps/kimi-code && bun run build
 
 ### 原生构建（自包含二进制）
 
-原生构建用 Bun 把 CLI 编译为单文件可执行文件。需要 Bun >= 1.4.4（`curl -fsSL https://bun.sh/install | bash`；详见 [bun.sh](https://bun.sh)），构建脚本本身也运行在 Bun 上。
+原生构建用 Bun 把 CLI 编译为单文件可执行文件。需要 Bun >= 1.4.5（`curl -fsSL https://bun.sh/install | bash`；详见 [bun.sh](https://bun.sh)），构建脚本本身也运行在 Bun 上。
 
 Windows（x64）：
 
