@@ -15,8 +15,8 @@ scenario(
     await product.waitIdle();
 
     const requests = model.requests('main');
-    expect(requests).toHaveLength(2);
-    expect(requests[1]?.texts('tool').join('\n')).toContain(`Tool "Write" was not run because the user rejected the approval request. Reason: ${reason}`);
+    expect(requests, '拒绝写入后只向模型回传一次结果').toHaveLength(2);
+    expect(requests[1]?.texts('tool').join('\n'), '拒绝写入的理由原样交给模型').toContain(`Tool "Write" was not run because the user rejected the approval request. Reason: ${reason}`);
     await product.expectTool({ name: 'Write', target: 'docs/d.md', status: 'rejected' });
     await product.expectReply('Understood, I will use the README.');
     await workspace.expectMissing('docs/d.md');
