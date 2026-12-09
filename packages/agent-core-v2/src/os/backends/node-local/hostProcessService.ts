@@ -298,14 +298,18 @@ class HostProcessGroup implements IHostProcessGroup {
     if (this.refresh()) signalProcessGroup(this.pgid, 'SIGKILL');
   }
 
-  dispose(): void {
-    if (!this.refresh()) return;
-    signalProcessGroup(this.pgid, 'SIGTERM');
-    if (this.forceKillTimer !== undefined) return;
+  forceKillAfterGrace(): void {
+    if (!this.refresh() || this.forceKillTimer !== undefined) return;
     this.forceKillTimer = setTimeout(() => {
       this.forceKillSync();
     }, this.killGraceMs);
     this.forceKillTimer.unref?.();
+  }
+
+  dispose(): void {
+    if (!this.refresh()) return;
+    signalProcessGroup(this.pgid, 'SIGTERM');
+    this.forceKillAfterGrace();
   }
 
   private refresh(): boolean {

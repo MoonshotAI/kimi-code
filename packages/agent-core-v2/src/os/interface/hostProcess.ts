@@ -34,6 +34,7 @@ export interface IHostProcessGroup {
   readonly pgid: number;
   wait(): Promise<void>;
   forceKillSync(): void;
+  forceKillAfterGrace(): void;
   dispose(): void;
 }
 
