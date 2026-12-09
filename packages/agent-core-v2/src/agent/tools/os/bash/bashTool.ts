@@ -4,7 +4,7 @@ import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
 import { resolveAgentTaskConfig } from '#/agent/task/configSection';
 import { IConfigService } from '#/app/config/config';
-import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
+import type { IHostProcess, IHostProcessGroup, IHostProcessService } from '#/os/interface/hostProcess';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { acquireOrWhenReady, pinnedGeneration, IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
@@ -265,6 +265,18 @@ export class BashTool implements IBashTool {
       }
       builder.write(text);
     };
+    const keepLeftoverProcesses = (): void => {
+      const group = proc.adoptProcessGroup?.(resolveAgentTaskConfig(this.config)?.killGracePeriodMs ?? 5_000);
+      if (group === undefined) return;
+      let tracked: IHostProcessGroup;
+      try {
+        tracked = lease.track(group, this.ctx.sessionId, { retainsSession: true });
+      } catch {
+        group.dispose();
+        return;
+      }
+      void tracked.wait().then(() => tracked.dispose());
+    };
     const forceStop = async (): Promise<void> => {
       try {
         if (proc.exitCode === null) await proc.kill('SIGKILL');
@@ -371,7 +383,7 @@ export class BashTool implements IBashTool {
       }
       let status: 'completed' | 'failed' | 'timed_out' | 'killed';
       try {
-        const outcome = await executeProcess(proc, signal, onProcessOutput, (text) => write?.(text));
+        const outcome = await executeProcess(proc, signal, onProcessOutput, (text) => write?.(text), keepLeftoverProcesses);
         status = timedOut ? 'timed_out' : outcome.exitCode === 0 ? 'completed' : 'failed';
       } catch (error) {
         status = timedOut ? 'timed_out' : signal.aborted ? 'killed' : 'failed';
@@ -604,6 +616,7 @@ async function executeProcess(
   signal: AbortSignal,
   onOutput: (kind: ProcessOutputKind, text: string) => void,
   write: (text: string) => void,
+  keepLeftoverProcesses: () => void,
 ): Promise<{ readonly exitCode: number | null }> {
   const forwardOutput = (kind: ProcessOutputKind, text: string): void => {
     if (text.length === 0) return;
@@ -634,6 +647,7 @@ async function executeProcess(
     signal.removeEventListener('abort', requestStop);
     throw error;
   } finally {
+    keepLeftoverProcesses();
     await disposeProcess(proc);
   }
 }
